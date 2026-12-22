@@ -120,7 +120,7 @@ docker compose up -d --build
 ---
 
 ## 5. Connecting LifeLedger Desktop
-1. Download or clone **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (use the experimental **`ALPHA-CROSSPLAT`** / `v2.3.A-alpha+` branch for E2EE sync).
+1. Download or clone **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`ALPHA` branch for `v3.0.1-alpha` mobile PWA, or `main` `v2.6.5+` for desktop E2EE sync).
 2. Go to **Settings → Security & Data → Sync & Cloud (E2EE)**.
 3. Enter `https://sync.yourdomain.com` (or `http://127.0.0.1:8750` locally), click **Save Server** → **Test Connection**.
 4. Sign in with your admin account (or request an account and approve it in the Web Console or Admin Console inside LifeLedger).
@@ -128,8 +128,17 @@ docker compose up -d --build
 
 ---
 
-## 6. Source Code & Updates
-- **Server repository (`v0.3`):** [https://github.com/dylabp/Life_Ledger_Server](https://github.com/dylabp/Life_Ledger_Server)
+## 6. iPhone / Mobile PWA (`/m/`)
+Starting with **`v0.4`**, this server bundles and serves the zero-knowledge **LifeLedger Mobile PWA** at **`https://sync.yourdomain.com/m/`** — no extra server, port, or Cloudflare Tunnel hostname needed.
+- **Approval-gated:** Uses the exact same admin-approval gate as desktop sync (`pending` accounts cannot sign in or sync until approved by the admin).
+- **Zero-knowledge & isolated:** Each user's snapshots stay strictly isolated and encrypted (`AES-256-GCM`). Optional **Stay Signed In** saves a **non-extractable Web Crypto `CryptoKey`** in iPhone IndexedDB (never a plaintext password, never sent to the server).
+- **Add to Home Screen on iPhone:** Open `https://sync.yourdomain.com/m/` in **Safari** → tap **Share** → **Add to Home Screen**.
+- **Updating the PWA bundle:** Edit source inside `Finance_manager/mobile/`, then run `python3 package_pwa.py` inside `Finance_manager` to refresh `Life_Ledger_Server/pwa/`.
+
+---
+
+## 7. Source Code & Updates
+- **Server repository (`v0.4`):** [https://github.com/dylabp/Life_Ledger_Server](https://github.com/dylabp/Life_Ledger_Server)
 - **Built-in Admin Updater:** Sign in as Admin in the Web Console (`/`) to update via **Git**, **Direct Cloud** (GitHub archive download, no Git needed), or **Drop-In `.zip` Package** — automatically backs up `data/sync_server.db` and skips `data/`, `.env`, `*.db*`, and `*.log`.
 - **Desktop / Client repository:** [https://github.com/dylabp/Finance_manager](https://github.com/dylabp/Finance_manager)
 - Your `data/`, `.env`, `*.db*`, and logs are automatically ignored by `.gitignore`, so `git pull` updates never touch your encrypted server database.

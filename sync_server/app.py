@@ -30,16 +30,42 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+PWA_DIR = Path(__file__).resolve().parent.parent / "pwa"
 STATIC_FILES: dict[str, tuple[str, str]] = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
 }
+PWA_MIME: dict[str, str] = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+}
 CSP_HEADER = (
     "default-src 'self'; script-src 'self'; style-src 'self'; "
     "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
+PWA_CSP_HEADER = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; "
+    "base-uri 'none'; frame-ancestors 'none'"
+)
+
+
+def _read_pwa_version() -> str:
+    vp = PWA_DIR / "pwa_version.json"
+    if vp.is_file():
+        try:
+            return str(json.loads(vp.read_text(encoding="utf-8")).get("pwa_version") or "")
+        except Exception:
+            pass
+    return ""
 
 from .db import (
     DEFAULT_MAX_BACKUPS,
@@ -139,6 +165,45 @@ def make_handler(
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy", CSP_HEADER)
+            self.end_headers()
+            self.wfile.write(raw)
+            return True
+
+        def _serve_pwa(self, path: str) -> bool:
+            if path == "/m":
+                self.send_response(302)
+                self.send_header("Location", "/m/")
+                self.end_headers()
+                return True
+            if not path.startswith("/m/"):
+                return False
+            if not PWA_DIR.is_dir():
+                self._send_error("Mobile PWA bundle not installed on this server yet.", 404)
+                return True
+            rel = "index.html" if path in ("/m/", "/m/index.html") else path[3:]
+            if not rel or ".." in rel or "\\" in rel or rel.startswith("/"):
+                self._send_error("Forbidden.", 403)
+                return True
+            pwa_root = PWA_DIR.resolve()
+            fpath = (pwa_root / rel).resolve()
+            if not str(fpath).startswith(str(pwa_root) + os.sep) or not fpath.is_file():
+                self._send_error("PWA asset not found.", 404)
+                return True
+            ctype = PWA_MIME.get(fpath.suffix.lower(), "application/octet-stream")
+            raw = fpath.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            if fpath.name in ("index.html", "sw.js", "manifest.webmanifest", "pwa_version.json"):
+                self.send_header("Cache-Control", "no-cache")
+            else:
+                self.send_header("Cache-Control", "public, max-age=3600")
+            if fpath.name == "sw.js":
+                self.send_header("Service-Worker-Allowed", "/m/")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", PWA_CSP_HEADER)
             self.end_headers()
             self.wfile.write(raw)
             return True
@@ -251,6 +316,9 @@ def make_handler(
             if path in STATIC_FILES:
                 self._serve_web(path)
                 return
+            if path == "/m" or path.startswith("/m/"):
+                self._serve_pwa(path)
+                return
             conn = store.connect()
             try:
                 if path == "/sync/v1/health":
@@ -265,6 +333,9 @@ def make_handler(
                         "max_backups_per_user": cfg["max_backups_per_user"],
                         "default_quota_mb": cfg["default_quota_mb"],
                         "max_upload_mb": cfg["max_upload_mb"],
+                        "pwa_enabled": PWA_DIR.is_dir(),
+                        "pwa_version": _read_pwa_version(),
+                        "approval_required": True,
                     })
                     return
 

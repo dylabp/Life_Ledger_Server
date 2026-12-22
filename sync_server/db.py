@@ -15,7 +15,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "0.3"
+SERVER_VERSION = "0.4"
 PASSWORD_ITERATIONS = 210_000
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–2048 MB in Admin)
 DEFAULT_QUOTA_BYTES = DEFAULT_QUOTA_MB * 1024 * 1024

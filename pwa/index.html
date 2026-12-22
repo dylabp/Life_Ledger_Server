@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <title>LifeLedger Mobile</title>
+  <meta name="theme-color" content="#0b0f14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="LifeLedger" />
+  <link rel="manifest" href="/m/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/m/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/m/styles.css?v=3.0.1-alpha" />
+</head>
+<body>
+  <div id="app" class="m-app">
+    <div class="m-loading">
+      <div class="m-logo-mark">
+        <svg viewBox="0 0 28 28" width="28" height="28" fill="none">
+          <path d="M3 18 L9 12 L14 16 L22 6 L25 8" stroke="#00C805" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="22" cy="6" r="2.6" fill="#00C805"/>
+        </svg>
+      </div>
+      <div class="m-muted">Loading LifeLedger…</div>
+    </div>
+  </div>
+  <div id="m-toast-host" class="m-toast-host"></div>
+  <div id="m-modal-host" class="m-modal-host hidden"></div>
+
+  <script src="/m/sync_crypto.js?v=3.0.1-alpha"></script>
+  <script src="/m/pwa_store.js?v=3.0.1-alpha"></script>
+  <script src="/m/app.js?v=3.0.1-alpha"></script>
+</body>
+</html>
