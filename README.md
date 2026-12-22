@@ -1,13 +1,18 @@
-# LifeLedger Sync Server (Standalone Zero-Knowledge E2EE)
+# LifeLedger Sync Server (`v0.1`)
 
-Standalone, zero-dependency server app for syncing **LifeLedger** (`ALPHA-CROSSPLAT` / `v2.3.A-alpha+`) across your devices.
+> **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone is free to self-host their own private instance — your data stays completely under your control.
+
+**Current Version:** `v0.1`  
+**Companion Client App:** **[LifeLedger Desktop (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** *(optional zero-knowledge E2EE sync available on the experimental `ALPHA-CROSSPLAT` / `v2.3.A-alpha+` branch)*
+
+Standalone, zero-dependency server app for syncing **LifeLedger** across your devices.
 
 - **Pure Python stdlib + isolated SQLite** (no `pip install` needed).
 - **Zero-Knowledge End-to-End Encrypted**: stores only account metadata, PBKDF2-SHA256 hashed login passwords, SHA-256 hashed session tokens, wrapped DEK envelopes, and opaque `AES-256-GCM` ciphertext blobs.
 - **No shared password & no server-side decryption**: your Sync Encryption Passphrase and 24-word Recovery Key never leave your client device.
 - **Approval-gated accounts**: new sign-ups stay `pending` until an admin approves them.
 - **Built-in Web Console** (`/`): status, account/device session revocation, connection instructions, and a strictly **metadata-only** Admin Console.
-- **Separate repo-ready**: completely independent of the main LifeLedger desktop repository.
+- **Self-hostable by anyone**: clone this repo on your own home server, VPS, or Docker host to run your own private relay — no third-party account required.
 
 ---
 
@@ -115,7 +120,7 @@ docker compose up -d --build
 ---
 
 ## 5. Connecting LifeLedger Desktop
-1. Open **LifeLedger** (`ALPHA-CROSSPLAT` / `v2.3.A-alpha+`).
+1. Download or clone **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (use the experimental **`ALPHA-CROSSPLAT`** / `v2.3.A-alpha+` branch for E2EE sync).
 2. Go to **Settings → Security & Data → Sync & Cloud (E2EE)**.
 3. Enter `https://sync.yourdomain.com` (or `http://127.0.0.1:8750` locally), click **Save Server** → **Test Connection**.
 4. Sign in with your admin account (or request an account and approve it in the Web Console or Admin Console inside LifeLedger).
@@ -123,11 +128,7 @@ docker compose up -d --build
 
 ---
 
-## 6. Initializing This Folder as Its Own Git Repo
-```bash
-cd lifeledger-sync-server
-git init
-git add .
-git commit -m "Initial standalone LifeLedger E2EE sync server"
-```
-Your `data/`, `.env`, `*.db*`, and logs are automatically ignored by `.gitignore`.
+## 6. Source Code & Updates
+- **Server repository (`v0.1`):** [https://github.com/dylabp/Life_Ledger_Server](https://github.com/dylabp/Life_Ledger_Server)
+- **Desktop / Client repository:** [https://github.com/dylabp/Finance_manager](https://github.com/dylabp/Finance_manager)
+- Your `data/`, `.env`, `*.db*`, and logs are automatically ignored by `.gitignore`, so `git pull` updates never touch your encrypted server database.
