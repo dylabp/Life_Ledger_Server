@@ -1,0 +1,198 @@
+"""Isolated SQLite storage for LifeLedger E2EE Sync Server.
+
+Strictly stores account metadata, hashed auth verifiers, hashed session tokens,
+wrapped key envelopes, and opaque encrypted blobs. Zero plaintext user data.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import hmac
+import os
+import secrets
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+PASSWORD_ITERATIONS = 210_000
+DEFAULT_QUOTA_BYTES = 250 * 1024 * 1024  # 250 MB per user
+DEFAULT_MAX_REVISIONS = 30
+SESSION_DAYS = 30
+
+_env_dir = os.environ.get("SYNC_SERVER_DATA_DIR", "").strip()
+DEFAULT_DATA_DIR = Path(_env_dir).expanduser().resolve() if _env_dir else (Path(__file__).resolve().parent / "data")
+
+
+def now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def hash_password(password: str, salt_hex: str | None = None, iterations: int = PASSWORD_ITERATIONS) -> tuple[str, str, int]:
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return salt.hex(), dk.hex(), iterations
+
+
+def verify_password(password: str, salt_hex: str, expected_hash_hex: str, iterations: int) -> bool:
+    _, actual_hex, _ = hash_password(password, salt_hex=salt_hex, iterations=iterations)
+    return hmac.compare_digest(actual_hex, expected_hash_hex)
+
+
+def hash_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+class SyncStore:
+    def __init__(self, data_dir: Path | str | None = None, default_quota_bytes: int = DEFAULT_QUOTA_BYTES, max_revisions: int = DEFAULT_MAX_REVISIONS) -> None:
+        self.data_dir = Path(data_dir).expanduser().resolve() if data_dir else DEFAULT_DATA_DIR
+        self.db_path = self.data_dir / "sync_server.db"
+        self.default_quota_bytes = max(1024 * 1024, int(default_quota_bytes))
+        self.max_revisions = max(5, int(max_revisions))
+        self.init_db()
+
+    def connect(self) -> sqlite3.Connection:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.db_path), isolation_level=None, timeout=15.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    def init_db(self) -> None:
+        conn = self.connect()
+        try:
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    password_salt TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    password_iters INTEGER NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'user',
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    quota_bytes INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    approved_at TEXT DEFAULT '',
+                    last_login_at TEXT DEFAULT '',
+                    last_sync_at TEXT DEFAULT ''
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    device_id TEXT NOT NULL,
+                    device_name TEXT NOT NULL DEFAULT 'Unknown device',
+                    token_hash TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL,
+                    last_seen_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    revoked_at TEXT DEFAULT '',
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS keystores (
+                    user_id INTEGER PRIMARY KEY,
+                    kdf_alg TEXT NOT NULL DEFAULT 'PBKDF2-SHA256',
+                    kdf_iterations INTEGER NOT NULL,
+                    kdf_salt TEXT NOT NULL,
+                    wrapped_dek_passphrase TEXT NOT NULL,
+                    wrapped_dek_passphrase_iv TEXT NOT NULL,
+                    recovery_kdf_iterations INTEGER NOT NULL,
+                    recovery_kdf_salt TEXT NOT NULL,
+                    wrapped_dek_recovery TEXT NOT NULL,
+                    wrapped_dek_recovery_iv TEXT NOT NULL,
+                    key_epoch INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS sync_blobs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    rev INTEGER NOT NULL,
+                    device_id TEXT NOT NULL,
+                    key_epoch INTEGER NOT NULL DEFAULT 1,
+                    schema_version INTEGER NOT NULL DEFAULT 19,
+                    iv TEXT NOT NULL,
+                    aad TEXT NOT NULL,
+                    ciphertext TEXT NOT NULL,
+                    ciphertext_sha256 TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(user_id, rev),
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS sync_attachments (
+                    user_id INTEGER NOT NULL,
+                    blob_id TEXT NOT NULL,
+                    key_epoch INTEGER NOT NULL DEFAULT 1,
+                    iv TEXT NOT NULL,
+                    aad TEXT NOT NULL,
+                    ciphertext TEXT NOT NULL,
+                    ciphertext_sha256 TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, blob_id),
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS audit_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event TEXT NOT NULL,
+                    actor_user_id INTEGER,
+                    target_user_id INTEGER,
+                    detail TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                )"""
+            )
+        finally:
+            conn.close()
+
+    def log_event(self, conn: sqlite3.Connection, event: str, actor_user_id: int | None = None, target_user_id: int | None = None, detail: str = "") -> None:
+        # Strictly metadata only — never log plaintext payloads, passphrases, or tokens.
+        conn.execute(
+            "INSERT INTO audit_log (event, actor_user_id, target_user_id, detail, created_at) VALUES (?, ?, ?, ?, ?)",
+            (event, actor_user_id, target_user_id, (detail or "")[:160], now_iso()),
+        )
+
+    def create_admin_cli(self, username: str, password: str) -> dict[str, Any]:
+        conn = self.connect()
+        try:
+            salt, h, iters = hash_password(password)
+            ts = now_iso()
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+            if existing:
+                conn.execute(
+                    "UPDATE users SET password_salt=?, password_hash=?, password_iters=?, role='admin', status='approved', approved_at=? WHERE id=?",
+                    (salt, h, iters, ts, existing["id"]),
+                )
+                uid = int(existing["id"])
+                self.log_event(conn, "cli_promote_admin", None, uid, username)
+            else:
+                cur = conn.execute(
+                    """INSERT INTO users (username, password_salt, password_hash, password_iters, role, status, quota_bytes, created_at, approved_at)
+                    VALUES (?, ?, ?, ?, 'admin', 'approved', ?, ?, ?)""",
+                    (username, salt, h, iters, self.default_quota_bytes, ts, ts),
+                )
+                uid = int(cur.lastrowid)
+                self.log_event(conn, "cli_create_admin", None, uid, username)
+            conn.execute("COMMIT")
+            return {"id": uid, "username": username, "role": "admin", "status": "approved"}
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def get_user_storage_bytes(self, conn: sqlite3.Connection, user_id: int) -> int:
+        b1 = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_blobs WHERE user_id = ?", (user_id,)).fetchone()[0])
+        b2 = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_attachments WHERE user_id = ?", (user_id,)).fetchone()[0])
+        return b1 + b2

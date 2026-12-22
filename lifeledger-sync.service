@@ -1,0 +1,22 @@
+[Unit]
+Description=LifeLedger Zero-Knowledge E2EE Sync Server
+After=network.target
+
+[Service]
+Type=simple
+# Replace with your Linux username and actual folder path:
+User=YOUR_USERNAME
+WorkingDirectory=/home/YOUR_USERNAME/lifeledger-sync-server
+Environment="SYNC_HOST=127.0.0.1"
+Environment="SYNC_PORT=8750"
+Environment="SYNC_SERVER_DATA_DIR=/home/YOUR_USERNAME/lifeledger-sync-server/data"
+Environment="SYNC_TRUST_PROXY=1"
+Environment="SYNC_NO_AUTO_FIRST_ADMIN=1"
+ExecStart=/usr/bin/python3 -m sync_server.app
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

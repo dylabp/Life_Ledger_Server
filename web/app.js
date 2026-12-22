@@ -1,0 +1,340 @@
+/* LifeLedger Zero-Knowledge Sync Server — Web Console (RAM-only token) */
+(function () {
+  "use strict";
+
+  const state = {
+    token: "",
+    authMode: "login",
+    me: null,
+    health: null,
+    activeTab: "account",
+  };
+
+  function el(id) {
+    return document.getElementById(id);
+  }
+
+  function esc(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function fmtBytes(n) {
+    const num = Number(n || 0);
+    if (num >= 1048576) return (num / 1048576).toFixed(2) + " MB";
+    if (num >= 1024) return (num / 1024).toFixed(1) + " KB";
+    return num + " B";
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return "—";
+    return String(iso).slice(0, 19).replace("T", " ");
+  }
+
+  function showAlert(msg, kind) {
+    const box = el("global-alert");
+    if (!msg) {
+      box.className = "banner hidden";
+      box.textContent = "";
+      return;
+    }
+    const cls = kind === "danger" ? "banner-danger" : kind === "warn" ? "banner-warn" : kind === "secure" ? "banner-secure" : "banner-info";
+    box.className = "banner " + cls;
+    box.textContent = msg;
+  }
+
+  async function api(method, path, body) {
+    const headers = {};
+    if (state.token) headers["Authorization"] = "Bearer " + state.token;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const resp = await fetch(path, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      cache: "no-store",
+    });
+    let data = {};
+    try {
+      data = await resp.json();
+    } catch (_) {
+      data = {};
+    }
+    return { ok: resp.ok, status: resp.status, data };
+  }
+
+  function switchTab(name) {
+    state.activeTab = name;
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.tab === name);
+    });
+    el("panel-account").classList.toggle("hidden", name !== "account");
+    el("panel-admin").classList.toggle("hidden", name !== "admin");
+    el("panel-setup").classList.toggle("hidden", name !== "setup");
+    if (name === "admin" && state.me && state.me.role === "admin") {
+      loadAdmin();
+    }
+  }
+
+  function setAuthMode(mode) {
+    state.authMode = mode;
+    const isReg = mode === "register";
+    el("btn-mode-login").className = "btn btn-sm " + (isReg ? "btn-ghost" : "btn-primary");
+    el("btn-mode-register").className = "btn btn-sm " + (isReg ? "btn-primary" : "btn-ghost");
+    el("auth-heading").textContent = isReg ? "Request Account" : "Sign In";
+    el("auth-desc").textContent = isReg
+      ? "Submit a username and password. The admin must approve your account before you can sign in."
+      : "Sign in to manage your active device sessions and storage usage.";
+    el("auth-submit").textContent = isReg ? "Request Account" : "Sign In";
+    el("auth-password").setAttribute("autocomplete", isReg ? "new-password" : "current-password");
+  }
+
+  function badgeClassForStatus(st) {
+    if (st === "approved") return "badge badge-green";
+    if (st === "pending") return "badge badge-amber";
+    return "badge badge-red";
+  }
+
+  async function loadHealth() {
+    const dot = el("server-status-pill").querySelector(".dot");
+    const txt = el("server-status-text");
+    el("connect-url").textContent = window.location.origin;
+    try {
+      const res = await api("GET", "/sync/v1/health");
+      if (!res.ok) throw new Error("Unhealthy");
+      state.health = res.data;
+      dot.className = "dot online";
+      txt.textContent = "Online • " + (res.data.version || "v1");
+      el("srv-version").textContent = res.data.version || "—";
+      el("srv-max-rev").textContent = res.data.max_revisions != null ? String(res.data.max_revisions) : "—";
+      el("srv-quota").textContent = res.data.default_quota_mb != null ? res.data.default_quota_mb + " MB" : "—";
+    } catch (_) {
+      dot.className = "dot offline";
+      txt.textContent = "Offline";
+    }
+  }
+
+  async function loadAccount() {
+    if (!state.token) {
+      el("auth-card").classList.remove("hidden");
+      el("account-dashboard").classList.add("hidden");
+      el("tab-btn-admin").classList.add("hidden");
+      if (state.activeTab === "admin") switchTab("account");
+      return;
+    }
+    const meRes = await api("GET", "/sync/v1/me");
+    if (meRes.status === 401) {
+      state.token = "";
+      state.me = null;
+      showAlert("Your session expired or was revoked. Please sign in again.", "warn");
+      return loadAccount();
+    }
+    if (!meRes.ok) {
+      showAlert(meRes.data.error || "Could not load account info.", "danger");
+      return;
+    }
+    state.me = meRes.data;
+    el("auth-card").classList.add("hidden");
+    el("account-dashboard").classList.remove("hidden");
+    el("me-username").textContent = meRes.data.username;
+    el("me-role").textContent = meRes.data.role;
+    el("me-role").className = "badge " + (meRes.data.role === "admin" ? "badge-blue" : "badge-neutral");
+    el("me-status").textContent = meRes.data.status;
+    el("me-status").className = badgeClassForStatus(meRes.data.status);
+    el("me-rev").textContent = "rev " + String(meRes.data.latest_rev || 0);
+    const used = Number(meRes.data.storage_bytes || 0);
+    const quota = Math.max(1, Number(meRes.data.quota_bytes || 1));
+    el("me-storage").textContent = fmtBytes(used) + " / " + fmtBytes(quota);
+    el("me-storage-bar").style.width = Math.min(100, (used / quota) * 100).toFixed(1) + "%";
+
+    const isAdmin = meRes.data.role === "admin";
+    el("tab-btn-admin").classList.toggle("hidden", !isAdmin);
+
+    const devRes = await api("GET", "/sync/v1/devices");
+    const tbody = el("devices-tbody");
+    tbody.innerHTML = "";
+    const list = (devRes.ok && devRes.data.devices) || [];
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="muted">No sessions found.</td></tr>';
+    } else {
+      tbody.innerHTML = list.map((d) => {
+        const curBadge = d.is_current ? ' <span class="badge badge-blue">This</span>' : "";
+        const stBadge = d.is_active
+          ? '<span class="badge badge-green">Active</span>'
+          : '<span class="badge badge-neutral">Revoked</span>';
+        const act = d.is_active
+          ? '<button type="button" class="btn btn-danger btn-xs" data-revoke-sid="' + esc(d.id) + '" data-is-cur="' + (d.is_current ? "1" : "0") + '">Revoke</button>'
+          : "—";
+        return (
+          "<tr>" +
+          "<td><strong>" + esc(d.device_name || "Device") + "</strong>" + curBadge + "</td>" +
+          '<td class="mono small muted">' + esc(fmtTime(d.created_at)) + "</td>" +
+          '<td class="mono small muted">' + esc(fmtTime(d.last_seen_at)) + "</td>" +
+          "<td>" + stBadge + "</td>" +
+          '<td class="right">' + act + "</td>" +
+          "</tr>"
+        );
+      }).join("");
+      tbody.querySelectorAll("[data-revoke-sid]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const sid = btn.dataset.revokeSid;
+          const isCur = btn.dataset.isCur === "1";
+          if (!window.confirm(isCur ? "Revoke THIS browser session and sign out?" : "Revoke this device session immediately?")) return;
+          const r = await api("POST", "/sync/v1/devices/" + encodeURIComponent(sid) + "/revoke", {});
+          if (!r.ok) return showAlert(r.data.error || "Revoke failed.", "danger");
+          if (isCur) {
+            state.token = "";
+            state.me = null;
+          }
+          showAlert("Device session revoked.", "secure");
+          loadAccount();
+        });
+      });
+    }
+    if (isAdmin && state.activeTab === "admin") loadAdmin();
+  }
+
+  async function loadAdmin() {
+    if (!state.token || !state.me || state.me.role !== "admin") return;
+    const [ovRes, uRes, aRes] = await Promise.all([
+      api("GET", "/sync/v1/admin/overview"),
+      api("GET", "/sync/v1/admin/users"),
+      api("GET", "/sync/v1/admin/audit"),
+    ]);
+    if (ovRes.ok) {
+      el("adm-total").textContent = String(ovRes.data.users.total || 0);
+      el("adm-pending").textContent = String(ovRes.data.users.pending || 0);
+      el("adm-sessions").textContent = String(ovRes.data.active_sessions || 0);
+      el("adm-storage").textContent = fmtBytes(ovRes.data.total_storage_bytes || 0);
+    }
+    if (uRes.ok) {
+      const users = uRes.data.users || [];
+      const pending = users.filter((u) => u.status === "pending");
+      el("adm-pending-card").classList.toggle("hidden", pending.length === 0);
+      el("adm-pending-tbody").innerHTML = pending.map((u) => (
+        "<tr>" +
+        "<td><strong>" + esc(u.username) + "</strong></td>" +
+        '<td class="mono small muted">' + esc(fmtTime(u.created_at)) + "</td>" +
+        '<td class="right"><div class="actions-cell">' +
+        '<button type="button" class="btn btn-primary btn-xs" data-adm-act="approve" data-adm-uid="' + esc(u.id) + '">Approve</button>' +
+        '<button type="button" class="btn btn-danger btn-xs" data-adm-act="reject" data-adm-uid="' + esc(u.id) + '">Reject</button>' +
+        "</div></td></tr>"
+      )).join("");
+
+      el("adm-users-tbody").innerHTML = users.map((u) => {
+        const btns = [];
+        if (u.status === "pending") {
+          btns.push('<button type="button" class="btn btn-primary btn-xs" data-adm-act="approve" data-adm-uid="' + esc(u.id) + '">Approve</button>');
+          btns.push('<button type="button" class="btn btn-danger btn-xs" data-adm-act="reject" data-adm-uid="' + esc(u.id) + '">Reject</button>');
+        } else if (u.status === "disabled" || u.status === "rejected") {
+          btns.push('<button type="button" class="btn btn-ghost btn-xs" data-adm-act="enable" data-adm-uid="' + esc(u.id) + '">Enable</button>');
+        } else if (u.status === "approved" && u.role !== "admin") {
+          btns.push('<button type="button" class="btn btn-danger btn-xs" data-adm-act="disable" data-adm-uid="' + esc(u.id) + '">Disable</button>');
+        }
+        btns.push('<button type="button" class="btn btn-ghost btn-xs" data-adm-act="revoke-sessions" data-adm-uid="' + esc(u.id) + '">Revoke All</button>');
+        return (
+          "<tr>" +
+          "<td><strong>" + esc(u.username) + "</strong></td>" +
+          '<td><span class="badge ' + (u.role === "admin" ? "badge-blue" : "badge-neutral") + '">' + esc(u.role) + "</span></td>" +
+          '<td><span class="' + badgeClassForStatus(u.status) + '">' + esc(u.status) + "</span></td>" +
+          '<td class="right mono">' + esc(u.active_devices) + "</td>" +
+          '<td class="right mono">' + esc(u.blob_count) + " (r" + esc(u.latest_rev) + ")</td>" +
+          '<td class="right mono">' + esc(fmtBytes(u.storage_bytes)) + "</td>" +
+          '<td class="right"><div class="actions-cell">' + btns.join("") + "</div></td>" +
+          "</tr>"
+        );
+      }).join("");
+
+      el("panel-admin").querySelectorAll("[data-adm-act]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const uid = btn.dataset.admUid;
+          const act = btn.dataset.admAct;
+          if ((act === "reject" || act === "disable" || act === "revoke-sessions") && !window.confirm('Confirm "' + act + '" for account #' + uid + "?")) return;
+          const r = await api("POST", "/sync/v1/admin/users/" + encodeURIComponent(uid) + "/" + encodeURIComponent(act), {});
+          if (!r.ok) return showAlert(r.data.error || "Action failed.", "danger");
+          showAlert('Admin action "' + act + '" succeeded.', "secure");
+          await loadAccount();
+          await loadAdmin();
+        });
+      });
+    }
+    if (aRes.ok) {
+      const evs = aRes.data.events || [];
+      el("adm-audit-tbody").innerHTML = evs.length
+        ? evs.map((ev) => (
+            "<tr>" +
+            '<td class="mono small muted">' + esc(fmtTime(ev.created_at)) + "</td>" +
+            "<td><code>" + esc(ev.event) + "</code></td>" +
+            '<td class="muted small">' + esc(ev.detail || "") + "</td>" +
+            "</tr>"
+          )).join("")
+        : '<tr><td colspan="3" class="muted">No events recorded yet.</td></tr>';
+    }
+  }
+
+  // Bind UI controls
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+  el("btn-mode-login").addEventListener("click", () => setAuthMode("login"));
+  el("btn-mode-register").addEventListener("click", () => setAuthMode("register"));
+  el("btn-refresh-me").addEventListener("click", () => { loadHealth(); loadAccount(); });
+  el("btn-adm-refresh").addEventListener("click", () => loadAdmin());
+
+  el("btn-copy-url").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.origin);
+      showAlert("Server URL copied to clipboard.", "secure");
+    } catch (_) {
+      showAlert("Copy the URL manually: " + window.location.origin, "info");
+    }
+  });
+
+  el("btn-logout").addEventListener("click", async () => {
+    if (state.token) {
+      await api("POST", "/sync/v1/auth/logout", {}).catch(() => {});
+    }
+    state.token = "";
+    state.me = null;
+    showAlert("Signed out.", "info");
+    loadAccount();
+  });
+
+  el("auth-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showAlert("");
+    const username = el("auth-username").value.trim();
+    const password = el("auth-password").value;
+    const submitBtn = el("auth-submit");
+    submitBtn.disabled = true;
+    try {
+      if (state.authMode === "register") {
+        const res = await api("POST", "/sync/v1/auth/register", { username, password });
+        if (!res.ok) return showAlert(res.data.error || "Registration failed.", "danger");
+        showAlert(res.data.message || "Request submitted — awaiting admin approval.", res.data.status === "approved" ? "secure" : "warn");
+        if (res.data.status === "approved") setAuthMode("login");
+        el("auth-password").value = "";
+      } else {
+        const res = await api("POST", "/sync/v1/auth/login", {
+          username,
+          password,
+          device_name: "Web Console",
+        });
+        if (res.status === 403) return showAlert(res.data.error || "Account not approved.", "warn");
+        if (!res.ok) return showAlert(res.data.error || "Sign-in failed.", "danger");
+        state.token = res.data.token || "";
+        el("auth-password").value = "";
+        showAlert("Signed in as " + ((res.data.user && res.data.user.username) || username) + ".", "secure");
+        await loadAccount();
+      }
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  loadHealth();
+  loadAccount();
+})();

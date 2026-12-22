@@ -1,0 +1,843 @@
+#!/usr/bin/env python3
+"""LifeLedger Zero-Knowledge E2EE Sync Server (ALPHA-CROSSPLAT).
+
+Pure Python stdlib + isolated SQLite. Zero external dependencies.
+Stores ONLY account identity/approval metadata, hashed credentials, hashed session
+tokens, wrapped DEK envelopes, and opaque client-encrypted ciphertext payloads.
+
+Run on your home server behind HTTPS (e.g. Cloudflare Tunnel / Caddy / nginx):
+    python3 -m sync_server.app --host 127.0.0.1 --port 8750
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import getpass
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import threading
+import time
+import traceback
+from collections import defaultdict, deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+STATIC_FILES: dict[str, tuple[str, str]] = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+}
+CSP_HEADER = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; "
+    "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+)
+
+from .db import (
+    DEFAULT_MAX_REVISIONS,
+    DEFAULT_QUOTA_BYTES,
+    SESSION_DAYS,
+    SyncStore,
+    hash_password,
+    hash_token,
+    now_iso,
+    verify_password,
+)
+
+USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
+SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+BLOB_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{4,96}$")
+
+ALLOWED_BLOB_KEYS = {"base_rev", "key_epoch", "schema_version", "iv", "aad", "ciphertext", "ciphertext_sha256"}
+ALLOWED_ATTACHMENT_KEYS = {"key_epoch", "iv", "aad", "ciphertext", "ciphertext_sha256"}
+ALLOWED_KEYSTORE_KEYS = {
+    "kdf_alg",
+    "kdf_iterations",
+    "kdf_salt",
+    "wrapped_dek_passphrase",
+    "wrapped_dek_passphrase_iv",
+    "recovery_kdf_iterations",
+    "recovery_kdf_salt",
+    "wrapped_dek_recovery",
+    "wrapped_dek_recovery_iv",
+    "key_epoch",
+}
+
+
+class RateLimiter:
+    """Simple sliding-window in-memory rate limiter for auth endpoints."""
+
+    def __init__(self, max_attempts: int = 20, window_seconds: int = 300) -> None:
+        self.max_attempts = max_attempts
+        self.window = window_seconds
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            dq = self._hits[key]
+            while dq and (now - dq[0]) > self.window:
+                dq.popleft()
+            if len(dq) >= self.max_attempts:
+                return False
+            dq.append(now)
+            return True
+
+
+def make_handler(
+    store: SyncStore,
+    auto_first_admin: bool = True,
+    allowed_origins: set[str] | None = None,
+    trust_proxy: bool = False,
+):
+    limiter = RateLimiter(max_attempts=25, window_seconds=300)
+    origins = allowed_origins or set()
+
+    class SyncHandler(BaseHTTPRequestHandler):
+        server_version = "LifeLedgerSync/0.2-alpha"
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _serve_web(self, path: str) -> bool:
+            entry = STATIC_FILES.get(path)
+            if not entry:
+                return False
+            fname, ctype = entry
+            fpath = (WEB_DIR / fname).resolve()
+            if not fpath.is_file() or fpath.parent != WEB_DIR.resolve():
+                self._send_error("Web asset missing.", 404)
+                return True
+            raw = fpath.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", CSP_HEADER)
+            self.end_headers()
+            self.wfile.write(raw)
+            return True
+
+        def _cors_headers(self) -> None:
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin and origin in origins:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+
+        def _send_json(self, data: Any, status: int = 200) -> None:
+            raw = json.dumps(data).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self._cors_headers()
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _send_error(self, message: str, status: int = 400, extra: dict[str, Any] | None = None) -> None:
+            payload: dict[str, Any] = {"error": message}
+            if extra:
+                payload.update(extra)
+            self._send_json(payload, status=status)
+
+        def _read_json(self, max_bytes: int = 35 * 1024 * 1024) -> dict[str, Any]:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0:
+                return {}
+            if length > max_bytes:
+                raise ValueError(f"Payload too large (max {max_bytes // (1024 * 1024)} MB).")
+            raw = self.rfile.read(length).decode("utf-8", errors="strict")
+            obj = json.loads(raw) if raw.strip() else {}
+            if not isinstance(obj, dict):
+                raise ValueError("JSON body must be an object.")
+            return obj
+
+        def _client_ip(self) -> str:
+            if trust_proxy:
+                cf_ip = (self.headers.get("CF-Connecting-IP") or "").strip()
+                if cf_ip:
+                    return cf_ip[:64]
+                xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+                if xff:
+                    return xff[:64]
+            return (self.client_address[0] if self.client_address else "unknown") or "unknown"
+
+        def _auth_session(self, conn) -> dict[str, Any] | None:
+            auth = (self.headers.get("Authorization") or "").strip()
+            if not auth.startswith("Bearer "):
+                return None
+            raw_tok = auth[7:].strip()
+            if len(raw_tok) < 16:
+                return None
+            t_hash = hash_token(raw_tok)
+            row = conn.execute(
+                """SELECT s.id AS session_id, s.user_id, s.device_id, s.device_name,
+                          s.expires_at, s.revoked_at, u.username, u.role, u.status, u.quota_bytes
+                   FROM sessions s
+                   JOIN users u ON u.id = s.user_id
+                   WHERE s.token_hash = ?""",
+                (t_hash,),
+            ).fetchone()
+            if not row:
+                return None
+            if row["revoked_at"]:
+                return None
+            if row["status"] != "approved":
+                return None
+            if row["expires_at"] and row["expires_at"] < now_iso():
+                return None
+            conn.execute("UPDATE sessions SET last_seen_at = ? WHERE id = ?", (now_iso(), row["session_id"]))
+            return dict(row)
+
+        def _require_user(self, conn) -> dict[str, Any] | None:
+            sess = self._auth_session(conn)
+            if not sess:
+                self._send_error("Authentication required or session revoked.", 401)
+                return None
+            return sess
+
+        def _require_admin(self, conn) -> dict[str, Any] | None:
+            sess = self._require_user(conn)
+            if not sess:
+                return None
+            if sess["role"] != "admin":
+                self._send_error("Admin privileges required.", 403)
+                return None
+            return sess
+
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            self._cors_headers()
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            if path in STATIC_FILES:
+                self._serve_web(path)
+                return
+            conn = store.connect()
+            try:
+                if path == "/sync/v1/health":
+                    self._send_json({
+                        "ok": True,
+                        "service": "LifeLedger E2EE Sync Relay",
+                        "version": "0.2-alpha",
+                        "e2ee_only": True,
+                        "shared_password": False,
+                        "max_revisions": store.max_revisions,
+                        "default_quota_mb": round(store.default_quota_bytes / (1024 * 1024)),
+                    })
+                    return
+
+                if path == "/sync/v1/me":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    used = store.get_user_storage_bytes(conn, sess["user_id"])
+                    latest_rev = int(conn.execute("SELECT COALESCE(MAX(rev), 0) FROM sync_blobs WHERE user_id = ?", (sess["user_id"],)).fetchone()[0])
+                    self._send_json({
+                        "user_id": sess["user_id"],
+                        "username": sess["username"],
+                        "role": sess["role"],
+                        "status": sess["status"],
+                        "device_id": sess["device_id"],
+                        "device_name": sess["device_name"],
+                        "session_id": sess["session_id"],
+                        "latest_rev": latest_rev,
+                        "storage_bytes": used,
+                        "quota_bytes": sess["quota_bytes"],
+                    })
+                    return
+
+                if path == "/sync/v1/devices":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    rows = conn.execute(
+                        """SELECT id, device_id, device_name, created_at, last_seen_at, expires_at, revoked_at
+                           FROM sessions WHERE user_id = ? ORDER BY id DESC LIMIT 50""",
+                        (sess["user_id"],),
+                    ).fetchall()
+                    out = [{**dict(r), "is_current": int(r["id"]) == int(sess["session_id"]), "is_active": not r["revoked_at"]} for r in rows]
+                    self._send_json({"devices": out})
+                    return
+
+                if path == "/sync/v1/keystore":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    row = conn.execute("SELECT * FROM keystores WHERE user_id = ?", (sess["user_id"],)).fetchone()
+                    if not row:
+                        self._send_json({"exists": False})
+                        return
+                    d = dict(row)
+                    d.pop("user_id", None)
+                    self._send_json({"exists": True, "keystore": d})
+                    return
+
+                if path == "/sync/v1/blobs/latest":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    row = conn.execute(
+                        """SELECT rev, device_id, key_epoch, schema_version, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at
+                           FROM sync_blobs WHERE user_id = ? ORDER BY rev DESC LIMIT 1""",
+                        (sess["user_id"],),
+                    ).fetchone()
+                    if not row:
+                        self._send_json({"exists": False, "latest_rev": 0})
+                        return
+                    self._send_json({"exists": True, "latest_rev": int(row["rev"]), "blob": dict(row)})
+                    return
+
+                if path == "/sync/v1/blobs":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    rows = conn.execute(
+                        """SELECT rev, device_id, key_epoch, schema_version, ciphertext_sha256, size_bytes, created_at
+                           FROM sync_blobs WHERE user_id = ? ORDER BY rev DESC LIMIT 50""",
+                        (sess["user_id"],),
+                    ).fetchall()
+                    latest_rev = int(rows[0]["rev"]) if rows else 0
+                    self._send_json({"latest_rev": latest_rev, "revisions": [dict(r) for r in rows]})
+                    return
+
+                m_blob = re.fullmatch(r"/sync/v1/blobs/(\d+)", path)
+                if m_blob:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    rev = int(m_blob.group(1))
+                    row = conn.execute(
+                        """SELECT rev, device_id, key_epoch, schema_version, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at
+                           FROM sync_blobs WHERE user_id = ? AND rev = ?""",
+                        (sess["user_id"], rev),
+                    ).fetchone()
+                    if not row:
+                        self._send_error("Revision not found.", 404)
+                        return
+                    self._send_json({"blob": dict(row)})
+                    return
+
+                m_att = re.fullmatch(r"/sync/v1/attachments/([a-zA-Z0-9._-]{4,96})", path)
+                if m_att:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    bid = m_att.group(1)
+                    row = conn.execute(
+                        """SELECT blob_id, key_epoch, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at
+                           FROM sync_attachments WHERE user_id = ? AND blob_id = ?""",
+                        (sess["user_id"], bid),
+                    ).fetchone()
+                    if not row:
+                        self._send_error("Attachment not found.", 404)
+                        return
+                    self._send_json({"attachment": dict(row)})
+                    return
+
+                # --- ADMIN ENDPOINTS (STRICTLY ACCOUNT & STORAGE METADATA ONLY) ---
+                if path == "/sync/v1/admin/overview":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    counts = {"total": 0, "pending": 0, "approved": 0, "rejected": 0, "disabled": 0}
+                    for r in conn.execute("SELECT status, COUNT(*) AS cnt FROM users GROUP BY status").fetchall():
+                        st = r["status"]
+                        counts[st] = int(r["cnt"])
+                        counts["total"] += int(r["cnt"])
+                    active_sessions = int(conn.execute("SELECT COUNT(*) FROM sessions WHERE revoked_at = '' AND expires_at >= ?", (now_iso(),)).fetchone()[0])
+                    blob_bytes = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_blobs").fetchone()[0])
+                    att_bytes = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_attachments").fetchone()[0])
+                    self._send_json({
+                        "users": counts,
+                        "active_sessions": active_sessions,
+                        "total_storage_bytes": blob_bytes + att_bytes,
+                        "metadata_only": True,
+                    })
+                    return
+
+                if path == "/sync/v1/admin/users":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    # Explicitly select metadata columns only — NEVER touch ciphertext, keys, or hashes.
+                    rows = conn.execute(
+                        """SELECT u.id, u.username, u.role, u.status, u.quota_bytes,
+                                  u.created_at, u.approved_at, u.last_login_at, u.last_sync_at,
+                                  (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.revoked_at = '' AND s.expires_at >= ?) AS active_devices,
+                                  (SELECT COALESCE(MAX(b.rev), 0) FROM sync_blobs b WHERE b.user_id = u.id) AS latest_rev,
+                                  (SELECT COUNT(*) FROM sync_blobs b WHERE b.user_id = u.id) AS blob_count,
+                                  (SELECT COALESCE(SUM(b.size_bytes), 0) FROM sync_blobs b WHERE b.user_id = u.id) +
+                                  (SELECT COALESCE(SUM(a.size_bytes), 0) FROM sync_attachments a WHERE a.user_id = u.id) AS storage_bytes
+                           FROM users u
+                           ORDER BY CASE u.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, u.id ASC""",
+                        (now_iso(),),
+                    ).fetchall()
+                    self._send_json({"users": [dict(r) for r in rows], "metadata_only": True})
+                    return
+
+                if path == "/sync/v1/admin/audit":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    rows = conn.execute(
+                        """SELECT id, event, actor_user_id, target_user_id, detail, created_at
+                           FROM audit_log ORDER BY id DESC LIMIT 100"""
+                    ).fetchall()
+                    self._send_json({"events": [dict(r) for r in rows]})
+                    return
+
+                self._send_error("Not found.", 404)
+            except Exception as exc:
+                traceback.print_exc()
+                self._send_error(str(exc), 400)
+            finally:
+                conn.close()
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            conn = store.connect()
+            try:
+                body = self._read_json()
+
+                if path == "/sync/v1/auth/register":
+                    ip = self._client_ip()
+                    if not limiter.allow(f"reg:{ip}"):
+                        self._send_error("Too many registration attempts. Try again later.", 429)
+                        return
+                    username = (body.get("username") or "").strip()
+                    password = str(body.get("password") or "")
+                    if not USERNAME_RE.match(username):
+                        self._send_error("Username must be 3–32 chars (letters, numbers, ., _, -).")
+                        return
+                    if len(password) < 8:
+                        self._send_error("Password must be at least 8 characters.")
+                        return
+                    salt, p_hash, iters = hash_password(password)
+                    ts = now_iso()
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        if conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone():
+                            conn.execute("ROLLBACK")
+                            self._send_error("Username is already registered.", 409)
+                            return
+                        total_users = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+                        is_first_admin = (total_users == 0 and auto_first_admin)
+                        role = "admin" if is_first_admin else "user"
+                        status = "approved" if is_first_admin else "pending"
+                        approved_at = ts if is_first_admin else ""
+                        cur = conn.execute(
+                            """INSERT INTO users (username, password_salt, password_hash, password_iters, role, status, quota_bytes, created_at, approved_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (username, salt, p_hash, iters, role, status, store.default_quota_bytes, ts, approved_at),
+                        )
+                        uid = int(cur.lastrowid)
+                        store.log_event(conn, "register_admin_bootstrap" if is_first_admin else "register_pending", uid, uid, username)
+                        conn.execute("COMMIT")
+                    except Exception:
+                        conn.execute("ROLLBACK")
+                        raise
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "user_id": uid,
+                            "username": username,
+                            "role": role,
+                            "status": status,
+                            "message": (
+                                "First account created as approved admin! Sign in now."
+                                if is_first_admin
+                                else "Account request submitted — waiting for admin approval before you can sign in."
+                            ),
+                        },
+                        201,
+                    )
+                    return
+
+                if path == "/sync/v1/auth/login":
+                    ip = self._client_ip()
+                    username = (body.get("username") or "").strip()
+                    password = str(body.get("password") or "")
+                    if not limiter.allow(f"login:{ip}:{username.lower()}"):
+                        self._send_error("Too many sign-in attempts. Try again later.", 429)
+                        return
+                    row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+                    if not row or not verify_password(password, row["password_salt"], row["password_hash"], int(row["password_iters"])):
+                        store.log_event(conn, "login_failed", None, int(row["id"]) if row else None, username)
+                        self._send_error("Invalid username or password.", 401)
+                        return
+                    if row["status"] == "pending":
+                        self._send_error("Your account is pending admin approval.", 403, {"status": "pending"})
+                        return
+                    if row["status"] == "rejected":
+                        self._send_error("Your account registration was rejected.", 403, {"status": "rejected"})
+                        return
+                    if row["status"] != "approved":
+                        self._send_error("Your account has been disabled.", 403, {"status": row["status"]})
+                        return
+
+                    device_id = re.sub(r"[^a-zA-Z0-9._-]", "", str(body.get("device_id") or ""))[:48] or secrets.token_hex(8)
+                    device_name = str(body.get("device_name") or "Desktop Device").strip()[:64] or "Desktop Device"
+                    raw_token = secrets.token_urlsafe(32)
+                    t_hash = hash_token(raw_token)
+                    ts = now_iso()
+                    exp = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=SESSION_DAYS)).isoformat(timespec="seconds")
+                    cur = conn.execute(
+                        """INSERT INTO sessions (user_id, device_id, device_name, token_hash, created_at, last_seen_at, expires_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                        (row["id"], device_id, device_name, t_hash, ts, ts, exp),
+                    )
+                    conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (ts, row["id"]))
+                    store.log_event(conn, "login_success", int(row["id"]), int(row["id"]), device_name)
+                    self._send_json({
+                        "ok": True,
+                        "token": raw_token,
+                        "session_id": int(cur.lastrowid),
+                        "device_id": device_id,
+                        "device_name": device_name,
+                        "expires_at": exp,
+                        "user": {
+                            "user_id": int(row["id"]),
+                            "username": row["username"],
+                            "role": row["role"],
+                            "status": row["status"],
+                        },
+                    })
+                    return
+
+                if path == "/sync/v1/auth/logout":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    conn.execute("UPDATE sessions SET revoked_at = ? WHERE id = ? AND user_id = ?", (now_iso(), sess["session_id"], sess["user_id"]))
+                    store.log_event(conn, "logout", sess["user_id"], sess["user_id"], sess["device_name"])
+                    self._send_json({"ok": True})
+                    return
+
+                m_rev = re.fullmatch(r"/sync/v1/devices/(\d+)/revoke", path)
+                if m_rev:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    target_sid = int(m_rev.group(1))
+                    row = conn.execute("SELECT id, device_name FROM sessions WHERE id = ? AND user_id = ?", (target_sid, sess["user_id"])).fetchone()
+                    if not row:
+                        self._send_error("Device session not found.", 404)
+                        return
+                    conn.execute("UPDATE sessions SET revoked_at = ? WHERE id = ? AND user_id = ?", (now_iso(), target_sid, sess["user_id"]))
+                    store.log_event(conn, "device_revoked", sess["user_id"], sess["user_id"], row["device_name"])
+                    self._send_json({"ok": True, "revoked_session_id": target_sid})
+                    return
+
+                if path == "/sync/v1/blobs":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    extra_keys = set(body.keys()) - ALLOWED_BLOB_KEYS
+                    if extra_keys:
+                        self._send_error(f"Rejected unexpected non-opaque fields: {', '.join(sorted(extra_keys))}", 400)
+                        return
+                    iv = str(body.get("iv") or "").strip()
+                    aad = str(body.get("aad") or "").strip()
+                    ct = str(body.get("ciphertext") or "").strip()
+                    sha = str(body.get("ciphertext_sha256") or "").strip().lower()
+                    if not iv or not aad or not ct or not SHA256_RE.match(sha):
+                        self._send_error("Missing or invalid opaque ciphertext fields (iv, aad, ciphertext, ciphertext_sha256).")
+                        return
+                    actual_sha = hashlib.sha256(ct.encode("utf-8")).hexdigest()
+                    if not hmac.compare_digest(actual_sha, sha):
+                        self._send_error("Ciphertext SHA-256 integrity mismatch.", 400)
+                        return
+                    try:
+                        base_rev = int(body.get("base_rev", 0))
+                        key_epoch = max(1, int(body.get("key_epoch", 1)))
+                        schema_ver = max(1, int(body.get("schema_version", 19)))
+                    except Exception:
+                        self._send_error("Invalid numeric revision/epoch metadata.")
+                        return
+                    size_bytes = len(ct.encode("utf-8"))
+
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        cur_rev = int(conn.execute("SELECT COALESCE(MAX(rev), 0) FROM sync_blobs WHERE user_id = ?", (sess["user_id"],)).fetchone()[0])
+                        if base_rev != cur_rev:
+                            conn.execute("ROLLBACK")
+                            self._send_error(
+                                f"Revision conflict: expected base_rev={cur_rev}, got {base_rev}.",
+                                409,
+                                {"latest_rev": cur_rev, "expected_base_rev": base_rev},
+                            )
+                            return
+                        used = store.get_user_storage_bytes(conn, sess["user_id"])
+                        if used + size_bytes > int(sess["quota_bytes"]):
+                            conn.execute("ROLLBACK")
+                            self._send_error("Storage quota exceeded.", 413, {"storage_bytes": used, "quota_bytes": int(sess["quota_bytes"])})
+                            return
+                        new_rev = cur_rev + 1
+                        ts = now_iso()
+                        conn.execute(
+                            """INSERT INTO sync_blobs (user_id, rev, device_id, key_epoch, schema_version, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (sess["user_id"], new_rev, sess["device_id"], key_epoch, schema_ver, iv, aad, ct, actual_sha, size_bytes, ts),
+                        )
+                        # Keep only the latest max_revisions per user
+                        conn.execute(
+                            """DELETE FROM sync_blobs
+                               WHERE user_id = ? AND rev <= ?""",
+                            (sess["user_id"], new_rev - store.max_revisions),
+                        )
+                        conn.execute("UPDATE users SET last_sync_at = ? WHERE id = ?", (ts, sess["user_id"]))
+                        conn.execute("COMMIT")
+                    except Exception:
+                        conn.execute("ROLLBACK")
+                        raise
+                    self._send_json(
+                        {"ok": True, "rev": new_rev, "size_bytes": size_bytes, "ciphertext_sha256": actual_sha, "created_at": ts},
+                        201,
+                    )
+                    return
+
+                m_att = re.fullmatch(r"/sync/v1/attachments/([a-zA-Z0-9._-]{4,96})", path)
+                if m_att:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    bid = m_att.group(1)
+                    extra_keys = set(body.keys()) - ALLOWED_ATTACHMENT_KEYS
+                    if extra_keys:
+                        self._send_error(f"Rejected unexpected non-opaque fields: {', '.join(sorted(extra_keys))}", 400)
+                        return
+                    iv = str(body.get("iv") or "").strip()
+                    aad = str(body.get("aad") or "").strip()
+                    ct = str(body.get("ciphertext") or "").strip()
+                    sha = str(body.get("ciphertext_sha256") or "").strip().lower()
+                    if not iv or not aad or not ct or not SHA256_RE.match(sha):
+                        self._send_error("Invalid encrypted attachment fields.")
+                        return
+                    actual_sha = hashlib.sha256(ct.encode("utf-8")).hexdigest()
+                    if not hmac.compare_digest(actual_sha, sha):
+                        self._send_error("Attachment SHA-256 mismatch.", 400)
+                        return
+                    size_bytes = len(ct.encode("utf-8"))
+                    used = store.get_user_storage_bytes(conn, sess["user_id"])
+                    if used + size_bytes > int(sess["quota_bytes"]):
+                        self._send_error("Storage quota exceeded.", 413)
+                        return
+                    conn.execute(
+                        """INSERT INTO sync_attachments (user_id, blob_id, key_epoch, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           ON CONFLICT(user_id, blob_id) DO UPDATE SET
+                             key_epoch=excluded.key_epoch, iv=excluded.iv, aad=excluded.aad,
+                             ciphertext=excluded.ciphertext, ciphertext_sha256=excluded.ciphertext_sha256,
+                             size_bytes=excluded.size_bytes, created_at=excluded.created_at""",
+                        (sess["user_id"], bid, max(1, int(body.get("key_epoch", 1))), iv, aad, ct, actual_sha, size_bytes, now_iso()),
+                    )
+                    self._send_json({"ok": True, "blob_id": bid, "size_bytes": size_bytes}, 201)
+                    return
+
+                # --- ADMIN ACTIONS (ACCOUNT & SESSION MANAGEMENT ONLY) ---
+                m_adm = re.fullmatch(r"/sync/v1/admin/users/(\d+)/(approve|reject|disable|enable|revoke-sessions)", path)
+                if m_adm:
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    target_uid = int(m_adm.group(1))
+                    action = m_adm.group(2)
+                    trow = conn.execute("SELECT id, username, role, status FROM users WHERE id = ?", (target_uid,)).fetchone()
+                    if not trow:
+                        self._send_error("User not found.", 404)
+                        return
+                    ts = now_iso()
+                    if action == "approve":
+                        conn.execute("UPDATE users SET status = 'approved', approved_at = ? WHERE id = ?", (ts, target_uid))
+                    elif action == "reject":
+                        conn.execute("UPDATE users SET status = 'rejected' WHERE id = ?", (target_uid,))
+                        conn.execute("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at = ''", (ts, target_uid))
+                    elif action == "disable":
+                        if target_uid == adm["user_id"]:
+                            self._send_error("You cannot disable your own admin account.", 400)
+                            return
+                        conn.execute("UPDATE users SET status = 'disabled' WHERE id = ?", (target_uid,))
+                        conn.execute("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at = ''", (ts, target_uid))
+                    elif action == "enable":
+                        conn.execute("UPDATE users SET status = 'approved', approved_at = COALESCE(NULLIF(approved_at,''), ?) WHERE id = ?", (ts, target_uid))
+                    elif action == "revoke-sessions":
+                        conn.execute("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at = ''", (ts, target_uid))
+                    store.log_event(conn, f"admin_{action}", adm["user_id"], target_uid, trow["username"])
+                    self._send_json({"ok": True, "user_id": target_uid, "action": action})
+                    return
+
+                self._send_error("Not found.", 404)
+            except Exception as exc:
+                traceback.print_exc()
+                self._send_error(str(exc), 400)
+            finally:
+                conn.close()
+
+        def do_PUT(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            conn = store.connect()
+            try:
+                body = self._read_json()
+                if path == "/sync/v1/keystore":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    extra_keys = set(body.keys()) - ALLOWED_KEYSTORE_KEYS
+                    if extra_keys:
+                        self._send_error(f"Rejected unexpected keystore fields: {', '.join(sorted(extra_keys))}", 400)
+                        return
+                    req = ("kdf_salt", "wrapped_dek_passphrase", "wrapped_dek_passphrase_iv", "recovery_kdf_salt", "wrapped_dek_recovery", "wrapped_dek_recovery_iv")
+                    for k in req:
+                        if not str(body.get(k) or "").strip():
+                            self._send_error(f"Missing required keystore field: {k}")
+                            return
+                    conn.execute(
+                        """INSERT INTO keystores (
+                               user_id, kdf_alg, kdf_iterations, kdf_salt,
+                               wrapped_dek_passphrase, wrapped_dek_passphrase_iv,
+                               recovery_kdf_iterations, recovery_kdf_salt,
+                               wrapped_dek_recovery, wrapped_dek_recovery_iv,
+                               key_epoch, updated_at
+                           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           ON CONFLICT(user_id) DO UPDATE SET
+                               kdf_alg=excluded.kdf_alg,
+                               kdf_iterations=excluded.kdf_iterations,
+                               kdf_salt=excluded.kdf_salt,
+                               wrapped_dek_passphrase=excluded.wrapped_dek_passphrase,
+                               wrapped_dek_passphrase_iv=excluded.wrapped_dek_passphrase_iv,
+                               recovery_kdf_iterations=excluded.recovery_kdf_iterations,
+                               recovery_kdf_salt=excluded.recovery_kdf_salt,
+                               wrapped_dek_recovery=excluded.wrapped_dek_recovery,
+                               wrapped_dek_recovery_iv=excluded.wrapped_dek_recovery_iv,
+                               key_epoch=excluded.key_epoch,
+                               updated_at=excluded.updated_at""",
+                        (
+                            sess["user_id"],
+                            "PBKDF2-SHA256",
+                            max(100_000, int(body.get("kdf_iterations", 310_000))),
+                            str(body["kdf_salt"]).strip(),
+                            str(body["wrapped_dek_passphrase"]).strip(),
+                            str(body["wrapped_dek_passphrase_iv"]).strip(),
+                            max(100_000, int(body.get("recovery_kdf_iterations", 310_000))),
+                            str(body["recovery_kdf_salt"]).strip(),
+                            str(body["wrapped_dek_recovery"]).strip(),
+                            str(body["wrapped_dek_recovery_iv"]).strip(),
+                            max(1, int(body.get("key_epoch", 1))),
+                            now_iso(),
+                        ),
+                    )
+                    store.log_event(conn, "keystore_updated", sess["user_id"], sess["user_id"], f"epoch={max(1, int(body.get('key_epoch', 1)))}")
+                    self._send_json({"ok": True, "key_epoch": max(1, int(body.get("key_epoch", 1)))})
+                    return
+
+                self._send_error("Not found.", 404)
+            except Exception as exc:
+                traceback.print_exc()
+                self._send_error(str(exc), 400)
+            finally:
+                conn.close()
+
+    return SyncHandler
+
+
+def run_sync_server(
+    host: str = "127.0.0.1",
+    port: int = 8750,
+    data_dir: str | None = None,
+    auto_first_admin: bool = True,
+    cors_origins: list[str] | None = None,
+    default_quota_mb: int = 250,
+    max_revisions: int = DEFAULT_MAX_REVISIONS,
+    trust_proxy: bool = False,
+) -> tuple[ThreadingHTTPServer, SyncStore]:
+    store = SyncStore(data_dir=data_dir, default_quota_bytes=default_quota_mb * 1024 * 1024, max_revisions=max_revisions)
+    handler = make_handler(
+        store,
+        auto_first_admin=auto_first_admin,
+        allowed_origins=set(cors_origins or []),
+        trust_proxy=trust_proxy,
+    )
+    server = ThreadingHTTPServer((host, port), handler)
+    return server, store
+
+
+def _env_flag(name: str, default: bool = False) -> bool:
+    val = os.environ.get(name, "").strip().lower()
+    if not val:
+        return default
+    return val in ("1", "true", "yes", "on")
+
+
+def main() -> None:
+    env_cors = [o.strip() for o in os.environ.get("SYNC_CORS_ORIGINS", "").split(",") if o.strip()]
+    parser = argparse.ArgumentParser(description="LifeLedger Zero-Knowledge E2EE Sync Server")
+    parser.add_argument("--host", default=os.environ.get("SYNC_HOST", "127.0.0.1"), help="Bind address (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("SYNC_PORT", "8750")), help="Port (default: 8750)")
+    parser.add_argument("--data-dir", default=os.environ.get("SYNC_SERVER_DATA_DIR") or None, help="Sync DB directory (default: data)")
+    parser.add_argument("--cors-origin", action="append", default=env_cors, help="Allowed origin for future iPhone PWA (repeatable)")
+    parser.add_argument("--quota-mb", type=int, default=int(os.environ.get("SYNC_QUOTA_MB", "250")), help="Per-user storage quota in MB (default: 250)")
+    parser.add_argument("--max-revisions", type=int, default=int(os.environ.get("SYNC_MAX_REVISIONS", str(DEFAULT_MAX_REVISIONS))), help="Encrypted revisions kept per user")
+    parser.add_argument("--no-auto-first-admin", action="store_true", default=_env_flag("SYNC_NO_AUTO_FIRST_ADMIN"), help="Require --create-admin even for the very first account")
+    parser.add_argument("--trust-proxy", action="store_true", default=_env_flag("SYNC_TRUST_PROXY"), help="Read CF-Connecting-IP / X-Forwarded-For behind Cloudflare Tunnel or reverse proxy")
+    parser.add_argument("--create-admin", metavar="USERNAME", help="Create or promote an admin account interactively")
+    args = parser.parse_args()
+
+    store = SyncStore(data_dir=args.data_dir, default_quota_bytes=args.quota_mb * 1024 * 1024, max_revisions=args.max_revisions)
+    if args.create_admin:
+        if not USERNAME_RE.match(args.create_admin):
+            raise SystemExit("Invalid username (3-32 chars: letters, numbers, ., _, -).")
+        pw = getpass.getpass(f"Password for admin '{args.create_admin}' (min 8 chars): ")
+        if len(pw) < 8:
+            raise SystemExit("Password must be at least 8 characters.")
+        res = store.create_admin_cli(args.create_admin, pw)
+        print(f"Admin ready: {res}")
+        return
+
+    server, st = run_sync_server(
+        host=args.host,
+        port=args.port,
+        data_dir=args.data_dir,
+        auto_first_admin=not args.no_auto_first_admin,
+        cors_origins=args.cors_origin,
+        default_quota_mb=args.quota_mb,
+        max_revisions=args.max_revisions,
+        trust_proxy=args.trust_proxy,
+    )
+    print(f"LifeLedger E2EE Sync Server listening on http://{args.host}:{args.port} (DB: {st.db_path})")
+    print("Web Console: http://" + args.host + f":{args.port}/")
+    print("Zero-knowledge mode: stores only opaque ciphertext, wrapped key envelopes, and account metadata.")
+    if args.trust_proxy:
+        print("Proxy mode enabled: reading client IP from CF-Connecting-IP / X-Forwarded-For.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping sync server...")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

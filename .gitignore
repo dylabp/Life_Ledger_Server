@@ -1,0 +1,12 @@
+# LifeLedger Sync Server — Git ignore rules
+data/
+sync_server/data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+.env
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
