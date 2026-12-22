@@ -15,9 +15,13 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+SERVER_VERSION = "0.2"
 PASSWORD_ITERATIONS = 210_000
-DEFAULT_QUOTA_BYTES = 250 * 1024 * 1024  # 250 MB per user
-DEFAULT_MAX_REVISIONS = 30
+DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–2048 MB in Admin)
+DEFAULT_QUOTA_BYTES = DEFAULT_QUOTA_MB * 1024 * 1024
+DEFAULT_MAX_REVISIONS = 30       # Oldest first pruning (customizable 1–200 in Admin)
+DEFAULT_MAX_BACKUPS = 3          # Max encrypted cloud backups per user (customizable 0–10 in Admin)
+DEFAULT_MAX_UPLOAD_MB = 256      # Max single HTTP upload body (customizable 10–2048 MB; Cloudflare free plan caps at 100 MB)
 SESSION_DAYS = 30
 
 _env_dir = os.environ.get("SYNC_SERVER_DATA_DIR", "").strip()
@@ -143,6 +147,28 @@ class SyncStore:
                 )"""
             )
             conn.execute(
+                """CREATE TABLE IF NOT EXISTS sync_backups (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    label TEXT NOT NULL DEFAULT '',
+                    key_epoch INTEGER NOT NULL DEFAULT 1,
+                    schema_version INTEGER NOT NULL DEFAULT 19,
+                    iv TEXT NOT NULL,
+                    aad TEXT NOT NULL,
+                    ciphertext TEXT NOT NULL,
+                    ciphertext_sha256 TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS server_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )"""
+            )
+            conn.execute(
                 """CREATE TABLE IF NOT EXISTS audit_log (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     event TEXT NOT NULL,
@@ -192,7 +218,76 @@ class SyncStore:
         finally:
             conn.close()
 
+    def get_settings(self, conn: sqlite3.Connection | None = None) -> dict[str, int]:
+        own = conn is None
+        c = self.connect() if own else conn
+        try:
+            rows = {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM server_settings").fetchall()}
+            def _gi(k: str, default: int, lo: int, hi: int) -> int:
+                try:
+                    return max(lo, min(hi, int(rows.get(k, default))))
+                except (TypeError, ValueError):
+                    return default
+            return {
+                "default_quota_mb": _gi("default_quota_mb", max(50, round(self.default_quota_bytes / (1024 * 1024))), 50, 2048),
+                "max_revisions": _gi("max_revisions", self.max_revisions, 1, 200),
+                "max_backups_per_user": _gi("max_backups_per_user", DEFAULT_MAX_BACKUPS, 0, 10),
+                "max_upload_mb": _gi("max_upload_mb", DEFAULT_MAX_UPLOAD_MB, 10, 2048),
+            }
+        finally:
+            if own:
+                c.close()
+
+    def update_settings(
+        self,
+        conn: sqlite3.Connection,
+        updates: dict[str, Any],
+        apply_quota_to_users: bool = False,
+    ) -> dict[str, Any]:
+        cur = self.get_settings(conn)
+        bounds = {
+            "default_quota_mb": (50, 2048),
+            "max_revisions": (1, 200),
+            "max_backups_per_user": (0, 10),
+            "max_upload_mb": (10, 2048),
+        }
+        for key, (lo, hi) in bounds.items():
+            if key in updates and updates[key] not in (None, ""):
+                val = int(updates[key])
+                if val < lo or val > hi:
+                    raise ValueError(f"{key} must be between {lo} and {hi}.")
+                cur[key] = val
+                conn.execute(
+                    "INSERT INTO server_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (key, str(val)),
+                )
+        pruned_revs = self.prune_all_revisions(conn, cur["max_revisions"])
+        updated_users = 0
+        if apply_quota_to_users:
+            rc = conn.execute("UPDATE users SET quota_bytes = ?", (cur["default_quota_mb"] * 1024 * 1024,))
+            updated_users = int(rc.rowcount or 0)
+        return {**cur, "pruned_revisions": pruned_revs, "updated_users": updated_users}
+
+    def prune_user_revisions(self, conn: sqlite3.Connection, user_id: int, max_revisions: int) -> int:
+        rows = conn.execute(
+            "SELECT rev FROM sync_blobs WHERE user_id = ? ORDER BY rev DESC LIMIT -1 OFFSET ?",
+            (user_id, max(1, int(max_revisions))),
+        ).fetchall()
+        if not rows:
+            return 0
+        revs = [int(r["rev"]) for r in rows]
+        placeholders = ",".join(["?"] * len(revs))
+        conn.execute(f"DELETE FROM sync_blobs WHERE user_id = ? AND rev IN ({placeholders})", (user_id, *revs))
+        return len(revs)
+
+    def prune_all_revisions(self, conn: sqlite3.Connection, max_revisions: int) -> int:
+        total = 0
+        for r in conn.execute("SELECT id FROM users").fetchall():
+            total += self.prune_user_revisions(conn, int(r["id"]), max_revisions)
+        return total
+
     def get_user_storage_bytes(self, conn: sqlite3.Connection, user_id: int) -> int:
         b1 = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_blobs WHERE user_id = ?", (user_id,)).fetchone()[0])
         b2 = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_attachments WHERE user_id = ?", (user_id,)).fetchone()[0])
-        return b1 + b2
+        b3 = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_backups WHERE user_id = ?", (user_id,)).fetchone()[0])
+        return b1 + b2 + b3

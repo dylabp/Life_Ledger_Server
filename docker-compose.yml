@@ -10,7 +10,7 @@ services:
       SYNC_HOST: "0.0.0.0"
       SYNC_PORT: "8750"
       SYNC_SERVER_DATA_DIR: "/data"
-      SYNC_QUOTA_MB: "250"
+      SYNC_QUOTA_MB: "1024"
       SYNC_MAX_REVISIONS: "30"
       SYNC_TRUST_PROXY: "1"
       SYNC_NO_AUTO_FIRST_ADMIN: "1"

@@ -110,6 +110,7 @@
       txt.textContent = "Online • " + (res.data.version || "v1");
       el("srv-version").textContent = res.data.version || "—";
       el("srv-max-rev").textContent = res.data.max_revisions != null ? String(res.data.max_revisions) : "—";
+      el("srv-max-bak").textContent = res.data.max_backups_per_user != null ? String(res.data.max_backups_per_user) : "—";
       el("srv-quota").textContent = res.data.default_quota_mb != null ? res.data.default_quota_mb + " MB" : "—";
     } catch (_) {
       dot.className = "dot offline";
@@ -199,11 +200,19 @@
 
   async function loadAdmin() {
     if (!state.token || !state.me || state.me.role !== "admin") return;
-    const [ovRes, uRes, aRes] = await Promise.all([
+    const [ovRes, uRes, aRes, sRes] = await Promise.all([
       api("GET", "/sync/v1/admin/overview"),
       api("GET", "/sync/v1/admin/users"),
       api("GET", "/sync/v1/admin/audit"),
+      api("GET", "/sync/v1/admin/settings"),
     ]);
+    if (sRes.ok && sRes.data.settings) {
+      const s = sRes.data.settings;
+      el("adm-quota-mb").value = String(s.default_quota_mb);
+      el("adm-max-revs").value = String(s.max_revisions);
+      el("adm-max-backups").value = String(s.max_backups_per_user);
+      el("adm-max-upload").value = String(s.max_upload_mb);
+    }
     if (ovRes.ok) {
       el("adm-total").textContent = String(ovRes.data.users.total || 0);
       el("adm-pending").textContent = String(ovRes.data.users.pending || 0);
@@ -283,6 +292,33 @@
   el("btn-mode-register").addEventListener("click", () => setAuthMode("register"));
   el("btn-refresh-me").addEventListener("click", () => { loadHealth(); loadAccount(); });
   el("btn-adm-refresh").addEventListener("click", () => loadAdmin());
+
+  document.querySelectorAll("[data-quota-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      el("adm-quota-mb").value = btn.dataset.quotaPreset;
+    });
+  });
+
+  el("adm-settings-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      default_quota_mb: Number(el("adm-quota-mb").value),
+      max_revisions: Number(el("adm-max-revs").value),
+      max_backups_per_user: Number(el("adm-max-backups").value),
+      max_upload_mb: Number(el("adm-max-upload").value),
+      apply_quota_to_users: Boolean(el("adm-apply-quota").checked),
+    };
+    const r = await api("PUT", "/sync/v1/admin/settings", payload);
+    if (!r.ok) return showAlert(r.data.error || "Could not save server limits.", "danger");
+    const st = r.data.settings || {};
+    showAlert(
+      "Saved limits: " + st.default_quota_mb + " MB quota, " + st.max_revisions + " max revs, " + st.max_backups_per_user + " max backups" +
+      (st.pruned_revisions ? " (pruned " + st.pruned_revisions + " oldest rev(s))" : "") + ".",
+      "secure"
+    );
+    await loadHealth();
+    await loadAdmin();
+  });
 
   el("btn-copy-url").addEventListener("click", async () => {
     try {

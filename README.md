@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v0.1`)
+# LifeLedger Sync Server (`v0.2`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone is free to self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v0.1`  
-**Companion Client App:** **[LifeLedger Desktop (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** *(optional zero-knowledge E2EE sync available on the experimental `ALPHA-CROSSPLAT` / `v2.3.A-alpha+` branch)*
+**Current Version:** `v0.2`  
+**Companion Client App:** **[LifeLedger Desktop (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** *(optional zero-knowledge E2EE sync available on the experimental `ALPHA-CROSSPLAT` / `v2.3.B-alpha+` branch)*
 
 Standalone, zero-dependency server app for syncing **LifeLedger** across your devices.
 
@@ -129,6 +129,6 @@ docker compose up -d --build
 ---
 
 ## 6. Source Code & Updates
-- **Server repository (`v0.1`):** [https://github.com/dylabp/Life_Ledger_Server](https://github.com/dylabp/Life_Ledger_Server)
+- **Server repository (`v0.2`):** [https://github.com/dylabp/Life_Ledger_Server](https://github.com/dylabp/Life_Ledger_Server)
 - **Desktop / Client repository:** [https://github.com/dylabp/Finance_manager](https://github.com/dylabp/Finance_manager)
 - Your `data/`, `.env`, `*.db*`, and logs are automatically ignored by `.gitignore`, so `git pull` updates never touch your encrypted server database.

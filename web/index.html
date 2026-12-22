@@ -17,7 +17,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-red">ALPHA 2.3</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v0.2</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -96,6 +96,7 @@
             <div class="kv"><span>E2EE Only</span><span id="srv-e2ee" class="badge badge-green">Yes</span></div>
             <div class="kv"><span>Shared Password</span><span id="srv-shared" class="badge badge-green">Disabled</span></div>
             <div class="kv"><span>Max Revisions / User</span><strong id="srv-max-rev" class="mono">—</strong></div>
+            <div class="kv"><span>Max Cloud Backups / User</span><strong id="srv-max-bak" class="mono">—</strong></div>
             <div class="kv"><span>Default Quota / User</span><strong id="srv-quota" class="mono">—</strong></div>
           </div>
         </div>
@@ -180,6 +181,45 @@
             <tbody id="adm-users-tbody"></tbody>
           </table>
         </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Server Storage &amp; Sync Limits</h3>
+            <div class="muted small">Customize max sync quota (1–2 GB recommended), revision history (prunes oldest first), and cloud backups</div>
+          </div>
+        </div>
+        <form id="adm-settings-form" class="grid-2">
+          <label class="field">
+            <span>Max Storage Quota per User (MB) — 50 to 2048 MB (2 GB)</span>
+            <input type="number" id="adm-quota-mb" min="50" max="2048" step="1" required />
+            <div class="preset-row">
+              <button type="button" class="btn btn-ghost btn-xs" data-quota-preset="1024">1 GB</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-quota-preset="1536">1.5 GB</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-quota-preset="2048">2 GB</button>
+            </div>
+          </label>
+          <label class="field">
+            <span>Max Sync Revisions per User (1–200, clears oldest first)</span>
+            <input type="number" id="adm-max-revs" min="1" max="200" step="1" required />
+          </label>
+          <label class="field">
+            <span>Max Cloud Backups per User (0–10, default 3)</span>
+            <input type="number" id="adm-max-backups" min="0" max="10" step="1" required />
+          </label>
+          <label class="field">
+            <span>Max Single Upload Body (MB, 10–2048)</span>
+            <input type="number" id="adm-max-upload" min="10" max="2048" step="1" required />
+          </label>
+          <div class="field-full">
+            <label class="check-row"><input type="checkbox" id="adm-apply-quota" checked /> Apply new storage quota to all existing users immediately</label>
+            <p class="footnote">Note: Cloudflare Tunnel's free tier caps individual HTTP requests at 100 MB, even when total user quota is 1–2 GB.</p>
+          </div>
+          <div class="field-full">
+            <button type="submit" class="btn btn-primary btn-sm">Save Server Limits</button>
+          </div>
+        </form>
       </div>
 
       <div class="card mt-16">

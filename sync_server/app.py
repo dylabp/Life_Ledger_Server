@@ -42,8 +42,11 @@ CSP_HEADER = (
 )
 
 from .db import (
+    DEFAULT_MAX_BACKUPS,
     DEFAULT_MAX_REVISIONS,
     DEFAULT_QUOTA_BYTES,
+    DEFAULT_QUOTA_MB,
+    SERVER_VERSION,
     SESSION_DAYS,
     SyncStore,
     hash_password,
@@ -57,6 +60,7 @@ SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 BLOB_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{4,96}$")
 
 ALLOWED_BLOB_KEYS = {"base_rev", "key_epoch", "schema_version", "iv", "aad", "ciphertext", "ciphertext_sha256"}
+ALLOWED_BACKUP_KEYS = {"label", "replace_oldest", "key_epoch", "schema_version", "iv", "aad", "ciphertext", "ciphertext_sha256"}
 ALLOWED_ATTACHMENT_KEYS = {"key_epoch", "iv", "aad", "ciphertext", "ciphertext_sha256"}
 ALLOWED_KEYSTORE_KEYS = {
     "kdf_alg",
@@ -103,7 +107,7 @@ def make_handler(
     origins = allowed_origins or set()
 
     class SyncHandler(BaseHTTPRequestHandler):
-        server_version = "LifeLedgerSync/0.2-alpha"
+        server_version = f"LifeLedgerSync/{SERVER_VERSION}"
 
         def log_message(self, format: str, *args: Any) -> None:
             return
@@ -157,7 +161,12 @@ def make_handler(
                 payload.update(extra)
             self._send_json(payload, status=status)
 
-        def _read_json(self, max_bytes: int = 35 * 1024 * 1024) -> dict[str, Any]:
+        def _read_json(self, max_bytes: int | None = None) -> dict[str, Any]:
+            if max_bytes is None:
+                try:
+                    max_bytes = store.get_settings()["max_upload_mb"] * 1024 * 1024
+                except Exception:
+                    max_bytes = 256 * 1024 * 1024
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0:
                 return {}
@@ -236,14 +245,17 @@ def make_handler(
             conn = store.connect()
             try:
                 if path == "/sync/v1/health":
+                    cfg = store.get_settings(conn)
                     self._send_json({
                         "ok": True,
                         "service": "LifeLedger E2EE Sync Relay",
-                        "version": "0.2-alpha",
+                        "version": SERVER_VERSION,
                         "e2ee_only": True,
                         "shared_password": False,
-                        "max_revisions": store.max_revisions,
-                        "default_quota_mb": round(store.default_quota_bytes / (1024 * 1024)),
+                        "max_revisions": cfg["max_revisions"],
+                        "max_backups_per_user": cfg["max_backups_per_user"],
+                        "default_quota_mb": cfg["default_quota_mb"],
+                        "max_upload_mb": cfg["max_upload_mb"],
                     })
                     return
 
@@ -338,6 +350,40 @@ def make_handler(
                     self._send_json({"blob": dict(row)})
                     return
 
+                if path == "/sync/v1/backups":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    cfg = store.get_settings(conn)
+                    rows = conn.execute(
+                        """SELECT id, label, key_epoch, schema_version, ciphertext_sha256, size_bytes, created_at
+                           FROM sync_backups WHERE user_id = ? ORDER BY id DESC""",
+                        (sess["user_id"],),
+                    ).fetchall()
+                    self._send_json({
+                        "backups": [dict(r) for r in rows],
+                        "count": len(rows),
+                        "max_backups": cfg["max_backups_per_user"],
+                    })
+                    return
+
+                m_bak = re.fullmatch(r"/sync/v1/backups/(\d+)", path)
+                if m_bak:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    bid = int(m_bak.group(1))
+                    row = conn.execute(
+                        """SELECT id, label, key_epoch, schema_version, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at
+                           FROM sync_backups WHERE user_id = ? AND id = ?""",
+                        (sess["user_id"], bid),
+                    ).fetchone()
+                    if not row:
+                        self._send_error("Backup not found.", 404)
+                        return
+                    self._send_json({"backup": dict(row)})
+                    return
+
                 m_att = re.fullmatch(r"/sync/v1/attachments/([a-zA-Z0-9._-]{4,96})", path)
                 if m_att:
                     sess = self._require_user(conn)
@@ -368,12 +414,20 @@ def make_handler(
                     active_sessions = int(conn.execute("SELECT COUNT(*) FROM sessions WHERE revoked_at = '' AND expires_at >= ?", (now_iso(),)).fetchone()[0])
                     blob_bytes = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_blobs").fetchone()[0])
                     att_bytes = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_attachments").fetchone()[0])
+                    bak_bytes = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_backups").fetchone()[0])
                     self._send_json({
                         "users": counts,
                         "active_sessions": active_sessions,
-                        "total_storage_bytes": blob_bytes + att_bytes,
+                        "total_storage_bytes": blob_bytes + att_bytes + bak_bytes,
                         "metadata_only": True,
                     })
+                    return
+
+                if path == "/sync/v1/admin/settings":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    self._send_json({"settings": store.get_settings(conn), "metadata_only": True})
                     return
 
                 if path == "/sync/v1/admin/users":
@@ -388,7 +442,9 @@ def make_handler(
                                   (SELECT COALESCE(MAX(b.rev), 0) FROM sync_blobs b WHERE b.user_id = u.id) AS latest_rev,
                                   (SELECT COUNT(*) FROM sync_blobs b WHERE b.user_id = u.id) AS blob_count,
                                   (SELECT COALESCE(SUM(b.size_bytes), 0) FROM sync_blobs b WHERE b.user_id = u.id) +
-                                  (SELECT COALESCE(SUM(a.size_bytes), 0) FROM sync_attachments a WHERE a.user_id = u.id) AS storage_bytes
+                                  (SELECT COALESCE(SUM(k.size_bytes), 0) FROM sync_backups k WHERE k.user_id = u.id) +
+                                  (SELECT COALESCE(SUM(a.size_bytes), 0) FROM sync_attachments a WHERE a.user_id = u.id) AS storage_bytes,
+                                  (SELECT COUNT(*) FROM sync_backups k WHERE k.user_id = u.id) AS backup_count
                            FROM users u
                            ORDER BY CASE u.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, u.id ASC""",
                         (now_iso(),),
@@ -447,10 +503,11 @@ def make_handler(
                         role = "admin" if is_first_admin else "user"
                         status = "approved" if is_first_admin else "pending"
                         approved_at = ts if is_first_admin else ""
+                        cfg = store.get_settings(conn)
                         cur = conn.execute(
                             """INSERT INTO users (username, password_salt, password_hash, password_iters, role, status, quota_bytes, created_at, approved_at)
                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                            (username, salt, p_hash, iters, role, status, store.default_quota_bytes, ts, approved_at),
+                            (username, salt, p_hash, iters, role, status, cfg["default_quota_mb"] * 1024 * 1024, ts, approved_at),
                         )
                         uid = int(cur.lastrowid)
                         store.log_event(conn, "register_admin_bootstrap" if is_first_admin else "register_pending", uid, uid, username)
@@ -601,12 +658,9 @@ def make_handler(
                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                             (sess["user_id"], new_rev, sess["device_id"], key_epoch, schema_ver, iv, aad, ct, actual_sha, size_bytes, ts),
                         )
-                        # Keep only the latest max_revisions per user
-                        conn.execute(
-                            """DELETE FROM sync_blobs
-                               WHERE user_id = ? AND rev <= ?""",
-                            (sess["user_id"], new_rev - store.max_revisions),
-                        )
+                        # Keep only the latest max_revisions per user (oldest first)
+                        live_max_rev = store.get_settings(conn)["max_revisions"]
+                        store.prune_user_revisions(conn, sess["user_id"], live_max_rev)
                         conn.execute("UPDATE users SET last_sync_at = ? WHERE id = ?", (ts, sess["user_id"]))
                         conn.execute("COMMIT")
                     except Exception:
@@ -614,6 +668,78 @@ def make_handler(
                         raise
                     self._send_json(
                         {"ok": True, "rev": new_rev, "size_bytes": size_bytes, "ciphertext_sha256": actual_sha, "created_at": ts},
+                        201,
+                    )
+                    return
+
+                if path == "/sync/v1/backups":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    extra_keys = set(body.keys()) - ALLOWED_BACKUP_KEYS
+                    if extra_keys:
+                        self._send_error(f"Rejected unexpected non-opaque fields: {', '.join(sorted(extra_keys))}", 400)
+                        return
+                    iv = str(body.get("iv") or "").strip()
+                    aad = str(body.get("aad") or "").strip()
+                    ct = str(body.get("ciphertext") or "").strip()
+                    sha = str(body.get("ciphertext_sha256") or "").strip().lower()
+                    label = str(body.get("label") or "").strip()[:64]
+                    replace_oldest = bool(body.get("replace_oldest", False))
+                    if not iv or not aad or not ct or not SHA256_RE.match(sha):
+                        self._send_error("Missing or invalid opaque encrypted backup fields.")
+                        return
+                    actual_sha = hashlib.sha256(ct.encode("utf-8")).hexdigest()
+                    if not hmac.compare_digest(actual_sha, sha):
+                        self._send_error("Backup ciphertext SHA-256 mismatch.", 400)
+                        return
+                    size_bytes = len(ct.encode("utf-8"))
+                    key_epoch = max(1, int(body.get("key_epoch", 1)))
+                    schema_ver = max(1, int(body.get("schema_version", 19)))
+
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        cfg = store.get_settings(conn)
+                        max_b = cfg["max_backups_per_user"]
+                        if max_b <= 0:
+                            conn.execute("ROLLBACK")
+                            self._send_error("Cloud backups are disabled by the server admin.", 403)
+                            return
+                        existing_rows = conn.execute(
+                            "SELECT id, size_bytes FROM sync_backups WHERE user_id = ? ORDER BY id ASC",
+                            (sess["user_id"],),
+                        ).fetchall()
+                        if len(existing_rows) >= max_b:
+                            if not replace_oldest:
+                                conn.execute("ROLLBACK")
+                                self._send_error(
+                                    f"Maximum of {max_b} cloud backup(s) reached. Delete an old backup or choose Replace Oldest.",
+                                    409,
+                                    {"count": len(existing_rows), "max_backups": max_b},
+                                )
+                                return
+                            drop_n = len(existing_rows) - max_b + 1
+                            for dr in existing_rows[:drop_n]:
+                                conn.execute("DELETE FROM sync_backups WHERE id = ? AND user_id = ?", (dr["id"], sess["user_id"]))
+                        used = max(0, store.get_user_storage_bytes(conn, sess["user_id"]))
+                        if used + size_bytes > int(sess["quota_bytes"]):
+                            conn.execute("ROLLBACK")
+                            self._send_error("Storage quota exceeded.", 413, {"storage_bytes": used, "quota_bytes": int(sess["quota_bytes"])})
+                            return
+                        ts = now_iso()
+                        cur = conn.execute(
+                            """INSERT INTO sync_backups (user_id, label, key_epoch, schema_version, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (sess["user_id"], label or f"Backup {ts[:10]}", key_epoch, schema_ver, iv, aad, ct, actual_sha, size_bytes, ts),
+                        )
+                        bid = int(cur.lastrowid)
+                        store.log_event(conn, "backup_uploaded", sess["user_id"], sess["user_id"], f"id={bid} size={size_bytes}")
+                        conn.execute("COMMIT")
+                    except Exception:
+                        conn.execute("ROLLBACK")
+                        raise
+                    self._send_json(
+                        {"ok": True, "id": bid, "label": label or f"Backup {ts[:10]}", "size_bytes": size_bytes, "max_backups": max_b, "created_at": ts},
                         201,
                     )
                     return
@@ -753,6 +879,52 @@ def make_handler(
                     self._send_json({"ok": True, "key_epoch": max(1, int(body.get("key_epoch", 1)))})
                     return
 
+                if path == "/sync/v1/admin/settings":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    try:
+                        apply_all = bool(body.get("apply_quota_to_users", False))
+                        res = store.update_settings(conn, body, apply_quota_to_users=apply_all)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(
+                        conn,
+                        "admin_settings_updated",
+                        adm["user_id"],
+                        None,
+                        f"quota={res['default_quota_mb']}MB revs={res['max_revisions']} backups={res['max_backups_per_user']} pruned={res['pruned_revisions']}",
+                    )
+                    self._send_json({"ok": True, "settings": res})
+                    return
+
+                self._send_error("Not found.", 404)
+            except Exception as exc:
+                traceback.print_exc()
+                self._send_error(str(exc), 400)
+            finally:
+                conn.close()
+
+        def do_DELETE(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            conn = store.connect()
+            try:
+                m_bak = re.fullmatch(r"/sync/v1/backups/(\d+)", path)
+                if m_bak:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    bid = int(m_bak.group(1))
+                    row = conn.execute("SELECT id FROM sync_backups WHERE id = ? AND user_id = ?", (bid, sess["user_id"])).fetchone()
+                    if not row:
+                        self._send_error("Backup not found.", 404)
+                        return
+                    conn.execute("DELETE FROM sync_backups WHERE id = ? AND user_id = ?", (bid, sess["user_id"]))
+                    store.log_event(conn, "backup_deleted", sess["user_id"], sess["user_id"], f"id={bid}")
+                    self._send_json({"ok": True, "deleted_id": bid})
+                    return
                 self._send_error("Not found.", 404)
             except Exception as exc:
                 traceback.print_exc()
@@ -769,7 +941,7 @@ def run_sync_server(
     data_dir: str | None = None,
     auto_first_admin: bool = True,
     cors_origins: list[str] | None = None,
-    default_quota_mb: int = 250,
+    default_quota_mb: int = DEFAULT_QUOTA_MB,
     max_revisions: int = DEFAULT_MAX_REVISIONS,
     trust_proxy: bool = False,
 ) -> tuple[ThreadingHTTPServer, SyncStore]:
@@ -798,7 +970,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=int(os.environ.get("SYNC_PORT", "8750")), help="Port (default: 8750)")
     parser.add_argument("--data-dir", default=os.environ.get("SYNC_SERVER_DATA_DIR") or None, help="Sync DB directory (default: data)")
     parser.add_argument("--cors-origin", action="append", default=env_cors, help="Allowed origin for future iPhone PWA (repeatable)")
-    parser.add_argument("--quota-mb", type=int, default=int(os.environ.get("SYNC_QUOTA_MB", "250")), help="Per-user storage quota in MB (default: 250)")
+    parser.add_argument("--quota-mb", type=int, default=int(os.environ.get("SYNC_QUOTA_MB", str(DEFAULT_QUOTA_MB))), help="Per-user storage quota in MB (default: 1024 = 1 GB)")
     parser.add_argument("--max-revisions", type=int, default=int(os.environ.get("SYNC_MAX_REVISIONS", str(DEFAULT_MAX_REVISIONS))), help="Encrypted revisions kept per user")
     parser.add_argument("--no-auto-first-admin", action="store_true", default=_env_flag("SYNC_NO_AUTO_FIRST_ADMIN"), help="Require --create-admin even for the very first account")
     parser.add_argument("--trust-proxy", action="store_true", default=_env_flag("SYNC_TRUST_PROXY"), help="Read CF-Connecting-IP / X-Forwarded-For behind Cloudflare Tunnel or reverse proxy")
