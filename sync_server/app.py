@@ -54,6 +54,15 @@ from .db import (
     now_iso,
     verify_password,
 )
+from .updater import (
+    apply_update_zip_base64,
+    checkout_commit,
+    get_updater_status,
+    init_git_repo,
+    pull_latest,
+    reset_local_code,
+    sync_from_github_zip,
+)
 
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -430,6 +439,15 @@ def make_handler(
                     self._send_json({"settings": store.get_settings(conn), "metadata_only": True})
                     return
 
+                if path == "/sync/v1/admin/updates/status":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    qs = parse_qs(parsed.query)
+                    do_fetch = (qs.get("fetch", ["0"])[0] in ("1", "true", "yes"))
+                    self._send_json(get_updater_status(store, fetch=do_fetch))
+                    return
+
                 if path == "/sync/v1/admin/users":
                     adm = self._require_admin(conn)
                     if not adm:
@@ -780,6 +798,58 @@ def make_handler(
                         (sess["user_id"], bid, max(1, int(body.get("key_epoch", 1))), iv, aad, ct, actual_sha, size_bytes, now_iso()),
                     )
                     self._send_json({"ok": True, "blob_id": bid, "size_bytes": size_bytes}, 201)
+                    return
+
+                # --- ADMIN-ONLY SERVER UPDATER (GIT / DIRECT CLOUD / DROP-IN ZIP / RESTART) ---
+                if path.startswith("/sync/v1/admin/updates/"):
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    sub = path[len("/sync/v1/admin/updates/"):]
+                    try:
+                        if sub == "git-init":
+                            res = init_git_repo(store, branch=str(body.get("branch") or "main"))
+                        elif sub == "git-pull":
+                            res = pull_latest(store, branch=str(body.get("branch") or "main"), force_clean=bool(body.get("force_clean")))
+                        elif sub == "git-clean":
+                            res = reset_local_code(store)
+                        elif sub == "git-checkout":
+                            res = checkout_commit(store, sha=str(body.get("sha") or ""), force_clean=bool(body.get("force_clean")))
+                        elif sub == "cloud-sync":
+                            res = sync_from_github_zip(store, branch=str(body.get("branch") or "main"))
+                        elif sub == "upload-zip":
+                            res = apply_update_zip_base64(store, str(body.get("zip_base64") or ""))
+                        elif sub == "restart":
+                            import sys as _sys
+                            store.log_event(conn, "admin_server_restart", adm["user_id"], None, "Restart requested via updater")
+                            self._send_json({"ok": True, "restarting": True, "message": "Restarting LifeLedger Sync Server..."})
+
+                            def _do_restart() -> None:
+                                time.sleep(0.45)
+                                cmd = [_sys.executable, "-m", "sync_server.app", *_sys.argv[1:]]
+                                cwd = str(Path(__file__).resolve().parent.parent)
+                                if os.name == "posix":
+                                    try:
+                                        os.chdir(cwd)
+                                        os.execv(_sys.executable, cmd)
+                                    except Exception:
+                                        pass
+                                try:
+                                    import subprocess as _sp
+                                    _sp.Popen(cmd, cwd=cwd, start_new_session=True)
+                                except Exception:
+                                    pass
+                                os._exit(0)
+
+                            threading.Thread(target=_do_restart, daemon=True).start()
+                            return
+                        else:
+                            self._send_error("Not found.", 404)
+                            return
+                        store.log_event(conn, f"admin_update_{sub.replace('-', '_')}", adm["user_id"], None, str(res.get("head_short") or res.get("updated_count") or ""))
+                        self._send_json(res)
+                    except Exception as exc:
+                        self._send_error(str(exc), 400)
                     return
 
                 # --- ADMIN ACTIONS (ACCOUNT & SESSION MANAGEMENT ONLY) ---

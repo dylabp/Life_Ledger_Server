@@ -198,8 +198,95 @@
     if (isAdmin && state.activeTab === "admin") loadAdmin();
   }
 
+  let latestUpdaterStatus = null;
+
+  async function loadUpdaterStatus(fetchRemote) {
+    if (!state.token || !state.me || state.me.role !== "admin") return;
+    const res = await api("GET", "/sync/v1/admin/updates/status" + (fetchRemote ? "?fetch=1" : ""));
+    if (!res.ok) return;
+    const u = res.data;
+    latestUpdaterStatus = u;
+    const box = el("upd-status-box");
+    const meta = el("upd-git-meta");
+    el("btn-upd-git-pull").classList.toggle("hidden", !u.is_git_repo);
+    el("btn-upd-git-init").classList.toggle("hidden", !(u.git_available && !u.is_git_repo));
+    el("btn-upd-git-clean").classList.toggle("hidden", !(u.is_git_repo && u.dirty));
+
+    if (u.in_docker) {
+      box.className = "banner banner-warn";
+      box.textContent = "Running inside Docker — updating files in-place works, but pulling the latest image & restarting the container is recommended for persistent upgrades.";
+    } else if (u.fetch_error) {
+      box.className = "banner banner-danger";
+      box.textContent = "Fetch warning: " + u.fetch_error;
+    } else if (u.update_available) {
+      box.className = "banner banner-warn";
+      box.textContent = "Update available on " + u.branch + ": " + u.behind + " new commit(s) (" + u.head_short + " → " + u.tip_short + " — " + u.tip_subject + ").";
+    } else if (u.is_git_repo && u.dirty) {
+      box.className = "banner banner-warn";
+      box.textContent = "Local code edits detected: " + (u.dirty_files || []).join(", ") + ". data/ & .env are safe.";
+    } else if (u.message) {
+      box.className = "banner banner-info";
+      box.textContent = u.message;
+    } else {
+      box.className = "banner banner-secure";
+      box.textContent = "Up to date on " + (u.branch || "main") + (u.head_short ? " (" + u.head_short + ")" : "") + ".";
+    }
+
+    meta.textContent = u.is_git_repo
+      ? "Branch: " + u.branch + " • HEAD: " + u.head_short + (u.tip_short ? " • Origin: " + u.tip_short : "")
+      : (u.git_available ? "Not a Git checkout yet — connect or use Direct Cloud / ZIP." : "Git CLI not installed — use Direct Cloud / ZIP.");
+
+    const wrap = el("upd-commits-wrap");
+    const tbody = el("upd-commits-tbody");
+    const commits = u.commits || [];
+    wrap.classList.toggle("hidden", !commits.length);
+    tbody.innerHTML = commits.map((cm) => (
+      "<tr>" +
+      '<td><code>' + esc(cm.short) + "</code>" + (cm.is_head ? ' <span class="badge badge-green">HEAD</span>' : "") + "</td>" +
+      "<td><strong>" + esc(cm.subject) + "</strong>" + (cm.refs ? '<div class="muted small">' + esc(cm.refs) + "</div>" : "") + "</td>" +
+      '<td class="mono small muted">' + esc(cm.date) + "</td>" +
+      '<td class="right">' + (cm.is_head ? '<span class="muted small">Current</span>' : '<button type="button" class="btn btn-ghost btn-xs" data-upd-rollback="' + esc(cm.sha) + '" data-upd-short="' + esc(cm.short) + '">↩ Rollback</button>') + "</td>" +
+      "</tr>"
+    )).join("");
+    tbody.querySelectorAll("[data-upd-rollback]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const sha = btn.dataset.updRollback;
+        const sh = btn.dataset.updShort;
+        if (!window.confirm("Roll back server code to " + sh + "? A consistent SQLite backup runs first; data/ & .env stay untouched.")) return;
+        const r = await api("POST", "/sync/v1/admin/updates/git-checkout", { sha, force_clean: Boolean(latestUpdaterStatus && latestUpdaterStatus.dirty) });
+        if (!r.ok) return showAlert(r.data.error || "Rollback failed.", "danger");
+        showAlert(r.data.message || "Rolled back!", "secure");
+        loadUpdaterStatus(false);
+      });
+    });
+  }
+
+  async function uploadZipPackage(file) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".zip")) return showAlert("Please choose a .zip update package.", "warn");
+    if (!window.confirm('Apply update package "' + file.name + '"? A SQLite backup runs first; data/, .env, *.db*, and *.log are automatically skipped.')) return;
+    showAlert("Uploading and applying " + file.name + "...", "info");
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const r = await api("POST", "/sync/v1/admin/updates/upload-zip", { zip_base64: String(reader.result || "") });
+      if (!r.ok) return showAlert(r.data.error || "Package update failed.", "danger");
+      showAlert(r.data.message || "Package applied!", "secure");
+      loadUpdaterStatus(false);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function triggerServerRestart() {
+    if (!window.confirm("Restart the LifeLedger Sync Server now? Connected clients will reconnect automatically in ~2 seconds.")) return;
+    const r = await api("POST", "/sync/v1/admin/updates/restart", {});
+    if (!r.ok) return showAlert(r.data.error || "Restart failed.", "danger");
+    showAlert("Restarting server... refreshing status shortly.", "info");
+    setTimeout(() => { loadHealth(); loadAccount(); }, 2500);
+  }
+
   async function loadAdmin() {
     if (!state.token || !state.me || state.me.role !== "admin") return;
+    loadUpdaterStatus(false);
     const [ovRes, uRes, aRes, sRes] = await Promise.all([
       api("GET", "/sync/v1/admin/overview"),
       api("GET", "/sync/v1/admin/users"),
@@ -292,6 +379,58 @@
   el("btn-mode-register").addEventListener("click", () => setAuthMode("register"));
   el("btn-refresh-me").addEventListener("click", () => { loadHealth(); loadAccount(); });
   el("btn-adm-refresh").addEventListener("click", () => loadAdmin());
+
+  // Admin-only Updater bindings
+  el("btn-upd-check").addEventListener("click", async () => {
+    showAlert("Checking GitHub for server updates...", "info");
+    await loadUpdaterStatus(true);
+    showAlert("Update check complete.", "secure");
+  });
+  el("btn-upd-restart").addEventListener("click", () => triggerServerRestart());
+  el("btn-upd-git-pull").addEventListener("click", async () => {
+    const isDirty = Boolean(latestUpdaterStatus && latestUpdaterStatus.dirty);
+    if (!window.confirm("Pull latest server code from GitHub (main)?\n\nA SQLite backup runs first; data/ & .env stay untouched.")) return;
+    const r = await api("POST", "/sync/v1/admin/updates/git-pull", { branch: "main", force_clean: isDirty });
+    if (!r.ok) return showAlert(r.data.error || "Git update failed.", "danger");
+    showAlert(r.data.message || "Updated via Git!", "secure");
+    loadUpdaterStatus(false);
+  });
+  el("btn-upd-git-init").addEventListener("click", async () => {
+    if (!window.confirm("Connect this folder to github.com/dylabp/Life_Ledger_Server (main)?\n\ndata/ & .env will be auto-excluded and backed up first.")) return;
+    const r = await api("POST", "/sync/v1/admin/updates/git-init", { branch: "main" });
+    if (!r.ok) return showAlert(r.data.error || "Git connect failed.", "danger");
+    showAlert(r.data.message || "Connected to GitHub!", "secure");
+    loadUpdaterStatus(false);
+  });
+  el("btn-upd-git-clean").addEventListener("click", async () => {
+    if (!window.confirm("Reset local tracked code files to HEAD? data/ & .env are NOT touched.")) return;
+    const r = await api("POST", "/sync/v1/admin/updates/git-clean", {});
+    if (!r.ok) return showAlert(r.data.error || "Reset failed.", "danger");
+    showAlert(r.data.message || "Code reset cleanly!", "secure");
+    loadUpdaterStatus(false);
+  });
+  el("btn-upd-cloud").addEventListener("click", async () => {
+    if (!window.confirm("Download & install the latest main branch directly from GitHub?\n\nWorks even without Git installed. data/ & .env stay untouched.")) return;
+    showAlert("Downloading latest server archive from GitHub...", "info");
+    const r = await api("POST", "/sync/v1/admin/updates/cloud-sync", { branch: "main" });
+    if (!r.ok) return showAlert(r.data.error || "Cloud update failed.", "danger");
+    showAlert(r.data.message || "Updated from GitHub!", "secure");
+    loadUpdaterStatus(false);
+  });
+  const dz = el("upd-dropzone");
+  const zipIn = el("upd-zip-input");
+  dz.addEventListener("click", () => zipIn.click());
+  dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
+  dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+  dz.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dz.classList.remove("dragover");
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) uploadZipPackage(e.dataTransfer.files[0]);
+  });
+  zipIn.addEventListener("change", () => {
+    if (zipIn.files && zipIn.files[0]) uploadZipPackage(zipIn.files[0]);
+    zipIn.value = "";
+  });
 
   document.querySelectorAll("[data-quota-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {

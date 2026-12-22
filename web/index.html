@@ -17,7 +17,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v0.2</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v0.3</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -220,6 +220,46 @@
             <button type="submit" class="btn btn-primary btn-sm">Save Server Limits</button>
           </div>
         </form>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Auto Updater <span class="badge badge-blue">Admin Only</span></h3>
+            <div class="muted small">Update from <code>github.com/dylabp/Life_Ledger_Server</code> via Git, Direct Cloud, or Drop-In ZIP package — always backs up <code>sync_server.db</code> first</div>
+          </div>
+          <div class="actions-cell">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-upd-check">↻ Check for Updates</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-upd-restart">↻ Restart Server</button>
+          </div>
+        </div>
+        <div id="upd-status-box" class="banner banner-info hidden"></div>
+        <div class="grid-2">
+          <div class="subcard">
+            <div class="subcard-title">Git &amp; Direct Cloud Update</div>
+            <div class="muted small" id="upd-git-meta">Click Check for Updates to inspect repository status.</div>
+            <div class="actions-row mt-8" id="upd-actions">
+              <button type="button" class="btn btn-primary btn-sm hidden" id="btn-upd-git-pull">⬇ Update via Git</button>
+              <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-upd-git-init">🔗 Connect to GitHub</button>
+              <button type="button" class="btn btn-danger btn-sm hidden" id="btn-upd-git-clean">Reset Local Code</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-upd-cloud">☁ Direct Cloud Update</button>
+            </div>
+          </div>
+          <div class="subcard">
+            <div class="subcard-title">Drop-In ZIP Package Updater</div>
+            <div class="dropzone" id="upd-dropzone">
+              <div><strong>Drop <code>.zip</code> update package here</strong> or click to browse</div>
+              <div class="muted small">Safely skips <code>data/</code>, <code>.env</code>, <code>*.db*</code>, and <code>*.log</code></div>
+              <input type="file" id="upd-zip-input" accept=".zip" class="hidden" />
+            </div>
+          </div>
+        </div>
+        <div class="table-wrap scroll-y mt-16 hidden" id="upd-commits-wrap">
+          <table>
+            <thead><tr><th>Commit</th><th>Message</th><th>Date</th><th class="right">Action</th></tr></thead>
+            <tbody id="upd-commits-tbody"></tbody>
+          </table>
+        </div>
       </div>
 
       <div class="card mt-16">

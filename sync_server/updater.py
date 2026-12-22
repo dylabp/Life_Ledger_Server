@@ -1,0 +1,444 @@
+"""Safe admin-only updater for Life_Ledger_Server (Git, Direct Cloud, or Drop-In ZIP).
+
+Pure Python stdlib. Always takes a consistent SQLite online backup before
+applying any update and strictly protects data/, .env, databases, and logs.
+"""
+
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import io
+import os
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess
+import urllib.request
+import zipfile
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from .db import SyncStore
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+REPO_DISPLAY = "github.com/dylabp/Life_Ledger_Server"
+REPO_HTTPS = "https://github.com/dylabp/Life_Ledger_Server.git"
+REPO_ZIP_URL = "https://codeload.github.com/dylabp/Life_Ledger_Server/zip/refs/heads/{branch}"
+ALLOWED_BRANCHES = ("main",)
+SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+SAFE_BRANCH_RE = re.compile(r"^[a-zA-Z0-9._/-]{1,48}$")
+
+SKIP_DIRS = {"data", ".git", "__pycache__"}
+SKIP_FILES = {".env"}
+SKIP_SUFFIXES = (".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".log", ".pyc", ".pyo")
+EXEC_FILES = {"run-server.sh", "setup-admin.sh"}
+
+
+def _git(args: list[str], timeout: int = 25) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-c", "core.fileMode=false", *args],
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def _is_git_repo() -> bool:
+    return (PROJECT_ROOT / ".git").exists()
+
+
+def _clear_pycache() -> None:
+    for p in list(PROJECT_ROOT.rglob("__pycache__")):
+        if ".git" in p.parts or "data" in p.parts:
+            continue
+        try:
+            shutil.rmtree(p)
+        except OSError:
+            pass
+
+
+def _dirty_code_files() -> list[str]:
+    res = _git(["diff", "--ignore-cr-at-eol", "--name-only"])
+    staged = _git(["diff", "--cached", "--ignore-cr-at-eol", "--name-only"])
+    names: set[str] = set()
+    for out in (res.stdout or "", staged.stdout or ""):
+        for ln in out.splitlines():
+            p = ln.strip()
+            if not p:
+                continue
+            if p.startswith("data/") or p == ".env" or "__pycache__" in p or p.endswith(SKIP_SUFFIXES):
+                continue
+            names.add(p)
+    return sorted(names)
+
+
+def _prepare_clean_worktree(force_clean: bool) -> None:
+    dirty = _dirty_code_files()
+    if not dirty:
+        _clear_pycache()
+        return
+    if not force_clean:
+        sample = ", ".join(dirty[:4])
+        more = f" (+{len(dirty) - 4} more)" if len(dirty) > 4 else ""
+        raise RuntimeError(
+            f"Uncommitted local code edits detected ({sample}{more}). "
+            "Use 'Reset Local Code' or confirm Force Update to overwrite code files (data/ & .env stay safe)."
+        )
+    _clear_pycache()
+    _git(["reset", "--hard", "HEAD"])
+
+
+def _ensure_local_excludes() -> None:
+    excl = PROJECT_ROOT / ".git" / "info" / "exclude"
+    excl.parent.mkdir(parents=True, exist_ok=True)
+    existing = excl.read_text(encoding="utf-8", errors="ignore") if excl.is_file() else ""
+    must_have = ["data/", ".env", "*.db", "*.db-wal", "*.db-shm", "*.sqlite", "*.sqlite3", "*.log", "__pycache__/", "*.pyc"]
+    lines = [ln.strip() for ln in existing.splitlines()]
+    added = [p for p in must_have if p not in lines]
+    if added:
+        body = (existing.rstrip("\n") + "\n" if existing.strip() else "") + "\n".join(added) + "\n"
+        excl.write_text(body, encoding="utf-8")
+
+
+def safe_backup_db(store: SyncStore, reason: str = "pre-update", keep_count: int = 10) -> str:
+    """Create a WAL-consistent SQLite online backup inside <data_dir>/backups/."""
+    try:
+        if not store.db_path.is_file():
+            return ""
+        bdir = store.data_dir / "backups"
+        bdir.mkdir(parents=True, exist_ok=True)
+        safe_reason = re.sub(r"[^a-z0-9-]+", "-", reason.lower()).strip("-") or "pre-update"
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        fname = f"sync-server-{safe_reason}-{stamp}.db"
+        dest_path = bdir / fname
+
+        src = store.connect()
+        dst = sqlite3.connect(str(dest_path))
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+
+        # Prune oldest backups beyond keep_count
+        old = sorted(bdir.glob("sync-server-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for p in old[max(1, keep_count):]:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        return fname
+    except Exception:
+        return ""
+
+
+def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20) -> dict[str, Any]:
+    git_bin = shutil.which("git")
+    in_docker = Path("/.dockerenv").exists()
+    base_info: dict[str, Any] = {
+        "repo_display": REPO_DISPLAY,
+        "remote_url": REPO_HTTPS,
+        "in_docker": in_docker,
+        "git_available": bool(git_bin),
+        "is_git_repo": False,
+        "can_connect_git": bool(git_bin),
+        "can_direct_cloud": True,
+        "can_package_zip": True,
+        "branch": "",
+        "detached": False,
+        "head_short": "",
+        "dirty": False,
+        "dirty_files": [],
+        "behind": 0,
+        "ahead": 0,
+        "update_available": False,
+        "tip_short": "",
+        "tip_subject": "",
+        "tip_date": "",
+        "fetch_error": "",
+        "commits": [],
+        "message": "",
+    }
+    if not git_bin:
+        base_info["message"] = "Git CLI is not installed — use Direct Cloud Update or Drop-In ZIP Package below (data/ & .env stay safe)."
+        return base_info
+    if not _is_git_repo():
+        base_info["message"] = "This folder was installed from a ZIP/package (no .git folder). Click Connect to GitHub below for full git updates & rollback, or use Direct Cloud / ZIP Package."
+        return base_info
+
+    base_info["is_git_repo"] = True
+    if fetch:
+        fr = _git(["fetch", "origin", "--prune"], timeout=25)
+        if fr.returncode != 0:
+            base_info["fetch_error"] = (fr.stderr or fr.stdout or "Fetch failed.").strip()[:220]
+
+    remote_url = (_git(["remote", "get-url", "origin"]).stdout or "").strip() or REPO_HTTPS
+    head_sha = (_git(["rev-parse", "HEAD"]).stdout or "").strip()
+    head_short = (_git(["rev-parse", "--short", "HEAD"]).stdout or "").strip()
+    branch_out = (_git(["symbolic-ref", "--short", "-q", "HEAD"]).stdout or "").strip()
+    detached = branch_out == ""
+    cur_branch = "HEAD (detached)" if detached else branch_out
+    dirty_files = _dirty_code_files()
+
+    base_info.update({
+        "remote_url": remote_url,
+        "branch": cur_branch,
+        "detached": detached,
+        "head_short": head_short,
+        "dirty": bool(dirty_files),
+        "dirty_files": dirty_files[:12],
+    })
+
+    ref_branch = branch_out if branch_out and SAFE_BRANCH_RE.match(branch_out) else "main"
+    ref = f"origin/{ref_branch}"
+    tip = _git(["rev-parse", "--short", ref])
+    if tip.returncode == 0:
+        ab = _git(["rev-list", "--left-right", "--count", f"HEAD...{ref}"])
+        ahead = behind = 0
+        if ab.returncode == 0:
+            parts = ab.stdout.strip().split()
+            if len(parts) == 2:
+                ahead, behind = int(parts[0]), int(parts[1])
+        base_info["tip_short"] = tip.stdout.strip()
+        base_info["tip_subject"] = (_git(["log", "-1", "--format=%s", ref]).stdout or "").strip()
+        base_info["tip_date"] = (_git(["log", "-1", "--format=%ci", ref]).stdout or "").strip()[:16]
+        base_info["ahead"] = ahead
+        base_info["behind"] = behind
+        base_info["update_available"] = behind > 0
+
+    log_res = _git(["log", "--date-order", f"-n{max(5, min(50, limit))}", "--format=%H|%h|%ci|%s|%D", "HEAD", "--remotes=origin"])
+    commits: list[dict[str, Any]] = []
+    if log_res.returncode == 0:
+        seen: set[str] = set()
+        for ln in log_res.stdout.splitlines():
+            parts = ln.split("|", 4)
+            if len(parts) < 4:
+                continue
+            sha = parts[0]
+            if sha in seen:
+                continue
+            seen.add(sha)
+            commits.append({
+                "sha": sha,
+                "short": parts[1],
+                "date": parts[2][:16],
+                "subject": parts[3],
+                "refs": parts[4].strip() if len(parts) > 4 else "",
+                "is_head": sha == head_sha,
+            })
+    base_info["commits"] = commits
+    return base_info
+
+
+def reset_local_code(store: SyncStore) -> dict[str, Any]:
+    if not shutil.which("git") or not _is_git_repo():
+        raise RuntimeError("Git repository is not available in this folder.")
+    backup_file = safe_backup_db(store, "pre-code-reset")
+    _clear_pycache()
+    res = _git(["reset", "--hard", "HEAD"])
+    if res.returncode != 0:
+        raise RuntimeError((res.stderr or res.stdout or "Reset failed.").strip())
+    short = (_git(["rev-parse", "--short", "HEAD"]).stdout or "").strip()
+    return {
+        "ok": True,
+        "head_short": short,
+        "backup_file": backup_file,
+        "message": f"Local tracked code reset cleanly to {short}. Your data/ & .env were NOT touched.",
+    }
+
+
+def init_git_repo(store: SyncStore, branch: str = "main") -> dict[str, Any]:
+    br = (branch or "main").strip()
+    if br not in ALLOWED_BRANCHES:
+        raise ValueError(f"Unsupported branch '{br}'.")
+    if not shutil.which("git"):
+        raise RuntimeError("Git CLI is not installed. Use Direct Cloud Update or ZIP Package instead.")
+
+    backup_file = safe_backup_db(store, "pre-git-connect")
+    if not _is_git_repo():
+        ir = _git(["init"])
+        if ir.returncode != 0:
+            raise RuntimeError((ir.stderr or ir.stdout or "git init failed.").strip())
+    _ensure_local_excludes()
+    if _git(["remote", "get-url", "origin"]).returncode == 0:
+        _git(["remote", "set-url", "origin", REPO_HTTPS])
+    else:
+        rr = _git(["remote", "add", "origin", REPO_HTTPS])
+        if rr.returncode != 0:
+            raise RuntimeError((rr.stderr or rr.stdout or "Failed to add origin remote.").strip())
+
+    fr = _git(["fetch", "origin", "--prune"], timeout=40)
+    if fr.returncode != 0:
+        raise RuntimeError((fr.stderr or fr.stdout or "Failed to fetch from GitHub.").strip())
+    _clear_pycache()
+    chk = _git(["checkout", "-f", "-B", br, f"origin/{br}"], timeout=30)
+    if chk.returncode != 0:
+        raise RuntimeError((chk.stderr or chk.stdout or f"Failed to checkout origin/{br}.").strip())
+    _git(["branch", f"--set-upstream-to=origin/{br}", br])
+    short = (_git(["rev-parse", "--short", "HEAD"]).stdout or "").strip()
+    return {
+        "ok": True,
+        "branch": br,
+        "head_short": short,
+        "backup_file": backup_file,
+        "message": f"Connected to GitHub ({br} @ {short})! data/ & .env stayed safe. Restart server to load new code.",
+    }
+
+
+def pull_latest(store: SyncStore, branch: str = "main", force_clean: bool = False) -> dict[str, Any]:
+    if not shutil.which("git") or not _is_git_repo():
+        raise RuntimeError("Git repository is not available in this folder.")
+    br = (branch or "main").strip()
+    if br not in ALLOWED_BRANCHES:
+        raise ValueError(f"Unsupported branch '{br}'.")
+
+    fr = _git(["fetch", "origin", "--prune"], timeout=30)
+    if fr.returncode != 0:
+        raise RuntimeError((fr.stderr or fr.stdout or "Failed to fetch from GitHub.").strip())
+
+    backup_file = safe_backup_db(store, "pre-git-update")
+    _prepare_clean_worktree(force_clean=force_clean)
+    chk = _git(["checkout", br])
+    if chk.returncode != 0:
+        chk = _git(["checkout", "-B", br, f"origin/{br}"])
+    if chk.returncode != 0:
+        raise RuntimeError((chk.stderr or chk.stdout or "Checkout failed.").strip())
+    mr = _git(["merge", "--ff-only", f"origin/{br}"], timeout=25)
+    if mr.returncode != 0:
+        raise RuntimeError(f"Fast-forward update failed: {(mr.stderr or mr.stdout).strip()[:200]}")
+    short = (_git(["rev-parse", "--short", "HEAD"]).stdout or "").strip()
+    return {
+        "ok": True,
+        "branch": br,
+        "head_short": short,
+        "backup_file": backup_file,
+        "message": f"Updated {br} to {short} via Git! Restart server to apply changes.",
+    }
+
+
+def checkout_commit(store: SyncStore, sha: str, force_clean: bool = False) -> dict[str, Any]:
+    s = (sha or "").strip()
+    if not SHA_RE.match(s):
+        raise ValueError("Invalid commit hash.")
+    if not shutil.which("git") or not _is_git_repo():
+        raise RuntimeError("Git repository is not available in this folder.")
+    backup_file = safe_backup_db(store, "pre-rollback")
+    _prepare_clean_worktree(force_clean=force_clean)
+    _clear_pycache()
+    res = _git(["checkout", "--detach", s])
+    if res.returncode != 0:
+        res = _git(["checkout", "--force", "--detach", s])
+    if res.returncode != 0:
+        raise RuntimeError((res.stderr or res.stdout or "Failed to checkout commit.").strip())
+    short = (_git(["rev-parse", "--short", "HEAD"]).stdout or "").strip()
+    return {
+        "ok": True,
+        "head_short": short,
+        "detached": True,
+        "backup_file": backup_file,
+        "message": f"Rolled back to commit {short} (detached HEAD). Backup saved! Restart server to apply.",
+    }
+
+
+def apply_update_zip_bytes(store: SyncStore, zip_bytes: bytes, reason: str = "pre-zip-update") -> dict[str, Any]:
+    if not zip_bytes:
+        raise ValueError("Empty ZIP archive.")
+    if len(zip_bytes) > 30 * 1024 * 1024:
+        raise ValueError("Update package too large (max 30 MB).")
+
+    backup_file = safe_backup_db(store, reason)
+    updated_count = 0
+    skipped_count = 0
+    root_resolved = PROJECT_ROOT.resolve()
+
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        members = [m for m in zf.infolist() if not m.is_dir()]
+        if not members:
+            raise ValueError("ZIP package contains no files.")
+
+        # Detect single top-level wrapper folder (e.g., Life_Ledger_Server-main/)
+        top_parts = set()
+        for m in members:
+            pp = PurePosixPath(m.filename.replace("\\", "/"))
+            if pp.parts:
+                top_parts.add(pp.parts[0])
+        strip_prefix = len(top_parts) == 1 and any(len(PurePosixPath(m.filename.replace("\\", "/")).parts) > 1 for m in members)
+
+        for m in members:
+            # Skip symlinks (ZipInfo external_attr unix mode check)
+            mode_attr = (m.external_attr >> 16) & 0o170000
+            if mode_attr == 0o120000:
+                skipped_count += 1
+                continue
+            pp = PurePosixPath(m.filename.replace("\\", "/"))
+            parts = pp.parts[1:] if strip_prefix else pp.parts
+            if not parts:
+                continue
+            if any(pt in ("..", "", ".") for pt in parts) or pp.is_absolute() or ":" in parts[0]:
+                skipped_count += 1
+                continue
+            if any(pt in SKIP_DIRS for pt in parts):
+                skipped_count += 1
+                continue
+            fname = parts[-1]
+            if fname in SKIP_FILES or fname.lower().endswith(SKIP_SUFFIXES):
+                skipped_count += 1
+                continue
+
+            dest = (root_resolved.joinpath(*parts)).resolve()
+            if not str(dest).startswith(str(root_resolved) + os.sep):
+                skipped_count += 1
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            data = zf.read(m)
+            tmp = dest.with_suffix(dest.suffix + ".upd_tmp")
+            tmp.write_bytes(data)
+            if fname in EXEC_FILES:
+                try:
+                    os.chmod(tmp, tmp.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                except OSError:
+                    pass
+            tmp.replace(dest)
+            updated_count += 1
+
+    _clear_pycache()
+    return {
+        "ok": True,
+        "updated_count": updated_count,
+        "skipped_count": skipped_count,
+        "backup_file": backup_file,
+        "message": f"Updated {updated_count} server file(s) (skipped {skipped_count} protected/data file(s)). Backup saved! Restart server to apply.",
+    }
+
+
+def apply_update_zip_base64(store: SyncStore, zip_base64: str) -> dict[str, Any]:
+    raw = (zip_base64 or "").strip()
+    if "," in raw and raw.startswith("data:"):
+        raw = raw.split(",", 1)[1]
+    if not raw:
+        raise ValueError("Missing ZIP file data.")
+    try:
+        zip_bytes = base64.b64decode(raw, validate=False)
+    except Exception:
+        raise ValueError("Invalid base64 ZIP payload.")
+    return apply_update_zip_bytes(store, zip_bytes, reason="pre-pkg-update")
+
+
+def sync_from_github_zip(store: SyncStore, branch: str = "main") -> dict[str, Any]:
+    br = (branch or "main").strip()
+    if br not in ALLOWED_BRANCHES:
+        raise ValueError(f"Unsupported branch '{br}'.")
+    url = REPO_ZIP_URL.format(branch=br)
+    req = urllib.request.Request(url, headers={"User-Agent": "LifeLedger-Server-Updater/0.3"})
+    try:
+        with urllib.request.urlopen(req, timeout=35) as resp:
+            zip_bytes = resp.read(30 * 1024 * 1024 + 1)
+    except Exception as exc:
+        raise RuntimeError(f"Could not download {br} from GitHub: {exc}")
+    res = apply_update_zip_bytes(store, zip_bytes, reason="pre-cloud-update")
+    res["branch"] = br
+    res["message"] = f"Updated {res['updated_count']} file(s) directly from GitHub '{br}' (data/ & .env untouched). Restart server to apply!"
+    return res
