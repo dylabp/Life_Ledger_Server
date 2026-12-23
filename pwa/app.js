@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.20.0";
+  const PWA_VERSION = "4.0.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -19,8 +19,8 @@
   const Analytics = window.LifeLedgerMobileAnalytics;
 
   const THEMES = [
-    ["robinhood", "Robinhood", "#00c805"],
-    ["obsidian", "Obsidian", "#00c805"],
+    ["obsidian", "Clean Dark (Default)", "#00c805"],
+    ["robinhood", "Robinhood OLED", "#00c805"],
     ["apple", "Apple Dark", "#0a84ff"],
     ["apple_frosted", "Apple Light", "#0071e3"],
     ["vista", "Vista Aero", "#1d8ee6"],
@@ -125,7 +125,7 @@
   }
 
   function applyTheme(themeKey) {
-    const valid = THEMES.some(([k]) => k === themeKey) ? themeKey : "robinhood";
+    const valid = THEMES.some(([k]) => k === themeKey) ? themeKey : "obsidian";
     document.documentElement.setAttribute("data-theme", valid);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
@@ -540,7 +540,7 @@
 
   const state = {
     screen: "loading",
-    theme: applyTheme(readPref("theme", "robinhood")),
+    theme: applyTheme(readPref("theme", "obsidian")),
     bioUnlocked: false,
     bioErr: "",
     hiddenAt: 0,

@@ -17,7 +17,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v1.7.4</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v2.0.0</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -45,6 +45,7 @@
       <button type="button" class="tab-btn hidden" data-tab="admin" id="tab-btn-admin">Admin Console</button>
       <button type="button" class="tab-btn hidden" data-tab="database" id="tab-btn-db">Database</button>
       <button type="button" class="tab-btn" data-tab="setup" id="tab-btn-setup">Connect &amp; Info</button>
+      <button type="button" class="tab-btn" data-tab="changelog" id="tab-btn-changelog">Changelog</button>
     </nav>
 
     <!-- Tab: Account & Devices -->
@@ -65,8 +66,8 @@
             <span>Password</span>
             <input type="password" name="password" id="auth-password" required minlength="8" autocomplete="current-password" placeholder="Min 8 characters" />
           </label>
-          <label class="check-row" id="auth-keep-row" style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#c9d4e0;cursor:pointer;margin:-2px 0 4px">
-            <input type="checkbox" id="auth-keep-signed-in" style="width:16px;height:16px;accent-color:#00c805" />
+          <label class="check-row" id="auth-keep-row">
+            <input type="checkbox" id="auth-keep-signed-in" class="check-input" />
             <span>Keep me signed in locally on this device (90 days)</span>
           </label>
           <button type="submit" class="btn btn-primary btn-block" id="auth-submit">Sign In</button>
@@ -546,7 +547,7 @@
         <div class="card">
           <h3>Connect LifeLedger Desktop</h3>
           <ol class="steps">
-            <li>Open <strong>LifeLedger Desktop</strong> (<code>ALPHA-CROSSPLAT</code> / <code>v2.3.A-alpha</code> or newer).</li>
+            <li>Open <strong>LifeLedger Desktop</strong> (<code>v4.0.0</code> or newer — portable ZIP recommended).</li>
             <li>Go to <strong>Settings → Security &amp; Data → Sync &amp; Cloud (E2EE)</strong>.</li>
             <li>Paste this server URL: <code id="connect-url">—</code> <button type="button" class="btn btn-ghost btn-xs" id="btn-copy-url">Copy</button></li>
             <li>Click <strong>Save Server</strong> → <strong>Test Connection</strong>.</li>
@@ -567,8 +568,28 @@
       </div>
     </section>
 
+    <!-- Tab: Changelog -->
+    <section id="panel-changelog" class="panel hidden">
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v2.0.0</span></h3>
+            <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
+          </div>
+          <div class="cl-filters">
+            <button type="button" class="btn btn-sm btn-primary" data-cl-filter="all">All</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-cl-filter="release">Releases</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-cl-filter="update">Updates</button>
+          </div>
+        </div>
+        <div id="changelog-list" class="cl-list">
+          <div class="muted small">Loading changelog...</div>
+        </div>
+      </div>
+    </section>
+
     <footer class="footer">
-      LifeLedger Sync Server • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory only
+      LifeLedger Sync Server v2.0.0 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

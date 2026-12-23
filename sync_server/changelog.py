@@ -1,0 +1,118 @@
+"""Release changelog for LifeLedger Sync Server (v0.1 → v2.0.0)."""
+
+from __future__ import annotations
+
+SERVER_CHANGELOG = [
+    {
+        "version": "2.0.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.0.0 — Milestone Release, Built-In Changelog, Strict CSP Fix & PWA v4.0.0",
+        "highlights": [
+            "Added built-in Server Changelog tab in the Web Console (public read-only GET /sync/v1/changelog endpoint) with All / Releases / Updates filtering.",
+            "Fixed the last 2 inline style= attributes in web/index.html so strict CSP style-src 'self' enforcement is 100% clean across the entire Web Console.",
+            "Overhauled README.md with a clear, non-technical quick start at the top and a deep developer & security architecture guide below.",
+            "Bundled LifeLedger Mobile PWA v4.0.0 (/m/) featuring expanded Master Feature Switches, custom Check-In schedules, iOS .ics alarms, full focus presets, and hardened importers.",
+            "Updated Connect & Info guidance to point cleanly to LifeLedger Desktop v4.0.0 and accurate session persistence wording.",
+        ],
+    },
+    {
+        "version": "1.7.4",
+        "date": "2026-12-23",
+        "channel": "update",
+        "title": "Server v1.7.4 — Bundle Mobile PWA v3.20.0",
+        "highlights": [
+            "Bundled Mobile PWA v3.20.0 with custom Check-In schedules (Morning/Midday/Evening/Split), smart 'Sleep — last night' labels, and iOS Notification/.ics alarm export.",
+        ],
+    },
+    {
+        "version": "1.7.3",
+        "date": "2026-12-23",
+        "channel": "update",
+        "title": "Server v1.7.3 — Bundle Mobile PWA v3.19.0",
+        "highlights": [
+            "Bundled Mobile PWA v3.19.0 with sticky header Back & sheet Close controls, safe Transaction Detail/Edit/Delete sheet, getPref crash fix, and 12 clean focus presets.",
+        ],
+    },
+    {
+        "version": "1.7.2",
+        "date": "2026-12-23",
+        "channel": "update",
+        "title": "Server v1.7.2 — Bundle Mobile PWA v3.18.0",
+        "highlights": [
+            "Bundled Mobile PWA v3.18.0 with master feature visibility, Jobs joint assignment, Linked Accounts inside Household & Joint, and non-blocking version/schema mismatch warnings.",
+        ],
+    },
+    {
+        "version": "1.7.1",
+        "date": "2026-12-23",
+        "channel": "update",
+        "title": "Server v1.7.1 — Bundle Mobile PWA v3.17.0",
+        "highlights": [
+            "Bundled Mobile PWA v3.17.0 promoting Daily Check-In to the #1 hero card on Today plus configurable Spark weekly reminder.",
+        ],
+    },
+    {
+        "version": "1.7.0",
+        "date": "2026-12-22",
+        "channel": "release",
+        "title": "Server v1.7.0 — E2EE Linked Accounts Relay",
+        "highlights": [
+            "Added account_links & link_shared_blobs tables plus /sync/v1/links/* endpoints so two separate logins can share an opaque client-encrypted space without exposing plaintext.",
+        ],
+    },
+    {
+        "version": "1.6.6",
+        "date": "2026-12-22",
+        "channel": "update",
+        "title": "Server v1.6.6 — Extended 90-Day Sessions & Remember Sign-In",
+        "highlights": [
+            "Added optional keep_signed_in (90-day session TTL) on login and bundled Mobile PWA v3.15.0.",
+        ],
+    },
+    {
+        "version": "1.6.0",
+        "date": "2026-12-22",
+        "channel": "release",
+        "title": "Server v1.6.0 — Admin Charts, User Permissions, Bans & IP Bans",
+        "highlights": [
+            "Added Admin Database visual charts (14-day activity, SVG donut, per-user stacked bars), granular per-user permissions, user bans, IP bans, and terminal mobile-access kill switch.",
+        ],
+    },
+    {
+        "version": "1.3.0",
+        "date": "2026-12-22",
+        "channel": "release",
+        "title": "Server v1.3.0 — Configurable Auto-Backups & Biometric Support",
+        "highlights": [
+            "Added automatic scheduled SQLite database backups with Admin UI controls and retention limits.",
+        ],
+    },
+    {
+        "version": "1.0.0",
+        "date": "2026-12-22",
+        "channel": "release",
+        "title": "Server v1.0.0 — Full Bundled Mobile PWA (/m/) & Database Inspector",
+        "highlights": [
+            "Shipped standalone zero-knowledge Mobile PWA (/m/) with 6 focus presets, offline cache, Face ID/Touch ID lock, client-side imports, Shopping List, and Admin Database inspector up to 100 GB quotas.",
+        ],
+    },
+    {
+        "version": "0.3.0",
+        "date": "2026-12-21",
+        "channel": "release",
+        "title": "Server v0.3.0 — Admin Auto-Updater & Cloud Backups",
+        "highlights": [
+            "Added Admin-only updater supporting Git, Cloud ZIP, and local ZIP upload, plus customizable max upload size, max revisions (FIFO pruning), and up to 3 cloud backups per user.",
+        ],
+    },
+    {
+        "version": "0.1.0",
+        "date": "2026-12-21",
+        "channel": "release",
+        "title": "Server v0.1.0 — Initial Zero-Knowledge E2EE Sync Relay",
+        "highlights": [
+            "Initial pure-stdlib Python + SQLite relay with approval-gated accounts, PBKDF2-SHA256 login hashing, SHA-256 session tokens, wrapped DEK envelopes, optimistic revision locking, and metadata-only Admin Console.",
+        ],
+    },
+]

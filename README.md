@@ -1,145 +1,132 @@
-# LifeLedger Sync Server (`v1.7.4`)
+# LifeLedger Sync Server (`v2.0.0`)
 
-> **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone is free to self-host their own private instance — your data stays completely under your control.
+> **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v1.7.4` *(bundles mobile PWA `v3.20.0` at `/m/` — custom Check-In schedule, smart sleep labels & iOS notifications/.ics alarms!)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** *(optional zero-knowledge E2EE sync & mobile PWA `v3.20.0` on `main`)*
-
-Standalone, zero-dependency server app for syncing **LifeLedger** across your devices.
-
-- **Pure Python stdlib + isolated SQLite** (no `pip install` needed).
-- **Zero-Knowledge End-to-End Encrypted**: stores only account metadata, PBKDF2-SHA256 hashed login passwords, SHA-256 hashed session tokens, wrapped DEK envelopes, and opaque `AES-256-GCM` ciphertext blobs.
-- **No shared password & no server-side decryption**: your Sync Encryption Passphrase and 24-word Recovery Key never leave your client device.
-- **Approval-gated accounts**: new sign-ups stay `pending` until an admin approves them.
-- **Built-in Web Console** (`/`): status, account/device session revocation, connection instructions, a strictly **metadata-only** Admin Console & **Database** inspector tab (per-user usage vs max limits up to **100 GB**, table counts, integrity check, backups), and a resilient Admin Auto-Updater (multi-URL Cloud ZIP + Git `master`/`main` auto-detection).
-- **Bundled Mobile PWA** (`/m/`): zero-knowledge mobile web app (`v3.0.0`, all 6 phases) with **6 Focus Presets**, **Shopping List** (aisle-grouped + checkout → expense), **All Categories Explorer (60 tables + KPI grid)**, **4 Data Depth Modes**, **5 Themes + custom hex colors/radius/density/text scale**, **Developer Mode** (experimental layouts & simulators), **Face ID / Touch ID lock**, **Safe & Vault / Passwords lookup**, **client-side Phone Imports**, offline cache, sync queue, smart *No Internet vs. Server Down* heartbeat, and uptime guide.
-- **Self-hostable by anyone**: clone this repo on your own home server, VPS, or Docker host to run your own private relay — no third-party account required.
+**Current Version:** `v2.0.0` *(bundles Mobile PWA `v4.0.0` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v4.0.0`)
 
 ---
 
-## 1. Quick Start (Local Test)
+## What Is This?
 
-### Linux (CachyOS / Arch / Ubuntu / Debian)
+**LifeLedger Sync Server** is the optional, self-hosted, **zero-knowledge encrypted relay** that lets **LifeLedger Desktop** and the **LifeLedger iPhone / Mobile PWA (`/m/`)** stay in sync across your devices.
+
+- **Zero external dependencies:** Pure Python 3 standard library + SQLite (no `pip install`, no Postgres, no Redis).
+- **Zero-knowledge privacy:** Your passphrase and encryption keys **never leave your phone or computer**. The server only ever stores encrypted blobs, wrapped key envelopes, and account metadata.
+- **Approval-gated access:** New sign-ups stay `Pending` until an admin approves them — perfect for running privately for yourself and friends.
+- **Built-in Web Console (`/`):** Manage your account & devices, view the **built-in Changelog**, inspect metadata-only **Admin** & **Database** charts/quotas (up to 100 GB per user), configure auto-backups, ban abusive users/IPs, toggle mobile access, and update the server in 1 click.
+- **Built-in Mobile App (`/m/`):** Open `https://your-domain/m/` on your iPhone in Safari → **Share → Add to Home Screen**.
+
+---
+
+## Quick Start — Portable ZIP *(Recommended)*
+
+### 3-Step Start (Linux / Windows)
+1. **Download** `lifeledger-server-portable.zip` from this repo (or `git clone https://github.com/dylabp/Life_Ledger_Server`).
+2. **Unzip** into a permanent folder (e.g., `C:\lifeledger-server` or `~/lifeledger-server`).
+3. **Start the server:**
+   - **Windows (PowerShell):** `.\run-server.bat` *(first time: `.\setup-admin.bat` to create your admin login)*.
+   - **Linux:** `chmod +x run-server.sh setup-admin.sh && ./setup-admin.sh && ./run-server.sh`.
+   - Open `http://127.0.0.1:8750` in your browser!
+
+### Expose Safely via Cloudflare Tunnel (HTTPS — Recommended)
+1. Never port-forward HTTP port `8750` directly to the internet.
+2. Point a **Cloudflare Tunnel** (or Caddy/nginx TLS proxy) public hostname (e.g. `sync.yourdomain.com`) to `http://127.0.0.1:8750` (or `http://host.docker.internal:8750` if `cloudflared` runs in Docker).
+3. Set `SYNC_TRUST_PROXY=1` and `SYNC_NO_AUTO_FIRST_ADMIN=1` once your admin account exists.
+4. Connect Desktop (**Settings → Sync & Cloud**) and iPhone (`https://sync.yourdomain.com/m/`).
+
+---
+
+## Built-In Features
+
+- **Account & Devices:** Approval-gated registration, optional 90-day *"Keep me signed in"* sessions, instant per-device revocation.
+- **Admin Console & Database Inspector (metadata only):** Approve/reject/ban users, IP bans, granular per-user permissions, customizable quotas (up to **100 GB**), max revisions (FIFO pruning), up to **3 cloud backups/user**, max upload size, scheduled SQLite auto-backups, 14-day activity chart, SVG donut & per-user stacked bars.
+- **Mobile Access Kill Switch:** Block/re-enable `/m/` and mobile API access straight from Admin UI or the server terminal.
+- **Built-in Changelog Tab (`v2.0.0`):** Public read-only release history filterable by **All / Releases / Updates**.
+- **Admin Auto-Updater:** Update cleanly via Git, Cloud ZIP, or uploaded ZIP (with automatic DB backup before updating).
+- **Linked Accounts Relay:** Let two separate logins share an opaque client-encrypted space without revealing plaintext to the server.
+
+---
+---
+
+# Deep Developer Guide
+
+> Technical architecture, security model, API map, CSP rules, testing, and packaging notes.
+
+## Architecture & Module Layout
+
+```text
+sync_server/
+  __init__.py
+  app.py         # ThreadingHTTPServer, CSP headers, auth/RBAC, /sync/v1/* API, / & /m/ serving
+  db.py          # Isolated SQLite WAL store, SERVER_VERSION, password/token hashing, analytics
+  updater.py     # Safe Git / Cloud ZIP / local ZIP updater with pre-update DB backup
+  changelog.py   # Structured release history served via GET /sync/v1/changelog
+web/
+  index.html     # Zero-inline-style Web Console (Account, Admin, Database, Connect, Changelog)
+  styles.css     # Strictly self-hosted CSS (CSP style-src 'self')
+  app.js         # Zero-dependency console client
+pwa/             # Bundled output of Finance_manager/package_pwa.py (served at /m/)
+package_clean.py # Builds lifeledger-server-portable.zip (excludes data/, *.db, .env)
+```
+
+## Security & Zero-Knowledge Model
+
+- **Authentication:** Passwords hashed with `PBKDF2-SHA256` (salted, constant-time `hmac.compare_digest`). Session tokens stored strictly as `SHA-256` digests (`sessions` table).
+- **Strict Authorization & Isolation:** Every `/sync/v1/blobs*`, `/sync/v1/backups*`, `/sync/v1/keystore`, and `/sync/v1/devices*` query scopes explicitly by authenticated `user_id`. Admin endpoints verify `role == "admin"` and NEVER return ciphertext bodies or encryption keys.
+- **Optimistic Concurrency:** `POST /sync/v1/blobs` enforces `base_rev == latest_rev` and returns `409 Conflict` on mismatch so devices never silently overwrite each other.
+- **Strict Content Security Policy:**
+  - Web Console (`/`): `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'` (**0 inline `style=` attributes**).
+  - Mobile PWA (`/m/`): adds `'unsafe-inline'` for theme/appearance CSS variables plus `worker-src 'self'; manifest-src 'self'`.
+- **Rate Limiting & Abuse Controls:** Login throttling, user bans, IP bans (`ip_bans`), and mobile kill switch (`mobile_blocked`).
+
+## API Endpoint Map
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/sync/v1/health` | Public | Server version, E2EE flags, quotas, `pwa_version`, `mobile_blocked` |
+| `GET` | `/sync/v1/changelog` | Public | Server release changelog JSON |
+| `POST` | `/sync/v1/auth/register` | Public | Request new account (`pending` until approved) |
+| `POST` | `/sync/v1/auth/login` | Public | Sign in (optional `keep_signed_in` 90d TTL) |
+| `POST` | `/sync/v1/auth/logout` | User | Revoke current session |
+| `GET` | `/sync/v1/me` | User | Identity, role, latest rev, storage used/quota |
+| `GET` / `PUT` | `/sync/v1/keystore` | User | Wrapped DEK envelope |
+| `GET` / `POST` | `/sync/v1/blobs`, `/latest`, `/{rev}` | User | Opaque AES-256-GCM snapshot blobs (optimistic locking) |
+| `GET` / `POST` / `DELETE` | `/sync/v1/backups`, `/{id}` | User | Up to 3 encrypted cloud backups |
+| `GET` / `POST` | `/sync/v1/devices`, `/{id}/revoke` | User | List/revoke active sessions |
+| `GET` / `POST` | `/sync/v1/links`, `/request`, `/{id}/accept\|revoke`, `/blobs` | User | E2EE Linked Accounts relay |
+| `GET` / `POST` / `PUT` | `/sync/v1/admin/*` | Admin | Metadata-only overview, users, approvals, bans, IP bans, settings, DB stats, backups, mobile access, updater |
+
+## Environment Variables (`config.example.env`)
+
+- `SYNC_SERVER_DATA_DIR` — Override SQLite data directory (default: `data/`).
+- `SYNC_HOST` / `SYNC_PORT` — Bind address/port (default: `127.0.0.1:8750`).
+- `SYNC_TRUST_PROXY=1` — Honor `CF-Connecting-IP` / `X-Forwarded-For` behind Cloudflare Tunnel or reverse proxy.
+- `SYNC_NO_AUTO_FIRST_ADMIN=1` — Require CLI (`setup-admin.sh`/`.bat`) for admin accounts.
+- `SYNC_CORS_ORIGINS` — Optional comma-separated allowed origins.
+
+## Local Development, Testing & Packaging
+
+**Never test against production `data/` or `.env`!**
+
 ```bash
-chmod +x run-server.sh setup-admin.sh
-cp config.example.env .env   # optional
-./setup-admin.sh dylan       # creates your approved admin account interactively
-./run-server.sh              # listens on http://127.0.0.1:8750
+# Run isolated server instance
+SYNC_SERVER_DATA_DIR=/tmp/ll_srv_dev python3 -m sync_server.app --host 127.0.0.1 --port 8751
+
+# Syntax check
+python3 -m py_compile sync_server/*.py
+node --check web/app.js
+
+# Build clean shareable package (excludes data/, *.db, .env)
+python3 package_clean.py
 ```
 
-### Windows
-1. Double-click `setup-admin.bat` and create your admin account.
-2. Double-click `run-server.bat` to start on `http://127.0.0.1:8750`.
+## Updating Bundled Mobile PWA
 
-Open `http://127.0.0.1:8750/` in a browser to view the **Web Console**.
+From the companion `Finance_manager` repository:
 
-> **Tip:** Once your admin account exists, set `SYNC_NO_AUTO_FIRST_ADMIN=1` in `.env` (or pass `--no-auto-first-admin`).
-
----
-
-## 2. Expose Safely with Cloudflare Tunnel (No Port Forwarding!)
-
-Cloudflare Tunnel gives you **free automatic HTTPS**, zero open router ports, and keeps your home IP hidden. Web Crypto requires HTTPS on non-`localhost` URLs (especially for iPhone PWA later), so this is the easiest safe setup.
-
-### Prerequisites
-1. A free **Cloudflare account**.
-2. A **domain name** added to Cloudflare DNS (a cheap domain like `.xyz`/`.com` or an existing domain you own — you only need to add a subdomain like `sync.yourdomain.com`).
-
-> If you don't own a domain yet, you can test temporarily with a **Quick Tunnel** (`cloudflared tunnel --url http://127.0.0.1:8750`), which prints a random `https://xxxx.trycloudflare.com` URL — note that URL changes every restart, so use a named tunnel for real daily syncing.
-
-### Option A: Dashboard Setup (Easiest — GUI)
-1. **Keep the sync server bound to localhost only**: `SYNC_HOST=127.0.0.1`, `SYNC_PORT=8750`, `SYNC_TRUST_PROXY=1`.
-2. Open **Cloudflare Dashboard → Zero Trust → Networks → Tunnels → Create a tunnel**.
-3. Choose **Cloudflared**, give it a name (e.g. `lifeledger-home`), and click **Save tunnel**.
-4. Select your OS (Linux / Windows / Docker) and copy-paste the single install & run command Cloudflare gives you onto your home server. Wait until the connector shows **Healthy**.
-5. Click **Next → Public Hostname**:
-   - **Subdomain:** `sync`
-   - **Domain:** `yourdomain.com`
-   - **Service Type:** `HTTP`
-   - **URL:** `127.0.0.1:8750`
-6. Click **Save hostname**.
-7. Test in your browser: `https://sync.yourdomain.com/sync/v1/health` — you should see `{"ok": true, "e2ee_only": true, ...}`!
-
-### Option B: CLI Setup (Linux / CachyOS / Ubuntu)
 ```bash
-# Install cloudflared:
-# Arch/CachyOS: sudo pacman -S cloudflared
-# Debian/Ubuntu: see Cloudflare apt repo
-
-cloudflared tunnel login
-cloudflared tunnel create lifeledger-sync
-cloudflared tunnel route dns lifeledger-sync sync.yourdomain.com
-```
-Create `~/.cloudflared/config.yml` (replace `<TUNNEL_ID>` and `yourusername`):
-```yaml
-tunnel: <TUNNEL_ID>
-credentials-file: /home/yourusername/.cloudflared/<TUNNEL_ID>.json
-
-ingress:
-  - hostname: sync.yourdomain.com
-    service: http://127.0.0.1:8750
-  - service: http_status:404
-```
-Run it:
-```bash
-cloudflared tunnel run lifeledger-sync
-```
-To run automatically on boot:
-```bash
-sudo cloudflared service install
+python3 /path/to/Finance_manager/package_pwa.py
 ```
 
----
-
-## 3. Recommended Extra Cloudflare Settings
-
-- **SSL/TLS mode:** Keep default `Full (Strict)` / Cloudflare Tunnel handles TLS automatically to the edge.
-- **Optional Cloudflare Access (extra gate):** Since you already have individual login + mandatory admin approval + E2EE, Cloudflare Access is optional. Note that **if** you put Cloudflare Access login pages in front of `/sync/v1/*`, the desktop app relay cannot click through a browser SSO page — instead, leave `/sync/v1/*` accessible using this server's own per-user auth & rate limiting (or use a Cloudflare Access **Service Token** later).
-- **WAF / Rate limiting (optional free rule):** In **Security → WAF**, you can add a rule protecting `/sync/v1/auth/*` against excessive POST requests.
-- **Backups:** Back up `./data/sync_server.db` regularly (e.g. cron/rsync). It holds only encrypted ciphertext and account metadata.
-- **Keep `SYNC_TRUST_PROXY=1`** when behind Cloudflare Tunnel so rate limiting sees each client's `CF-Connecting-IP` instead of `127.0.0.1`.
-
----
-
-## 4. Keep Running 24/7 on Linux (systemd) or Docker
-
-### systemd (recommended on Linux home servers)
-```bash
-sudo cp lifeledger-sync.service /etc/systemd/system/
-sudo nano /etc/systemd/system/lifeledger-sync.service   # update YOUR_USERNAME & path
-sudo systemctl daemon-reload
-sudo systemctl enable --now lifeledger-sync
-sudo systemctl status lifeledger-sync
-```
-
-### Docker Compose
-```bash
-docker compose up -d --build
-```
-(In `docker-compose.yml`, port `8750` is mapped strictly to `127.0.0.1:8750` on the host so Cloudflare Tunnel can reach it without exposing port `8750` on your LAN/WAN.)
-
----
-
-## 5. Connecting LifeLedger Desktop
-1. Download or clone **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`ALPHA` branch for `v3.0.1-alpha` mobile PWA, or `main` `v2.6.5+` for desktop E2EE sync).
-2. Go to **Settings → Security & Data → Sync & Cloud (E2EE)**.
-3. Enter `https://sync.yourdomain.com` (or `http://127.0.0.1:8750` locally), click **Save Server** → **Test Connection**.
-4. Sign in with your admin account (or request an account and approve it in the Web Console or Admin Console inside LifeLedger).
-5. Create your separate **Sync Encryption Passphrase** and store the 24-word **Recovery Key** safely offline.
-
----
-
-## 6. iPhone / Mobile PWA (`/m/`)
-Starting with **`v0.4`**, this server bundles and serves the zero-knowledge **LifeLedger Mobile PWA** at **`https://sync.yourdomain.com/m/`** — no extra server, port, or Cloudflare Tunnel hostname needed.
-- **Approval-gated:** Uses the exact same admin-approval gate as desktop sync (`pending` accounts cannot sign in or sync until approved by the admin).
-- **Zero-knowledge & isolated:** Each user's snapshots stay strictly isolated and encrypted (`AES-256-GCM`). Optional **Stay Signed In** saves a **non-extractable Web Crypto `CryptoKey`** in iPhone IndexedDB (never a plaintext password, never sent to the server).
-- **Add to Home Screen on iPhone:** Open `https://sync.yourdomain.com/m/` in **Safari** → tap **Share** → **Add to Home Screen**.
-- **Updating the PWA bundle:** Edit source inside `Finance_manager/mobile/`, then run `python3 package_pwa.py` inside `Finance_manager` to refresh `Life_Ledger_Server/pwa/`.
-
----
-
-## 7. Source Code & Updates
-- **Server repository (`v0.4`):** [https://github.com/dylabp/Life_Ledger_Server](https://github.com/dylabp/Life_Ledger_Server)
-- **Built-in Admin Updater:** Sign in as Admin in the Web Console (`/`) to update via **Git**, **Direct Cloud** (GitHub archive download, no Git needed), or **Drop-In `.zip` Package** — automatically backs up `data/sync_server.db` and skips `data/`, `.env`, `*.db*`, and `*.log`.
-- **Desktop / Client repository:** [https://github.com/dylabp/Finance_manager](https://github.com/dylabp/Finance_manager)
-- Your `data/`, `.env`, `*.db*`, and logs are automatically ignored by `.gitignore`, so `git pull` updates never touch your encrypted server database.
+That copies `mobile/` into `pwa/` and updates `pwa/pwa_version.json` atomically.

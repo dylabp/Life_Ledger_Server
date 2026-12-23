@@ -96,10 +96,14 @@
     el("panel-admin").classList.toggle("hidden", name !== "admin");
     el("panel-database").classList.toggle("hidden", name !== "database");
     el("panel-setup").classList.toggle("hidden", name !== "setup");
+    const pcl = el("panel-changelog");
+    if (pcl) pcl.classList.toggle("hidden", name !== "changelog");
     if (name === "admin" && state.me && state.me.role === "admin") {
       loadAdmin();
     } else if (name === "database" && state.me && state.me.role === "admin") {
       loadDatabasePage();
+    } else if (name === "changelog") {
+      loadChangelog();
     }
   }
 
@@ -115,7 +119,7 @@
     el("auth-submit").textContent = isReg ? "Request Account" : "Sign In";
     el("auth-password").setAttribute("autocomplete", isReg ? "new-password" : "current-password");
     const keepRow = el("auth-keep-row");
-    if (keepRow) keepRow.style.display = isReg ? "none" : "flex";
+    if (keepRow) keepRow.classList.toggle("hidden", isReg);
   }
 
   function badgeClassForStatus(st) {
@@ -902,6 +906,49 @@
     } finally {
       submitBtn.disabled = false;
     }
+  });
+
+  let _clEntries = [];
+  let _clFilter = "all";
+  function renderChangelog() {
+    const list = el("changelog-list");
+    if (!list) return;
+    const rows = _clFilter === "all" ? _clEntries : _clEntries.filter((e) => e.channel === _clFilter);
+    if (!rows.length) {
+      list.innerHTML = '<div class="muted small">No changelog entries match this filter.</div>';
+      return;
+    }
+    list.innerHTML = rows.map((entry) => {
+      const badgeCls = entry.channel === "release" ? "badge-green" : "badge-blue";
+      const items = (entry.highlights || []).map((h) => "<li>" + esc(h) + "</li>").join("");
+      return '<div class="cl-entry">' +
+        '<div class="cl-head">' +
+          '<div class="cl-title">' + esc(entry.title || ("v" + entry.version)) + '</div>' +
+          '<div><span class="badge ' + badgeCls + '">' + esc(entry.channel || "release") + '</span> <span class="muted small mono">' + esc(entry.date || "") + '</span></div>' +
+        '</div>' +
+        '<ul class="cl-items">' + items + '</ul>' +
+      '</div>';
+    }).join("");
+  }
+  async function loadChangelog() {
+    if (!_clEntries.length) {
+      const res = await api("GET", "/sync/v1/changelog");
+      if (res.ok && Array.isArray(res.data.entries)) {
+        _clEntries = res.data.entries;
+        const vb = el("cl-ver-badge");
+        if (vb && res.data.version) vb.textContent = "v" + res.data.version;
+      }
+    }
+    renderChangelog();
+  }
+  document.querySelectorAll("[data-cl-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      _clFilter = btn.dataset.clFilter || "all";
+      document.querySelectorAll("[data-cl-filter]").forEach((b) => {
+        b.className = "btn btn-sm " + (b === btn ? "btn-primary" : "btn-ghost");
+      });
+      renderChangelog();
+    });
   });
 
   const initKeep = el("auth-keep-signed-in");

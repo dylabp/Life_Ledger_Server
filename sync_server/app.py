@@ -68,6 +68,7 @@ def _read_pwa_version() -> str:
             pass
     return ""
 
+from .changelog import SERVER_CHANGELOG
 from .db import (
     DEFAULT_MAX_BACKUPS,
     DEFAULT_MAX_REVISIONS,
@@ -372,6 +373,10 @@ def make_handler(
                 return
             conn = store.connect()
             try:
+                if path == "/sync/v1/changelog":
+                    self._send_json({"version": SERVER_VERSION, "entries": SERVER_CHANGELOG})
+                    return
+
                 if path == "/sync/v1/health":
                     cfg = store.get_settings(conn)
                     m_blocked = store.is_mobile_blocked(conn)
