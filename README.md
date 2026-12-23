@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v0.6`)
+# LifeLedger Sync Server (`v0.7`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone is free to self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v0.6` *(bundles iPhone PWA `v3.0.3-alpha` at `/m/`)*  
+**Current Version:** `v0.7` *(bundles iPhone PWA `v3.0.4-alpha` at `/m/`)*  
 **Companion Client App:** **[LifeLedger Desktop (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** *(optional zero-knowledge E2EE sync & iPhone PWA source on the `ALPHA` branch)*
 
 Standalone, zero-dependency server app for syncing **LifeLedger** across your devices.
@@ -12,7 +12,7 @@ Standalone, zero-dependency server app for syncing **LifeLedger** across your de
 - **No shared password & no server-side decryption**: your Sync Encryption Passphrase and 24-word Recovery Key never leave your client device.
 - **Approval-gated accounts**: new sign-ups stay `pending` until an admin approves them.
 - **Built-in Web Console** (`/`): status, account/device session revocation, connection instructions, a strictly **metadata-only** Admin Console & **Database** inspector tab (per-user usage vs max limits up to **100 GB**, table counts, integrity check, backups), and a resilient Admin Auto-Updater (multi-URL Cloud ZIP + Git `master`/`main` auto-detection).
-- **Bundled iPhone PWA** (`/m/`): zero-knowledge mobile web app with **5 Focus Presets**, **4 Data Depth Modes**, touch-first daily logging, and **client-side Phone Imports** (Bank/BHFCU CSV, UDisc CSV, Stride/Spark CSV, GPX/TCX, JSON).
+- **Bundled iPhone PWA** (`/m/`): zero-knowledge mobile web app with **5 Focus Presets**, **4 Data Depth Modes**, **5 Visual Themes**, **Face ID / Touch ID lock**, **Safe & Vault / Password Manager lookup** (separate passphrase), **client-side Phone Imports**, and pull-to-refresh.
 - **Self-hostable by anyone**: clone this repo on your own home server, VPS, or Docker host to run your own private relay — no third-party account required.
 
 ---

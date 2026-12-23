@@ -1,6 +1,6 @@
 {
-  "pwa_version": "3.0.3-alpha",
-  "bundled_at": "2026-12-23T01:19:29+00:00",
+  "pwa_version": "3.0.4-alpha",
+  "bundled_at": "2026-12-23T01:31:12+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "app.js",
@@ -11,6 +11,7 @@
     "pwa_store.js",
     "styles.css",
     "sw.js",
-    "sync_crypto.js"
+    "sync_crypto.js",
+    "vault_crypto.js"
   ]
 }

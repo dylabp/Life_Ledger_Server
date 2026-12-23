@@ -9,10 +9,29 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.0.3-alpha";
+  const PWA_VERSION = "3.0.4-alpha";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
+  const VaultCrypto = window.PulseVaultCrypto;
   const Importers = window.LifeLedgerMobileImporters;
+
+  const THEMES = [
+    ["robinhood", "Robinhood Dark", "#00c805"],
+    ["apple", "Apple Frosted", "#0a84ff"],
+    ["catppuccin", "Catppuccin Mocha", "#cba6f7"],
+    ["midnight", "Midnight Cyan", "#22d3ee"],
+    ["light", "Light Minimal", "#00a804"],
+  ];
+
+  function applyTheme(themeKey) {
+    const valid = THEMES.some(([k]) => k === themeKey) ? themeKey : "robinhood";
+    document.documentElement.setAttribute("data-theme", valid);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute("content", valid === "light" ? "#f4f6f9" : valid === "catppuccin" ? "#1e1e2e" : valid === "midnight" ? "#060b18" : "#0b0f14");
+    }
+    return valid;
+  }
 
   const LIABILITY_TYPES = new Set([
     "credit_card", "pay_in_4", "student_loan", "car_loan", "loan", "auto_loan", "mortgage", "debt", "personal_loan",
@@ -92,6 +111,10 @@
 
   const state = {
     screen: "loading",
+    theme: applyTheme(readPref("theme", "robinhood")),
+    bioUnlocked: false,
+    bioErr: "",
+    hiddenAt: 0,
     focus: FOCUS_PRESETS[readPref("focus", "all")] ? readPref("focus", "all") : "all",
     mode: MODE_LIST.includes(readPref("mode", "basic")) ? readPref("mode", "basic") : "basic",
     tab: "today",
@@ -1211,6 +1234,336 @@
     `;
   }
 
+  /* ---------------- Phase 4: Safe & Vault / Passwords + WebAuthn ---------------- */
+
+  function b64ToBuf(b64) {
+    const bin = atob(String(b64 || ""));
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return u8.buffer;
+  }
+  function bufToB64(buf) {
+    const u8 = new Uint8Array(buf);
+    let s = "";
+    for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
+    return btoa(s);
+  }
+  function hasBioEnabled() {
+    return Boolean(readPref("bio_cred_id", ""));
+  }
+  async function isBioAvailable() {
+    try {
+      return Boolean(window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+    } catch { return false; }
+  }
+  async function enableBiometricLock() {
+    if (!window.PublicKeyCredential) { toast("Face ID / Touch ID is unavailable in this browser.", true); return false; }
+    try {
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      const userId = crypto.getRandomValues(new Uint8Array(16));
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          challenge,
+          rp: { name: "LifeLedger Mobile" },
+          user: { id: userId, name: (state.auth && state.auth.username) || "user", displayName: (state.auth && state.auth.username) || "LifeLedger User" },
+          pubKeyCredParams: [{ alg: -7, type: "public-key" }, { alg: -257, type: "public-key" }],
+          authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
+          timeout: 60000,
+        },
+      });
+      if (cred && cred.rawId) {
+        savePref("bio_cred_id", bufToB64(cred.rawId));
+        state.bioUnlocked = true;
+        toast("Face ID / Touch ID lock enabled!");
+        return true;
+      }
+    } catch (err) {
+      toast((err && err.message) || "Biometric setup cancelled.", true);
+    }
+    return false;
+  }
+  async function verifyBiometricLock() {
+    const cid = readPref("bio_cred_id", "");
+    if (!cid || !window.PublicKeyCredential) return false;
+    try {
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      await navigator.credentials.get({
+        publicKey: {
+          challenge,
+          allowCredentials: [{ id: b64ToBuf(cid), type: "public-key" }],
+          userVerification: "required",
+          timeout: 60000,
+        },
+      });
+      return true;
+    } catch { return false; }
+  }
+  function renderBioLockScreen() {
+    return `
+      <div class="m-bio-screen">
+        <div class="m-bio-card">
+          <div class="m-bio-icon">🔐</div>
+          <h2 style="margin:0;font-size:20px">LifeLedger Locked</h2>
+          <div class="m-muted" style="font-size:13px">Verify with Face ID / Touch ID to reopen your encrypted data.</div>
+          ${state.bioErr ? `<div class="m-banner err">${esc(state.bioErr)}</div>` : ""}
+          <button type="button" class="m-btn primary" id="btn-bio-unlock">Unlock with Face ID / Touch ID</button>
+          <button type="button" class="m-btn sm" id="btn-bio-fallback">Use Sync Passphrase Instead</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function copyWithClearHint(text, label) {
+    if (!text) return;
+    navigator.clipboard.writeText(String(text)).then(() => {
+      toast(`${label} copied! Clear clipboard soon.`);
+    }).catch(() => {
+      toast(`Could not copy ${label} — select text manually.`, true);
+    });
+  }
+
+  function pwMissingFields(d) {
+    const miss = [];
+    if (!String(d.title || "").trim()) miss.push("name");
+    if (!String(d.username || "").trim()) miss.push("username");
+    if (!String(d.password || "").trim()) miss.push("password");
+    if (!String(d.url || "").trim()) miss.push("url");
+    return miss;
+  }
+
+  function openVaultSheet(initialScope = "password") {
+    if (!VaultCrypto) { toast("Vault crypto module missing — reload app.", true); return; }
+    const cfgs = tbl("vault_config");
+    const cfg = cfgs[0] || null;
+    if (!cfg || !cfg.kdf_salt) {
+      openSheet(`
+        <h3>🔐 Safe &amp; Vault / Passwords</h3>
+        <div class="m-banner">No encrypted Vault is synced yet. Set up <strong>Safe &amp; Vault</strong> on LifeLedger Desktop first (uses its own separate passphrase), then sync!</div>
+        <button type="button" class="m-btn sm" id="mv-close-empty">Close</button>
+      `);
+      document.getElementById("mv-close-empty").onclick = closeSheet;
+      return;
+    }
+
+    let scope = initialScope;
+    let search = "";
+    const revealedIds = new Set();
+
+    const renderVaultUnlock = (errMsg = "") => {
+      const isPin = cfg.secret_kind === "pin";
+      openSheet(`
+        <h3>🔐 Unlock Safe &amp; Vault</h3>
+        <div class="m-muted" style="font-size:12px">Uses your <strong>separate Vault ${isPin ? "PIN" : "passphrase"}</strong> (AES-256-GCM • PBKDF2-SHA256). Held strictly in RAM and auto-locked when closed.</div>
+        ${isPin ? `<div class="m-banner warn" style="font-size:11.5px">PIN mode gives weaker offline brute-force resistance than a 10+ char passphrase.</div>` : ""}
+        ${cfg.hint ? `<div class="m-row-sub">Hint: <em>${esc(cfg.hint)}</em></div>` : ""}
+        ${errMsg ? `<div class="m-banner err">${esc(errMsg)}</div>` : ""}
+        <form id="mv-unlock-form" style="display:flex;flex-direction:column;gap:10px">
+          <input class="m-input" type="password" name="secret" placeholder="Vault ${isPin ? "PIN" : "Master Passphrase"}" required autocomplete="off" />
+          <div class="m-btn-row">
+            <button type="button" class="m-btn" id="mv-unlock-cancel">Cancel</button>
+            <button type="submit" class="m-btn primary" id="mv-unlock-btn">Unlock Vault</button>
+          </div>
+        </form>
+      `);
+      document.getElementById("mv-unlock-cancel").onclick = closeSheet;
+      document.getElementById("mv-unlock-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById("mv-unlock-btn");
+        btn.disabled = true; btn.textContent = "Decrypting…";
+        try {
+          await VaultCrypto.unlock(e.target.secret.value, cfg);
+          renderVaultList();
+        } catch (err) {
+          renderVaultUnlock(err.message || "Incorrect Vault passphrase.");
+        }
+      };
+    };
+
+    const renderAddVaultItem = () => {
+      if (scope === "password") {
+        openSheet(`
+          <h3>+ Add Password Login</h3>
+          <form id="mv-add-pw" style="display:flex;flex-direction:column;gap:8px">
+            <div class="m-field"><label>Site / App Name</label><input class="m-input" name="title" required placeholder="e.g. GitHub" /></div>
+            <div class="m-field"><label>Username / Email</label><input class="m-input" name="username" placeholder="you@example.com" /></div>
+            <div class="m-field"><label>Password</label><input class="m-input" name="password" placeholder="Strong unique password" /></div>
+            <div class="m-field"><label>URL / App</label><input class="m-input" name="url" placeholder="https://..." /></div>
+            <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" placeholder="Optional 2FA notes"></textarea></div>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn" id="mv-add-back">← Back</button>
+              <button type="submit" class="m-btn primary">Encrypt &amp; Save</button>
+            </div>
+          </form>
+        `);
+        document.getElementById("mv-add-back").onclick = renderVaultList;
+        document.getElementById("mv-add-pw").onsubmit = async (e) => {
+          e.preventDefault();
+          const f = e.target;
+          const payload = { title: f.title.value.trim(), username: f.username.value.trim(), password: f.password.value, url: f.url.value.trim(), notes: f.notes.value.trim(), category: "other" };
+          const enc = await VaultCrypto.encryptJson(payload);
+          const arr = ensureTable("vault_items");
+          arr.push({ id: nextId(arr), vault_scope: "password", item_kind: "password", iv: enc.iv, ciphertext: enc.ciphertext, has_file: 0, file_size_enc: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+          await commitLocalEdit("Login encrypted & saved 🔐");
+          renderVaultList();
+        };
+      } else {
+        openSheet(`
+          <h3>+ Add Safe Note / Warranty</h3>
+          <form id="mv-add-safe" style="display:flex;flex-direction:column;gap:8px">
+            <div class="m-field"><label>Title</label><input class="m-input" name="title" required placeholder="e.g. TV Warranty" /></div>
+            <div class="m-grid-2">
+              <div class="m-field"><label>Type</label><select class="m-select" name="kind"><option value="note">Secure Note</option><option value="warranty">Warranty</option><option value="id">ID / Doc</option><option value="policy">Policy</option></select></div>
+              <div class="m-field"><label>Expires</label><input class="m-input" type="date" name="expiration_date" /></div>
+            </div>
+            <div class="m-field"><label>Merchant / Issuer</label><input class="m-input" name="merchant" placeholder="Optional" /></div>
+            <div class="m-field"><label>Serial / Reference</label><input class="m-input" name="serial_number" placeholder="Optional" /></div>
+            <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" placeholder="Encrypted locally with AES-256-GCM"></textarea></div>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn" id="mv-add-back">← Back</button>
+              <button type="submit" class="m-btn primary">Encrypt &amp; Save</button>
+            </div>
+          </form>
+        `);
+        document.getElementById("mv-add-back").onclick = renderVaultList;
+        document.getElementById("mv-add-safe").onsubmit = async (e) => {
+          e.preventDefault();
+          const f = e.target;
+          const payload = { title: f.title.value.trim(), merchant: f.merchant.value.trim(), serial_number: f.serial_number.value.trim(), expiration_date: f.expiration_date.value, notes: f.notes.value.trim() };
+          const enc = await VaultCrypto.encryptJson(payload);
+          const arr = ensureTable("vault_items");
+          arr.push({ id: nextId(arr), vault_scope: "safe", item_kind: f.kind.value, iv: enc.iv, ciphertext: enc.ciphertext, has_file: 0, file_size_enc: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+          await commitLocalEdit("Safe item encrypted & saved 🔐");
+          renderVaultList();
+        };
+      }
+    };
+
+    const renderVaultList = async () => {
+      if (!VaultCrypto.isUnlocked()) return renderVaultUnlock();
+      const rawItems = tbl("vault_items").filter((it) => {
+        const sc = String(it.vault_scope || "safe").toLowerCase();
+        return scope === "password" ? sc.startsWith("pass") : sc === "safe";
+      });
+      const decrypted = [];
+      for (const it of rawItems) {
+        try {
+          const data = await VaultCrypto.decryptJson(it.iv, it.ciphertext);
+          decrypted.push({ it, data });
+        } catch {
+          decrypted.push({ it, data: { title: "(Could not decrypt)", _err: true } });
+        }
+      }
+      const q = search.trim().toLowerCase();
+      const filtered = decrypted.filter(({ data }) => {
+        if (!q) return true;
+        return `${data.title || ""} ${data.username || ""} ${data.url || ""} ${data.merchant || ""} ${data.notes || ""}`.toLowerCase().includes(q);
+      });
+
+      const listHtml = filtered.length ? filtered.map(({ it, data }) => {
+        if (scope === "password") {
+          const miss = data._err ? [] : pwMissingFields(data);
+          const isRev = revealedIds.has(String(it.id));
+          return `
+            <div class="m-card" style="padding:10px;gap:6px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <strong style="font-size:14px">${esc(data.title || "Untitled Login")}</strong>
+                ${miss.length ? `<span class="m-pill amber">Missing: ${esc(miss.join(", "))}</span>` : `<span class="m-pill green">Complete</span>`}
+              </div>
+              ${data.username ? `<div class="m-row-sub">${esc(data.username)}</div>` : ""}
+              ${data.password ? `<div class="m-vault-pw-box">${isRev ? esc(data.password) : "••••••••••••"}</div>` : ""}
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                ${data.username ? `<button type="button" class="m-btn sm" style="min-height:28px;font-size:11px;padding:2px 8px" data-mv-copy="${esc(data.username)}" data-mv-lbl="Username">Copy User</button>` : ""}
+                ${data.password ? `<button type="button" class="m-btn sm" style="min-height:28px;font-size:11px;padding:2px 8px" data-mv-copy="${esc(data.password)}" data-mv-lbl="Password">Copy Pass</button>` : ""}
+                ${data.password ? `<button type="button" class="m-btn sm" style="min-height:28px;font-size:11px;padding:2px 8px" data-mv-rev="${esc(it.id)}">${isRev ? "Hide" : "Show"}</button>` : ""}
+              </div>
+            </div>`;
+        }
+        return `
+          <div class="m-card" style="padding:10px;gap:4px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <strong style="font-size:14px">${esc(data.title || "Safe Item")}</strong>
+              <span class="m-pill neutral">${esc(it.item_kind || "item")}</span>
+            </div>
+            ${data.merchant || data.serial_number ? `<div class="m-row-sub">${esc(data.merchant || "")}${data.serial_number ? ` • #${esc(data.serial_number)}` : ""}</div>` : ""}
+            ${data.expiration_date ? `<div class="m-row-sub">Expires: <strong>${esc(data.expiration_date)}</strong></div>` : ""}
+            ${data.notes ? `<div class="m-row-sub" style="white-space:pre-wrap">${esc(data.notes)}</div>` : ""}
+          </div>`;
+      }).join("") : `<div class="m-muted" style="text-align:center;font-size:13px;padding:12px">No matching items found.</div>`;
+
+      openSheet(`
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <h3 style="margin:0">🔐 Vault &amp; Passwords</h3>
+          <button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 9px;font-size:11px" id="mv-lock-now">Lock</button>
+        </div>
+        <div class="m-mode-bar" style="grid-template-columns:1fr 1fr">
+          <button type="button" class="${scope === "password" ? "active" : ""}" data-mv-scope="password">🔑 Passwords</button>
+          <button type="button" class="${scope === "safe" ? "active" : ""}" data-mv-scope="safe">🗄 Safe Items</button>
+        </div>
+        <input class="m-input" id="mv-search" placeholder="Search…" value="${esc(search)}" />
+        <div style="display:flex;flex-direction:column;gap:8px;max-height:46dvh;overflow-y:auto">${listHtml}</div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mv-close">Close</button>
+          <button type="button" class="m-btn primary" id="mv-add">+ Add ${scope === "password" ? "Login" : "Item"}</button>
+        </div>
+      `);
+      document.getElementById("mv-lock-now").onclick = () => { VaultCrypto.lock(); toast("Vault locked."); closeSheet(); };
+      document.getElementById("mv-close").onclick = closeSheet;
+      document.getElementById("mv-add").onclick = renderAddVaultItem;
+      document.querySelectorAll("[data-mv-scope]").forEach((b) => {
+        b.onclick = () => { scope = b.dataset.mvScope; renderVaultList(); };
+      });
+      const si = document.getElementById("mv-search");
+      si.oninput = () => { search = si.value; renderVaultList(); };
+      document.querySelectorAll("[data-mv-copy]").forEach((b) => {
+        b.onclick = () => copyWithClearHint(b.dataset.mvCopy, b.dataset.mvLbl);
+      });
+      document.querySelectorAll("[data-mv-rev]").forEach((b) => {
+        b.onclick = () => {
+          const id = b.dataset.mvRev;
+          if (revealedIds.has(id)) revealedIds.delete(id);
+          else revealedIds.add(id);
+          renderVaultList();
+        };
+      });
+    };
+
+    if (VaultCrypto.isUnlocked()) renderVaultList();
+    else renderVaultUnlock();
+  }
+
+  function bindPullToRefresh() {
+    const pill = document.getElementById("m-ptr-pill");
+    if (!pill || window.__llPtrBound) return;
+    window.__llPtrBound = true;
+    let startY = 0, pulling = false, dist = 0;
+    window.addEventListener("touchstart", (e) => {
+      if (state.screen !== "app" || window.scrollY > 2) return;
+      if (!document.getElementById("m-modal-host").classList.contains("hidden")) return;
+      startY = e.touches[0].clientY;
+      pulling = true; dist = 0;
+    }, { passive: true });
+    window.addEventListener("touchmove", (e) => {
+      if (!pulling) return;
+      dist = Math.max(0, e.touches[0].clientY - startY);
+      if (dist > 20 && window.scrollY <= 2) {
+        const y = Math.min(68, dist * 0.65);
+        pill.classList.add("show");
+        pill.style.transform = `translateX(-50%) translateY(${y - 20}px)`;
+        pill.textContent = dist >= 78 ? "↻ Release to sync" : "↓ Pull to sync";
+      }
+    }, { passive: true });
+    window.addEventListener("touchend", async () => {
+      if (!pulling) return;
+      pulling = false;
+      if (dist >= 78) {
+        pill.textContent = "Syncing…";
+        await syncNow().catch(() => {});
+      }
+      pill.classList.remove("show");
+      pill.style.transform = "translateX(-50%) translateY(-60px)";
+    }, { passive: true });
+  }
+
   /* ---------------- Phase 3: Client-Side Phone Importers ---------------- */
 
   function openImportHubSheet(initialKind = "") {
@@ -1866,8 +2219,35 @@
         <button type="button" class="m-btn sm" data-open-imp="json">📦 Restore / Merge JSON Backup</button>
       </div>
 
+      <div class="m-card">
+        <div class="m-card-title"><span>🔐 Safe &amp; Vault / Passwords</span><span class="m-pill neutral">Separate Key</span></div>
+        <div class="m-row-sub">Quick encrypted lookup using your Vault passphrase (RAM-only, auto-locks).</div>
+        <div class="m-grid-2">
+          <button type="button" class="m-btn primary sm" data-open-vault="password">🔑 Passwords</button>
+          <button type="button" class="m-btn sm" data-open-vault="safe">🗄 Safe Items</button>
+        </div>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-title"><span>🎨 Visual Theme</span></div>
+        <div class="m-theme-grid">
+          ${THEMES.map(([k, lbl, color]) => `
+            <button type="button" class="m-theme-chip ${state.theme === k ? "active" : ""}" data-more-theme="${k}">
+              <span class="m-theme-dot" style="background:${color}"></span>
+              <span>${esc(lbl)}</span>
+            </button>
+          `).join("")}
+        </div>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-title"><span>🧬 Face ID / Touch ID Lock</span></div>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-bio-lock" ${hasBioEnabled() ? "checked" : ""} /><span>Require Face ID / Touch ID when reopening app</span></label>
+        <div class="m-row-sub" style="font-size:11.5px">Uses WebAuthn platform biometrics on iPhone Safari/PWA; falls back to passphrase lock if unavailable.</div>
+      </div>
+
       <div class="m-card" style="font-size:12px">
-        <div class="m-sec"><strong>Safe &amp; Vault / Passwords:</strong> Separately encrypted (Phase 4). <strong>IMAP Mail:</strong> Desktop-only.</div>
+        <div class="m-sec"><strong>IMAP Mail:</strong> Desktop-only (zero-storage live RAM client).</div>
       </div>
     `;
   }
@@ -1889,6 +2269,18 @@
     if (!root) return;
     if (state.screen === "auth") { root.innerHTML = renderAuthScreen(); bindAuthEvents(); return; }
     if (state.screen === "unlock") { root.innerHTML = renderUnlockScreen(); bindUnlockEvents(); return; }
+    if (state.screen === "bio") {
+      root.innerHTML = renderBioLockScreen();
+      document.getElementById("btn-bio-unlock").onclick = async () => {
+        const ok = await verifyBiometricLock();
+        if (ok) { state.bioUnlocked = true; state.bioErr = ""; state.screen = "app"; render(); }
+        else { state.bioErr = "Verification failed or cancelled — try again or use your passphrase."; render(); }
+      };
+      document.getElementById("btn-bio-fallback").onclick = async () => {
+        Crypto.lock(); state.snapshot = null; await fetchKeystore().catch(() => {}); state.screen = "unlock"; render();
+      };
+      return;
+    }
     if (state.screen === "app") {
       ensureValidTab();
       const t = state.tab;
@@ -2027,6 +2419,25 @@
     document.querySelectorAll("[data-open-imp]").forEach((b) => {
       b.onclick = () => openImportHubSheet(b.dataset.openImp || "");
     });
+    document.querySelectorAll("[data-open-vault]").forEach((b) => {
+      b.onclick = () => openVaultSheet(b.dataset.openVault || "password");
+    });
+    document.querySelectorAll("[data-more-theme]").forEach((b) => {
+      b.onclick = () => { state.theme = applyTheme(b.dataset.moreTheme); savePref("theme", state.theme); render(); };
+    });
+    const bioChk = document.getElementById("chk-bio-lock");
+    if (bioChk) bioChk.onchange = async () => {
+      if (bioChk.checked) {
+        const avail = await isBioAvailable();
+        if (!avail) { bioChk.checked = false; toast("Face ID / Touch ID isn't available on this device/browser.", true); return; }
+        const ok = await enableBiometricLock();
+        if (!ok) bioChk.checked = false;
+      } else {
+        savePref("bio_cred_id", "");
+        toast("Biometric lock disabled.");
+      }
+    };
+    bindPullToRefresh();
 
     document.querySelectorAll("[data-m-rem]").forEach((cb) => { cb.onchange = () => toggleReminder(cb.dataset.mRem, cb.checked); });
     document.querySelectorAll("[data-m-rem-edit]").forEach((el) => {
@@ -2125,8 +2536,14 @@
         const keyHandle = await Store.getDeviceKey();
         if (keyHandle && keyHandle.dek && Crypto.restoreRuntimeKey(keyHandle)) {
           await loadEncryptedLocalSnapshot();
+          if (hasBioEnabled() && !state.bioUnlocked) { state.screen = "bio"; render(); return; }
           state.screen = "app"; render();
-          if (navigator.onLine) { pullLatestFromServer({ silent: true }); fetchDevices(); }
+          if (navigator.onLine) {
+            pullLatestFromServer({ silent: true }); fetchDevices();
+            if (state.serverHealth && state.serverHealth.pwa_version && state.serverHealth.pwa_version !== PWA_VERSION) {
+              state.updateAvailable = true; render();
+            }
+          }
           return;
         }
       }
@@ -2135,7 +2552,17 @@
     } catch (err) { state.authErr = err.message; state.screen = "auth"; render(); }
   }
 
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state.screen === "app" && navigator.onLine) syncNow().catch(() => {}); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      state.hiddenAt = Date.now();
+      if (VaultCrypto && VaultCrypto.isUnlocked()) VaultCrypto.lock();
+    } else if (document.visibilityState === "visible" && state.screen === "app") {
+      if (hasBioEnabled() && state.hiddenAt && (Date.now() - state.hiddenAt) > 60000) {
+        state.bioUnlocked = false; state.screen = "bio"; render(); return;
+      }
+      if (navigator.onLine) syncNow().catch(() => {});
+    }
+  });
   window.addEventListener("online", () => { if (state.screen === "app") syncNow().catch(() => {}); });
   boot();
 })();

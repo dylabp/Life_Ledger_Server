@@ -43,12 +43,29 @@ EXEC_FILES = {"run-server.sh", "setup-admin.sh"}
 
 def _git(args: list[str], timeout: int = 25) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-c", "core.fileMode=false", *args],
+        [
+            "git",
+            "-c", "safe.directory=*",
+            "-c", "core.fileMode=false",
+            "-c", "core.autocrlf=false",
+            *args,
+        ],
         cwd=str(PROJECT_ROOT),
         capture_output=True,
         text=True,
         timeout=timeout,
     )
+
+
+def _short_git_err(res: subprocess.CompletedProcess[str], fallback: str) -> str:
+    raw = (res.stderr or res.stdout or fallback).strip()
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    if not lines:
+        return fallback
+    summary = " | ".join(lines[:3])
+    if len(lines) > 3:
+        summary += f" (+{len(lines) - 3} more lines)"
+    return summary[:320]
 
 
 def _is_git_repo() -> bool:
@@ -300,12 +317,18 @@ def init_git_repo(store: SyncStore, branch: str = "") -> dict[str, Any]:
 
     fr = _git(["fetch", "origin", "--prune"], timeout=40)
     if fr.returncode != 0:
-        raise RuntimeError((fr.stderr or fr.stdout or "Failed to fetch from GitHub.").strip())
+        raise RuntimeError(_short_git_err(fr, "Failed to fetch from GitHub."))
     br = _detect_remote_branch(req_br)
     _clear_pycache()
-    chk = _git(["checkout", "-f", "-B", br, f"origin/{br}"], timeout=30)
+    chk = _git(["checkout", "-B", br], timeout=30)
     if chk.returncode != 0:
-        raise RuntimeError((chk.stderr or chk.stdout or f"Failed to checkout origin/{br}.").strip())
+        # Handle fresh git init over existing ZIP/Cloud files without dumping huge untracked errors
+        sym = _git(["symbolic-ref", "HEAD", f"refs/heads/{br}"])
+        if sym.returncode != 0:
+            raise RuntimeError(_short_git_err(chk, f"Failed to create local branch {br}."))
+    rst = _git(["reset", "--hard", f"origin/{br}"], timeout=30)
+    if rst.returncode != 0:
+        raise RuntimeError(_short_git_err(rst, f"Failed to sync worktree to origin/{br}."))
     _git(["branch", f"--set-upstream-to=origin/{br}", br])
     short = (_git(["rev-parse", "--short", "HEAD"]).stdout or "").strip()
     return {
@@ -324,9 +347,10 @@ def pull_latest(store: SyncStore, branch: str = "", force_clean: bool = False) -
     if req_br and req_br not in ALLOWED_BRANCHES:
         raise ValueError(f"Unsupported branch '{req_br}'.")
 
+    _ensure_local_excludes()
     fr = _git(["fetch", "origin", "--prune"], timeout=30)
     if fr.returncode != 0:
-        raise RuntimeError((fr.stderr or fr.stdout or "Failed to fetch from GitHub.").strip())
+        raise RuntimeError(_short_git_err(fr, "Failed to fetch from GitHub."))
     cur_branch = (_git(["symbolic-ref", "--short", "-q", "HEAD"]).stdout or "").strip()
     br = _detect_remote_branch(req_br or cur_branch)
 
@@ -336,10 +360,25 @@ def pull_latest(store: SyncStore, branch: str = "", force_clean: bool = False) -
     if chk.returncode != 0:
         chk = _git(["checkout", "-B", br, f"origin/{br}"])
     if chk.returncode != 0:
-        raise RuntimeError((chk.stderr or chk.stdout or "Checkout failed.").strip())
+        if force_clean:
+            _git(["symbolic-ref", "HEAD", f"refs/heads/{br}"])
+            rst = _git(["reset", "--hard", f"origin/{br}"], timeout=30)
+            if rst.returncode != 0:
+                raise RuntimeError(_short_git_err(rst, "Checkout reset failed."))
+        else:
+            raise RuntimeError(_short_git_err(chk, "Checkout failed. Try 'Reset Local Code' or Direct Cloud Update."))
     mr = _git(["merge", "--ff-only", f"origin/{br}"], timeout=25)
     if mr.returncode != 0:
-        raise RuntimeError(f"Fast-forward update failed: {(mr.stderr or mr.stdout).strip()[:200]}")
+        if force_clean:
+            rst = _git(["reset", "--hard", f"origin/{br}"], timeout=30)
+            if rst.returncode != 0:
+                raise RuntimeError(_short_git_err(rst, "Reset to remote branch failed."))
+        else:
+            raise RuntimeError(
+                f"Fast-forward update paused: {_short_git_err(mr, 'history diverged')} "
+                "Tip: Direct Cloud Update works cleanly anytime without Git conflicts."
+            )
+    _git(["branch", f"--set-upstream-to=origin/{br}", br])
     short = (_git(["rev-parse", "--short", "HEAD"]).stdout or "").strip()
     return {
         "ok": True,
