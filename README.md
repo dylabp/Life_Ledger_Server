@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v2.2.0`)
+# LifeLedger Sync Server (`v2.3.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v2.2.0` *(bundles Mobile PWA `v4.2.0` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v4.2.0`)
+**Current Version:** `v2.3.0` *(bundles Mobile PWA `v4.3.0` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v4.3.0`)
 
 ---
 
@@ -45,6 +45,15 @@
 - **Built-in Changelog Tab (`v2.0.0`):** Public read-only release history filterable by **All / Releases / Updates**.
 - **Admin Auto-Updater:** Update cleanly via Git, Cloud ZIP, or uploaded ZIP (with automatic DB backup before updating).
 - **Linked Accounts Relay:** Let two separate logins share an opaque client-encrypted space without revealing plaintext to the server.
+- **Admin Notifications & Security Alerts (`v2.3.0`):** Broadcast announcements (All Users or Admins Only) straight to Web Console & Mobile PWA, plus automatic security alerts for new pending sign-ups, repeated failed logins, traffic-spike auto-blocks, and users reaching 85% storage quota.
+- **Hardened Against Abuse & Automated Attacks (`v2.3.0`):** Bounded concurrency (`64` slots), per-IP flood/login/registration rate limits with 15-minute auto-blocks, strict payload caps, traversal & dotfile blocking, full security headers, generic `Server: LifeLedger` header, and zero leaked tracebacks.
+
+### Cloudflare Free DDoS & WAF Protection *(Recommended for Public URLs)*
+> **Honest note:** No single Python app running on a home PC can absorb massive volumetric (network-layer) DDoS attacks on its own. Put **Cloudflare Tunnel** in front of this server (never port-forward port `8750`), then enable these free Cloudflare rules:
+> 1. **Security → Bots:** Turn **Bot Fight Mode** ON.
+> 2. **Security → WAF → Rate limiting rules:** Add a free rule (e.g., `/sync/v1/auth/*` > 10 req / 10s → Block for 10m).
+> 3. **Security → Settings:** Keep **Security Level** on *Medium* (or *Under Attack* if ever flooded).
+> 4. **Zero Trust → Access (optional):** Put an email OTP gate in front of your hostname if you only share it with a few friends.
 
 ---
 ---
@@ -78,7 +87,14 @@ package_clean.py # Builds lifeledger-server-portable.zip (excludes data/, *.db, 
 - **Strict Content Security Policy:**
   - Web Console (`/`): `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'` (**0 inline `style=` attributes**).
   - Mobile PWA (`/m/`): adds `'unsafe-inline'` for theme/appearance CSS variables plus `worker-src 'self'; manifest-src 'self'`.
-- **Rate Limiting & Abuse Controls:** Login throttling, user bans, IP bans (`ip_bans`), and mobile kill switch (`mobile_blocked`).
+- **Rate Limiting & Abuse Controls (`v2.3.0`):**
+  - Bounded `ThreadingHTTPServer` (`daemon_threads=True`, `request_queue_size=64`, `timeout=15`, `BoundedSemaphore(64)` returning `503` when saturated).
+  - Bounded sliding-window `RateLimiter` (`MAX_RATE_KEYS=8000` with pruning): global `120 req/60s/IP` (auto-block 15m on 10 strikes), login `15 attempts/300s/IP+user` (auto-block 15m on 3 strikes), registration `3/hr/IP` (`MAX_PENDING_USERS=25`).
+  - `_read_json(path=...)` rejects `Transfer-Encoding` (chunked), malformed/negative `Content-Length`, invalid UTF-8/JSON, and caps all non-blob routes at `16 KB`.
+  - `_serve_pwa()` runs `unquote()` and blocks `\x00`, `..`, `\\`, dotfiles, and sensitive extensions (`.db`, `.env`, `.py`, `.sh`, `.bat`, `.log`).
+  - Security response headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `CORP: same-origin`, `COOP: same-origin`, and conditional `HSTS` behind `SYNC_TRUST_PROXY=1` + HTTPS.
+  - Generic `Server: LifeLedger` (`sys_version = ""`) and generic `500` error bodies (no stack traces or filesystem paths leaked to clients).
+- **Admin Notifications (`v2.3.0`):** `admin_notifications` table (bounded to 200 rows) + `GET /sync/v1/notifications`, `GET/POST /sync/v1/admin/notifications`, `DELETE /sync/v1/admin/notifications/{id}`, and `GET/PUT /sync/v1/admin/notifications/settings`.
 
 ## API Endpoint Map
 

@@ -17,7 +17,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v2.2.0</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v2.3.0</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -281,6 +281,64 @@
             <button type="submit" class="btn btn-primary btn-sm">Save Server Limits</button>
           </div>
         </form>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Notifications &amp; Security Alerts <span class="badge badge-blue">Admin → Mobile &amp; Web</span></h3>
+            <div class="muted small">Broadcast announcements to users or admins — delivered to Mobile PWA &amp; Web Console — plus configure automatic security alerts.</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-adm-notif-refresh">↻ Refresh</button>
+        </div>
+        <form id="adm-notif-send-form" class="grid-2">
+          <label class="field">
+            <span>Title</span>
+            <input type="text" id="adm-notif-title" required maxlength="120" placeholder="e.g. Scheduled Maintenance Tonight" />
+          </label>
+          <label class="field">
+            <span>Audience</span>
+            <select id="adm-notif-audience">
+              <option value="all">All Approved Users</option>
+              <option value="admins">Admins Only</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Severity</span>
+            <select id="adm-notif-severity">
+              <option value="info">Info</option>
+              <option value="warn">Warning</option>
+              <option value="security">Security Alert</option>
+              <option value="critical">Critical</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Expires After (hours)</span>
+            <input type="number" id="adm-notif-expires" min="1" max="8760" value="168" />
+          </label>
+          <label class="field field-full">
+            <span>Message</span>
+            <input type="text" id="adm-notif-msg" required maxlength="600" placeholder="Short clear message shown on Mobile &amp; Web" />
+          </label>
+          <div class="field-full">
+            <button type="submit" class="btn btn-primary btn-sm">📣 Send Notification</button>
+          </div>
+        </form>
+        <div class="subcard mt-12">
+          <div class="subcard-title">Automatic Admin Security Alerts</div>
+          <div class="grid-2">
+            <label class="check-row"><input type="checkbox" class="check-input adm-ncfg" data-ncfg="notif_on_pending_user" /> New pending account request</label>
+            <label class="check-row"><input type="checkbox" class="check-input adm-ncfg" data-ncfg="notif_on_login_abuse" /> Repeated failed login blocks</label>
+            <label class="check-row"><input type="checkbox" class="check-input adm-ncfg" data-ncfg="notif_on_flood_ban" /> Traffic spike auto-blocks (DDoS guard)</label>
+            <label class="check-row"><input type="checkbox" class="check-input adm-ncfg" data-ncfg="notif_on_quota_warn" /> User approaching storage quota</label>
+          </div>
+        </div>
+        <div class="table-wrap mt-12">
+          <table>
+            <thead><tr><th>Severity</th><th>Audience</th><th>Title &amp; Message</th><th>Sent (UTC)</th><th class="right">Action</th></tr></thead>
+            <tbody id="adm-notif-tbody"><tr><td colspan="5" class="muted">No active notifications.</td></tr></tbody>
+          </table>
+        </div>
       </div>
 
       <div class="card mt-16">
@@ -556,13 +614,13 @@
           </ol>
         </div>
         <div class="card">
-          <h3>Security Checklist</h3>
+          <h3>Security &amp; DDoS Hardening</h3>
           <ul class="steps">
-            <li>Keep the server bound to <code>127.0.0.1</code> and expose it strictly via <strong>Cloudflare Tunnel</strong> or a TLS reverse proxy (Caddy/nginx).</li>
-            <li>Do <strong>not</strong> port-forward HTTP port <code>8750</code> directly to the public internet.</li>
-            <li>After creating your admin account, set <code>SYNC_NO_AUTO_FIRST_ADMIN=1</code> to require CLI admin creation.</li>
+            <li>Keep the server bound to <code>127.0.0.1</code> and expose it strictly via <strong>Cloudflare Tunnel</strong> or a TLS reverse proxy (Caddy/nginx). Never port-forward <code>8750</code>.</li>
+            <li><strong>Built-in in-process defenses (v2.3.0):</strong> 120 req/min global per-IP rate limit, 15/5m login limit, 3/hr registration limit, 15-min automatic temp flood blocks, 64 concurrent request cap (<code>503</code> under flood), 15s slowloris timeout, 16 KB cap on non-blob JSON bodies, max 25 pending users, strict path/dotfile traversal checks, HSTS + strict CSP + Permissions-Policy headers, and zero leaked tracebacks.</li>
+            <li><strong>Edge DDoS protection (recommended):</strong> No home-PC app alone can stop a huge volumetric flood. In <strong>Cloudflare Dashboard → Security</strong>, turn on <strong>Bot Fight Mode</strong>, set <strong>Security Level: Medium/High</strong>, and add a free <strong>WAF Rate Limiting rule</strong> (e.g., block IPs exceeding 60 req/10s on <code>/sync/v1/auth/*</code>).</li>
+            <li>After creating your admin account, set <code>SYNC_NO_AUTO_FIRST_ADMIN=1</code> and <code>SYNC_TRUST_PROXY=1</code>.</li>
             <li>Back up <code>data/sync_server.db</code> regularly (it contains only encrypted blobs &amp; metadata).</li>
-            <li>Only pass trusted PWA origins to <code>--cors-origin</code> when enabling iPhone browser sync later.</li>
           </ul>
         </div>
       </div>
@@ -573,7 +631,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v2.2.0</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v2.3.0</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -589,7 +647,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v2.2.0 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v2.3.0 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.3.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.3.0 — Security & DDoS Hardening, Admin Notifications & PWA v4.3.0",
+        "highlights": [
+            "Hardened HTTP stack: bounded concurrency (64 slots), global per-IP rate limiting (120 req/60s) with 15-minute flood auto-blocks, strict registration throttling (3/hr/IP, max 25 pending), login brute-force auto-blocks, and 15s socket timeout.",
+            "Eliminated attack surfaces: URL-decoded path traversal/dotfile/DB-extension blocking on /m/, chunked/oversized/malformed JSON rejection (16 KB cap on non-blob routes), generic 500 errors, and generic Server: LifeLedger header.",
+            "Added full HTTP security headers: nosniff, DENY, no-referrer, Permissions-Policy, CORP, COOP, and conditional HSTS behind HTTPS reverse proxies.",
+            "Added Admin Notifications & Security Alerts system (GET /sync/v1/notifications, Admin CRUD & auto-alert toggles for pending users, login abuse, flood blocks, and 85% quota warnings).",
+            "Bundled Mobile PWA v4.3.0 (/m/) featuring ultra-customizable notifications (delivery style, quiet hours, priority filter, 8 category toggles, server alert polling, and iOS .ics alarm export).",
+        ],
+    },
+    {
         "version": "2.2.0",
         "date": "2026-12-23",
         "channel": "release",

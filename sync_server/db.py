@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "2.2.0"
+SERVER_VERSION = "2.3.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -190,6 +190,20 @@ class SyncStore:
                     created_at TEXT NOT NULL
                 )"""
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS admin_notifications (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    severity TEXT NOT NULL DEFAULT 'info',
+                    category TEXT NOT NULL DEFAULT 'announcement',
+                    title TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    audience TEXT NOT NULL DEFAULT 'all',
+                    target_user_id INTEGER,
+                    created_by INTEGER,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT DEFAULT ''
+                )"""
+            )
             # Safe additive migrations for v1.5 per-user permissions & bans
             cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
             for cname, cdef in (
@@ -264,6 +278,110 @@ class SyncStore:
 
     def unban_ip(self, conn: sqlite3.Connection, ban_id: int) -> bool:
         rc = conn.execute("DELETE FROM ip_bans WHERE id = ?", (int(ban_id),))
+        return int(rc.rowcount or 0) > 0
+
+    def get_notif_settings(self, conn: sqlite3.Connection) -> dict[str, bool]:
+        defaults = {
+            "notif_on_pending_user": True,
+            "notif_on_login_abuse": True,
+            "notif_on_flood_ban": True,
+            "notif_on_quota_warn": True,
+            "notif_on_backup": False,
+            "notif_on_mobile_toggle": True,
+        }
+        rows = conn.execute("SELECT key, value FROM server_settings WHERE key LIKE 'notif_on_%'").fetchall()
+        out = dict(defaults)
+        for r in rows:
+            if r[0] in out:
+                out[r[0]] = str(r[1]).lower() in ("1", "true", "yes", "on")
+        return out
+
+    def update_notif_settings(self, conn: sqlite3.Connection, patch: dict[str, Any]) -> dict[str, bool]:
+        allowed = {
+            "notif_on_pending_user", "notif_on_login_abuse", "notif_on_flood_ban",
+            "notif_on_quota_warn", "notif_on_backup", "notif_on_mobile_toggle",
+        }
+        for k, v in (patch or {}).items():
+            if k in allowed:
+                val = "1" if bool(v) else "0"
+                conn.execute(
+                    """INSERT INTO server_settings (key, value) VALUES (?, ?)
+                       ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
+                    (k, val),
+                )
+        return self.get_notif_settings(conn)
+
+    def create_notification(
+        self,
+        conn: sqlite3.Connection,
+        title: str,
+        message: str,
+        severity: str = "info",
+        category: str = "announcement",
+        audience: str = "all",
+        target_user_id: int | None = None,
+        created_by: int | None = None,
+        expires_hours: int = 168,
+    ) -> dict[str, Any]:
+        t = str(title or "").strip()[:120]
+        msg = str(message or "").strip()[:600]
+        if not t or not msg:
+            raise ValueError("Title and message are required.")
+        sev = severity if severity in ("info", "warn", "security", "critical") else "info"
+        cat = str(category or "announcement").strip()[:32]
+        aud = str(audience or "all").strip().lower()
+        if aud not in ("all", "admins", "user"):
+            aud = "all"
+        if aud == "user" and target_user_id is None:
+            raise ValueError("target_user_id is required when audience is 'user'.")
+        ts = now_iso()
+        exp = ""
+        if expires_hours and int(expires_hours) > 0:
+            exp = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=min(8760, int(expires_hours)))).isoformat(timespec="seconds")
+        cur = conn.execute(
+            """INSERT INTO admin_notifications (severity, category, title, message, audience, target_user_id, created_by, created_at, expires_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (sev, cat, t, msg, aud, int(target_user_id) if target_user_id is not None else None, created_by, ts, exp),
+        )
+        # Keep table bounded so spam can never bloat SQLite
+        conn.execute(
+            "DELETE FROM admin_notifications WHERE id NOT IN (SELECT id FROM admin_notifications ORDER BY id DESC LIMIT 200)"
+        )
+        row = conn.execute("SELECT * FROM admin_notifications WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+        return dict(row) if row else {}
+
+    def list_notifications_for_user(self, conn: sqlite3.Connection, user_id: int, role: str, limit: int = 30) -> list[dict[str, Any]]:
+        now_s = now_iso()
+        is_adm = (role == "admin")
+        if is_adm:
+            rows = conn.execute(
+                """SELECT id, severity, category, title, message, audience, created_at, expires_at
+                   FROM admin_notifications
+                   WHERE (expires_at = '' OR expires_at > ?)
+                     AND (audience IN ('all', 'admins') OR (audience = 'user' AND target_user_id = ?))
+                   ORDER BY id DESC LIMIT ?""",
+                (now_s, int(user_id), max(1, min(100, int(limit)))),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT id, severity, category, title, message, audience, created_at, expires_at
+                   FROM admin_notifications
+                   WHERE (expires_at = '' OR expires_at > ?)
+                     AND (audience = 'all' OR (audience = 'user' AND target_user_id = ?))
+                   ORDER BY id DESC LIMIT ?""",
+                (now_s, int(user_id), max(1, min(100, int(limit)))),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_all_notifications_admin(self, conn: sqlite3.Connection, limit: int = 50) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            "SELECT * FROM admin_notifications ORDER BY id DESC LIMIT ?",
+            (max(1, min(200, int(limit))),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_notification(self, conn: sqlite3.Connection, notif_id: int) -> bool:
+        rc = conn.execute("DELETE FROM admin_notifications WHERE id = ?", (int(notif_id),))
         return int(rc.rowcount or 0) > 0
 
     def get_user_permissions(self, conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:

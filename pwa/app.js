@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.2.0";
+  const PWA_VERSION = "4.3.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -572,6 +572,8 @@
     storageInfo: null,
     meUsage: null,
     cacheStats: null,
+    srvNotifications: [],
+    srvNotifBanner: null,
     dataSearch: "",
     everythingSearch: "",
     activeDivision: "",
@@ -1585,14 +1587,99 @@
     toast("Downloaded iPhone alarms (.ics) — tap to add to Calendar!");
   }
 
-  async function sendMobileNotification(title, body) {
+  function notifSevRank(sev) {
+    const s = String(sev || "info").toLowerCase();
+    return s === "critical" ? 4 : s === "security" ? 3 : s === "warn" ? 2 : 1;
+  }
+
+  function isInNotifQuietHours() {
+    if (readPref("notif_quiet_enabled", "0") !== "1") return false;
+    const now = new Date();
+    const cur = now.getHours() * 60 + now.getMinutes();
+    const toMins = (s, fb) => {
+      const m = String(s || fb).match(/^(\d{1,2}):(\d{2})$/);
+      return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
+    };
+    const start = toMins(readPref("notif_quiet_start", "22:00"), "22:00");
+    const end = toMins(readPref("notif_quiet_end", "07:30"), "07:30");
+    if (start === end) return false;
+    return start < end ? (cur >= start && cur < end) : (cur >= start || cur < end);
+  }
+
+  function readSeenSrvNotifs() {
+    try { const arr = JSON.parse(localStorage.getItem("ll_m_seen_srv_notifs") || "[]"); return Array.isArray(arr) ? arr : []; } catch { return []; }
+  }
+  function markSrvNotifSeen(id) {
+    const seen = readSeenSrvNotifs();
+    if (!seen.includes(id)) {
+      seen.push(id);
+      try { localStorage.setItem("ll_m_seen_srv_notifs", JSON.stringify(seen.slice(-200))); } catch {}
+    }
+  }
+
+  async function pollServerNotifications(forceShow = false) {
+    if (!state.auth || !state.auth.token || !navigator.onLine) return [];
+    try {
+      const res = await api("/sync/v1/notifications");
+      const list = Array.isArray(res && res.notifications) ? res.notifications : [];
+      state.srvNotifications = list;
+      const delivery = readPref("notif_delivery", "both");
+      const minRank = notifSevRank(readPref("notif_min_sev", "info"));
+      const allowAdmin = readPref("notif_admin", "1") === "1";
+      const allowSec = readPref("notif_security", "1") === "1";
+      const seen = readSeenSrvNotifs();
+      const eligible = list.filter((n) => {
+        const isSec = n.severity === "security" || n.category === "security";
+        if (isSec && !allowSec) return false;
+        if (!isSec && !allowAdmin) return false;
+        return notifSevRank(n.severity) >= minRank;
+      });
+      const unseen = eligible.filter((n) => !seen.includes(n.id));
+      if (unseen.length && (delivery === "both" || delivery === "banner" || forceShow)) {
+        state.srvNotifBanner = unseen[0];
+        if (state.screen === "app") render();
+      } else if (!unseen.length && state.srvNotifBanner && !list.some((n) => n.id === state.srvNotifBanner.id)) {
+        state.srvNotifBanner = null;
+      }
+      if (unseen.length && (delivery === "both" || delivery === "push")) {
+        const newest = unseen[0];
+        const alertedKey = "ll_m_srv_alerted_" + newest.id;
+        try {
+          if (!localStorage.getItem(alertedKey)) {
+            localStorage.setItem(alertedKey, "1");
+            await sendMobileNotification(newest.title || "LifeLedger Alert", newest.message || "", { severity: newest.severity });
+          }
+        } catch {}
+      }
+      return list;
+    } catch {
+      return state.srvNotifications || [];
+    }
+  }
+
+  async function sendMobileNotification(title, body, opts = {}) {
+    const delivery = readPref("notif_delivery", "both");
+    const sev = String(opts.severity || "info").toLowerCase();
+    const isCrit = sev === "critical" || sev === "security";
+    const quiet = isInNotifQuietHours() && !(isCrit && readPref("notif_quiet_bypass_crit", "1") === "1");
+    if (delivery === "silent" || (quiet && !opts.force)) {
+      if (opts.force) toast(title + ": " + body);
+      return false;
+    }
+    if (readPref("notif_vibrate", "1") === "1" && !quiet && navigator.vibrate) {
+      try { navigator.vibrate(isCrit ? [180, 60, 180] : [90]); } catch {}
+    }
+    if (delivery === "banner") {
+      toast(title + ": " + body);
+      return true;
+    }
     if (!("Notification" in window) || Notification.permission !== "granted") {
       toast(title + ": " + body);
       return false;
     }
     try {
       if (state.swReg && state.swReg.showNotification) {
-        await state.swReg.showNotification(title, { body, icon: "/m/apple-touch-icon.png", badge: "/m/apple-touch-icon.png", tag: "ll-alert" });
+        await state.swReg.showNotification(title, { body, icon: "/m/apple-touch-icon.png", badge: "/m/apple-touch-icon.png", tag: isCrit ? "ll-sec" : "ll-alert" });
       } else {
         new Notification(title, { body, icon: "/m/apple-touch-icon.png" });
       }
@@ -3324,6 +3411,13 @@
       : state.connState === "server_down"
       ? `<div class="m-banner err" style="margin:0 16px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><div><strong>⚠ Server Unreachable:</strong> ${esc(state.connErr || "Server may be off or restarting.")} Local edits stay safe.</div><button type="button" class="m-btn sm" style="min-height:30px;padding:3px 10px;font-size:11.5px;flex-shrink:0" id="btn-banner-retry">Retry</button></div>`
       : "";
+    const srvNB = state.srvNotifBanner;
+    const srvNotifHtml = srvNB
+      ? `<div class="m-banner ${(srvNB.severity === "critical" || srvNB.severity === "security") ? "err" : srvNB.severity === "warn" ? "warn" : "ok"}" style="margin:0 16px 8px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+          <div style="min-width:0"><strong>${(srvNB.severity === "critical" || srvNB.severity === "security") ? "🛡 " : "📣 "}${esc(srvNB.title)}</strong><div style="font-size:11.5px;margin-top:2px;opacity:.92">${esc(srvNB.message)}</div></div>
+          <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11px;flex-shrink:0" id="btn-srv-notif-dismiss" aria-label="Dismiss">×</button>
+        </div>`
+      : "";
     return `
       <header class="m-header">
         <div class="m-header-left" style="display:flex;align-items:center;gap:6px">
@@ -3338,6 +3432,7 @@
         </div>
       </header>
       ${connBanner}
+      ${srvNotifHtml}
     `;
   }
 
@@ -5167,18 +5262,61 @@
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>🔔 Mobile &amp; iOS Notifications</span><span class="m-pill ${notifPerm === "granted" ? "green" : "neutral"}">${esc(notifPerm)}</span></div>
-          <div class="m-row-sub">Browser alerts work in iOS 16.4+ Home Screen PWAs while active/open. For <strong>guaranteed Lock Screen &amp; Apple Watch alerts</strong> even when the app is closed (no server push setup needed), tap <strong>Export iPhone Alarms (.ics)</strong> below!</div>
+          <div class="m-row-sub">Browser alerts work in iOS 16.4+ Home Screen PWAs while active/open. For <strong>guaranteed Lock Screen &amp; Apple Watch alerts</strong> even when the app is closed (no VAPID push server required), tap <strong>Export iPhone Alarms (.ics)</strong> below!</div>
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" id="btn-m-notif-enable">${notifPerm === "granted" ? "Notifications Ready ✓" : "Enable Alerts"}</button>
             <button type="button" class="m-btn sm" id="btn-m-notif-test">🔔 Test Alert</button>
           </div>
+          <div class="m-grid-2">
+            <div class="m-field"><label>Delivery Style</label>
+              <select class="m-select" id="sel-notif-delivery">
+                <option value="both" ${readPref("notif_delivery", "both") === "both" ? "selected" : ""}>Banner + Push</option>
+                <option value="banner" ${readPref("notif_delivery", "both") === "banner" ? "selected" : ""}>In-App Banner Only</option>
+                <option value="push" ${readPref("notif_delivery", "both") === "push" ? "selected" : ""}>Device Push Only</option>
+                <option value="silent" ${readPref("notif_delivery", "both") === "silent" ? "selected" : ""}>Silent (Log Only)</option>
+              </select>
+            </div>
+            <div class="m-field"><label>Admin Alert Priority</label>
+              <select class="m-select" id="sel-notif-min-sev">
+                <option value="info" ${readPref("notif_min_sev", "info") === "info" ? "selected" : ""}>All (Info+)</option>
+                <option value="warn" ${readPref("notif_min_sev", "info") === "warn" ? "selected" : ""}>Warnings+</option>
+                <option value="security" ${readPref("notif_min_sev", "info") === "security" ? "selected" : ""}>Security+</option>
+                <option value="critical" ${readPref("notif_min_sev", "info") === "critical" ? "selected" : ""}>Critical Only</option>
+              </select>
+            </div>
+          </div>
+          <div class="m-field"><label>Alert Categories</label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_admin" ${readPref("notif_admin", "1") === "1" ? "checked" : ""} /><span>Admin Broadcasts</span></label>
+              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_security" ${readPref("notif_security", "1") === "1" ? "checked" : ""} /><span>Security Alerts</span></label>
+              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_checkin" ${readPref("notif_checkin", "1") === "1" ? "checked" : ""} /><span>Check-In</span></label>
+              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_meds" ${readPref("notif_meds", "1") === "1" ? "checked" : ""} /><span>Medications</span></label>
+              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_reminders" ${readPref("notif_reminders", "1") === "1" ? "checked" : ""} /><span>Reminders</span></label>
+              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_bills" ${readPref("notif_bills", "1") === "1" ? "checked" : ""} /><span>Bills Due</span></label>
+              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_sync" ${readPref("notif_sync", "0") === "1" ? "checked" : ""} /><span>Sync Status</span></label>
+              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_updates" ${readPref("notif_updates", "1") === "1" ? "checked" : ""} /><span>App Updates</span></label>
+            </div>
+          </div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="notif_quiet_enabled" ${readPref("notif_quiet_enabled", "0") === "1" ? "checked" : ""} /><span>Enable Quiet Hours (Do Not Disturb)</span></label>
+          <div class="m-grid-2">
+            <div class="m-field"><label>Quiet Start</label><input class="m-input" type="time" id="inp-notif-qstart" value="${esc(readPref("notif_quiet_start", "22:00"))}" /></div>
+            <div class="m-field"><label>Quiet End</label><input class="m-input" type="time" id="inp-notif-qend" value="${esc(readPref("notif_quiet_end", "07:30"))}" /></div>
+          </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-            <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_checkin" ${readPref("notif_checkin", "1") === "1" ? "checked" : ""} /><span>Check-In</span></label>
-            <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_meds" ${readPref("notif_meds", "1") === "1" ? "checked" : ""} /><span>Medications</span></label>
-            <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_reminders" ${readPref("notif_reminders", "1") === "1" ? "checked" : ""} /><span>Reminders</span></label>
-            <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_bills" ${readPref("notif_bills", "1") === "1" ? "checked" : ""} /><span>Bills Due</span></label>
+            <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_quiet_bypass_crit" ${readPref("notif_quiet_bypass_crit", "1") === "1" ? "checked" : ""} /><span>Bypass for Security</span></label>
+            <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_vibrate" ${readPref("notif_vibrate", "1") === "1" ? "checked" : ""} /><span>Vibrate / Haptic</span></label>
           </div>
           <button type="button" class="m-btn sm" id="btn-m-export-ics" style="width:100%">📅 Export iPhone Alarms (.ics — Check-In &amp; Meds)</button>
+          <button type="button" class="m-btn sm" id="btn-m-notif-reset" style="width:100%">↺ Reset Notification Defaults</button>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>📣 Server Alerts &amp; Broadcasts</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-m-srv-notifs-refresh">↻ Check Now</button></div>
+          ${(state.srvNotifications || []).length
+            ? state.srvNotifications.slice(0, 5).map((n) => `<div class="m-row" style="flex-direction:column;align-items:flex-start;gap:3px">
+                <div style="display:flex;justify-content:space-between;width:100%;gap:6px;align-items:center"><strong style="font-size:13px">${esc(n.title)}</strong><span class="m-pill ${(n.severity === "critical" || n.severity === "security") ? "red" : n.severity === "warn" ? "amber" : "blue"}">${esc(n.severity || "info")}</span></div>
+                <div class="m-row-sub">${esc(n.message)}</div>
+              </div>`).join("")
+            : `<div class="m-muted" style="font-size:12px">No active server notifications.</div>`}
         </div>`;
     }
 
@@ -5776,6 +5914,8 @@
     if (topSync) topSync.onclick = syncNow;
     const bannerRetry = document.getElementById("btn-banner-retry");
     if (bannerRetry) bannerRetry.onclick = async () => { await fetchHealth(); if (state.connState === "online") await syncNow(); render(); };
+    const srvNotifDis = document.getElementById("btn-srv-notif-dismiss");
+    if (srvNotifDis) srvNotifDis.onclick = () => { if (state.srvNotifBanner) markSrvNotifSeen(state.srvNotifBanner.id); state.srvNotifBanner = null; render(); };
     const openAllData = document.getElementById("btn-open-all-data");
     if (openAllData) openAllData.onclick = () => { state.prevTab = state.tab; state.tab = "data"; render(); window.scrollTo(0, 0); };
     const goAnalytics = () => requireBioScope("analytics", "Analytics & Storage", () => { state.prevTab = state.tab; state.tab = "analytics"; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); });
@@ -6266,8 +6406,24 @@
     };
     const mNotifTest = document.getElementById("btn-m-notif-test");
     if (mNotifTest) mNotifTest.onclick = async () => {
-      await sendMobileNotification("LifeLedger Test Alert", "Notifications are working on this device! 🎉");
+      await sendMobileNotification("LifeLedger Test Alert", "Notifications are working on this device! 🎉", { force: true });
     };
+    const mNotifDel = document.getElementById("sel-notif-delivery");
+    if (mNotifDel) mNotifDel.onchange = () => { savePref("notif_delivery", mNotifDel.value); toast("Delivery style saved ✓"); };
+    const mNotifSev = document.getElementById("sel-notif-min-sev");
+    if (mNotifSev) mNotifSev.onchange = () => { savePref("notif_min_sev", mNotifSev.value); toast("Priority filter saved ✓"); };
+    const mQS = document.getElementById("inp-notif-qstart");
+    if (mQS) mQS.onchange = () => { savePref("notif_quiet_start", mQS.value || "22:00"); };
+    const mQE = document.getElementById("inp-notif-qend");
+    if (mQE) mQE.onchange = () => { savePref("notif_quiet_end", mQE.value || "07:30"); };
+    const mNotifReset = document.getElementById("btn-m-notif-reset");
+    if (mNotifReset) mNotifReset.onclick = () => {
+      const defs = { notif_delivery: "both", notif_min_sev: "info", notif_admin: "1", notif_security: "1", notif_checkin: "1", notif_meds: "1", notif_reminders: "1", notif_bills: "1", notif_sync: "0", notif_updates: "1", notif_quiet_enabled: "0", notif_quiet_start: "22:00", notif_quiet_end: "07:30", notif_quiet_bypass_crit: "1", notif_vibrate: "1" };
+      Object.entries(defs).forEach(([k, v]) => savePref(k, v));
+      toast("Notification defaults restored ✓"); render();
+    };
+    const mSrvRef = document.getElementById("btn-m-srv-notifs-refresh");
+    if (mSrvRef) mSrvRef.onclick = async () => { await pollServerNotifications(true); toast("Checked server alerts ✓"); render(); };
     const mIcsBtn = document.getElementById("btn-m-export-ics");
     if (mIcsBtn) mIcsBtn.onclick = exportCheckinIcsAlarms;
 
@@ -6433,7 +6589,7 @@
           if (hasBioScope("whole_app") && !state.bioUnlocked) { state.screen = "bio"; render(); return; }
           state.screen = "app"; render();
           if (navigator.onLine) {
-            pullLatestFromServer({ silent: true }); fetchDevices();
+            pullLatestFromServer({ silent: true }); fetchDevices(); pollServerNotifications();
             if (state.serverHealth && state.serverHealth.pwa_version && state.serverHealth.pwa_version !== PWA_VERSION) {
               state.updateAvailable = true; render();
             }
@@ -6456,7 +6612,7 @@
         Object.keys(_bioPassedAt).forEach((k) => delete _bioPassedAt[k]);
         state.screen = "bio"; render(); return;
       }
-      if (navigator.onLine) syncNow().catch(() => {});
+      if (navigator.onLine) { syncNow().catch(() => {}); pollServerNotifications(); }
       checkScheduledMobileReminders();
     }
   });

@@ -28,7 +28,7 @@ from collections import defaultdict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 PWA_DIR = Path(__file__).resolve().parent.parent / "pwa"
@@ -97,6 +97,18 @@ from .updater import (
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 BLOB_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{4,96}$")
+MAX_CONCURRENT_REQUESTS = 64
+MAX_PENDING_USERS = 25
+MAX_SMALL_JSON_BYTES = 16 * 1024
+MAX_RATE_KEYS = 8000
+BLOCKED_PWA_EXTS = {".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".env", ".py", ".pyc", ".sh", ".bat", ".log"}
+LARGE_BODY_PATHS = (
+    "/sync/v1/blobs",
+    "/sync/v1/backups",
+    "/sync/v1/attachments",
+    "/sync/v1/links/",
+    "/sync/v1/admin/updates/upload-zip",
+)
 
 ALLOWED_BLOB_KEYS = {"base_rev", "key_epoch", "schema_version", "iv", "aad", "ciphertext", "ciphertext_sha256"}
 ALLOWED_BACKUP_KEYS = {"label", "replace_oldest", "key_epoch", "schema_version", "iv", "aad", "ciphertext", "ciphertext_sha256"}
@@ -116,24 +128,79 @@ ALLOWED_KEYSTORE_KEYS = {
 
 
 class RateLimiter:
-    """Simple sliding-window in-memory rate limiter for auth endpoints."""
+    """Bounded sliding-window in-memory rate limiter with temporary auto-block."""
 
-    def __init__(self, max_attempts: int = 20, window_seconds: int = 300) -> None:
+    def __init__(self, max_attempts: int = 20, window_seconds: int = 300, max_keys: int = MAX_RATE_KEYS) -> None:
         self.max_attempts = max_attempts
         self.window = window_seconds
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self.max_keys = max_keys
+        self._hits: dict[str, deque[float]] = {}
+        self._strikes: dict[str, deque[float]] = {}
+        self._blocked_until: dict[str, float] = {}
         self._lock = threading.Lock()
 
-    def allow(self, key: str) -> bool:
+    def _prune_unlocked(self, now: float) -> None:
+        if len(self._hits) > self.max_keys:
+            stale = [k for k, dq in self._hits.items() if not dq or (now - dq[-1]) > self.window]
+            for k in stale[: len(self._hits) // 2 + 1]:
+                self._hits.pop(k, None)
+            if len(self._hits) > self.max_keys:
+                self._hits.clear()
+        if len(self._blocked_until) > self.max_keys:
+            for k, exp in list(self._blocked_until.items()):
+                if exp <= now:
+                    self._blocked_until.pop(k, None)
+
+    def is_blocked(self, key: str) -> int:
+        """Return remaining block seconds (>0 if blocked), else 0."""
         now = time.monotonic()
         with self._lock:
-            dq = self._hits[key]
+            exp = self._blocked_until.get(key, 0.0)
+            if exp > now:
+                return int(exp - now) + 1
+            if exp:
+                self._blocked_until.pop(key, None)
+            return 0
+
+    def block(self, key: str, seconds: int = 900) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._prune_unlocked(now)
+            self._blocked_until[key] = now + max(1, int(seconds))
+
+    def allow(self, key: str, auto_block_strikes: int = 0, block_seconds: int = 900) -> tuple[bool, bool]:
+        """Return (allowed, newly_auto_blocked)."""
+        now = time.monotonic()
+        with self._lock:
+            self._prune_unlocked(now)
+            exp = self._blocked_until.get(key, 0.0)
+            if exp > now:
+                return False, False
+            if exp:
+                self._blocked_until.pop(key, None)
+            dq = self._hits.get(key)
+            if dq is None:
+                dq = deque()
+                self._hits[key] = dq
             while dq and (now - dq[0]) > self.window:
                 dq.popleft()
             if len(dq) >= self.max_attempts:
-                return False
+                newly_blocked = False
+                if auto_block_strikes > 0:
+                    stq = self._strikes.get(key)
+                    if stq is None:
+                        stq = deque()
+                        self._strikes[key] = stq
+                    while stq and (now - stq[0]) > 600:
+                        stq.popleft()
+                    stq.append(now)
+                    if len(stq) >= auto_block_strikes:
+                        self._blocked_until[key] = now + block_seconds
+                        stq.clear()
+                        newly_blocked = True
+                return False, newly_blocked
             dq.append(now)
-            return True
+            return True, False
 
 
 def make_handler(
@@ -142,14 +209,64 @@ def make_handler(
     allowed_origins: set[str] | None = None,
     trust_proxy: bool = False,
 ):
-    limiter = RateLimiter(max_attempts=25, window_seconds=300)
+    general_limiter = RateLimiter(max_attempts=120, window_seconds=60)
+    limiter = RateLimiter(max_attempts=15, window_seconds=300)
+    reg_limiter = RateLimiter(max_attempts=3, window_seconds=3600)
+    req_slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
     origins = allowed_origins or set()
 
     class SyncHandler(BaseHTTPRequestHandler):
-        server_version = f"LifeLedgerSync/{SERVER_VERSION}"
+        server_version = "LifeLedger"
+        sys_version = ""
+        timeout = 15
+
+        def version_string(self) -> str:
+            return "LifeLedger"
 
         def log_message(self, format: str, *args: Any) -> None:
             return
+
+        def _security_headers(self) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=(), usb=()")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            if trust_proxy and (self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https":
+                self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+
+        def _preflight_guard(self, is_auth_endpoint: bool = False) -> bool:
+            """Check concurrency slot, temp flood block, and global per-IP rate limit."""
+            ip = self._client_ip()
+            if general_limiter.is_blocked(f"flood:{ip}"):
+                self._send_error("Temporarily blocked due to abusive request volume.", 429, {"retry_after": 60})
+                return False
+            allowed, newly_blocked = general_limiter.allow(f"ip:{ip}", auto_block_strikes=10, block_seconds=900)
+            if not allowed:
+                if newly_blocked:
+                    general_limiter.block(f"flood:{ip}", 900)
+                    try:
+                        c = store.connect()
+                        try:
+                            store.log_event(c, "auto_flood_block", None, None, f"ip={ip} (15m temp block)")
+                            if store.get_notif_settings(c).get("notif_on_flood_ban", True):
+                                store.create_notification(
+                                    c,
+                                    "Traffic Spike Auto-Blocked",
+                                    f"IP {ip} exceeded rate limits repeatedly and was temporarily blocked for 15 minutes.",
+                                    severity="security",
+                                    category="security",
+                                    audience="admins",
+                                    expires_hours=48,
+                                )
+                        finally:
+                            c.close()
+                    except Exception:
+                        pass
+                self._send_error("Too many requests. Please slow down.", 429, {"retry_after": 10})
+                return False
+            return True
 
         def _serve_web(self, path: str) -> bool:
             entry = STATIC_FILES.get(path)
@@ -165,9 +282,7 @@ def make_handler(
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Referrer-Policy", "no-referrer")
+            self._security_headers()
             self.send_header("Content-Security-Policy", CSP_HEADER)
             self.end_headers()
             self.wfile.write(raw)
@@ -218,13 +333,25 @@ def make_handler(
             if not PWA_DIR.is_dir():
                 self._send_error("Mobile PWA bundle not installed on this server yet.", 404)
                 return True
-            rel = "index.html" if path in ("/m/", "/m/index.html") else path[3:]
-            if not rel or ".." in rel or "\\" in rel or rel.startswith("/"):
+            rel_raw = "index.html" if path in ("/m/", "/m/index.html") else path[3:]
+            rel = unquote(rel_raw)
+            if (
+                not rel
+                or "\x00" in rel
+                or ".." in rel
+                or "\\" in rel
+                or rel.startswith("/")
+                or any(seg.startswith(".") for seg in rel.split("/"))
+            ):
                 self._send_error("Forbidden.", 403)
                 return True
             pwa_root = PWA_DIR.resolve()
             fpath = (pwa_root / rel).resolve()
-            if not str(fpath).startswith(str(pwa_root) + os.sep) or not fpath.is_file():
+            if (
+                not str(fpath).startswith(str(pwa_root) + os.sep)
+                or fpath.suffix.lower() in BLOCKED_PWA_EXTS
+                or not fpath.is_file()
+            ):
                 self._send_error("PWA asset not found.", 404)
                 return True
             ctype = PWA_MIME.get(fpath.suffix.lower(), "application/octet-stream")
@@ -238,9 +365,7 @@ def make_handler(
                 self.send_header("Cache-Control", "public, max-age=3600")
             if fpath.name == "sw.js":
                 self.send_header("Service-Worker-Allowed", "/m/")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Referrer-Policy", "no-referrer")
+            self._security_headers()
             self.send_header("Content-Security-Policy", PWA_CSP_HEADER)
             self.end_headers()
             self.wfile.write(raw)
@@ -260,9 +385,7 @@ def make_handler(
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Referrer-Policy", "no-referrer")
+            self._security_headers()
             self._cors_headers()
             self.end_headers()
             self.wfile.write(raw)
@@ -273,19 +396,34 @@ def make_handler(
                 payload.update(extra)
             self._send_json(payload, status=status)
 
-        def _read_json(self, max_bytes: int | None = None) -> dict[str, Any]:
+        def _read_json(self, max_bytes: int | None = None, path: str = "") -> dict[str, Any]:
+            if self.headers.get("Transfer-Encoding"):
+                raise ValueError("Chunked transfer encoding is not permitted.")
             if max_bytes is None:
-                try:
-                    max_bytes = store.get_settings()["max_upload_mb"] * 1024 * 1024
-                except Exception:
-                    max_bytes = 256 * 1024 * 1024
-            length = int(self.headers.get("Content-Length") or 0)
-            if length <= 0:
+                is_large = any(path.startswith(p) for p in LARGE_BODY_PATHS)
+                if is_large:
+                    try:
+                        max_bytes = store.get_settings()["max_upload_mb"] * 1024 * 1024
+                    except Exception:
+                        max_bytes = 256 * 1024 * 1024
+                else:
+                    max_bytes = MAX_SMALL_JSON_BYTES
+            cl_raw = (self.headers.get("Content-Length") or "0").strip()
+            if not cl_raw.isdigit():
+                raise ValueError("Invalid Content-Length header.")
+            length = int(cl_raw)
+            if length < 0:
+                raise ValueError("Invalid Content-Length header.")
+            if length == 0:
                 return {}
             if length > max_bytes:
-                raise ValueError(f"Payload too large (max {max_bytes // (1024 * 1024)} MB).")
-            raw = self.rfile.read(length).decode("utf-8", errors="strict")
-            obj = json.loads(raw) if raw.strip() else {}
+                limit_label = f"{max_bytes // (1024 * 1024)} MB" if max_bytes >= 1024 * 1024 else f"{max_bytes // 1024} KB"
+                raise ValueError(f"Payload too large (max {limit_label}).")
+            try:
+                raw = self.rfile.read(length).decode("utf-8", errors="strict")
+                obj = json.loads(raw) if raw.strip() else {}
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError("Malformed JSON request body.") from exc
             if not isinstance(obj, dict):
                 raise ValueError("JSON body must be an object.")
             return obj
@@ -359,10 +497,25 @@ def make_handler(
 
         def do_OPTIONS(self) -> None:
             self.send_response(204)
+            self._security_headers()
             self._cors_headers()
             self.end_headers()
 
+        def _dispatch_guard(self, fn) -> None:
+            if not req_slots.acquire(blocking=False):
+                self._send_error("Server busy. Please retry shortly.", 503, {"retry_after": 5})
+                return
+            try:
+                if not self._preflight_guard():
+                    return
+                fn()
+            finally:
+                req_slots.release()
+
         def do_GET(self) -> None:
+            self._dispatch_guard(self._handle_GET)
+
+        def _handle_GET(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
             if path in STATIC_FILES:
@@ -703,6 +856,30 @@ def make_handler(
                     self._send_json({"mobile_blocked": store.is_mobile_blocked(conn)})
                     return
 
+                if path == "/sync/v1/notifications":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    self._send_json({"notifications": store.list_notifications_for_user(conn, sess["user_id"], sess["role"])})
+                    return
+
+                if path == "/sync/v1/admin/notifications":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    self._send_json({
+                        "notifications": store.list_all_notifications_admin(conn),
+                        "settings": store.get_notif_settings(conn),
+                    })
+                    return
+
+                if path == "/sync/v1/admin/notifications/settings":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    self._send_json({"settings": store.get_notif_settings(conn)})
+                    return
+
                 if path == "/sync/v1/admin/audit":
                     adm = self._require_admin(conn)
                     if not adm:
@@ -715,13 +892,18 @@ def make_handler(
                     return
 
                 self._send_error("Not found.", 404)
-            except Exception as exc:
-                traceback.print_exc()
+            except ValueError as exc:
                 self._send_error(str(exc), 400)
+            except Exception:
+                traceback.print_exc()
+                self._send_error("Internal server error.", 500)
             finally:
                 conn.close()
 
         def do_POST(self) -> None:
+            self._dispatch_guard(self._handle_POST)
+
+        def _handle_POST(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
             conn = store.connect()
@@ -729,12 +911,16 @@ def make_handler(
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
                     return
-                body = self._read_json()
+                body = self._read_json(path=path)
 
                 if path == "/sync/v1/auth/register":
                     ip = self._client_ip()
-                    if not limiter.allow(f"reg:{ip}"):
-                        self._send_error("Too many registration attempts. Try again later.", 429)
+                    if store.is_ip_banned(conn, ip):
+                        self._send_error("Access denied: this IP address is banned.", 403)
+                        return
+                    allowed_reg, _ = reg_limiter.allow(f"reg:{ip}", auto_block_strikes=5, block_seconds=3600)
+                    if not allowed_reg:
+                        self._send_error("Too many registration attempts from this IP. Try again in an hour.", 429)
                         return
                     username = (body.get("username") or "").strip()
                     password = str(body.get("password") or "")
@@ -753,6 +939,11 @@ def make_handler(
                             self._send_error("Username is already registered.", 409)
                             return
                         total_users = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+                        pending_users = int(conn.execute("SELECT COUNT(*) FROM users WHERE status = 'pending'").fetchone()[0])
+                        if pending_users >= MAX_PENDING_USERS:
+                            conn.execute("ROLLBACK")
+                            self._send_error("Pending registration queue is full. Try again later.", 503)
+                            return
                         is_first_admin = (total_users == 0 and auto_first_admin)
                         role = "admin" if is_first_admin else "user"
                         status = "approved" if is_first_admin else "pending"
@@ -765,6 +956,16 @@ def make_handler(
                         )
                         uid = int(cur.lastrowid)
                         store.log_event(conn, "register_admin_bootstrap" if is_first_admin else "register_pending", uid, uid, username)
+                        if not is_first_admin and store.get_notif_settings(conn).get("notif_on_pending_user", True):
+                            store.create_notification(
+                                conn,
+                                "New Account Request",
+                                f"User '{username}' requested access from {ip}. Approve or reject in Admin Console.",
+                                severity="info",
+                                category="security",
+                                audience="admins",
+                                expires_hours=168,
+                            )
                         conn.execute("COMMIT")
                     except Exception:
                         conn.execute("ROLLBACK")
@@ -793,7 +994,19 @@ def make_handler(
                         return
                     username = (body.get("username") or "").strip()
                     password = str(body.get("password") or "")
-                    if not limiter.allow(f"login:{ip}:{username.lower()}"):
+                    allowed_login, newly_blk = limiter.allow(f"login:{ip}:{username.lower()}", auto_block_strikes=3, block_seconds=900)
+                    if not allowed_login:
+                        if newly_blk and store.get_notif_settings(conn).get("notif_on_login_abuse", True):
+                            store.log_event(conn, "login_bruteforce_block", None, None, f"{username} ({ip})")
+                            store.create_notification(
+                                conn,
+                                "Repeated Failed Logins",
+                                f"Blocked repeated sign-in attempts for '{username}' from {ip} for 15 minutes.",
+                                severity="security",
+                                category="security",
+                                audience="admins",
+                                expires_hours=48,
+                            )
                         self._send_error("Too many sign-in attempts. Try again later.", 429)
                         return
                     row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
@@ -931,6 +1144,23 @@ def make_handler(
                     except Exception:
                         conn.execute("ROLLBACK")
                         raise
+                    try:
+                        q_bytes = max(1, int(sess["quota_bytes"]))
+                        if (used + size_bytes) >= int(q_bytes * 0.85) and store.get_notif_settings(conn).get("notif_on_quota_warn", True):
+                            pct = min(100, int(((used + size_bytes) / q_bytes) * 100))
+                            q_title = f"Storage Quota Warning: {sess['username']}"
+                            if not conn.execute("SELECT 1 FROM admin_notifications WHERE title = ? AND created_at >= ? LIMIT 1", (q_title, ts[:10])).fetchone():
+                                store.create_notification(
+                                    conn,
+                                    q_title,
+                                    f"User '{sess['username']}' reached {pct}% of their storage quota ({(used + size_bytes) // (1024 * 1024)} MB used).",
+                                    severity="warn",
+                                    category="system",
+                                    audience="admins",
+                                    expires_hours=72,
+                                )
+                    except Exception:
+                        pass
                     self._send_json(
                         {"ok": True, "rev": new_rev, "size_bytes": size_bytes, "ciphertext_sha256": actual_sha, "created_at": ts},
                         201,
@@ -1218,6 +1448,29 @@ def make_handler(
                     return
 
                 # --- ADMIN ACTIONS (ACCOUNT & SESSION MANAGEMENT ONLY) ---
+                if path == "/sync/v1/admin/notifications":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    try:
+                        created = store.create_notification(
+                            conn,
+                            str(body.get("title") or ""),
+                            str(body.get("message") or ""),
+                            severity=str(body.get("severity") or "info"),
+                            category=str(body.get("category") or "announcement"),
+                            audience=str(body.get("audience") or "all"),
+                            target_user_id=int(body["target_user_id"]) if body.get("target_user_id") not in (None, "") else None,
+                            created_by=adm["user_id"],
+                            expires_hours=int(body.get("expires_hours") if body.get("expires_hours") not in (None, "") else 168),
+                        )
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "admin_notif_sent", adm["user_id"], created.get("target_user_id"), f"[{created.get('severity')}] {created.get('title','')[:60]}")
+                    self._send_json({"ok": True, "notification": created, "notifications": store.list_all_notifications_admin(conn)}, 201)
+                    return
+
                 if path == "/sync/v1/admin/ip-bans":
                     adm = self._require_admin(conn)
                     if not adm:
@@ -1290,13 +1543,18 @@ def make_handler(
                     return
 
                 self._send_error("Not found.", 404)
-            except Exception as exc:
-                traceback.print_exc()
+            except ValueError as exc:
                 self._send_error(str(exc), 400)
+            except Exception:
+                traceback.print_exc()
+                self._send_error("Internal server error.", 500)
             finally:
                 conn.close()
 
         def do_PUT(self) -> None:
+            self._dispatch_guard(self._handle_PUT)
+
+        def _handle_PUT(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
             conn = store.connect()
@@ -1304,7 +1562,7 @@ def make_handler(
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
                     return
-                body = self._read_json()
+                body = self._read_json(path=path)
                 if path == "/sync/v1/keystore":
                     sess = self._require_user(conn)
                     if not sess:
@@ -1412,6 +1670,15 @@ def make_handler(
                     self._send_json({"ok": True, "settings": cfg, "backups": store.list_server_backups()})
                     return
 
+                if path == "/sync/v1/admin/notifications/settings":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    cfg_n = store.update_notif_settings(conn, body)
+                    store.log_event(conn, "admin_notif_cfg", adm["user_id"], None, json.dumps(cfg_n)[:80])
+                    self._send_json({"ok": True, "settings": cfg_n})
+                    return
+
                 if path == "/sync/v1/admin/settings":
                     adm = self._require_admin(conn)
                     if not adm:
@@ -1433,13 +1700,18 @@ def make_handler(
                     return
 
                 self._send_error("Not found.", 404)
-            except Exception as exc:
-                traceback.print_exc()
+            except ValueError as exc:
                 self._send_error(str(exc), 400)
+            except Exception:
+                traceback.print_exc()
+                self._send_error("Internal server error.", 500)
             finally:
                 conn.close()
 
         def do_DELETE(self) -> None:
+            self._dispatch_guard(self._handle_DELETE)
+
+        def _handle_DELETE(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
             conn = store.connect()
@@ -1461,6 +1733,18 @@ def make_handler(
                     store.log_event(conn, "backup_deleted", sess["user_id"], sess["user_id"], f"id={bid}")
                     self._send_json({"ok": True, "deleted_id": bid})
                     return
+                m_ndel = re.fullmatch(r"/sync/v1/admin/notifications/(\d+)", path)
+                if m_ndel:
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    ok = store.delete_notification(conn, int(m_ndel.group(1)))
+                    if not ok:
+                        self._send_error("Notification not found.", 404)
+                        return
+                    self._send_json({"ok": True, "notifications": store.list_all_notifications_admin(conn)})
+                    return
+
                 m_ipdel = re.fullmatch(r"/sync/v1/admin/ip-bans/(\d+)", path)
                 if m_ipdel:
                     adm = self._require_admin(conn)
@@ -1493,9 +1777,11 @@ def make_handler(
                     return
 
                 self._send_error("Not found.", 404)
-            except Exception as exc:
-                traceback.print_exc()
+            except ValueError as exc:
                 self._send_error(str(exc), 400)
+            except Exception:
+                traceback.print_exc()
+                self._send_error("Internal server error.", 500)
             finally:
                 conn.close()
 
@@ -1600,7 +1886,11 @@ def run_sync_server(
         allowed_origins=set(cors_origins or []),
         trust_proxy=trust_proxy,
     )
-    server = ThreadingHTTPServer((host, port), handler)
+    class HardenedHTTPServer(ThreadingHTTPServer):
+        daemon_threads = True
+        request_queue_size = 64
+        allow_reuse_address = True
+    server = HardenedHTTPServer((host, port), handler)
     _start_auto_backup_scheduler(store)
     return server, store
 

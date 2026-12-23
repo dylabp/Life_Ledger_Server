@@ -107,6 +107,38 @@
     }
   }
 
+  async function loadAdminNotifications() {
+    const res = await api("GET", "/sync/v1/admin/notifications");
+    if (!res.ok) return;
+    const cfg = res.data.settings || {};
+    document.querySelectorAll(".adm-ncfg").forEach((cb) => {
+      cb.checked = Boolean(cfg[cb.dataset.ncfg]);
+    });
+    const tbody = el("adm-notif-tbody");
+    if (!tbody) return;
+    const rows = res.data.notifications || [];
+    tbody.innerHTML = rows.length
+      ? rows.map((n) => {
+          const sevCls = (n.severity === "critical" || n.severity === "security") ? "badge-red" : n.severity === "warn" ? "badge-amber" : "badge-blue";
+          return "<tr>" +
+            '<td><span class="badge ' + sevCls + '">' + esc(n.severity || "info") + "</span></td>" +
+            '<td class="small">' + esc(n.audience || "all") + "</td>" +
+            '<td><strong>' + esc(n.title) + '</strong><div class="muted small">' + esc(n.message) + "</div></td>" +
+            '<td class="mono small muted">' + esc(fmtTime(n.created_at)) + "</td>" +
+            '<td class="right"><button type="button" class="btn btn-ghost btn-xs" data-adm-notif-del="' + esc(n.id) + '">Delete</button></td>' +
+            "</tr>";
+        }).join("")
+      : '<tr><td colspan="5" class="muted">No active notifications.</td></tr>';
+    tbody.querySelectorAll("[data-adm-notif-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const dr = await api("DELETE", "/sync/v1/admin/notifications/" + encodeURIComponent(btn.dataset.admNotifDel));
+        if (!dr.ok) return showAlert(dr.data.error || "Could not delete notification.", "danger");
+        showAlert("Notification removed.", "info");
+        loadAdminNotifications();
+      });
+    });
+  }
+
   function setAuthMode(mode) {
     state.authMode = mode;
     const isReg = mode === "register";
@@ -320,6 +352,7 @@
   async function loadAdmin() {
     if (!state.token || !state.me || state.me.role !== "admin") return;
     loadUpdaterStatus(false);
+    loadAdminNotifications();
     const [ovRes, uRes, aRes, sRes, mbRes, ipRes] = await Promise.all([
       api("GET", "/sync/v1/admin/overview"),
       api("GET", "/sync/v1/admin/users"),
@@ -948,6 +981,37 @@
         b.className = "btn btn-sm " + (b === btn ? "btn-primary" : "btn-ghost");
       });
       renderChangelog();
+    });
+  });
+
+  const _nfForm = el("adm-notif-send-form");
+  if (_nfForm) {
+    _nfForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const audVal = el("adm-notif-audience").value;
+      const res = await api("POST", "/sync/v1/admin/notifications", {
+        title: el("adm-notif-title").value.trim(),
+        message: el("adm-notif-msg").value.trim(),
+        audience: audVal,
+        severity: el("adm-notif-severity").value,
+        expires_hours: Number(el("adm-notif-expires").value || 168),
+      });
+      if (!res.ok) return showAlert(res.data.error || "Could not send notification.", "danger");
+      el("adm-notif-title").value = "";
+      el("adm-notif-msg").value = "";
+      showAlert("Notification sent to " + (audVal === "admins" ? "admins" : "all users") + "!", "secure");
+      loadAdminNotifications();
+    });
+  }
+  const _nfRef = el("btn-adm-notif-refresh");
+  if (_nfRef) _nfRef.addEventListener("click", loadAdminNotifications);
+  document.querySelectorAll(".adm-ncfg").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      const patch = {};
+      patch[cb.dataset.ncfg] = cb.checked;
+      const res = await api("PUT", "/sync/v1/admin/notifications/settings", patch);
+      if (!res.ok) showAlert(res.data.error || "Failed to save alert setting.", "danger");
+      else showAlert("Alert setting updated.", "secure");
     });
   });
 
