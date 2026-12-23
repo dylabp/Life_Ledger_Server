@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.1.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.1.0 — Bundle Mobile PWA v4.1.0 (Workouts & Running Hub)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v4.1.0 (/m/) promoting Workouts out of Wellness with Combined, Separate, Workouts Only, and Running Only fitness layouts.",
+        ],
+    },
+    {
         "version": "2.0.0",
         "date": "2026-12-23",
         "channel": "release",

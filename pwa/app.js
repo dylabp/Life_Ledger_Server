@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.0.0";
+  const PWA_VERSION = "4.1.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -590,8 +590,15 @@
     rtTimers: {}, // routine_id -> { secs, running }
   };
 
+  function getFitnessMode() {
+    const local = localStorage.getItem("ll_m_fitness_nav_mode");
+    if (local) return local;
+    const hit = tbl("settings").find((r) => r.key === "fitness_nav_mode");
+    return (hit && hit.value) ? String(hit.value) : "combined";
+  }
+
   function ensureValidTab() {
-    if (["data", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "health", "today", "more"].includes(state.tab)) return;
+    if (["data", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -3300,7 +3307,7 @@
     const map = {
       today: "Today", money: "Money", bills: "Bills", goals: "Goals",
       shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
-      wellness: "Wellness", health: "Health", dg_rounds: "Disc Golf",
+      wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
       run_shoes: "Shoes", run_pbs: "Run PBs", data: "All Categories",
       analytics: "Analytics", everything: "Everything",
@@ -3797,10 +3804,31 @@
     `;
   }
 
+  function renderWorkoutsTab() {
+    const fitMode = getFitnessMode();
+    const wks = [...tbl("wellness_workouts")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 20);
+    const pillBar = fitMode === "combined" ? `
+      <div class="m-card" style="padding:10px 12px;gap:8px">
+        <div class="m-chip-bar" style="padding:0">
+          <button type="button" class="m-chip active" data-m-tab="workouts">💪 Workouts</button>
+          <button type="button" class="m-chip" data-m-tab="run_log">🏃 Running</button>
+          <button type="button" class="m-chip" data-m-tab="wellness">♥ Vitals</button>
+        </div>
+      </div>` : "";
+    return `${pillBar}
+      <div class="m-card m-card-hero">
+        <div class="m-card-title"><span>💪 Workouts</span><button type="button" class="m-btn primary sm" style="min-height:30px;padding:2px 11px;font-size:12px" id="btn-w-add">+ Log Workout</button></div>
+        <div class="m-row-sub">${wks.length} workout(s) logged</div>
+      </div>
+      <div class="m-card">
+        ${wks.length ? wks.map((w) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(w.title)}</div><div class="m-row-sub">${esc(w.date)} • ${esc(w.workout_type)} • ${esc(w.intensity)}</div></div><strong>${w.duration_mins}m</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No workouts logged yet. Tap + Log Workout to start!</div>`}
+      </div>`;
+  }
+
   function renderWellnessTab() {
     const td = todayISO();
     const daily = tbl("wellness_daily").find((w) => w.date === td) || {};
-    const wks = [...tbl("wellness_workouts")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 12);
+    const fitMode = getFitnessMode();
     return `
       <div class="m-card m-card-hero">
         <div class="m-card-title"><span>♥ Today's Vitals</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-w-vitals">Update</button></div>
@@ -3811,11 +3839,13 @@
           <div class="m-kpi"><div class="m-kpi-lbl">Weight</div><div class="m-kpi-val">${daily.weight ?? "—"}</div></div>
         </div>
       </div>
-      <div class="m-card">
-        <div class="m-card-title"><span>Workouts</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-w-add">+ Log</button></div>
-        ${wks.length ? wks.map((w) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(w.title)}</div><div class="m-row-sub">${esc(w.date)} • ${esc(w.workout_type)} • ${esc(w.intensity)}</div></div><strong>${w.duration_mins}m</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No workouts logged yet.</div>`}
-      </div>
-    `;
+      ${state.focus === "no_workout" ? "" : `
+        <div class="m-card" style="padding:10px 12px">
+          <div class="m-chip-bar" style="padding:0">
+            ${fitMode !== "running_only" ? `<button type="button" class="m-chip" data-m-tab="workouts">💪 Workouts →</button>` : ""}
+            ${fitMode !== "workouts_only" ? `<button type="button" class="m-chip" data-m-tab="run_log">🏃 Running →</button>` : ""}
+          </div>
+        </div>`}`;
   }
 
   function renderDiscGolfTab(sub) {
@@ -4005,10 +4035,12 @@
     const shoes = tbl("running_shoes");
     const buddies = getKnownPlayers("running");
 
+    const fitMode = getFitnessMode();
     const headerStrip = `
       <div class="m-card" style="padding:10px 12px;gap:8px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
           <div class="m-chip-bar" style="padding:0">
+            ${fitMode === "combined" ? `<button type="button" class="m-chip" data-m-tab="workouts">💪 Workouts</button>` : ""}
             <button type="button" class="m-chip ${sub === "run_log" ? "active" : ""}" data-m-tab="run_log">Runs</button>
             <button type="button" class="m-chip ${sub === "run_shoes" ? "active" : ""}" data-m-tab="run_shoes">Shoes (${shoes.length})</button>
             <button type="button" class="m-chip ${sub === "run_pbs" ? "active" : ""}" data-m-tab="run_pbs">PBs</button>
@@ -4850,6 +4882,13 @@
           </div>
         </div>
         <div class="m-card">
+          <div class="m-card-title"><span>💪 Workouts &amp; Running Layout</span></div>
+          <div class="m-row-sub">Choose whether Workouts &amp; Running share one hub, sit separately, or show just one.</div>
+          <div class="m-seg-row">
+            ${[["combined", "Combined"], ["separate", "Separate"], ["workouts_only", "Workouts"], ["running_only", "Running"]].map(([v, lbl]) => `<button type="button" class="${getFitnessMode() === v ? "active" : ""}" data-fit-mode="${v}">${lbl}</button>`).join("")}
+          </div>
+        </div>
+        <div class="m-card">
           <div class="m-card-title"><span>🎯 Layouts</span></div>
           <div class="m-row-sub">Choose how your app is arranged. Changes apply quietly right away.</div>
           ${renderFocusPresetGroups(state.focus, "data-more-focus", true)}
@@ -5146,16 +5185,29 @@
         </button>` : ""}
       </div>
 
-      ${state.focus === "no_workout" ? "" : `
+      ${state.focus === "no_workout" ? "" : (() => {
+        const fm = getFitnessMode();
+        return `
       <div class="m-menu-group">
+        ${fm === "combined" ? `
+          <button type="button" class="m-menu-row" data-m-tab="workouts">
+            <span class="m-menu-ico">💪</span>
+            <span class="m-menu-main"><div class="m-menu-title">Workouts &amp; Running</div><div class="m-menu-sub">Strength/cardio logs, GPS runs, shoes &amp; PBs</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : `
+          ${fm !== "running_only" ? `<button type="button" class="m-menu-row" data-m-tab="workouts">
+            <span class="m-menu-ico">💪</span>
+            <span class="m-menu-main"><div class="m-menu-title">Workouts</div><div class="m-menu-sub">Strength, cardio &amp; activity logs</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
+          ${!isTabDisabled("run_log") && fm !== "workouts_only" ? `<button type="button" class="m-menu-row" data-m-tab="run_log">
+            <span class="m-menu-ico">🏃</span>
+            <span class="m-menu-main"><div class="m-menu-title">Running</div><div class="m-menu-sub">Runs, shoes, buddies &amp; PBs</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}`}
         ${!isTabDisabled("dg_rounds") ? `<button type="button" class="m-menu-row" data-m-tab="dg_rounds">
           <span class="m-menu-ico">🥏</span>
           <span class="m-menu-main"><div class="m-menu-title">Disc Golf</div><div class="m-menu-sub">Rounds, courses, teammates &amp; bag</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-        ${!isTabDisabled("run_log") ? `<button type="button" class="m-menu-row" data-m-tab="run_log">
-          <span class="m-menu-ico">🏃</span>
-          <span class="m-menu-main"><div class="m-menu-title">Running</div><div class="m-menu-sub">Runs, shoes, buddies &amp; PBs</div></span>
           <span class="m-menu-chev">›</span>
         </button>` : ""}
         ${!isTabDisabled("routines") ? `<button type="button" class="m-menu-row" data-m-tab="routines">
@@ -5165,10 +5217,11 @@
         </button>` : ""}
         ${!isTabDisabled("wellness") ? `<button type="button" class="m-menu-row" data-m-tab="wellness">
           <span class="m-menu-ico">♥</span>
-          <span class="m-menu-main"><div class="m-menu-title">Wellness &amp; Workouts</div><div class="m-menu-sub">Vitals, sleep, mood &amp; workouts</div></span>
+          <span class="m-menu-main"><div class="m-menu-title">Wellness &amp; Vitals</div><div class="m-menu-sub">Sleep, steps, water, weight &amp; mood</div></span>
           <span class="m-menu-chev">›</span>
         </button>` : ""}
-      </div>`}
+      </div>`;
+      })()}
 
       <div class="m-menu-group">
         <button type="button" class="m-menu-row" data-more-sub="notes">
@@ -5495,6 +5548,7 @@
         : t === "health" ? `${renderRoutinesTab()}${renderMedsTab()}${renderWellnessTab()}`
         : t === "routines" ? renderRoutinesTab()
         : t === "meds" ? renderMedsTab()
+        : t === "workouts" ? renderWorkoutsTab()
         : t === "wellness" ? renderWellnessTab()
         : t.startsWith("dg_") ? renderDiscGolfTab(t)
         : t.startsWith("run_") ? renderRunningTab(t)
@@ -6211,6 +6265,13 @@
     });
     document.querySelectorAll("[data-more-mode]").forEach((b) => {
       b.onclick = () => { state.mode = b.dataset.moreMode; savePref("mode", state.mode); render(); };
+    });
+    document.querySelectorAll("[data-fit-mode]").forEach((b) => {
+      b.onclick = () => {
+        savePref("fitness_nav_mode", b.dataset.fitMode);
+        toast(`Fitness layout: ${b.textContent} ✓`);
+        render();
+      };
     });
     document.querySelectorAll("[data-more-focus]").forEach((b) => {
       b.onclick = () => {
