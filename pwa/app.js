@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.19.0";
+  const PWA_VERSION = "3.20.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1518,26 +1518,136 @@
     };
   }
 
+  function getCiSetting(key, fallback) {
+    const local = localStorage.getItem("ll_m_" + key);
+    if (local !== null && local !== "") return local;
+    const hit = tbl("settings").find((r) => r.key === key);
+    return hit && hit.value != null && hit.value !== "" ? String(hit.value) : fallback;
+  }
+
+  function getCiFieldsSet() {
+    const raw = getCiSetting("checkin_fields", "sleep,water,steps,weight,mood,shift,reflection");
+    return new Set(String(raw).split(",").map((s) => s.trim()).filter(Boolean));
+  }
+
+  function exportCheckinIcsAlarms() {
+    const sched = getCiSetting("checkin_schedule", "evening");
+    const tMorn = getCiSetting("checkin_morning_time", "08:30");
+    const tMid = getCiSetting("checkin_midday_time", "12:30");
+    const tEve = getCiSetting("checkin_reminder_time", "20:00");
+    const today = todayISO().replace(/-/g, "");
+    const events = [];
+    const pushEv = (uid, title, desc, hhmm) => {
+      const [hh, mm] = String(hhmm || "09:00").split(":");
+      const dt = `${today}T${String(hh || "09").padStart(2, "0")}${String(mm || "00").padStart(2, "0")}00`;
+      events.push([
+        "BEGIN:VEVENT",
+        `UID:${uid}@lifeledger`,
+        `DTSTAMP:${today}T120000Z`,
+        `DTSTART:${dt}`,
+        "RRULE:FREQ=DAILY",
+        `SUMMARY:${title}`,
+        `DESCRIPTION:${desc}`,
+        "BEGIN:VALARM",
+        "TRIGGER:PT0M",
+        "ACTION:DISPLAY",
+        `DESCRIPTION:${title}`,
+        "END:VALARM",
+        "END:VEVENT",
+      ].join("\r\n"));
+    };
+    if (sched === "morning" || sched === "split") pushEv("ll-ci-morning", "LifeLedger: Morning Check-In", "Log last night's sleep, mood & morning plan.", tMorn);
+    if (sched === "midday") pushEv("ll-ci-midday", "LifeLedger: Lunch Check-In", "Log last night's sleep (if missed), water & midday energy.", tMid);
+    if (sched === "evening" || sched === "split" || sched === "custom") pushEv("ll-ci-evening", "LifeLedger: Evening Check-In", "Log water, steps, shift hours & quick reflection.", tEve);
+    if (readPref("notif_meds", "1") === "1") {
+      tbl("medications").filter((m) => m.active !== 0 && m.is_active !== 0 && m.times_of_day).slice(0, 6).forEach((m) => {
+        const firstTime = String(m.times_of_day).split(",")[0].trim();
+        if (/^\d{1,2}:\d{2}$/.test(firstTime)) {
+          pushEv(`ll-med-${m.id}`, `Med: ${m.name}`, String(m.dosage || "Scheduled dose"), firstTime);
+        }
+      });
+    }
+    if (!events.length) { toast("No alarms selected to export.", true); return; }
+    const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//LifeLedger//Mobile Reminders//EN", ...events, "END:VCALENDAR"].join("\r\n");
+    const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "lifeledger-alarms.ics";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    toast("Downloaded iPhone alarms (.ics) — tap to add to Calendar!");
+  }
+
+  async function sendMobileNotification(title, body) {
+    if (!("Notification" in window) || Notification.permission !== "granted") {
+      toast(title + ": " + body);
+      return false;
+    }
+    try {
+      if (state.swReg && state.swReg.showNotification) {
+        await state.swReg.showNotification(title, { body, icon: "/m/apple-touch-icon.png", badge: "/m/apple-touch-icon.png", tag: "ll-alert" });
+      } else {
+        new Notification(title, { body, icon: "/m/apple-touch-icon.png" });
+      }
+      return true;
+    } catch {
+      toast(title + ": " + body);
+      return false;
+    }
+  }
+
+  function checkScheduledMobileReminders() {
+    if (readPref("notif_enabled", "0") !== "1") return;
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    const now = new Date();
+    const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const td = todayISO();
+    const sched = getCiSetting("checkin_schedule", "evening");
+    const ciDone = tbl("daily_checkins").some((c) => c.date === td && c.completed_at);
+    const maybeFire = (slot, targetTime, title, body) => {
+      if (!targetTime || hhmm < targetTime) return;
+      const key = `ll_m_nf_${td}_${slot}`;
+      try {
+        if (localStorage.getItem(key)) return;
+        localStorage.setItem(key, "1");
+      } catch { return; }
+      sendMobileNotification(title, body);
+    };
+    if (readPref("notif_checkin", "1") === "1" && !ciDone) {
+      if (sched === "morning" || sched === "split") maybeFire("ci_m", getCiSetting("checkin_morning_time", "08:30"), "Morning Check-In", "Log last night's sleep & set your day.");
+      if (sched === "midday") maybeFire("ci_l", getCiSetting("checkin_midday_time", "12:30"), "Lunch Check-In", "Quick midday check-in (and last night's sleep if missed).");
+      if (sched === "evening" || sched === "split" || sched === "custom") maybeFire("ci_e", getCiSetting("checkin_reminder_time", "20:00"), "Evening Check-In", "Wrap up water, steps, shift hours & notes.");
+    }
+  }
+
   function openCheckinSheet() {
     const td = todayISO();
     const curW = tbl("wellness_daily").find((w) => w.date === td) || {};
     const curC = tbl("daily_checkins").find((c) => c.date === td) || {};
     const spent = tbl("transactions").filter((t) => t.date === td && t.type === "expense").reduce((s, t) => s + Number(t.amount || 0), 0);
+    const sched = getCiSetting("checkin_schedule", "evening");
+    const fields = getCiFieldsSet();
+    const hr = new Date().getHours();
+    const isAfternoonOrEve = hr >= 12 || sched === "evening";
+    const sleepMissing = curW.sleep_hours == null || curW.sleep_hours === "";
+    const sleepLabel = isAfternoonOrEve && sleepMissing ? "Sleep — last night (hrs)" : "Sleep (hrs)";
+    const periodBadge = hr < 12 ? "Morning" : hr < 16 ? "Midday / Lunch" : "Evening";
     openSheet(`
-      <h3>✓ Daily Check-In (${td})</h3>
+      <h3>✓ Daily Check-In <span class="m-pill neutral" style="font-size:10px;vertical-align:middle">${esc(periodBadge)}</span></h3>
       <div class="m-banner ok">Today's spending so far: <strong>${money(spent)}</strong></div>
+      ${isAfternoonOrEve && sleepMissing && fields.has("sleep") ? `<div class="m-muted" style="font-size:11.5px;margin-top:-4px">Tip: sleep wasn't logged earlier today — enter <strong>last night's</strong> hours slept below.</div>` : ""}
       <form id="m-ci-form" style="display:flex;flex-direction:column;gap:10px">
-        <div class="m-grid-2">
-          <div class="m-field"><label>Sleep (hrs)</label><input class="m-input" type="number" step="0.1" name="sleep_hours" value="${esc(curW.sleep_hours ?? "")}" placeholder="7.5" /></div>
-          <div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(curW.water_oz ?? "")}" placeholder="64" /></div>
-        </div>
-        <div class="m-grid-3">
-          <div class="m-field"><label>Steps</label><input class="m-input" type="number" name="steps" value="${esc(curW.steps ?? "")}" placeholder="8000" /></div>
-          <div class="m-field"><label>Weight</label><input class="m-input" type="number" step="0.1" name="weight" value="${esc(curW.weight ?? "")}" placeholder="lbs" /></div>
-          <div class="m-field"><label>Mood (1–5)</label><input class="m-input" type="number" min="1" max="5" name="mood" value="${esc(curW.mood ?? "")}" placeholder="4" /></div>
-        </div>
-        <div class="m-field"><label>Actual Shift Hours (optional)</label><input class="m-input" type="number" step="0.25" name="actual_hours" value="${esc(curC.actual_shift_hours ?? "")}" placeholder="Leave blank for scheduled" /></div>
-        <div class="m-field"><label>Reflection / Notes</label><textarea class="m-textarea" name="notes" placeholder="How did today go?">${esc(curC.notes || curW.notes || "")}</textarea></div>
+        ${(fields.has("sleep") || fields.has("water")) ? `<div class="m-grid-2">
+          ${fields.has("sleep") ? `<div class="m-field"><label>${esc(sleepLabel)}</label><input class="m-input" type="number" step="0.1" name="sleep_hours" value="${esc(curW.sleep_hours ?? "")}" placeholder="7.5" /></div>` : ""}
+          ${fields.has("water") ? `<div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(curW.water_oz ?? "")}" placeholder="64" /></div>` : ""}
+        </div>` : ""}
+        ${(fields.has("steps") || fields.has("weight") || fields.has("mood")) ? `<div class="m-grid-3">
+          ${fields.has("steps") ? `<div class="m-field"><label>Steps</label><input class="m-input" type="number" name="steps" value="${esc(curW.steps ?? "")}" placeholder="8000" /></div>` : ""}
+          ${fields.has("weight") ? `<div class="m-field"><label>Weight</label><input class="m-input" type="number" step="0.1" name="weight" value="${esc(curW.weight ?? "")}" placeholder="lbs" /></div>` : ""}
+          ${fields.has("mood") ? `<div class="m-field"><label>Mood (1–5)</label><input class="m-input" type="number" min="1" max="5" name="mood" value="${esc(curW.mood ?? "")}" placeholder="4" /></div>` : ""}
+        </div>` : ""}
+        ${fields.has("shift") ? `<div class="m-field"><label>Actual Shift Hours (optional)</label><input class="m-input" type="number" step="0.25" name="actual_hours" value="${esc(curC.actual_shift_hours ?? "")}" placeholder="Leave blank for scheduled" /></div>` : ""}
+        ${fields.has("reflection") ? `<div class="m-field"><label>Reflection / Notes</label><textarea class="m-textarea" name="notes" placeholder="How did today go?">${esc(curC.notes || curW.notes || "")}</textarea></div>` : ""}
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="mci-cancel">Cancel</button>
           <button type="submit" class="m-btn primary">Complete Check-In</button>
@@ -1551,19 +1661,19 @@
       const wTbl = ensureTable("wellness_daily");
       let w = wTbl.find((x) => x.date === td);
       if (!w) { w = { id: nextId(wTbl), date: td }; wTbl.push(w); }
-      if (f.sleep_hours.value !== "") w.sleep_hours = Number(f.sleep_hours.value);
-      if (f.water_oz.value !== "") w.water_oz = Number(f.water_oz.value);
-      if (f.steps.value !== "") w.steps = Number(f.steps.value);
-      if (f.weight.value !== "") w.weight = Number(f.weight.value);
-      if (f.mood.value !== "") w.mood = Number(f.mood.value);
-      w.notes = f.notes.value.trim();
+      if (f.sleep_hours && f.sleep_hours.value !== "") w.sleep_hours = Number(f.sleep_hours.value);
+      if (f.water_oz && f.water_oz.value !== "") w.water_oz = Number(f.water_oz.value);
+      if (f.steps && f.steps.value !== "") w.steps = Number(f.steps.value);
+      if (f.weight && f.weight.value !== "") w.weight = Number(f.weight.value);
+      if (f.mood && f.mood.value !== "") w.mood = Number(f.mood.value);
+      if (f.notes) w.notes = f.notes.value.trim();
 
       const cTbl = ensureTable("daily_checkins");
       let c = cTbl.find((x) => x.date === td);
       if (!c) { c = { id: nextId(cTbl), date: td }; cTbl.push(c); }
       c.completed_at = new Date().toISOString();
-      c.notes = f.notes.value.trim();
-      if (f.actual_hours.value !== "") c.actual_shift_hours = Number(f.actual_hours.value);
+      if (f.notes) c.notes = f.notes.value.trim();
+      if (f.actual_hours && f.actual_hours.value !== "") c.actual_shift_hours = Number(f.actual_hours.value);
 
       closeSheet();
       await commitLocalEdit("Daily Check-In completed! 🎉");
@@ -3181,6 +3291,7 @@
         focus: "Layouts & Tabs",
         data: "Data & Reports",
         appearance: "Appearance",
+        checkin_notif: "Check-In & Alerts",
         account: "Account & Security",
         notes: "Notes",
       };
@@ -4702,6 +4813,11 @@
             <span class="m-menu-main"><div class="m-menu-title">Appearance</div><div class="m-menu-sub">${sAdv ? "22 themes, colors, layouts & CSS" : "Themes, layout & text size"}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+          <button type="button" class="m-menu-row" data-more-sub="checkin_notif">
+            <span class="m-menu-ico">🔔</span>
+            <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Notifications</div><div class="m-menu-sub">Morning/lunch/evening schedule, fields &amp; iOS alarms</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
           <button type="button" class="m-menu-row" data-more-sub="account">
             <span class="m-menu-ico">🔒</span>
             <span class="m-menu-main"><div class="m-menu-title">Account &amp; Security</div><div class="m-menu-sub">${sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup"}</div></span>
@@ -4897,6 +5013,62 @@
             </div>
           </div>
         ` : ""}`;
+    }
+
+    if (sub === "checkin_notif") {
+      const sched = getCiSetting("checkin_schedule", "evening");
+      const tMorn = getCiSetting("checkin_morning_time", "08:30");
+      const tMid = getCiSetting("checkin_midday_time", "12:30");
+      const tEve = getCiSetting("checkin_reminder_time", "20:00");
+      const fSet = getCiFieldsSet();
+      const notifSupported = ("Notification" in window);
+      const notifPerm = notifSupported ? Notification.permission : "unsupported";
+      const fieldOpts = [
+        ["sleep", "Sleep (last night)"], ["water", "Water (oz)"], ["steps", "Steps"],
+        ["weight", "Weight"], ["mood", "Mood (1–5)"], ["shift", "Actual Shift Hrs"], ["reflection", "Notes / Reflection"],
+      ];
+      return `${backToSettings}
+        <div class="m-card">
+          <div class="m-card-title"><span>✓ Daily Check-In Timing</span><span class="m-pill blue">${esc(sched)}</span></div>
+          <div class="m-row-sub">Pick when you prefer to check in. If you check in during the afternoon/evening without logging sleep earlier, it clearly asks for <strong>last night's sleep</strong>.</div>
+          <form id="m-ci-cfg-form" style="display:flex;flex-direction:column;gap:10px">
+            <div class="m-field"><label>Check-In Schedule</label>
+              <select class="m-select" name="checkin_schedule">
+                <option value="morning" ${sched === "morning" ? "selected" : ""}>Morning (best for sleep + plan)</option>
+                <option value="midday" ${sched === "midday" ? "selected" : ""}>Midday / Lunch</option>
+                <option value="evening" ${sched === "evening" ? "selected" : ""}>Evening (sleep = night before)</option>
+                <option value="split" ${sched === "split" ? "selected" : ""}>Split (Morning + Evening)</option>
+                <option value="custom" ${sched === "custom" ? "selected" : ""}>Custom Time</option>
+              </select>
+            </div>
+            <div class="m-grid-3">
+              <div class="m-field"><label>Morning</label><input class="m-input" type="time" name="checkin_morning_time" value="${esc(tMorn)}" /></div>
+              <div class="m-field"><label>Lunch</label><input class="m-input" type="time" name="checkin_midday_time" value="${esc(tMid)}" /></div>
+              <div class="m-field"><label>Evening</label><input class="m-input" type="time" name="checkin_reminder_time" value="${esc(tEve)}" /></div>
+            </div>
+            <div class="m-field"><label>Fields Shown in Check-In</label>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                ${fieldOpts.map(([k, lbl]) => `<label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check ci-fld-cb" value="${k}" ${fSet.has(k) ? "checked" : ""} /><span>${esc(lbl)}</span></label>`).join("")}
+              </div>
+            </div>
+            <button type="submit" class="m-btn primary sm">Save Check-In Settings</button>
+          </form>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🔔 Mobile &amp; iOS Notifications</span><span class="m-pill ${notifPerm === "granted" ? "green" : "neutral"}">${esc(notifPerm)}</span></div>
+          <div class="m-row-sub">Browser alerts work in iOS 16.4+ Home Screen PWAs while active/open. For <strong>guaranteed Lock Screen &amp; Apple Watch alerts</strong> even when the app is closed (no server push setup needed), tap <strong>Export iPhone Alarms (.ics)</strong> below!</div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn primary sm" id="btn-m-notif-enable">${notifPerm === "granted" ? "Notifications Ready ✓" : "Enable Alerts"}</button>
+            <button type="button" class="m-btn sm" id="btn-m-notif-test">🔔 Test Alert</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+            <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_checkin" ${readPref("notif_checkin", "1") === "1" ? "checked" : ""} /><span>Check-In</span></label>
+            <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_meds" ${readPref("notif_meds", "1") === "1" ? "checked" : ""} /><span>Medications</span></label>
+            <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_reminders" ${readPref("notif_reminders", "1") === "1" ? "checked" : ""} /><span>Reminders</span></label>
+            <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_bills" ${readPref("notif_bills", "1") === "1" ? "checked" : ""} /><span>Bills Due</span></label>
+          </div>
+          <button type="button" class="m-btn sm" id="btn-m-export-ics" style="width:100%">📅 Export iPhone Alarms (.ics — Check-In &amp; Meds)</button>
+        </div>`;
     }
 
     if (sub === "account") {
@@ -5942,6 +6114,36 @@
     };
     const devBtn = document.getElementById("btn-open-dev-mode");
     if (devBtn) devBtn.onclick = openDevModeSheet;
+    const ciCfgForm = document.getElementById("m-ci-cfg-form");
+    if (ciCfgForm) {
+      ciCfgForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const fieldsVal = [...ciCfgForm.querySelectorAll(".ci-fld-cb:checked")].map((cb) => cb.value).join(",");
+        savePref("checkin_schedule", f.checkin_schedule.value);
+        savePref("checkin_morning_time", f.checkin_morning_time.value || "08:30");
+        savePref("checkin_midday_time", f.checkin_midday_time.value || "12:30");
+        savePref("checkin_reminder_time", f.checkin_reminder_time.value || "20:00");
+        savePref("checkin_fields", fieldsVal || "sleep,mood,reflection");
+        toast("Check-In settings saved ✓");
+        render();
+      };
+    }
+    const mNotifEn = document.getElementById("btn-m-notif-enable");
+    if (mNotifEn) mNotifEn.onclick = async () => {
+      if (!("Notification" in window)) { toast("Add to iPhone Home Screen (iOS 16.4+) or use .ics alarms below.", true); return; }
+      const perm = await Notification.requestPermission();
+      savePref("notif_enabled", perm === "granted" ? "1" : "0");
+      toast(perm === "granted" ? "Notifications enabled! 🔔" : "Permission denied — use .ics alarms below.");
+      render();
+    };
+    const mNotifTest = document.getElementById("btn-m-notif-test");
+    if (mNotifTest) mNotifTest.onclick = async () => {
+      await sendMobileNotification("LifeLedger Test Alert", "Notifications are working on this device! 🎉");
+    };
+    const mIcsBtn = document.getElementById("btn-m-export-ics");
+    if (mIcsBtn) mIcsBtn.onclick = exportCheckinIcsAlarms;
+
     const mAdvTog = document.getElementById("btn-more-adv-toggle");
     if (mAdvTog) mAdvTog.onclick = () => { state.moreAdvOpen = !state.moreAdvOpen; render(); };
     const mJoint = document.getElementById("btn-more-joint");
@@ -6121,6 +6323,7 @@
         state.screen = "bio"; render(); return;
       }
       if (navigator.onLine) syncNow().catch(() => {});
+      checkScheduledMobileReminders();
     }
   });
   window.addEventListener("online", () => { if (state.screen === "app") syncNow().catch(() => {}); });
