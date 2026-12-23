@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.3.0";
+  const PWA_VERSION = "4.4.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -574,6 +574,7 @@
     cacheStats: null,
     srvNotifications: [],
     srvNotifBanner: null,
+    helpSearch: "",
     dataSearch: "",
     everythingSearch: "",
     activeDivision: "",
@@ -617,11 +618,18 @@
   }
 
   function money(v, signed = false) {
+    if (readPref("privacy_blur", "0") === "1") return "••••";
+    const sym = readPref("currency_sym", "$");
     const n = Number(v || 0);
-    const s = Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    if (n < 0) return `-$${s}`;
-    if (signed && n > 0) return `+$${s}`;
-    return `$${s}`;
+    const abs = Math.abs(n);
+    const compact = readPref("compact_nums", "0") === "1";
+    let s;
+    if (compact && abs >= 1000000) s = (abs / 1000000).toFixed(2).replace(/\.00$/, "") + "M";
+    else if (compact && abs >= 1000) s = (abs / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+    else s = abs.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (n < 0) return `-${sym}${s}`;
+    if (signed && n > 0) return `+${sym}${s}`;
+    return `${sym}${s}`;
   }
 
   function todayISO() {
@@ -996,6 +1004,7 @@
     await saveEncryptedLocalSnapshot();
     if (msg) toast(msg);
     render();
+    if (readPref("auto_push_edits", "1") !== "1") return;
     if (navigator.onLine) pushLocalToServer({ silent: true }).catch(() => {});
     else { state.connState = "offline"; state.syncState = "offline"; state.syncMsg = "Saved locally (offline)"; render(); }
   }
@@ -2667,6 +2676,9 @@
             <button type="submit" class="m-btn primary" id="m-auth-submit">${isReg ? "Submit Account Request" : "Sign In"}</button>
           </form>
         </div>
+        <div class="m-banner warn" style="font-size:12px;line-height:1.45">
+          <strong>🌐 External Server &amp; Privacy Notice:</strong> This mobile web app loads from and connects to <code>${esc(window.location.host)}</code>. Your data stays <strong>local on this device</strong> except when syncing. Whether you know the server admin or not, syncing sends data to an external server — it is <strong>ALWAYS encrypted on your phone (AES-256-GCM)</strong> before upload (the server never sees plaintext or keys, only metadata like username, IP, timestamps &amp; size).
+        </div>
         ${!isStandaloneIOS() ? `<div class="m-card" style="font-size:12.5px"><div class="m-card-title">📲 Install on iPhone</div><div class="m-sec">Open in Safari → <strong>Share</strong> → <strong>Add to Home Screen</strong> for persistent encrypted offline storage.</div></div>` : ""}
         <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong></div>
       </div>
@@ -3387,6 +3399,8 @@
         appearance: "Appearance",
         checkin_notif: "Check-In & Alerts",
         account: "Account & Security",
+        adv_prefs: "Advanced Preferences",
+        help: "Help & Import Guides",
         notes: "Notes",
       };
       return mMap[state.moreSub] || "More";
@@ -5022,6 +5036,16 @@
             <span class="m-menu-main"><div class="m-menu-title">Account &amp; Security</div><div class="m-menu-sub">${sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup"}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+          ${sAdv ? `<button type="button" class="m-menu-row" data-more-sub="adv_prefs">
+            <span class="m-menu-ico">🎛</span>
+            <span class="m-menu-main"><div class="m-menu-title">Advanced Preferences</div><div class="m-menu-sub">Startup tab, currency, privacy mask, sync behavior &amp; reset</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
+          <button type="button" class="m-menu-row" data-more-sub="help">
+            <span class="m-menu-ico">❓</span>
+            <span class="m-menu-main"><div class="m-menu-title">Help &amp; Import Guides</div><div class="m-menu-sub">How to export CSVs, privacy, push alerts &amp; FAQ</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
         </div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" id="btn-more-people">
@@ -5310,6 +5334,17 @@
           <button type="button" class="m-btn sm" id="btn-m-notif-reset" style="width:100%">↺ Reset Notification Defaults</button>
         </div>
         <div class="m-card">
+          <div class="m-card-title"><span>🌙 When the App Is Completely Closed</span><span class="m-pill amber">Important</span></div>
+          <div class="m-row-sub">In-app JavaScript timers and WebSockets <strong>stop when a PWA is completely closed</strong> (especially on iOS). True closed-app notifications require <strong>W3C Web Push (VAPID via APNs/FCM)</strong>, which is not yet bundled in the zero-dependency Python server — <code>sw.js</code> already includes the generic <code>push</code> listener so it stays zero-knowledge.</div>
+          <div class="m-field"><label>Closed-App Alert Strategy</label>
+            <select class="m-select" id="sel-notif-bg-mode">
+              <option value="resume" ${readPref("notif_bg_mode", "ics") === "resume" ? "selected" : ""}>On Open &amp; Resume (Zero external push servers)</option>
+              <option value="ics" ${readPref("notif_bg_mode", "ics") === "ics" ? "selected" : ""}>iPhone Calendar Alarms (.ics — Guaranteed even closed!)</option>
+            </select>
+          </div>
+          <button type="button" class="m-btn sm" data-more-sub="help">❓ Read Full Push &amp; Privacy Guide</button>
+        </div>
+        <div class="m-card">
           <div class="m-card-title"><span>📣 Server Alerts &amp; Broadcasts</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-m-srv-notifs-refresh">↻ Check Now</button></div>
           ${(state.srvNotifications || []).length
             ? state.srvNotifications.slice(0, 5).map((n) => `<div class="m-row" style="flex-direction:column;align-items:flex-start;gap:3px">
@@ -5322,6 +5357,9 @@
 
     if (sub === "account") {
       return `${backToSettings}${depthBar}
+        <div class="m-banner warn" style="font-size:12px;line-height:1.45">
+          <strong>🌐 External Server &amp; Encryption Notice:</strong> This mobile app itself is loaded from and communicates with <code>${esc(window.location.host)}</code>. Your data is stored <strong>locally on this phone</strong> except when syncing. Whether you know the server admin or not, syncing sends data to an external server — it is <strong>ALWAYS encrypted on-device (AES-256-GCM)</strong> first. The server only sees ciphertext + metadata (username, IP, timestamps, storage size), never plaintext or your key.
+        </div>
         <div class="m-card">
           <div class="m-card-title"><span>🔄 Account &amp; Sync</span>${connBadge}</div>
           <div class="m-row-sub">Signed in as <strong>${esc((state.auth && state.auth.username) || "")}</strong> • v${PWA_VERSION}</div>
@@ -5373,6 +5411,158 @@
             <button type="button" class="m-btn sm" id="btn-open-dev-mode">${state.devUnlocked ? "Open Developer Tools →" : "Enter Developer Mode"}</button>
           </div>
         ` : ""}`;
+    }
+
+    if (sub === "adv_prefs") {
+      const defTab = readPref("default_tab", "today");
+      const currSym = readPref("currency_sym", "$");
+      const dateFmt = readPref("date_fmt", "YYYY-MM-DD");
+      const wkStart = readPref("week_start", "sunday");
+      return `${backToSettings}${depthBar}
+        <div class="m-card">
+          <div class="m-card-title"><span>🚀 Startup &amp; Navigation</span><span class="m-pill blue">Advanced</span></div>
+          <div class="m-field"><label>Default Opening Tab</label>
+            <select class="m-select" id="sel-adv-deftab">
+              ${[["today", "Today"], ["money", "Money"], ["shopping", "Shopping"], ["tasks", "Tasks"], ["wellness", "Health & Wellness"], ["workouts", "Workouts"], ["run_log", "Running"], ["dg_rounds", "Disc Golf"], ["more", "More"]].map(([v, l]) => `<option value="${v}" ${defTab === v ? "selected" : ""}>${l}</option>`).join("")}
+            </select>
+          </div>
+          <div class="m-field"><label>Start Week On</label>
+            <select class="m-select" id="sel-adv-wkstart">
+              <option value="sunday" ${wkStart === "sunday" ? "selected" : ""}>Sunday</option>
+              <option value="monday" ${wkStart === "monday" ? "selected" : ""}>Monday</option>
+            </select>
+          </div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="confirm_delete" ${readPref("confirm_delete", "1") === "1" ? "checked" : ""} /><span>Confirm before deleting items</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom navigation bar</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_fab" ${readPref("hide_fab", "0") === "1" ? "checked" : ""} /><span>Hide floating + quick-add button</span></label>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>💵 Display, Numbers &amp; Privacy</span></div>
+          <div class="m-grid-2">
+            <div class="m-field"><label>Currency Symbol</label>
+              <select class="m-select" id="sel-adv-curr">
+                ${["$", "€", "£", "¥", "C$", "A$"].map((s) => `<option value="${s}" ${currSym === s ? "selected" : ""}>${s}</option>`).join("")}
+              </select>
+            </div>
+            <div class="m-field"><label>Date Format</label>
+              <select class="m-select" id="sel-adv-datefmt">
+                <option value="YYYY-MM-DD" ${dateFmt === "YYYY-MM-DD" ? "selected" : ""}>2026-12-23</option>
+                <option value="MM/DD/YYYY" ${dateFmt === "MM/DD/YYYY" ? "selected" : ""}>12/23/2026</option>
+                <option value="DD/MM/YYYY" ${dateFmt === "DD/MM/YYYY" ? "selected" : ""}>23/12/2026</option>
+              </select>
+            </div>
+          </div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="compact_nums" ${readPref("compact_nums", "0") === "1" ? "checked" : ""} /><span>Compact large money amounts ($1.2k / $3.4M)</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="privacy_blur" ${readPref("privacy_blur", "0") === "1" ? "checked" : ""} /><span>Privacy Mask (hide all amounts as ••••)</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_sub" ${readPref("hide_sub", "0") === "1" ? "checked" : ""} /><span>Hide username/version header subtitle</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_rev" ${readPref("hide_rev", "0") === "1" ? "checked" : ""} /><span>Hide sync badge in header</span></label>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🔄 Sync &amp; Storage Behavior</span></div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="auto_push_edits" ${readPref("auto_push_edits", "1") === "1" ? "checked" : ""} /><span>Auto-push encrypted snapshot after every edit</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="auto_sync_resume" ${readPref("auto_sync_resume", "1") === "1" ? "checked" : ""} /><span>Auto-sync when app resumes</span></label>
+          <div class="m-row-sub">Pending offline queue: <strong>${state.pendingQueue.length}</strong> • Local revision: <strong>r${state.localRev}</strong> • Cache: <strong>${esc(usageMb)}</strong></div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn sm" id="btn-adv-clear-q">Clear Sync Queue</button>
+            <button type="button" class="m-btn danger sm" id="btn-adv-reset-prefs">Reset Preferences</button>
+          </div>
+          <div class="m-muted" style="font-size:11px">Resetting preferences restores UI/display toggles only — your encrypted data &amp; sign-in stay completely untouched.</div>
+        </div>`;
+    }
+
+    if (sub === "help") {
+      const q = (state.helpSearch || "").trim().toLowerCase();
+      const guides = [
+        ["start", "🚀 Getting Started & Offline Storage", "How LifeLedger Mobile works on iPhone, Android, and desktop browsers", `
+          <ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.55">
+            <li><strong>Install on iPhone:</strong> Open in Safari → tap <strong>Share</strong> → <strong>Add to Home Screen</strong>. That gives full-screen mode and safer persistent offline storage.</li>
+            <li><strong>Local-first encryption:</strong> Your database is stored inside this device's encrypted IndexedDB. Changes work offline and queue safely until you reconnect.</li>
+            <li><strong>Settings Detail toggle:</strong> Inside Settings, flip <strong>Basic / Advanced</strong> anytime to keep things calm or unlock all power-user controls.</li>
+          </ul>`],
+        ["import_how", "📲 How to Import CSV / GPX / OFX on iPhone", "Step-by-step phone import flow with preview & duplicate detection", `
+          <ol style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.55">
+            <li>Export your file from your bank, app, or website (CSV, OFX, QFX, GPX, or TCX).</li>
+            <li>On iPhone, tap <strong>Share → Save to Files</strong> (iCloud Drive or <em>On My iPhone → Downloads</em>).</li>
+            <li>Open LifeLedger → tap <strong>⇪ Import Files</strong> below (or <strong>More → Data, Reports &amp; Everything → Import Files</strong>).</li>
+            <li>Pick the importer type, select the file from Files, review the preview (duplicates are auto-flagged!), and confirm.</li>
+          </ol>`],
+        ["banks", "🏦 Banks & Credit Cards (CSV / OFX / QFX)", "Exact export steps for Chase, BofA, Capital One, Wells Fargo, Citi, Discover & Amex", `
+          <ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.55">
+            <li><strong>Chase:</strong> Sign in on web (Safari Desktop Mode) → Account → <em>Download account activity</em> → choose <strong>CSV</strong> or <strong>QFX</strong>.</li>
+            <li><strong>Capital One:</strong> Account → <em>Download transactions</em> → select date range → <strong>CSV</strong>.</li>
+            <li><strong>Bank of America:</strong> Account → <em>Download</em> → choose <strong>Microsoft Excel / CSV</strong> or <strong>Quicken (QFX)</strong>.</li>
+            <li><strong>Wells Fargo:</strong> Account → <em>Download Account Activity</em> → <strong>CSV</strong> or <strong>QFX</strong>.</li>
+            <li><strong>Discover / Amex / Citi:</strong> Statements &amp; Activity → <em>Export / Download</em> → <strong>CSV</strong>.</li>
+            <li><em>Tip:</em> Most bank mobile apps hide CSV export — open the bank's website in Safari if you don't see Download.</li>
+          </ul>`],
+        ["budget", "📊 Budgeting & 401(k) / Brokerage Apps", "Mint, Monarch, YNAB, Rocket Money, Fidelity, Vanguard, Schwab & Robinhood", `
+          <ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.55">
+            <li><strong>Mint archive / Monarch / YNAB / Rocket Money:</strong> Settings → <em>Export Data / Transactions (CSV)</em>. Import via <strong>Bank / Transactions CSV</strong>.</li>
+            <li><strong>Fidelity / Vanguard / Schwab / Empower (401k):</strong> Activity &amp; Orders / Balances → <em>Download CSV</em>. Best imported on <strong>Desktop → 401(k)</strong> (syncs to your phone automatically!).</li>
+            <li><strong>Robinhood:</strong> Account → <em>Reports &amp; Statements</em> → Account Statements / CSV activity export.</li>
+          </ul>`],
+        ["running", "🏃 Running & GPS (Garmin, Strava, Apple Health)", "Getting GPX, TCX, and CSV workouts into LifeLedger", `
+          <ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.55">
+            <li><strong>Garmin Connect:</strong> Open the run on <em>connect.garmin.com</em> → tap the ⚙️ gear icon → <strong>Export to GPX</strong> or <strong>Export to TCX</strong> (or Activities list → <em>Export CSV</em>).</li>
+            <li><strong>Strava:</strong> Open an activity on web → <code>⋯</code> → <strong>Export GPX</strong>. For full history: Settings → My Account → <em>Download or Delete Your Account → Request Your Archive</em>.</li>
+            <li><strong>Apple Health:</strong> Apple's raw <code>export.xml</code> is huge and not ideal for phones — use <strong>Strava</strong>, <strong>Garmin</strong>, or <strong>HealthFit</strong> to export clean GPX/CSV runs.</li>
+          </ul>`],
+        ["udisc", "🥏 Disc Golf (UDisc CSV)", "Export every scorecard and hole score from UDisc", `
+          <ol style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.55">
+            <li>Open the <strong>UDisc</strong> app → tap <strong>More</strong> (bottom right).</li>
+            <li>Tap <strong>Scorecards → Export Scorecards to CSV</strong> (email or Save to Files).</li>
+            <li>Import with <strong>UDisc CSV</strong> inside LifeLedger — players, pars, courses &amp; duplicates are detected automatically.</li>
+          </ol>`],
+        ["gig", "🚗 Gig Work (Stride & Spark Driver)", "Mileage logs, expenses & weekly earnings", `
+          <ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.55">
+            <li><strong>Stride:</strong> Open Stride → <em>Tax Summary / Reports</em> → <strong>Send Me My Report (CSV)</strong> → save the attached CSV to Files and import via <strong>Stride CSV</strong>.</li>
+            <li><strong>Spark Driver:</strong> Spark doesn't offer a built-in CSV export — record weekly earnings quickly in <strong>Today / Work</strong> (or turn on the Spark reminder in Check-In settings).</li>
+          </ul>`],
+        ["privacy", "🔒 External Server, E2EE & Metadata Privacy", "Exactly what leaves your device vs what never leaves", `
+          <div style="font-size:12.5px;line-height:1.55;margin-top:6px">
+            <p style="margin:0 0 6px"><strong>Yes — this mobile app accesses an external server</strong> (<code>${esc(window.location.host)}</code>) to load its web files and sync snapshots. Your data stays <strong>local on your phone</strong> unless you sync.</p>
+            <p style="margin:0 0 6px"><strong>Always encrypted before upload:</strong> Whether you know the server admin or not, all personal records, accounts, notes, and vault items are encrypted on-device with <strong>AES-256-GCM</strong> before leaving your phone.</p>
+            <ul style="margin:0;padding-left:18px">
+              <li><strong>Server CAN see (metadata only):</strong> Username, account role/status, IP address, login/sync timestamps, device names, and total encrypted size.</li>
+              <li><strong>Server can NEVER see:</strong> Balances, transactions, notes, meds, vault passwords, encryption passphrase, or your decryption key.</li>
+              <li><strong>Want zero external server at all?</strong> Use LifeLedger Desktop in local-only mode.</li>
+            </ul>
+          </div>`],
+        ["push", "🔔 Notifications & Closed-App Push Explained", "Why JS/WebSockets stop when closed & what actually works on iPhone", `
+          <div style="font-size:12.5px;line-height:1.55;margin-top:6px">
+            <p style="margin:0 0 6px"><strong>Can a PWA notify when completely closed?</strong> Only through the <strong>W3C Web Push API (VAPID via Apple APNs / Google FCM)</strong>. Normal JavaScript timers and WebSockets stop when iOS closes a PWA.</p>
+            <ul style="margin:0;padding-left:18px">
+              <li><strong>Built-in today:</strong> Alerts work while LifeLedger is open or resumed (plus customizable Quiet Hours, Delivery Style &amp; Server Alert polling).</li>
+              <li><strong>Best guaranteed closed-app option today:</strong> Tap <strong>Export iPhone Alarms (.ics)</strong> in <em>Check-In &amp; Notifications</em> to add recurring Lock Screen &amp; Apple Watch reminders — 100% offline &amp; private.</li>
+              <li><strong>Future-ready:</strong> <code>sw.js</code> already includes the generic zero-knowledge <code>push</code> handler for when VAPID push support is added.</li>
+            </ul>
+          </div>`],
+        ["faq", "🛠 Troubleshooting & Recovery FAQ", "Sync conflicts, recovery key, offline queue & cache fixes", `
+          <ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.55">
+            <li><strong>Sync Conflict?</strong> Another device uploaded a newer revision first. Pull the latest snapshot or review changes before pushing so nothing gets overwritten silently.</li>
+            <li><strong>Forgot passphrase?</strong> Use your <strong>24-word Recovery Key</strong> on the Unlock screen — without either, zero-knowledge encryption means nobody (not even the admin) can recover your data.</li>
+            <li><strong>Server Unreachable?</strong> Keep using LifeLedger normally! Edits stay saved &amp; queued locally and upload when the server returns.</li>
+            <li><strong>UI looks stale after an update?</strong> Open <em>Account &amp; Security → Check Update</em>, then swipe-close and reopen the app.</li>
+          </ul>`],
+      ];
+      const shown = q ? guides.filter(([, title, desc, html]) => (title + " " + desc + " " + html).toLowerCase().includes(q)) : guides;
+      return `${backToSettings}
+        <div class="m-card" style="padding:12px">
+          <input class="m-input" id="m-help-search" placeholder="Search guides (Chase, UDisc, Stride, push, privacy…)" value="${esc(state.helpSearch || "")}" style="min-height:40px" />
+          <div class="m-btn-row" style="margin-top:8px">
+            <button type="button" class="m-btn primary sm" id="btn-help-open-imp">⇪ Open Importer</button>
+            <button type="button" class="m-btn sm" data-more-sub="checkin_notif">🔔 Alerts Setup</button>
+          </div>
+        </div>
+        ${shown.map(([id, title, desc, html]) => `
+          <details class="m-card" style="padding:12px 14px" ${q || id === "import_how" ? "open" : ""}>
+            <summary style="cursor:pointer;list-style:none">
+              <div style="font-size:14px;font-weight:700">${title}</div>
+              <div class="m-muted" style="font-size:11.5px;margin-top:2px">${esc(desc)}</div>
+            </summary>
+            <div style="border-top:1px solid var(--border-subtle);margin-top:8px;padding-top:6px">${html}</div>
+          </details>`).join("") || `<div class="m-card"><div class="m-muted" style="font-size:12.5px">No help guides matched "${esc(q)}".</div></div>`}
+        <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong> • Zero-Knowledge E2EE</div>`;
     }
 
     // Root More tab — Everything else cleanly organized, with Settings pinned at the bottom!
@@ -6424,8 +6614,43 @@
     };
     const mSrvRef = document.getElementById("btn-m-srv-notifs-refresh");
     if (mSrvRef) mSrvRef.onclick = async () => { await pollServerNotifications(true); toast("Checked server alerts ✓"); render(); };
+    const mBgMode = document.getElementById("sel-notif-bg-mode");
+    if (mBgMode) mBgMode.onchange = () => { savePref("notif_bg_mode", mBgMode.value); toast("Background alert mode saved ✓"); };
     const mIcsBtn = document.getElementById("btn-m-export-ics");
     if (mIcsBtn) mIcsBtn.onclick = exportCheckinIcsAlarms;
+
+    const helpSearch = document.getElementById("m-help-search");
+    if (helpSearch) helpSearch.oninput = () => {
+      state.helpSearch = helpSearch.value;
+      const pos = helpSearch.selectionStart || helpSearch.value.length;
+      render();
+      const nx = document.getElementById("m-help-search");
+      if (nx) { nx.focus(); try { nx.setSelectionRange(pos, pos); } catch {} }
+    };
+    const helpImp = document.getElementById("btn-help-open-imp");
+    if (helpImp) helpImp.onclick = () => openImportHubSheet();
+
+    const advDefTab = document.getElementById("sel-adv-deftab");
+    if (advDefTab) advDefTab.onchange = () => { savePref("default_tab", advDefTab.value); toast("Default opening tab saved ✓"); };
+    const advCurr = document.getElementById("sel-adv-curr");
+    if (advCurr) advCurr.onchange = () => { savePref("currency_sym", advCurr.value); toast("Currency updated ✓"); render(); };
+    const advDateFmt = document.getElementById("sel-adv-datefmt");
+    if (advDateFmt) advDateFmt.onchange = () => { savePref("date_fmt", advDateFmt.value); toast("Date format saved ✓"); };
+    const advWk = document.getElementById("sel-adv-wkstart");
+    if (advWk) advWk.onchange = () => { savePref("week_start", advWk.value); toast("Week start saved ✓"); };
+    const advClrQ = document.getElementById("btn-adv-clear-q");
+    if (advClrQ) advClrQ.onclick = async () => {
+      if (!confirm("Clear the pending offline sync queue? Only do this if a queued edit is stuck.")) return;
+      await clearPendingOps(); state.dirty = false; toast("Sync queue cleared."); render();
+    };
+    const advResetPrefs = document.getElementById("btn-adv-reset-prefs");
+    if (advResetPrefs) advResetPrefs.onclick = () => {
+      if (!confirm("Reset all mobile display & behavior preferences? Your encrypted data and sign-in will stay untouched.")) return;
+      ["default_tab","currency_sym","date_fmt","week_start","compact_nums","privacy_blur","confirm_delete","hide_nav_lbl","hide_fab","hide_sub","hide_rev","auto_push_edits","auto_sync_resume"].forEach((k) => {
+        try { localStorage.removeItem("ll_m_" + k); } catch {}
+      });
+      applyAppearancePrefs(); toast("Preferences reset ✓"); render();
+    };
 
     const mAdvTog = document.getElementById("btn-more-adv-toggle");
     if (mAdvTog) mAdvTog.onclick = () => { state.moreAdvOpen = !state.moreAdvOpen; render(); };
@@ -6587,6 +6812,8 @@
         if (keyHandle && keyHandle.dek && Crypto.restoreRuntimeKey(keyHandle)) {
           await loadEncryptedLocalSnapshot();
           if (hasBioScope("whole_app") && !state.bioUnlocked) { state.screen = "bio"; render(); return; }
+          const prefDefTab = readPref("default_tab", "");
+          if (prefDefTab && !isTabDisabled(prefDefTab)) state.tab = prefDefTab;
           state.screen = "app"; render();
           if (navigator.onLine) {
             pullLatestFromServer({ silent: true }); fetchDevices(); pollServerNotifications();
@@ -6612,7 +6839,7 @@
         Object.keys(_bioPassedAt).forEach((k) => delete _bioPassedAt[k]);
         state.screen = "bio"; render(); return;
       }
-      if (navigator.onLine) { syncNow().catch(() => {}); pollServerNotifications(); }
+      if (navigator.onLine && readPref("auto_sync_resume", "1") === "1") { syncNow().catch(() => {}); pollServerNotifications(); }
       checkScheduledMobileReminders();
     }
   });

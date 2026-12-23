@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v2.3.0`)
+# LifeLedger Sync Server (`v2.4.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v2.3.0` *(bundles Mobile PWA `v4.3.0` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v4.3.0`)
+**Current Version:** `v2.4.0` *(bundles Mobile PWA `v4.4.0` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v4.4.0`)
 
 ---
 
@@ -45,6 +45,7 @@
 - **Built-in Changelog Tab (`v2.0.0`):** Public read-only release history filterable by **All / Releases / Updates**.
 - **Admin Auto-Updater:** Update cleanly via Git, Cloud ZIP, or uploaded ZIP (with automatic DB backup before updating).
 - **Linked Accounts Relay:** Let two separate logins share an opaque client-encrypted space without revealing plaintext to the server.
+- **`v2.4.0` Note on Closed-App Mobile Push:** JavaScript timers & WebSockets pause when a phone closes a PWA. Real closed-app alerts require W3C Web Push (**VAPID via Apple APNs/FCM**), which is not bundled in this zero-dependency stdlib-only server yet. The bundled PWA includes `sw.js` `push` / `notificationclick` listeners ready for future VAPID support, plus **1-tap `.ics` iPhone Alarms** for guaranteed offline Lock Screen & Apple Watch reminders today.
 - **Admin Notifications & Security Alerts (`v2.3.0`):** Broadcast announcements (All Users or Admins Only) straight to Web Console & Mobile PWA, plus automatic security alerts for new pending sign-ups, repeated failed logins, traffic-spike auto-blocks, and users reaching 85% storage quota.
 - **Hardened Against Abuse & Automated Attacks (`v2.3.0`):** Bounded concurrency (`64` slots), per-IP flood/login/registration rate limits with 15-minute auto-blocks, strict payload caps, traversal & dotfile blocking, full security headers, generic `Server: LifeLedger` header, and zero leaked tracebacks.
 

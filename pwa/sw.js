@@ -1,4 +1,4 @@
-const PWA_VERSION = "4.3.0";
+const PWA_VERSION = "4.4.0";
 const CACHE_NAME = "lifeledger-mobile-" + PWA_VERSION;
 const SHELL_ASSETS = [
   "/m/",
@@ -68,6 +68,46 @@ self.addEventListener("fetch", (event) => {
         }
         return res;
       });
+    })
+  );
+});
+
+// Ready for zero-knowledge Web Push (VAPID) wake-up payloads when sent by a push-enabled server.
+// Only displays generic wake-up text — never private financial data or decryption keys.
+self.addEventListener("push", (event) => {
+  let payload = { title: "LifeLedger", body: "You have a new alert — open LifeLedger to view." };
+  try {
+    const data = event.data ? event.data.json() : null;
+    if (data && typeof data === "object") {
+      if (data.title) payload.title = String(data.title).slice(0, 80);
+      if (data.body) payload.body = String(data.body).slice(0, 200);
+    }
+  } catch {
+    try {
+      const txt = event.data ? event.data.text() : "";
+      if (txt) payload.body = String(txt).slice(0, 200);
+    } catch {}
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: "/m/apple-touch-icon.png",
+      badge: "/m/apple-touch-icon.png",
+      tag: "ll-push",
+      data: { url: "/m/" },
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || "/m/";
+  event.waitUntil(
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then((winList) => {
+      for (const client of winList) {
+        if (client.url.includes("/m/") && "focus" in client) return client.focus();
+      }
+      if (clients.openWindow) return clients.openWindow(targetUrl);
     })
   );
 });

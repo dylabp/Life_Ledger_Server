@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.4.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.4.0 — External Server Privacy Notice & Bundle Mobile PWA v4.4.0",
+        "highlights": [
+            "Added clear External Server & Zero-Knowledge Privacy Notice on the Web Console sign-in card.",
+            "Bundled LifeLedger Mobile PWA v4.4.0 (/m/) featuring searchable Help & Import Guides (banks, budgeting apps, 401k, Garmin/Strava, UDisc, Stride/Spark), expanded Advanced Preferences, External Server privacy warnings, and sw.js Web Push readiness.",
+        ],
+    },
+    {
         "version": "2.3.0",
         "date": "2026-12-23",
         "channel": "release",
