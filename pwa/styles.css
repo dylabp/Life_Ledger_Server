@@ -498,7 +498,39 @@ html, body {
   font-size: 10.5px;
   font-weight: 700;
   cursor: pointer;
+  overflow: hidden;
+  outline: none;
 }
+.m-nav-btn:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: -2px;
+}
+.m-seg, .m-mode-bar, .m-depth-toggle {
+  overflow: hidden;
+}
+.m-seg button:focus-visible, .m-mode-bar button:focus-visible, .m-depth-toggle button:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: -2px;
+}
+.m-hdr-more {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-sec);
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  padding: 0;
+}
+.m-hdr-more:active { background: var(--surface); color: var(--text); }
 .m-nav-btn .ico { font-size: 19px; line-height: 1.1; }
 .m-nav-btn.active {
   color: var(--green);
@@ -1064,9 +1096,17 @@ html[data-app-layout="pill_nav"] .m-nav {
   bottom: calc(var(--safe-bot) + 14px); left: 18px; right: 18px;
   border-radius: 26px; border: 1px solid var(--border); box-shadow: 0 12px 32px rgba(0,0,0,0.4);
   padding: 6px;
+  overflow: hidden;
+}
+html[data-app-layout="pill_nav"] .m-nav-inner {
+  overflow: hidden;
+  border-radius: 20px;
+}
+html[data-app-layout="pill_nav"] .m-nav-btn {
+  border-radius: 20px;
 }
 html[data-app-layout="pill_nav"] .m-nav-btn.active {
-  background: var(--green-soft); border-radius: 18px;
+  background: var(--green-soft); border-radius: 20px;
 }
 html[data-app-layout="editorial"] .m-app { max-width: 680px; }
 html[data-app-layout="editorial"] .m-card { padding: 22px; gap: 14px; border-radius: 14px; }
@@ -1074,6 +1114,18 @@ html[data-app-layout="editorial"] .m-card-title { font-size: 16.5px; }
 html[data-app-layout="floating_dock"] .m-nav {
   bottom: calc(var(--safe-bot) + 12px); left: 16px; right: 16px;
   border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+  padding: 6px;
+  overflow: hidden;
+}
+html[data-app-layout="floating_dock"] .m-nav-inner {
+  overflow: hidden;
+  border-radius: 999px;
+}
+html[data-app-layout="floating_dock"] .m-nav-btn {
+  border-radius: 999px;
+}
+html[data-app-layout="floating_dock"] .m-nav-btn.active {
+  background: var(--green-soft); border-radius: 999px;
 }
 html[data-app-layout="top_tabs"] .m-nav {
   position: sticky; top: calc(var(--safe-top) + 60px); bottom: auto;

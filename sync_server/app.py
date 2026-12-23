@@ -168,6 +168,24 @@ class RateLimiter:
             self._prune_unlocked(now)
             self._blocked_until[key] = now + max(1, int(seconds))
 
+    def active_blocks(self) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        out: list[dict[str, Any]] = []
+        with self._lock:
+            for k, exp in list(self._blocked_until.items()):
+                if exp > now:
+                    out.append({"key": k, "seconds_left": int(exp - now) + 1})
+                else:
+                    self._blocked_until.pop(k, None)
+        return out
+
+    def clear_blocks(self) -> int:
+        with self._lock:
+            n = len(self._blocked_until)
+            self._blocked_until.clear()
+            self._strikes.clear()
+            return n
+
     def allow(self, key: str, auto_block_strikes: int = 0, block_seconds: int = 900) -> tuple[bool, bool]:
         """Return (allowed, newly_auto_blocked)."""
         now = time.monotonic()
@@ -214,6 +232,27 @@ def make_handler(
     reg_limiter = RateLimiter(max_attempts=3, window_seconds=3600)
     req_slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
     origins = allowed_origins or set()
+    req_logs: deque[dict[str, Any]] = deque(maxlen=500)
+    req_log_lock = threading.Lock()
+    PROBE_PATTERNS = ("/.env", "/wp-admin", "/wp-login", "/phpmyadmin", "/.git", "/etc/passwd", "/cgi-bin", "/actuator", "/config.json", "..", "\\", "%2e%2e", "%00", ".sqlite", ".db")
+
+    def _classify_flag(path_s: str, status_code: int) -> tuple[str, str]:
+        pl = (path_s or "").lower()
+        if any(p in pl for p in PROBE_PATTERNS):
+            return "traversal", "security"
+        if status_code == 429:
+            return "rate_limited", "warn"
+        if status_code >= 500:
+            return "server_err", "critical"
+        if status_code == 401:
+            if "/auth/login" in pl:
+                return "login_fail", "warn"
+            return "auth_denied", "info"
+        if status_code == 403:
+            return "forbidden", "warn"
+        if status_code == 400:
+            return "bad_payload", "info"
+        return "none", "info"
 
     class SyncHandler(BaseHTTPRequestHandler):
         server_version = "LifeLedger"
@@ -222,6 +261,10 @@ def make_handler(
 
         def version_string(self) -> str:
             return "LifeLedger"
+
+        def send_response(self, code: int, message: str | None = None) -> None:
+            self._last_status = int(code)
+            super().send_response(code, message)
 
         def log_message(self, format: str, *args: Any) -> None:
             return
@@ -502,6 +545,8 @@ def make_handler(
             self.end_headers()
 
         def _dispatch_guard(self, fn) -> None:
+            t0 = time.monotonic()
+            self._last_status = 0
             if not req_slots.acquire(blocking=False):
                 self._send_error("Server busy. Please retry shortly.", 503, {"retry_after": 5})
                 return
@@ -511,6 +556,44 @@ def make_handler(
                 fn()
             finally:
                 req_slots.release()
+                try:
+                    raw_path = (urlparse(self.path).path or "/")[:160]
+                    code = int(getattr(self, "_last_status", 0) or 0)
+                    # Don't self-spam the security feed with its own polling endpoint
+                    if raw_path != "/sync/v1/admin/security" or code >= 400:
+                        ip = self._client_ip()
+                        ua = (self.headers.get("User-Agent") or "")[:100].replace("\r", "").replace("\n", "")
+                        ms = round((time.monotonic() - t0) * 1000.0, 1)
+                        flag, sev = _classify_flag(raw_path, code)
+                        entry = {
+                            "ts": now_iso(),
+                            "ip": ip,
+                            "method": str(self.command or "GET")[:10],
+                            "path": raw_path,
+                            "status": code,
+                            "ms": ms,
+                            "ua": ua,
+                            "flag": flag,
+                            "severity": sev,
+                        }
+                        with req_log_lock:
+                            req_logs.appendleft(entry)
+                        if flag in ("traversal", "rate_limited", "login_fail", "server_err", "forbidden"):
+                            try:
+                                c_sec = store.connect()
+                                try:
+                                    store.record_security_event(c_sec, flag, sev, ip, raw_path, entry["method"], code, ua)
+                                    if flag == "traversal" and store.get_notif_settings(c_sec).get("notif_on_probe_spike", True):
+                                        day_p = entry["ts"][:10]
+                                        nt = f"Suspicious Probe Blocked: {ip}"
+                                        if not c_sec.execute("SELECT 1 FROM admin_notifications WHERE title = ? AND created_at >= ? LIMIT 1", (nt, day_p)).fetchone():
+                                            store.create_notification(c_sec, nt, f"Blocked suspicious request to '{raw_path}' ({code}) from {ip}.", severity="security", category="security", audience="admins", expires_hours=72)
+                                finally:
+                                    c_sec.close()
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
 
         def do_GET(self) -> None:
             self._dispatch_guard(self._handle_GET)
@@ -878,6 +961,95 @@ def make_handler(
                     if not adm:
                         return
                     self._send_json({"settings": store.get_notif_settings(conn)})
+                    return
+
+                if path == "/sync/v1/admin/security":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    qs = parse_qs(parsed.query)
+                    flt = (qs.get("filter", ["all"])[0] or "all").strip().lower()
+                    q_s = (qs.get("q", [""])[0] or "").strip().lower()
+                    with req_log_lock:
+                        all_logs = list(req_logs)
+                    status_counts = {"2xx": 0, "3xx": 0, "4xx": 0, "429": 0, "5xx": 0}
+                    ip_counts: dict[str, dict[str, Any]] = {}
+                    probe_counts: dict[str, int] = {}
+                    abnormal_cnt = 0
+                    ms_sum = 0.0
+                    for r in all_logs:
+                        st_c = int(r["status"] or 0)
+                        ms_sum += float(r["ms"] or 0.0)
+                        if st_c == 429:
+                            status_counts["429"] += 1
+                        elif 200 <= st_c < 300:
+                            status_counts["2xx"] += 1
+                        elif 300 <= st_c < 400:
+                            status_counts["3xx"] += 1
+                        elif 400 <= st_c < 500:
+                            status_counts["4xx"] += 1
+                        elif st_c >= 500:
+                            status_counts["5xx"] += 1
+                        is_ab = r["flag"] != "none"
+                        if is_ab:
+                            abnormal_cnt += 1
+                            probe_counts[r["path"]] = probe_counts.get(r["path"], 0) + 1
+                        ipc = ip_counts.setdefault(r["ip"], {"ip": r["ip"], "requests": 0, "flagged": 0, "last_seen": r["ts"]})
+                        ipc["requests"] += 1
+                        if is_ab:
+                            ipc["flagged"] += 1
+                    top_ips = sorted(ip_counts.values(), key=lambda x: (-x["flagged"], -x["requests"]))[:15]
+                    top_probes = sorted([{"path": k, "count": v} for k, v in probe_counts.items()], key=lambda x: -x["count"])[:12]
+
+                    def _match(r: dict[str, Any]) -> bool:
+                        if flt == "abnormal" and r["flag"] == "none":
+                            return False
+                        if flt == "auth" and ("/auth/" not in r["path"] and r["flag"] not in ("login_fail", "auth_denied")):
+                            return False
+                        if flt == "blocks" and r["flag"] not in ("rate_limited", "forbidden"):
+                            return False
+                        if flt == "probes" and r["flag"] not in ("traversal", "bad_payload", "server_err"):
+                            return False
+                        if q_s and (q_s not in r["ip"].lower() and q_s not in r["path"].lower() and q_s not in r["flag"].lower()):
+                            return False
+                        return True
+
+                    filtered = [r for r in all_logs if _match(r)][:200]
+                    blocks = (
+                        [{"scope": "flood", **b} for b in general_limiter.active_blocks()]
+                        + [{"scope": "login", **b} for b in limiter.active_blocks()]
+                        + [{"scope": "register", **b} for b in reg_limiter.active_blocks()]
+                    )
+                    bans = store.list_ip_bans(conn)
+                    sum24 = store.security_summary_24h(conn)
+                    posture = [
+                        {"label": "Zero-Knowledge Mode", "ok": True, "detail": "Server stores opaque ciphertext & metadata only — zero plaintext data."},
+                        {"label": "Reverse Proxy / HTTPS IP Detection", "ok": bool(trust_proxy), "detail": "trust_proxy=ON (reads CF-Connecting-IP)" if trust_proxy else "trust_proxy=OFF — enable SYNC_TRUST_PROXY=1 behind Cloudflare Tunnel."},
+                        {"label": "Rate Limiting & Flood Guard", "ok": True, "detail": "120 req/60s global, 15/5m login, 3/hr register + 15m auto-block."},
+                        {"label": "Strict CSP & Traversal Guard", "ok": True, "detail": "Zero inline styles, URL-decoded dotfile/DB/traversal blocking active."},
+                        {"label": "Active Temp Auto-Blocks", "ok": len(blocks) == 0, "detail": f"{len(blocks)} IP/key currently auto-blocked." if blocks else "None — traffic looks calm."},
+                        {"label": "24h Security Incidents", "ok": (sum24["brute_force_24h"] + sum24["traversal_24h"] + sum24["flood_blocks_24h"]) == 0, "detail": f"{sum24['total_events_24h']} abnormal event(s) in the last 24h."},
+                    ]
+                    self._send_json({
+                        "summary": {
+                            "total_recent": len(all_logs),
+                            "abnormal_recent": abnormal_cnt,
+                            "unique_ips": len(ip_counts),
+                            "avg_ms": round(ms_sum / max(1, len(all_logs)), 1),
+                            "active_blocks_count": len(blocks),
+                            "banned_ips_count": len(bans),
+                            **sum24,
+                        },
+                        "status_counts": status_counts,
+                        "top_ips": top_ips,
+                        "top_probes": top_probes,
+                        "active_blocks": blocks,
+                        "requests": filtered,
+                        "events": store.list_security_events(conn, limit=100),
+                        "posture": posture,
+                        "server_version": SERVER_VERSION,
+                        "trust_proxy": bool(trust_proxy),
+                    })
                     return
 
                 if path == "/sync/v1/admin/audit":
@@ -1469,6 +1641,27 @@ def make_handler(
                         return
                     store.log_event(conn, "admin_notif_sent", adm["user_id"], created.get("target_user_id"), f"[{created.get('severity')}] {created.get('title','')[:60]}")
                     self._send_json({"ok": True, "notification": created, "notifications": store.list_all_notifications_admin(conn)}, 201)
+                    return
+
+                if path == "/sync/v1/admin/security/clear-logs":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    with req_log_lock:
+                        req_logs.clear()
+                    if body.get("include_events"):
+                        store.clear_security_events(conn)
+                    store.log_event(conn, "admin_sec_logs_cleared", adm["user_id"], None, "cleared request buffer")
+                    self._send_json({"ok": True})
+                    return
+
+                if path == "/sync/v1/admin/security/clear-blocks":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    cleared = general_limiter.clear_blocks() + limiter.clear_blocks() + reg_limiter.clear_blocks()
+                    store.log_event(conn, "admin_sec_blocks_cleared", adm["user_id"], None, f"cleared={cleared}")
+                    self._send_json({"ok": True, "cleared": cleared})
                     return
 
                 if path == "/sync/v1/admin/ip-bans":

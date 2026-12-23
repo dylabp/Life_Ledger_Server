@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.6.0";
+  const PWA_VERSION = "4.7.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -3565,6 +3565,7 @@
         </div>
         <div class="m-header-actions">
           <button type="button" class="m-sync-chip" id="btn-top-sync"><span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span></button>
+          <button type="button" class="m-hdr-more" id="btn-hdr-opts" aria-label="Section options &amp; advanced">⋯</button>
         </div>
       </header>
       ${connBanner}
@@ -6232,6 +6233,8 @@
     if (fab) fab.onclick = openQuickAddPicker;
     const topSync = document.getElementById("btn-top-sync");
     if (topSync) topSync.onclick = syncNow;
+    const hdrOpts = document.getElementById("btn-hdr-opts");
+    if (hdrOpts) hdrOpts.onclick = openSectionOptionsSheet;
     const bannerRetry = document.getElementById("btn-banner-retry");
     if (bannerRetry) bannerRetry.onclick = async () => { await fetchHealth(); if (state.connState === "online") await syncNow(); render(); };
     const srvNotifDis = document.getElementById("btn-srv-notif-dismiss");
@@ -6929,6 +6932,84 @@
         });
       });
     } catch {}
+  }
+
+  function openSectionOptionsSheet() {
+    const t = state.tab;
+    const extras = [];
+    if (t.startsWith("dg_")) {
+      extras.push(["__dg_courses", "📍 Courses & Rotating Holes"]);
+      extras.push(["__dg_people", "👥 Teammates & Friends"]);
+      extras.push(["__tab:dg_bag", "🎒 Disc Bag"]);
+      extras.push(["__tab:dg_pbs", "🏆 DG Stats & PBs"]);
+      extras.push(["__imp:udisc", "⇪ Import UDisc CSV"]);
+    } else if (t.startsWith("run_")) {
+      extras.push(["__tab:run_shoes", "👟 Running Shoes"]);
+      extras.push(["__tab:run_pbs", "🏅 Personal Bests"]);
+      extras.push(["__run_people", "👥 Running Buddies"]);
+      extras.push(["__imp:gpx", "⇪ Import GPX / TCX"]);
+    } else if (t === "workouts") {
+      extras.push(["__tab:run_log", "🏃 Open Running Log"]);
+      extras.push(["__tab:wellness", "♥ Health Summary"]);
+      extras.push(["__tbl:workouts", "🗂 Inspect Raw Workouts"]);
+    } else if (t === "wellness" || t === "meds" || t === "health") {
+      extras.push(["__tab:meds", "💊 Manage All Medications & PRN"]);
+      extras.push(["__tab:routines", "🔁 Routines"]);
+      extras.push(["__checkin", "✓ Open Daily Check-In"]);
+      extras.push(["__tbl:wellness_daily", "🗂 Inspect Vitals Table"]);
+    } else if (t === "money" || t === "bills" || t === "goals") {
+      extras.push(["__imp:bank", "⇪ Import Bank / Credit CSV"]);
+      extras.push(["__tab:analytics", "📊 Analytics & Trends"]);
+      extras.push(["__export", "⬇ Export JSON Backup"]);
+    } else if (t === "shopping") {
+      extras.push(["__shop_simple", readPref("shop_simple", "0") === "1" ? "💲 Show Prices & Totals" : "☑ Simple Checklist Mode"]);
+      extras.push(["__tab:money", "◈ Money & Accounts"]);
+    } else {
+      extras.push(["__checkin", "✓ Daily Check-In"]);
+      extras.push(["__imp:", "⇪ Import Files"]);
+      extras.push(["__tab:data", "🗂 All Categories"]);
+    }
+    openSheet(`
+      <h3>⋯ ${esc(headerTitleForState())} Options</h3>
+      <div class="m-field"><label>Data Depth (Applies Live)</label>
+        <div class="m-mode-bar">
+          ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-sec-opt-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        ${extras.map(([act, lbl]) => `<button type="button" class="m-btn sm" style="justify-content:flex-start" data-sec-opt-act="${esc(act)}">${lbl}</button>`).join("")}
+      </div>
+      <div class="m-btn-row">
+        <button type="button" class="m-btn sm" id="sec-opt-layout">🧭 Layouts &amp; Tabs</button>
+        <button type="button" class="m-btn sm" id="sec-opt-settings">⚙ Settings</button>
+      </div>
+    `);
+    document.querySelectorAll("[data-sec-opt-mode]").forEach((b) => {
+      b.onclick = () => {
+        state.mode = b.dataset.secOptMode;
+        savePref("mode", state.mode);
+        toast(`Data depth: ${state.mode} ✓`);
+        closeSheet();
+        render();
+      };
+    });
+    document.querySelectorAll("[data-sec-opt-act]").forEach((b) => {
+      b.onclick = () => {
+        const act = b.dataset.secOptAct;
+        closeSheet();
+        if (act === "__dg_courses") openCourseManagerSheet();
+        else if (act === "__dg_people") openPeopleManagerSheet("disc_golf");
+        else if (act === "__run_people") openPeopleManagerSheet("running");
+        else if (act === "__checkin") openCheckinSheet();
+        else if (act === "__export") requireBioScope("exports", "JSON Export", exportDecryptedBackup);
+        else if (act === "__shop_simple") { savePref("shop_simple", readPref("shop_simple", "0") === "1" ? "0" : "1"); render(); }
+        else if (act.startsWith("__tab:")) { state.prevTab = state.tab; state.tab = act.slice(6); render(); window.scrollTo(0, 0); }
+        else if (act.startsWith("__imp:")) openImportHubSheet(act.slice(6));
+        else if (act.startsWith("__tbl:")) { const tn = act.slice(6); openTableInspectorSheet(tn, tn.replace(/_/g, " ")); }
+      };
+    });
+    document.getElementById("sec-opt-layout").onclick = () => { closeSheet(); state.tab = "more"; state.moreSub = "focus"; render(); };
+    document.getElementById("sec-opt-settings").onclick = () => { closeSheet(); state.tab = "more"; state.moreSub = "settings"; render(); };
   }
 
   function openUpdatePopup(remoteVer) {

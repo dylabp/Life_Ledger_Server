@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.7.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.7.0 — In-Depth Security & Traffic Monitor + Bundle Mobile PWA v4.7.0",
+        "highlights": [
+            "Added Admin-only Security & Traffic Monitor tab: plain-English posture checklist, 8 live KPIs, status breakdown bar, Top Client IPs with 1-click Ban IP, flagged path/probe tracker, active temp auto-block manager, filterable 500-request ring buffer, persistent SQLite security_events log (bounded 1,000 rows), JSON export, auto-refresh, and beginner cybersecurity glossary.",
+            "Added automatic admin alert toggle for suspicious probes/traversal attempts (notif_on_probe_spike). Zero passwords, tokens, or encrypted payloads are ever logged.",
+            "Bundled LifeLedger Mobile PWA v4.7.0 (/m/) with subtle header '⋯' Advanced options sheet & rounded Pill/Dock bottom bar fixes.",
+        ],
+    },
+    {
         "version": "2.6.0",
         "date": "2026-12-23",
         "channel": "release",

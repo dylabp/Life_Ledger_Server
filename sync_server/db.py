@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "2.6.0"
+SERVER_VERSION = "2.7.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -204,6 +204,19 @@ class SyncStore:
                     expires_at TEXT DEFAULT ''
                 )"""
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS security_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_type TEXT NOT NULL,
+                    severity TEXT NOT NULL DEFAULT 'info',
+                    ip_address TEXT DEFAULT '',
+                    path TEXT DEFAULT '',
+                    method TEXT DEFAULT '',
+                    status_code INTEGER DEFAULT 0,
+                    detail TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                )"""
+            )
             # Safe additive migrations for v1.5 per-user permissions & bans
             cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
             for cname, cdef in (
@@ -286,6 +299,7 @@ class SyncStore:
             "notif_on_login_abuse": True,
             "notif_on_flood_ban": True,
             "notif_on_quota_warn": True,
+            "notif_on_probe_spike": True,
             "notif_on_backup": False,
             "notif_on_mobile_toggle": True,
         }
@@ -299,7 +313,7 @@ class SyncStore:
     def update_notif_settings(self, conn: sqlite3.Connection, patch: dict[str, Any]) -> dict[str, bool]:
         allowed = {
             "notif_on_pending_user", "notif_on_login_abuse", "notif_on_flood_ban",
-            "notif_on_quota_warn", "notif_on_backup", "notif_on_mobile_toggle",
+            "notif_on_quota_warn", "notif_on_probe_spike", "notif_on_backup", "notif_on_mobile_toggle",
         }
         for k, v in (patch or {}).items():
             if k in allowed:
@@ -383,6 +397,66 @@ class SyncStore:
     def delete_notification(self, conn: sqlite3.Connection, notif_id: int) -> bool:
         rc = conn.execute("DELETE FROM admin_notifications WHERE id = ?", (int(notif_id),))
         return int(rc.rowcount or 0) > 0
+
+    def record_security_event(
+        self,
+        conn: sqlite3.Connection,
+        event_type: str,
+        severity: str = "warn",
+        ip_address: str = "",
+        path: str = "",
+        method: str = "",
+        status_code: int = 0,
+        detail: str = "",
+    ) -> None:
+        sev = severity if severity in ("info", "warn", "security", "critical") else "warn"
+        conn.execute(
+            """INSERT INTO security_events (event_type, severity, ip_address, path, method, status_code, detail, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                str(event_type or "event")[:40],
+                sev,
+                str(ip_address or "")[:64],
+                str(path or "")[:160],
+                str(method or "")[:12],
+                int(status_code or 0),
+                str(detail or "")[:240],
+                now_iso(),
+            ),
+        )
+        # Keep bounded at 1000 rows so attack floods can never bloat SQLite disk usage
+        conn.execute(
+            "DELETE FROM security_events WHERE id NOT IN (SELECT id FROM security_events ORDER BY id DESC LIMIT 1000)"
+        )
+
+    def list_security_events(self, conn: sqlite3.Connection, limit: int = 120) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            "SELECT * FROM security_events ORDER BY id DESC LIMIT ?",
+            (max(1, min(500, int(limit))),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def clear_security_events(self, conn: sqlite3.Connection) -> None:
+        conn.execute("DELETE FROM security_events")
+
+    def security_summary_24h(self, conn: sqlite3.Connection) -> dict[str, int]:
+        cut = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=24)).isoformat(timespec="seconds")
+        rows = conn.execute(
+            "SELECT event_type, COUNT(*) AS cnt FROM security_events WHERE created_at >= ? GROUP BY event_type",
+            (cut,),
+        ).fetchall()
+        by_type = {r["event_type"]: int(r["cnt"]) for r in rows}
+        failed_logins = int(conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'login_failed' AND created_at >= ?", (cut,)).fetchone()[0])
+        return {
+            "total_events_24h": sum(by_type.values()),
+            "failed_logins_24h": failed_logins + by_type.get("login_fail", 0),
+            "brute_force_24h": by_type.get("brute_force", 0),
+            "flood_blocks_24h": by_type.get("flood_block", 0),
+            "rate_limited_24h": by_type.get("rate_limited", 0),
+            "traversal_24h": by_type.get("traversal", 0),
+            "banned_ip_hits_24h": by_type.get("banned_ip", 0),
+            "bad_payload_24h": by_type.get("bad_payload", 0),
+        }
 
     def get_user_permissions(self, conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         row = conn.execute(

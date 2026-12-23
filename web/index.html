@@ -17,7 +17,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v2.6.0</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v2.7.0</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -44,6 +44,7 @@
       <button type="button" class="tab-btn active" data-tab="account" id="tab-btn-account">Account &amp; Devices</button>
       <button type="button" class="tab-btn hidden" data-tab="admin" id="tab-btn-admin">Admin Console</button>
       <button type="button" class="tab-btn hidden" data-tab="database" id="tab-btn-db">Database</button>
+      <button type="button" class="tab-btn hidden" data-tab="security" id="tab-btn-security">Security</button>
       <button type="button" class="tab-btn" data-tab="setup" id="tab-btn-setup">Connect &amp; Info</button>
       <button type="button" class="tab-btn" data-tab="changelog" id="tab-btn-changelog">Changelog</button>
     </nav>
@@ -334,6 +335,7 @@
             <label class="check-row"><input type="checkbox" class="check-input adm-ncfg" data-ncfg="notif_on_login_abuse" /> Repeated failed login blocks</label>
             <label class="check-row"><input type="checkbox" class="check-input adm-ncfg" data-ncfg="notif_on_flood_ban" /> Traffic spike auto-blocks (DDoS guard)</label>
             <label class="check-row"><input type="checkbox" class="check-input adm-ncfg" data-ncfg="notif_on_quota_warn" /> User approaching storage quota</label>
+            <label class="check-row"><input type="checkbox" class="check-input adm-ncfg" data-ncfg="notif_on_probe_spike" /> Suspicious probe / traversal blocked</label>
           </div>
         </div>
         <div class="table-wrap mt-12">
@@ -620,7 +622,7 @@
           <h3>Security &amp; DDoS Hardening</h3>
           <ul class="steps">
             <li>Keep the server bound to <code>127.0.0.1</code> and expose it strictly via <strong>Cloudflare Tunnel</strong> or a TLS reverse proxy (Caddy/nginx). Never port-forward <code>8750</code>.</li>
-            <li><strong>Built-in in-process defenses (v2.6.0):</strong> 120 req/min global per-IP rate limit, 15/5m login limit, 3/hr registration limit, 15-min automatic temp flood blocks, 64 concurrent request cap (<code>503</code> under flood), 15s slowloris timeout, 16 KB cap on non-blob JSON bodies, max 25 pending users, strict path/dotfile traversal checks, HSTS + strict CSP + Permissions-Policy headers, and zero leaked tracebacks.</li>
+            <li><strong>Built-in in-process defenses (v2.7.0):</strong> 120 req/min global per-IP rate limit, 15/5m login limit, 3/hr registration limit, 15-min automatic temp flood blocks, 64 concurrent request cap (<code>503</code> under flood), 15s slowloris timeout, 16 KB cap on non-blob JSON bodies, max 25 pending users, strict path/dotfile traversal checks, HSTS + strict CSP + Permissions-Policy headers, and zero leaked tracebacks.</li>
             <li><strong>Edge DDoS protection (recommended):</strong> No home-PC app alone can stop a huge volumetric flood. In <strong>Cloudflare Dashboard → Security</strong>, turn on <strong>Bot Fight Mode</strong>, set <strong>Security Level: Medium/High</strong>, and add a free <strong>WAF Rate Limiting rule</strong> (e.g., block IPs exceeding 60 req/10s on <code>/sync/v1/auth/*</code>).</li>
             <li>After creating your admin account, set <code>SYNC_NO_AUTO_FIRST_ADMIN=1</code> and <code>SYNC_TRUST_PROXY=1</code>.</li>
             <li>Back up <code>data/sync_server.db</code> regularly (it contains only encrypted blobs &amp; metadata).</li>
@@ -629,12 +631,144 @@
       </div>
     </section>
 
+    <!-- Tab: Security & Traffic Monitor (Admin Only) -->
+    <section id="panel-security" class="panel hidden">
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <h3>Security &amp; Traffic Monitor <span class="badge badge-green">Metadata Only</span></h3>
+            <div class="muted small">Live view of incoming requests, suspicious probes, rate-limit blocks, and persistent security events. Passwords, tokens, and encrypted payloads are <strong>never</strong> logged.</div>
+          </div>
+          <div class="actions-cell">
+            <label class="check-row"><input type="checkbox" class="check-input" id="sec-autorefresh" /> Auto-refresh (5s)</label>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-sec-refresh">↻ Refresh</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-sec-export">⬇ Export JSON</button>
+          </div>
+        </div>
+        <div id="sec-posture-grid" class="sec-posture-grid"></div>
+      </div>
+
+      <div class="grid-4 mt-12">
+        <div class="kpi"><div class="kpi-label">Recent Requests</div><div class="kpi-val" id="sec-kpi-total">0</div></div>
+        <div class="kpi"><div class="kpi-label">Abnormal / Flagged</div><div class="kpi-val warn-text" id="sec-kpi-abn">0</div></div>
+        <div class="kpi"><div class="kpi-label">Failed Logins (24h)</div><div class="kpi-val" id="sec-kpi-logfail">0</div></div>
+        <div class="kpi"><div class="kpi-label">Rate-Limited (429)</div><div class="kpi-val" id="sec-kpi-429">0</div></div>
+      </div>
+      <div class="grid-4 mt-12">
+        <div class="kpi"><div class="kpi-label">Active Auto-Blocks</div><div class="kpi-val" id="sec-kpi-blocks">0</div></div>
+        <div class="kpi"><div class="kpi-label">Permanent IP Bans</div><div class="kpi-val" id="sec-kpi-bans">0</div></div>
+        <div class="kpi"><div class="kpi-label">Unique IPs (Buffer)</div><div class="kpi-val" id="sec-kpi-ips">0</div></div>
+        <div class="kpi"><div class="kpi-label">Avg Latency</div><div class="kpi-val" id="sec-kpi-ms">0 ms</div></div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>HTTP Status Breakdown</h3>
+            <div class="muted small">Healthy traffic is mostly green (<code>2xx</code>). Spikes in amber/red warrant a quick look below.</div>
+          </div>
+          <div id="sec-status-legend" class="sec-legend"></div>
+        </div>
+        <div id="sec-status-bar" class="sec-status-bar"></div>
+      </div>
+
+      <div class="grid-2 mt-16">
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <h3>Top Client IPs</h3>
+              <div class="muted small">Sorted by flagged activity first — click Ban IP to block permanently</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>IP Address</th><th class="right">Reqs</th><th class="right">Flagged</th><th class="right">Action</th></tr></thead>
+              <tbody id="sec-ips-tbody"><tr><td colspan="4" class="muted">No traffic logged yet.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <h3>Top Flagged Paths &amp; Auto-Blocks</h3>
+              <div class="muted small">Probes (like <code>/.env</code>, <code>/wp-login.php</code>) &amp; active 15m cooldowns</div>
+            </div>
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-sec-clear-blocks">Clear Temp Blocks</button>
+          </div>
+          <div id="sec-blocks-box" class="mb-12"></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Flagged Path</th><th class="right">Hits</th></tr></thead>
+              <tbody id="sec-probes-tbody"><tr><td colspan="2" class="muted">No abnormal paths detected!</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Live Request Log <span class="badge badge-neutral" id="sec-req-count">0</span></h3>
+            <div class="muted small">Bounded last 500 HTTP requests in memory (zero disk bloat)</div>
+          </div>
+          <div class="actions-cell">
+            <select id="sec-filter" class="db-user-filter">
+              <option value="all">All Requests</option>
+              <option value="abnormal">Abnormal Only</option>
+              <option value="auth">Auth &amp; Logins</option>
+              <option value="blocks">429 &amp; Forbidden</option>
+              <option value="probes">Probes &amp; Errors</option>
+            </select>
+            <input type="text" id="sec-search" class="db-user-filter" placeholder="Filter IP or path…" />
+            <button type="button" class="btn btn-danger btn-xs" id="btn-sec-clear-logs">Clear Buffer</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Time (UTC)</th><th>Flag</th><th>Method</th><th>Status</th><th>IP</th><th>Path</th><th class="right">ms</th></tr></thead>
+            <tbody id="sec-req-tbody"><tr><td colspan="7" class="muted">No requests yet.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Persistent Security Events (SQLite)</h3>
+            <div class="muted small">Last 100 abnormal events kept safely across restarts (bounded to 1,000 rows max)</div>
+          </div>
+          <button type="button" class="btn btn-danger btn-xs" id="btn-sec-clear-events">Clear Saved Events</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Time (UTC)</th><th>Severity</th><th>Type</th><th>IP</th><th>Path</th><th>Status</th></tr></thead>
+            <tbody id="sec-ev-tbody"><tr><td colspan="6" class="muted">No abnormal events recorded.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <details>
+          <summary class="sec-glossary-sum"><strong>📘 Beginner Cybersecurity Glossary</strong> — What do these codes &amp; flags mean?</summary>
+          <ul class="sec-glossary-list">
+            <li><strong>200 / 201 / 204 (OK):</strong> Normal healthy request (loading app, signing in, syncing encrypted blobs).</li>
+            <li><strong>400 (Bad Payload):</strong> Someone sent malformed JSON, chunked encoding, or a request larger than allowed — safely rejected.</li>
+            <li><strong>401 (Unauthorized / Login Fail):</strong> Wrong password or expired/revoked session token. Occasional typos are normal; repeated bursts trigger auto-blocks.</li>
+            <li><strong>403 (Forbidden):</strong> Server blocked an unauthorized action (e.g. non-admin trying an admin route, banned IP, or blocked path traversal).</li>
+            <li><strong>429 (Rate-Limited):</strong> Someone hit the server too fast and was told to slow down. Repeated violations trigger an automatic 15-minute block.</li>
+            <li><strong>Traversal / Probe:</strong> Bots scanning for common holes like <code>/.env</code>, <code>/wp-login.php</code>, or <code>../</code> paths. Seeing a few random bots is normal on public domains — our server blocks every one cleanly.</li>
+            <li><strong>Cloudflare Edge Protection:</strong> Always keep Cloudflare Tunnel + <em>Bot Fight Mode</em> + a free WAF rate-limit rule on <code>/sync/v1/auth/*</code> enabled so large floods stop before ever reaching your PC.</li>
+          </ul>
+        </details>
+      </div>
+    </section>
+
     <!-- Tab: Changelog -->
     <section id="panel-changelog" class="panel hidden">
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v2.6.0</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v2.7.0</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -650,7 +784,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v2.6.0 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v2.7.0 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

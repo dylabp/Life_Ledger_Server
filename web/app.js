@@ -95,6 +95,8 @@
     el("panel-account").classList.toggle("hidden", name !== "account");
     el("panel-admin").classList.toggle("hidden", name !== "admin");
     el("panel-database").classList.toggle("hidden", name !== "database");
+    const psec = el("panel-security");
+    if (psec) psec.classList.toggle("hidden", name !== "security");
     el("panel-setup").classList.toggle("hidden", name !== "setup");
     const pcl = el("panel-changelog");
     if (pcl) pcl.classList.toggle("hidden", name !== "changelog");
@@ -102,6 +104,8 @@
       loadAdmin();
     } else if (name === "database" && state.me && state.me.role === "admin") {
       loadDatabasePage();
+    } else if (name === "security" && state.me && state.me.role === "admin") {
+      loadSecurityPage();
     } else if (name === "changelog") {
       loadChangelog();
     }
@@ -186,7 +190,9 @@
       el("account-dashboard").classList.add("hidden");
       el("tab-btn-admin").classList.add("hidden");
       el("tab-btn-db").classList.add("hidden");
-      if (state.activeTab === "admin" || state.activeTab === "database") switchTab("account");
+      const tbs = el("tab-btn-security");
+      if (tbs) tbs.classList.add("hidden");
+      if (state.activeTab === "admin" || state.activeTab === "database" || state.activeTab === "security") switchTab("account");
       return;
     }
     const meRes = await api("GET", "/sync/v1/me");
@@ -218,6 +224,8 @@
     const isAdmin = meRes.data.role === "admin";
     el("tab-btn-admin").classList.toggle("hidden", !isAdmin);
     el("tab-btn-db").classList.toggle("hidden", !isAdmin);
+    const tbs2 = el("tab-btn-security");
+    if (tbs2) tbs2.classList.toggle("hidden", !isAdmin);
 
     const devRes = await api("GET", "/sync/v1/devices");
     const tbody = el("devices-tbody");
@@ -1013,6 +1021,159 @@
       if (!res.ok) showAlert(res.data.error || "Failed to save alert setting.", "danger");
       else showAlert("Alert setting updated.", "secure");
     });
+  });
+
+  let _lastSecData = null;
+  let _secTimer = null;
+
+  async function loadSecurityPage() {
+    if (!state.token || !state.me || state.me.role !== "admin") return;
+    const flt = (el("sec-filter") && el("sec-filter").value) || "all";
+    const q = (el("sec-search") && el("sec-search").value.trim()) || "";
+    const qs = "?filter=" + encodeURIComponent(flt) + (q ? "&q=" + encodeURIComponent(q) : "");
+    const res = await api("GET", "/sync/v1/admin/security" + qs);
+    if (!res.ok) return showAlert(res.data.error || "Could not load security telemetry.", "danger");
+    const d = res.data;
+    _lastSecData = d;
+    const s = d.summary || {};
+    el("sec-kpi-total").textContent = String(s.total_recent || 0);
+    el("sec-kpi-abn").textContent = String(s.abnormal_recent || 0);
+    el("sec-kpi-logfail").textContent = String(s.failed_logins_24h || 0);
+    el("sec-kpi-429").textContent = String(s.rate_limited_24h || 0);
+    el("sec-kpi-blocks").textContent = String(s.active_blocks_count || 0);
+    el("sec-kpi-bans").textContent = String(s.banned_ips_count || 0);
+    el("sec-kpi-ips").textContent = String(s.unique_ips || 0);
+    el("sec-kpi-ms").textContent = String(s.avg_ms || 0) + " ms";
+
+    const pGrid = el("sec-posture-grid");
+    pGrid.innerHTML = (d.posture || []).map((p) => (
+      '<div class="sec-posture-item">' +
+      '<div class="sec-posture-top"><span>' + esc(p.label) + '</span><span class="badge ' + (p.ok ? "badge-green" : "badge-amber") + '">' + (p.ok ? "OK" : "CHECK") + "</span></div>" +
+      '<div class="sec-posture-detail">' + esc(p.detail) + "</div></div>"
+    )).join("");
+
+    const sc = d.status_counts || {};
+    const stTotal = Math.max(1, (sc["2xx"] || 0) + (sc["3xx"] || 0) + (sc["4xx"] || 0) + (sc["429"] || 0) + (sc["5xx"] || 0));
+    const barHost = el("sec-status-bar");
+    barHost.innerHTML = "";
+    [["2xx", "sec-st-2xx"], ["3xx", "sec-st-3xx"], ["4xx", "sec-st-4xx"], ["429", "sec-st-429"], ["5xx", "sec-st-5xx"]].forEach(([k, cls]) => {
+      const n = Number(sc[k] || 0);
+      if (!n) return;
+      const seg = document.createElement("div");
+      seg.className = cls;
+      seg.style.width = Math.max(2, (n / stTotal) * 100).toFixed(1) + "%";
+      seg.title = k + ": " + n;
+      barHost.appendChild(seg);
+    });
+    el("sec-status-legend").textContent = "2xx: " + (sc["2xx"] || 0) + " • 3xx: " + (sc["3xx"] || 0) + " • 4xx: " + (sc["4xx"] || 0) + " • 429: " + (sc["429"] || 0) + " • 5xx: " + (sc["5xx"] || 0);
+
+    const ipTbody = el("sec-ips-tbody");
+    const ips = d.top_ips || [];
+    ipTbody.innerHTML = ips.length
+      ? ips.map((r) => (
+          "<tr>" +
+          '<td class="mono small">' + esc(r.ip) + "</td>" +
+          '<td class="right mono">' + esc(r.requests) + "</td>" +
+          '<td class="right mono">' + (r.flagged ? '<span class="badge badge-red">' + esc(r.flagged) + "</span>" : "0") + "</td>" +
+          '<td class="right"><button type="button" class="btn btn-danger btn-xs" data-sec-ban-ip="' + esc(r.ip) + '">Ban IP</button></td>' +
+          "</tr>"
+        )).join("")
+      : '<tr><td colspan="4" class="muted">No traffic logged yet.</td></tr>';
+    ipTbody.querySelectorAll("[data-sec-ban-ip]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const ip = btn.dataset.secBanIp;
+        if (!window.confirm("Permanently ban IP " + ip + "?")) return;
+        const br = await api("POST", "/sync/v1/admin/ip-bans", { ip_address: ip, reason: "Banned from Security Monitor" });
+        if (!br.ok) return showAlert(br.data.error || "Ban failed.", "danger");
+        showAlert("Banned IP " + ip, "secure");
+        loadSecurityPage();
+      });
+    });
+
+    const bBox = el("sec-blocks-box");
+    const blks = d.active_blocks || [];
+    bBox.innerHTML = blks.length
+      ? blks.map((b) => '<div class="banner banner-warn"><strong>Temp Block (' + esc(b.scope) + '):</strong> <code>' + esc(b.key) + "</code> — " + esc(b.seconds_left) + "s left</div>").join("")
+      : "";
+
+    const prTbody = el("sec-probes-tbody");
+    const probes = d.top_probes || [];
+    prTbody.innerHTML = probes.length
+      ? probes.map((p) => '<tr><td class="mono small">' + esc(p.path) + '</td><td class="right mono">' + esc(p.count) + "</td></tr>").join("")
+      : '<tr><td colspan="2" class="muted">No abnormal paths detected!</td></tr>';
+
+    const reqs = d.requests || [];
+    el("sec-req-count").textContent = String(reqs.length);
+    const rTbody = el("sec-req-tbody");
+    rTbody.innerHTML = reqs.length
+      ? reqs.map((r) => {
+          const fCls = r.flag === "none" ? "badge-neutral" : (r.severity === "critical" || r.severity === "security") ? "badge-red" : "badge-amber";
+          return "<tr>" +
+            '<td class="mono small muted">' + esc(fmtTime(r.ts).slice(11)) + "</td>" +
+            '<td><span class="badge ' + fCls + '">' + esc(r.flag) + "</span></td>" +
+            '<td class="mono small">' + esc(r.method) + "</td>" +
+            '<td class="mono small">' + esc(r.status) + "</td>" +
+            '<td class="mono small">' + esc(r.ip) + "</td>" +
+            '<td class="mono small">' + esc(r.path) + "</td>" +
+            '<td class="right mono small muted">' + esc(r.ms) + "</td></tr>";
+        }).join("")
+      : '<tr><td colspan="7" class="muted">No requests match this filter.</td></tr>';
+
+    const evs = d.events || [];
+    el("sec-ev-tbody").innerHTML = evs.length
+      ? evs.map((ev) => {
+          const sCls = (ev.severity === "critical" || ev.severity === "security") ? "badge-red" : ev.severity === "warn" ? "badge-amber" : "badge-blue";
+          return "<tr>" +
+            '<td class="mono small muted">' + esc(fmtTime(ev.created_at)) + "</td>" +
+            '<td><span class="badge ' + sCls + '">' + esc(ev.severity) + "</span></td>" +
+            "<td><code>" + esc(ev.event_type) + "</code></td>" +
+            '<td class="mono small">' + esc(ev.ip_address || "—") + "</td>" +
+            '<td class="mono small">' + esc(ev.path || "—") + "</td>" +
+            '<td class="mono small">' + esc(ev.status_code || "") + "</td></tr>";
+        }).join("")
+      : '<tr><td colspan="6" class="muted">No abnormal events recorded.</td></tr>';
+  }
+
+  const _secRef = el("btn-sec-refresh");
+  if (_secRef) _secRef.addEventListener("click", loadSecurityPage);
+  const _secFlt = el("sec-filter");
+  if (_secFlt) _secFlt.addEventListener("change", loadSecurityPage);
+  const _secSrch = el("sec-search");
+  if (_secSrch) _secSrch.addEventListener("input", () => { if (state.activeTab === "security") loadSecurityPage(); });
+  const _secAuto = el("sec-autorefresh");
+  if (_secAuto) _secAuto.addEventListener("change", () => {
+    if (_secTimer) { clearInterval(_secTimer); _secTimer = null; }
+    if (_secAuto.checked) {
+      _secTimer = setInterval(() => { if (state.activeTab === "security") loadSecurityPage(); }, 5000);
+    }
+  });
+  const _secClrL = el("btn-sec-clear-logs");
+  if (_secClrL) _secClrL.addEventListener("click", async () => {
+    if (!window.confirm("Clear the in-memory recent request buffer?")) return;
+    await api("POST", "/sync/v1/admin/security/clear-logs", { include_events: false });
+    loadSecurityPage();
+  });
+  const _secClrE = el("btn-sec-clear-events");
+  if (_secClrE) _secClrE.addEventListener("click", async () => {
+    if (!window.confirm("Clear all saved abnormal security events from SQLite?")) return;
+    await api("POST", "/sync/v1/admin/security/clear-logs", { include_events: true });
+    loadSecurityPage();
+  });
+  const _secClrB = el("btn-sec-clear-blocks");
+  if (_secClrB) _secClrB.addEventListener("click", async () => {
+    const r = await api("POST", "/sync/v1/admin/security/clear-blocks", {});
+    if (r.ok) showAlert("Cleared " + (r.data.cleared || 0) + " temporary auto-block(s).", "secure");
+    loadSecurityPage();
+  });
+  const _secExp = el("btn-sec-export");
+  if (_secExp) _secExp.addEventListener("click", () => {
+    if (!_lastSecData) return showAlert("Load security data first.", "warn");
+    const blob = new Blob([JSON.stringify(_lastSecData, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "lifeledger-security-report.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   });
 
   const initKeep = el("auth-keep-signed-in");
