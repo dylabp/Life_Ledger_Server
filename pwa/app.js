@@ -9,12 +9,13 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.1.0";
+  const PWA_VERSION = "3.2.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
   const Importers = window.LifeLedgerMobileImporters;
   const Starter = window.LifeLedgerMobileStarter;
+  const Analytics = window.LifeLedgerMobileAnalytics;
 
   const THEMES = [
     ["robinhood", "Robinhood Dark", "#00c805"],
@@ -190,6 +191,8 @@
     pendingQueue: [],
     offlineCacheReady: false,
     storageInfo: null,
+    meUsage: null,
+    cacheStats: null,
     dataSearch: "",
     shopListId: 0,
     devUnlocked: false,
@@ -201,7 +204,7 @@
   };
 
   function ensureValidTab() {
-    if (state.tab === "data" || state.tab === "shopping") return;
+    if (state.tab === "data" || state.tab === "shopping" || state.tab === "analytics") return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -440,6 +443,20 @@
 
   async function fetchDevices() {
     try { state.devices = (await api("/sync/v1/devices")).devices || []; } catch {}
+  }
+
+  async function loadAnalyticsUsage() {
+    await checkOfflineReadiness();
+    if (Analytics && Analytics.computeCacheStats) {
+      try { state.cacheStats = await Analytics.computeCacheStats(); } catch {}
+    }
+    if (state.auth && state.auth.token && navigator.onLine) {
+      try {
+        const me = await api("/sync/v1/me");
+        state.meUsage = me && me.user ? me.user : me;
+      } catch {}
+    }
+    if (state.screen === "app" && state.tab === "analytics") render();
   }
 
   async function pullLatestFromServer({ force = false, silent = false } = {}) {
@@ -1456,11 +1473,42 @@
     const cfg = cfgs[0] || null;
     if (!cfg || !cfg.kdf_salt) {
       openSheet(`
-        <h3>🔐 Safe &amp; Vault / Passwords</h3>
-        <div class="m-banner">No encrypted Vault is synced yet. Set up <strong>Safe &amp; Vault</strong> in LifeLedger first (uses its own separate passphrase), then sync!</div>
-        <button type="button" class="m-btn sm" id="mv-close-empty">Close</button>
+        <h3>🔐 Set Up Safe &amp; Vault on Phone</h3>
+        <div class="m-muted" style="font-size:12.5px">No PC app needed! Create your separate <strong>Vault passphrase</strong> (AES-256-GCM • PBKDF2-SHA256) to encrypt passwords, warranties &amp; private docs right on this phone. It is synced strictly encrypted.</div>
+        <div class="m-banner warn" style="font-size:11.5px">Use a strong passphrase you will remember (10+ characters recommended). We cannot recover a forgotten Vault passphrase.</div>
+        <div id="mv-setup-err" class="m-banner err hidden"></div>
+        <form id="mv-setup-form" style="display:flex;flex-direction:column;gap:9px">
+          <div class="m-field"><label>Vault Master Passphrase (or 6+ digit PIN)</label><input class="m-input" type="password" name="secret" required minlength="4" autocomplete="new-password" placeholder="At least 10 chars recommended" /></div>
+          <div class="m-field"><label>Confirm Passphrase</label><input class="m-input" type="password" name="confirm" required minlength="4" autocomplete="new-password" placeholder="Repeat passphrase" /></div>
+          <div class="m-field"><label>Hint (optional — stored unencrypted inside synced vault config)</label><input class="m-input" name="hint" placeholder="Optional memory hint" /></div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn" id="mv-close-empty">Cancel</button>
+            <button type="submit" class="m-btn primary" id="mv-setup-btn">Create Vault</button>
+          </div>
+        </form>
       `);
       document.getElementById("mv-close-empty").onclick = closeSheet;
+      document.getElementById("mv-setup-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const errBox = document.getElementById("mv-setup-err");
+        const s1 = e.target.secret.value;
+        const s2 = e.target.confirm.value;
+        const hint = e.target.hint.value.trim();
+        if (s1 !== s2) { errBox.textContent = "Passphrases do not match."; errBox.classList.remove("hidden"); return; }
+        const btn = document.getElementById("mv-setup-btn");
+        btn.disabled = true; btn.textContent = "Creating…";
+        try {
+          const newCfg = await VaultCrypto.setup(s1, { hint });
+          const cfgArr = ensureTable("vault_config");
+          cfgArr.splice(0, cfgArr.length, { id: 1, ...newCfg, created_at: new Date().toISOString() });
+          await commitLocalEdit("Safe & Vault created on phone 🔐");
+          openVaultSheet(initialScope);
+        } catch (err) {
+          errBox.textContent = (err && err.message) || "Could not create Vault.";
+          errBox.classList.remove("hidden");
+          btn.disabled = false; btn.textContent = "Create Vault";
+        }
+      };
       return;
     }
 
@@ -2081,6 +2129,7 @@
           <div class="m-hstat"><div class="m-hstat-lbl">Savings Rate</div><div class="m-hstat-val">${fin.savingsRate}%</div></div>
           <div class="m-hstat"><div class="m-hstat-lbl">Routines Today</div><div class="m-hstat-val">${rPct}%</div></div>
         </div>
+        <button type="button" class="m-btn sm" id="btn-today-analytics" style="width:100%">📊 Open Full Analytics &amp; Storage Usage →</button>
       ` : ""}
 
       ${routines.length ? `
@@ -2126,7 +2175,7 @@
     ];
     return `
       <div class="m-card m-card-hero">
-        <div class="m-card-title"><span>Net Worth</span><div style="display:flex;gap:6px"><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-open-imp="bank">⇪ Import</button><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-money-add-tx">+ Transaction</button></div></div>
+        <div class="m-card-title"><span>Net Worth</span><div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end"><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-money-add-acc">+ Account</button><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-open-imp="bank">⇪ Import</button><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-money-add-tx">+ Tx</button></div></div>
         <div class="m-hero-val">${money(net.netWorth)}</div>
         <div class="m-kpi-row">
           <div class="m-kpi"><div class="m-kpi-lbl">Cash</div><div class="m-kpi-val m-pos">${money(net.cash)}</div></div>
@@ -2175,8 +2224,8 @@
         <div class="m-muted" style="font-size:12px">${subs.filter((s) => (s.status || "active") === "active").length} active recurring items</div>
       </div>
       <div class="m-card">
-        <div class="m-card-title"><span>All Subscriptions &amp; Bills</span></div>
-        ${subs.length ? subs.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">Due ${esc(s.next_due_date || "—")} • ${esc(s.frequency || "monthly")}</div></div><strong class="m-num m-neg">${money(s.amount)}</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No subscriptions synced yet.</div>`}
+        <div class="m-card-title"><span>All Subscriptions &amp; Bills</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-sub-add">+ Sub</button></div>
+        ${subs.length ? subs.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">Due ${esc(s.next_due_date || "—")} • ${esc(s.frequency || s.billing_cycle || "monthly")}</div></div><strong class="m-num m-neg">${money(s.amount)}</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No subscriptions yet — tap + Sub to add one.</div>`}
       </div>
     `;
   }
@@ -2185,11 +2234,11 @@
     const goals = tbl("goals");
     return `
       <div class="m-card">
-        <div class="m-card-title"><span>◎ Savings Goals</span><span class="m-pill green">${goals.length}</span></div>
+        <div class="m-card-title"><span>◎ Savings Goals</span><div style="display:flex;gap:6px;align-items:center"><span class="m-pill green">${goals.length}</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-goal-add">+ Goal</button></div></div>
         ${goals.length ? goals.map((g) => {
           const p = g.target_amount > 0 ? Math.min(100, Math.round((Number(g.current_amount || 0) / Number(g.target_amount)) * 100)) : 0;
           return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px"><div style="display:flex;justify-content:space-between"><strong>${esc(g.icon || "◎")} ${esc(g.name)}</strong><span class="m-num m-sec">${money(g.current_amount)} / ${money(g.target_amount)} (${p}%)</span></div><div class="m-progress"><span style="width:${p}%"></span></div></div>`;
-        }).join("") : `<div class="m-muted" style="font-size:13px">No goals synced yet.</div>`}
+        }).join("") : `<div class="m-muted" style="font-size:13px">No goals yet — tap + Goal to create one.</div>`}
       </div>
     `;
   }
@@ -2477,7 +2526,7 @@
     const sparkMi = tbl("spark_entries").reduce((a, w) => a + Number(w.mileage || 0), 0);
     return `
       <div class="m-card m-card-hero">
-        <div class="m-card-title"><span>🗂 All Categories Explorer</span><span class="m-pill green">${totalRows} rows</span></div>
+        <div class="m-card-title"><span>🗂 All Categories Explorer</span><div style="display:flex;gap:6px"><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-all-open-analytics">📊 Analytics</button><span class="m-pill green">${totalRows} rows</span></div></div>
         <div class="m-kpi-grid-3">
           <div class="m-kpi-mini"><span>Net Worth</span><strong class="${net.netWorth >= 0 ? "m-pos" : "m-neg"}">${money(net.netWorth)}</strong></div>
           <div class="m-kpi-mini"><span>30d Spend</span><strong class="m-neg">${money(fin.exp)}</strong></div>
@@ -2753,6 +2802,11 @@
       </div>
 
       <div class="m-card">
+        <div class="m-card-title"><span>📊 Analytics &amp; Storage Usage</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-analytics">Open →</button></div>
+        <div class="m-row-sub">Cash flow charts, spending breakdown, running/disc golf trends, habit adherence, plus live phone &amp; server storage quota usage.</div>
+      </div>
+
+      <div class="m-card">
         <div class="m-card-title"><span>🗂 Full Data Explorer</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-all-data">Open All →</button></div>
         <div class="m-row-sub">Browse every synced LifeLedger category with live KPIs (401k, Investing, School, Vehicles, Paystubs, Spark, Planner, Health, Disc Golf, Vault metadata &amp; more).</div>
       </div>
@@ -2879,6 +2933,119 @@
     `;
   }
 
+  function openAddAccountSheet() {
+    openSheet(`
+      <h3>+ Add Account</h3>
+      <form id="m-acc-form" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-field"><label>Account Name</label><input class="m-input" name="name" required placeholder="e.g. Main Checking" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Type</label>
+            <select class="m-select" name="type">
+              <option value="checking">Checking</option>
+              <option value="savings">Savings</option>
+              <option value="cash">Cash</option>
+              <option value="credit_card">Credit Card</option>
+              <option value="roth_ira">Roth IRA</option>
+              <option value="brokerage">Brokerage</option>
+              <option value="401k">401(k)</option>
+              <option value="loan">Loan / Debt</option>
+            </select>
+          </div>
+          <div class="m-field"><label>Starting Balance</label><input class="m-input" type="number" step="0.01" name="balance" value="0" /></div>
+        </div>
+        <div class="m-btn-row"><button type="button" class="m-btn" id="m-acc-cancel">Cancel</button><button type="submit" class="m-btn primary">Save Account</button></div>
+      </form>
+    `);
+    document.getElementById("m-acc-cancel").onclick = closeSheet;
+    document.getElementById("m-acc-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const arr = ensureTable("accounts");
+      arr.push({ id: nextId(arr), name: f.name.value.trim(), type: f.type.value, balance: Math.round(Number(f.balance.value || 0) * 100) / 100, is_demo: 0 });
+      closeSheet();
+      await commitLocalEdit("Account added 🏦");
+    };
+  }
+
+  function openAddGoalSheet() {
+    openSheet(`
+      <h3>+ Add Savings Goal</h3>
+      <form id="m-goal-form" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-field"><label>Goal Name</label><input class="m-input" name="name" required placeholder="e.g. Emergency Fund" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Target ($)</label><input class="m-input" type="number" step="0.01" min="0" name="target_amount" required placeholder="1000" /></div>
+          <div class="m-field"><label>Saved So Far ($)</label><input class="m-input" type="number" step="0.01" min="0" name="current_amount" value="0" /></div>
+        </div>
+        <div class="m-field"><label>Target Date (optional)</label><input class="m-input" type="date" name="target_date" /></div>
+        <div class="m-btn-row"><button type="button" class="m-btn" id="m-goal-cancel">Cancel</button><button type="submit" class="m-btn primary">Save Goal</button></div>
+      </form>
+    `);
+    document.getElementById("m-goal-cancel").onclick = closeSheet;
+    document.getElementById("m-goal-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const arr = ensureTable("goals");
+      arr.push({ id: nextId(arr), name: f.name.value.trim(), icon: "◎", target_amount: Math.max(0, Number(f.target_amount.value || 0)), current_amount: Math.max(0, Number(f.current_amount.value || 0)), target_date: f.target_date.value || "", is_demo: 0 });
+      closeSheet();
+      await commitLocalEdit("Goal created ◎");
+    };
+  }
+
+  function openAddSubSheet() {
+    openSheet(`
+      <h3>+ Add Subscription / Bill</h3>
+      <form id="m-sub-form" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-field"><label>Name</label><input class="m-input" name="name" required placeholder="e.g. Spotify, Internet" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Amount ($)</label><input class="m-input" type="number" step="0.01" min="0" name="amount" required placeholder="14.99" /></div>
+          <div class="m-field"><label>Cycle</label>
+            <select class="m-select" name="frequency">
+              <option value="monthly">Monthly</option>
+              <option value="weekly">Weekly</option>
+              <option value="biweekly">Biweekly</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="annual">Yearly</option>
+            </select>
+          </div>
+        </div>
+        <div class="m-field"><label>Next Due Date</label><input class="m-input" type="date" name="next_due_date" value="${todayISO()}" /></div>
+        <div class="m-btn-row"><button type="button" class="m-btn" id="m-sub-cancel">Cancel</button><button type="submit" class="m-btn primary">Save Sub</button></div>
+      </form>
+    `);
+    document.getElementById("m-sub-cancel").onclick = closeSheet;
+    document.getElementById("m-sub-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const arr = ensureTable("subscriptions");
+      const freq = f.frequency.value;
+      arr.push({ id: nextId(arr), name: f.name.value.trim(), amount: Math.max(0, Number(f.amount.value || 0)), frequency: freq, billing_cycle: freq, next_due_date: f.next_due_date.value || todayISO(), status: "active", active: 1, is_demo: 0 });
+      closeSheet();
+      await commitLocalEdit("Subscription added ↻");
+    };
+  }
+
+  function renderAnalyticsTab() {
+    if (!Analytics) return `<div class="m-card"><div class="m-muted">Analytics module missing — reload app.</div></div>`;
+    return Analytics.render({
+      snapshot: state.snapshot,
+      localRev: state.localRev,
+      dirty: state.dirty,
+      pendingQueue: state.pendingQueue,
+      connState: state.connState,
+      heartbeatMs: state.heartbeatMs,
+      offlineCacheReady: state.offlineCacheReady,
+      storageInfo: state.storageInfo,
+      meUsage: state.meUsage,
+      cacheStats: state.cacheStats,
+      hasSample: Boolean(Starter && Starter.hasSampleData(state.snapshot)),
+      esc,
+      money,
+      fmtPace,
+      computeNetSummary,
+      computeFinanceStats30d,
+    });
+  }
+
   function renderNav() {
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     const cols = preset.tabs.length;
@@ -2913,6 +3080,7 @@
       const t = state.tab;
       const body = t === "money" ? renderMoneyTab()
         : t === "data" ? renderAllDataTab()
+        : t === "analytics" ? renderAnalyticsTab()
         : t === "shopping" ? renderShoppingTab()
         : t === "bills" ? renderBillsTab()
         : t === "goals" ? renderGoalsTab()
@@ -3022,6 +3190,27 @@
     if (bannerRetry) bannerRetry.onclick = async () => { await fetchHealth(); if (state.connState === "online") await syncNow(); render(); };
     const openAllData = document.getElementById("btn-open-all-data");
     if (openAllData) openAllData.onclick = () => { state.tab = "data"; render(); };
+    const goAnalytics = () => { state.tab = "analytics"; render(); loadAnalyticsUsage(); };
+    ["btn-open-analytics", "btn-all-open-analytics", "btn-today-analytics"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.onclick = goAnalytics;
+    });
+    const anRef = document.getElementById("btn-an-refresh");
+    if (anRef) anRef.onclick = async () => { await fetchHealth(); await loadAnalyticsUsage(); toast("Stats refreshed ✓"); };
+    const anExp = document.getElementById("btn-an-export");
+    if (anExp) anExp.onclick = exportDecryptedBackup;
+    const anClr = document.getElementById("btn-an-clear-sample");
+    if (anClr) anClr.onclick = async () => {
+      if (!Starter || !confirm("Remove all sample demo items? Your own real items will stay untouched.")) return;
+      const cnt = Starter.clearSampleData(state.snapshot);
+      await commitLocalEdit(`Removed ${cnt} sample item(s) ✓`);
+    };
+    const mAddAcc = document.getElementById("btn-money-add-acc");
+    if (mAddAcc) mAddAcc.onclick = openAddAccountSheet;
+    const mAddGoal = document.getElementById("btn-goal-add");
+    if (mAddGoal) mAddGoal.onclick = openAddGoalSheet;
+    const mAddSub = document.getElementById("btn-sub-add");
+    if (mAddSub) mAddSub.onclick = openAddSubSheet;
     // Mobile Shopping List bindings
     document.querySelectorAll("[data-ms-list]").forEach((b) => {
       b.onclick = () => { state.shopListId = Number(b.dataset.msList); render(); };
