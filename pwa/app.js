@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.10.0";
+  const PWA_VERSION = "3.11.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -34,13 +34,22 @@
     ["midnight", "Midnight", "#22d3ee"],
     ["light", "Light Minimal", "#00a804"],
     ["paper_sepia", "Paper Sepia", "#2d6a4f"],
+    ["everforest", "Everforest", "#a7c080"],
+    ["rose_pine", "Rosé Pine", "#9ccfd8"],
+    ["ayu_mirage", "Ayu Mirage", "#ffcc66"],
+    ["ocean_breeze", "Ocean Breeze", "#0284c7"],
+    ["espresso", "Espresso", "#d4a373"],
+    ["cyber_mint", "Cyber Mint", "#00f5d4"],
   ];
 
   const APP_LAYOUTS = [
+    ["airy_cards", "Airy Spacious", "Calm & Open (Default)"],
     ["bottom_bar", "Bottom Bar", "Classic iOS"],
     ["floating_dock", "Floating Dock", "Rounded Pill"],
+    ["pill_nav", "Pill Nav", "Soft Capsule Tabs"],
+    ["editorial", "Editorial Feed", "Wide & Readable"],
     ["top_tabs", "Top Tabs", "Ribbon Nav"],
-    ["two_col", "2-Col Grid", "Dense Side-by-Side"],
+    ["two_col", "2-Col Grid", "Side-by-Side"],
     ["bento", "Wide Bento", "iPad / Desktop"],
     ["compact_list", "Compact List", "Ultra Tight"],
     ["terminal", "Terminal", "Mono Dashed"],
@@ -79,9 +88,9 @@
     document.body.style.fontSize = `${Math.round(15 * (scale / 100) * 10) / 10}px`;
     root.setAttribute("data-density", readPref("density", "standard"));
     root.setAttribute("data-dev-layout", readPref("dev_layout", "standard"));
-    root.setAttribute("data-app-layout", readPref("app_layout", "bottom_bar"));
-    root.style.setProperty("--m-card-gap", `${Math.max(4, Math.min(28, Number(readPref("card_gap", "12")) || 12))}px`);
-    root.style.setProperty("--m-card-pad", `${Math.max(6, Math.min(28, Number(readPref("card_pad", "14")) || 14))}px`);
+    root.setAttribute("data-app-layout", readPref("app_layout", "airy_cards"));
+    root.style.setProperty("--m-card-gap", `${Math.max(4, Math.min(28, Number(readPref("card_gap", "16")) || 16))}px`);
+    root.style.setProperty("--m-card-pad", `${Math.max(6, Math.min(28, Number(readPref("card_pad", "18")) || 18))}px`);
     root.setAttribute("data-hide-fab", readPref("hide_fab", "0"));
     root.setAttribute("data-hide-sub", readPref("hide_sub", "0"));
     root.setAttribute("data-hide-rev", readPref("hide_rev", "0"));
@@ -299,17 +308,74 @@
     ["more", "⋯", "More"],
   ];
 
+  function getDisabledTabs() {
+    const arr = readJsonPref("disabled_tabs", []);
+    return new Set(Array.isArray(arr) ? arr : []);
+  }
+  function isTabDisabled(k) {
+    if (!k || k === "more") return false; // Always keep More/Settings reachable
+    return getDisabledTabs().has(k);
+  }
+  function saveDisabledTabs(setOrArr) {
+    const clean = [...new Set(Array.from(setOrArr).filter((k) => k && k !== "more"))];
+    saveJsonPref("disabled_tabs", clean);
+  }
+
+  function openDisableTabsSheet() {
+    const toggleable = ALL_MOBILE_TABS.filter(([k]) => k !== "more");
+    const dis = getDisabledTabs();
+    openSheet(`
+      <h3>🚫 Show / Hide Entire Tabs</h3>
+      <div class="m-muted" style="font-size:12.5px">Turn off any feature you don't use. Hidden tabs disappear from your bottom bar, Divisions, and menus — works in Basic &amp; Advanced modes.</div>
+      <div style="display:flex;flex-direction:column;gap:8px;max-height:48dvh;overflow-y:auto">
+        ${toggleable.map(([k, ico, lbl]) => `
+          <label class="m-toggle-row">
+            <input type="checkbox" class="m-row-check" data-dis-tab-toggle="${esc(k)}" ${!dis.has(k) ? "checked" : ""} />
+            <span>${ico} ${esc(lbl)}</span>
+          </label>
+        `).join("")}
+      </div>
+      <div class="m-btn-row">
+        <button type="button" class="m-btn" id="btn-dis-tabs-reset">Show All</button>
+        <button type="button" class="m-btn primary" id="btn-dis-tabs-done">Done</button>
+      </div>
+    `);
+    document.querySelectorAll("[data-dis-tab-toggle]").forEach((cb) => {
+      cb.onchange = () => {
+        const cur = getDisabledTabs();
+        if (cb.checked) cur.delete(cb.dataset.disTabToggle);
+        else cur.add(cb.dataset.disTabToggle);
+        saveDisabledTabs(cur);
+      };
+    });
+    document.getElementById("btn-dis-tabs-reset").onclick = () => {
+      saveDisabledTabs([]);
+      toast("All tabs enabled ✓");
+      openDisableTabsSheet();
+    };
+    document.getElementById("btn-dis-tabs-done").onclick = () => {
+      closeSheet();
+      if (isTabDisabled(state.tab)) state.tab = getActiveNavTabs(state.focus)[0][0] || "more";
+      render();
+    };
+  }
+
   function getActiveNavTabs(focusKey) {
-    const fk = focusKey || state.focus || "all";
+    const fk = focusKey || state.focus || "divisions";
+    const dis = getDisabledTabs();
     const savedMap = readJsonPref("custom_nav_map", {}) || {};
     const custom = savedMap[fk];
+    let list;
     if (Array.isArray(custom) && custom.length) {
       const lookup = {};
       ALL_MOBILE_TABS.forEach((t) => { lookup[t[0]] = t; });
       const resolved = custom.map((k) => lookup[k]).filter(Boolean);
-      if (resolved.length) return resolved;
+      list = resolved.length ? resolved : (FOCUS_PRESETS[fk] || FOCUS_PRESETS.divisions).tabs;
+    } else {
+      list = (FOCUS_PRESETS[fk] || FOCUS_PRESETS.divisions).tabs;
     }
-    return (FOCUS_PRESETS[fk] || FOCUS_PRESETS.all).tabs;
+    const filtered = list.filter(([k]) => k === "more" || !dis.has(k));
+    return filtered.length ? filtered : [["more", "⋯", "More"]];
   }
 
   function saveCustomNavTabs(focusKey, keys) {
@@ -3841,6 +3907,8 @@
 
     if (state.activeDivision) {
       const div = DIVISIONS.find((d) => d.key === state.activeDivision);
+      const dis = getDisabledTabs();
+      const visLinks = div.links.filter(([target]) => target.startsWith("__") || !dis.has(target));
       if (div) {
         const branchMap = { Finance: "finance", "Disc Golf": "disc_golf", Running: "running", "Health & Routines": "health", "Tasks & Life": "all" };
         const branchKey = branchMap[div.key];
@@ -3858,8 +3926,8 @@
           </div>
           <div class="m-card">
             <div class="m-card-title"><span>Choose a Tool</span></div>
-            <div style="display:flex;flex-direction:column;gap:8px">
-              ${div.links.map(([target, lbl]) => `<button type="button" class="m-btn" style="justify-content:space-between" data-div-link="${esc(target)}"><span>${esc(lbl)}</span><span class="m-muted">→</span></button>`).join("")}
+            <div style="display:flex;flex-direction:column;gap:10px">
+              ${visLinks.map(([target, lbl]) => `<button type="button" class="m-btn" style="justify-content:space-between" data-div-link="${esc(target)}"><span>${esc(lbl)}</span><span class="m-muted">→</span></button>`).join("")}
             </div>
           </div>
         `;
@@ -3882,7 +3950,7 @@
         ` : ""}
       </div>
       <div class="m-div-grid">
-        ${DIVISIONS.map((d) => `
+        ${DIVISIONS.filter((d) => d.links.some(([t]) => t.startsWith("__") || !isTabDisabled(t))).map((d) => `
           <button type="button" class="m-div-card" data-open-div="${esc(d.key)}">
             <div class="m-div-ico" style="background:${d.grad}">${d.icon}</div>
             <div class="m-div-title">${esc(d.key)}</div>
@@ -4496,9 +4564,12 @@
     if (sub === "focus") {
       return `${backBtn}${depthBar}
         <div class="m-card">
-          <div class="m-card-title"><span>🧭 Bottom Navigation Bar</span></div>
-          <div class="m-row-sub">Current bar: <strong>${esc(navLabels)}</strong></div>
-          <button type="button" class="m-btn primary sm" id="btn-more-nav-edit">Customize Bottom Tabs…</button>
+          <div class="m-card-title"><span>🧭 Bottom Bar &amp; Hidden Tabs</span></div>
+          <div class="m-row-sub">Active tabs: <strong>${esc(navLabels)}</strong></div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn primary sm" id="btn-more-nav-edit">Customize Bottom Bar</button>
+            <button type="button" class="m-btn sm" id="btn-more-dis-tabs">Show / Hide Tabs (${getDisabledTabs().size} off)</button>
+          </div>
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>🎯 Layouts (Branching from Divisions)</span></div>
@@ -4525,26 +4596,26 @@
     if (sub === "data") {
       return `${backBtn}
         <div class="m-menu-group">
-          <button type="button" class="m-menu-row" id="btn-open-all-data">
+          ${!isTabDisabled("data") ? `<button type="button" class="m-menu-row" id="btn-open-all-data">
             <span class="m-menu-ico">🗂</span>
             <span class="m-menu-main"><div class="m-menu-title">All Categories</div><div class="m-menu-sub">Browse accounts, school, vehicles, work &amp; more</div></span>
             <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" id="btn-open-analytics">
+          </button>` : ""}
+          ${!isTabDisabled("analytics") ? `<button type="button" class="m-menu-row" id="btn-open-analytics">
             <span class="m-menu-ico">📊</span>
             <span class="m-menu-main"><div class="m-menu-title">Analytics &amp; Trends</div><div class="m-menu-sub">Cash flow, spending, running &amp; storage usage</div></span>
             <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-m-tab="everything">
+          </button>` : ""}
+          ${!isTabDisabled("everything") ? `<button type="button" class="m-menu-row" data-m-tab="everything">
             <span class="m-menu-ico">∞</span>
             <span class="m-menu-main"><div class="m-menu-title">Everything (Full Page)</div><div class="m-menu-sub">Scroll top-to-bottom through every saved record</div></span>
             <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-m-tab="divisions">
+          </button>` : ""}
+          ${!isTabDisabled("divisions") ? `<button type="button" class="m-menu-row" data-m-tab="divisions">
             <span class="m-menu-ico">⊞</span>
             <span class="m-menu-main"><div class="m-menu-title">Divisions Home</div><div class="m-menu-sub">Pick a life division first, like desktop Simple Home</div></span>
             <span class="m-menu-chev">›</span>
-          </button>
+          </button>` : ""}
         </div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-open-vault="password">
@@ -4608,6 +4679,16 @@
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_div_btn" ${readPref("hide_div_btn", "0") === "1" ? "checked" : ""} /><span>Hide header ⊞ Divisions button</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom bar</span></label>
         </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🧩 App Layout</span></div>
+          <div class="m-focus-grid">
+            ${APP_LAYOUTS.map(([k, lbl, lbSub]) => `
+              <button type="button" class="m-focus-card ${readPref("app_layout", "airy_cards") === k ? "active" : ""}" data-app-layout="${k}">
+                <strong>${esc(lbl)}</strong><span>${esc(lbSub)}</span>
+              </button>
+            `).join("")}
+          </div>
+        </div>
         ${sAdv ? `
           <div class="m-card">
             <div class="m-card-title"><span>🎨 Custom 10-Color Palette</span></div>
@@ -4627,13 +4708,6 @@
           </div>
           <div class="m-card">
             <div class="m-card-title"><span>🧩 Layout Studio</span></div>
-            <div class="m-focus-grid">
-              ${APP_LAYOUTS.map(([k, lbl, lbSub]) => `
-                <button type="button" class="m-focus-card ${readPref("app_layout", "bottom_bar") === k ? "active" : ""}" data-app-layout="${k}">
-                  <strong>${esc(lbl)}</strong><span>${esc(lbSub)}</span>
-                </button>
-              `).join("")}
-            </div>
             <div class="m-grid-2">
               <div class="m-field"><label>Card Gap: <strong id="m-lbl-gap">${esc(readPref("card_gap", "12"))}px</strong></label><input type="range" min="4" max="28" step="2" id="m-rng-gap" value="${esc(readPref("card_gap", "12"))}" /></div>
               <div class="m-field"><label>Card Pad: <strong id="m-lbl-pad">${esc(readPref("card_pad", "14"))}px</strong></label><input type="range" min="6" max="28" step="2" id="m-rng-pad" value="${esc(readPref("card_pad", "14"))}" /></div>
@@ -5250,6 +5324,8 @@
     });
     const moreNavEdit = document.getElementById("btn-more-nav-edit");
     if (moreNavEdit) moreNavEdit.onclick = openNavEditorSheet;
+    const moreDisTabs = document.getElementById("btn-more-dis-tabs");
+    if (moreDisTabs) moreDisTabs.onclick = openDisableTabsSheet;
     document.querySelectorAll("[data-settings-depth]").forEach((b) => {
       b.onclick = () => { savePref("settings_adv", b.dataset.settingsDepth === "advanced" ? "1" : "0"); render(); };
     });

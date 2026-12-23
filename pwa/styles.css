@@ -913,9 +913,75 @@ html[data-theme="paper_sepia"] .m-nav { background: rgba(244,237,224,0.95); bord
 html[data-theme="paper_sepia"] .m-btn.primary,
 html[data-theme="paper_sepia"] .m-fab { color: #fffaf0; }
 
-/* ---- v3.5.0: Mobile App Layouts & Custom Layout Variables ---- */
-.m-main { gap: var(--m-card-gap, 12px); }
-.m-card { padding: var(--m-card-pad, 14px); }
+/* ---- v3.11.0: 6 New Global Themes ---- */
+html[data-theme="everforest"] {
+  --bg: #232a2e; --surface: #2d353b; --surface-2: #343f44; --border: #475258;
+  --text: #d3c6aa; --text-sec: #b5ae9a; --text-muted: #859289;
+  --green: #a7c080; --green-soft: rgba(167,192,128,0.16); --red: #e67e80; --amber: #dbbc7f; --blue: #7fbbb3;
+}
+html[data-theme="rose_pine"] {
+  --bg: #191724; --surface: #1f1d2e; --surface-2: #26233a; --border: #403d52;
+  --text: #e0def4; --text-sec: #c4a7e7; --text-muted: #908caa;
+  --green: #9ccfd8; --green-soft: rgba(156,207,216,0.16); --red: #eb6f92; --amber: #f6c177; --blue: #31748f;
+}
+html[data-theme="ayu_mirage"] {
+  --bg: #1f2430; --surface: #242936; --surface-2: #2d3444; --border: #3d4558;
+  --text: #cccac2; --text-sec: #a6adb9; --text-muted: #707a8c;
+  --green: #ffcc66; --green-soft: rgba(255,204,102,0.16); --red: #f28779; --amber: #ffad66; --blue: #73d0ff;
+}
+html[data-theme="ayu_mirage"] .m-btn.primary,
+html[data-theme="ayu_mirage"] .m-fab { color: #1f2430; }
+html[data-theme="ocean_breeze"] {
+  --bg: #f0f7fb; --surface: #ffffff; --surface-2: #e3f0f8; --border: #bdd6e8;
+  --border-subtle: rgba(15,61,94,0.10); --text: #0f293d; --text-sec: #335c7a; --text-muted: #6487a1;
+  --green: #0284c7; --green-soft: rgba(2,132,199,0.13); --red: #e11d48; --amber: #d97706; --blue: #0ea5e9; color-scheme: light;
+}
+html[data-theme="ocean_breeze"] .m-header,
+html[data-theme="ocean_breeze"] .m-nav { background: rgba(240,247,251,0.92); border-color: var(--border); }
+html[data-theme="ocean_breeze"] .m-btn.primary,
+html[data-theme="ocean_breeze"] .m-fab { color: #fff; }
+html[data-theme="espresso"] {
+  --bg: #1a1410; --surface: #241c16; --surface-2: #2f251d; --border: #4a3a2d;
+  --text: #f3e8dc; --text-sec: #cfbda9; --text-muted: #98826e;
+  --green: #d4a373; --green-soft: rgba(212,163,115,0.18); --red: #e07a5f; --amber: #e9c46a; --blue: #81b29a;
+}
+html[data-theme="espresso"] .m-btn.primary,
+html[data-theme="espresso"] .m-fab { color: #1a1410; }
+html[data-theme="cyber_mint"] {
+  --bg: #080b12; --surface: #0f1522; --surface-2: #161f33; --border: #253654;
+  --text: #e6fff9; --text-sec: #9ed9cc; --text-muted: #5d8499;
+  --green: #00f5d4; --green-soft: rgba(0,245,212,0.15); --red: #ff3864; --amber: #fee440; --blue: #00bbf9;
+}
+html[data-theme="cyber_mint"] .m-btn.primary,
+html[data-theme="cyber_mint"] .m-fab { color: #080b12; }
+
+/* ---- v3.5.0 / v3.11.0: Mobile App Layouts & Generous Airy Default Spacing ---- */
+.m-main { gap: var(--m-card-gap, 16px); padding: 18px 16px calc(var(--safe-bot) + 96px); }
+.m-card { padding: var(--m-card-pad, 18px); gap: 12px; }
+.m-row { padding: 12px 0; }
+.m-btn { min-height: 44px; padding: 11px 16px; }
+.m-chip-bar { gap: 8px; padding: 4px 0 6px; }
+.m-chip { padding: 7px 13px; }
+.m-div-grid { gap: 13px; }
+.m-div-card { padding: 17px 15px; gap: 8px; }
+.m-menu-row { padding: 15px 16px; gap: 14px; }
+.m-focus-grid { grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 520px) {
+  .m-focus-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+html[data-app-layout="airy_cards"] .m-main { gap: 18px; padding: 20px 18px calc(var(--safe-bot) + 100px); }
+html[data-app-layout="airy_cards"] .m-card { padding: 20px; gap: 14px; border-radius: 20px; }
+html[data-app-layout="pill_nav"] .m-nav {
+  bottom: calc(var(--safe-bot) + 14px); left: 18px; right: 18px;
+  border-radius: 26px; border: 1px solid var(--border); box-shadow: 0 12px 32px rgba(0,0,0,0.4);
+  padding: 6px;
+}
+html[data-app-layout="pill_nav"] .m-nav-btn.active {
+  background: var(--green-soft); border-radius: 18px;
+}
+html[data-app-layout="editorial"] .m-app { max-width: 680px; }
+html[data-app-layout="editorial"] .m-card { padding: 22px; gap: 14px; border-radius: 14px; }
+html[data-app-layout="editorial"] .m-card-title { font-size: 16.5px; }
 html[data-app-layout="floating_dock"] .m-nav {
   bottom: calc(var(--safe-bot) + 12px); left: 16px; right: 16px;
   border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 12px 30px rgba(0,0,0,0.45);
