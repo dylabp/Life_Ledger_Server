@@ -539,6 +539,56 @@ def make_handler(
                     return
 
                 # --- ADMIN ENDPOINTS (STRICTLY ACCOUNT & STORAGE METADATA ONLY) ---
+                if path == "/sync/v1/links":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    uid = int(sess["user_id"])
+                    rows = conn.execute(
+                        """SELECT l.*,
+                                  r.username AS req_name,
+                                  t.username AS tgt_name
+                           FROM account_links l
+                           JOIN users r ON r.id = l.requester_user_id
+                           JOIN users t ON t.id = l.target_user_id
+                           WHERE l.requester_user_id = ? OR l.target_user_id = ?
+                           ORDER BY l.id DESC""",
+                        (uid, uid),
+                    ).fetchall()
+                    out = []
+                    for r in rows:
+                        is_inc = int(r["target_user_id"]) == uid
+                        out.append({
+                            "id": int(r["id"]),
+                            "status": r["status"],
+                            "direction": "incoming" if is_inc else "outgoing",
+                            "partner_user_id": int(r["requester_user_id"] if is_inc else r["target_user_id"]),
+                            "partner_username": r["req_name"] if is_inc else r["tgt_name"],
+                            "scopes": json.loads(r["scopes_json"] or "[]"),
+                            "created_at": r["created_at"],
+                            "updated_at": r["updated_at"],
+                        })
+                    self._send_json({"links": out})
+                    return
+
+                m_lk_blob = re.fullmatch(r"/sync/v1/links/(\d+)/blobs/latest", path)
+                if m_lk_blob:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    lid = int(m_lk_blob.group(1))
+                    uid = int(sess["user_id"])
+                    lrow = conn.execute("SELECT * FROM account_links WHERE id = ? AND status = 'accepted'", (lid,)).fetchone()
+                    if not lrow or uid not in (int(lrow["requester_user_id"]), int(lrow["target_user_id"])):
+                        self._send_error("Link not found or not accepted.", 403)
+                        return
+                    brow = conn.execute("SELECT * FROM link_shared_blobs WHERE link_id = ? ORDER BY rev DESC LIMIT 1", (lid,)).fetchone()
+                    if not brow:
+                        self._send_json({"exists": False, "latest_rev": 0, "blob": None})
+                        return
+                    self._send_json({"exists": True, "latest_rev": int(brow["rev"]), "blob": dict(brow)})
+                    return
+
                 if path == "/sync/v1/admin/overview":
                     adm = self._require_admin(conn)
                     if not adm:
@@ -1042,6 +1092,87 @@ def make_handler(
                         self._send_json(res)
                     except Exception as exc:
                         self._send_error(str(exc), 400)
+                    return
+
+                if path == "/sync/v1/links/request":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    uid = int(sess["user_id"])
+                    tname = str(body.get("username") or "").strip()
+                    trow = conn.execute("SELECT id, username, status FROM users WHERE username = ? AND status = 'approved'", (tname,)).fetchone()
+                    if not trow:
+                        self._send_error("Target approved user not found on this server.", 404)
+                        return
+                    tid = int(trow["id"])
+                    if tid == uid:
+                        self._send_error("You cannot link your account to itself.", 400)
+                        return
+                    existing = conn.execute(
+                        """SELECT id FROM account_links WHERE status IN ('pending','accepted')
+                           AND ((requester_user_id=? AND target_user_id=?) OR (requester_user_id=? AND target_user_id=?))""",
+                        (uid, tid, tid, uid),
+                    ).fetchone()
+                    if existing:
+                        self._send_error("A link or pending request already exists with this user.", 409)
+                        return
+                    scopes = [str(s)[:32] for s in (body.get("scopes") or ["finance", "shopping", "reminders"])][:12]
+                    ts = now_iso()
+                    cur = conn.execute(
+                        "INSERT INTO account_links (requester_user_id, target_user_id, status, scopes_json, created_at, updated_at) VALUES (?, ?, 'pending', ?, ?, ?)",
+                        (uid, tid, json.dumps(scopes), ts, ts),
+                    )
+                    store.log_event(conn, "link_requested", uid, tid, trow["username"])
+                    self._send_json({"ok": True, "id": int(cur.lastrowid), "status": "pending"}, 201)
+                    return
+
+                m_lk_act = re.fullmatch(r"/sync/v1/links/(\d+)/(accept|reject|revoke)", path)
+                if m_lk_act:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    lid = int(m_lk_act.group(1))
+                    act = m_lk_act.group(2)
+                    uid = int(sess["user_id"])
+                    lrow = conn.execute("SELECT * FROM account_links WHERE id = ?", (lid,)).fetchone()
+                    if not lrow or uid not in (int(lrow["requester_user_id"]), int(lrow["target_user_id"])):
+                        self._send_error("Link not found.", 404)
+                        return
+                    if act in ("accept", "reject") and int(lrow["target_user_id"]) != uid:
+                        self._send_error("Only the invited user can accept or reject.", 403)
+                        return
+                    new_st = "accepted" if act == "accept" else ("rejected" if act == "reject" else "revoked")
+                    conn.execute("UPDATE account_links SET status = ?, updated_at = ? WHERE id = ?", (new_st, now_iso(), lid))
+                    store.log_event(conn, f"link_{act}", uid, None, f"link_id={lid}")
+                    self._send_json({"ok": True, "id": lid, "status": new_st})
+                    return
+
+                m_lk_post = re.fullmatch(r"/sync/v1/links/(\d+)/blobs", path)
+                if m_lk_post:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    lid = int(m_lk_post.group(1))
+                    uid = int(sess["user_id"])
+                    lrow = conn.execute("SELECT * FROM account_links WHERE id = ? AND status = 'accepted'", (lid,)).fetchone()
+                    if not lrow or uid not in (int(lrow["requester_user_id"]), int(lrow["target_user_id"])):
+                        self._send_error("Link not found or not accepted.", 403)
+                        return
+                    ct = str(body.get("ciphertext") or "")
+                    iv = str(body.get("iv") or "")
+                    aad = str(body.get("aad") or "")
+                    sha = str(body.get("ciphertext_sha256") or "")
+                    if not ct or not iv:
+                        self._send_error("Encrypted ciphertext and iv are required.", 400)
+                        return
+                    next_rev = int(conn.execute("SELECT COALESCE(MAX(rev), 0) FROM link_shared_blobs WHERE link_id = ?", (lid,)).fetchone()[0]) + 1
+                    sz = len(ct.encode("utf-8"))
+                    conn.execute(
+                        "INSERT INTO link_shared_blobs (link_id, rev, sender_user_id, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (lid, next_rev, uid, iv, aad, ct, sha, sz, now_iso()),
+                    )
+                    store.log_event(conn, "link_blob_pushed", uid, None, f"link={lid} r{next_rev} ({sz}B)")
+                    self._send_json({"ok": True, "link_id": lid, "rev": next_rev, "size_bytes": sz}, 201)
                     return
 
                 if path == "/sync/v1/admin/database/check":

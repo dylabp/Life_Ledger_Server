@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "1.6.6"
+SERVER_VERSION = "1.7.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -203,6 +203,36 @@ class SyncStore:
             ):
                 if cname not in cols:
                     conn.execute(f"ALTER TABLE users ADD COLUMN {cname} {cdef}")
+            # Experimental zero-knowledge Linked Separate Accounts (v1.7.0)
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS account_links (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    requester_user_id INTEGER NOT NULL,
+                    target_user_id INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    scopes_json TEXT NOT NULL DEFAULT '["finance","shopping","reminders"]',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (requester_user_id) REFERENCES users(id) ON DELETE CASCADE,
+                    FOREIGN KEY (target_user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS link_shared_blobs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    link_id INTEGER NOT NULL,
+                    rev INTEGER NOT NULL,
+                    sender_user_id INTEGER NOT NULL,
+                    iv TEXT NOT NULL,
+                    aad TEXT NOT NULL,
+                    ciphertext TEXT NOT NULL,
+                    ciphertext_sha256 TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(link_id, rev),
+                    FOREIGN KEY (link_id) REFERENCES account_links(id) ON DELETE CASCADE
+                )"""
+            )
         finally:
             conn.close()
 

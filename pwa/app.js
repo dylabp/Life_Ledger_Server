@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.15.0";
+  const PWA_VERSION = "3.16.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -4916,7 +4916,130 @@
           <span class="m-menu-chev">›</span>
         </button>
       </div>
+
+      <div class="m-menu-group">
+        <button type="button" class="m-menu-row" id="btn-more-adv-toggle">
+          <span class="m-menu-ico">🧩</span>
+          <span class="m-menu-main"><div class="m-menu-title">Advanced</div><div class="m-menu-sub">Joint accounts, linked sync accounts &amp; diagnostics</div></span>
+          <span class="m-menu-chev">${state.moreAdvOpen ? "⌄" : "›"}</span>
+        </button>
+        ${state.moreAdvOpen ? `
+          <button type="button" class="m-menu-row" id="btn-more-joint">
+            <span class="m-menu-ico">👥</span>
+            <span class="m-menu-main"><div class="m-menu-title">Household &amp; Joint Accounts</div><div class="m-menu-sub">${tbl("household_members").length} member(s) • ${tbl("joint_scopes").filter((s) => s.scope === "joint").length} shared item(s)</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" id="btn-more-links">
+            <span class="m-menu-ico">🔗</span>
+            <span class="m-menu-main"><div class="m-menu-title">Linked Accounts (Experimental)</div><div class="m-menu-sub">Share an encrypted space on this sync server</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" id="btn-more-export">
+            <span class="m-menu-ico">⬇</span>
+            <span class="m-menu-main"><div class="m-menu-title">Export JSON Backup</div><div class="m-menu-sub">Save a decrypted copy locally</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" id="btn-open-dev-mode">
+            <span class="m-menu-ico">🛠</span>
+            <span class="m-menu-main"><div class="m-menu-title">Developer Tools</div><div class="m-menu-sub">Table inspector &amp; offline simulators</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+        ` : ""}
+      </div>
+      <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong></div>
     `;
+  }
+
+  function openJointSheet() {
+    const mems = tbl("household_members");
+    const scopes = tbl("joint_scopes").filter((s) => s.scope === "joint");
+    const accs = tbl("accounts");
+    openSheet(`
+      <h3>👥 Household &amp; Joint Accounts</h3>
+      <div class="m-muted" style="font-size:12px">Add members inside this encrypted account and tag any item as <strong>Joint / Shared</strong> (works across Money, Shop, Tasks, Health &amp; more!).</div>
+      <form id="mj-add-mem" style="display:flex;gap:6px">
+        <input class="m-input" name="name" required placeholder="Member name (e.g. Alex)" style="min-height:40px" />
+        <button type="submit" class="m-btn primary sm">+ Add</button>
+      </form>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">
+        ${mems.map((m) => `<span class="m-pill neutral">${esc(m.emoji || "👤")} ${esc(m.name)} (${m.default_split_pct || 50}%)</span>`).join("") || `<span class="m-muted" style="font-size:12px">No members yet.</span>`}
+      </div>
+      <div class="m-an-subhdr">Quick Tag Account as Joint</div>
+      <div style="display:flex;flex-direction:column;gap:6px;max-height:190px;overflow-y:auto">
+        ${accs.map((a) => {
+          const isJ = scopes.some((s) => s.table_name === "accounts" && String(s.record_id) === String(a.id));
+          return `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}</div><div class="m-row-sub">${money(a.balance)}</div></div><button type="button" class="m-btn ${isJ ? "primary" : ""} sm" style="min-height:30px;padding:2px 10px" data-mj-tog-acc="${esc(a.id)}">${isJ ? "Joint ✓" : "Make Joint"}</button></div>`;
+        }).join("") || `<span class="m-muted" style="font-size:12px">No accounts yet.</span>`}
+      </div>
+      <button type="button" class="m-btn sm" id="mj-close">Close</button>
+    `);
+    document.getElementById("mj-close").onclick = closeSheet;
+    document.getElementById("mj-add-mem").onsubmit = async (e) => {
+      e.preventDefault();
+      const name = e.target.name.value.trim(); if (!name) return;
+      const arr = ensureTable("household_members");
+      arr.push({ id: nextId(arr), name, role: "Partner", emoji: "👤", color: "#3b82f6", default_split_pct: 50, is_primary: arr.length ? 0 : 1, is_active: 1 });
+      await commitLocalEdit(`Added ${name} 👥`);
+      openJointSheet();
+    };
+    document.querySelectorAll("[data-mj-tog-acc]").forEach((b) => {
+      b.onclick = async () => {
+        const aid = Number(b.dataset.mjTogAcc);
+        const arr = ensureTable("joint_scopes");
+        const idx = arr.findIndex((s) => s.table_name === "accounts" && Number(s.record_id) === aid);
+        if (idx >= 0) arr.splice(idx, 1);
+        else arr.push({ id: nextId(arr), table_name: "accounts", record_id: aid, scope: "joint", split_pct: 50 });
+        await commitLocalEdit("Updated joint tag ✓");
+        openJointSheet();
+      };
+    });
+  }
+
+  async function openLinkedAccountsSheet() {
+    openSheet(`<h3>🔗 Linked Accounts (Experimental)</h3><div class="m-muted" style="font-size:12px">Loading links from sync server…</div>`);
+    let links = [];
+    try { const res = await api("/sync/v1/links"); links = res.links || []; }
+    catch (err) {
+      openSheet(`<h3>🔗 Linked Accounts</h3><div class="m-banner warn">${esc(err.message || "Update Life_Ledger_Server to v1.7.0+ to enable linked accounts.")}</div><button type="button" class="m-btn sm" id="ml-close">Close</button>`);
+      document.getElementById("ml-close").onclick = closeSheet;
+      return;
+    }
+    openSheet(`
+      <h3>🔗 Linked Accounts (Experimental)</h3>
+      <div class="m-muted" style="font-size:12px">Link two separate logins on this same sync server. Shared payloads are encrypted client-side — the server never sees your data.</div>
+      <form id="ml-req-form" style="display:flex;gap:6px">
+        <input class="m-input" name="username" required placeholder="Partner username" style="min-height:40px" />
+        <button type="submit" class="m-btn primary sm">Send Request</button>
+      </form>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        ${links.length ? links.map((l) => `
+          <div class="m-row" style="padding:7px 0">
+            <div class="m-row-main"><div class="m-row-title">${esc(l.partner_username || "User")} <span class="m-pill ${l.status === "accepted" ? "green" : "amber"}">${esc(l.status)}</span></div><div class="m-row-sub">${esc(l.direction)}</div></div>
+            <div style="display:flex;gap:4px">
+              ${l.status === "pending" && l.direction === "incoming" ? `<button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 8px" data-ml-act="accept|${l.id}">Accept</button>` : ""}
+              ${l.status !== "revoked" ? `<button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 8px" data-ml-act="revoke|${l.id}">Revoke</button>` : ""}
+            </div>
+          </div>
+        `).join("") : `<div class="m-muted" style="font-size:12px">No linked accounts yet.</div>`}
+      </div>
+      <button type="button" class="m-btn sm" id="ml-close">Close</button>
+    `);
+    document.getElementById("ml-close").onclick = closeSheet;
+    document.getElementById("ml-req-form").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api("/sync/v1/links/request", { method: "POST", body: JSON.stringify({ username: e.target.username.value.trim(), scopes: ["finance", "shopping", "reminders"] }) });
+        toast("Link request sent! 🔗");
+        openLinkedAccountsSheet();
+      } catch (err) { toast(err.message, true); }
+    };
+    document.querySelectorAll("[data-ml-act]").forEach((b) => {
+      b.onclick = async () => {
+        const [act, id] = b.dataset.mlAct.split("|");
+        try { await api(`/sync/v1/links/${id}/${act}`, { method: "POST", body: "{}" }); toast(`Link ${act}ed.`); openLinkedAccountsSheet(); }
+        catch (err) { toast(err.message, true); }
+      };
+    });
   }
 
   function openAddAccountSheet() {
@@ -5651,6 +5774,12 @@
     };
     const devBtn = document.getElementById("btn-open-dev-mode");
     if (devBtn) devBtn.onclick = openDevModeSheet;
+    const mAdvTog = document.getElementById("btn-more-adv-toggle");
+    if (mAdvTog) mAdvTog.onclick = () => { state.moreAdvOpen = !state.moreAdvOpen; render(); };
+    const mJoint = document.getElementById("btn-more-joint");
+    if (mJoint) mJoint.onclick = openJointSheet;
+    const mLinks = document.getElementById("btn-more-links");
+    if (mLinks) mLinks.onclick = openLinkedAccountsSheet;
     const bioChk = document.getElementById("chk-bio-lock");
     if (bioChk) bioChk.onchange = async () => {
       if (bioChk.checked) {
