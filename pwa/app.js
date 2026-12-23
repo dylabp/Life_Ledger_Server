@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.0.5-alpha";
+  const PWA_VERSION = "3.0.6-alpha";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -23,6 +23,41 @@
     ["light", "Light Minimal", "#00a804"],
   ];
 
+  function readJsonPref(k, fallback) {
+    try { const raw = localStorage.getItem("ll_m_" + k); return raw ? JSON.parse(raw) : fallback; } catch { return fallback; }
+  }
+  function saveJsonPref(k, obj) {
+    try { localStorage.setItem("ll_m_" + k, JSON.stringify(obj)); } catch {}
+  }
+
+  const CUSTOM_COLOR_KEYS = [
+    ["green", "Accent", "--green", "#00c805"],
+    ["bg", "Background", "--bg", "#0b0f14"],
+    ["surface", "Card", "--surface", "#131922"],
+    ["text", "Text", "--text", "#f3f6fa"],
+    ["red", "Negative", "--red", "#ff5040"],
+    ["amber", "Warning", "--amber", "#f5b942"],
+  ];
+
+  function applyAppearancePrefs() {
+    const root = document.documentElement;
+    const custom = readJsonPref("colors", {});
+    CUSTOM_COLOR_KEYS.forEach(([k, , cssVar]) => {
+      if (custom && custom[k]) root.style.setProperty(cssVar, custom[k]);
+      else root.style.removeProperty(cssVar);
+    });
+    const rad = readPref("radius", "16");
+    root.style.setProperty("--radius", `${rad}px`);
+    const scale = Number(readPref("font_scale", "100")) || 100;
+    document.body.style.fontSize = `${Math.round(15 * (scale / 100) * 10) / 10}px`;
+    root.setAttribute("data-density", readPref("density", "standard"));
+    root.setAttribute("data-dev-layout", readPref("dev_layout", "standard"));
+    root.setAttribute("data-hide-fab", readPref("hide_fab", "0"));
+    root.setAttribute("data-hide-sub", readPref("hide_sub", "0"));
+    root.setAttribute("data-hide-rev", readPref("hide_rev", "0"));
+    root.setAttribute("data-hide-nav-lbl", readPref("hide_nav_lbl", "0"));
+  }
+
   function applyTheme(themeKey) {
     const valid = THEMES.some(([k]) => k === themeKey) ? themeKey : "robinhood";
     document.documentElement.setAttribute("data-theme", valid);
@@ -30,6 +65,7 @@
     if (metaTheme) {
       metaTheme.setAttribute("content", valid === "light" ? "#f4f6f9" : valid === "catppuccin" ? "#1e1e2e" : valid === "midnight" ? "#060b18" : "#0b0f14");
     }
+    applyAppearancePrefs();
     return valid;
   }
 
@@ -98,9 +134,9 @@
       ],
     },
     desktop_all: {
-      label: "Full Hub (All Data)",
-      icon: "🖥",
-      desc: "Every synced desktop category on mobile",
+      label: "All Data Hub",
+      icon: "🗂",
+      desc: "Every synced LifeLedger category in one place",
       tabs: [
         ["today", "☀", "Today"],
         ["data", "🗂", "All Data"],
@@ -154,6 +190,7 @@
     offlineCacheReady: false,
     storageInfo: null,
     dataSearch: "",
+    devUnlocked: false,
     conflictRemoteRev: 0,
     devices: [],
     updateAvailable: false,
@@ -1416,7 +1453,7 @@
     if (!cfg || !cfg.kdf_salt) {
       openSheet(`
         <h3>🔐 Safe &amp; Vault / Passwords</h3>
-        <div class="m-banner">No encrypted Vault is synced yet. Set up <strong>Safe &amp; Vault</strong> on LifeLedger Desktop first (uses its own separate passphrase), then sync!</div>
+        <div class="m-banner">No encrypted Vault is synced yet. Set up <strong>Safe &amp; Vault</strong> in LifeLedger first (uses its own separate passphrase), then sync!</div>
         <button type="button" class="m-btn sm" id="mv-close-empty">Close</button>
       `);
       document.getElementById("mv-close-empty").onclick = closeSheet;
@@ -1671,7 +1708,7 @@
       udisc: { title: "🥏 Import UDisc CSV", accept: ".csv,.txt", multi: false, hint: "Supports classic & modern UDisc exports, keeps exact Par rows and hole-by-hole scores." },
       stride: { title: "🚗 Import Stride / Spark CSV", accept: ".csv,.txt", multi: false, hint: "Groups trips into Mon–Sun weekly spark_entries rows (miles, pay, tips, hours, gas)." },
       gps: { title: "🏃 Import GPX / TCX Runs", accept: ".gpx,.tcx,.xml", multi: true, hint: "Select one or more GPX/TCX files from iPhone Files — calculates pace, splits, elevation & HR." },
-      json: { title: "📦 Import JSON Backup", accept: ".json", multi: false, hint: "Restore or merge a LifeLedger .json backup exported from Desktop or mobile." },
+      json: { title: "📦 Import JSON Backup", accept: ".json", multi: false, hint: "Restore or merge any LifeLedger .json backup file." },
     }[kind];
     if (!meta) return openImportHubSheet();
 
@@ -2256,18 +2293,19 @@
     `;
   }
 
-  /* ---------------- Full Desktop Data View (All Synced Tables) ---------------- */
+  /* ---------------- All Data Explorer (Every Synced Category) ---------------- */
 
   const DESKTOP_SECTIONS = [
     { group: "Finance", items: [
       ["accounts", "🏦", "Accounts"], ["transactions", "⇄", "Transactions"], ["budgets", "📊", "Budgets"],
       ["categories", "🏷", "Categories"], ["category_rules", "⚙", "Auto-Rules"], ["balance_snapshots", "📸", "Balance Snapshots"],
+      ["import_logs", "⇪", "Import Logs"],
     ]},
     { group: "Bills & Credit", items: [
       ["subscriptions", "↻", "Subscriptions"], ["subscription_charges", "💳", "Sub Charges"], ["credit_scores", "📈", "Credit Scores"],
     ]},
     { group: "Investing & Retirement", items: [
-      ["holdings", "💹", "Holdings"], ["ira_contributions", "🏛", "IRA Contributions"],
+      ["holdings", "💹", "Holdings"], ["holding_price_history", "📉", "Price History"], ["ira_contributions", "🏛", "IRA Contributions"],
       ["four01k_contributions", "🪴", "401(k) Contributions"], ["four01k_holdings", "📦", "401(k) Holdings"],
     ]},
     { group: "Work & Gig", items: [
@@ -2285,15 +2323,21 @@
     { group: "Planning & Life", items: [
       ["planner_blocks", "🗓", "Planner Blocks"], ["planner_daily", "📋", "Planner Daily"], ["appointments", "📅", "Appointments"],
       ["calendar_feeds", "🔗", "Calendar Feeds"], ["external_events", "📆", "Synced Events"], ["reminders", "☑", "Reminders"],
-      ["goals", "◎", "Goals"], ["daily_checkins", "✓", "Daily Check-Ins"], ["notes", "✎", "Notes"],
+      ["reminder_lists", "📑", "Reminder Lists"], ["goals", "◎", "Goals"], ["daily_checkins", "✓", "Daily Check-Ins"],
+      ["notes", "✎", "Notes"], ["note_folders", "📁", "Note Folders"],
     ]},
     { group: "Health & Fitness", items: [
-      ["routines", "🔁", "Routines"], ["routine_logs", "📊", "Routine Logs"], ["medications", "💊", "Medications"],
-      ["medication_logs", "✓", "Med Logs"], ["wellness_daily", "♥", "Wellness Daily"], ["wellness_workouts", "💪", "Workouts"],
-      ["runs", "🏃", "Runs"], ["running_shoes", "👟", "Running Shoes"], ["personal_best_overrides", "🏆", "PB Overrides"],
+      ["routines", "🔁", "Routines"], ["routine_steps", "🪜", "Routine Steps"], ["routine_logs", "📊", "Routine Logs"],
+      ["medications", "💊", "Medications"], ["medication_logs", "✓", "Med Logs"], ["wellness_daily", "♥", "Wellness Daily"],
+      ["wellness_workouts", "💪", "Workouts"], ["runs", "🏃", "Runs"], ["running_shoes", "👟", "Running Shoes"],
+      ["personal_best_overrides", "🏆", "PB Overrides"],
     ]},
     { group: "Disc Golf", items: [
       ["disc_golf_discs", "🥏", "Bag / Discs"], ["disc_golf_rounds", "📋", "Rounds"], ["disc_golf_scores", "🎯", "Hole Scores"],
+    ]},
+    { group: "System & Vault Metadata", items: [
+      ["settings", "⚙", "Settings"], ["vault_config", "🔐", "Vault Config"], ["vault_items", "🗄", "Vault Items (Enc)"],
+      ["vault_files", "📎", "Vault Files (Enc)"],
     ]},
   ];
 
@@ -2348,11 +2392,32 @@
   function renderAllDataTab() {
     const q = (state.dataSearch || "").trim().toLowerCase();
     const totalRows = DESKTOP_SECTIONS.reduce((sum, g) => sum + g.items.reduce((s, [t]) => s + tbl(t).length, 0), 0);
+    const net = computeNetSummary();
+    const fin = computeFinanceStats30d();
+    const subs = tbl("subscriptions").filter((s) => s.active !== 0);
+    const moSubs = subs.reduce((a, s) => a + (String(s.billing_cycle || "").includes("year") ? Number(s.amount || 0) / 12 : Number(s.amount || 0)), 0);
+    const goals = tbl("goals");
+    const assignsOpen = tbl("assignments").filter((a) => !a.completed && a.status !== "done").length;
+    const runsMi = tbl("runs").reduce((a, r) => a + Number(r.distance_mi || 0), 0);
+    const dgRounds = tbl("disc_golf_rounds");
+    const dgAvg = dgRounds.length ? (dgRounds.reduce((a, r) => a + (Number(r.total_score ?? r.score ?? 0) - Number(r.course_par ?? r.par ?? 54)), 0) / dgRounds.length).toFixed(1) : "—";
+    const medsActive = tbl("medications").filter((m) => m.active !== 0).length;
+    const sparkMi = tbl("spark_entries").reduce((a, w) => a + Number(w.mileage || 0), 0);
     return `
       <div class="m-card m-card-hero">
-        <div class="m-card-title"><span>🖥 Full Desktop Data</span><span class="m-pill green">${totalRows} rows</span></div>
-        <div class="m-row-sub">Every synced LifeLedger category in one mobile hub. IMAP Mail stays Desktop-only; Vault &amp; Passwords stay behind their separate passphrase.</div>
-        <input class="m-input" id="m-data-search" placeholder="Search categories (e.g. 401k, vehicles, school, paystubs)…" value="${esc(state.dataSearch || "")}" />
+        <div class="m-card-title"><span>🗂 All Categories Explorer</span><span class="m-pill green">${totalRows} rows</span></div>
+        <div class="m-kpi-grid-3">
+          <div class="m-kpi-mini"><span>Net Worth</span><strong class="${net.netWorth >= 0 ? "m-pos" : "m-neg"}">${money(net.netWorth)}</strong></div>
+          <div class="m-kpi-mini"><span>30d Spend</span><strong class="m-neg">${money(fin.exp)}</strong></div>
+          <div class="m-kpi-mini"><span>Mo. Subs</span><strong>${money(moSubs)}</strong></div>
+          <div class="m-kpi-mini"><span>Goals</span><strong>${goals.length} active</strong></div>
+          <div class="m-kpi-mini"><span>Homework</span><strong>${assignsOpen} open</strong></div>
+          <div class="m-kpi-mini"><span>Runs</span><strong>${runsMi.toFixed(1)} mi</strong></div>
+          <div class="m-kpi-mini"><span>DG Avg</span><strong>${dgAvg === "—" ? "—" : (Number(dgAvg) > 0 ? "+" + dgAvg : dgAvg)}</strong></div>
+          <div class="m-kpi-mini"><span>Meds</span><strong>${medsActive} active</strong></div>
+          <div class="m-kpi-mini"><span>Spark Mi</span><strong>${sparkMi.toFixed(0)} mi</strong></div>
+        </div>
+        <input class="m-input" id="m-data-search" placeholder="Search all ${DESKTOP_SECTIONS.reduce((a, g) => a + g.items.length, 0)} categories…" value="${esc(state.dataSearch || "")}" />
       </div>
       ${DESKTOP_SECTIONS.map((g) => {
         const items = g.items.filter(([, , lbl]) => !q || g.group.toLowerCase().includes(q) || lbl.toLowerCase().includes(q));
@@ -2378,6 +2443,93 @@
     `;
   }
 
+  function openDevModeSheet() {
+    if (!state.devUnlocked) {
+      openSheet(`
+        <h3>⚠ Developer Mode Warning</h3>
+        <div class="m-banner warn">Experimental controls in Developer Mode can override layouts, flush cached app shells, or simulate network states. Your encrypted synced data stays protected unless you explicitly wipe it.</div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="dev-warn-cancel">Cancel</button>
+          <button type="button" class="m-btn primary" id="dev-warn-enter">I Understand — Enter</button>
+        </div>
+      `);
+      document.getElementById("dev-warn-cancel").onclick = closeSheet;
+      document.getElementById("dev-warn-enter").onclick = () => { state.devUnlocked = true; openDevModeSheet(); };
+      return;
+    }
+
+    const tablesObj = (state.snapshot && state.snapshot.tables) || {};
+    const tableKeys = Object.keys(tablesObj).sort();
+    const snapBytes = state.snapshot ? JSON.stringify(state.snapshot).length : 0;
+    const lsCount = (() => { try { return Object.keys(localStorage).filter((k) => k.startsWith("ll_m_")).length; } catch { return 0; } })();
+    const curLayout = readPref("dev_layout", "standard");
+    const layoutOpts = [
+      ["standard", "Standard Mobile"],
+      ["dense_data", "Dense Data-Rich"],
+      ["wide_bento", "Wide Bento"],
+      ["two_col", "2-Column Grid"],
+      ["terminal", "Terminal Mono"],
+    ];
+
+    openSheet(`
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <h3 style="margin:0">🛠 Developer Mode</h3>
+        <span class="m-pill amber">v${PWA_VERSION}</span>
+      </div>
+      <div class="m-field">
+        <label>Experimental Layout Override</label>
+        <div class="m-focus-grid">
+          ${layoutOpts.map(([k, lbl]) => `<button type="button" class="m-focus-card ${curLayout === k ? "active" : ""}" data-dev-layout="${k}"><strong>${esc(lbl)}</strong></button>`).join("")}
+        </div>
+      </div>
+      <div class="m-card" style="padding:10px;gap:4px;font-size:12px">
+        <div class="m-row-sub">Rev: <strong>r${state.localRev}</strong> • Dirty: <strong>${state.dirty}</strong> • Queue: <strong>${state.pendingQueue.length}</strong></div>
+        <div class="m-row-sub">Conn: <strong>${esc(state.connState)}</strong> (${state.heartbeatMs || 0}ms) • Snapshot: <strong>${(snapBytes / 1024).toFixed(1)} KB</strong></div>
+        <div class="m-row-sub">Local Prefs: <strong>${lsCount}</strong> keys • Tables: <strong>${tableKeys.length}</strong></div>
+      </div>
+      <div class="m-grid-2">
+        <button type="button" class="m-btn sm" id="dev-sim-offline">Sim Offline</button>
+        <button type="button" class="m-btn sm" id="dev-sim-down">Sim Server Down</button>
+        <button type="button" class="m-btn sm" id="dev-sim-upd">Test Update Banner</button>
+        <button type="button" class="m-btn sm" id="dev-hb-now">Force Heartbeat</button>
+      </div>
+      <div class="m-grid-2">
+        <button type="button" class="m-btn sm" id="dev-flush-sw">Flush SW Cache</button>
+        <button type="button" class="m-btn danger sm" id="dev-reset-ui">Reset UI Prefs</button>
+      </div>
+      <div class="m-field">
+        <label>Raw Snapshot Tables (${tableKeys.length})</label>
+        <div style="max-height:160px;overflow-y:auto;display:flex;flex-wrap:wrap;gap:5px">
+          ${tableKeys.map((tk) => `<button type="button" class="m-pill ${(tablesObj[tk] || []).length ? "green" : "neutral"}" style="border:none;cursor:pointer" data-dev-tbl="${esc(tk)}">${esc(tk)}: ${(tablesObj[tk] || []).length}</button>`).join("") || `<span class="m-muted" style="font-size:12px">No snapshot loaded.</span>`}
+        </div>
+      </div>
+      <button type="button" class="m-btn sm" id="dev-close">Close</button>
+    `);
+    document.getElementById("dev-close").onclick = closeSheet;
+    document.querySelectorAll("[data-dev-layout]").forEach((b) => {
+      b.onclick = () => { savePref("dev_layout", b.dataset.devLayout); applyAppearancePrefs(); render(); openDevModeSheet(); };
+    });
+    document.getElementById("dev-sim-offline").onclick = () => { state.connState = "offline"; state.connErr = "Simulated offline"; closeSheet(); render(); };
+    document.getElementById("dev-sim-down").onclick = () => { state.connState = "server_down"; state.connErr = "Simulated server down"; closeSheet(); render(); };
+    document.getElementById("dev-sim-upd").onclick = () => { state.updateAvailable = true; closeSheet(); render(); };
+    document.getElementById("dev-hb-now").onclick = async () => { await fetchHealth(); toast(`Heartbeat: ${state.connState} (${state.heartbeatMs}ms)`); openDevModeSheet(); };
+    document.getElementById("dev-flush-sw").onclick = async () => {
+      if ("caches" in window) { const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); }
+      toast("SW shell cache cleared — reload to re-cache.");
+    };
+    document.getElementById("dev-reset-ui").onclick = () => {
+      ["colors", "radius", "density", "font_scale", "dev_layout", "hide_fab", "hide_sub", "hide_rev", "hide_nav_lbl"].forEach((k) => {
+        try { localStorage.removeItem("ll_m_" + k); } catch {}
+      });
+      applyAppearancePrefs();
+      toast("UI customization reset.");
+      closeSheet(); render();
+    };
+    document.querySelectorAll("[data-dev-tbl]").forEach((b) => {
+      b.onclick = () => openTableInspectorSheet(b.dataset.devTbl, b.dataset.devTbl);
+    });
+  }
+
   function renderMoreTab() {
     const notes = tbl("notes").slice(0, 6);
     const stay = Boolean(state.auth && state.auth.stay_signed_in);
@@ -2392,8 +2544,8 @@
     const srvUrl = `${window.location.origin}/sync/v1/health`;
     return `
       <div class="m-card">
-        <div class="m-card-title"><span>🖥 Full Desktop Data View</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-all-data">Open All →</button></div>
-        <div class="m-row-sub">Browse all synced Desktop modules (401k, Investing, School, Vehicles, Paystubs, Spark, Planner, Health, Disc Golf).</div>
+        <div class="m-card-title"><span>🗂 Full Data Explorer</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-all-data">Open All →</button></div>
+        <div class="m-row-sub">Browse every synced LifeLedger category with live KPIs (401k, Investing, School, Vehicles, Paystubs, Spark, Planner, Health, Disc Golf, Vault metadata &amp; more).</div>
       </div>
 
       <div class="m-card">
@@ -2449,7 +2601,7 @@
       </div>
 
       <div class="m-card">
-        <div class="m-card-title"><span>🎨 Visual Theme</span></div>
+        <div class="m-card-title"><span>🎨 Visual Theme &amp; Custom Colors</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-reset-colors">Reset</button></div>
         <div class="m-theme-grid">
           ${THEMES.map(([k, lbl, color]) => `
             <button type="button" class="m-theme-chip ${state.theme === k ? "active" : ""}" data-more-theme="${k}">
@@ -2458,6 +2610,31 @@
             </button>
           `).join("")}
         </div>
+        <div class="m-color-grid">
+          ${CUSTOM_COLOR_KEYS.map(([k, lbl, , defHex]) => {
+            const cur = (readJsonPref("colors", {}) || {})[k] || defHex;
+            return `<label class="m-color-row"><span>${esc(lbl)}</span><input type="color" data-custom-color="${k}" value="${esc(cur)}" /></label>`;
+          }).join("")}
+        </div>
+        <div class="m-field"><label>Card Corner Radius</label>
+          <div class="m-seg-row">
+            ${[["6", "Sharp"], ["12", "Soft"], ["16", "Round"], ["24", "Pill"]].map(([v, lbl]) => `<button type="button" class="${readPref("radius", "16") === v ? "active" : ""}" data-pref-radius="${v}">${lbl}</button>`).join("")}
+          </div>
+        </div>
+        <div class="m-field"><label>Layout Density</label>
+          <div class="m-seg-row">
+            ${[["cozy", "Cozy"], ["standard", "Normal"], ["compact", "Compact"], ["ultra", "Ultra"]].map(([v, lbl]) => `<button type="button" class="${readPref("density", "standard") === v ? "active" : ""}" data-pref-density="${v}">${lbl}</button>`).join("")}
+          </div>
+        </div>
+        <div class="m-field"><label>Text Size</label>
+          <div class="m-seg-row">
+            ${[["90", "90%"], ["100", "100%"], ["110", "110%"], ["120", "120%"]].map(([v, lbl]) => `<button type="button" class="${readPref("font_scale", "100") === v ? "active" : ""}" data-pref-scale="${v}">${lbl}</button>`).join("")}
+          </div>
+        </div>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_fab" ${readPref("hide_fab", "0") === "1" ? "checked" : ""} /><span>Hide floating + Quick Add button</span></label>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_sub" ${readPref("hide_sub", "0") === "1" ? "checked" : ""} /><span>Hide header subtitle line</span></label>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_rev" ${readPref("hide_rev", "0") === "1" ? "checked" : ""} /><span>Hide sync revision pill in header</span></label>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom navigation bar</span></label>
       </div>
 
       <div class="m-card">
@@ -2481,8 +2658,14 @@
         </div>
       </div>
 
+      <div class="m-card">
+        <div class="m-card-title"><span>🛠 Developer Mode</span><span class="m-pill amber">Advanced</span></div>
+        <div class="m-row-sub">Experimental layout overrides (Bento, 2-Column, Dense Data, Terminal Mono), raw snapshot table inspector, and offline/server-down simulators.</div>
+        <button type="button" class="m-btn sm" id="btn-open-dev-mode">${state.devUnlocked ? "Open Developer Tools →" : "⚠ Enter Developer Mode"}</button>
+      </div>
+
       <div class="m-card" style="font-size:12px">
-        <div class="m-sec"><strong>IMAP Mail:</strong> Desktop-only (zero-storage live RAM client).</div>
+        <div class="m-sec"><strong>IMAP Mail:</strong> PC/Linux app only (zero-storage live RAM client).</div>
       </div>
     `;
   }
@@ -2685,6 +2868,30 @@
     document.querySelectorAll("[data-more-theme]").forEach((b) => {
       b.onclick = () => { state.theme = applyTheme(b.dataset.moreTheme); savePref("theme", state.theme); render(); };
     });
+    const resetCols = document.getElementById("btn-reset-colors");
+    if (resetCols) resetCols.onclick = () => { try { localStorage.removeItem("ll_m_colors"); } catch {} applyAppearancePrefs(); toast("Colors reset to theme."); render(); };
+    document.querySelectorAll("[data-custom-color]").forEach((inp) => {
+      inp.oninput = () => {
+        const cur = readJsonPref("colors", {});
+        cur[inp.dataset.customColor] = inp.value;
+        saveJsonPref("colors", cur);
+        applyAppearancePrefs();
+      };
+    });
+    document.querySelectorAll("[data-pref-radius]").forEach((b) => {
+      b.onclick = () => { savePref("radius", b.dataset.prefRadius); applyAppearancePrefs(); render(); };
+    });
+    document.querySelectorAll("[data-pref-density]").forEach((b) => {
+      b.onclick = () => { savePref("density", b.dataset.prefDensity); applyAppearancePrefs(); render(); };
+    });
+    document.querySelectorAll("[data-pref-scale]").forEach((b) => {
+      b.onclick = () => { savePref("font_scale", b.dataset.prefScale); applyAppearancePrefs(); render(); };
+    });
+    document.querySelectorAll("[data-pref-tog]").forEach((cb) => {
+      cb.onchange = () => { savePref(cb.dataset.prefTog, cb.checked ? "1" : "0"); applyAppearancePrefs(); };
+    });
+    const devBtn = document.getElementById("btn-open-dev-mode");
+    if (devBtn) devBtn.onclick = openDevModeSheet;
     const bioChk = document.getElementById("chk-bio-lock");
     if (bioChk) bioChk.onchange = async () => {
       if (bioChk.checked) {
