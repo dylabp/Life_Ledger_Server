@@ -326,10 +326,24 @@ def make_handler(
             return dict(row)
 
         def _require_user(self, conn) -> dict[str, Any] | None:
+            if store.is_ip_banned(conn, self._client_ip()):
+                self._send_error("Access denied: this IP address is banned.", 403)
+                return None
             sess = self._auth_session(conn)
             if not sess:
                 self._send_error("Authentication required or session revoked.", 401)
                 return None
+            urow = conn.execute("SELECT is_banned, ban_reason, can_sync, can_mobile, can_backup FROM users WHERE id = ?", (sess["user_id"],)).fetchone()
+            if urow:
+                if urow["is_banned"]:
+                    self._send_error(f"Account banned{': ' + urow['ban_reason'] if urow['ban_reason'] else '.'}", 403)
+                    return None
+                sess["can_sync"] = bool(urow["can_sync"] if urow["can_sync"] is not None else 1)
+                sess["can_mobile"] = bool(urow["can_mobile"] if urow["can_mobile"] is not None else 1)
+                sess["can_backup"] = bool(urow["can_backup"] if urow["can_backup"] is not None else 1)
+                if self._is_mobile_client() and not sess["can_mobile"]:
+                    self._send_error("Mobile PWA access is disabled for your account.", 403)
+                    return None
             return sess
 
         def _require_admin(self, conn) -> dict[str, Any] | None:
@@ -603,6 +617,7 @@ def make_handler(
                     # Explicitly select metadata columns only — NEVER touch ciphertext, keys, or hashes.
                     rows = conn.execute(
                         """SELECT u.id, u.username, u.role, u.status, u.quota_bytes,
+                                  u.can_sync, u.can_mobile, u.can_backup, u.is_banned, u.ban_reason, u.banned_at, u.last_ip,
                                   u.created_at, u.approved_at, u.last_login_at, u.last_sync_at,
                                   (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.revoked_at = '' AND s.expires_at >= ?) AS active_devices,
                                   (SELECT COALESCE(MAX(b.rev), 0) FROM sync_blobs b WHERE b.user_id = u.id) AS latest_rev,
@@ -616,6 +631,20 @@ def make_handler(
                         (now_iso(),),
                     ).fetchall()
                     self._send_json({"users": [dict(r) for r in rows], "metadata_only": True})
+                    return
+
+                if path == "/sync/v1/admin/ip-bans":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    self._send_json({"ip_bans": store.list_ip_bans(conn)})
+                    return
+
+                if path == "/sync/v1/admin/mobile-access":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    self._send_json({"mobile_blocked": store.is_mobile_blocked(conn)})
                     return
 
                 if path == "/sync/v1/admin/audit":
@@ -703,6 +732,9 @@ def make_handler(
 
                 if path == "/sync/v1/auth/login":
                     ip = self._client_ip()
+                    if store.is_ip_banned(conn, ip):
+                        self._send_error("Access denied: this IP address is banned.", 403)
+                        return
                     username = (body.get("username") or "").strip()
                     password = str(body.get("password") or "")
                     if not limiter.allow(f"login:{ip}:{username.lower()}"):
@@ -710,8 +742,11 @@ def make_handler(
                         return
                     row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
                     if not row or not verify_password(password, row["password_salt"], row["password_hash"], int(row["password_iters"])):
-                        store.log_event(conn, "login_failed", None, int(row["id"]) if row else None, username)
+                        store.log_event(conn, "login_failed", None, int(row["id"]) if row else None, f"{username} ({ip})")
                         self._send_error("Invalid username or password.", 401)
+                        return
+                    if row["is_banned"] or row["status"] == "banned":
+                        self._send_error(f"Your account is banned{': ' + row['ban_reason'] if row['ban_reason'] else '.'}", 403, {"status": "banned"})
                         return
                     if row["status"] == "pending":
                         self._send_error("Your account is pending admin approval.", 403, {"status": "pending"})
@@ -721,6 +756,9 @@ def make_handler(
                         return
                     if row["status"] != "approved":
                         self._send_error("Your account has been disabled.", 403, {"status": row["status"]})
+                        return
+                    if self._is_mobile_client() and not (row["can_mobile"] if row["can_mobile"] is not None else 1):
+                        self._send_error("Mobile PWA access is disabled for your account.", 403)
                         return
 
                     device_id = re.sub(r"[^a-zA-Z0-9._-]", "", str(body.get("device_id") or ""))[:48] or secrets.token_hex(8)
@@ -734,7 +772,7 @@ def make_handler(
                            VALUES (?, ?, ?, ?, ?, ?, ?)""",
                         (row["id"], device_id, device_name, t_hash, ts, ts, exp),
                     )
-                    conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (ts, row["id"]))
+                    conn.execute("UPDATE users SET last_login_at = ?, last_ip = ? WHERE id = ?", (ts, ip[:64], row["id"]))
                     store.log_event(conn, "login_success", int(row["id"]), int(row["id"]), device_name)
                     self._send_json({
                         "ok": True,
@@ -1041,6 +1079,46 @@ def make_handler(
                     return
 
                 # --- ADMIN ACTIONS (ACCOUNT & SESSION MANAGEMENT ONLY) ---
+                if path == "/sync/v1/admin/ip-bans":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    try:
+                        rec = store.ban_ip(conn, str(body.get("ip_address") or ""), str(body.get("reason") or ""), adm["user_id"])
+                    except ValueError as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json({"ok": True, "ban": rec, "ip_bans": store.list_ip_bans(conn)}, 201)
+                    return
+
+                m_ban = re.fullmatch(r"/sync/v1/admin/users/(\d+)/(ban|unban)", path)
+                if m_ban:
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    target_uid = int(m_ban.group(1))
+                    act = m_ban.group(2)
+                    trow = conn.execute("SELECT id, username, last_ip FROM users WHERE id = ?", (target_uid,)).fetchone()
+                    if not trow:
+                        self._send_error("User not found.", 404)
+                        return
+                    if act == "ban":
+                        if target_uid == adm["user_id"]:
+                            self._send_error("You cannot ban your own admin account.", 400)
+                            return
+                        ts = now_iso()
+                        reason = str(body.get("reason") or "Banned by admin").strip()[:160]
+                        conn.execute("UPDATE users SET is_banned = 1, status = 'banned', ban_reason = ?, banned_at = ? WHERE id = ?", (reason, ts, target_uid))
+                        conn.execute("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at = ''", (ts, target_uid))
+                        if body.get("ban_ip") and trow["last_ip"]:
+                            store.ban_ip(conn, trow["last_ip"], f"Banned user {trow['username']}: {reason}", adm["user_id"])
+                        store.log_event(conn, "admin_user_ban", adm["user_id"], target_uid, f"{trow['username']}: {reason}")
+                    else:
+                        conn.execute("UPDATE users SET is_banned = 0, status = 'approved', ban_reason = '', banned_at = '' WHERE id = ?", (target_uid,))
+                        store.log_event(conn, "admin_user_unban", adm["user_id"], target_uid, trow["username"])
+                    self._send_json({"ok": True, "user_id": target_uid, "action": act})
+                    return
+
                 m_adm = re.fullmatch(r"/sync/v1/admin/users/(\d+)/(approve|reject|disable|enable|revoke-sessions)", path)
                 if m_adm:
                     adm = self._require_admin(conn)
@@ -1140,6 +1218,29 @@ def make_handler(
                     self._send_json({"ok": True, "key_epoch": max(1, int(body.get("key_epoch", 1)))})
                     return
 
+                if path == "/sync/v1/admin/mobile-access":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    blocked = body.get("blocked") in (True, 1, "1", "true", "on")
+                    store.set_mobile_blocked(blocked, conn=conn)
+                    self._send_json({"ok": True, "mobile_blocked": blocked})
+                    return
+
+                m_perms = re.fullmatch(r"/sync/v1/admin/users/(\d+)/permissions", path)
+                if m_perms:
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    target_uid = int(m_perms.group(1))
+                    try:
+                        updated = store.update_user_permissions(conn, target_uid, body, actor_id=adm["user_id"])
+                    except ValueError as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json({"ok": True, "user": updated})
+                    return
+
                 m_quota = re.fullmatch(r"/sync/v1/admin/users/(\d+)/quota", path)
                 if m_quota:
                     adm = self._require_admin(conn)
@@ -1221,6 +1322,19 @@ def make_handler(
                     store.log_event(conn, "backup_deleted", sess["user_id"], sess["user_id"], f"id={bid}")
                     self._send_json({"ok": True, "deleted_id": bid})
                     return
+                m_ipdel = re.fullmatch(r"/sync/v1/admin/ip-bans/(\d+)", path)
+                if m_ipdel:
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    ok = store.unban_ip(conn, int(m_ipdel.group(1)))
+                    if not ok:
+                        self._send_error("IP ban not found.", 404)
+                        return
+                    store.log_event(conn, "admin_ip_unban", adm["user_id"], None, f"id={m_ipdel.group(1)}")
+                    self._send_json({"ok": True, "ip_bans": store.list_ip_bans(conn)})
+                    return
+
                 m_bdel = re.fullmatch(r"/sync/v1/admin/backups/([A-Za-z0-9._-]+)", path)
                 if m_bdel:
                     adm = self._require_admin(conn)

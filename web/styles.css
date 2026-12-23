@@ -339,3 +339,25 @@ code {
   align-items: center;
   gap: 6px;
 }
+.ip-input { width: 210px; }
+.reason-input { flex: 1; min-width: 180px; }
+.db-chart-host { min-height: 150px; display: flex; align-items: flex-end; gap: 6px; padding-top: 10px; }
+.db-act-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 140px; justify-content: flex-end; }
+.db-act-bar { width: 100%; max-width: 24px; border-radius: 4px 4px 2px 2px; background: #00c805; min-height: 3px; opacity: 0.9; }
+.db-act-bar.empty { background: rgba(255,255,255,0.08); }
+.db-act-lbl { font-size: 9.5px; color: #8b949e; font-family: ui-monospace, monospace; }
+.db-donut-host { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; min-height: 140px; }
+.db-donut-legend { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.db-donut-row { display: flex; align-items: center; gap: 8px; }
+.db-swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; flex-shrink: 0; }
+.db-swatch-blob { background: #00c805; }
+.db-swatch-bak { background: #3b82f6; }
+.db-swatch-att { background: #f5b942; }
+.db-swatch-db { background: #a78bfa; }
+.db-user-bars { display: flex; flex-direction: column; gap: 10px; }
+.db-ubar-row { display: flex; flex-direction: column; gap: 4px; }
+.db-ubar-top { display: flex; justify-content: space-between; font-size: 12.5px; }
+.db-ubar-track { height: 9px; border-radius: 999px; background: rgba(255,255,255,0.07); overflow: hidden; display: flex; gap: 1px; }
+.db-ubar-seg-blob { background: #00c805; height: 100%; }
+.db-ubar-seg-bak { background: #3b82f6; height: 100%; }
+.db-ubar-seg-att { background: #f5b942; height: 100%; }

@@ -17,7 +17,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v1.4</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v1.5</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -169,6 +169,22 @@
           </div>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-adm-refresh">↻ Refresh Admin</button>
         </div>
+        <div id="adm-perms-editor" class="subcard hidden mt-12">
+          <div class="db-qe-row">
+            <strong id="adm-pe-title">Edit Permissions</strong>
+            <div class="db-qe-controls">
+              <select id="adm-pe-role" class="db-user-filter">
+                <option value="user">User</option>
+                <option value="admin">Admin</option>
+              </select>
+              <label class="ab-toggle"><input type="checkbox" id="adm-pe-sync" /><span>Sync</span></label>
+              <label class="ab-toggle"><input type="checkbox" id="adm-pe-mobile" /><span>Mobile</span></label>
+              <label class="ab-toggle"><input type="checkbox" id="adm-pe-backup" /><span>Backup</span></label>
+              <button type="button" class="btn btn-primary btn-xs" id="btn-adm-pe-save">Save Perms</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-adm-pe-cancel">Cancel</button>
+            </div>
+          </div>
+        </div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -184,6 +200,38 @@
             </thead>
             <tbody id="adm-users-tbody"></tbody>
           </table>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>IP Bans <span class="badge badge-neutral" id="adm-ipban-count">0</span></h3>
+            <div class="muted small">Block abusive or unauthorized IP addresses from accessing auth, sync, or mobile endpoints.</div>
+          </div>
+        </div>
+        <form id="adm-ipban-form" class="ab-controls">
+          <input type="text" id="adm-ipban-ip" class="db-qe-input ip-input" placeholder="IP address (e.g. 203.0.113.5)" required />
+          <input type="text" id="adm-ipban-reason" class="db-qe-input reason-input" placeholder="Reason (optional)" />
+          <button type="submit" class="btn btn-danger btn-sm">Ban IP</button>
+        </form>
+        <div class="table-wrap scroll-y mt-12">
+          <table>
+            <thead><tr><th>IP Address</th><th>Reason</th><th>Banned (UTC)</th><th class="right">Action</th></tr></thead>
+            <tbody id="adm-ipban-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Mobile PWA Access Control <span class="badge badge-green" id="adm-mobile-badge">ALLOWED</span></h3>
+            <div class="muted small">Instantly allow or block all mobile PWA (<code>/m/</code>) &amp; mobile sync traffic without restarting the server. Works identically with terminal <code>block-mobile</code> / <code>allow-mobile</code>.</div>
+          </div>
+          <div class="actions-cell">
+            <button type="button" class="btn btn-danger btn-sm" id="btn-adm-mobile-toggle">Block Mobile Access</button>
+          </div>
         </div>
       </div>
 
@@ -300,6 +348,44 @@
         <div class="kpi"><div class="kpi-label">Encrypted Stored</div><div class="kpi-val" id="db-kpi-stored">0 B</div></div>
         <div class="kpi"><div class="kpi-label">Server Backup Files</div><div class="kpi-val" id="db-kpi-baks">0</div></div>
         <div class="kpi"><div class="kpi-label">Host Disk Free</div><div class="kpi-val kpi-val-sm" id="db-kpi-free">0 B</div></div>
+      </div>
+
+      <div class="grid-4 mt-12">
+        <div class="kpi"><div class="kpi-label">Total Revisions</div><div class="kpi-val kpi-val-sm" id="db-kpi-revs">0</div></div>
+        <div class="kpi"><div class="kpi-label">Avg / Max Rev Size</div><div class="kpi-val kpi-val-sm" id="db-kpi-avgmax">0 B</div></div>
+        <div class="kpi"><div class="kpi-label">Mobile PWA Access</div><div class="kpi-val kpi-val-sm" id="db-kpi-mobile">ALLOWED</div></div>
+        <div class="kpi"><div class="kpi-label">Banned Users / IPs</div><div class="kpi-val kpi-val-sm" id="db-kpi-bans">0 / 0</div></div>
+      </div>
+
+      <div class="grid-2 mt-16">
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <h3>14-Day Sync Activity</h3>
+              <div class="muted small">Daily encrypted snapshots &amp; backups (timestamps only)</div>
+            </div>
+          </div>
+          <div id="db-chart-activity" class="db-chart-host"></div>
+        </div>
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <h3>Storage Breakdown</h3>
+              <div class="muted small">Snapshots vs Backups vs SQLite DB vs Disk Free</div>
+            </div>
+          </div>
+          <div id="db-chart-donut" class="db-donut-host"></div>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Per-User Storage Visual</h3>
+            <div class="muted small">Stacked storage bars per account (Snapshots • Backups • Attachments)</div>
+          </div>
+        </div>
+        <div id="db-chart-users" class="db-user-bars"></div>
       </div>
 
       <div class="grid-2 mt-16">

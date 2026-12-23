@@ -293,12 +293,46 @@
   async function loadAdmin() {
     if (!state.token || !state.me || state.me.role !== "admin") return;
     loadUpdaterStatus(false);
-    const [ovRes, uRes, aRes, sRes] = await Promise.all([
+    const [ovRes, uRes, aRes, sRes, mbRes, ipRes] = await Promise.all([
       api("GET", "/sync/v1/admin/overview"),
       api("GET", "/sync/v1/admin/users"),
       api("GET", "/sync/v1/admin/audit"),
       api("GET", "/sync/v1/admin/settings"),
+      api("GET", "/sync/v1/admin/mobile-access"),
+      api("GET", "/sync/v1/admin/ip-bans"),
     ]);
+    if (mbRes.ok) {
+      const blocked = Boolean(mbRes.data.mobile_blocked);
+      const badge = el("adm-mobile-badge");
+      const btn = el("btn-adm-mobile-toggle");
+      badge.textContent = blocked ? "BLOCKED" : "ALLOWED";
+      badge.className = "badge " + (blocked ? "badge-red" : "badge-green");
+      btn.textContent = blocked ? "Allow Mobile Access" : "Block Mobile Access";
+      btn.className = "btn btn-sm " + (blocked ? "btn-primary" : "btn-danger");
+      btn.dataset.nextBlocked = blocked ? "0" : "1";
+    }
+    if (ipRes.ok) {
+      const bans = ipRes.data.ip_bans || [];
+      el("adm-ipban-count").textContent = String(bans.length);
+      el("adm-ipban-tbody").innerHTML = bans.length
+        ? bans.map((b) => (
+            "<tr>" +
+            '<td class="mono">' + esc(b.ip_address) + "</td>" +
+            '<td class="muted small">' + esc(b.reason || "—") + "</td>" +
+            '<td class="mono small muted">' + esc(fmtTime(b.created_at)) + "</td>" +
+            '<td class="right"><button type="button" class="btn btn-ghost btn-xs" data-ipban-del="' + esc(b.id) + '">Unban IP</button></td>' +
+            "</tr>"
+          )).join("")
+        : '<tr><td colspan="4" class="muted">No IP addresses banned.</td></tr>';
+      el("adm-ipban-tbody").querySelectorAll("[data-ipban-del]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const dr = await api("DELETE", "/sync/v1/admin/ip-bans/" + encodeURIComponent(btn.dataset.ipbanDel));
+          if (!dr.ok) return showAlert(dr.data.error || "Could not unban IP.", "danger");
+          showAlert("IP unbanned.", "secure");
+          loadAdmin();
+        });
+      });
+    }
     if (sRes.ok && sRes.data.settings) {
       const s = sRes.data.settings;
       el("adm-quota-mb").value = String(s.default_quota_mb);
@@ -331,15 +365,26 @@
         if (u.status === "pending") {
           btns.push('<button type="button" class="btn btn-primary btn-xs" data-adm-act="approve" data-adm-uid="' + esc(u.id) + '">Approve</button>');
           btns.push('<button type="button" class="btn btn-danger btn-xs" data-adm-act="reject" data-adm-uid="' + esc(u.id) + '">Reject</button>');
+        } else if (u.is_banned || u.status === "banned") {
+          btns.push('<button type="button" class="btn btn-primary btn-xs" data-adm-act="unban" data-adm-uid="' + esc(u.id) + '">Unban</button>');
         } else if (u.status === "disabled" || u.status === "rejected") {
           btns.push('<button type="button" class="btn btn-ghost btn-xs" data-adm-act="enable" data-adm-uid="' + esc(u.id) + '">Enable</button>');
         } else if (u.status === "approved" && u.role !== "admin") {
           btns.push('<button type="button" class="btn btn-danger btn-xs" data-adm-act="disable" data-adm-uid="' + esc(u.id) + '">Disable</button>');
         }
+        btns.push('<button type="button" class="btn btn-ghost btn-xs" data-adm-perms="' + esc(u.id) + '">Perms</button>');
+        if (u.role !== "admin" && !(u.is_banned || u.status === "banned")) {
+          btns.push('<button type="button" class="btn btn-danger btn-xs" data-adm-ban="' + esc(u.id) + '" data-adm-ban-name="' + esc(u.username) + '" data-adm-ban-ip="' + esc(u.last_ip || "") + '">Ban</button>');
+        }
         btns.push('<button type="button" class="btn btn-ghost btn-xs" data-adm-act="revoke-sessions" data-adm-uid="' + esc(u.id) + '">Revoke All</button>');
+        const pBadges = [];
+        if (u.can_sync === 0) pBadges.push("no-sync");
+        if (u.can_mobile === 0) pBadges.push("no-mobile");
+        if (u.can_backup === 0) pBadges.push("no-backup");
+        const metaLine = [u.last_ip ? ("IP " + u.last_ip) : "", pBadges.length ? pBadges.join(" · ") : ""].filter(Boolean).join(" • ");
         return (
           "<tr>" +
-          "<td><strong>" + esc(u.username) + "</strong></td>" +
+          "<td><strong>" + esc(u.username) + "</strong>" + (metaLine ? '<div class="muted small mono">' + esc(metaLine) + "</div>" : "") + "</td>" +
           '<td><span class="badge ' + (u.role === "admin" ? "badge-blue" : "badge-neutral") + '">' + esc(u.role) + "</span></td>" +
           '<td><span class="' + badgeClassForStatus(u.status) + '">' + esc(u.status) + "</span></td>" +
           '<td class="right mono">' + esc(u.active_devices) + "</td>" +
@@ -349,6 +394,32 @@
           "</tr>"
         );
       }).join("");
+
+      el("adm-users-tbody").querySelectorAll("[data-adm-perms]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const u = users.find((x) => String(x.id) === String(btn.dataset.admPerms));
+          if (!u) return;
+          editingPermsUid = String(u.id);
+          el("adm-pe-title").textContent = 'Permissions for "' + u.username + '"';
+          el("adm-pe-role").value = u.role || "user";
+          el("adm-pe-sync").checked = u.can_sync !== 0;
+          el("adm-pe-mobile").checked = u.can_mobile !== 0;
+          el("adm-pe-backup").checked = u.can_backup !== 0;
+          el("adm-perms-editor").classList.remove("hidden");
+        });
+      });
+      el("adm-users-tbody").querySelectorAll("[data-adm-ban]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const reason = window.prompt('Ban reason for "' + btn.dataset.admBanName + '" (optional):', "Policy violation");
+          if (reason === null) return;
+          const lastIp = btn.dataset.admBanIp;
+          const banIp = lastIp ? window.confirm("Also ban their last IP (" + lastIp + ")?") : false;
+          const r = await api("POST", "/sync/v1/admin/users/" + encodeURIComponent(btn.dataset.admBan) + "/ban", { reason, ban_ip: banIp });
+          if (!r.ok) return showAlert(r.data.error || "Ban failed.", "danger");
+          showAlert("User banned & sessions revoked.", "secure");
+          await loadAdmin();
+        });
+      });
 
       el("panel-admin").querySelectorAll("[data-adm-act]").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -388,6 +459,82 @@
     el("db-kpi-stored").textContent = fmtBytes(d.totals.stored_bytes);
     el("db-kpi-baks").textContent = d.db.backups_dir_count + " (" + fmtBytes(d.db.backups_dir_bytes) + ")";
     el("db-kpi-free").textContent = fmtBytes(d.disk.free_bytes) + (d.disk.total_bytes ? " / " + fmtBytes(d.disk.total_bytes) : "");
+    el("db-kpi-revs").textContent = String(d.totals.total_revs || 0);
+    el("db-kpi-avgmax").textContent = fmtBytes(d.totals.avg_blob_bytes || 0) + " / " + fmtBytes(d.totals.max_blob_bytes || 0);
+    el("db-kpi-mobile").textContent = d.totals.mobile_blocked ? "BLOCKED" : "ALLOWED";
+    el("db-kpi-bans").textContent = String(d.totals.banned_users || 0) + " / " + String(d.totals.ip_bans_count || 0);
+
+    // 14-day activity bar chart (DOM-driven — zero inline style attributes for strict CSP)
+    const actDays = d.activity_14d || [];
+    const maxAct = Math.max(1, ...actDays.map((x) => (x.blobs || 0) + (x.backups || 0)));
+    const actHost = el("db-chart-activity");
+    actHost.innerHTML = actDays.map((x) => {
+      const total = (x.blobs || 0) + (x.backups || 0);
+      const pct = total ? Math.max(8, Math.round((total / maxAct) * 100)) : 3;
+      return '<div class="db-act-col" title="' + esc(x.date + ": " + x.blobs + " rev, " + x.backups + " backup") + '">' +
+        '<div class="db-act-bar' + (total ? "" : " empty") + '" data-h="' + pct + '"></div>' +
+        '<div class="db-act-lbl">' + esc(x.label.slice(3)) + "</div></div>";
+    }).join("");
+    actHost.querySelectorAll("[data-h]").forEach((bar) => { bar.style.height = bar.dataset.h + "%"; });
+
+    // Storage breakdown legend & SVG donut
+    const segs = [
+      { label: "Snapshots", bytes: Number(d.totals.blob_bytes || 0), color: "#00c805", cls: "db-swatch-blob" },
+      { label: "Cloud Backups", bytes: Number(d.totals.backup_bytes || 0), color: "#3b82f6", cls: "db-swatch-bak" },
+      { label: "Attachments", bytes: Number(d.totals.attachment_bytes || 0), color: "#f5b942", cls: "db-swatch-att" },
+      { label: "SQLite DB", bytes: Number(d.db.total_db_files_bytes || 0), color: "#a78bfa", cls: "db-swatch-db" },
+    ];
+    const sumSeg = Math.max(1, segs.reduce((s, x) => s + x.bytes, 0));
+    const donutHost = el("db-chart-donut");
+    donutHost.innerHTML = "";
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 120 120");
+    svg.setAttribute("width", "124");
+    svg.setAttribute("height", "124");
+    const r = 46, circ = 2 * Math.PI * r;
+    let offset = 0;
+    const bgRing = document.createElementNS(ns, "circle");
+    bgRing.setAttribute("cx", "60"); bgRing.setAttribute("cy", "60"); bgRing.setAttribute("r", String(r));
+    bgRing.setAttribute("fill", "none"); bgRing.setAttribute("stroke", "rgba(255,255,255,0.08)"); bgRing.setAttribute("stroke-width", "14");
+    svg.appendChild(bgRing);
+    segs.forEach((seg) => {
+      if (seg.bytes <= 0) return;
+      const len = (seg.bytes / sumSeg) * circ;
+      const c = document.createElementNS(ns, "circle");
+      c.setAttribute("cx", "60"); c.setAttribute("cy", "60"); c.setAttribute("r", String(r));
+      c.setAttribute("fill", "none"); c.setAttribute("stroke", seg.color); c.setAttribute("stroke-width", "14");
+      c.setAttribute("stroke-dasharray", len.toFixed(2) + " " + circ.toFixed(2));
+      c.setAttribute("stroke-dashoffset", (-offset).toFixed(2));
+      c.setAttribute("transform", "rotate(-90 60 60)");
+      svg.appendChild(c);
+      offset += len;
+    });
+    donutHost.appendChild(svg);
+    const leg = document.createElement("div");
+    leg.className = "db-donut-legend";
+    leg.innerHTML = segs.map((s) => (
+      '<div class="db-donut-row"><span class="db-swatch ' + s.cls + '"></span><span>' + esc(s.label) + ':</span><strong class="mono">' + esc(fmtBytes(s.bytes)) + "</strong></div>"
+    )).join("");
+    donutHost.appendChild(leg);
+
+    // Per-user stacked storage bars
+    const uList = d.users || [];
+    const maxU = Math.max(1, ...uList.map((u) => Number(u.used_bytes || 0)));
+    const uHost = el("db-chart-users");
+    uHost.innerHTML = uList.length ? uList.map((u) => {
+      const bp = ((Number(u.blob_bytes || 0) / maxU) * 100).toFixed(1);
+      const kp = ((Number(u.backup_bytes || 0) / maxU) * 100).toFixed(1);
+      const ap = ((Number(u.attachment_bytes || 0) / maxU) * 100).toFixed(1);
+      return '<div class="db-ubar-row">' +
+        '<div class="db-ubar-top"><strong>' + esc(u.username) + '</strong><span class="mono muted">' + esc(fmtBytes(u.used_bytes)) + " (" + esc(u.quota_pct) + "% of quota)</span></div>" +
+        '<div class="db-ubar-track">' +
+        '<span class="db-ubar-seg-blob" data-w="' + bp + '"></span>' +
+        '<span class="db-ubar-seg-bak" data-w="' + kp + '"></span>' +
+        '<span class="db-ubar-seg-att" data-w="' + ap + '"></span>' +
+        "</div></div>";
+    }).join("") : '<div class="muted small">No user storage data yet.</div>';
+    uHost.querySelectorAll("[data-w]").forEach((s) => { s.style.width = s.dataset.w + "%"; });
 
     el("db-file-path").textContent = d.db.path;
     el("db-journal").textContent = String(d.db.journal_mode || "—").toUpperCase();
@@ -516,6 +663,45 @@
   });
 
   let editingQuotaUid = "";
+  let editingPermsUid = "";
+  el("btn-adm-mobile-toggle").addEventListener("click", async () => {
+    const nextBlocked = el("btn-adm-mobile-toggle").dataset.nextBlocked === "1";
+    const msg = nextBlocked ? "Block ALL mobile PWA (/m/) & mobile sync traffic immediately?" : "Re-allow mobile PWA (/m/) & mobile sync traffic?";
+    if (!window.confirm(msg)) return;
+    const r = await api("PUT", "/sync/v1/admin/mobile-access", { blocked: nextBlocked });
+    if (!r.ok) return showAlert(r.data.error || "Could not update mobile access.", "danger");
+    showAlert("Mobile PWA access is now " + (r.data.mobile_blocked ? "BLOCKED." : "ALLOWED."), "secure");
+    loadAdmin();
+  });
+  el("btn-adm-pe-cancel").addEventListener("click", () => {
+    editingPermsUid = "";
+    el("adm-perms-editor").classList.add("hidden");
+  });
+  el("btn-adm-pe-save").addEventListener("click", async () => {
+    if (!editingPermsUid) return;
+    const r = await api("PUT", "/sync/v1/admin/users/" + encodeURIComponent(editingPermsUid) + "/permissions", {
+      role: el("adm-pe-role").value,
+      can_sync: el("adm-pe-sync").checked,
+      can_mobile: el("adm-pe-mobile").checked,
+      can_backup: el("adm-pe-backup").checked,
+    });
+    if (!r.ok) return showAlert(r.data.error || "Could not update permissions.", "danger");
+    showAlert("Updated user permissions!", "secure");
+    editingPermsUid = "";
+    el("adm-perms-editor").classList.add("hidden");
+    loadAdmin();
+  });
+  el("adm-ipban-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const ip = el("adm-ipban-ip").value.trim();
+    const reason = el("adm-ipban-reason").value.trim();
+    const r = await api("POST", "/sync/v1/admin/ip-bans", { ip_address: ip, reason });
+    if (!r.ok) return showAlert(r.data.error || "Could not ban IP.", "danger");
+    el("adm-ipban-ip").value = "";
+    el("adm-ipban-reason").value = "";
+    showAlert("Banned IP " + ip, "secure");
+    loadAdmin();
+  });
   document.querySelectorAll("[data-db-qe-preset]").forEach((btn) => {
     btn.addEventListener("click", () => { el("db-qe-mb").value = btn.dataset.dbQePreset; });
   });

@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "1.4"
+SERVER_VERSION = "1.5"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -180,8 +180,93 @@ class SyncStore:
                     created_at TEXT NOT NULL
                 )"""
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS ip_bans (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ip_address TEXT NOT NULL UNIQUE,
+                    reason TEXT DEFAULT '',
+                    banned_by INTEGER,
+                    created_at TEXT NOT NULL
+                )"""
+            )
+            # Safe additive migrations for v1.5 per-user permissions & bans
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+            for cname, cdef in (
+                ("can_sync", "INTEGER NOT NULL DEFAULT 1"),
+                ("can_mobile", "INTEGER NOT NULL DEFAULT 1"),
+                ("can_backup", "INTEGER NOT NULL DEFAULT 1"),
+                ("is_banned", "INTEGER NOT NULL DEFAULT 0"),
+                ("ban_reason", "TEXT DEFAULT ''"),
+                ("banned_at", "TEXT DEFAULT ''"),
+                ("last_ip", "TEXT DEFAULT ''"),
+            ):
+                if cname not in cols:
+                    conn.execute(f"ALTER TABLE users ADD COLUMN {cname} {cdef}")
         finally:
             conn.close()
+
+    def is_ip_banned(self, conn: sqlite3.Connection, ip_address: str) -> dict[str, Any] | None:
+        ip = (ip_address or "").strip()
+        if not ip:
+            return None
+        row = conn.execute("SELECT * FROM ip_bans WHERE ip_address = ? LIMIT 1", (ip,)).fetchone()
+        return dict(row) if row else None
+
+    def list_ip_bans(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
+        rows = conn.execute("SELECT * FROM ip_bans ORDER BY id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def ban_ip(self, conn: sqlite3.Connection, ip_address: str, reason: str = "", actor_id: int | None = None) -> dict[str, Any]:
+        ip = (ip_address or "").strip()[:64]
+        if not ip:
+            raise ValueError("IP address is required.")
+        ts = now_iso()
+        conn.execute(
+            """INSERT INTO ip_bans (ip_address, reason, banned_by, created_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(ip_address) DO UPDATE SET reason = excluded.reason, banned_by = excluded.banned_by, created_at = excluded.created_at""",
+            (ip, (reason or "").strip()[:160], actor_id, ts),
+        )
+        self.log_event(conn, "admin_ip_ban", actor_id, None, f"{ip} {reason[:60]}")
+        row = conn.execute("SELECT * FROM ip_bans WHERE ip_address = ?", (ip,)).fetchone()
+        return dict(row) if row else {}
+
+    def unban_ip(self, conn: sqlite3.Connection, ban_id: int) -> bool:
+        rc = conn.execute("DELETE FROM ip_bans WHERE id = ?", (int(ban_id),))
+        return int(rc.rowcount or 0) > 0
+
+    def get_user_permissions(self, conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
+        row = conn.execute(
+            "SELECT id, username, role, status, can_sync, can_mobile, can_backup, is_banned, ban_reason, banned_at, last_ip FROM users WHERE id = ?",
+            (int(user_id),),
+        ).fetchone()
+        if not row:
+            return {}
+        d = dict(row)
+        for k in ("can_sync", "can_mobile", "can_backup", "is_banned"):
+            d[k] = bool(d.get(k))
+        return d
+
+    def update_user_permissions(self, conn: sqlite3.Connection, user_id: int, updates: dict[str, Any], actor_id: int | None = None) -> dict[str, Any]:
+        cur = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
+        if not cur:
+            raise ValueError("User not found.")
+        role = str(updates.get("role") or cur["role"]).strip().lower()
+        if role not in ("user", "admin"):
+            raise ValueError("Role must be 'user' or 'admin'.")
+        if int(user_id) == actor_id and role != "admin":
+            raise ValueError("You cannot remove your own admin role.")
+        def _bf(key: str) -> int:
+            if key not in updates:
+                return int(cur[key] if cur[key] is not None else 1)
+            return 1 if updates[key] in (True, 1, "1", "true", "on") else 0
+        cs, cm, cb = _bf("can_sync"), _bf("can_mobile"), _bf("can_backup")
+        conn.execute(
+            "UPDATE users SET role = ?, can_sync = ?, can_mobile = ?, can_backup = ? WHERE id = ?",
+            (role, cs, cm, cb, int(user_id)),
+        )
+        self.log_event(conn, "admin_user_perms", actor_id, int(user_id), f"role={role} sync={cs} mobile={cm} backup={cb}")
+        return self.get_user_permissions(conn, int(user_id))
 
     def log_event(self, conn: sqlite3.Connection, event: str, actor_user_id: int | None = None, target_user_id: int | None = None, detail: str = "") -> None:
         # Strictly metadata only — never log plaintext payloads, passphrases, or tokens.
@@ -472,9 +557,32 @@ class SyncStore:
         page_count = int(conn.execute("PRAGMA page_count").fetchone()[0] or 0)
         freelist = int(conn.execute("PRAGMA freelist_count").fetchone()[0] or 0)
 
-        table_names = ["users", "sessions", "keystores", "sync_blobs", "sync_backups", "sync_attachments", "server_settings", "audit_log"]
+        table_names = ["users", "sessions", "keystores", "sync_blobs", "sync_backups", "sync_attachments", "ip_bans", "server_settings", "audit_log"]
         table_counts = {t: int(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]) for t in table_names}
         limits = self.get_settings(conn)
+
+        # 14-day metadata-only upload activity series
+        activity_14d: list[dict[str, Any]] = []
+        today_utc = dt.datetime.now(dt.timezone.utc).date()
+        day_map: dict[str, dict[str, Any]] = {}
+        for i in range(13, -1, -1):
+            iso = (today_utc - dt.timedelta(days=i)).isoformat()
+            entry = {"date": iso, "label": iso[5:], "blobs": 0, "backups": 0, "bytes": 0}
+            day_map[iso] = entry
+            activity_14d.append(entry)
+        cutoff_iso = (today_utc - dt.timedelta(days=13)).isoformat()
+        for r in conn.execute("SELECT substr(created_at, 1, 10) AS d, COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS sz FROM sync_blobs WHERE created_at >= ? GROUP BY d", (cutoff_iso,)).fetchall():
+            if r["d"] in day_map:
+                day_map[r["d"]]["blobs"] = int(r["cnt"])
+                day_map[r["d"]]["bytes"] += int(r["sz"])
+        for r in conn.execute("SELECT substr(created_at, 1, 10) AS d, COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS sz FROM sync_backups WHERE created_at >= ? GROUP BY d", (cutoff_iso,)).fetchall():
+            if r["d"] in day_map:
+                day_map[r["d"]]["backups"] = int(r["cnt"])
+                day_map[r["d"]]["bytes"] += int(r["sz"])
+        avg_blob_row = conn.execute("SELECT COALESCE(AVG(size_bytes), 0), COALESCE(MAX(size_bytes), 0), COUNT(*) FROM sync_blobs").fetchone()
+        avg_blob_bytes = int(avg_blob_row[0] or 0)
+        max_blob_bytes = int(avg_blob_row[1] or 0)
+        total_revs = int(avg_blob_row[2] or 0)
 
         now = now_iso()
         u_rows = conn.execute(
@@ -577,7 +685,15 @@ class SyncStore:
                 "backup_bytes": tot_bak,
                 "attachment_bytes": tot_att,
                 "stored_bytes": tot_blob + tot_bak + tot_att,
+                "total_revs": total_revs,
+                "avg_blob_bytes": avg_blob_bytes,
+                "max_blob_bytes": max_blob_bytes,
+                "mobile_blocked": self.is_mobile_blocked(conn),
+                "ip_bans_count": table_counts.get("ip_bans", 0),
+                "banned_users": sum(1 for u in per_user if u.get("status") == "banned"),
+                "pending_users": sum(1 for u in per_user if u.get("status") == "pending"),
             },
+            "activity_14d": activity_14d,
             "table_counts": table_counts,
             "users": per_user,
             "objects": items[:cap],
