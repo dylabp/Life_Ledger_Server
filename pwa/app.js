@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.11.0";
+  const PWA_VERSION = "3.12.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -148,7 +148,7 @@
       tabs: [
         ["divisions", "⊞", "Divisions"],
         ["today", "☀", "Today"],
-        ["data", "🗂", "Data"],
+        ["shopping", "🛒", "Shop"],
         ["more", "⋯", "More"],
       ],
     },
@@ -245,12 +245,12 @@
       group: "classic",
       label: "All Data Hub",
       icon: "🗂",
-      desc: "Classic data-first layout (Today, Data, Money, Tasks)",
+      desc: "Classic hub with quick Money, Tasks & Shop (Data lives inside More)",
       tabs: [
         ["today", "☀", "Today"],
-        ["data", "🗂", "Data"],
         ["money", "◈", "Money"],
         ["tasks", "☑", "Tasks"],
+        ["shopping", "🛒", "Shop"],
         ["more", "⋯", "More"],
       ],
     },
@@ -2392,6 +2392,7 @@
           </form>
         </div>
         ${!isStandaloneIOS() ? `<div class="m-card" style="font-size:12.5px"><div class="m-card-title">📲 Install on iPhone</div><div class="m-sec">Open in Safari → <strong>Share</strong> → <strong>Add to Home Screen</strong> for persistent encrypted offline storage.</div></div>` : ""}
+        <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong></div>
       </div>
     `;
   }
@@ -2423,6 +2424,7 @@
           </form>
           <button type="button" class="m-btn sm" id="m-unlock-signout">Sign Out / Switch Account</button>
         </div>
+        <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong></div>
       </div>
     `;
   }
@@ -3115,7 +3117,7 @@
       <header class="m-header">
         <div>
           <div class="m-header-title">${esc(title)}</div>
-          <div class="m-header-sub">${esc(preset.label)} • ${esc((state.auth && state.auth.username) || "")}</div>
+          <div class="m-header-sub">${esc(preset.label)} • ${esc((state.auth && state.auth.username) || "")} • v${PWA_VERSION}</div>
         </div>
         <div class="m-header-actions">
           ${state.tab !== "divisions" && readPref("hide_div_btn", "0") !== "1" ? `<button type="button" class="m-mode-chip" id="btn-hdr-div" title="Back to Divisions Home">⊞</button>` : ""}
@@ -3266,7 +3268,7 @@
           ${subs.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">${esc(s.next_due_date)}</div></div><strong class="m-num m-neg">${money(s.amount)}</strong></div>`).join("")}
         </div>
       ` : ""}
-      ${!advHome ? `<button type="button" class="m-btn sm" data-m-tab="data" style="width:100%">Browse All Data, Reports &amp; Tools →</button>` : `<button type="button" class="m-btn sm" id="btn-today-analytics" style="width:100%">📊 Open Full Analytics →</button>`}
+      ${!advHome ? `` : `<button type="button" class="m-btn sm" id="btn-today-analytics" style="width:100%">📊 Open Full Analytics →</button>`}
     `;
   }
 
@@ -3941,11 +3943,10 @@
         <div class="m-muted" style="font-size:12.5px">Pick a category first — just like Desktop Simplified Home.</div>
         ${dCfg.show_quick_bar !== false ? `
           <div class="m-chip-bar">
-            <button type="button" class="m-chip active" data-m-tab="everything">∞ Everything</button>
-            <button type="button" class="m-chip" data-m-tab="shopping">🛒 Shop</button>
-            <button type="button" class="m-chip" id="btn-div-ci">✓ Check-In</button>
+            <button type="button" class="m-chip active" id="btn-div-ci">✓ Check-In</button>
             <button type="button" class="m-chip" id="btn-div-dg">+ Round</button>
             <button type="button" class="m-chip" id="btn-div-run">+ Run</button>
+            <button type="button" class="m-chip" data-m-tab="shopping">🛒 Shop</button>
           </div>
         ` : ""}
       </div>
