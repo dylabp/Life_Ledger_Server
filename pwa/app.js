@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.13.0";
+  const PWA_VERSION = "3.14.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -140,11 +140,24 @@
   const CASH_TYPES = new Set(["checking", "savings", "deposit", "cash"]);
 
   const FOCUS_PRESETS = {
-    divisions: {
+    daily: {
       group: "main",
-      label: "Home",
+      label: "Daily Focus",
+      icon: "☀",
+      desc: "Default: Today, Shopping, Tasks, Meds & More",
+      tabs: [
+        ["today", "☀", "Today"],
+        ["shopping", "🛒", "Shop"],
+        ["tasks", "☑", "Tasks"],
+        ["meds", "💊", "Meds"],
+        ["more", "⋯", "More"],
+      ],
+    },
+    divisions: {
+      group: "hybrid",
+      label: "Home Grid",
       icon: "⊞",
-      desc: "Default start — pick a life area to open",
+      desc: "Pick a life area from a clean tile grid",
       tabs: [
         ["divisions", "⊞", "Home"],
         ["today", "☀", "Today"],
@@ -181,8 +194,8 @@
     all: {
       group: "classic",
       label: "All-Around Hub",
-      icon: "☀",
-      desc: "Direct tabs for Today, Money, Shop & Tasks",
+      icon: "◈",
+      desc: "Today, Money, Shop & Tasks",
       tabs: [
         ["today", "☀", "Today"],
         ["money", "◈", "Money"],
@@ -495,9 +508,9 @@
     bioUnlocked: false,
     bioErr: "",
     hiddenAt: 0,
-    focus: FOCUS_PRESETS[readPref("focus", "divisions")] ? readPref("focus", "divisions") : "divisions",
+    focus: FOCUS_PRESETS[readPref("focus", "daily")] ? readPref("focus", "daily") : "daily",
     mode: MODE_LIST.includes(readPref("mode", "basic")) ? readPref("mode", "basic") : "basic",
-    tab: "divisions",
+    tab: "today",
     authMode: "login",
     authMsg: "",
     authErr: "",
@@ -3105,7 +3118,14 @@
     const t = state.tab;
     if (t === "divisions") return state.activeDivision ? state.activeDivision : "Home";
     if (t === "more") {
-      const mMap = { focus: "App Focus & Bar", data: "Data & Reports", appearance: "Appearance", account: "Account & Security", notes: "Notes" };
+      const mMap = {
+        settings: "Settings",
+        focus: "Layouts & Tabs",
+        data: "Data & Reports",
+        appearance: "Appearance",
+        account: "Account & Security",
+        notes: "Notes",
+      };
       return mMap[state.moreSub] || "More";
     }
     const map = {
@@ -3120,10 +3140,7 @@
   }
 
   function renderHeader() {
-    const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.divisions;
     const title = headerTitleForState();
-    const curPk = activePresetKeyForTab(state.tab);
-    const curDepth = (getPresetCfg(curPk).depth === "advanced" || getPresetCfg(curPk).depth === "analyst") ? "Adv" : "Basic";
     const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict") ? "err" : "";
     const chipTxt = state.syncBusy ? "…" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
     const connBanner = state.connState === "offline"
@@ -3135,11 +3152,9 @@
       <header class="m-header">
         <div class="m-header-left">
           <div class="m-header-title">${esc(title)}</div>
-          <div class="m-header-sub">${esc(preset.label)} • ${esc((state.auth && state.auth.username) || "")} • v${PWA_VERSION}</div>
+          <div class="m-header-sub">${esc((state.auth && state.auth.username) || "LifeLedger")} • v${PWA_VERSION}</div>
         </div>
         <div class="m-header-actions">
-          ${state.tab !== "divisions" && readPref("hide_div_btn", "0") !== "1" ? `<button type="button" class="m-mode-chip" id="btn-hdr-div" title="Go to Home">⊞</button>` : ""}
-          <button type="button" class="m-mode-chip" id="btn-mode-chip" title="Preset Basic/Advanced &amp; Layout">⚙ ${esc(curDepth)}</button>
           <button type="button" class="m-sync-chip" id="btn-top-sync"><span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span></button>
         </div>
       </header>
@@ -3156,7 +3171,8 @@
         <div class="m-field"><label>Your Name</label><input class="m-input" name="userName" value="${esc((state.auth && state.auth.username) || "You")}" required /></div>
         <div class="m-field"><label>Starter Preset</label>
           <select class="m-select" name="preset">
-            <option value="divisions">⊞ Home (Default — Choose a Life Area First)</option>
+            <option value="daily">☀ Daily Focus (Default — Today, Shop, Tasks, Meds &amp; More)</option>
+            <option value="divisions">⊞ Home Grid (Choose a Life Area First)</option>
             <option value="div_hybrid">✦ Home + Hub Mix (Home + Today, Money &amp; Shop)</option>
             <option value="div_sports">🏅 Home + Sports Mix (Home + Disc Golf &amp; Running)</option>
             <option value="all">☀ All-Around Hub (Direct Tabs)</option>
@@ -3232,28 +3248,58 @@
     const rPct = routines.length ? Math.round((rDoneCnt / routines.length) * 100) : 0;
     const advHome = isPresetAdv("all") || isAnalyst();
     const hCfg = getPresetCfg("all");
-    const remsDue = tbl("reminders").filter((r) => !Number(r.is_completed) && (!r.due_date || r.due_date <= td)).slice(0, advHome ? 6 : 3);
-    const subs = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.next_due_date && s.next_due_date <= td).slice(0, 4);
+    const remsDue = tbl("reminders").filter((r) => !Number(r.is_completed) && (!r.due_date || r.due_date <= td)).slice(0, advHome ? 6 : 4);
+    const subsDue = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.active !== 0 && s.next_due_date && s.next_due_date <= new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)).slice(0, 4);
+    const medsAct = tbl("medications").filter((m) => m.active !== 0 && m.is_active !== 0);
+    const medLogsTd = tbl("medication_logs").filter((l) => String(l.log_date || "").slice(0, 10) === td && l.status === "taken");
+    const medTakenSet = new Set(medLogsTd.map((l) => String(l.medication_id)));
+    const shopOpenCnt = tbl("shopping_items").filter((i) => !Number(i.is_checked)).length;
+    const cashAccs = net.accounts.filter((a) => CASH_TYPES.has(String(a.type || "").toLowerCase())).slice(0, 3);
 
     return `
       ${state.syncState === "conflict" ? `<div class="m-banner err" id="btn-open-conflict" style="cursor:pointer">⚠ <strong>Sync conflict detected.</strong> Tap to resolve.</div>` : ""}
-      ${state.updateAvailable ? `<div class="m-banner ok" id="btn-apply-pwa-upd" style="cursor:pointer">✨ <strong>New iPhone app version ready.</strong> Tap to reload.</div>` : ""}
+      ${state.updateAvailable ? `<div class="m-banner ok" id="btn-apply-pwa-upd" style="cursor:pointer">✨ <strong>New app version ready.</strong> Tap to reload.</div>` : ""}
 
       <div class="m-card m-card-hero">
-        <div class="m-card-title"><span>Net Worth</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-ci">✓ Check-In</button></div>
+        <div class="m-card-title"><span>Financial Glimpse</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-ci">✓ Check-In</button></div>
         <div class="m-hero-val">${money(net.netWorth)}</div>
         <div class="m-kpi-row">
           <div class="m-kpi"><div class="m-kpi-lbl">Cash</div><div class="m-kpi-val m-pos">${money(net.cash)}</div></div>
           <div class="m-kpi"><div class="m-kpi-lbl">Debt</div><div class="m-kpi-val m-neg">${money(net.debt)}</div></div>
         </div>
+        ${cashAccs.length ? `<div style="display:flex;flex-direction:column;gap:2px;margin-top:4px;border-top:1px solid var(--border-subtle);padding-top:8px">
+          ${cashAccs.map((a) => `<div style="display:flex;justify-content:space-between;font-size:13px"><span class="m-sec">${esc(a.name)}</span><strong class="m-num">${money(a.balance)}</strong></div>`).join("")}
+        </div>` : ""}
+        <button type="button" class="m-btn sm" data-m-tab="money" style="margin-top:4px">View Accounts &amp; Balances ›</button>
       </div>
 
-      ${advHome && hCfg.show_cashflow !== false ? `
-        <div class="m-hstrip">
-          <div class="m-hstat"><div class="m-hstat-lbl">30d Income</div><div class="m-hstat-val m-pos">${money(fin.inc)}</div></div>
-          <div class="m-hstat"><div class="m-hstat-lbl">30d Spend</div><div class="m-hstat-val m-neg">${money(fin.exp)}</div></div>
-          <div class="m-hstat"><div class="m-hstat-lbl">Savings Rate</div><div class="m-hstat-val">${fin.savingsRate}%</div></div>
-          <div class="m-hstat"><div class="m-hstat-lbl">Routines</div><div class="m-hstat-val">${rPct}%</div></div>
+      ${subsDue.length ? `
+        <div class="m-card">
+          <div class="m-card-title"><span>↻ Due Soon (7d)</span><span class="m-pill amber">${subsDue.length}</span></div>
+          ${subsDue.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">Due ${esc(s.next_due_date)}</div></div><strong class="m-num m-neg">${money(s.amount)}</strong></div>`).join("")}
+        </div>
+      ` : ""}
+
+      <div class="m-card">
+        <div class="m-card-title"><span>☑ Reminders Due</span><button type="button" class="m-btn sm" style="min-height:30px;padding:3px 10px;font-size:12px" id="btn-quick-rem">+ Add</button></div>
+        ${remsDue.length ? remsDue.map((r) => `
+          <div class="m-row">
+            <div class="m-row-main" data-m-rem-edit="${esc(r.id)}" style="cursor:pointer"><div class="m-row-title">${esc(r.title)}</div><div class="m-row-sub">${r.due_date ? esc(r.due_date) : "Inbox"}${r.due_time ? ` • ${esc(r.due_time)}` : ""}</div></div>
+            <input type="checkbox" class="m-row-check" data-m-rem="${esc(r.id)}" />
+          </div>
+        `).join("") : `<div class="m-muted" style="font-size:13px">All caught up today! 🎉</div>`}
+      </div>
+
+      ${medsAct.length ? `
+        <div class="m-card">
+          <div class="m-card-title"><span>💊 Medications Today</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="meds">All ›</button></div>
+          ${medsAct.slice(0, 4).map((m) => {
+            const taken = medTakenSet.has(String(m.id));
+            return `<div class="m-row">
+              <div class="m-row-main"><div class="m-row-title">${esc(m.name)}</div><div class="m-row-sub">${esc(m.dosage || m.schedule_label || "Daily")}</div></div>
+              ${taken ? `<span class="m-pill green">Taken ✓</span>` : `<button type="button" class="m-btn primary sm" style="min-height:30px;padding:3px 11px;font-size:12px" data-m-med="${m.id}|taken">Take</button>`}
+            </div>`;
+          }).join("")}
         </div>
       ` : ""}
 
@@ -3263,30 +3309,14 @@
           <div class="m-progress"><span style="width:${rPct}%"></span></div>
           ${routines.slice(0, advHome ? 20 : 4).map((r) => `
             <label class="m-row" style="cursor:pointer">
-              <div class="m-row-main"><div class="m-row-title">${esc(r.icon || "🔁")} ${esc(r.name)}</div>${advHome ? `<div class="m-row-sub">${esc(r.time_of_day || "anytime")}${r.target_minutes ? ` • ~${r.target_minutes}m` : ""}</div>` : ""}</div>
+              <div class="m-row-main"><div class="m-row-title">${esc(r.icon || "🔁")} ${esc(r.name)}</div></div>
               <input type="checkbox" class="m-row-check" data-m-rt="${esc(r.id)}" ${rDoneMap[r.id] ? "checked" : ""} />
             </label>
           `).join("")}
         </div>
       ` : ""}
 
-      <div class="m-card">
-        <div class="m-card-title"><span>☑ Reminders Due</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-quick-rem">+ Add</button></div>
-        ${remsDue.length ? remsDue.map((r) => `
-          <div class="m-row">
-            <div class="m-row-main" data-m-rem-edit="${esc(r.id)}" style="cursor:pointer"><div class="m-row-title">${esc(r.title)}</div><div class="m-row-sub">${r.due_date ? esc(r.due_date) : "Inbox"}${r.due_time ? ` • ${esc(r.due_time)}` : ""}</div></div>
-            <input type="checkbox" class="m-row-check" data-m-rem="${esc(r.id)}" />
-          </div>
-        `).join("") : `<div class="m-muted" style="font-size:13px">All caught up today! 🎉</div>`}
-      </div>
-
-      ${subs.length && advHome && hCfg.show_bills_due !== false ? `
-        <div class="m-card">
-          <div class="m-card-title"><span>↻ Bills Due</span><span class="m-pill amber">${subs.length}</span></div>
-          ${subs.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">${esc(s.next_due_date)}</div></div><strong class="m-num m-neg">${money(s.amount)}</strong></div>`).join("")}
-        </div>
-      ` : ""}
-      ${!advHome ? `` : `<button type="button" class="m-btn sm" id="btn-today-analytics" style="width:100%">📊 Open Full Analytics →</button>`}
+      ${shopOpenCnt > 0 ? `<button type="button" class="m-btn" data-m-tab="shopping" style="justify-content:space-between"><span>🛒 Shopping List</span><span class="m-pill green">${shopOpenCnt} left ›</span></button>` : ""}
     `;
   }
 
@@ -3317,16 +3347,7 @@
     const maxCat = fin.topCats.length ? Math.max(...fin.topCats.map(([, a]) => a), 1) : 1;
     return `
       <div class="m-card m-card-hero">
-        <div class="m-card-title">
-          <span>Net Worth</span>
-          <div style="display:flex;gap:6px;align-items:center">
-            <div class="m-depth-toggle">
-              <button type="button" class="${!adv ? "active" : ""}" data-quick-depth="finance|basic">Basic</button>
-              <button type="button" class="${adv ? "active" : ""}" data-quick-depth="finance|advanced">Adv</button>
-            </div>
-            <button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-open-preset-cfg="finance">⚙</button>
-          </div>
-        </div>
+        <div class="m-card-title"><span>Net Worth</span></div>
         <div class="m-hero-val">${money(net.netWorth)}</div>
         <div class="m-kpi-row">
           <div class="m-kpi"><div class="m-kpi-lbl">Cash</div><div class="m-kpi-val m-pos">${money(net.cash)}</div></div>
@@ -3609,16 +3630,11 @@
             <button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>
             <button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>
           </div>
-          <div class="m-depth-toggle">
-            <button type="button" class="${!adv ? "active" : ""}" data-quick-depth="disc_golf|basic">Basic</button>
-            <button type="button" class="${adv ? "active" : ""}" data-quick-depth="disc_golf|advanced">Adv</button>
-          </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button type="button" class="m-btn primary sm" id="btn-dg-add">+ Round</button>
           <button type="button" class="m-btn sm" id="btn-dg-courses">📍 Courses (${courses.length})</button>
           <button type="button" class="m-btn sm" id="btn-dg-people">👥 People (${people.length})</button>
-          <button type="button" class="m-btn sm" data-open-preset-cfg="disc_golf">⚙</button>
         </div>
       </div>
     `;
@@ -3790,16 +3806,11 @@
             <button type="button" class="m-chip ${sub === "run_shoes" ? "active" : ""}" data-m-tab="run_shoes">Shoes (${shoes.length})</button>
             <button type="button" class="m-chip ${sub === "run_pbs" ? "active" : ""}" data-m-tab="run_pbs">PBs</button>
           </div>
-          <div class="m-depth-toggle">
-            <button type="button" class="${!adv ? "active" : ""}" data-quick-depth="running|basic">Basic</button>
-            <button type="button" class="${adv ? "active" : ""}" data-quick-depth="running|advanced">Adv</button>
-          </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button type="button" class="m-btn primary sm" id="btn-run-add">+ Run</button>
           <button type="button" class="m-btn sm" id="btn-run-people">👥 Buddies (${buddies.length})</button>
           <button type="button" class="m-btn sm" data-open-imp="gps">⇪ GPX</button>
-          <button type="button" class="m-btn sm" data-open-preset-cfg="running">⚙</button>
         </div>
       </div>
     `;
@@ -3942,7 +3953,6 @@
                 <div class="m-muted" style="font-size:11.5px">${esc(div.stat)} • ${esc(div.meta)}</div>
               </div>
             </div>
-            ${branchKey ? `<button type="button" class="m-btn sm" style="margin-top:4px" data-branch-focus="${branchKey}">Switch to Dedicated ${esc(div.key)} Layout →</button>` : ""}
           </div>
           <div class="m-card">
             <div class="m-card-title"><span>Choose a Tool</span></div>
@@ -3957,7 +3967,7 @@
     const dCfg = getPresetCfg("divisions");
     return `
       <div class="m-card m-card-hero">
-        <div class="m-card-title"><span>⊞ Life Areas</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-open-preset-cfg="divisions">⚙</button></div>
+        <div class="m-card-title"><span>⊞ Life Areas</span></div>
         <div class="m-muted" style="font-size:13px">Pick an area to jump in.</div>
         ${dCfg.show_quick_bar !== false ? `
           <div class="m-chip-bar">
@@ -4556,7 +4566,7 @@
     const sAdv = readPref("settings_adv", "0") === "1" || isAnalyst();
     const notes = tbl("notes").slice(0, 12);
     const stay = Boolean(state.auth && state.auth.stay_signed_in);
-    const curPreset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
+    const curPreset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.daily;
     const navLabels = getActiveNavTabs(state.focus).map(([, , lbl]) => lbl).join(", ");
     const connBadge = state.connState === "online"
       ? `<span class="m-pill green">Online</span>`
@@ -4567,12 +4577,13 @@
       : `<span class="m-pill neutral">Checking</span>`;
     const usageMb = state.storageInfo && state.storageInfo.usage ? (state.storageInfo.usage / 1048576).toFixed(2) + " MB" : "—";
     const srvUrl = `${window.location.origin}/sync/v1/health`;
-    const backBtn = `<button type="button" class="m-sub-back" data-more-sub="">‹ Back to More</button>`;
+    const backToMore = `<button type="button" class="m-sub-back" data-more-sub="">‹ More</button>`;
+    const backToSettings = `<button type="button" class="m-sub-back" data-more-sub="settings">‹ Settings</button>`;
     const depthBar = `
-      <div class="m-card" style="padding:10px 12px;flex-direction:row;align-items:center;justify-content:space-between">
+      <div class="m-card" style="padding:12px 14px;flex-direction:row;align-items:center;justify-content:space-between">
         <div>
           <div style="font-size:13.5px;font-weight:700">Settings Detail</div>
-          <div class="m-muted" style="font-size:11.5px">${sAdv ? "Showing all advanced controls" : "Clean view — easy to read"}</div>
+          <div class="m-muted" style="font-size:11.5px">${sAdv ? "Showing all advanced options" : "Simple, easy-to-read view"}</div>
         </div>
         <div class="m-depth-toggle">
           <button type="button" class="${!sAdv ? "active" : ""}" data-settings-depth="basic">Basic</button>
@@ -4580,8 +4591,42 @@
         </div>
       </div>`;
 
+    if (sub === "settings") {
+      return `${backToMore}${depthBar}
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="focus">
+            <span class="m-menu-ico">🧭</span>
+            <span class="m-menu-main"><div class="m-menu-title">Layouts &amp; Tabs</div><div class="m-menu-sub">${esc(curPreset.label)} • Bottom bar &amp; hide tabs</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="appearance">
+            <span class="m-menu-ico">🎨</span>
+            <span class="m-menu-main"><div class="m-menu-title">Appearance</div><div class="m-menu-sub">${sAdv ? "22 themes, colors, layouts & CSS" : "Themes, layout & text size"}</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="account">
+            <span class="m-menu-ico">🔒</span>
+            <span class="m-menu-main"><div class="m-menu-title">Account &amp; Security</div><div class="m-menu-sub">${sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup"}</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+        </div>
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" id="btn-more-people">
+            <span class="m-menu-ico">👥</span>
+            <span class="m-menu-main"><div class="m-menu-title">People &amp; Teammates</div><div class="m-menu-sub">${tbl("saved_people").length} saved for Disc Golf &amp; Running</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" id="btn-more-courses">
+            <span class="m-menu-ico">📍</span>
+            <span class="m-menu-main"><div class="m-menu-title">Disc Golf Courses</div><div class="m-menu-sub">${tbl("disc_golf_courses").length} saved course preset(s)</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+        </div>
+        <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong></div>`;
+    }
+
     if (sub === "focus") {
-      return `${backBtn}${depthBar}
+      return `${backToSettings}${depthBar}
         <div class="m-card">
           <div class="m-card-title"><span>🧭 Bottom Bar &amp; Hidden Tabs</span></div>
           <div class="m-row-sub">Active tabs: <strong>${esc(navLabels)}</strong></div>
@@ -4592,7 +4637,7 @@
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>🎯 Layouts</span></div>
-          <div class="m-row-sub">Start from <strong>Home</strong>, pick a Hybrid Mix, or jump straight into dedicated tabs.</div>
+          <div class="m-row-sub">Choose how your app is arranged. Changes apply quietly right away.</div>
           ${renderFocusPresetGroups(state.focus, "data-more-focus", true)}
           ${sAdv ? `
             <div class="m-field" style="margin-top:8px"><label>Global Data Depth</label>
@@ -4603,8 +4648,8 @@
           ` : ""}
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>🚀 Starter Setup &amp; Sample Data</span>${Starter && Starter.hasSampleData(state.snapshot) ? `<span class="m-pill amber">Sample Active</span>` : ""}</div>
-          <div class="m-grid-2">
+          <div class="m-card-title"><span>🚀 Setup &amp; Sample Data</span>${Starter && Starter.hasSampleData(state.snapshot) ? `<span class="m-pill amber">Sample Active</span>` : ""}</div>
+          <div class="m-btn-row">
             <button type="button" class="m-btn sm" id="btn-more-wizard">🚀 Start Fresh</button>
             <button type="button" class="m-btn sm" id="btn-more-sample">🧪 Load Sample</button>
           </div>
@@ -4613,7 +4658,7 @@
     }
 
     if (sub === "data") {
-      return `${backBtn}
+      return `${backToMore}
         <div class="m-menu-group">
           ${!isTabDisabled("data") ? `<button type="button" class="m-menu-row" id="btn-open-all-data">
             <span class="m-menu-ico">🗂</span>
@@ -4662,15 +4707,15 @@
     }
 
     if (sub === "notes") {
-      return `${backBtn}
+      return `${backToMore}
         <div class="m-card">
-          <div class="m-card-title"><span>✎ Notes</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-note-add">+ Note</button></div>
+          <div class="m-card-title"><span>✎ Notes</span><button type="button" class="m-btn primary sm" style="min-height:30px;padding:3px 11px;font-size:12px" id="btn-note-add">+ Note</button></div>
           ${notes.length ? notes.map((n) => `<div class="m-row" data-m-note-edit="${esc(n.id)}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(n.title || "Note")}</div><div class="m-row-sub">${esc((n.content || "").slice(0, 75))}</div></div></div>`).join("") : `<div class="m-muted" style="font-size:13px">No notes yet.</div>`}
         </div>`;
     }
 
     if (sub === "appearance") {
-      return `${backBtn}${depthBar}
+      return `${backToSettings}${depthBar}
         <div class="m-card">
           <div class="m-card-title"><span>🎨 Theme</span>${sAdv ? `<button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-reset-colors">Reset</button>` : ""}</div>
           <div class="m-theme-grid">
@@ -4678,6 +4723,16 @@
               <button type="button" class="m-theme-chip ${state.theme === k ? "active" : ""}" data-more-theme="${k}">
                 <span class="m-theme-dot" style="background:${color}"></span>
                 <span>${esc(lbl)}</span>
+              </button>
+            `).join("")}
+          </div>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🧩 App Layout</span></div>
+          <div class="m-focus-grid">
+            ${APP_LAYOUTS.map(([k, lbl, lbSub]) => `
+              <button type="button" class="m-focus-card ${readPref("app_layout", "airy_cards") === k ? "active" : ""}" data-app-layout="${k}">
+                <strong>${esc(lbl)}</strong><span>${esc(lbSub)}</span>
               </button>
             `).join("")}
           </div>
@@ -4695,18 +4750,7 @@
             </div>
           </div>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_fab" ${readPref("hide_fab", "0") === "1" ? "checked" : ""} /><span>Hide floating + button</span></label>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_div_btn" ${readPref("hide_div_btn", "0") === "1" ? "checked" : ""} /><span>Hide header ⊞ Home button</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom bar</span></label>
-        </div>
-        <div class="m-card">
-          <div class="m-card-title"><span>🧩 App Layout</span></div>
-          <div class="m-focus-grid">
-            ${APP_LAYOUTS.map(([k, lbl, lbSub]) => `
-              <button type="button" class="m-focus-card ${readPref("app_layout", "airy_cards") === k ? "active" : ""}" data-app-layout="${k}">
-                <strong>${esc(lbl)}</strong><span>${esc(lbSub)}</span>
-              </button>
-            `).join("")}
-          </div>
         </div>
         ${sAdv ? `
           <div class="m-card">
@@ -4728,8 +4772,8 @@
           <div class="m-card">
             <div class="m-card-title"><span>🧩 Layout Studio</span></div>
             <div class="m-grid-2">
-              <div class="m-field"><label>Card Gap: <strong id="m-lbl-gap">${esc(readPref("card_gap", "12"))}px</strong></label><input type="range" min="4" max="28" step="2" id="m-rng-gap" value="${esc(readPref("card_gap", "12"))}" /></div>
-              <div class="m-field"><label>Card Pad: <strong id="m-lbl-pad">${esc(readPref("card_pad", "14"))}px</strong></label><input type="range" min="6" max="28" step="2" id="m-rng-pad" value="${esc(readPref("card_pad", "14"))}" /></div>
+              <div class="m-field"><label>Card Gap: <strong id="m-lbl-gap">${esc(readPref("card_gap", "16"))}px</strong></label><input type="range" min="4" max="28" step="2" id="m-rng-gap" value="${esc(readPref("card_gap", "16"))}" /></div>
+              <div class="m-field"><label>Card Pad: <strong id="m-lbl-pad">${esc(readPref("card_pad", "18"))}px</strong></label><input type="range" min="6" max="28" step="2" id="m-rng-pad" value="${esc(readPref("card_pad", "18"))}" /></div>
             </div>
             <div class="m-field"><label>Corners</label><div class="m-seg-row">${[["6", "Sharp"], ["12", "Soft"], ["16", "Round"], ["24", "Pill"]].map(([v, lbl]) => `<button type="button" class="${readPref("radius", "16") === v ? "active" : ""}" data-pref-radius="${v}">${lbl}</button>`).join("")}</div></div>
             <div class="m-field"><label>Font</label><div class="m-seg-row">${[["system", "Sans"], ["rounded", "Round"], ["serif", "Serif"], ["mono", "Mono"]].map(([v, lbl]) => `<button type="button" class="${readPref("font_family", "system") === v ? "active" : ""}" data-pref-font="${v}">${lbl}</button>`).join("")}</div></div>
@@ -4750,14 +4794,14 @@
               ${(readJsonPref("saved_layouts", []) || []).map((l, i) => `<span class="m-saved-chip"><button type="button" style="background:none;border:none;color:var(--text);font-weight:700;cursor:pointer" data-m-load-ly="${i}">🧩 ${esc(l.name)}</button><button type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer" data-m-del-ly="${i}">×</button></span>`).join("")}
             </div>
           </div>
-        ` : `<div class="m-muted" style="text-align:center;font-size:12px">Switch Settings Detail to <strong>Advanced</strong> above for custom colors, layouts &amp; CSS.</div>`}`;
+        ` : ""}`;
     }
 
     if (sub === "account") {
-      return `${backBtn}${depthBar}
+      return `${backToSettings}${depthBar}
         <div class="m-card">
           <div class="m-card-title"><span>🔄 Account &amp; Sync</span>${connBadge}</div>
-          <div class="m-row-sub">Signed in as <strong>${esc((state.auth && state.auth.username) || "")}</strong> • App v${PWA_VERSION}</div>
+          <div class="m-row-sub">Signed in as <strong>${esc((state.auth && state.auth.username) || "")}</strong> • v${PWA_VERSION}</div>
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" id="btn-more-sync">↻ Sync Now</button>
             <button type="button" class="m-btn sm" id="btn-more-check-upd">✨ Check Update</button>
@@ -4789,7 +4833,7 @@
               <button type="button" class="m-btn sm" id="btn-more-pull">⬇ Force Pull</button>
             </div>
             <button type="button" class="m-btn primary sm" id="btn-more-retry-q">${state.dirty ? "↑ Push Pending Queue" : "↻ Sync Now"}</button>
-            <div style="font-size:11px;border-top:1px solid var(--border-subtle);padding-top:8px" class="m-muted">Health URL for uptime alerts: <code>${esc(srvUrl)}</code></div>
+            <div style="font-size:11px;border-top:1px solid var(--border-subtle);padding-top:8px" class="m-muted">Health URL: <code>${esc(srvUrl)}</code></div>
           </div>
           <div class="m-card">
             <div class="m-card-title"><span>🛠 Developer Mode</span><span class="m-pill amber">Advanced</span></div>
@@ -4799,61 +4843,66 @@
         ` : ""}`;
     }
 
-    // Root More / Settings Hub (clean, calm, scannable!)
+    // Root More tab — Everything else cleanly organized, with Settings pinned at the bottom!
     return `
-      <div class="m-card" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px">
-        <div style="min-width:0">
-          <div style="font-size:16px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc((state.auth && state.auth.username) || "LifeLedger")}</div>
-          <div class="m-muted" style="font-size:12px">${esc(curPreset.label)} • v${PWA_VERSION}</div>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
-          ${connBadge}
-          <button type="button" class="m-btn primary sm" id="btn-more-sync">↻ Sync</button>
-        </div>
-      </div>
-
-      ${depthBar}
-
       <div class="m-menu-group">
-        <button type="button" class="m-menu-row" data-more-sub="focus">
-          <span class="m-menu-ico">🧭</span>
-          <span class="m-menu-main"><div class="m-menu-title">App Focus &amp; Bottom Bar</div><div class="m-menu-sub">Preset, Basic/Advanced &amp; customize tabs</div></span>
+        ${!isTabDisabled("money") ? `<button type="button" class="m-menu-row" data-m-tab="money">
+          <span class="m-menu-ico">◈</span>
+          <span class="m-menu-main"><div class="m-menu-title">Money &amp; Accounts</div><div class="m-menu-sub">Full balances, transactions, bills &amp; goals</div></span>
           <span class="m-menu-chev">›</span>
-        </button>
-        <button type="button" class="m-menu-row" id="btn-more-people">
-          <span class="m-menu-ico">👥</span>
-          <span class="m-menu-main"><div class="m-menu-title">People &amp; Teammates</div><div class="m-menu-sub">${tbl("saved_people").length} saved for Disc Golf &amp; Running</div></span>
+        </button>` : ""}
+        ${!isTabDisabled("bills") ? `<button type="button" class="m-menu-row" data-m-tab="bills">
+          <span class="m-menu-ico">↻</span>
+          <span class="m-menu-main"><div class="m-menu-title">Bills &amp; Subscriptions</div><div class="m-menu-sub">Upcoming recurring charges</div></span>
           <span class="m-menu-chev">›</span>
-        </button>
-        <button type="button" class="m-menu-row" id="btn-more-courses">
-          <span class="m-menu-ico">📍</span>
-          <span class="m-menu-main"><div class="m-menu-title">Disc Golf Courses</div><div class="m-menu-sub">${tbl("disc_golf_courses").length} saved course preset(s)</div></span>
+        </button>` : ""}
+        ${!isTabDisabled("goals") ? `<button type="button" class="m-menu-row" data-m-tab="goals">
+          <span class="m-menu-ico">◎</span>
+          <span class="m-menu-main"><div class="m-menu-title">Savings Goals</div><div class="m-menu-sub">Track progress &amp; top ups</div></span>
           <span class="m-menu-chev">›</span>
-        </button>
+        </button>` : ""}
       </div>
 
       <div class="m-menu-group">
-        <button type="button" class="m-menu-row" data-more-sub="data">
-          <span class="m-menu-ico">🗂</span>
-          <span class="m-menu-main"><div class="m-menu-title">Data, Reports &amp; Everything</div><div class="m-menu-sub">All categories, charts, full archive, vault &amp; import</div></span>
+        ${!isTabDisabled("dg_rounds") ? `<button type="button" class="m-menu-row" data-m-tab="dg_rounds">
+          <span class="m-menu-ico">🥏</span>
+          <span class="m-menu-main"><div class="m-menu-title">Disc Golf</div><div class="m-menu-sub">Rounds, courses, teammates &amp; bag</div></span>
           <span class="m-menu-chev">›</span>
-        </button>
+        </button>` : ""}
+        ${!isTabDisabled("run_log") ? `<button type="button" class="m-menu-row" data-m-tab="run_log">
+          <span class="m-menu-ico">🏃</span>
+          <span class="m-menu-main"><div class="m-menu-title">Running</div><div class="m-menu-sub">Runs, shoes, buddies &amp; PBs</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>` : ""}
+        ${!isTabDisabled("routines") ? `<button type="button" class="m-menu-row" data-m-tab="routines">
+          <span class="m-menu-ico">🔁</span>
+          <span class="m-menu-main"><div class="m-menu-title">Routines</div><div class="m-menu-sub">Daily checklists &amp; timers</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>` : ""}
+        ${!isTabDisabled("wellness") ? `<button type="button" class="m-menu-row" data-m-tab="wellness">
+          <span class="m-menu-ico">♥</span>
+          <span class="m-menu-main"><div class="m-menu-title">Wellness &amp; Workouts</div><div class="m-menu-sub">Vitals, sleep, mood &amp; workouts</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>` : ""}
+      </div>
+
+      <div class="m-menu-group">
         <button type="button" class="m-menu-row" data-more-sub="notes">
           <span class="m-menu-ico">✎</span>
           <span class="m-menu-main"><div class="m-menu-title">Notes</div><div class="m-menu-sub">${tbl("notes").length} saved note(s)</div></span>
           <span class="m-menu-chev">›</span>
         </button>
+        <button type="button" class="m-menu-row" data-more-sub="data">
+          <span class="m-menu-ico">🗂</span>
+          <span class="m-menu-main"><div class="m-menu-title">Data, Reports &amp; Everything</div><div class="m-menu-sub">All categories, charts, vault &amp; import</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>
       </div>
 
       <div class="m-menu-group">
-        <button type="button" class="m-menu-row" data-more-sub="appearance">
-          <span class="m-menu-ico">🎨</span>
-          <span class="m-menu-main"><div class="m-menu-title">Appearance</div><div class="m-menu-sub">${sAdv ? "Themes, colors, layout & CSS" : "Theme, text size & spacing"}</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>
-        <button type="button" class="m-menu-row" data-more-sub="account">
-          <span class="m-menu-ico">🔒</span>
-          <span class="m-menu-main"><div class="m-menu-title">Account &amp; Security</div><div class="m-menu-sub">${sAdv ? "Sign-in, Face ID, devices, diagnostics & dev" : "Sign-in, Face ID & backup"}</div></span>
+        <button type="button" class="m-menu-row" data-more-sub="settings">
+          <span class="m-menu-ico">⚙</span>
+          <span class="m-menu-main"><div class="m-menu-title">Settings</div><div class="m-menu-sub">Layouts, tabs, themes, security &amp; v${PWA_VERSION}</div></span>
           <span class="m-menu-chev">›</span>
         </button>
       </div>
@@ -5501,7 +5550,7 @@
       b.onclick = () => { savePref("font_family", b.dataset.prefFont); applyAppearancePrefs(); render(); };
     });
     document.querySelectorAll("[data-app-layout]").forEach((b) => {
-      b.onclick = () => { savePref("app_layout", b.dataset.appLayout); applyAppearancePrefs(); toast("Layout updated 🧩"); render(); };
+      b.onclick = () => { savePref("app_layout", b.dataset.appLayout); applyAppearancePrefs(); render(); };
     });
     const mGap = document.getElementById("m-rng-gap");
     if (mGap) {
@@ -5658,7 +5707,6 @@
         savePref("focus", state.focus);
         const pr = FOCUS_PRESETS[state.focus];
         if (pr) state.tab = pr.tabs[0][0];
-        toast(`Layout: ${pr ? pr.label : state.focus}`);
         render();
       };
     });
