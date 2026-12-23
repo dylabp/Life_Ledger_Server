@@ -75,6 +75,7 @@ from .db import (
     DEFAULT_QUOTA_MB,
     SERVER_VERSION,
     SESSION_DAYS,
+    EXTENDED_SESSION_DAYS,
     SyncStore,
     hash_password,
     hash_token,
@@ -766,7 +767,9 @@ def make_handler(
                     raw_token = secrets.token_urlsafe(32)
                     t_hash = hash_token(raw_token)
                     ts = now_iso()
-                    exp = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=SESSION_DAYS)).isoformat(timespec="seconds")
+                    keep_signed_in = bool(body.get("keep_signed_in"))
+                    ttl_days = EXTENDED_SESSION_DAYS if keep_signed_in else SESSION_DAYS
+                    exp = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=ttl_days)).isoformat(timespec="seconds")
                     cur = conn.execute(
                         """INSERT INTO sessions (user_id, device_id, device_name, token_hash, created_at, last_seen_at, expires_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?)""",

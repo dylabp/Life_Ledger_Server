@@ -1384,3 +1384,74 @@ html[data-dev-layout="dense_data"] .m-hero-val { font-size: 24px; }
   text-overflow: ellipsis;
   max-width: 100%;
 }
+
+/* ---- v3.9.0: Clean iOS-Style Settings Sub-Menus & Bottom Bar Customizer ---- */
+.m-menu-group {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.m-menu-row {
+  width: 100%;
+  appearance: none;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.m-menu-row:last-child { border-bottom: none; }
+.m-menu-row:active { background: var(--surface-2); }
+.m-menu-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  flex-shrink: 0;
+}
+.m-menu-main {
+  flex: 1;
+  min-width: 0;
+}
+.m-menu-title {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.m-menu-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 1px;
+  line-height: 1.3;
+}
+.m-menu-chev {
+  color: var(--text-muted);
+  font-size: 18px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.m-sub-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  align-self: flex-start;
+}

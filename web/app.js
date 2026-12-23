@@ -1,9 +1,29 @@
-/* LifeLedger Zero-Knowledge Sync Server — Web Console (RAM-only token) */
+/* LifeLedger Zero-Knowledge Sync Server — Web Console */
 (function () {
   "use strict";
 
+  const TOKEN_KEY = "ll_srv_keep_token";
+  const KEEP_PREF_KEY = "ll_srv_keep_pref";
+  function readSavedToken() {
+    try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (_) { return ""; }
+  }
+  function saveLocalToken(tok, keep) {
+    try {
+      if (keep && tok) {
+        localStorage.setItem(TOKEN_KEY, tok);
+        localStorage.setItem(KEEP_PREF_KEY, "1");
+      } else {
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.setItem(KEEP_PREF_KEY, keep ? "1" : "0");
+      }
+    } catch (_) {}
+  }
+  function clearLocalToken() {
+    try { localStorage.removeItem(TOKEN_KEY); } catch (_) {}
+  }
+
   const state = {
-    token: "",
+    token: readSavedToken(),
     authMode: "login",
     me: null,
     health: null,
@@ -94,6 +114,8 @@
       : "Sign in to manage your active device sessions and storage usage.";
     el("auth-submit").textContent = isReg ? "Request Account" : "Sign In";
     el("auth-password").setAttribute("autocomplete", isReg ? "new-password" : "current-password");
+    const keepRow = el("auth-keep-row");
+    if (keepRow) keepRow.style.display = isReg ? "none" : "flex";
   }
 
   function badgeClassForStatus(st) {
@@ -135,6 +157,7 @@
     if (meRes.status === 401) {
       state.token = "";
       state.me = null;
+      clearLocalToken();
       showAlert("Your session expired or was revoked. Please sign in again.", "warn");
       return loadAccount();
     }
@@ -840,6 +863,7 @@
     }
     state.token = "";
     state.me = null;
+    clearLocalToken();
     showAlert("Signed out.", "info");
     loadAccount();
   });
@@ -859,16 +883,20 @@
         if (res.data.status === "approved") setAuthMode("login");
         el("auth-password").value = "";
       } else {
+        const keepCb = el("auth-keep-signed-in");
+        const keep = Boolean(keepCb && keepCb.checked);
         const res = await api("POST", "/sync/v1/auth/login", {
           username,
           password,
           device_name: "Web Console",
+          keep_signed_in: keep,
         });
         if (res.status === 403) return showAlert(res.data.error || "Account not approved.", "warn");
         if (!res.ok) return showAlert(res.data.error || "Sign-in failed.", "danger");
         state.token = res.data.token || "";
+        saveLocalToken(state.token, keep);
         el("auth-password").value = "";
-        showAlert("Signed in as " + ((res.data.user && res.data.user.username) || username) + ".", "secure");
+        showAlert("Signed in as " + ((res.data.user && res.data.user.username) || username) + (keep ? " (kept signed in locally)." : "."), "secure");
         await loadAccount();
       }
     } finally {
@@ -876,6 +904,10 @@
     }
   });
 
+  const initKeep = el("auth-keep-signed-in");
+  if (initKeep) {
+    try { initKeep.checked = localStorage.getItem(KEEP_PREF_KEY) === "1" || Boolean(readSavedToken()); } catch (_) {}
+  }
   loadHealth();
   loadAccount();
 })();

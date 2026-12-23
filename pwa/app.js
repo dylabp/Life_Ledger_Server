@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.8.0";
+  const PWA_VERSION = "3.9.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -141,7 +141,6 @@
         ["shopping", "🛒", "Shop"],
         ["tasks", "☑", "Tasks"],
         ["more", "⋯", "More"],
-        ["everything", "∞", "Everything"],
       ],
     },
     divisions: {
@@ -153,7 +152,6 @@
         ["today", "☀", "Today"],
         ["data", "🗂", "Data"],
         ["more", "⋯", "More"],
-        ["everything", "∞", "Everything"],
       ],
     },
     finance: {
@@ -166,7 +164,6 @@
         ["bills", "↻", "Bills"],
         ["goals", "◎", "Goals"],
         ["more", "⋯", "More"],
-        ["everything", "∞", "Everything"],
       ],
     },
     disc_golf: {
@@ -178,7 +175,6 @@
         ["dg_bag", "🎒", "Bag"],
         ["dg_pbs", "🏆", "Stats"],
         ["more", "⋯", "More"],
-        ["everything", "∞", "Everything"],
       ],
     },
     running: {
@@ -190,7 +186,6 @@
         ["run_shoes", "👟", "Shoes"],
         ["run_pbs", "🏆", "PBs"],
         ["more", "⋯", "More"],
-        ["everything", "∞", "Everything"],
       ],
     },
     health: {
@@ -203,7 +198,6 @@
         ["meds", "💊", "Meds"],
         ["wellness", "♥", "Wellness"],
         ["more", "⋯", "More"],
-        ["everything", "∞", "Everything"],
       ],
     },
     desktop_all: {
@@ -212,14 +206,109 @@
       desc: "Every synced LifeLedger category in one place",
       tabs: [
         ["today", "☀", "Today"],
-        ["data", "🗂", "All Data"],
+        ["data", "🗂", "Data"],
         ["money", "◈", "Money"],
         ["tasks", "☑", "Tasks"],
         ["more", "⋯", "More"],
-        ["everything", "∞", "Everything"],
       ],
     },
   };
+
+  const ALL_MOBILE_TABS = [
+    ["today", "☀", "Today"],
+    ["divisions", "⊞", "Divisions"],
+    ["money", "◈", "Money"],
+    ["bills", "↻", "Bills"],
+    ["goals", "◎", "Goals"],
+    ["shopping", "🛒", "Shop"],
+    ["tasks", "☑", "Tasks"],
+    ["routines", "🔁", "Routines"],
+    ["meds", "💊", "Meds"],
+    ["wellness", "♥", "Wellness"],
+    ["dg_rounds", "🥏", "Rounds"],
+    ["dg_bag", "🎒", "Bag"],
+    ["dg_pbs", "🏆", "DG Stats"],
+    ["run_log", "🏃", "Runs"],
+    ["run_shoes", "👟", "Shoes"],
+    ["run_pbs", "🏆", "Run PBs"],
+    ["data", "🗂", "Data"],
+    ["analytics", "📊", "Analytics"],
+    ["everything", "∞", "Everything"],
+    ["more", "⋯", "More"],
+  ];
+
+  function getActiveNavTabs(focusKey) {
+    const fk = focusKey || state.focus || "all";
+    const savedMap = readJsonPref("custom_nav_map", {}) || {};
+    const custom = savedMap[fk];
+    if (Array.isArray(custom) && custom.length) {
+      const lookup = {};
+      ALL_MOBILE_TABS.forEach((t) => { lookup[t[0]] = t; });
+      const resolved = custom.map((k) => lookup[k]).filter(Boolean);
+      if (resolved.length) return resolved;
+    }
+    return (FOCUS_PRESETS[fk] || FOCUS_PRESETS.all).tabs;
+  }
+
+  function saveCustomNavTabs(focusKey, keys) {
+    const fk = focusKey || state.focus || "all";
+    const savedMap = readJsonPref("custom_nav_map", {}) || {};
+    if (!keys || !keys.length) delete savedMap[fk];
+    else savedMap[fk] = keys.slice(0, 6);
+    saveJsonPref("custom_nav_map", savedMap);
+  }
+
+  function openNavEditorSheet() {
+    const fk = state.focus || "all";
+    const pLabel = (FOCUS_PRESETS[fk] && FOCUS_PRESETS[fk].label) || "Current Preset";
+    let selected = getActiveNavTabs(fk).map(([k]) => k);
+    const renderEditor = () => {
+      const lookup = {};
+      ALL_MOBILE_TABS.forEach((t) => { lookup[t[0]] = t; });
+      const available = ALL_MOBILE_TABS.filter(([k]) => !selected.includes(k));
+      openSheet(`
+        <h3>🧭 Customize Bottom Bar</h3>
+        <div class="m-muted" style="font-size:12px">Pick 3–5 tabs for <strong>${esc(pLabel)}</strong>. Keep "More" enabled so Settings stays one tap away.</div>
+        <div class="m-an-subhdr">Active Bottom Tabs (${selected.length}/6)</div>
+        <div style="display:flex;flex-direction:column;gap:6px;max-height:30dvh;overflow-y:auto">
+          ${selected.map((k, idx) => {
+            const t = lookup[k] || [k, "•", k];
+            return `<div class="m-row" style="background:var(--surface-2);border-radius:10px;padding:7px 10px;border:none">
+              <div class="m-row-main"><strong style="font-size:13.5px">${t[1]} ${esc(t[2])}</strong></div>
+              <div style="display:flex;gap:4px">
+                ${idx > 0 ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" data-nav-up="${idx}">↑</button>` : ""}
+                ${idx < selected.length - 1 ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" data-nav-dn="${idx}">↓</button>` : ""}
+                ${selected.length > 2 ? `<button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 8px" data-nav-rm="${esc(k)}">✕</button>` : ""}
+              </div>
+            </div>`;
+          }).join("")}
+        </div>
+        <div class="m-an-subhdr">Add a Tab</div>
+        <div class="m-chip-bar" style="flex-wrap:wrap;overflow:visible">
+          ${available.map(([k, ico, lbl]) => `<button type="button" class="m-chip" data-nav-add="${esc(k)}">+ ${ico} ${esc(lbl)}</button>`).join("")}
+        </div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="btn-nav-reset">Reset Default</button>
+          <button type="button" class="m-btn primary" id="btn-nav-save">Save Bar</button>
+        </div>
+      `);
+      document.querySelectorAll("[data-nav-up]").forEach((b) => {
+        b.onclick = () => { const i = Number(b.dataset.navUp); [selected[i - 1], selected[i]] = [selected[i], selected[i - 1]]; renderEditor(); };
+      });
+      document.querySelectorAll("[data-nav-dn]").forEach((b) => {
+        b.onclick = () => { const i = Number(b.dataset.navDn); [selected[i + 1], selected[i]] = [selected[i], selected[i + 1]]; renderEditor(); };
+      });
+      document.querySelectorAll("[data-nav-rm]").forEach((b) => {
+        b.onclick = () => { selected = selected.filter((x) => x !== b.dataset.navRm); renderEditor(); };
+      });
+      document.querySelectorAll("[data-nav-add]").forEach((b) => {
+        b.onclick = () => { if (selected.length >= 6) { toast("Max 6 bottom tabs — remove one first.", true); return; } selected.push(b.dataset.navAdd); renderEditor(); };
+      });
+      document.getElementById("btn-nav-reset").onclick = () => { saveCustomNavTabs(fk, null); toast("Bottom bar reset to default."); closeSheet(); render(); };
+      document.getElementById("btn-nav-save").onclick = () => { saveCustomNavTabs(fk, selected); toast("Bottom bar updated ✓"); closeSheet(); render(); };
+    };
+    renderEditor();
+  }
 
   const PRESET_DEFAULT_CFG = {
     all: { depth: "basic", show_cashflow: true, show_bills_due: true, show_routines: true },
@@ -307,6 +396,7 @@
     dataSearch: "",
     everythingSearch: "",
     activeDivision: "",
+    moreSub: "",
     txFilter: "all",
     txSearch: "",
     runTypeFilter: "",
@@ -890,8 +980,10 @@
           }).join("")}
         </div>
       </div>
+      <button type="button" class="m-btn sm" id="mf-edit-nav">🧭 Customize Bottom Navigation Bar…</button>
       <button type="button" class="m-btn primary" id="mf-done">Done</button>
     `);
+    document.getElementById("mf-edit-nav").onclick = openNavEditorSheet;
     document.querySelectorAll("[data-mf-depth]").forEach((b) => {
       b.onclick = () => { savePresetCfg(curPk, { depth: b.dataset.mfDepth }); openModeFocusSheet(); };
     });
@@ -2995,7 +3087,9 @@
     rLogs.forEach((l) => { rDoneMap[l.routine_id] = l.status === "completed"; });
     const rDoneCnt = routines.filter((r) => rDoneMap[r.id]).length;
     const rPct = routines.length ? Math.round((rDoneCnt / routines.length) * 100) : 0;
-    const remsDue = tbl("reminders").filter((r) => !Number(r.is_completed) && (!r.due_date || r.due_date <= td)).slice(0, isSimple() ? 4 : 6);
+    const advHome = isPresetAdv("all") || isAnalyst();
+    const hCfg = getPresetCfg("all");
+    const remsDue = tbl("reminders").filter((r) => !Number(r.is_completed) && (!r.due_date || r.due_date <= td)).slice(0, advHome ? 6 : 3);
     const subs = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.next_due_date && s.next_due_date <= td).slice(0, 4);
 
     return `
@@ -3011,23 +3105,22 @@
         </div>
       </div>
 
-      ${isAnalyst() ? `
+      ${advHome && hCfg.show_cashflow !== false ? `
         <div class="m-hstrip">
           <div class="m-hstat"><div class="m-hstat-lbl">30d Income</div><div class="m-hstat-val m-pos">${money(fin.inc)}</div></div>
-          <div class="m-hstat"><div class="m-hstat-lbl">30d Spending</div><div class="m-hstat-val m-neg">${money(fin.exp)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">30d Spend</div><div class="m-hstat-val m-neg">${money(fin.exp)}</div></div>
           <div class="m-hstat"><div class="m-hstat-lbl">Savings Rate</div><div class="m-hstat-val">${fin.savingsRate}%</div></div>
-          <div class="m-hstat"><div class="m-hstat-lbl">Routines Today</div><div class="m-hstat-val">${rPct}%</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Routines</div><div class="m-hstat-val">${rPct}%</div></div>
         </div>
-        <button type="button" class="m-btn sm" id="btn-today-analytics" style="width:100%">📊 Open Full Analytics &amp; Storage Usage →</button>
       ` : ""}
 
-      ${routines.length ? `
+      ${routines.length && hCfg.show_routines !== false ? `
         <div class="m-card">
           <div class="m-card-title"><span>🔁 Routines Today</span><span class="m-num">${rDoneCnt}/${routines.length}</span></div>
           <div class="m-progress"><span style="width:${rPct}%"></span></div>
-          ${routines.map((r) => `
+          ${routines.slice(0, advHome ? 20 : 4).map((r) => `
             <label class="m-row" style="cursor:pointer">
-              <div class="m-row-main"><div class="m-row-title">${esc(r.icon || "🔁")} ${esc(r.name)}</div><div class="m-row-sub">${esc(r.time_of_day || "anytime")}${r.target_minutes ? ` • ~${r.target_minutes}m` : ""}</div></div>
+              <div class="m-row-main"><div class="m-row-title">${esc(r.icon || "🔁")} ${esc(r.name)}</div>${advHome ? `<div class="m-row-sub">${esc(r.time_of_day || "anytime")}${r.target_minutes ? ` • ~${r.target_minutes}m` : ""}</div>` : ""}</div>
               <input type="checkbox" class="m-row-check" data-m-rt="${esc(r.id)}" ${rDoneMap[r.id] ? "checked" : ""} />
             </label>
           `).join("")}
@@ -3044,12 +3137,13 @@
         `).join("") : `<div class="m-muted" style="font-size:13px">All caught up today! 🎉</div>`}
       </div>
 
-      ${subs.length && !isSimple() ? `
+      ${subs.length && advHome && hCfg.show_bills_due !== false ? `
         <div class="m-card">
           <div class="m-card-title"><span>↻ Bills Due</span><span class="m-pill amber">${subs.length}</span></div>
           ${subs.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">${esc(s.next_due_date)}</div></div><strong class="m-num m-neg">${money(s.amount)}</strong></div>`).join("")}
         </div>
       ` : ""}
+      ${!advHome ? `<button type="button" class="m-btn sm" data-m-tab="data" style="width:100%">Browse All Data, Reports &amp; Tools →</button>` : `<button type="button" class="m-btn sm" id="btn-today-analytics" style="width:100%">📊 Open Full Analytics →</button>`}
     `;
   }
 
@@ -4311,239 +4405,317 @@
   }
 
   function renderMoreTab() {
-    const notes = tbl("notes").slice(0, 6);
+    const sub = state.moreSub || "";
+    const sAdv = readPref("settings_adv", "0") === "1" || isAnalyst();
+    const notes = tbl("notes").slice(0, 12);
     const stay = Boolean(state.auth && state.auth.stay_signed_in);
+    const curPreset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
+    const navLabels = getActiveNavTabs(state.focus).map(([, , lbl]) => lbl).join(", ");
     const connBadge = state.connState === "online"
-      ? `<span class="m-pill green">Online ${state.heartbeatMs ? state.heartbeatMs + "ms" : ""}</span>`
+      ? `<span class="m-pill green">Online</span>`
       : state.connState === "offline"
-      ? `<span class="m-pill amber">No Internet</span>`
+      ? `<span class="m-pill amber">Offline</span>`
       : state.connState === "server_down"
       ? `<span class="m-pill red">Server Down</span>`
       : `<span class="m-pill neutral">Checking</span>`;
     const usageMb = state.storageInfo && state.storageInfo.usage ? (state.storageInfo.usage / 1048576).toFixed(2) + " MB" : "—";
     const srvUrl = `${window.location.origin}/sync/v1/health`;
-    return `
-      <div class="m-card">
-        <div class="m-card-title"><span>🚀 Setup, Sample Data &amp; Start Fresh</span>${Starter && Starter.hasSampleData(state.snapshot) ? `<span class="m-pill amber">Sample Active</span>` : ""}</div>
-        <div class="m-row-sub">Use LifeLedger completely standalone on your phone — load demo data to explore or start fresh with presets anytime.</div>
-        <div class="m-grid-2">
-          <button type="button" class="m-btn sm" id="btn-more-wizard">🚀 Start Fresh</button>
-          <button type="button" class="m-btn sm" id="btn-more-sample">🧪 Load Sample</button>
+    const backBtn = `<button type="button" class="m-sub-back" data-more-sub="">‹ Back to More</button>`;
+    const depthBar = `
+      <div class="m-card" style="padding:10px 12px;flex-direction:row;align-items:center;justify-content:space-between">
+        <div>
+          <div style="font-size:13.5px;font-weight:700">Settings Detail</div>
+          <div class="m-muted" style="font-size:11.5px">${sAdv ? "Showing all advanced controls" : "Clean view — easy to read"}</div>
         </div>
-        ${Starter && Starter.hasSampleData(state.snapshot) ? `<button type="button" class="m-btn danger sm" id="btn-more-clear-sample">🗑 Remove Sample Data</button>` : ""}
-      </div>
-
-      <div class="m-card">
-        <div class="m-card-title"><span>📊 Analytics &amp; Storage Usage</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-analytics">Open →</button></div>
-        <div class="m-row-sub">Cash flow charts, spending breakdown, running/disc golf trends, habit adherence, plus live phone &amp; server storage quota usage.</div>
-      </div>
-
-      <div class="m-card">
-        <div class="m-card-title"><span>∞ Everything — Full Data Page</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" data-m-tab="everything">Open →</button></div>
-        <div class="m-row-sub">Scroll top-to-bottom through every single table and record in full detail with instant search &amp; jump links.</div>
-      </div>
-
-      <div class="m-card">
-        <div class="m-card-title"><span>👥 People &amp; 📍 Course Presets</span></div>
-        <div class="m-row-sub">Save teammates/running buddies &amp; disc golf courses once — tap them as presets while logging rounds or runs.</div>
-        <div class="m-grid-2">
-          <button type="button" class="m-btn sm" id="btn-more-people">👥 People (${tbl("saved_people").length})</button>
-          <button type="button" class="m-btn sm" id="btn-more-courses">📍 Courses (${tbl("disc_golf_courses").length})</button>
+        <div class="m-depth-toggle">
+          <button type="button" class="${!sAdv ? "active" : ""}" data-settings-depth="basic">Basic</button>
+          <button type="button" class="${sAdv ? "active" : ""}" data-settings-depth="advanced">Advanced</button>
         </div>
-      </div>
+      </div>`;
 
-      <div class="m-card">
-        <div class="m-card-title"><span>🗂 Full Data Explorer</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-all-data">Open All →</button></div>
-        <div class="m-row-sub">Browse every synced LifeLedger category with live KPIs (401k, Investing, School, Vehicles, Paystubs, Spark, Planner, Health, Disc Golf, Vault metadata &amp; more).</div>
-      </div>
-
-      <div class="m-card">
-        <div class="m-card-title"><span>🎨 App Focus &amp; Per-Preset Basic/Advanced</span></div>
-        <div class="m-mode-bar">
-          ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-more-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
+    if (sub === "focus") {
+      return `${backBtn}${depthBar}
+        <div class="m-card">
+          <div class="m-card-title"><span>🧭 Bottom Navigation Bar</span></div>
+          <div class="m-row-sub">Current bar: <strong>${esc(navLabels)}</strong></div>
+          <button type="button" class="m-btn primary sm" id="btn-more-nav-edit">Customize Bottom Tabs…</button>
         </div>
-        <div class="m-focus-grid">
-          ${Object.entries(FOCUS_PRESETS).map(([k, p]) => {
-            const pc = getPresetCfg(k);
-            const adv = pc.depth === "advanced" || pc.depth === "analyst";
-            return `
-            <button type="button" class="m-focus-card ${state.focus === k ? "active" : ""}" data-more-focus="${k}">
-              <strong>${p.icon} ${esc(p.label)}</strong>
-              <span>${esc(p.desc)}</span>
-              <div style="display:flex;gap:5px;margin-top:4px">
-                <span class="m-pill ${adv ? "green" : "neutral"}" style="font-size:9px">${adv ? "Advanced" : "Basic"}</span>
-                <span class="m-pill neutral" style="font-size:9px" data-open-preset-cfg="${k}">⚙ Options</span>
+        <div class="m-card">
+          <div class="m-card-title"><span>🎯 Choose Your App Focus</span></div>
+          <div class="m-row-sub">Pick what kind of app LifeLedger feels like on your phone. Each preset has its own Basic or Advanced view.</div>
+          <div class="m-focus-grid">
+            ${Object.entries(FOCUS_PRESETS).map(([k, pr]) => {
+              const pc = getPresetCfg(k);
+              const adv = pc.depth === "advanced" || pc.depth === "analyst";
+              return `
+              <button type="button" class="m-focus-card ${state.focus === k ? "active" : ""}" data-more-focus="${k}">
+                <strong>${pr.icon} ${esc(pr.label)}</strong>
+                <span>${esc(pr.desc)}</span>
+                <div style="display:flex;gap:5px;margin-top:4px">
+                  <span class="m-pill ${adv ? "green" : "neutral"}" style="font-size:9px">${adv ? "Advanced" : "Basic"}</span>
+                  <span class="m-pill neutral" style="font-size:9px" data-open-preset-cfg="${k}">⚙ Options</span>
+                </div>
+              </button>`;
+            }).join("")}
+          </div>
+          ${sAdv ? `
+            <div class="m-field" style="margin-top:6px"><label>Global Data Depth</label>
+              <div class="m-mode-bar">
+                ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-more-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
               </div>
-            </button>`;
-          }).join("")}
+            </div>
+          ` : ""}
         </div>
-      </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🚀 Starter Setup &amp; Sample Data</span>${Starter && Starter.hasSampleData(state.snapshot) ? `<span class="m-pill amber">Sample Active</span>` : ""}</div>
+          <div class="m-grid-2">
+            <button type="button" class="m-btn sm" id="btn-more-wizard">🚀 Start Fresh</button>
+            <button type="button" class="m-btn sm" id="btn-more-sample">🧪 Load Sample</button>
+          </div>
+          ${Starter && Starter.hasSampleData(state.snapshot) ? `<button type="button" class="m-btn danger sm" id="btn-more-clear-sample">🗑 Remove Sample Data</button>` : ""}
+        </div>`;
+    }
 
-      <div class="m-card">
-        <div class="m-card-title"><span>🔄 Sync &amp; Encryption</span><span class="m-pill green">v${PWA_VERSION}</span></div>
-        <div class="m-row-sub">Signed in as <strong>${esc((state.auth && state.auth.username) || "")}</strong> • r${state.localRev}${state.dirty ? " (unsynced)" : ""} • ${esc(state.syncMsg || "Zero-knowledge")}</div>
-        <div class="m-btn-row"><button type="button" class="m-btn primary sm" id="btn-more-sync">↻ Sync Now</button><button type="button" class="m-btn sm" id="btn-more-pull">⬇ Force Pull</button></div>
-        <label class="m-toggle-row"><input type="checkbox" id="chk-stay-signed-in" ${stay ? "checked" : ""} /><span>Stay signed in (non-extractable key in IndexedDB)</span></label>
-        <div class="m-btn-row"><button type="button" class="m-btn sm" id="btn-more-export">⬇ Export JSON</button><button type="button" class="m-btn sm" id="btn-more-check-upd">✨ Check Update</button></div>
-        <div class="m-btn-row"><button type="button" class="m-btn sm" id="btn-more-lock">🔒 Lock</button><button type="button" class="m-btn danger sm" id="btn-more-forget">Forget Device</button></div>
-      </div>
+    if (sub === "data") {
+      return `${backBtn}
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" id="btn-open-all-data">
+            <span class="m-menu-ico">🗂</span>
+            <span class="m-menu-main"><div class="m-menu-title">All Categories</div><div class="m-menu-sub">Browse accounts, school, vehicles, work &amp; more</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" id="btn-open-analytics">
+            <span class="m-menu-ico">📊</span>
+            <span class="m-menu-main"><div class="m-menu-title">Analytics &amp; Trends</div><div class="m-menu-sub">Cash flow, spending, running &amp; storage usage</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-m-tab="everything">
+            <span class="m-menu-ico">∞</span>
+            <span class="m-menu-main"><div class="m-menu-title">Everything (Full Page)</div><div class="m-menu-sub">Scroll top-to-bottom through every saved record</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-m-tab="divisions">
+            <span class="m-menu-ico">⊞</span>
+            <span class="m-menu-main"><div class="m-menu-title">Divisions Home</div><div class="m-menu-sub">Pick a life division first, like desktop Simple Home</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+        </div>
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-open-vault="password">
+            <span class="m-menu-ico">🔑</span>
+            <span class="m-menu-main"><div class="m-menu-title">Passwords</div><div class="m-menu-sub">Encrypted with your separate Vault passphrase</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-open-vault="safe">
+            <span class="m-menu-ico">🗄</span>
+            <span class="m-menu-main"><div class="m-menu-title">Safe &amp; Vault</div><div class="m-menu-sub">Private IDs, warranties &amp; secure notes</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>⇪ Import Files</span></div>
+          <div class="m-row-sub">Parsed privately on your phone — never uploaded in plaintext.</div>
+          <div class="m-grid-2">
+            <button type="button" class="m-btn sm" data-open-imp="bank">🏦 Bank / BHFCU</button>
+            <button type="button" class="m-btn sm" data-open-imp="udisc">🥏 UDisc CSV</button>
+            <button type="button" class="m-btn sm" data-open-imp="stride">🚗 Stride / Spark</button>
+            <button type="button" class="m-btn sm" data-open-imp="gps">🏃 GPX / TCX</button>
+          </div>
+          <button type="button" class="m-btn sm" data-open-imp="json">📦 Restore / Merge JSON Backup</button>
+        </div>`;
+    }
 
-      ${state.devices.length ? `<div class="m-card"><div class="m-card-title"><span>📱 Devices</span></div>${state.devices.filter((d) => d.is_active).map((d) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(d.device_name || "Device")} ${d.is_current ? `<span class="m-pill green">This phone</span>` : ""}</div><div class="m-row-sub">${esc((d.last_seen_at || "").slice(0, 16).replace("T", " "))}</div></div>${!d.is_current ? `<button type="button" class="m-btn danger sm" data-revoke-dev="${esc(d.id)}">Revoke</button>` : ""}</div>`).join("")}</div>` : ""}
+    if (sub === "notes") {
+      return `${backBtn}
+        <div class="m-card">
+          <div class="m-card-title"><span>✎ Notes</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-note-add">+ Note</button></div>
+          ${notes.length ? notes.map((n) => `<div class="m-row" data-m-note-edit="${esc(n.id)}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(n.title || "Note")}</div><div class="m-row-sub">${esc((n.content || "").slice(0, 75))}</div></div></div>`).join("") : `<div class="m-muted" style="font-size:13px">No notes yet.</div>`}
+        </div>`;
+    }
 
-      <div class="m-card">
-        <div class="m-card-title"><span>✎ Notes</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-note-add">+ Note</button></div>
-        ${notes.length ? notes.map((n) => `<div class="m-row" data-m-note-edit="${esc(n.id)}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(n.title || "Note")}</div><div class="m-row-sub">${esc((n.content || "").slice(0, 70))}</div></div></div>`).join("") : `<div class="m-muted" style="font-size:13px">No notes yet.</div>`}
-      </div>
-
-      <div class="m-card">
-        <div class="m-card-title"><span>⇪ Import Data (Local / Encrypted)</span><span class="m-pill green">Phase 3</span></div>
-        <div class="m-row-sub">Pick files directly from iPhone Files — parsed locally, never uploaded in plaintext.</div>
-        <div class="m-grid-2">
-          <button type="button" class="m-btn sm" data-open-imp="bank">🏦 Bank / BHFCU</button>
-          <button type="button" class="m-btn sm" data-open-imp="udisc">🥏 UDisc CSV</button>
-          <button type="button" class="m-btn sm" data-open-imp="stride">🚗 Stride / Spark</button>
-          <button type="button" class="m-btn sm" data-open-imp="gps">🏃 GPX / TCX</button>
-        </div>
-        <button type="button" class="m-btn sm" data-open-imp="json">📦 Restore / Merge JSON Backup</button>
-      </div>
-
-      <div class="m-card">
-        <div class="m-card-title"><span>🔐 Safe &amp; Vault / Passwords</span><span class="m-pill neutral">Separate Key</span></div>
-        <div class="m-row-sub">Quick encrypted lookup using your Vault passphrase (RAM-only, auto-locks).</div>
-        <div class="m-grid-2">
-          <button type="button" class="m-btn primary sm" data-open-vault="password">🔑 Passwords</button>
-          <button type="button" class="m-btn sm" data-open-vault="safe">🗄 Safe Items</button>
-        </div>
-      </div>
-
-      <div class="m-card">
-        <div class="m-card-title"><span>🎨 Themes &amp; Custom Theme Editor</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-reset-colors">Reset</button></div>
-        <div class="m-theme-grid">
-          ${THEMES.map(([k, lbl, color]) => `
-            <button type="button" class="m-theme-chip ${state.theme === k ? "active" : ""}" data-more-theme="${k}">
-              <span class="m-theme-dot" style="background:${color}"></span>
-              <span>${esc(lbl)}</span>
-            </button>
-          `).join("")}
-        </div>
-        <div class="m-an-subhdr">Full 10-Color Custom Palette</div>
-        <div class="m-color-grid">
-          ${CUSTOM_COLOR_KEYS.map(([k, lbl, , defHex]) => {
-            const cur = (readJsonPref("colors", {}) || {})[k] || defHex;
-            return `<label class="m-color-row"><span>${esc(lbl)}</span><input type="color" data-custom-color="${k}" value="${esc(cur)}" /></label>`;
-          }).join("")}
-        </div>
-        <div class="m-btn-row">
-          <input class="m-input" id="m-save-theme-name" placeholder="Name custom theme…" style="min-height:36px;font-size:13px" />
-          <button type="button" class="m-btn primary sm" id="btn-m-save-theme">Save</button>
-        </div>
-        <div class="m-saved-list">
-          ${(readJsonPref("saved_themes", []) || []).map((t, i) => `<span class="m-saved-chip"><button type="button" style="background:none;border:none;color:var(--text);font-weight:700;cursor:pointer" data-m-load-th="${i}">🎨 ${esc(t.name)}</button><button type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer" data-m-del-th="${i}">×</button></span>`).join("")}
-        </div>
-      </div>
-
-      <div class="m-card">
-        <div class="m-card-title"><span>🧩 App Layout &amp; Custom Layout Editor</span><span class="m-pill green">v3.5</span></div>
-        <div class="m-focus-grid">
-          ${APP_LAYOUTS.map(([k, lbl, sub]) => `
-            <button type="button" class="m-focus-card ${readPref("app_layout", "bottom_bar") === k ? "active" : ""}" data-app-layout="${k}">
-              <strong>${esc(lbl)}</strong>
-              <span>${esc(sub)}</span>
-            </button>
-          `).join("")}
-        </div>
-        <div class="m-grid-2">
-          <div class="m-field"><label>Card Gap: <strong id="m-lbl-gap">${esc(readPref("card_gap", "12"))}px</strong></label><input type="range" min="4" max="28" step="2" id="m-rng-gap" value="${esc(readPref("card_gap", "12"))}" /></div>
-          <div class="m-field"><label>Card Pad: <strong id="m-lbl-pad">${esc(readPref("card_pad", "14"))}px</strong></label><input type="range" min="6" max="28" step="2" id="m-rng-pad" value="${esc(readPref("card_pad", "14"))}" /></div>
-        </div>
-        <div class="m-btn-row">
-          <input class="m-input" id="m-save-ly-name" placeholder="Name custom layout…" style="min-height:36px;font-size:13px" />
-          <button type="button" class="m-btn primary sm" id="btn-m-save-ly">Save</button>
-        </div>
-        <div class="m-saved-list">
-          ${(readJsonPref("saved_layouts", []) || []).map((l, i) => `<span class="m-saved-chip"><button type="button" style="background:none;border:none;color:var(--text);font-weight:700;cursor:pointer" data-m-load-ly="${i}">🧩 ${esc(l.name)}</button><button type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer" data-m-del-ly="${i}">×</button></span>`).join("")}
-        </div>
-        <div class="m-field"><label>Card Corner Radius</label>
-          <div class="m-seg-row">
-            ${[["6", "Sharp"], ["12", "Soft"], ["16", "Round"], ["24", "Pill"]].map(([v, lbl]) => `<button type="button" class="${readPref("radius", "16") === v ? "active" : ""}" data-pref-radius="${v}">${lbl}</button>`).join("")}
+    if (sub === "appearance") {
+      return `${backBtn}${depthBar}
+        <div class="m-card">
+          <div class="m-card-title"><span>🎨 Theme</span>${sAdv ? `<button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-reset-colors">Reset</button>` : ""}</div>
+          <div class="m-theme-grid">
+            ${THEMES.map(([k, lbl, color]) => `
+              <button type="button" class="m-theme-chip ${state.theme === k ? "active" : ""}" data-more-theme="${k}">
+                <span class="m-theme-dot" style="background:${color}"></span>
+                <span>${esc(lbl)}</span>
+              </button>
+            `).join("")}
           </div>
         </div>
-        <div class="m-field"><label>Layout Density</label>
-          <div class="m-seg-row">
-            ${[["cozy", "Cozy"], ["standard", "Normal"], ["compact", "Compact"], ["ultra", "Ultra"]].map(([v, lbl]) => `<button type="button" class="${readPref("density", "standard") === v ? "active" : ""}" data-pref-density="${v}">${lbl}</button>`).join("")}
-          </div>
-        </div>
-        <div class="m-field"><label>Text Size</label>
-          <div class="m-seg-row">
-            ${[["90", "90%"], ["100", "100%"], ["110", "110%"], ["120", "120%"]].map(([v, lbl]) => `<button type="button" class="${readPref("font_scale", "100") === v ? "active" : ""}" data-pref-scale="${v}">${lbl}</button>`).join("")}
-          </div>
-        </div>
-        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_fab" ${readPref("hide_fab", "0") === "1" ? "checked" : ""} /><span>Hide floating + Quick Add button</span></label>
-        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_sub" ${readPref("hide_sub", "0") === "1" ? "checked" : ""} /><span>Hide header subtitle line</span></label>
-        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_rev" ${readPref("hide_rev", "0") === "1" ? "checked" : ""} /><span>Hide sync revision pill in header</span></label>
-        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom navigation bar</span></label>
-        <div class="m-an-subhdr" style="margin-top:6px">✨ Limitless Studio (v3.4)</div>
-        <div class="m-seg-row">
-          ${[["accessible", "Simple+"], ["minimal", "Minimal"], ["balanced", "Default"], ["power", "Max Data"]].map(([k, lbl]) => `<button type="button" data-m-clutter="${k}">${lbl}</button>`).join("")}
-        </div>
-        <div class="m-field"><label>Font Family</label>
-          <div class="m-seg-row">
-            ${[["system", "Sans"], ["rounded", "Round"], ["serif", "Serif"], ["mono", "Mono"]].map(([v, lbl]) => `<button type="button" class="${readPref("font_family", "system") === v ? "active" : ""}" data-pref-font="${v}">${lbl}</button>`).join("")}
-          </div>
-        </div>
-        <div class="m-field"><label>Background Gradient / Image URL</label>
-          <input class="m-input" id="m-bg-image" value="${esc(readPref("bg_image", ""))}" placeholder="e.g. linear-gradient(#0b1e13, #070a0f)" />
-        </div>
-        <div class="m-field"><label>Custom CSS Override</label>
-          <textarea class="m-textarea" id="m-custom-css" style="font-family:ui-monospace,monospace;font-size:12px;min-height:66px" placeholder="/* .m-card { border-width: 1px; } */">${esc(readPref("custom_css", ""))}</textarea>
-        </div>
-        <div class="m-btn-row">
-          <button type="button" class="m-btn primary sm" id="btn-m-save-studio">Save Studio</button>
-          <button type="button" class="m-btn sm" id="btn-m-exp-theme">⬇ Export</button>
-          <label class="m-btn sm" style="cursor:pointer;margin:0">⬆ Import<input type="file" id="inp-m-imp-theme" accept=".json,application/json" style="display:none" /></label>
-        </div>
-      </div>
-
-      <div class="m-card">
-        <div class="m-card-title"><span>🧬 Face ID / Touch ID Lock</span>${hasBioEnabled() ? `<span class="m-pill green">Active</span>` : `<span class="m-pill neutral">Off</span>`}</div>
-        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-bio-lock" ${hasBioEnabled() ? "checked" : ""} /><span>Enable Face ID / Touch ID protection</span></label>
-        ${hasBioEnabled() ? `
-          <div class="m-an-subhdr" style="margin-top:4px">Choose What Requires Biometrics</div>
-          ${BIO_SCOPES.map(([k, lbl]) => `
-            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-bio-scope="${k}" ${getBioScopes()[k] ? "checked" : ""} /><span>${esc(lbl)}</span></label>
-          `).join("")}
-          <div class="m-field" style="margin-top:4px"><label>Re-lock Timeout</label>
+        <div class="m-card">
+          <div class="m-card-title"><span>Aa Readability</span></div>
+          <div class="m-field"><label>Text Size</label>
             <div class="m-seg-row">
-              ${[["0", "Always"], ["60", "1 min"], ["300", "5 min"], ["900", "15 min"]].map(([v, lbl]) => `<button type="button" class="${String(getBioTimeoutSecs()) === v ? "active" : ""}" data-bio-ttl="${v}">${lbl}</button>`).join("")}
+              ${[["90", "Small"], ["100", "Normal"], ["110", "Large"], ["120", "XL"]].map(([v, lbl]) => `<button type="button" class="${readPref("font_scale", "100") === v ? "active" : ""}" data-pref-scale="${v}">${lbl}</button>`).join("")}
             </div>
           </div>
-        ` : ""}
-        <div class="m-row-sub" style="font-size:11.5px">Protect the entire app OR only selected features. Uses WebAuthn platform biometrics on iPhone Safari/PWA.</div>
-      </div>
-
-      <div class="m-card">
-        <div class="m-card-title"><span>📡 Offline, Queue &amp; Server Health</span>${connBadge}</div>
-        <div class="m-row-sub">App Shell Cache: <strong>${state.offlineCacheReady ? "Ready ✓" : "Caching…"}</strong> • Local Storage: <strong>${esc(usageMb)}</strong></div>
-        <div class="m-row-sub">Last Heartbeat: <strong>${state.lastHeartbeatAt ? esc(state.lastHeartbeatAt.slice(11, 19) + " UTC") : "—"}</strong>${state.connErr ? ` • ${esc(state.connErr)}` : ""}</div>
-        <div class="m-row-sub">Pending Queue: <strong>${state.pendingQueue.length}</strong> unsynced edit(s)</div>
-        ${state.pendingQueue.length ? `<div style="display:flex;flex-direction:column;gap:4px">${state.pendingQueue.slice(-4).map((q) => `<div class="m-row-sub">• ${esc(q.label)} (${esc((q.at || "").slice(11, 19))})</div>`).join("")}</div>` : ""}
-        <div class="m-btn-row">
-          <button type="button" class="m-btn sm" id="btn-more-heartbeat">↻ Test Server</button>
-          <button type="button" class="m-btn primary sm" id="btn-more-retry-q">${state.dirty ? "↑ Push Queue" : "↻ Sync Now"}</button>
+          <div class="m-field"><label>Spacing</label>
+            <div class="m-seg-row">
+              ${[["cozy", "Roomy"], ["standard", "Normal"], ["compact", "Compact"], ["ultra", "Tight"]].map(([v, lbl]) => `<button type="button" class="${readPref("density", "standard") === v ? "active" : ""}" data-pref-density="${v}">${lbl}</button>`).join("")}
+            </div>
+          </div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_fab" ${readPref("hide_fab", "0") === "1" ? "checked" : ""} /><span>Hide floating + button</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom bar</span></label>
         </div>
-        <div style="font-size:11.5px;border-top:1px solid var(--border-subtle);padding-top:8px" class="m-muted">
-          <strong>Get Alerts When Your Server Is Down (Optional):</strong> Add free monitoring in <strong>UptimeRobot</strong>, <strong>Freshping</strong>, or <strong>Healthchecks.io</strong> pointing to <code>${esc(srvUrl)}</code> (keyword: <code>"ok": true</code>) to receive iPhone push alerts even when LifeLedger is closed.
+        ${sAdv ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>🎨 Custom 10-Color Palette</span></div>
+            <div class="m-color-grid">
+              ${CUSTOM_COLOR_KEYS.map(([k, lbl, , defHex]) => {
+                const cur = (readJsonPref("colors", {}) || {})[k] || defHex;
+                return `<label class="m-color-row"><span>${esc(lbl)}</span><input type="color" data-custom-color="${k}" value="${esc(cur)}" /></label>`;
+              }).join("")}
+            </div>
+            <div class="m-btn-row">
+              <input class="m-input" id="m-save-theme-name" placeholder="Name custom theme…" style="min-height:36px;font-size:13px" />
+              <button type="button" class="m-btn primary sm" id="btn-m-save-theme">Save</button>
+            </div>
+            <div class="m-saved-list">
+              ${(readJsonPref("saved_themes", []) || []).map((t, i) => `<span class="m-saved-chip"><button type="button" style="background:none;border:none;color:var(--text);font-weight:700;cursor:pointer" data-m-load-th="${i}">🎨 ${esc(t.name)}</button><button type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer" data-m-del-th="${i}">×</button></span>`).join("")}
+            </div>
+          </div>
+          <div class="m-card">
+            <div class="m-card-title"><span>🧩 Layout Studio</span></div>
+            <div class="m-focus-grid">
+              ${APP_LAYOUTS.map(([k, lbl, lbSub]) => `
+                <button type="button" class="m-focus-card ${readPref("app_layout", "bottom_bar") === k ? "active" : ""}" data-app-layout="${k}">
+                  <strong>${esc(lbl)}</strong><span>${esc(lbSub)}</span>
+                </button>
+              `).join("")}
+            </div>
+            <div class="m-grid-2">
+              <div class="m-field"><label>Card Gap: <strong id="m-lbl-gap">${esc(readPref("card_gap", "12"))}px</strong></label><input type="range" min="4" max="28" step="2" id="m-rng-gap" value="${esc(readPref("card_gap", "12"))}" /></div>
+              <div class="m-field"><label>Card Pad: <strong id="m-lbl-pad">${esc(readPref("card_pad", "14"))}px</strong></label><input type="range" min="6" max="28" step="2" id="m-rng-pad" value="${esc(readPref("card_pad", "14"))}" /></div>
+            </div>
+            <div class="m-field"><label>Corners</label><div class="m-seg-row">${[["6", "Sharp"], ["12", "Soft"], ["16", "Round"], ["24", "Pill"]].map(([v, lbl]) => `<button type="button" class="${readPref("radius", "16") === v ? "active" : ""}" data-pref-radius="${v}">${lbl}</button>`).join("")}</div></div>
+            <div class="m-field"><label>Font</label><div class="m-seg-row">${[["system", "Sans"], ["rounded", "Round"], ["serif", "Serif"], ["mono", "Mono"]].map(([v, lbl]) => `<button type="button" class="${readPref("font_family", "system") === v ? "active" : ""}" data-pref-font="${v}">${lbl}</button>`).join("")}</div></div>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_sub" ${readPref("hide_sub", "0") === "1" ? "checked" : ""} /><span>Hide header subtitle</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_rev" ${readPref("hide_rev", "0") === "1" ? "checked" : ""} /><span>Hide sync badge in header</span></label>
+            <div class="m-field"><label>Background Gradient / Image URL</label><input class="m-input" id="m-bg-image" value="${esc(readPref("bg_image", ""))}" placeholder="e.g. linear-gradient(#0b1e13, #070a0f)" /></div>
+            <div class="m-field"><label>Custom CSS Override</label><textarea class="m-textarea" id="m-custom-css" style="font-family:ui-monospace,monospace;font-size:12px;min-height:66px">${esc(readPref("custom_css", ""))}</textarea></div>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn primary sm" id="btn-m-save-studio">Save Studio</button>
+              <button type="button" class="m-btn sm" id="btn-m-exp-theme">⬇ Export</button>
+              <label class="m-btn sm" style="cursor:pointer;margin:0">⬆ Import<input type="file" id="inp-m-imp-theme" accept=".json,application/json" style="display:none" /></label>
+            </div>
+            <div class="m-btn-row" style="margin-top:4px">
+              <input class="m-input" id="m-save-ly-name" placeholder="Save layout preset…" style="min-height:36px;font-size:13px" />
+              <button type="button" class="m-btn sm" id="btn-m-save-ly">Save Layout</button>
+            </div>
+            <div class="m-saved-list">
+              ${(readJsonPref("saved_layouts", []) || []).map((l, i) => `<span class="m-saved-chip"><button type="button" style="background:none;border:none;color:var(--text);font-weight:700;cursor:pointer" data-m-load-ly="${i}">🧩 ${esc(l.name)}</button><button type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer" data-m-del-ly="${i}">×</button></span>`).join("")}
+            </div>
+          </div>
+        ` : `<div class="m-muted" style="text-align:center;font-size:12px">Switch Settings Detail to <strong>Advanced</strong> above for custom colors, layouts &amp; CSS.</div>`}`;
+    }
+
+    if (sub === "account") {
+      return `${backBtn}${depthBar}
+        <div class="m-card">
+          <div class="m-card-title"><span>🔄 Account &amp; Sync</span>${connBadge}</div>
+          <div class="m-row-sub">Signed in as <strong>${esc((state.auth && state.auth.username) || "")}</strong> • App v${PWA_VERSION}</div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn primary sm" id="btn-more-sync">↻ Sync Now</button>
+            <button type="button" class="m-btn sm" id="btn-more-check-upd">✨ Check Update</button>
+          </div>
+          <label class="m-toggle-row"><input type="checkbox" id="chk-stay-signed-in" ${stay ? "checked" : ""} /><span>Keep me signed in on this phone</span></label>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn sm" id="btn-more-export">⬇ Export Backup</button>
+            <button type="button" class="m-btn sm" id="btn-more-lock">🔒 Lock App</button>
+          </div>
+          <button type="button" class="m-btn danger sm" id="btn-more-forget">Sign Out &amp; Forget Device</button>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🧬 Face ID / Touch ID</span>${hasBioEnabled() ? `<span class="m-pill green">On</span>` : `<span class="m-pill neutral">Off</span>`}</div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-bio-lock" ${hasBioEnabled() ? "checked" : ""} /><span>Require Face ID / Touch ID</span></label>
+          ${hasBioEnabled() && sAdv ? `
+            <div class="m-an-subhdr" style="margin-top:4px">Protect Specific Areas</div>
+            ${BIO_SCOPES.map(([k, lbl]) => `<label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-bio-scope="${k}" ${getBioScopes()[k] ? "checked" : ""} /><span>${esc(lbl)}</span></label>`).join("")}
+            <div class="m-field"><label>Auto-lock Timeout</label><div class="m-seg-row">${[["0", "Always"], ["60", "1 min"], ["300", "5 min"], ["900", "15 min"]].map(([v, lbl]) => `<button type="button" class="${String(getBioTimeoutSecs()) === v ? "active" : ""}" data-bio-ttl="${v}">${lbl}</button>`).join("")}</div></div>
+          ` : ""}
+        </div>
+        ${sAdv ? `
+          ${state.devices.length ? `<div class="m-card"><div class="m-card-title"><span>📱 Signed-In Devices</span></div>${state.devices.filter((d) => d.is_active).map((d) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(d.device_name || "Device")} ${d.is_current ? `<span class="m-pill green">This phone</span>` : ""}</div><div class="m-row-sub">${esc((d.last_seen_at || "").slice(0, 16).replace("T", " "))}</div></div>${!d.is_current ? `<button type="button" class="m-btn danger sm" data-revoke-dev="${esc(d.id)}">Revoke</button>` : ""}</div>`).join("")}</div>` : ""}
+          <div class="m-card">
+            <div class="m-card-title"><span>📡 Server Diagnostics</span><span class="m-pill neutral">r${state.localRev}</span></div>
+            <div class="m-row-sub">Offline Cache: <strong>${state.offlineCacheReady ? "Ready" : "Caching…"}</strong> • Storage: <strong>${esc(usageMb)}</strong></div>
+            <div class="m-row-sub">Heartbeat: <strong>${state.lastHeartbeatAt ? esc(state.lastHeartbeatAt.slice(11, 19) + " UTC") : "—"}</strong> • Queue: <strong>${state.pendingQueue.length}</strong></div>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn sm" id="btn-more-heartbeat">↻ Test Server</button>
+              <button type="button" class="m-btn sm" id="btn-more-pull">⬇ Force Pull</button>
+            </div>
+            <button type="button" class="m-btn primary sm" id="btn-more-retry-q">${state.dirty ? "↑ Push Pending Queue" : "↻ Sync Now"}</button>
+            <div style="font-size:11px;border-top:1px solid var(--border-subtle);padding-top:8px" class="m-muted">Health URL for uptime alerts: <code>${esc(srvUrl)}</code></div>
+          </div>
+          <div class="m-card">
+            <div class="m-card-title"><span>🛠 Developer Mode</span><span class="m-pill amber">Advanced</span></div>
+            <div class="m-row-sub">Experimental layouts, raw table inspector &amp; offline simulators.</div>
+            <button type="button" class="m-btn sm" id="btn-open-dev-mode">${state.devUnlocked ? "Open Developer Tools →" : "Enter Developer Mode"}</button>
+          </div>
+        ` : ""}`;
+    }
+
+    // Root More / Settings Hub (clean, calm, scannable!)
+    return `
+      <div class="m-card" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px">
+        <div style="min-width:0">
+          <div style="font-size:16px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc((state.auth && state.auth.username) || "LifeLedger")}</div>
+          <div class="m-muted" style="font-size:12px">${esc(curPreset.label)} • v${PWA_VERSION}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+          ${connBadge}
+          <button type="button" class="m-btn primary sm" id="btn-more-sync">↻ Sync</button>
         </div>
       </div>
 
-      <div class="m-card">
-        <div class="m-card-title"><span>🛠 Developer Mode</span><span class="m-pill amber">Advanced</span></div>
-        <div class="m-row-sub">Experimental layout overrides (Bento, 2-Column, Dense Data, Terminal Mono), raw snapshot table inspector, and offline/server-down simulators.</div>
-        <button type="button" class="m-btn sm" id="btn-open-dev-mode">${state.devUnlocked ? "Open Developer Tools →" : "⚠ Enter Developer Mode"}</button>
+      ${depthBar}
+
+      <div class="m-menu-group">
+        <button type="button" class="m-menu-row" data-more-sub="focus">
+          <span class="m-menu-ico">🧭</span>
+          <span class="m-menu-main"><div class="m-menu-title">App Focus &amp; Bottom Bar</div><div class="m-menu-sub">Preset, Basic/Advanced &amp; customize tabs</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>
+        <button type="button" class="m-menu-row" id="btn-more-people">
+          <span class="m-menu-ico">👥</span>
+          <span class="m-menu-main"><div class="m-menu-title">People &amp; Teammates</div><div class="m-menu-sub">${tbl("saved_people").length} saved for Disc Golf &amp; Running</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>
+        <button type="button" class="m-menu-row" id="btn-more-courses">
+          <span class="m-menu-ico">📍</span>
+          <span class="m-menu-main"><div class="m-menu-title">Disc Golf Courses</div><div class="m-menu-sub">${tbl("disc_golf_courses").length} saved course preset(s)</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>
       </div>
 
-      <div class="m-card" style="font-size:12px">
-        <div class="m-sec"><strong>IMAP Mail:</strong> PC/Linux app only (zero-storage live RAM client).</div>
+      <div class="m-menu-group">
+        <button type="button" class="m-menu-row" data-more-sub="data">
+          <span class="m-menu-ico">🗂</span>
+          <span class="m-menu-main"><div class="m-menu-title">Data, Reports &amp; Everything</div><div class="m-menu-sub">All categories, charts, full archive, vault &amp; import</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>
+        <button type="button" class="m-menu-row" data-more-sub="notes">
+          <span class="m-menu-ico">✎</span>
+          <span class="m-menu-main"><div class="m-menu-title">Notes</div><div class="m-menu-sub">${tbl("notes").length} saved note(s)</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>
+      </div>
+
+      <div class="m-menu-group">
+        <button type="button" class="m-menu-row" data-more-sub="appearance">
+          <span class="m-menu-ico">🎨</span>
+          <span class="m-menu-main"><div class="m-menu-title">Appearance</div><div class="m-menu-sub">${sAdv ? "Themes, colors, layout & CSS" : "Theme, text size & spacing"}</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>
+        <button type="button" class="m-menu-row" data-more-sub="account">
+          <span class="m-menu-ico">🔒</span>
+          <span class="m-menu-main"><div class="m-menu-title">Account &amp; Security</div><div class="m-menu-sub">${sAdv ? "Sign-in, Face ID, devices, diagnostics & dev" : "Sign-in, Face ID & backup"}</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>
       </div>
     `;
   }
@@ -4662,12 +4834,12 @@
   }
 
   function renderNav() {
-    const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
-    const cols = preset.tabs.length;
+    const navTabs = getActiveNavTabs(state.focus);
+    const cols = navTabs.length;
     return `
       <nav class="m-nav">
         <div class="m-nav-inner" style="grid-template-columns:repeat(${cols},1fr)">
-          ${preset.tabs.map(([k, ico, lbl]) => `<button type="button" class="m-nav-btn ${state.tab === k ? "active" : ""}" data-m-tab="${k}"><span class="ico">${ico}</span><span>${lbl}</span></button>`).join("")}
+          ${navTabs.map(([k, ico, lbl]) => `<button type="button" class="m-nav-btn ${state.tab === k ? "active" : ""}" data-m-tab="${k}"><span class="ico">${ico}</span><span>${lbl}</span></button>`).join("")}
         </div>
       </nav>
     `;
@@ -4797,7 +4969,7 @@
     document.querySelectorAll("[data-m-tab]").forEach((b) => {
       b.onclick = () => {
         const nextTab = b.dataset.mTab;
-        const go = () => { state.tab = nextTab; render(); if (state.tab === "more") fetchDevices().then(render); };
+        const go = () => { state.tab = nextTab; if (nextTab === "more") state.moreSub = ""; render(); if (state.tab === "more") fetchDevices().then(() => { if (state.tab === "more" && state.moreSub === "account") render(); }); };
         if (nextTab === "money" || nextTab === "bills" || nextTab === "goals") {
           requireBioScope("money", "Money & Bills", go);
         } else {
@@ -5009,6 +5181,16 @@
     });
     document.querySelectorAll("[data-open-preset-cfg]").forEach((b) => {
       b.onclick = (e) => { e.stopPropagation(); openPresetSettingsSheet(b.dataset.openPresetCfg); };
+    });
+
+    // More tab clean sub-menu navigation + Bottom Bar Editor
+    document.querySelectorAll("[data-more-sub]").forEach((b) => {
+      b.onclick = () => { state.moreSub = b.dataset.moreSub || ""; render(); window.scrollTo(0, 0); };
+    });
+    const moreNavEdit = document.getElementById("btn-more-nav-edit");
+    if (moreNavEdit) moreNavEdit.onclick = openNavEditorSheet;
+    document.querySelectorAll("[data-settings-depth]").forEach((b) => {
+      b.onclick = () => { savePref("settings_adv", b.dataset.settingsDepth === "advanced" ? "1" : "0"); render(); };
     });
 
     // More tab People & Course shortcuts

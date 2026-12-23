@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "1.5"
+SERVER_VERSION = "1.6"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -25,6 +25,7 @@ DEFAULT_MAX_REVISIONS = 30       # Oldest first pruning (customizable 1–200 in
 DEFAULT_MAX_BACKUPS = 3          # Max encrypted cloud backups per user (customizable 0–10 in Admin)
 DEFAULT_MAX_UPLOAD_MB = 256      # Max single HTTP upload body (customizable 10–4096 MB; Cloudflare free plan caps at 100 MB)
 SESSION_DAYS = 30
+EXTENDED_SESSION_DAYS = 90
 
 _env_dir = os.environ.get("SYNC_SERVER_DATA_DIR", "").strip()
 DEFAULT_DATA_DIR = Path(_env_dir).expanduser().resolve() if _env_dir else (Path(__file__).resolve().parent / "data")
