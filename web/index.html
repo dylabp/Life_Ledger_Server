@@ -17,7 +17,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v1.2</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v1.3</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -374,6 +374,48 @@
               </tr>
             </thead>
             <tbody id="db-users-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Automatic Database Backups</h3>
+            <div class="muted small">Runs crash-safe SQLite online backups on a schedule and prunes oldest auto-backups automatically.</div>
+          </div>
+          <div class="actions-cell">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-ab-run">▶ Run Auto-Backup Now</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-ab-save">Save Schedule</button>
+          </div>
+        </div>
+        <div class="ab-controls">
+          <label class="ab-toggle">
+            <input type="checkbox" id="ab-enabled" />
+            <span>Enable automatic scheduled backups</span>
+          </label>
+          <label class="ab-field">
+            <span class="muted small">Every (hours)</span>
+            <input type="number" id="ab-interval" class="db-qe-input" min="1" max="720" step="1" />
+          </label>
+          <label class="ab-field">
+            <span class="muted small">Keep last</span>
+            <input type="number" id="ab-keep" class="db-qe-input" min="1" max="90" step="1" />
+          </label>
+          <div class="muted small" id="ab-status">Last auto-backup: —</div>
+        </div>
+        <div class="table-wrap scroll-y mt-12">
+          <table>
+            <thead>
+              <tr>
+                <th>Backup File</th>
+                <th>Type</th>
+                <th class="right">Size</th>
+                <th>Created (UTC)</th>
+                <th class="right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="ab-files-tbody"></tbody>
           </table>
         </div>
       </div>

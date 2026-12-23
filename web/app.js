@@ -457,7 +457,63 @@
         "</tr>"
       );
     }).join("") || '<tr><td colspan="8" class="muted">No encrypted objects saved yet.</td></tr>';
+    loadBackupsSection();
   }
+
+  async function loadBackupsSection() {
+    if (!state.token || !state.me || state.me.role !== "admin") return;
+    const r = await api("GET", "/sync/v1/admin/backups");
+    if (!r.ok) return;
+    const s = r.data.settings || {};
+    el("ab-enabled").checked = Boolean(s.enabled);
+    el("ab-interval").value = s.interval_hours || 24;
+    el("ab-keep").value = s.keep_count || 7;
+    el("ab-status").textContent = s.last_backup_at
+      ? ("Last: " + fmtTime(s.last_backup_at) + " • " + (s.last_backup_status || "ok") + (s.last_backup_file ? " (" + s.last_backup_file + ")" : ""))
+      : "Last auto-backup: none yet";
+    const files = r.data.backups || [];
+    el("ab-files-tbody").innerHTML = files.length
+      ? files.map((f) => {
+          const cls = f.kind === "auto" ? "badge-green" : f.kind === "manual" ? "badge-blue" : "badge-amber";
+          return (
+            "<tr>" +
+            '<td class="mono small">' + esc(f.filename) + "</td>" +
+            '<td><span class="badge ' + cls + '">' + esc(f.kind) + "</span></td>" +
+            '<td class="right mono">' + esc(fmtBytes(f.size_bytes)) + "</td>" +
+            '<td class="mono small muted">' + esc(fmtTime(f.created_at)) + "</td>" +
+            '<td class="right"><button type="button" class="btn btn-ghost btn-xs" data-ab-del="' + esc(f.filename) + '">Delete</button></td>' +
+            "</tr>"
+          );
+        }).join("")
+      : '<tr><td colspan="5" class="muted">No server backup files saved yet.</td></tr>';
+    el("ab-files-tbody").querySelectorAll("[data-ab-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const fn = btn.dataset.abDel;
+        if (!window.confirm("Delete backup file " + fn + "?")) return;
+        const dr = await api("DELETE", "/sync/v1/admin/backups/" + encodeURIComponent(fn));
+        if (!dr.ok) return showAlert(dr.data.error || "Could not delete backup.", "danger");
+        showAlert("Deleted backup: " + fn, "secure");
+        loadDatabasePage();
+      });
+    });
+  }
+
+  el("btn-ab-save").addEventListener("click", async () => {
+    const r = await api("PUT", "/sync/v1/admin/backups/settings", {
+      enabled: el("ab-enabled").checked,
+      interval_hours: Number(el("ab-interval").value || 24),
+      keep_count: Number(el("ab-keep").value || 7),
+    });
+    if (!r.ok) return showAlert(r.data.error || "Could not save auto-backup settings.", "danger");
+    showAlert("Saved auto-backup schedule!", "secure");
+    loadBackupsSection();
+  });
+  el("btn-ab-run").addEventListener("click", async () => {
+    const r = await api("POST", "/sync/v1/admin/backups/run", {});
+    if (!r.ok) return showAlert(r.data.error || "Auto-backup run failed.", "danger");
+    showAlert("Created SQLite backup: " + (r.data.backup_file || "ok"), "secure");
+    loadDatabasePage();
+  });
 
   let editingQuotaUid = "";
   document.querySelectorAll("[data-db-qe-preset]").forEach((btn) => {

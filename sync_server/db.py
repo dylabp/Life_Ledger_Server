@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "1.2"
+SERVER_VERSION = "1.3"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -269,6 +269,125 @@ class SyncStore:
             rc = conn.execute("UPDATE users SET quota_bytes = ?", (cur["default_quota_mb"] * 1024 * 1024,))
             updated_users = int(rc.rowcount or 0)
         return {**cur, "pruned_revisions": pruned_revs, "updated_users": updated_users}
+
+    def get_auto_backup_settings(self, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+        own = conn is None
+        c = self.connect() if own else conn
+        try:
+            rows = {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM server_settings").fetchall()}
+            def _gi(k: str, default: int, lo: int, hi: int) -> int:
+                try:
+                    return max(lo, min(hi, int(rows.get(k, default))))
+                except (TypeError, ValueError):
+                    return default
+            return {
+                "enabled": str(rows.get("auto_backup_enabled", "1")).strip().lower() in ("1", "true", "yes", "on"),
+                "interval_hours": _gi("auto_backup_interval_hours", 24, 1, 720),
+                "keep_count": _gi("auto_backup_keep_count", 7, 1, 90),
+                "last_backup_at": str(rows.get("auto_backup_last_at", "")),
+                "last_backup_file": str(rows.get("auto_backup_last_file", "")),
+                "last_backup_status": str(rows.get("auto_backup_last_status", "")),
+            }
+        finally:
+            if own:
+                c.close()
+
+    def update_auto_backup_settings(self, conn: sqlite3.Connection, updates: dict[str, Any]) -> dict[str, Any]:
+        if "enabled" in updates:
+            val = "1" if updates["enabled"] in (True, 1, "1", "true", "yes", "on") else "0"
+            conn.execute(
+                "INSERT INTO server_settings (key, value) VALUES ('auto_backup_enabled', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (val,),
+            )
+        for key, db_key, lo, hi in (
+            ("interval_hours", "auto_backup_interval_hours", 1, 720),
+            ("keep_count", "auto_backup_keep_count", 1, 90),
+        ):
+            if key in updates and updates[key] not in (None, ""):
+                iv = int(updates[key])
+                if iv < lo or iv > hi:
+                    raise ValueError(f"{key} must be between {lo} and {hi}.")
+                conn.execute(
+                    "INSERT INTO server_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (db_key, str(iv)),
+                )
+        return self.get_auto_backup_settings(conn)
+
+    def record_auto_backup_result(self, conn: sqlite3.Connection, filename: str, status: str) -> None:
+        ts = now_iso()
+        for k, v in (
+            ("auto_backup_last_at", ts),
+            ("auto_backup_last_file", filename),
+            ("auto_backup_last_status", status[:200]),
+        ):
+            conn.execute(
+                "INSERT INTO server_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (k, str(v)),
+            )
+
+    def list_server_backups(self) -> list[dict[str, Any]]:
+        bdir = self.data_dir / "backups"
+        if not bdir.is_dir():
+            return []
+        files = sorted(bdir.glob("*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+        out: list[dict[str, Any]] = []
+        for p in files:
+            try:
+                st = p.stat()
+                kind = "auto" if "-auto-" in p.name else ("manual" if "manual" in p.name else "pre-update")
+                out.append({
+                    "filename": p.name,
+                    "size_bytes": int(st.st_size),
+                    "created_at": dt.datetime.fromtimestamp(st.st_mtime, tz=dt.timezone.utc).isoformat(timespec="seconds"),
+                    "kind": kind,
+                })
+            except OSError:
+                continue
+        return out
+
+    def run_server_backup(self, reason: str = "auto", keep_count: int = 7) -> str:
+        import re as _re
+        if not self.db_path.is_file():
+            return ""
+        bdir = self.data_dir / "backups"
+        bdir.mkdir(parents=True, exist_ok=True)
+        safe_reason = _re.sub(r"[^a-z0-9-]+", "-", reason.lower()).strip("-") or "auto"
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+        fname = f"sync-server-{safe_reason}-{stamp}.db"
+        dest_path = bdir / fname
+        src = self.connect()
+        dst = sqlite3.connect(str(dest_path))
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        if safe_reason == "auto":
+            auto_files = sorted(bdir.glob("sync-server-auto-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for p in auto_files[max(1, int(keep_count)):]:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+        else:
+            old = sorted(bdir.glob(f"sync-server-{safe_reason}-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for p in old[max(1, int(keep_count)):]:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+        return fname
+
+    def delete_server_backup(self, filename: str) -> bool:
+        bdir = (self.data_dir / "backups").resolve()
+        clean = Path(filename).name
+        if not clean or clean != filename or not clean.endswith(".db"):
+            raise ValueError("Invalid backup filename.")
+        target = (bdir / clean).resolve()
+        if target.parent != bdir or not target.is_file():
+            return False
+        target.unlink()
+        return True
 
     def prune_user_revisions(self, conn: sqlite3.Connection, user_id: int, max_revisions: int) -> int:
         rows = conn.execute(

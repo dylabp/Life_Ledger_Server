@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v1.2`)
+# LifeLedger Sync Server (`v1.3`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone is free to self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v1.2` *(bundles mobile PWA `v3.2.0` at `/m/` — full mobile analytics, phone & server storage usage, phone-only Vault setup & quick create sheets!)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** *(optional zero-knowledge E2EE sync & mobile PWA `v3.2.0` on `main`)*
+**Current Version:** `v1.3` *(adds configurable automatic SQLite backups + bundles mobile PWA `v3.3.0` at `/m/` with granular biometric lock scopes!)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** *(optional zero-knowledge E2EE sync & mobile PWA `v3.3.0` on `main`)*
 
 Standalone, zero-dependency server app for syncing **LifeLedger** across your devices.
 

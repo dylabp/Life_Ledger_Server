@@ -504,6 +504,19 @@ def make_handler(
                     })
                     return
 
+                if path == "/sync/v1/admin/backups/settings":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    try:
+                        cfg = store.update_auto_backup_settings(conn, body)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "admin_auto_backup_cfg", adm["user_id"], None, f"enabled={cfg['enabled']} every={cfg['interval_hours']}h keep={cfg['keep_count']}")
+                    self._send_json({"ok": True, "settings": cfg, "backups": store.list_server_backups()})
+                    return
+
                 if path == "/sync/v1/admin/settings":
                     adm = self._require_admin(conn)
                     if not adm:
@@ -521,6 +534,16 @@ def make_handler(
                     lim_raw = (qs.get("limit", ["80"])[0] or "80").strip()
                     lim = int(lim_raw) if lim_raw.isdigit() else 80
                     self._send_json(store.get_database_overview(conn, user_filter=user_filter, limit=lim))
+                    return
+
+                if path == "/sync/v1/admin/backups":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    self._send_json({
+                        "settings": store.get_auto_backup_settings(conn),
+                        "backups": store.list_server_backups(),
+                    })
                     return
 
                 if path == "/sync/v1/admin/updates/status":
@@ -951,9 +974,26 @@ def make_handler(
                     adm = self._require_admin(conn)
                     if not adm:
                         return
-                    bname = safe_backup_db(store, "admin-manual")
+                    cfg = store.get_auto_backup_settings(conn)
+                    bname = store.run_server_backup("admin-manual", keep_count=max(5, int(cfg["keep_count"])))
                     store.log_event(conn, "admin_db_backup", adm["user_id"], None, bname)
                     self._send_json({"ok": bool(bname), "backup_file": bname})
+                    return
+
+                if path == "/sync/v1/admin/backups/run":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    cfg = store.get_auto_backup_settings(conn)
+                    bname = store.run_server_backup("auto", keep_count=int(cfg["keep_count"]))
+                    store.record_auto_backup_result(conn, bname, "ok (manual trigger)" if bname else "failed")
+                    store.log_event(conn, "admin_auto_backup_run", adm["user_id"], None, bname)
+                    self._send_json({
+                        "ok": bool(bname),
+                        "backup_file": bname,
+                        "settings": store.get_auto_backup_settings(conn),
+                        "backups": store.list_server_backups(),
+                    })
                     return
 
                 # --- ADMIN ACTIONS (ACCOUNT & SESSION MANAGEMENT ONLY) ---
@@ -1072,6 +1112,19 @@ def make_handler(
                     self._send_json({"ok": True, "user_id": target_uid, "quota_bytes": qbytes, "quota_mb": qbytes // (1024 * 1024)})
                     return
 
+                if path == "/sync/v1/admin/backups/settings":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    try:
+                        cfg = store.update_auto_backup_settings(conn, body)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "admin_auto_backup_cfg", adm["user_id"], None, f"enabled={cfg['enabled']} every={cfg['interval_hours']}h keep={cfg['keep_count']}")
+                    self._send_json({"ok": True, "settings": cfg, "backups": store.list_server_backups()})
+                    return
+
                 if path == "/sync/v1/admin/settings":
                     adm = self._require_admin(conn)
                     if not adm:
@@ -1118,6 +1171,24 @@ def make_handler(
                     store.log_event(conn, "backup_deleted", sess["user_id"], sess["user_id"], f"id={bid}")
                     self._send_json({"ok": True, "deleted_id": bid})
                     return
+                m_bdel = re.fullmatch(r"/sync/v1/admin/backups/([A-Za-z0-9._-]+)", path)
+                if m_bdel:
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    fname = m_bdel.group(1)
+                    try:
+                        removed = store.delete_server_backup(fname)
+                    except ValueError as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    if not removed:
+                        self._send_error("Backup file not found.", 404)
+                        return
+                    store.log_event(conn, "admin_backup_deleted", adm["user_id"], None, fname)
+                    self._send_json({"ok": True, "deleted": fname, "backups": store.list_server_backups()})
+                    return
+
                 self._send_error("Not found.", 404)
             except Exception as exc:
                 traceback.print_exc()
@@ -1126,6 +1197,50 @@ def make_handler(
                 conn.close()
 
     return SyncHandler
+
+
+def _start_auto_backup_scheduler(store: SyncStore) -> threading.Thread:
+    """Background daemon that takes periodic WAL-consistent SQLite backups."""
+    def _loop() -> None:
+        while True:
+            time.sleep(60)
+            try:
+                conn = store.connect()
+                try:
+                    cfg = store.get_auto_backup_settings(conn)
+                    if not cfg["enabled"]:
+                        continue
+                    last_s = str(cfg.get("last_backup_at") or "").strip()
+                    due = True
+                    if last_s:
+                        try:
+                            last_dt = dt.datetime.fromisoformat(last_s.replace("Z", "+00:00"))
+                            if last_dt.tzinfo is None:
+                                last_dt = last_dt.replace(tzinfo=dt.timezone.utc)
+                            age_hrs = (dt.datetime.now(dt.timezone.utc) - last_dt).total_seconds() / 3600.0
+                            due = age_hrs >= float(cfg["interval_hours"])
+                        except ValueError:
+                            due = True
+                    if not due:
+                        continue
+                    fname = store.run_server_backup("auto", keep_count=int(cfg["keep_count"]))
+                    store.record_auto_backup_result(conn, fname, "ok" if fname else "empty")
+                    store.log_event(conn, "auto_db_backup", None, None, fname or "failed")
+                finally:
+                    conn.close()
+            except Exception as exc:
+                try:
+                    conn = store.connect()
+                    try:
+                        store.record_auto_backup_result(conn, "", f"error: {exc}")
+                    finally:
+                        conn.close()
+                except Exception:
+                    pass
+
+    t = threading.Thread(target=_loop, name="lifeledger-auto-backup", daemon=True)
+    t.start()
+    return t
 
 
 def run_sync_server(
@@ -1146,6 +1261,7 @@ def run_sync_server(
         trust_proxy=trust_proxy,
     )
     server = ThreadingHTTPServer((host, port), handler)
+    _start_auto_backup_scheduler(store)
     return server, store
 
 
