@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.5.0";
+  const PWA_VERSION = "3.8.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -141,6 +141,19 @@
         ["shopping", "🛒", "Shop"],
         ["tasks", "☑", "Tasks"],
         ["more", "⋯", "More"],
+        ["everything", "∞", "Everything"],
+      ],
+    },
+    divisions: {
+      label: "Divisions Home",
+      icon: "⊞",
+      desc: "Choose a life division first (like desktop Simple Home)",
+      tabs: [
+        ["divisions", "⊞", "Divisions"],
+        ["today", "☀", "Today"],
+        ["data", "🗂", "Data"],
+        ["more", "⋯", "More"],
+        ["everything", "∞", "Everything"],
       ],
     },
     finance: {
@@ -153,28 +166,31 @@
         ["bills", "↻", "Bills"],
         ["goals", "◎", "Goals"],
         ["more", "⋯", "More"],
+        ["everything", "∞", "Everything"],
       ],
     },
     disc_golf: {
       label: "Disc Golf App",
       icon: "🥏",
-      desc: "Rounds, hole-by-hole scoring, bag & PBs",
+      desc: "Rounds, hole-by-hole scoring, courses, teammates & bag",
       tabs: [
         ["dg_rounds", "🥏", "Rounds"],
         ["dg_bag", "🎒", "Bag"],
-        ["dg_pbs", "🏆", "PBs"],
+        ["dg_pbs", "🏆", "Stats"],
         ["more", "⋯", "More"],
+        ["everything", "∞", "Everything"],
       ],
     },
     running: {
       label: "Running App",
       icon: "🏃",
-      desc: "Runs, mileage, pace, shoes & PBs",
+      desc: "Runs, mileage, pace, shoes, buddies & PBs",
       tabs: [
         ["run_log", "🏃", "Runs"],
         ["run_shoes", "👟", "Shoes"],
         ["run_pbs", "🏆", "PBs"],
         ["more", "⋯", "More"],
+        ["everything", "∞", "Everything"],
       ],
     },
     health: {
@@ -187,6 +203,7 @@
         ["meds", "💊", "Meds"],
         ["wellness", "♥", "Wellness"],
         ["more", "⋯", "More"],
+        ["everything", "∞", "Everything"],
       ],
     },
     desktop_all: {
@@ -199,9 +216,49 @@
         ["money", "◈", "Money"],
         ["tasks", "☑", "Tasks"],
         ["more", "⋯", "More"],
+        ["everything", "∞", "Everything"],
       ],
     },
   };
+
+  const PRESET_DEFAULT_CFG = {
+    all: { depth: "basic", show_cashflow: true, show_bills_due: true, show_routines: true },
+    divisions: { depth: "basic", show_badges: true, show_quick_bar: true },
+    finance: { depth: "basic", show_cashflow: true, show_top_cats: true, show_debt_ratio: true, show_bill_forecasts: true, show_goal_topups: true },
+    disc_golf: { depth: "advanced", show_flight: true, show_stability: true, show_courses: true, show_leaderboard: true, show_scorecards: true, show_weather: true },
+    running: { depth: "advanced", show_weekly_chart: true, show_pace_trend: true, show_shoe_alerts: true, show_riegel: true, show_hr_fields: true, show_teammates: true },
+    health: { depth: "basic", show_timers: true, show_streaks: true, show_vitals_strip: true },
+    desktop_all: { depth: "advanced" },
+  };
+
+  function getPresetCfg(presetKey) {
+    const k = presetKey || state.focus || "all";
+    const allSaved = readJsonPref("preset_cfg", {}) || {};
+    const def = PRESET_DEFAULT_CFG[k] || { depth: state.mode === "simple" ? "basic" : state.mode };
+    return { ...def, ...(allSaved[k] || {}) };
+  }
+  function savePresetCfg(presetKey, patch) {
+    const k = presetKey || state.focus || "all";
+    const allSaved = readJsonPref("preset_cfg", {}) || {};
+    allSaved[k] = { ...getPresetCfg(k), ...patch };
+    saveJsonPref("preset_cfg", allSaved);
+    if (patch.depth) {
+      state.mode = patch.depth;
+      savePref("mode", patch.depth);
+    }
+  }
+  function activePresetKeyForTab(t) {
+    if (t && t.startsWith("dg_")) return "disc_golf";
+    if (t && t.startsWith("run_")) return "running";
+    if (t === "money" || t === "bills" || t === "goals") return "finance";
+    if (t === "divisions") return "divisions";
+    if (t === "routines" || t === "meds" || t === "wellness" || t === "health") return "health";
+    return state.focus || "all";
+  }
+  function isPresetAdv(presetKey) {
+    const d = getPresetCfg(presetKey).depth;
+    return d === "advanced" || d === "analyst";
+  }
 
   const MODE_LIST = ["simple", "basic", "advanced", "analyst"];
   const DEFAULT_CATS = ["Groceries", "Dining & Fast Food", "Gas & Fuel", "Auto & Maintenance", "Phone & Subscriptions", "Rent & Housing", "Utilities & Internet", "Entertainment", "Health & Medical", "Shopping", "School & Books", "Income", "Transfer", "Other"];
@@ -248,6 +305,12 @@
     meUsage: null,
     cacheStats: null,
     dataSearch: "",
+    everythingSearch: "",
+    activeDivision: "",
+    txFilter: "all",
+    txSearch: "",
+    runTypeFilter: "",
+    dgCourseFilter: "",
     shopListId: 0,
     devUnlocked: false,
     conflictRemoteRev: 0,
@@ -258,7 +321,7 @@
   };
 
   function ensureValidTab() {
-    if (state.tab === "data" || state.tab === "shopping" || state.tab === "analytics") return;
+    if (["data", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -795,10 +858,20 @@
   /* ---------------- Touch-First Forms (Bottom Sheets) ---------------- */
 
   function openModeFocusSheet() {
+    const curPk = activePresetKeyForTab(state.tab);
+    const curCfg = getPresetCfg(curPk);
     openSheet(`
-      <h3>Mode &amp; App Focus</h3>
+      <h3>Mode, Focus &amp; Preset Settings</h3>
       <div class="m-field">
-        <label>Data Depth Mode</label>
+        <label>${esc((FOCUS_PRESETS[curPk] && FOCUS_PRESETS[curPk].label) || curPk)} Depth</label>
+        <div class="m-depth-toggle" style="width:100%;display:grid;grid-template-columns:1fr 1fr">
+          <button type="button" class="${curCfg.depth === "basic" || curCfg.depth === "simple" ? "active" : ""}" data-mf-depth="basic">Basic</button>
+          <button type="button" class="${curCfg.depth === "advanced" || curCfg.depth === "analyst" ? "active" : ""}" data-mf-depth="advanced">Advanced</button>
+        </div>
+        <button type="button" class="m-btn sm" style="margin-top:6px" id="mf-open-preset-opts">⚙ Customize ${esc((FOCUS_PRESETS[curPk] && FOCUS_PRESETS[curPk].label) || "Preset")} Options…</button>
+      </div>
+      <div class="m-field">
+        <label>Global Data Depth Mode</label>
         <div class="m-mode-bar">
           ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-mf-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
         </div>
@@ -806,23 +879,275 @@
       <div class="m-field">
         <label>App Focus Theme</label>
         <div class="m-focus-grid">
-          ${Object.entries(FOCUS_PRESETS).map(([k, p]) => `
+          ${Object.entries(FOCUS_PRESETS).map(([k, p]) => {
+            const pc = getPresetCfg(k);
+            return `
             <button type="button" class="m-focus-card ${state.focus === k ? "active" : ""}" data-mf-focus="${k}">
               <strong>${p.icon} ${esc(p.label)}</strong>
               <span>${esc(p.desc)}</span>
-            </button>
-          `).join("")}
+              <span class="m-pill ${pc.depth === "advanced" || pc.depth === "analyst" ? "green" : "neutral"}" style="align-self:flex-start;margin-top:2px;font-size:9.5px">${pc.depth === "advanced" || pc.depth === "analyst" ? "Advanced" : "Basic"}</span>
+            </button>`;
+          }).join("")}
         </div>
       </div>
       <button type="button" class="m-btn primary" id="mf-done">Done</button>
     `);
+    document.querySelectorAll("[data-mf-depth]").forEach((b) => {
+      b.onclick = () => { savePresetCfg(curPk, { depth: b.dataset.mfDepth }); openModeFocusSheet(); };
+    });
+    const po = document.getElementById("mf-open-preset-opts");
+    if (po) po.onclick = () => openPresetSettingsSheet(curPk);
     document.querySelectorAll("[data-mf-mode]").forEach((b) => {
-      b.onclick = () => { state.mode = b.dataset.mfMode; savePref("mode", state.mode); openModeFocusSheet(); };
+      b.onclick = () => { state.mode = b.dataset.mfMode; savePref("mode", state.mode); savePresetCfg(curPk, { depth: state.mode }); openModeFocusSheet(); };
     });
     document.querySelectorAll("[data-mf-focus]").forEach((b) => {
-      b.onclick = () => { state.focus = b.dataset.mfFocus; savePref("focus", state.focus); ensureValidTab(); openModeFocusSheet(); };
+      b.onclick = () => { state.focus = b.dataset.mfFocus; savePref("focus", state.focus); const p = FOCUS_PRESETS[state.focus]; if (p) state.tab = p.tabs[0][0]; openModeFocusSheet(); };
     });
     document.getElementById("mf-done").onclick = () => { closeSheet(); render(); };
+  }
+
+  function openPresetSettingsSheet(presetKey) {
+    const k = presetKey || activePresetKeyForTab(state.tab);
+    const p = FOCUS_PRESETS[k] || FOCUS_PRESETS.all;
+    const cfg = getPresetCfg(k);
+    const optMap = {
+      disc_golf: [
+        ["show_scorecards", "Hole-by-hole steppers & full scorecards"],
+        ["show_leaderboard", "Player leaderboard & head-to-head wins"],
+        ["show_courses", "Course breakdown & average vs par"],
+        ["show_flight", "Disc flight numbers (speed/glide/turn/fade)"],
+        ["show_stability", "Bag stability & speed balance bars"],
+        ["show_weather", "Weather, wind & OB strokes fields"],
+      ],
+      running: [
+        ["show_weekly_chart", "Weekly mileage bar chart (8 weeks)"],
+        ["show_pace_trend", "Recent pace trend indicators"],
+        ["show_shoe_alerts", "Shoe mileage wear alerts (85%+)"],
+        ["show_riegel", "Estimated 5K / 10K / Half PRs (Riegel)"],
+        ["show_hr_fields", "HR, cadence, elevation & RPE fields"],
+        ["show_teammates", "Running buddies / teammates chips"],
+      ],
+      finance: [
+        ["show_cashflow", "30d income / spend / savings rate strip"],
+        ["show_top_cats", "Top spending categories breakdown"],
+        ["show_debt_ratio", "Debt-to-asset ratio meter"],
+        ["show_bill_forecasts", "Annualized & daily bill cost strip"],
+        ["show_goal_topups", "Quick +$25 / +$100 goal top-up buttons"],
+      ],
+      health: [
+        ["show_timers", "Inline routine countdown timers"],
+        ["show_streaks", "Adherence progress bars"],
+        ["show_vitals_strip", "Daily vitals KPI summary"],
+      ],
+      divisions: [
+        ["show_badges", "Live counts & key stats on division cards"],
+        ["show_quick_bar", "Top quick-jump chips (Everything, Shop, Check-In)"],
+      ],
+      all: [
+        ["show_cashflow", "30d cash flow mini strip"],
+        ["show_bills_due", "Upcoming bills due card"],
+        ["show_routines", "Daily routines card on Today"],
+      ],
+    };
+    const opts = optMap[k] || [];
+    openSheet(`
+      <h3>${p.icon} ${esc(p.label)} Settings</h3>
+      <div class="m-field">
+        <label>Preset View Mode</label>
+        <div class="m-depth-toggle" style="width:100%;display:grid;grid-template-columns:1fr 1fr">
+          <button type="button" class="${cfg.depth !== "advanced" && cfg.depth !== "analyst" ? "active" : ""}" data-ps-depth="basic">Basic (Clean &amp; Fast)</button>
+          <button type="button" class="${cfg.depth === "advanced" || cfg.depth === "analyst" ? "active" : ""}" data-ps-depth="advanced">Advanced (Full Detail)</button>
+        </div>
+      </div>
+      ${opts.length ? `
+        <div class="m-field">
+          <label>Feature Toggles</label>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            ${opts.map(([ok, olbl]) => `
+              <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-ps-opt="${ok}" ${cfg[ok] !== false ? "checked" : ""} /><span>${esc(olbl)}</span></label>
+            `).join("")}
+          </div>
+        </div>
+      ` : ""}
+      <div class="m-btn-row">
+        <button type="button" class="m-btn" id="ps-all-presets">All Presets</button>
+        <button type="button" class="m-btn primary" id="ps-done">Done</button>
+      </div>
+    `);
+    document.querySelectorAll("[data-ps-depth]").forEach((b) => {
+      b.onclick = () => { savePresetCfg(k, { depth: b.dataset.psDepth }); openPresetSettingsSheet(k); };
+    });
+    document.querySelectorAll("[data-ps-opt]").forEach((cb) => {
+      cb.onchange = () => { savePresetCfg(k, { [cb.dataset.psOpt]: cb.checked }); };
+    });
+    document.getElementById("ps-all-presets").onclick = openModeFocusSheet;
+    document.getElementById("ps-done").onclick = () => { closeSheet(); render(); };
+  }
+
+  /* ---------------- People / Teammates & Course Presets ---------------- */
+
+  function getSavedPeople(sport) {
+    const arr = tbl("saved_people");
+    return arr.filter((p) => {
+      if (p.is_active === 0) return false;
+      if (!sport) return true;
+      let sp = [];
+      try { sp = Array.isArray(p.sports) ? p.sports : JSON.parse(p.sports_json || '["disc_golf","running"]'); } catch { sp = ["disc_golf", "running"]; }
+      return !sp.length || sp.includes(sport);
+    });
+  }
+
+  function getKnownPlayers(sport) {
+    const saved = getSavedPeople(sport);
+    const seen = new Set(saved.map((p) => String(p.name || "").trim().toLowerCase()));
+    const extra = [];
+    if (!sport || sport === "disc_golf") {
+      tbl("disc_golf_scores").forEach((s) => {
+        const nm = String(s.player_name || "").trim();
+        if (nm && !seen.has(nm.toLowerCase())) {
+          seen.add(nm.toLowerCase());
+          extra.push({ id: null, name: nm, is_me: s.is_me ? 1 : 0, color_hex: s.is_me ? "#00c805" : "#3b82f6", fromHistory: true });
+        }
+      });
+    }
+    return [...saved, ...extra];
+  }
+
+  function getKnownCourses() {
+    const saved = tbl("disc_golf_courses").filter((c) => c.is_active !== 0);
+    const seen = new Set(saved.map((c) => String(c.name || "").trim().toLowerCase()));
+    const extra = [];
+    tbl("disc_golf_rounds").forEach((r) => {
+      const nm = String(r.course_name || r.course || "").trim();
+      if (nm && !seen.has(nm.toLowerCase())) {
+        seen.add(nm.toLowerCase());
+        const hc = Number(r.holes_count || r.holes || 18);
+        const cp = Number(r.course_par || r.par || hc * 3);
+        extra.push({ id: null, name: nm, layout: r.layout || "Main 18", holes_count: hc, course_par: cp, hole_pars: r.hole_pars || "", location: "", fromHistory: true });
+      }
+    });
+    return [...saved, ...extra];
+  }
+
+  function openPeopleManagerSheet(defaultSport = "disc_golf", onCloseRefresh = null) {
+    const people = tbl("saved_people").filter((p) => p.is_active !== 0);
+    const parseSports = (p) => { try { return Array.isArray(p.sports) ? p.sports : JSON.parse(p.sports_json || '["disc_golf","running"]'); } catch { return ["disc_golf", "running"]; } };
+    openSheet(`
+      <h3>👥 People &amp; Teammate Presets</h3>
+      <div class="m-muted" style="font-size:12px">Save friends &amp; teammates once — tap to add them to Disc Golf rounds or Running logs like a course preset.</div>
+      <div style="max-height:36dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+        ${people.length ? people.map((p) => {
+          const sp = parseSports(p);
+          return `<div class="m-row" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;border:none">
+            <div class="m-row-main">
+              <div class="m-row-title"><span class="m-person-dot" style="background:${esc(p.color_hex || "#3b82f6")};margin-right:6px"></span>${esc(p.name)}${p.is_me ? ` <span class="m-pill green" style="font-size:9px">Me</span>` : ""}</div>
+              <div class="m-row-sub">${p.nickname ? esc(p.nickname) + " • " : ""}${sp.map((x) => x === "disc_golf" ? "🥏 DG" : x === "running" ? "🏃 Run" : x).join(" • ")}</div>
+            </div>
+            <button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 9px" data-del-person="${p.id}">✕</button>
+          </div>`;
+        }).join("") : `<div class="m-muted" style="font-size:12.5px;text-align:center;padding:10px">No saved people yet — add your first teammate below!</div>`}
+      </div>
+      <form id="m-add-person-form" style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--border-subtle);padding-top:10px">
+        <div class="m-grid-2">
+          <div class="m-field"><label>Name</label><input class="m-input" name="name" required placeholder="e.g. Alex" /></div>
+          <div class="m-field"><label>Nickname (opt)</label><input class="m-input" name="nickname" placeholder="e.g. Lefty" /></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Tag Color</label><input class="m-input" type="color" name="color_hex" value="#3b82f6" style="padding:4px;height:40px" /></div>
+          <label class="m-toggle-row" style="margin-top:16px"><input type="checkbox" class="m-row-check" name="is_me" /><span>This is Me</span></label>
+        </div>
+        <div style="display:flex;gap:10px">
+          <label class="m-toggle-row" style="flex:1"><input type="checkbox" class="m-row-check" name="sp_dg" ${defaultSport === "disc_golf" || !defaultSport ? "checked" : ""} /><span>🥏 Disc Golf</span></label>
+          <label class="m-toggle-row" style="flex:1"><input type="checkbox" class="m-row-check" name="sp_run" ${defaultSport === "running" || !defaultSport ? "checked" : ""} /><span>🏃 Running</span></label>
+        </div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mp-close">Done</button>
+          <button type="submit" class="m-btn primary">+ Save Person</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("mp-close").onclick = () => { closeSheet(); if (onCloseRefresh) onCloseRefresh(); else render(); };
+    document.querySelectorAll("[data-del-person]").forEach((b) => {
+      b.onclick = async () => {
+        state.snapshot.tables.saved_people = tbl("saved_people").filter((x) => String(x.id) !== b.dataset.delPerson);
+        await commitLocalEdit("Person removed");
+        openPeopleManagerSheet(defaultSport, onCloseRefresh);
+      };
+    });
+    document.getElementById("m-add-person-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const sports = [];
+      if (f.sp_dg.checked) sports.push("disc_golf");
+      if (f.sp_run.checked) sports.push("running");
+      const arr = ensureTable("saved_people");
+      arr.push({
+        id: nextId(arr),
+        name: f.name.value.trim(),
+        nickname: f.nickname.value.trim(),
+        sports_json: JSON.stringify(sports.length ? sports : ["disc_golf", "running"]),
+        is_me: f.is_me.checked ? 1 : 0,
+        color_hex: f.color_hex.value || "#3b82f6",
+        default_notes: "",
+        is_active: 1,
+      });
+      await commitLocalEdit(`Saved ${f.name.value.trim()} 👥`);
+      openPeopleManagerSheet(defaultSport, onCloseRefresh);
+    };
+  }
+
+  function openCourseManagerSheet(onCloseRefresh = null) {
+    const courses = tbl("disc_golf_courses").filter((c) => c.is_active !== 0);
+    openSheet(`
+      <h3>📍 Course Presets</h3>
+      <div class="m-muted" style="font-size:12px">Save your favorite courses once — tap a course pill while logging a round to auto-fill holes &amp; pars!</div>
+      <div style="max-height:34dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+        ${courses.length ? courses.map((c) => `
+          <div class="m-row" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;border:none">
+            <div class="m-row-main">
+              <div class="m-row-title">${esc(c.name)}</div>
+              <div class="m-row-sub">${esc(c.layout || "Main 18")} • ${c.holes_count || 18} holes • Par ${c.course_par || 54}${c.location ? ` • ${esc(c.location)}` : ""}</div>
+            </div>
+            <button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 9px" data-del-course="${c.id}">✕</button>
+          </div>`).join("") : `<div class="m-muted" style="font-size:12.5px;text-align:center;padding:10px">No saved course presets yet — add one below!</div>`}
+      </div>
+      <form id="m-add-course-form" style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--border-subtle);padding-top:10px">
+        <div class="m-field"><label>Course Name</label><input class="m-input" name="name" required placeholder="e.g. Jackson Park" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Layout</label><input class="m-input" name="layout" value="Main 18" /></div>
+          <div class="m-field"><label>Location (opt)</label><input class="m-input" name="location" placeholder="City / Park" /></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Holes</label><select class="m-select" name="holes_count"><option value="9">9</option><option value="18" selected>18</option><option value="24">24</option><option value="27">27</option></select></div>
+          <div class="m-field"><label>Course Par</label><input class="m-input" type="number" name="course_par" value="54" /></div>
+        </div>
+        <div class="m-field"><label>Custom Hole Pars (comma-sep, optional)</label><input class="m-input" name="hole_pars" placeholder="3,3,4,3,3,3,..." /></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mc-close">Done</button>
+          <button type="submit" class="m-btn primary">+ Save Course</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("mc-close").onclick = () => { closeSheet(); if (onCloseRefresh) onCloseRefresh(); else render(); };
+    document.querySelectorAll("[data-del-course]").forEach((b) => {
+      b.onclick = async () => {
+        state.snapshot.tables.disc_golf_courses = tbl("disc_golf_courses").filter((x) => String(x.id) !== b.dataset.delCourse);
+        await commitLocalEdit("Course preset removed");
+        openCourseManagerSheet(onCloseRefresh);
+      };
+    });
+    document.getElementById("m-add-course-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const hc = Number(f.holes_count.value || 18);
+      const hpStr = f.hole_pars.value.trim();
+      const parsedPars = hpStr ? hpStr.split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0) : [];
+      const cp = parsedPars.length ? parsedPars.reduce((a, b) => a + b, 0) : Number(f.course_par.value || hc * 3);
+      const arr = ensureTable("disc_golf_courses");
+      arr.push({ id: nextId(arr), name: f.name.value.trim(), layout: f.layout.value.trim() || "Main 18", holes_count: hc, course_par: cp, hole_pars: parsedPars.join(","), location: f.location.value.trim(), notes: "", is_active: 1 });
+      await commitLocalEdit(`Saved course "${f.name.value.trim()}" 📍`);
+      openCourseManagerSheet(onCloseRefresh);
+    };
   }
 
   function openTxSheet() {
@@ -1141,106 +1466,572 @@
     };
   }
 
-  function openRunSheet() {
-    const shoes = tbl("running_shoes");
-    openSheet(`
-      <h3>🏃 Log Run</h3>
-      <form id="m-run-form" style="display:flex;flex-direction:column;gap:10px">
-        <div class="m-field"><label>Title</label><input class="m-input" name="title" value="Easy Run" required /></div>
-        <div class="m-grid-2">
-          <div class="m-field"><label>Distance (mi)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="distance_mi" required placeholder="3.10" /></div>
-          <div class="m-field"><label>Duration (min)</label><input class="m-input" type="number" step="0.1" inputmode="decimal" name="duration_min" required placeholder="26.5" /></div>
-        </div>
-        <div class="m-grid-2">
-          <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${todayISO()}" /></div>
-          <div class="m-field"><label>Run Type</label><select class="m-select" name="run_type"><option>easy</option><option>tempo</option><option>interval</option><option>long</option><option>race</option><option>recovery</option></select></div>
-        </div>
-        ${shoes.length ? `<div class="m-field"><label>Shoes</label><select class="m-select" name="shoe_id"><option value="">— None —</option>${shoes.map((s) => `<option value="${s.id}">${esc(s.name || s.model || "Shoe")}</option>`).join("")}</select></div>` : ""}
-        <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" placeholder="Weather, splits, how legs felt"></textarea></div>
-        <div class="m-btn-row">
-          <button type="button" class="m-btn" id="mrun-cancel">Cancel</button>
-          <button type="submit" class="m-btn primary">Save Run</button>
-        </div>
-      </form>
-    `);
-    document.getElementById("mrun-cancel").onclick = closeSheet;
-    document.getElementById("m-run-form").onsubmit = async (e) => {
-      e.preventDefault();
-      const f = e.target;
-      const dist = Number(f.distance_mi.value || 0);
-      const secs = Math.round(Number(f.duration_min.value || 0) * 60);
-      const arr = ensureTable("runs");
-      arr.push({
-        id: nextId(arr), date: f.date.value || todayISO(), title: f.title.value.trim(),
-        distance_mi: dist, duration_seconds: secs, run_type: f.run_type.value,
-        shoe_id: f.shoe_id && f.shoe_id.value ? Number(f.shoe_id.value) : null,
-        notes: f.notes.value.trim(),
-      });
-      closeSheet();
-      await commitLocalEdit(`Run saved (${dist.toFixed(2)} mi • ${fmtPace(secs, dist)}) 🏃`);
-    };
+  function parseRunDurInput(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return 0;
+    if (s.includes(":")) {
+      const parts = s.split(":").map((x) => parseFloat(x) || 0);
+      if (parts.length === 3) return Math.round(parts[0] * 3600 + parts[1] * 60 + parts[2]);
+      if (parts.length === 2) return Math.round(parts[0] * 60 + parts[1]);
+    }
+    return Math.round(parseFloat(s) * 60);
+  }
+  function fmtRunSecs(r) {
+    return Number(r.duration_sec ?? r.duration_seconds ?? 0);
   }
 
-  function openDiscRoundSheet() {
-    let byHole = false;
-    let customPar = false;
-    let holeCount = 18;
-    const renderDgForm = () => {
-      const boxes = byHole ? Array.from({ length: holeCount }, (_, i) => `
-        <div class="m-hole-box">
-          <strong>H${i + 1}</strong>
-          <input type="number" min="1" max="15" value="3" data-dg-sc="${i}" aria-label="Hole ${i + 1} score" />
-          ${customPar ? `<input type="number" min="2" max="6" value="3" data-dg-par="${i}" style="font-size:11px;min-height:24px;color:var(--text-muted)" title="Par" />` : ""}
-        </div>`).join("") : "";
+  function openRunSheet(existing = null) {
+    const shoes = tbl("running_shoes").filter((s) => s.status !== "retired" || (existing && String(existing.shoe_id) === String(s.id)));
+    const buddies = getKnownPlayers("running");
+    const runCfg = getPresetCfg("running");
+    let formMode = existing && (existing.avg_hr || existing.elevation_gain_ft || existing.effort_rpe || existing.avg_cadence) ? "advanced" : (isPresetAdv("running") ? "advanced" : "basic");
+    let selectedMates = [];
+    if (existing) {
+      try {
+        selectedMates = Array.isArray(existing.teammates) ? [...existing.teammates] : JSON.parse(existing.teammates_json || "[]");
+      } catch { selectedMates = []; }
+    }
+    const initDurStr = existing ? fmtDur(fmtRunSecs(existing)) : "";
+    const draft = existing ? { ...existing, duration_input: initDurStr } : { title: "Easy Run", date: todayISO(), run_type: "easy", surface: "road", distance_mi: "", duration_input: "" };
+
+    const renderRunForm = () => {
       openSheet(`
-        <h3>🥏 Log Disc Golf Round</h3>
-        <form id="m-dg-form" style="display:flex;flex-direction:column;gap:10px">
-          <div class="m-field"><label>Course Name</label><input class="m-input" name="course" required placeholder="e.g. Jackson Park" /></div>
-          <div class="m-grid-2">
-            <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${todayISO()}" /></div>
-            <div class="m-field"><label>Holes</label><select class="m-select" id="mdg-holes"><option value="9" ${holeCount === 9 ? "selected" : ""}>9</option><option value="18" ${holeCount === 18 ? "selected" : ""}>18</option><option value="27" ${holeCount === 27 ? "selected" : ""}>27</option></select></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <h3 style="margin:0">🏃 ${existing ? "Edit Run" : "Log Run"}</h3>
+          <div class="m-depth-toggle">
+            <button type="button" class="${formMode === "basic" ? "active" : ""}" id="mrun-m-basic">Basic</button>
+            <button type="button" class="${formMode === "advanced" ? "active" : ""}" id="mrun-m-adv">Advanced</button>
           </div>
-          <label class="m-toggle-row"><input type="checkbox" id="mdg-byhole" ${byHole ? "checked" : ""} /><span>Score hole-by-hole</span></label>
-          ${byHole ? `
-            <label class="m-toggle-row"><input type="checkbox" id="mdg-cpar" ${customPar ? "checked" : ""} /><span>Customize par per hole (default Par 3)</span></label>
-            <div class="m-hole-grid">${boxes}</div>
-          ` : `
-            <div class="m-grid-2">
-              <div class="m-field"><label>Total Score</label><input class="m-input" type="number" name="total_score" required value="54" /></div>
-              <div class="m-field"><label>Course Par</label><input class="m-input" type="number" name="par_total" required value="${holeCount * 3}" /></div>
+        </div>
+        <div id="mrun-live-pace" class="m-pill green" style="align-self:flex-start">Pace: —</div>
+        <form id="m-run-form" style="display:flex;flex-direction:column;gap:9px">
+          <div class="m-field"><label>Title</label><input class="m-input" name="title" value="${esc(draft.title || "Easy Run")}" required /></div>
+          <div class="m-grid-2">
+            <div class="m-field"><label>Distance (mi)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="distance_mi" required value="${esc(draft.distance_mi ?? "")}" placeholder="3.10" /></div>
+            <div class="m-field"><label>Time (mm:ss or min)</label><input class="m-input" name="duration_input" required value="${esc(draft.duration_input || "")}" placeholder="26:30" /></div>
+          </div>
+          <div class="m-grid-2">
+            <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${esc(draft.date || todayISO())}" /></div>
+            <div class="m-field"><label>Run Type</label><select class="m-select" name="run_type">${["easy", "long", "tempo", "intervals", "race", "trail", "recovery", "treadmill"].map((t) => `<option value="${t}" ${(draft.run_type || "easy") === t ? "selected" : ""}>${t[0].toUpperCase() + t.slice(1)}</option>`).join("")}</select></div>
+          </div>
+          ${runCfg.show_teammates !== false ? `
+            <div class="m-field">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <label>Ran With (optional buddies)</label>
+                <button type="button" class="m-pill neutral" style="border:none;cursor:pointer;font-size:10px" id="mrun-manage-ppl">+ Manage</button>
+              </div>
+              <div class="m-chip-bar">
+                ${buddies.length ? buddies.filter((b) => !b.is_me).map((b) => {
+                  const on = selectedMates.some((m) => String(m).toLowerCase() === String(b.name).toLowerCase());
+                  return `<button type="button" class="m-chip ${on ? "active" : ""}" data-run-mate="${esc(b.name)}"><span class="m-person-dot" style="background:${esc(b.color_hex || "#3b82f6")}"></span>${esc(b.name)}</button>`;
+                }).join("") : `<span class="m-muted" style="font-size:11.5px">Tap "+ Manage" to save running buddies.</span>`}
+              </div>
             </div>
-          `}
+          ` : ""}
+          ${formMode === "advanced" ? `
+            <div class="m-grid-2">
+              <div class="m-field"><label>Shoe</label><select class="m-select" name="shoe_id"><option value="">— None —</option>${shoes.map((s) => `<option value="${s.id}" ${String(draft.shoe_id || "") === String(s.id) ? "selected" : ""}>${esc(s.name || s.model || "Shoe")}</option>`).join("")}</select></div>
+              <div class="m-field"><label>Surface</label><select class="m-select" name="surface">${["road", "trail", "track", "treadmill", "mixed"].map((sf) => `<option value="${sf}" ${(draft.surface || "road") === sf ? "selected" : ""}>${sf[0].toUpperCase() + sf.slice(1)}</option>`).join("")}</select></div>
+            </div>
+            <div class="m-grid-2">
+              <div class="m-field"><label>Start Time</label><input class="m-input" type="time" name="start_time" value="${esc(draft.start_time || "")}" /></div>
+              <div class="m-field"><label>Elevation Gain (ft)</label><input class="m-input" type="number" inputmode="numeric" name="elevation_gain_ft" value="${esc(draft.elevation_gain_ft ?? "")}" placeholder="140" /></div>
+            </div>
+            <div class="m-grid-2">
+              <div class="m-field"><label>Avg HR (bpm)</label><input class="m-input" type="number" inputmode="numeric" name="avg_hr" value="${esc(draft.avg_hr ?? "")}" placeholder="152" /></div>
+              <div class="m-field"><label>Max HR (bpm)</label><input class="m-input" type="number" inputmode="numeric" name="max_hr" value="${esc(draft.max_hr ?? "")}" placeholder="175" /></div>
+            </div>
+            <div class="m-grid-2">
+              <div class="m-field"><label>Cadence (spm)</label><input class="m-input" type="number" inputmode="numeric" name="avg_cadence" value="${esc(draft.avg_cadence ?? "")}" placeholder="172" /></div>
+              <div class="m-field"><label>Effort RPE (1–10)</label><input class="m-input" type="number" min="1" max="10" name="effort_rpe" value="${esc(draft.effort_rpe ?? "")}" placeholder="6" /></div>
+            </div>
+            <div class="m-grid-2">
+              <div class="m-field"><label>Weather</label><input class="m-input" name="weather" value="${esc(draft.weather || "")}" placeholder="58°F Clear" /></div>
+              <div class="m-field"><label>Route / Location</label><input class="m-input" name="location" value="${esc(draft.location || "")}" placeholder="Park loop" /></div>
+            </div>
+          ` : ""}
+          <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" placeholder="How legs felt, splits…">${esc(draft.notes || "")}</textarea></div>
           <div class="m-btn-row">
-            <button type="button" class="m-btn" id="mdg-cancel">Cancel</button>
-            <button type="submit" class="m-btn primary">Save Round</button>
+            ${existing ? `<button type="button" class="m-btn danger" id="mrun-del">Delete</button>` : `<button type="button" class="m-btn" id="mrun-cancel">Cancel</button>`}
+            <button type="submit" class="m-btn primary">${existing ? "Save Changes" : "Save Run"}</button>
           </div>
         </form>
       `);
-      document.getElementById("mdg-holes").onchange = (e) => { holeCount = Number(e.target.value); renderDgForm(); };
-      document.getElementById("mdg-byhole").onchange = (e) => { byHole = e.target.checked; renderDgForm(); };
+      const form = document.getElementById("m-run-form");
+      const saveDraft = () => {
+        draft.title = form.title.value; draft.distance_mi = form.distance_mi.value; draft.duration_input = form.duration_input.value;
+        draft.date = form.date.value; draft.run_type = form.run_type.value; draft.notes = form.notes.value;
+        if (form.shoe_id) draft.shoe_id = form.shoe_id.value;
+        if (form.surface) draft.surface = form.surface.value;
+        if (form.start_time) draft.start_time = form.start_time.value;
+        if (form.elevation_gain_ft) draft.elevation_gain_ft = form.elevation_gain_ft.value;
+        if (form.avg_hr) draft.avg_hr = form.avg_hr.value;
+        if (form.max_hr) draft.max_hr = form.max_hr.value;
+        if (form.avg_cadence) draft.avg_cadence = form.avg_cadence.value;
+        if (form.effort_rpe) draft.effort_rpe = form.effort_rpe.value;
+        if (form.weather) draft.weather = form.weather.value;
+        if (form.location) draft.location = form.location.value;
+      };
+      const updatePace = () => {
+        const d = Number(form.distance_mi.value || 0);
+        const s = parseRunDurInput(form.duration_input.value);
+        document.getElementById("mrun-live-pace").textContent = d > 0 && s > 0 ? `Pace: ${fmtPace(s, d)}` : "Pace: —";
+      };
+      form.distance_mi.oninput = updatePace;
+      form.duration_input.oninput = updatePace;
+      updatePace();
+      document.getElementById("mrun-m-basic").onclick = () => { saveDraft(); formMode = "basic"; renderRunForm(); };
+      document.getElementById("mrun-m-adv").onclick = () => { saveDraft(); formMode = "advanced"; renderRunForm(); };
+      const mp = document.getElementById("mrun-manage-ppl");
+      if (mp) mp.onclick = () => { saveDraft(); openPeopleManagerSheet("running", () => openRunSheet(existing)); };
+      document.querySelectorAll("[data-run-mate]").forEach((b) => {
+        b.onclick = () => {
+          saveDraft();
+          const nm = b.dataset.runMate;
+          const idx = selectedMates.findIndex((x) => String(x).toLowerCase() === nm.toLowerCase());
+          if (idx >= 0) selectedMates.splice(idx, 1); else selectedMates.push(nm);
+          renderRunForm();
+        };
+      });
+      const cancelBtn = document.getElementById("mrun-cancel");
+      if (cancelBtn) cancelBtn.onclick = closeSheet;
+      const delBtn = document.getElementById("mrun-del");
+      if (delBtn) delBtn.onclick = async () => {
+        if (!confirm("Delete this run?")) return;
+        state.snapshot.tables.runs = tbl("runs").filter((x) => String(x.id) !== String(existing.id));
+        closeSheet();
+        await commitLocalEdit("Run deleted");
+      };
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        saveDraft();
+        const dist = Number(draft.distance_mi || 0);
+        const secs = parseRunDurInput(draft.duration_input);
+        if (dist <= 0 || secs <= 0) { toast("Enter valid distance and time (e.g. 26:30).", true); return; }
+        const rec = {
+          date: draft.date || todayISO(),
+          start_time: draft.start_time || "",
+          title: (draft.title || "Run").trim(),
+          run_type: draft.run_type || "easy",
+          distance_mi: Math.round(dist * 100) / 100,
+          duration_sec: secs,
+          pace_sec_per_mi: Math.round((secs / dist) * 10) / 10,
+          elevation_gain_ft: Number(draft.elevation_gain_ft || 0),
+          avg_hr: draft.avg_hr ? Number(draft.avg_hr) : null,
+          max_hr: draft.max_hr ? Number(draft.max_hr) : null,
+          avg_cadence: draft.avg_cadence ? Number(draft.avg_cadence) : null,
+          calories: Math.round(dist * 105),
+          shoe_id: draft.shoe_id ? Number(draft.shoe_id) : null,
+          effort_rpe: draft.effort_rpe ? Number(draft.effort_rpe) : null,
+          weather: (draft.weather || "").trim(),
+          surface: draft.surface || "road",
+          location: (draft.location || "").trim(),
+          teammates_json: JSON.stringify(selectedMates),
+          source: formMode === "advanced" ? "manual_advanced" : "manual_basic",
+          notes: (draft.notes || "").trim(),
+        };
+        const arr = ensureTable("runs");
+        if (existing) {
+          const hit = arr.find((x) => String(x.id) === String(existing.id));
+          if (hit) Object.assign(hit, rec);
+        } else {
+          arr.push({ id: nextId(arr), ...rec });
+        }
+        closeSheet();
+        await commitLocalEdit(`${existing ? "Run updated" : "Run saved"} (${dist.toFixed(2)} mi • ${fmtPace(secs, dist)}) 🏃`);
+      };
+    };
+    renderRunForm();
+  }
+
+  function openShoeSheet(existing = null) {
+    openSheet(`
+      <h3>👟 ${existing ? "Edit Shoe" : "Add Running Shoe"}</h3>
+      <form id="m-shoe-form" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-field"><label>Shoe Name / Model</label><input class="m-input" name="name" required value="${esc((existing && existing.name) || "")}" placeholder="e.g. Pegasus 41" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Brand</label><input class="m-input" name="brand" value="${esc((existing && existing.brand) || "")}" placeholder="Nike" /></div>
+          <div class="m-field"><label>Status</label><select class="m-select" name="status"><option value="active" ${!existing || existing.status === "active" ? "selected" : ""}>Active</option><option value="retired" ${existing && existing.status === "retired" ? "selected" : ""}>Retired</option></select></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Initial Miles</label><input class="m-input" type="number" step="0.1" name="initial_miles" value="${esc((existing && existing.initial_miles) || 0)}" /></div>
+          <div class="m-field"><label>Max Miles</label><input class="m-input" type="number" step="10" name="max_miles" value="${esc((existing && existing.max_miles) || 400)}" /></div>
+        </div>
+        <div class="m-btn-row">
+          ${existing ? `<button type="button" class="m-btn danger" id="msh-del">Delete</button>` : `<button type="button" class="m-btn" id="msh-cancel">Cancel</button>`}
+          <button type="submit" class="m-btn primary">Save Shoe</button>
+        </div>
+      </form>
+    `);
+    const cancel = document.getElementById("msh-cancel");
+    if (cancel) cancel.onclick = closeSheet;
+    const del = document.getElementById("msh-del");
+    if (del) del.onclick = async () => {
+      if (!confirm("Delete this shoe?")) return;
+      state.snapshot.tables.running_shoes = tbl("running_shoes").filter((x) => String(x.id) !== String(existing.id));
+      closeSheet();
+      await commitLocalEdit("Shoe deleted");
+    };
+    document.getElementById("m-shoe-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const rec = { name: f.name.value.trim(), brand: f.brand.value.trim(), status: f.status.value, initial_miles: Number(f.initial_miles.value || 0), max_miles: Number(f.max_miles.value || 400), color_hex: (existing && existing.color_hex) || "#ff5000", notes: "" };
+      const arr = ensureTable("running_shoes");
+      if (existing) {
+        const hit = arr.find((x) => String(x.id) === String(existing.id));
+        if (hit) Object.assign(hit, rec);
+      } else {
+        arr.push({ id: nextId(arr), ...rec });
+      }
+      closeSheet();
+      await commitLocalEdit(existing ? "Shoe updated 👟" : "Shoe added 👟");
+    };
+  }
+
+  function openDiscSheet(existing = null) {
+    openSheet(`
+      <h3>🥏 ${existing ? "Edit Disc" : "Add Disc to Bag"}</h3>
+      <form id="m-disc-form" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-field"><label>Disc Mold / Name</label><input class="m-input" name="name" required value="${esc((existing && (existing.name || existing.mold)) || "")}" placeholder="e.g. Buzzz, Destroyer" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Brand</label><input class="m-input" name="brand" value="${esc((existing && existing.brand) || "")}" placeholder="Innova, Discraft…" /></div>
+          <div class="m-field"><label>Plastic</label><input class="m-input" name="plastic" value="${esc((existing && existing.plastic) || "")}" placeholder="Star, ESP…" /></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Category</label><select class="m-select" name="category">${["putter", "approach", "midrange", "fairway", "distance"].map((c) => `<option value="${c}" ${(existing && (existing.category || existing.disc_type)) === c ? "selected" : ""}>${c[0].toUpperCase() + c.slice(1)}</option>`).join("")}</select></div>
+          <div class="m-field"><label>Status</label><select class="m-select" name="status">${["in_bag", "backup", "lost", "retired"].map((s) => `<option value="${s}" ${(existing ? existing.status : "in_bag") === s ? "selected" : ""}>${s.replace("_", " ")}</option>`).join("")}</select></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Speed / Glide</label><div style="display:flex;gap:6px"><input class="m-input" type="number" step="0.5" name="speed" value="${esc(existing && existing.speed != null ? existing.speed : 5)}" /><input class="m-input" type="number" step="0.5" name="glide" value="${esc(existing && existing.glide != null ? existing.glide : 4)}" /></div></div>
+          <div class="m-field"><label>Turn / Fade</label><div style="display:flex;gap:6px"><input class="m-input" type="number" step="0.5" name="turn" value="${esc(existing && existing.turn != null ? existing.turn : 0)}" /><input class="m-input" type="number" step="0.5" name="fade" value="${esc(existing && existing.fade != null ? existing.fade : 1)}" /></div></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Weight (g)</label><input class="m-input" type="number" name="weight_g" value="${esc((existing && existing.weight_g) || "")}" placeholder="175" /></div>
+          <div class="m-field"><label>Aces / Price ($)</label><div style="display:flex;gap:6px"><input class="m-input" type="number" name="aces" value="${esc((existing && existing.aces) || 0)}" title="Aces" /><input class="m-input" type="number" step="0.01" name="price" value="${esc((existing && existing.price) || "")}" placeholder="$" /></div></div>
+        </div>
+        <div class="m-btn-row">
+          ${existing ? `<button type="button" class="m-btn danger" id="mdisc-del">Delete</button>` : `<button type="button" class="m-btn" id="mdisc-cancel">Cancel</button>`}
+          <button type="submit" class="m-btn primary">Save Disc</button>
+        </div>
+      </form>
+    `);
+    const cancel = document.getElementById("mdisc-cancel");
+    if (cancel) cancel.onclick = closeSheet;
+    const del = document.getElementById("mdisc-del");
+    if (del) del.onclick = async () => {
+      if (!confirm("Delete this disc?")) return;
+      state.snapshot.tables.disc_golf_discs = tbl("disc_golf_discs").filter((x) => String(x.id) !== String(existing.id));
+      closeSheet();
+      await commitLocalEdit("Disc deleted");
+    };
+    document.getElementById("m-disc-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const rec = {
+        name: f.name.value.trim(), brand: f.brand.value.trim(), plastic: f.plastic.value.trim(),
+        category: f.category.value, disc_type: f.category.value, status: f.status.value,
+        speed: Number(f.speed.value || 5), glide: Number(f.glide.value || 4),
+        turn: Number(f.turn.value || 0), fade: Number(f.fade.value || 1),
+        weight_g: f.weight_g.value ? Number(f.weight_g.value) : null,
+        aces: Number(f.aces.value || 0),
+        price: f.price.value ? Number(f.price.value) : null,
+        color_hex: (existing && existing.color_hex) || "#3b82f6", notes: "",
+      };
+      const arr = ensureTable("disc_golf_discs");
+      if (existing) {
+        const hit = arr.find((x) => String(x.id) === String(existing.id));
+        if (hit) Object.assign(hit, rec);
+      } else {
+        arr.push({ id: nextId(arr), ...rec });
+      }
+      closeSheet();
+      await commitLocalEdit(existing ? "Disc updated 🥏" : "Disc added to bag 🥏");
+    };
+  }
+
+  function dgScoreCls(val, par) {
+    if (!val) return "";
+    if (val === 1) return "sc-ace";
+    const d = val - par;
+    if (d <= -2) return "sc-eagle";
+    if (d === -1) return "sc-birdie";
+    if (d === 0) return "sc-par";
+    if (d === 1) return "sc-bogey";
+    return "sc-dbl";
+  }
+
+  function openDiscRoundSheet(existing = null) {
+    const courses = getKnownCourses();
+    const knownPlayers = getKnownPlayers("disc_golf");
+    const dgCfg = getPresetCfg("disc_golf");
+    let formMode = existing && (existing.weather || existing.wind || (tbl("disc_golf_scores").filter((s) => String(s.round_id) === String(existing.id)).length > 1)) ? "advanced" : (isPresetAdv("disc_golf") ? "advanced" : "basic");
+    let holeCount = Number((existing && (existing.holes_count || existing.holes)) || 18);
+    let byHole = existing ? Boolean(existing.hole_pars) || tbl("disc_golf_scores").some((s) => String(s.round_id) === String(existing.id) && (s.hole_scores || "").trim()) : Boolean(dgCfg.show_scorecards !== false && isPresetAdv("disc_golf"));
+    let customPar = Boolean(existing && existing.hole_pars && existing.hole_pars.split(",").some((p) => Number(p) !== 3));
+    let holePars = (() => {
+      if (existing && existing.hole_pars) {
+        const ps = existing.hole_pars.split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
+        if (ps.length) return Array.from({ length: holeCount }, (_, i) => ps[i] || 3);
+      }
+      return Array.from({ length: holeCount }, () => 3);
+    })();
+    const meDefault = (knownPlayers.find((p) => p.is_me) || {}).name || (state.auth && state.auth.username) || "Me";
+    let players = (() => {
+      if (existing) {
+        const sc = tbl("disc_golf_scores").filter((s) => String(s.round_id) === String(existing.id));
+        if (sc.length) {
+          return sc.map((s) => {
+            const hs = (s.hole_scores || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
+            return {
+              name: s.player_name, is_me: Boolean(s.is_me),
+              total_score: Number(s.total_score || holeCount * 3),
+              ob_strokes: Number(s.ob_strokes || 0),
+              hole_scores: Array.from({ length: holeCount }, (_, i) => hs[i] || holePars[i] || 3),
+            };
+          });
+        }
+        return [{ name: meDefault, is_me: true, total_score: Number(existing.score || existing.total_score || holeCount * 3), ob_strokes: 0, hole_scores: [...holePars] }];
+      }
+      return [{ name: meDefault, is_me: true, total_score: holeCount * 3, ob_strokes: 0, hole_scores: [...holePars] }];
+    })();
+    let activePlayerIdx = 0;
+    const meta = {
+      course_name: existing ? (existing.course_name || existing.course || "") : "",
+      layout: existing ? (existing.layout || "Main 18") : "Main 18",
+      date: existing ? (existing.date || todayISO()) : todayISO(),
+      weather: existing ? (existing.weather || "") : "",
+      wind: existing ? (existing.wind || "") : "",
+      notes: existing ? (existing.notes || "") : "",
+    };
+
+    const resizeAllHoles = (nextCount) => {
+      holeCount = Number(nextCount) || 18;
+      holePars = Array.from({ length: holeCount }, (_, i) => holePars[i] || 3);
+      players.forEach((p) => {
+        p.hole_scores = Array.from({ length: holeCount }, (_, i) => p.hole_scores[i] || holePars[i] || 3);
+      });
+    };
+
+    const renderDgForm = () => {
+      if (activePlayerIdx >= players.length) activePlayerIdx = Math.max(0, players.length - 1);
+      const ap = players[activePlayerIdx] || players[0];
+      const totPar = holePars.reduce((a, b) => a + b, 0);
+      const apTot = byHole ? ap.hole_scores.reduce((a, b) => a + b, 0) : Number(ap.total_score || totPar);
+      const apDiff = apTot - totPar;
+
+      openSheet(`
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <h3 style="margin:0">🥏 ${existing ? "Edit Round" : "Log Disc Golf Round"}</h3>
+          <div class="m-depth-toggle">
+            <button type="button" class="${formMode === "basic" ? "active" : ""}" id="mdg-m-basic">Basic</button>
+            <button type="button" class="${formMode === "advanced" ? "active" : ""}" id="mdg-m-adv">Advanced</button>
+          </div>
+        </div>
+        <form id="m-dg-form" style="display:flex;flex-direction:column;gap:9px">
+          <div class="m-field">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <label>Course Preset</label>
+              <button type="button" class="m-pill neutral" style="border:none;cursor:pointer;font-size:10px" id="mdg-manage-courses">+ Courses</button>
+            </div>
+            ${courses.length ? `<div class="m-chip-bar">${courses.map((c, idx) => `<button type="button" class="m-chip ${meta.course_name.toLowerCase() === c.name.toLowerCase() ? "active" : ""}" data-dg-preset-course="${idx}">📍 ${esc(c.name)} (${c.holes_count}h)</button>`).join("")}</div>` : ""}
+            <input class="m-input" id="mdg-course-inp" required value="${esc(meta.course_name)}" placeholder="Course name (e.g. Jackson Park)" />
+          </div>
+          <div class="m-grid-2">
+            <div class="m-field"><label>Date</label><input class="m-input" type="date" id="mdg-date" value="${esc(meta.date)}" /></div>
+            <div class="m-field"><label>Holes</label><select class="m-select" id="mdg-holes"><option value="9" ${holeCount === 9 ? "selected" : ""}>9 holes</option><option value="18" ${holeCount === 18 ? "selected" : ""}>18 holes</option><option value="24" ${holeCount === 24 ? "selected" : ""}>24 holes</option><option value="27" ${holeCount === 27 ? "selected" : ""}>27 holes</option></select></div>
+          </div>
+          ${formMode === "advanced" ? `
+            <div class="m-grid-2">
+              <div class="m-field"><label>Layout</label><input class="m-input" id="mdg-layout" value="${esc(meta.layout)}" placeholder="Main 18" /></div>
+              <div class="m-field"><label>Weather / Wind</label><input class="m-input" id="mdg-weather" value="${esc(meta.weather)}" placeholder="70°F, calm" /></div>
+            </div>
+          ` : ""}
+          <div class="m-field">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <label>Players / Teammates (${players.length})</label>
+              <button type="button" class="m-pill neutral" style="border:none;cursor:pointer;font-size:10px" id="mdg-manage-ppl">+ People</button>
+            </div>
+            <div class="m-chip-bar">
+              ${knownPlayers.map((kp) => {
+                const inRound = players.some((p) => p.name.toLowerCase() === kp.name.toLowerCase());
+                return `<button type="button" class="m-chip ${inRound ? "active" : ""}" data-dg-toggle-person="${esc(kp.name)}" data-dg-is-me="${kp.is_me ? 1 : 0}"><span class="m-person-dot" style="background:${esc(kp.color_hex || "#3b82f6")}"></span>${esc(kp.name)}${kp.is_me ? " ★" : ""}</button>`;
+              }).join("")}
+            </div>
+          </div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="mdg-byhole" ${byHole ? "checked" : ""} /><span>Score hole-by-hole (live tap steppers)</span></label>
+          ${byHole ? `
+            ${players.length > 1 ? `<div class="m-chip-bar">${players.map((p, pi) => {
+              const pTot = p.hole_scores.reduce((a, b) => a + b, 0);
+              const pd = pTot - totPar;
+              return `<button type="button" class="m-chip ${pi === activePlayerIdx ? "active" : ""}" data-dg-ap="${pi}">${esc(p.name)}: ${pTot} (${pd === 0 ? "E" : pd > 0 ? "+" + pd : pd})</button>`;
+            }).join("")}</div>` : ""}
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px">
+              <strong>${esc(ap.name)} — ${apTot} (${apDiff === 0 ? "E" : apDiff > 0 ? "+" + apDiff : apDiff})</strong>
+              <label style="display:flex;align-items:center;gap:5px;color:var(--text-muted)"><input type="checkbox" id="mdg-cpar" ${customPar ? "checked" : ""} />Custom par</label>
+            </div>
+            <div class="m-hole-stepper-list">
+              ${Array.from({ length: holeCount }, (_, i) => {
+                const v = ap.hole_scores[i] || holePars[i] || 3;
+                const hp = holePars[i] || 3;
+                return `<div class="m-hole-stepper-row">
+                  <div class="m-hole-badge">H${i + 1} <span class="m-muted" style="font-weight:600;font-size:10.5px">P${hp}</span></div>
+                  ${customPar ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:10.5px" data-dg-par-tog="${i}">Par ${hp}</button>` : ""}
+                  <div class="m-stepper">
+                    <button type="button" data-dg-dec="${i}">−</button>
+                    <span class="m-stepper-val ${dgScoreCls(v, hp)}">${v}</span>
+                    <button type="button" data-dg-inc="${i}">+</button>
+                  </div>
+                </div>`;
+              }).join("")}
+            </div>
+          ` : `
+            <div style="display:flex;flex-direction:column;gap:7px">
+              ${players.map((p, pi) => `
+                <div class="m-grid-2" style="align-items:center;background:var(--surface-2);padding:7px 9px;border-radius:10px">
+                  <strong style="font-size:13px">${esc(p.name)}</strong>
+                  <input class="m-input" type="number" style="min-height:36px" data-dg-qtot="${pi}" value="${p.total_score}" aria-label="Score for ${esc(p.name)}" />
+                </div>
+              `).join("")}
+            </div>
+            <div class="m-field"><label>Course Par</label><input class="m-input" type="number" id="mdg-cpar-tot" value="${totPar}" /></div>
+          `}
+          ${formMode === "advanced" ? `<div class="m-field"><label>Notes</label><textarea class="m-textarea" id="mdg-notes" style="min-height:48px" placeholder="Disc highlights, wind notes…">${esc(meta.notes)}</textarea></div>` : ""}
+          <div class="m-btn-row">
+            ${existing ? `<button type="button" class="m-btn danger" id="mdg-del">Delete</button>` : `<button type="button" class="m-btn" id="mdg-cancel">Cancel</button>`}
+            <button type="submit" class="m-btn primary">${existing ? "Save Round" : "Save Round"}</button>
+          </div>
+        </form>
+      `);
+      const syncMeta = () => {
+        const ci = document.getElementById("mdg-course-inp"); if (ci) meta.course_name = ci.value;
+        const di = document.getElementById("mdg-date"); if (di) meta.date = di.value;
+        const li = document.getElementById("mdg-layout"); if (li) meta.layout = li.value;
+        const wi = document.getElementById("mdg-weather"); if (wi) meta.weather = wi.value;
+        const ni = document.getElementById("mdg-notes"); if (ni) meta.notes = ni.value;
+      };
+      document.getElementById("mdg-m-basic").onclick = () => { syncMeta(); formMode = "basic"; renderDgForm(); };
+      document.getElementById("mdg-m-adv").onclick = () => { syncMeta(); formMode = "advanced"; renderDgForm(); };
+      document.getElementById("mdg-manage-courses").onclick = () => { syncMeta(); openCourseManagerSheet(() => openDiscRoundSheet(existing)); };
+      document.getElementById("mdg-manage-ppl").onclick = () => { syncMeta(); openPeopleManagerSheet("disc_golf", () => openDiscRoundSheet(existing)); };
+      document.querySelectorAll("[data-dg-preset-course]").forEach((b) => {
+        b.onclick = () => {
+          syncMeta();
+          const c = courses[Number(b.dataset.dgPresetCourse)];
+          if (!c) return;
+          meta.course_name = c.name;
+          meta.layout = c.layout || "Main 18";
+          holeCount = Number(c.holes_count || 18);
+          if (c.hole_pars) {
+            const ps = c.hole_pars.split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
+            holePars = Array.from({ length: holeCount }, (_, i) => ps[i] || 3);
+            customPar = holePars.some((x) => x !== 3);
+          } else {
+            holePars = Array.from({ length: holeCount }, () => 3);
+          }
+          players.forEach((p) => { p.hole_scores = [...holePars]; p.total_score = Number(c.course_par || holePars.reduce((a, b) => a + b, 0)); });
+          renderDgForm();
+        };
+      });
+      document.querySelectorAll("[data-dg-toggle-person]").forEach((b) => {
+        b.onclick = () => {
+          syncMeta();
+          const nm = b.dataset.dgTogglePerson;
+          const idx = players.findIndex((p) => p.name.toLowerCase() === nm.toLowerCase());
+          if (idx >= 0) {
+            if (players.length > 1) players.splice(idx, 1);
+          } else {
+            players.push({ name: nm, is_me: b.dataset.dgIsMe === "1", total_score: holePars.reduce((a, b) => a + b, 0), ob_strokes: 0, hole_scores: [...holePars] });
+          }
+          renderDgForm();
+        };
+      });
+      document.querySelectorAll("[data-dg-ap]").forEach((b) => {
+        b.onclick = () => { syncMeta(); activePlayerIdx = Number(b.dataset.dgAp); renderDgForm(); };
+      });
+      document.querySelectorAll("[data-dg-dec]").forEach((b) => {
+        b.onclick = () => { syncMeta(); const i = Number(b.dataset.dgDec); ap.hole_scores[i] = Math.max(1, (ap.hole_scores[i] || 3) - 1); renderDgForm(); };
+      });
+      document.querySelectorAll("[data-dg-inc]").forEach((b) => {
+        b.onclick = () => { syncMeta(); const i = Number(b.dataset.dgInc); ap.hole_scores[i] = Math.min(15, (ap.hole_scores[i] || 3) + 1); renderDgForm(); };
+      });
+      document.querySelectorAll("[data-dg-par-tog]").forEach((b) => {
+        b.onclick = () => { syncMeta(); const i = Number(b.dataset.dgParTog); holePars[i] = holePars[i] === 5 ? 3 : holePars[i] + 1; renderDgForm(); };
+      });
+      document.querySelectorAll("[data-dg-qtot]").forEach((inp) => {
+        inp.oninput = () => { players[Number(inp.dataset.dgQtot)].total_score = Number(inp.value || 0); };
+      });
+      document.getElementById("mdg-holes").onchange = (e) => { syncMeta(); resizeAllHoles(e.target.value); renderDgForm(); };
+      document.getElementById("mdg-byhole").onchange = (e) => { syncMeta(); byHole = e.target.checked; renderDgForm(); };
       const cp = document.getElementById("mdg-cpar");
-      if (cp) cp.onchange = (e) => { customPar = e.target.checked; renderDgForm(); };
-      document.getElementById("mdg-cancel").onclick = closeSheet;
+      if (cp) cp.onchange = (e) => { syncMeta(); customPar = e.target.checked; renderDgForm(); };
+      const cancelBtn = document.getElementById("mdg-cancel");
+      if (cancelBtn) cancelBtn.onclick = closeSheet;
+      const delBtn = document.getElementById("mdg-del");
+      if (delBtn) delBtn.onclick = async () => {
+        if (!confirm("Delete this round and its scores?")) return;
+        state.snapshot.tables.disc_golf_rounds = tbl("disc_golf_rounds").filter((x) => String(x.id) !== String(existing.id));
+        state.snapshot.tables.disc_golf_scores = tbl("disc_golf_scores").filter((x) => String(x.round_id) !== String(existing.id));
+        closeSheet();
+        await commitLocalEdit("Round deleted");
+      };
       document.getElementById("m-dg-form").onsubmit = async (e) => {
         e.preventDefault();
-        const f = e.target;
-        let total = 0, parTot = holeCount * 3;
-        if (byHole) {
-          parTot = 0;
-          document.querySelectorAll("[data-dg-sc]").forEach((inp, i) => {
-            total += Number(inp.value || 3);
-            const pInp = document.querySelector(`[data-dg-par="${i}"]`);
-            parTot += Number(pInp ? pInp.value : 3);
-          });
+        syncMeta();
+        if (!meta.course_name.trim()) { toast("Enter a course name.", true); return; }
+        const cparInput = document.getElementById("mdg-cpar-tot");
+        const parTot = byHole ? holePars.reduce((a, b) => a + b, 0) : Number((cparInput && cparInput.value) || holeCount * 3);
+        const roundsArr = ensureTable("disc_golf_rounds");
+        const scoresArr = ensureTable("disc_golf_scores");
+        const meObj = players.find((p) => p.is_me) || players[0];
+        const meTot = byHole ? meObj.hole_scores.reduce((a, b) => a + b, 0) : Number(meObj.total_score || parTot);
+        const rdRec = {
+          date: meta.date || todayISO(),
+          course_name: meta.course_name.trim(),
+          course: meta.course_name.trim(),
+          layout: (meta.layout || "Main 18").trim(),
+          holes_count: holeCount,
+          holes: holeCount,
+          course_par: parTot,
+          par: parTot,
+          hole_pars: byHole ? holePars.join(",") : "",
+          score: meTot,
+          total_score: meTot,
+          weather: (meta.weather || "").trim(),
+          wind: (meta.wind || "").trim(),
+          notes: (meta.notes || "").trim(),
+        };
+        let rid;
+        if (existing) {
+          rid = existing.id;
+          const hit = roundsArr.find((x) => String(x.id) === String(rid));
+          if (hit) Object.assign(hit, rdRec);
+          state.snapshot.tables.disc_golf_scores = scoresArr.filter((s) => String(s.round_id) !== String(rid));
         } else {
-          total = Number(f.total_score.value || 54);
-          parTot = Number(f.par_total.value || holeCount * 3);
+          rid = nextId(roundsArr);
+          roundsArr.push({ id: rid, ...rdRec });
         }
-        const arr = ensureTable("disc_golf_rounds");
-        arr.push({ id: nextId(arr), date: f.date.value || todayISO(), course: f.course.value.trim(), holes: holeCount, score: total, par: parTot, total_score: total, notes: "" });
-        const diff = total - parTot;
+        const liveScores = ensureTable("disc_golf_scores");
+        players.forEach((p) => {
+          const hs = byHole ? p.hole_scores.slice(0, holeCount) : [];
+          const tot = byHole ? hs.reduce((a, b) => a + b, 0) : Number(p.total_score || parTot);
+          liveScores.push({
+            id: nextId(liveScores),
+            round_id: rid,
+            player_name: p.name.trim(),
+            is_me: p.is_me ? 1 : 0,
+            total_score: tot,
+            hole_scores: byHole ? hs.join(",") : "",
+            aces: byHole ? hs.filter((x) => x === 1).length : 0,
+            birdies: byHole ? hs.filter((x, i) => x > 1 && x < (holePars[i] || 3)).length : 0,
+            pars: byHole ? hs.filter((x, i) => x === (holePars[i] || 3)).length : 0,
+            bogeys: byHole ? hs.filter((x, i) => x > (holePars[i] || 3)).length : 0,
+            ob_strokes: Number(p.ob_strokes || 0),
+            notes: "",
+          });
+        });
+        const diff = meTot - parTot;
         closeSheet();
-        await commitLocalEdit(`Round saved: ${total} (${diff === 0 ? "E" : diff > 0 ? "+" + diff : diff}) 🥏`);
+        await commitLocalEdit(`Round saved: ${meTot} (${diff === 0 ? "E" : diff > 0 ? "+" + diff : diff}) • ${players.length} player(s) 🥏`);
       };
     };
     renderDgForm();
@@ -2098,7 +2889,9 @@
   function renderHeader() {
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     const hit = preset.tabs.find(([k]) => k === state.tab);
-    const title = hit ? hit[2] : "LifeLedger";
+    const title = state.tab === "everything" ? "Everything" : state.tab === "divisions" ? (state.activeDivision ? state.activeDivision : "Divisions") : hit ? hit[2] : (state.tab === "dg_rounds" ? "Disc Golf" : state.tab === "run_log" ? "Running" : "LifeLedger");
+    const curPk = activePresetKeyForTab(state.tab);
+    const curDepth = (getPresetCfg(curPk).depth === "advanced" || getPresetCfg(curPk).depth === "analyst") ? "Adv" : "Basic";
     const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict") ? "err" : "";
     const chipTxt = state.syncBusy ? "…" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
     const connBanner = state.connState === "offline"
@@ -2113,7 +2906,7 @@
           <div class="m-header-sub">${esc(preset.label)} • ${esc((state.auth && state.auth.username) || "")}</div>
         </div>
         <div class="m-header-actions">
-          <button type="button" class="m-mode-chip" id="btn-mode-chip">${esc(state.mode)}</button>
+          <button type="button" class="m-mode-chip" id="btn-mode-chip" title="Preset Basic/Advanced &amp; Focus Settings">⚙ ${esc(curDepth)}</button>
           <button type="button" class="m-sync-chip" id="btn-top-sync"><span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span></button>
         </div>
       </header>
@@ -2131,6 +2924,7 @@
         <div class="m-field"><label>Starter Preset</label>
           <select class="m-select" name="preset">
             <option value="all">✦ All-Around Hub (Checking + Groceries + Daily Reset)</option>
+            <option value="divisions">⊞ Divisions Home (Choose a Category First)</option>
             <option value="finance">💰 Finance Starter (Checking + Categories + Rules)</option>
             <option value="disc_golf">🥏 Disc Golf Tracker</option>
             <option value="running">🏃 Running Log</option>
@@ -2262,41 +3056,92 @@
   function renderMoneyTab() {
     const net = computeNetSummary();
     const fin = computeFinanceStats30d();
-    const txs = [...tbl("transactions")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.id) - Number(a.id))).slice(0, isAdv() ? 40 : 20);
+    const fCfg = getPresetCfg("finance");
+    const adv = isPresetAdv("finance");
+    const q = (state.txSearch || "").trim().toLowerCase();
+    const tf = state.txFilter || "all";
+    const allTxs = [...tbl("transactions")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.id) - Number(a.id)));
+    const filteredTxs = allTxs.filter((t) => {
+      const ty = String(t.type || "").toLowerCase();
+      const isIn = ["income", "deposit", "refund"].includes(ty);
+      if (tf === "in" && !isIn) return false;
+      if (tf === "out" && (isIn || ty === "transfer")) return false;
+      if (tf === "transfer" && ty !== "transfer") return false;
+      if (q && !`${t.merchant || ""} ${t.description || ""} ${t.category || ""} ${t.notes || ""}`.toLowerCase().includes(q)) return false;
+      return true;
+    }).slice(0, adv ? 60 : 20);
     const groups = [
       ["Cash & Checking", net.accounts.filter((a) => CASH_TYPES.has(String(a.type || "").toLowerCase()))],
       ["Investments & Retirement", net.accounts.filter((a) => !CASH_TYPES.has(String(a.type || "").toLowerCase()) && !LIABILITY_TYPES.has(String(a.type || "").toLowerCase()))],
       ["Credit Cards & Debt", net.accounts.filter((a) => LIABILITY_TYPES.has(String(a.type || "").toLowerCase()))],
     ];
+    const assetsTot = Math.max(0.01, net.cash + Math.max(0, net.invest));
+    const debtRatio = Math.min(100, Math.round((Math.abs(net.debt) / assetsTot) * 100));
+    const maxCat = fin.topCats.length ? Math.max(...fin.topCats.map(([, a]) => a), 1) : 1;
     return `
       <div class="m-card m-card-hero">
-        <div class="m-card-title"><span>Net Worth</span><div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end"><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-money-add-acc">+ Account</button><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-open-imp="bank">⇪ Import</button><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-money-add-tx">+ Tx</button></div></div>
+        <div class="m-card-title">
+          <span>Net Worth</span>
+          <div style="display:flex;gap:6px;align-items:center">
+            <div class="m-depth-toggle">
+              <button type="button" class="${!adv ? "active" : ""}" data-quick-depth="finance|basic">Basic</button>
+              <button type="button" class="${adv ? "active" : ""}" data-quick-depth="finance|advanced">Adv</button>
+            </div>
+            <button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-open-preset-cfg="finance">⚙</button>
+          </div>
+        </div>
         <div class="m-hero-val">${money(net.netWorth)}</div>
         <div class="m-kpi-row">
           <div class="m-kpi"><div class="m-kpi-lbl">Cash</div><div class="m-kpi-val m-pos">${money(net.cash)}</div></div>
           <div class="m-kpi"><div class="m-kpi-lbl">Debt</div><div class="m-kpi-val m-neg">${money(net.debt)}</div></div>
         </div>
+        <div class="m-btn-row" style="margin-top:4px">
+          <button type="button" class="m-btn primary sm" id="btn-money-add-tx">+ Transaction</button>
+          <button type="button" class="m-btn sm" id="btn-money-add-acc">+ Account</button>
+          <button type="button" class="m-btn sm" data-open-imp="bank">⇪ Import</button>
+        </div>
       </div>
-      ${isAnalyst() ? `
+      ${adv && fCfg.show_cashflow !== false ? `
         <div class="m-hstrip">
+          <div class="m-hstat"><div class="m-hstat-lbl">30d Income</div><div class="m-hstat-val m-pos">${money(fin.inc)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">30d Spend</div><div class="m-hstat-val m-neg">${money(fin.exp)}</div></div>
           <div class="m-hstat"><div class="m-hstat-lbl">30d Net</div><div class="m-hstat-val ${fin.net >= 0 ? "m-pos" : "m-neg"}">${money(fin.net, true)}</div></div>
           <div class="m-hstat"><div class="m-hstat-lbl">Savings Rate</div><div class="m-hstat-val">${fin.savingsRate}%</div></div>
-          <div class="m-hstat"><div class="m-hstat-lbl">Investments</div><div class="m-hstat-val">${money(net.invest)}</div></div>
         </div>
-        ${fin.topCats.length ? `<div class="m-card"><div class="m-card-title"><span>Top Categories (30d)</span></div>${fin.topCats.map(([c, amt]) => `<div class="m-row"><span class="m-row-title">${esc(c)}</span><strong class="m-num m-neg">${money(amt)}</strong></div>`).join("")}</div>` : ""}
+      ` : ""}
+      ${adv && fCfg.show_debt_ratio !== false && net.accounts.length ? `
+        <div class="m-card">
+          <div class="m-card-title"><span>Debt-to-Asset Ratio</span><strong class="m-num ${debtRatio > 50 ? "m-neg" : "m-pos"}">${debtRatio}%</strong></div>
+          <div class="m-progress"><span style="width:${debtRatio}%;background:${debtRatio > 50 ? "var(--red)" : "var(--amber)"}"></span></div>
+          <div class="m-row-sub">Investments: ${money(net.invest)} • Cash: ${money(net.cash)} • Debt: ${money(net.debt)}</div>
+        </div>
+      ` : ""}
+      ${adv && fCfg.show_top_cats !== false && fin.topCats.length ? `
+        <div class="m-card">
+          <div class="m-card-title"><span>Top Categories (30d)</span></div>
+          <div class="m-an-bars">
+            ${fin.topCats.map(([c, amt]) => `<div class="m-an-bar-row"><div class="m-an-bar-lbl"><span>${esc(c)}</span><strong class="m-num m-neg">${money(amt)}</strong></div><div class="m-an-bar-track"><span style="width:${Math.round((amt / maxCat) * 100)}%;background:var(--red)"></span></div></div>`).join("")}
+          </div>
+        </div>
       ` : ""}
       ${groups.filter(([, arr]) => arr.length).map(([lbl, arr]) => `
         <div class="m-card">
-          <div class="m-card-title"><span>${esc(lbl)}</span></div>
-          ${arr.map((a) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))}</div></div><strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`).join("")}
+          <div class="m-card-title"><span>${esc(lbl)}</span><span class="m-pill neutral">${arr.length}</span></div>
+          ${arr.map((a) => `<div class="m-row" ${adv ? `data-m-edit-acc="${a.id}" style="cursor:pointer"` : ""}><div class="m-row-main"><div class="m-row-title">${esc(a.name)}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))}${adv ? " • Tap to update balance" : ""}</div></div><strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`).join("")}
         </div>
       `).join("")}
       <div class="m-card">
-        <div class="m-card-title"><span>Recent Transactions</span><span class="m-pill neutral">${txs.length}</span></div>
-        ${txs.length ? txs.map((t) => {
+        <div class="m-card-title"><span>Recent Transactions</span><span class="m-pill neutral">${filteredTxs.length}</span></div>
+        ${adv ? `
+          <div class="m-chip-bar">
+            ${[["all", "All"], ["out", "Expenses"], ["in", "Income"], ["transfer", "Transfers"]].map(([k, lbl]) => `<button type="button" class="m-chip ${tf === k ? "active" : ""}" data-tx-filter="${k}">${lbl}</button>`).join("")}
+          </div>
+          <input class="m-input" id="m-tx-search" placeholder="Search merchant, category, notes…" value="${esc(state.txSearch || "")}" style="min-height:36px;font-size:13px" />
+        ` : ""}
+        ${filteredTxs.length ? filteredTxs.map((t) => {
           const isIn = ["income", "deposit", "refund"].includes(String(t.type || "").toLowerCase());
-          return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(t.merchant || t.description || "Transaction")}</div><div class="m-row-sub">${esc(t.date || "")} • ${esc(t.category || "Other")}${isAdv() && t.notes ? ` • ${esc(t.notes)}` : ""}</div></div><strong class="m-num ${isIn ? "m-pos" : "m-neg"}">${isIn ? "+" : "-"}${money(t.amount)}</strong></div>`;
-        }).join("") : `<div class="m-muted" style="font-size:13px">Tap + Transaction to log your first entry!</div>`}
+          return `<div class="m-row" data-m-del-tx="${t.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(t.merchant || t.description || "Transaction")}</div><div class="m-row-sub">${esc(t.date || "")} • ${esc(t.category || "Other")}${adv && t.notes ? ` • ${esc(t.notes)}` : ""}</div></div><strong class="m-num ${isIn ? "m-pos" : "m-neg"}">${isIn ? "+" : "-"}${money(t.amount)}</strong></div>`;
+        }).join("") : `<div class="m-muted" style="font-size:13px">No matching transactions. Tap + Transaction to log one!</div>`}
       </div>
     `;
   }
@@ -2323,7 +3168,7 @@
         <div class="m-hero-val m-neg">${money(monthly)}</div>
         <div class="m-muted" style="font-size:12px">${active.length} active recurring items${soon ? ` • ${soon} due in 7d` : ""}</div>
       </div>
-      ${isAdv() ? `
+      ${isPresetAdv("finance") && getPresetCfg("finance").show_bill_forecasts !== false ? `
         <div class="m-hstrip">
           <div class="m-hstat"><div class="m-hstat-lbl">Annualized</div><div class="m-hstat-val m-neg">${money(annual)}</div></div>
           <div class="m-hstat"><div class="m-hstat-lbl">Avg / Item</div><div class="m-hstat-val">${money(avgBill)}</div></div>
@@ -2339,11 +3184,13 @@
 
   function renderGoalsTab() {
     const goals = tbl("goals");
+    const adv = isPresetAdv("finance");
+    const fCfg = getPresetCfg("finance");
     const totSaved = goals.reduce((s, g) => s + Number(g.current_amount || 0), 0);
     const totTarget = goals.reduce((s, g) => s + Number(g.target_amount || 0), 0);
     const totPct = totTarget > 0 ? Math.min(100, Math.round((totSaved / totTarget) * 100)) : 0;
     return `
-      ${isAdv() && goals.length ? `
+      ${adv && goals.length ? `
         <div class="m-hstrip">
           <div class="m-hstat"><div class="m-hstat-lbl">Total Saved</div><div class="m-hstat-val m-pos">${money(totSaved)}</div></div>
           <div class="m-hstat"><div class="m-hstat-lbl">Total Goal</div><div class="m-hstat-val">${money(totTarget)}</div></div>
@@ -2356,7 +3203,12 @@
           const cur = Number(g.current_amount || 0), tgt = Number(g.target_amount || 0);
           const p = tgt > 0 ? Math.min(100, Math.round((cur / tgt) * 100)) : 0;
           const rem = Math.max(0, tgt - cur);
-          return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px"><div style="display:flex;justify-content:space-between"><strong>${esc(g.icon || "◎")} ${esc(g.name)}</strong><span class="m-num m-sec">${money(cur)} / ${money(tgt)} (${p}%)</span></div><div class="m-progress"><span style="width:${p}%"></span></div>${isAnalyst() ? `<div class="m-row-sub">Remaining: ${money(rem)}${g.target_date ? ` • Target ${esc(g.target_date)}` : ""}</div>` : ""}</div>`;
+          return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
+            <div style="display:flex;justify-content:space-between"><strong>${esc(g.icon || "◎")} ${esc(g.name)}</strong><span class="m-num m-sec">${money(cur)} / ${money(tgt)} (${p}%)</span></div>
+            <div class="m-progress"><span style="width:${p}%"></span></div>
+            ${adv ? `<div class="m-row-sub">Remaining: ${money(rem)}${g.target_date ? ` • Target ${esc(g.target_date)}` : ""}</div>` : ""}
+            ${adv && fCfg.show_goal_topups !== false ? `<div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;font-size:11px" data-goal-bump="${g.id}|25">+$25</button><button type="button" class="m-btn sm" style="min-height:28px;font-size:11px" data-goal-bump="${g.id}|100">+$100</button></div>` : ""}
+          </div>`;
         }).join("") : `<div class="m-muted" style="font-size:13px">No goals yet — tap + Goal to create one.</div>`}
       </div>
     `;
@@ -2502,46 +3354,470 @@
   }
 
   function renderDiscGolfTab(sub) {
+    const dgCfg = getPresetCfg("disc_golf");
+    const adv = isPresetAdv("disc_golf");
     const rounds = [...tbl("disc_golf_rounds")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const allScores = tbl("disc_golf_scores");
     const discs = tbl("disc_golf_discs");
+    const courses = getKnownCourses();
+    const people = getKnownPlayers("disc_golf");
+    const scoresFor = (rid) => allScores.filter((s) => String(s.round_id) === String(rid));
+    const fmtPar = (d) => (d === 0 ? "E" : d > 0 ? `+${d}` : String(d));
+
+    const headerStrip = `
+      <div class="m-card" style="padding:10px 12px;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <div class="m-chip-bar" style="padding:0">
+            <button type="button" class="m-chip ${sub === "dg_rounds" ? "active" : ""}" data-m-tab="dg_rounds">Rounds</button>
+            <button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>
+            <button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>
+          </div>
+          <div class="m-depth-toggle">
+            <button type="button" class="${!adv ? "active" : ""}" data-quick-depth="disc_golf|basic">Basic</button>
+            <button type="button" class="${adv ? "active" : ""}" data-quick-depth="disc_golf|advanced">Adv</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="m-btn primary sm" id="btn-dg-add">+ Round</button>
+          <button type="button" class="m-btn sm" id="btn-dg-courses">📍 Courses (${courses.length})</button>
+          <button type="button" class="m-btn sm" id="btn-dg-people">👥 People (${people.length})</button>
+          <button type="button" class="m-btn sm" data-open-preset-cfg="disc_golf">⚙</button>
+        </div>
+      </div>
+    `;
+
     if (sub === "dg_bag") {
-      return `<div class="m-card"><div class="m-card-title"><span>🎒 Disc Bag (${discs.length})</span></div>${discs.length ? discs.map((d) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(d.name || d.mold || "Disc")}</div><div class="m-row-sub">${esc(d.plastic || "")}${d.speed != null ? ` • ${d.speed}/${d.glide}/${d.turn}/${d.fade}` : ""}${d.stability_override ? ` • ${esc(d.stability_override)}` : ""}</div></div><span class="m-pill neutral">${esc(d.disc_type || "disc")}</span></div>`).join("") : `<div class="m-muted" style="font-size:13px">No discs in bag yet.</div>`}</div>`;
+      const inBag = discs.filter((d) => (d.status || "in_bag") === "in_bag");
+      const stab = { Overstable: 0, Neutral: 0, Understable: 0 };
+      const spd = { "1–4 Putt/App": 0, "5–6 Mid": 0, "7–9 Fairway": 0, "10+ Dist": 0 };
+      inBag.forEach((d) => {
+        const net = Number(d.turn || 0) + Number(d.fade || 0);
+        if (net >= 2) stab.Overstable++; else if (net <= -1) stab.Understable++; else stab.Neutral++;
+        const sp = Number(d.speed || 5);
+        if (sp <= 4) spd["1–4 Putt/App"]++; else if (sp <= 6) spd["5–6 Mid"]++; else if (sp <= 9) spd["7–9 Fairway"]++; else spd["10+ Dist"]++;
+      });
+      return `${headerStrip}
+        ${adv && dgCfg.show_stability !== false && inBag.length ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>Stability &amp; Speed Balance</span><span class="m-pill neutral">${inBag.length} in bag</span></div>
+            <div class="m-kpi-grid-3">
+              ${Object.entries(stab).map(([k, v]) => `<div class="m-kpi-mini"><span>${k}</span><strong>${v} discs</strong></div>`).join("")}
+            </div>
+            <div class="m-an-bars" style="margin-top:4px">
+              ${Object.entries(spd).map(([k, v]) => `<div class="m-an-bar-row"><div class="m-an-bar-lbl"><span>${k}</span><strong>${v}</strong></div><div class="m-an-bar-track"><span style="width:${Math.round((v / Math.max(1, inBag.length)) * 100)}%"></span></div></div>`).join("")}
+            </div>
+          </div>
+        ` : ""}
+        <div class="m-card">
+          <div class="m-card-title"><span>🎒 Disc Bag (${discs.length})</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-dg-add-disc">+ Disc</button></div>
+          ${discs.length ? discs.map((d) => `
+            <div class="m-row" data-dg-edit-disc="${d.id}" style="cursor:pointer">
+              <div class="m-row-main">
+                <div class="m-row-title">${esc(d.name || d.mold || "Disc")}${d.brand ? ` <span class="m-muted" style="font-size:11px">(${esc(d.brand)})</span>` : ""}</div>
+                <div class="m-row-sub">${esc(d.plastic || "")}${dgCfg.show_flight !== false && d.speed != null ? ` • ${d.speed}/${d.glide}/${d.turn}/${d.fade}` : ""}${d.weight_g ? ` • ${d.weight_g}g` : ""}${d.aces ? ` • ${d.aces} ace` : ""}</div>
+              </div>
+              <span class="m-pill ${(d.status || "in_bag") === "in_bag" ? "green" : "neutral"}">${esc((d.category || d.disc_type || "disc").replace("_", " "))}</span>
+            </div>`).join("") : `<div class="m-muted" style="font-size:13px">No discs in bag yet — tap + Disc!</div>`}
+        </div>`;
     }
+
     if (sub === "dg_pbs") {
-      const best = rounds.length ? Math.min(...rounds.map((r) => (Number(r.score || r.total_score || 99) - Number(r.par || 54)))) : null;
-      const avg = rounds.length ? (rounds.reduce((s, r) => s + (Number(r.score || r.total_score || 54) - Number(r.par || 54)), 0) / rounds.length).toFixed(1) : "—";
-      return `<div class="m-card m-card-hero"><div class="m-card-title"><span>🏆 Disc Golf PBs</span></div><div class="m-kpi-row"><div class="m-kpi"><div class="m-kpi-lbl">Best vs Par</div><div class="m-kpi-val m-pos">${best == null ? "—" : best === 0 ? "E" : best > 0 ? "+" + best : best}</div></div><div class="m-kpi"><div class="m-kpi-lbl">Avg vs Par</div><div class="m-kpi-val">${avg}</div></div></div><div class="m-muted" style="font-size:12px">${rounds.length} rounds tracked</div></div>`;
+      const diffs = rounds.map((r) => {
+        const sc = scoresFor(r.id);
+        const me = sc.find((s) => s.is_me) || sc[0];
+        const tot = me ? Number(me.total_score || 0) : Number(r.score || r.total_score || 0);
+        const par = Number(r.course_par || r.par || (Number(r.holes_count || r.holes || 18) * 3));
+        return tot - par;
+      });
+      const best = diffs.length ? Math.min(...diffs) : null;
+      const avg = diffs.length ? (diffs.reduce((a, b) => a + b, 0) / diffs.length).toFixed(1) : "—";
+      const totBird = allScores.filter((s) => s.is_me).reduce((a, s) => a + Number(s.birdies || 0), 0);
+      const totAces = allScores.filter((s) => s.is_me).reduce((a, s) => a + Number(s.aces || 0), 0);
+      // Player leaderboard
+      const pMap = {};
+      rounds.forEach((r) => {
+        const par = Number(r.course_par || r.par || 54);
+        const scs = scoresFor(r.id);
+        const winScore = scs.length ? Math.min(...scs.map((s) => Number(s.total_score || 999))) : 999;
+        scs.forEach((s) => {
+          const k = String(s.player_name || "").trim();
+          if (!k) return;
+          if (!pMap[k]) pMap[k] = { name: k, rounds: 0, wins: 0, sum: 0, best: 999, is_me: Boolean(s.is_me), birdies: 0 };
+          const d = Number(s.total_score || par) - par;
+          pMap[k].rounds++;
+          pMap[k].sum += d;
+          pMap[k].best = Math.min(pMap[k].best, d);
+          pMap[k].birdies += Number(s.birdies || 0);
+          if (scs.length > 1 && Number(s.total_score || 999) === winScore) pMap[k].wins++;
+        });
+      });
+      const leaders = Object.values(pMap).sort((a, b) => (a.sum / a.rounds) - (b.sum / b.rounds));
+      // Course breakdown
+      const cMap = {};
+      rounds.forEach((r) => {
+        const cn = r.course_name || r.course || "Course";
+        const par = Number(r.course_par || r.par || 54);
+        const scs = scoresFor(r.id);
+        const me = scs.find((s) => s.is_me) || scs[0];
+        const tot = me ? Number(me.total_score || par) : Number(r.score || r.total_score || par);
+        const d = tot - par;
+        if (!cMap[cn]) cMap[cn] = { name: cn, rounds: 0, sum: 0, best: 999 };
+        cMap[cn].rounds++; cMap[cn].sum += d; cMap[cn].best = Math.min(cMap[cn].best, d);
+      });
+      const cRows = Object.values(cMap).sort((a, b) => b.rounds - a.rounds);
+
+      return `${headerStrip}
+        <div class="m-card m-card-hero">
+          <div class="m-card-title"><span>🏆 Disc Golf Stats &amp; PBs</span></div>
+          <div class="m-kpi-row">
+            <div class="m-kpi"><div class="m-kpi-lbl">Best vs Par</div><div class="m-kpi-val m-pos">${best == null ? "—" : fmtPar(best)}</div></div>
+            <div class="m-kpi"><div class="m-kpi-lbl">Avg vs Par</div><div class="m-kpi-val">${avg === "—" ? "—" : (Number(avg) > 0 ? "+" + avg : avg)}</div></div>
+          </div>
+          <div class="m-muted" style="font-size:12px">${rounds.length} rounds • ${totBird} birdies • ${totAces} aces • ${courses.length} courses</div>
+        </div>
+        ${adv && dgCfg.show_leaderboard !== false && leaders.length ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>👥 Player Leaderboard</span></div>
+            ${leaders.map((p) => {
+              const av = (p.sum / p.rounds).toFixed(1);
+              return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(p.name)} ${p.is_me ? `<span class="m-pill green" style="font-size:9px">You</span>` : ""}</div><div class="m-row-sub">${p.rounds} rd • ${p.wins} win${p.wins === 1 ? "" : "s"} • Best ${fmtPar(p.best)} • ${p.birdies} 🐦</div></div><strong class="m-num ${Number(av) <= 0 ? "m-pos" : "m-neg"}">${Number(av) > 0 ? "+" + av : av}</strong></div>`;
+            }).join("")}
+          </div>
+        ` : ""}
+        ${adv && dgCfg.show_courses !== false && cRows.length ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>📍 Course Breakdown</span></div>
+            ${cRows.map((c) => {
+              const av = (c.sum / c.rounds).toFixed(1);
+              return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(c.name)}</div><div class="m-row-sub">${c.rounds} round${c.rounds === 1 ? "" : "s"} • Best ${fmtPar(c.best)}</div></div><strong class="m-num ${Number(av) <= 0 ? "m-pos" : "m-neg"}">${Number(av) > 0 ? "+" + av : av}</strong></div>`;
+            }).join("")}
+          </div>
+        ` : ""}`;
     }
-    return `
-      <div class="m-card"><div class="m-card-title"><span>🥏 Recent Rounds</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" data-open-imp="udisc">⇪ UDisc</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-dg-add">+ Round</button></div></div>
-        ${rounds.length ? rounds.slice(0, 20).map((r) => {
-          const sc = Number(r.score || r.total_score || 0), p = Number(r.par || (Number(r.holes || 18) * 3)), d = sc - p;
-          return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.course || "Course")}</div><div class="m-row-sub">${esc(r.date || "")} • ${r.holes || 18} holes</div></div><strong class="m-num ${d <= 0 ? "m-pos" : "m-neg"}">${sc} (${d === 0 ? "E" : d > 0 ? "+" + d : d})</strong></div>`;
-        }).join("") : `<div class="m-muted" style="font-size:13px">No rounds yet — tap + Round to log!</div>`}
+
+    const cf = (state.dgCourseFilter || "").trim().toLowerCase();
+    const visibleRounds = rounds.filter((r) => !cf || String(r.course_name || r.course || "").toLowerCase() === cf);
+
+    return `${headerStrip}
+      ${courses.length > 1 ? `<div class="m-chip-bar"><button type="button" class="m-chip ${!cf ? "active" : ""}" data-dg-cfilter="">All Courses</button>${courses.map((c) => `<button type="button" class="m-chip ${cf === c.name.toLowerCase() ? "active" : ""}" data-dg-cfilter="${esc(c.name)}">${esc(c.name)}</button>`).join("")}</div>` : ""}
+      <div class="m-card">
+        <div class="m-card-title"><span>🥏 Rounds (${visibleRounds.length})</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" data-open-imp="udisc">⇪ UDisc</button></div>
+        ${visibleRounds.length ? visibleRounds.slice(0, 30).map((r) => {
+          const scs = scoresFor(r.id);
+          const me = scs.find((s) => s.is_me) || scs[0];
+          const sc = me ? Number(me.total_score || 0) : Number(r.score || r.total_score || 0);
+          const p = Number(r.course_par || r.par || (Number(r.holes_count || r.holes || 18) * 3));
+          const d = sc - p;
+          const parArr = (r.hole_pars || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
+          const hasHoles = scs.some((s) => (s.hole_scores || "").trim());
+          const scHtml = adv && dgCfg.show_scorecards !== false && hasHoles ? `
+            <div class="m-dg-scorecard-scroll">
+              <table class="m-dg-sc-tbl">
+                <thead><tr><th>Player</th>${Array.from({ length: Number(r.holes_count || 18) }, (_, i) => `<th>${i + 1}</th>`).join("")}<th>Tot</th></tr></thead>
+                <tbody>
+                  <tr><td class="m-muted">Par</td>${Array.from({ length: Number(r.holes_count || 18) }, (_, i) => `<td class="m-muted">${parArr[i] || 3}</td>`).join("")}<td>${p}</td></tr>
+                  ${scs.map((s) => {
+                    const hs = (s.hole_scores || "").split(",").map((x) => parseInt(x.trim(), 10) || 0);
+                    return `<tr><td>${esc(s.player_name)}</td>${Array.from({ length: Number(r.holes_count || 18) }, (_, i) => `<td class="${dgScoreCls(hs[i], parArr[i] || 3)}">${hs[i] || "—"}</td>`).join("")}<td><strong>${s.total_score}</strong></td></tr>`;
+                  }).join("")}
+                </tbody>
+              </table>
+            </div>` : "";
+          return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:4px">
+            <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" data-dg-edit-round="${r.id}">
+              <div class="m-row-main">
+                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}</div>
+                <div class="m-row-sub">${esc(r.date || "")} • ${r.holes_count || r.holes || 18}h${r.layout ? ` • ${esc(r.layout)}` : ""}${scs.length > 1 ? ` • ${scs.length} players` : ""}</div>
+              </div>
+              <strong class="m-num ${d <= 0 ? "m-pos" : "m-neg"}">${sc} (${fmtPar(d)})</strong>
+            </div>
+            ${scHtml}
+          </div>`;
+        }).join("") : `<div class="m-muted" style="font-size:13px">No rounds yet — tap + Round to score!</div>`}
       </div>
     `;
   }
 
   function renderRunningTab(sub) {
+    const runCfg = getPresetCfg("running");
+    const adv = isPresetAdv("running");
     const runs = [...tbl("runs")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
     const shoes = tbl("running_shoes");
+    const buddies = getKnownPlayers("running");
+
+    const headerStrip = `
+      <div class="m-card" style="padding:10px 12px;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <div class="m-chip-bar" style="padding:0">
+            <button type="button" class="m-chip ${sub === "run_log" ? "active" : ""}" data-m-tab="run_log">Runs</button>
+            <button type="button" class="m-chip ${sub === "run_shoes" ? "active" : ""}" data-m-tab="run_shoes">Shoes (${shoes.length})</button>
+            <button type="button" class="m-chip ${sub === "run_pbs" ? "active" : ""}" data-m-tab="run_pbs">PBs</button>
+          </div>
+          <div class="m-depth-toggle">
+            <button type="button" class="${!adv ? "active" : ""}" data-quick-depth="running|basic">Basic</button>
+            <button type="button" class="${adv ? "active" : ""}" data-quick-depth="running|advanced">Adv</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="m-btn primary sm" id="btn-run-add">+ Run</button>
+          <button type="button" class="m-btn sm" id="btn-run-people">👥 Buddies (${buddies.length})</button>
+          <button type="button" class="m-btn sm" data-open-imp="gps">⇪ GPX</button>
+          <button type="button" class="m-btn sm" data-open-preset-cfg="running">⚙</button>
+        </div>
+      </div>
+    `;
+
     if (sub === "run_shoes") {
-      return `<div class="m-card"><div class="m-card-title"><span>👟 Running Shoes</span></div>${shoes.length ? shoes.map((s) => {
-        const used = runs.filter((r) => String(r.shoe_id) === String(s.id)).reduce((sum, r) => sum + Number(r.distance_mi || 0), 0) + Number(s.initial_miles || 0);
-        const max = Number(s.max_miles || 400);
-        const p = Math.min(100, Math.round((used / max) * 100));
-        return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px"><div style="display:flex;justify-content:space-between"><strong>${esc(s.name || s.model || "Shoe")}</strong><span class="m-num m-sec">${used.toFixed(1)} / ${max} mi</span></div><div class="m-progress"><span style="width:${p}%;background:${p > 85 ? "var(--red)" : "var(--green)"}"></span></div></div>`;
-      }).join("") : `<div class="m-muted" style="font-size:13px">No shoes added yet.</div>`}</div>`;
+      return `${headerStrip}
+        <div class="m-card">
+          <div class="m-card-title"><span>👟 Running Shoes</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-run-add-shoe">+ Shoe</button></div>
+          ${shoes.length ? shoes.map((s) => {
+            const used = runs.filter((r) => String(r.shoe_id) === String(s.id)).reduce((sum, r) => sum + Number(r.distance_mi || 0), 0) + Number(s.initial_miles || 0);
+            const max = Number(s.max_miles || 400);
+            const p = Math.min(100, Math.round((used / max) * 100));
+            return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px;cursor:pointer" data-run-edit-shoe="${s.id}">
+              <div style="display:flex;justify-content:space-between;align-items:center"><strong>${esc(s.name || s.model || "Shoe")} ${s.status === "retired" ? `<span class="m-pill neutral" style="font-size:9px">Retired</span>` : (runCfg.show_shoe_alerts !== false && p >= 85 ? `<span class="m-pill red" style="font-size:9px">Replace soon</span>` : "")}</strong><span class="m-num m-sec">${used.toFixed(1)} / ${max} mi (${p}%)</span></div>
+              <div class="m-progress"><span style="width:${p}%;background:${p > 85 ? "var(--red)" : "var(--green)"}"></span></div>
+            </div>`;
+          }).join("") : `<div class="m-muted" style="font-size:13px">No shoes added yet — tap + Shoe!</div>`}
+        </div>`;
     }
+
     if (sub === "run_pbs") {
       const totMi = runs.reduce((s, r) => s + Number(r.distance_mi || 0), 0);
+      const totSecs = runs.reduce((s, r) => s + fmtRunSecs(r), 0);
       const longest = runs.length ? Math.max(...runs.map((r) => Number(r.distance_mi || 0))) : 0;
-      return `<div class="m-card m-card-hero"><div class="m-card-title"><span>🏆 Running Stats &amp; PBs</span></div><div class="m-kpi-row"><div class="m-kpi"><div class="m-kpi-lbl">Total Miles</div><div class="m-kpi-val m-pos">${totMi.toFixed(1)}</div></div><div class="m-kpi"><div class="m-kpi-lbl">Longest Run</div><div class="m-kpi-val">${longest.toFixed(2)} mi</div></div></div><div class="m-muted" style="font-size:12px">${runs.length} runs logged</div></div>`;
+      const totElev = runs.reduce((s, r) => s + Number(r.elevation_gain_ft || 0), 0);
+      const bestPaceRun = runs.filter((r) => Number(r.distance_mi || 0) >= 1 && fmtRunSecs(r) > 0).sort((a, b) => (fmtRunSecs(a) / Number(a.distance_mi)) - (fmtRunSecs(b) / Number(b.distance_mi)))[0];
+      const riegelEst = (targetMi) => {
+        if (!bestPaceRun) return "—";
+        const d1 = Number(bestPaceRun.distance_mi || 1);
+        const t1 = fmtRunSecs(bestPaceRun);
+        const est = t1 * Math.pow(targetMi / d1, 1.06);
+        return fmtDur(Math.round(est));
+      };
+      // 8-week bars
+      const weekBars = [];
+      const now = new Date();
+      for (let w = 7; w >= 0; w--) {
+        const d0 = new Date(now);
+        d0.setDate(d0.getDate() - w * 7 - ((d0.getDay() + 6) % 7));
+        const d1 = new Date(d0); d1.setDate(d1.getDate() + 6);
+        const s0 = d0.toISOString().slice(0, 10), s1 = d1.toISOString().slice(0, 10);
+        const mi = runs.filter((r) => r.date >= s0 && r.date <= s1).reduce((a, r) => a + Number(r.distance_mi || 0), 0);
+        weekBars.push({ label: s0.slice(5), mi });
+      }
+      const maxWk = Math.max(1, ...weekBars.map((b) => b.mi));
+      return `${headerStrip}
+        <div class="m-card m-card-hero">
+          <div class="m-card-title"><span>🏆 Running Stats &amp; PBs</span></div>
+          <div class="m-kpi-row">
+            <div class="m-kpi"><div class="m-kpi-lbl">Total Miles</div><div class="m-kpi-val m-pos">${totMi.toFixed(1)}</div></div>
+            <div class="m-kpi"><div class="m-kpi-lbl">Longest Run</div><div class="m-kpi-val">${longest.toFixed(2)} mi</div></div>
+          </div>
+          <div class="m-muted" style="font-size:12px">${runs.length} runs • ${fmtPace(totSecs, totMi)} avg • ${Math.round(totElev)} ft elev</div>
+        </div>
+        ${adv && runCfg.show_riegel !== false && bestPaceRun ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>⏱ Estimated PRs (Riegel)</span></div>
+            <div class="m-kpi-grid-3">
+              <div class="m-kpi-mini"><span>Est. 5K</span><strong>${riegelEst(3.107)}</strong></div>
+              <div class="m-kpi-mini"><span>Est. 10K</span><strong>${riegelEst(6.214)}</strong></div>
+              <div class="m-kpi-mini"><span>Est. Half</span><strong>${riegelEst(13.109)}</strong></div>
+            </div>
+          </div>
+        ` : ""}
+        ${adv && runCfg.show_weekly_chart !== false ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>📊 Weekly Mileage (8 Weeks)</span></div>
+            <div style="display:grid;grid-template-columns:repeat(8,1fr);gap:4px;height:78px;align-items:end;padding-top:6px">
+              ${weekBars.map((b) => `<div style="display:flex;flex-direction:column;align-items:center;gap:3px;height:100%;justify-content:flex-end">
+                <span style="font-size:9px;color:var(--text-muted)">${b.mi > 0 ? b.mi.toFixed(0) : ""}</span>
+                <div style="width:100%;height:${Math.max(4, Math.round((b.mi / maxWk) * 48))}px;border-radius:4px 4px 1px 1px;background:${b.mi > 0 ? "var(--green)" : "var(--surface-2)"}"></div>
+                <span style="font-size:8.5px;color:var(--text-muted)">${b.label}</span>
+              </div>`).join("")}
+            </div>
+          </div>
+        ` : ""}`;
     }
-    return `
-      <div class="m-card"><div class="m-card-title"><span>🏃 Runs</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" data-open-imp="gps">⇪ GPX</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-run-add">+ Run</button></div></div>
-        ${runs.length ? runs.slice(0, 20).map((r) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.title || "Run")}</div><div class="m-row-sub">${esc(r.date || "")} • ${fmtPace(r.duration_seconds, r.distance_mi)} • ${esc(r.run_type || "easy")}</div></div><strong class="m-num">${Number(r.distance_mi || 0).toFixed(2)} mi</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No runs logged yet — tap + Run!</div>`}
+
+    const rtf = state.runTypeFilter || "";
+    const visRuns = runs.filter((r) => !rtf || (r.run_type || "easy") === rtf);
+    return `${headerStrip}
+      <div class="m-chip-bar">
+        ${[["", "All"], ["easy", "Easy"], ["long", "Long"], ["tempo", "Tempo"], ["intervals", "Intervals"], ["race", "Race"], ["trail", "Trail"]].map(([k, lbl]) => `<button type="button" class="m-chip ${rtf === k ? "active" : ""}" data-run-tfilter="${k}">${lbl}</button>`).join("")}
       </div>
+      <div class="m-card">
+        <div class="m-card-title"><span>🏃 Runs (${visRuns.length})</span><span class="m-pill neutral">${visRuns.reduce((s, r) => s + Number(r.distance_mi || 0), 0).toFixed(1)} mi</span></div>
+        ${visRuns.length ? visRuns.slice(0, 30).map((r) => {
+          let mates = [];
+          try { mates = Array.isArray(r.teammates) ? r.teammates : JSON.parse(r.teammates_json || "[]"); } catch { mates = []; }
+          return `<div class="m-row" data-run-edit="${r.id}" style="cursor:pointer">
+            <div class="m-row-main">
+              <div class="m-row-title">${esc(r.title || "Run")}${mates.length ? ` <span class="m-pill blue" style="font-size:9px">👥 ${esc(mates.join(", "))}</span>` : ""}</div>
+              <div class="m-row-sub">${esc(r.date || "")} • ${fmtPace(fmtRunSecs(r), r.distance_mi)} • ${esc(r.run_type || "easy")}${adv && r.avg_hr ? ` • ♥${r.avg_hr}` : ""}${adv && r.elevation_gain_ft ? ` • ↑${Math.round(r.elevation_gain_ft)}ft` : ""}</div>
+            </div>
+            <strong class="m-num">${Number(r.distance_mi || 0).toFixed(2)} mi</strong>
+          </div>`;
+        }).join("") : `<div class="m-muted" style="font-size:13px">No runs logged yet — tap + Run!</div>`}
+      </div>
+    `;
+  }
+
+  /* ---------------- Divisions Home Preset (like Desktop Simple Home) ---------------- */
+
+  function renderDivisionsTab() {
+    const net = computeNetSummary();
+    const runs = tbl("runs");
+    const dgRounds = tbl("disc_golf_rounds");
+    const remsOpen = tbl("reminders").filter((r) => !Number(r.is_completed)).length;
+    const shopOpen = tbl("shopping_items").filter((i) => !Number(i.is_checked)).length;
+    const medsAct = tbl("medications").filter((m) => m.active !== 0).length;
+    const assignsOpen = tbl("assignments").filter((a) => !a.completed && a.status !== "done").length;
+    const vehs = tbl("vehicles").length;
+    const totalAll = DESKTOP_SECTIONS.reduce((sum, g) => sum + g.items.reduce((s, [t]) => s + tbl(t).length, 0), 0);
+
+    const DIVISIONS = [
+      { key: "Finance", icon: "◈", grad: "linear-gradient(135deg,#22c55e,#15803d)", stat: money(net.netWorth), meta: "Accounts, spending, bills, goals", links: [["money", "Accounts & Tx"], ["bills", "Bills & Subs"], ["goals", "Savings Goals"]] },
+      { key: "Disc Golf", icon: "🥏", grad: "linear-gradient(135deg,#84cc16,#4d7c0f)", stat: `${dgRounds.length} rounds`, meta: "Scoring, courses, teammates & bag", links: [["dg_rounds", "Rounds & Score"], ["dg_bag", "My Bag"], ["dg_pbs", "Stats & PBs"], ["__courses", "📍 Course Presets"], ["__dg_people", "👥 Teammates"]] },
+      { key: "Running", icon: "🏃", grad: "linear-gradient(135deg,#fc4c02,#c23b00)", stat: `${runs.reduce((a, r) => a + Number(r.distance_mi || 0), 0).toFixed(1)} mi`, meta: "Runs, shoes, pace, buddies & PBs", links: [["run_log", "Runs Log"], ["run_shoes", "Shoes"], ["run_pbs", "PBs & Charts"], ["__run_people", "👥 Buddies"]] },
+      { key: "Health & Routines", icon: "♥", grad: "linear-gradient(135deg,#f43f5e,#be123c)", stat: `${medsAct} active meds`, meta: "Routines, timers, meds & wellness", links: [["routines", "Routines"], ["meds", "Medications"], ["wellness", "Wellness & Workouts"], ["__checkin", "✓ Daily Check-In"]] },
+      { key: "Tasks & Life", icon: "☑", grad: "linear-gradient(135deg,#0a84ff,#0051c7)", stat: `${remsOpen} due • ${shopOpen} shop`, meta: "Reminders, shopping, notes & calendar", links: [["tasks", "Reminders & Notes"], ["shopping", "Shopping List"], ["today", "Today Hub"]] },
+      { key: "Work & School", icon: "🎓", grad: "linear-gradient(135deg,#6366f1,#4338ca)", stat: `${assignsOpen} homework`, meta: "Paystubs, Spark, shifts & school", links: [["data", "Browse Work & School"], ["__tbl:assignments", "📝 Assignments"], ["__tbl:paystubs", "🧾 Paystubs"], ["__tbl:spark_entries", "🚗 Spark / Stride"]] },
+      { key: "Vehicles & Home", icon: "🚗", grad: "linear-gradient(135deg,#ef4444,#b91c1c)", stat: `${vehs} vehicle${vehs === 1 ? "" : "s"}`, meta: "Maintenance, odometer & upkeep", links: [["__tbl:vehicles", "🚙 Vehicles"], ["__tbl:vehicle_maintenance", "🔧 Maintenance"], ["__tbl:upkeep_items", "🏠 Home Upkeep"]] },
+      { key: "Everything & Tools", icon: "∞", grad: "linear-gradient(135deg,#a855f7,#7e22ce)", stat: `${totalAll} total rows`, meta: "Full data scroll, analytics & vault", links: [["everything", "∞ Everything Page"], ["data", "🗂 All Categories"], ["analytics", "📊 Analytics"], ["__vault", "🔐 Safe & Vault"], ["__import", "⇪ Import Files"]] },
+    ];
+
+    if (state.activeDivision) {
+      const div = DIVISIONS.find((d) => d.key === state.activeDivision);
+      if (div) {
+        return `
+          <div class="m-card m-card-hero">
+            <div style="display:flex;align-items:center;gap:12px">
+              <button type="button" class="m-btn sm" id="btn-div-back">← Divisions</button>
+              <div class="m-div-ico" style="background:${div.grad};width:36px;height:36px;font-size:18px">${div.icon}</div>
+              <div>
+                <div style="font-size:18px;font-weight:800">${esc(div.key)}</div>
+                <div class="m-muted" style="font-size:11.5px">${esc(div.stat)} • ${esc(div.meta)}</div>
+              </div>
+            </div>
+          </div>
+          <div class="m-card">
+            <div class="m-card-title"><span>Choose a Tool</span></div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              ${div.links.map(([target, lbl]) => `<button type="button" class="m-btn" style="justify-content:space-between" data-div-link="${esc(target)}"><span>${esc(lbl)}</span><span class="m-muted">→</span></button>`).join("")}
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    const dCfg = getPresetCfg("divisions");
+    return `
+      <div class="m-card m-card-hero">
+        <div class="m-card-title"><span>⊞ Choose a Division</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-open-preset-cfg="divisions">⚙</button></div>
+        <div class="m-muted" style="font-size:12.5px">Pick a category first — just like Desktop Simplified Home.</div>
+        ${dCfg.show_quick_bar !== false ? `
+          <div class="m-chip-bar">
+            <button type="button" class="m-chip active" data-m-tab="everything">∞ Everything</button>
+            <button type="button" class="m-chip" data-m-tab="shopping">🛒 Shop</button>
+            <button type="button" class="m-chip" id="btn-div-ci">✓ Check-In</button>
+            <button type="button" class="m-chip" id="btn-div-dg">+ Round</button>
+            <button type="button" class="m-chip" id="btn-div-run">+ Run</button>
+          </div>
+        ` : ""}
+      </div>
+      <div class="m-div-grid">
+        ${DIVISIONS.map((d) => `
+          <button type="button" class="m-div-card" data-open-div="${esc(d.key)}">
+            <div class="m-div-ico" style="background:${d.grad}">${d.icon}</div>
+            <div class="m-div-title">${esc(d.key)}</div>
+            ${dCfg.show_badges !== false ? `<div class="m-div-stat">${esc(d.stat)}</div>` : ""}
+            <div class="m-div-meta">${esc(d.meta)}</div>
+          </button>
+        `).join("")}
+      </div>
+    `;
+  }
+
+  /* ---------------- Everything Tab (Full Top-to-Bottom Scrollable Data Dump) ---------------- */
+
+  function renderEverythingTab() {
+    const q = (state.everythingSearch || "").trim().toLowerCase();
+    const net = computeNetSummary();
+    const fin = computeFinanceStats30d();
+    const totalTables = DESKTOP_SECTIONS.reduce((a, g) => a + g.items.length, 0);
+    const allCounts = DESKTOP_SECTIONS.reduce((sum, g) => sum + g.items.reduce((s, [t]) => s + tbl(t).length, 0), 0);
+    const runsMi = tbl("runs").reduce((a, r) => a + Number(r.distance_mi || 0), 0);
+    const dgRds = tbl("disc_golf_rounds").length;
+    const fmtVal = (v) => {
+      if (v === null || v === undefined || v === "") return "";
+      if (typeof v === "object") return JSON.stringify(v).slice(0, 120);
+      const s = String(v);
+      return s.length > 140 ? s.slice(0, 140) + "…" : s;
+    };
+
+    const sectionsHtml = DESKTOP_SECTIONS.map((g) => {
+      const grpId = "m-ev-" + g.group.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const tableBlocks = g.items.map(([tName, ico, lbl]) => {
+        const rawRows = tbl(tName);
+        const rows = q
+          ? rawRows.filter((r) => lbl.toLowerCase().includes(q) || g.group.toLowerCase().includes(q) || JSON.stringify(r).toLowerCase().includes(q))
+          : rawRows;
+        if (q && !rows.length) return "";
+        if (!q && !rows.length) return "";
+        return `
+          <div style="margin-top:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--border)">
+              <strong style="font-size:13px">${ico} ${esc(lbl)}</strong>
+              <span class="m-pill green">${rows.length}</span>
+            </div>
+            ${rows.map((r) => {
+              const title = r.name || r.title || r.course_name || r.course || r.merchant || r.description || r.mold || r.label || r.week_start || r.date || r.log_date || r.key || `#${r.id ?? ""}`;
+              const entries = Object.entries(r).filter(([k, v]) => !["is_demo", "track_json", "splits_json", "ciphertext", "encrypted_blob", "password_enc", "imap_password"].includes(k) && v !== null && v !== undefined && v !== "");
+              return `<div class="m-ev-row">
+                <div style="font-size:13px;font-weight:700">${esc(String(title))}</div>
+                <div class="m-ev-kv-grid">
+                  ${entries.slice(0, 14).map(([k, v]) => `<div>${esc(k)}: <b>${esc(fmtVal(v))}</b></div>`).join("")}
+                </div>
+              </div>`;
+            }).join("")}
+          </div>`;
+      }).join("");
+      if (!tableBlocks.trim()) return "";
+      return `<div class="m-card m-ev-section" id="${grpId}">
+        <div class="m-card-title"><span>${esc(g.group)}</span></div>
+        ${tableBlocks}
+      </div>`;
+    }).join("");
+
+    return `
+      <div class="m-card m-card-hero">
+        <div class="m-card-title"><span>∞ Everything — Full Data View</span><span class="m-pill green">${allCounts} rows</span></div>
+        <div class="m-muted" style="font-size:12px">Scroll straight down to inspect every record across all ${totalTables} tables in full detail.</div>
+        <div class="m-kpi-grid-3">
+          <div class="m-kpi-mini"><span>Net Worth</span><strong class="${net.netWorth >= 0 ? "m-pos" : "m-neg"}">${money(net.netWorth)}</strong></div>
+          <div class="m-kpi-mini"><span>30d Spend</span><strong class="m-neg">${money(fin.exp)}</strong></div>
+          <div class="m-kpi-mini"><span>Runs</span><strong>${runsMi.toFixed(1)} mi</strong></div>
+          <div class="m-kpi-mini"><span>DG Rounds</span><strong>${dgRds}</strong></div>
+          <div class="m-kpi-mini"><span>Goals</span><strong>${tbl("goals").length}</strong></div>
+          <div class="m-kpi-mini"><span>People</span><strong>${tbl("saved_people").length}</strong></div>
+        </div>
+        <input class="m-input" id="m-ev-search" placeholder="Filter everything (merchant, course, person, note, date…)" value="${esc(state.everythingSearch || "")}" />
+        <div class="m-chip-bar">
+          ${DESKTOP_SECTIONS.map((g) => {
+            const grpId = "m-ev-" + g.group.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+            const cnt = g.items.reduce((s, [t]) => s + tbl(t).length, 0);
+            if (!cnt) return "";
+            return `<button type="button" class="m-chip" data-ev-jump="${grpId}">${esc(g.group)} (${cnt})</button>`;
+          }).join("")}
+        </div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn sm" id="btn-ev-export">⬇ Export JSON</button>
+          <button type="button" class="m-btn sm" id="btn-ev-print">🖨 Print</button>
+        </div>
+      </div>
+      ${sectionsHtml || `<div class="m-card"><div class="m-muted" style="text-align:center;padding:18px">No records match "${esc(q)}".</div></div>`}
     `;
   }
 
@@ -2586,7 +3862,10 @@
       ["personal_best_overrides", "🏆", "PB Overrides"],
     ]},
     { group: "Disc Golf", items: [
-      ["disc_golf_discs", "🥏", "Bag / Discs"], ["disc_golf_rounds", "📋", "Rounds"], ["disc_golf_scores", "🎯", "Hole Scores"],
+      ["disc_golf_discs", "🥏", "Bag / Discs"], ["disc_golf_courses", "📍", "Course Presets"], ["disc_golf_rounds", "📋", "Rounds"], ["disc_golf_scores", "🎯", "Hole Scores"],
+    ]},
+    { group: "People & Presets", items: [
+      ["saved_people", "👥", "People / Teammates"],
     ]},
     { group: "System & Vault Metadata", items: [
       ["settings", "⚙", "Settings"], ["vault_config", "🔐", "Vault Config"], ["vault_items", "🗄", "Vault Items (Enc)"],
@@ -2750,6 +4029,15 @@
         <button type="button" class="m-btn sm" id="dev-flush-sw">Flush SW Cache</button>
         <button type="button" class="m-btn danger sm" id="dev-reset-ui">Reset UI Prefs</button>
       </div>
+      <div class="m-card" style="padding:10px;gap:8px">
+        <div class="m-card-title" style="font-size:13px"><span>🧪 Hidden &amp; Joke Tabs</span><span class="m-pill neutral">Off by default</span></div>
+        <div class="m-grid-2">
+          <button type="button" class="m-btn sm ${getPref("anger_mgmt_enabled", "false") === "true" ? "primary" : ""}" id="dev-toggle-anger">🧘 Anger Mgmt: ${getPref("anger_mgmt_enabled", "false") === "true" ? "ON" : "OFF"}</button>
+          <button type="button" class="m-btn sm ${getPref("hunter_tracker_enabled", "false") === "true" ? "primary" : ""}" id="dev-toggle-hunter">🕵️ Hunter: ${getPref("hunter_tracker_enabled", "false") === "true" ? "ON" : "OFF"}</button>
+        </div>
+        ${getPref("anger_mgmt_enabled", "false") === "true" ? `<button type="button" class="m-btn sm" id="dev-open-anger">🧘 Open Anger Management →</button>` : ""}
+        ${getPref("hunter_tracker_enabled", "false") === "true" ? `<button type="button" class="m-btn sm" id="dev-open-hunter">🕵️ Open Hunter Tracker (Joke) →</button>` : ""}
+      </div>
       <div class="m-field">
         <label>Raw Snapshot Tables (${tableKeys.length})</label>
         <div style="max-height:160px;overflow-y:auto;display:flex;flex-wrap:wrap;gap:5px">
@@ -2766,6 +4054,22 @@
     document.getElementById("dev-sim-down").onclick = () => { state.connState = "server_down"; state.connErr = "Simulated server down"; closeSheet(); render(); };
     document.getElementById("dev-sim-upd").onclick = () => { state.updateAvailable = true; closeSheet(); render(); };
     document.getElementById("dev-hb-now").onclick = async () => { await fetchHealth(); toast(`Heartbeat: ${state.connState} (${state.heartbeatMs}ms)`); openDevModeSheet(); };
+    document.getElementById("dev-toggle-anger").onclick = () => {
+      const next = getPref("anger_mgmt_enabled", "false") === "true" ? "false" : "true";
+      savePref("anger_mgmt_enabled", next);
+      toast(next === "true" ? "Anger Management enabled!" : "Anger Management disabled.");
+      openDevModeSheet();
+    };
+    document.getElementById("dev-toggle-hunter").onclick = () => {
+      const next = getPref("hunter_tracker_enabled", "false") === "true" ? "false" : "true";
+      savePref("hunter_tracker_enabled", next);
+      toast(next === "true" ? "Hunter Tracker enabled (Dev Mode only)!" : "Hunter Tracker disabled.");
+      openDevModeSheet();
+    };
+    const oa = document.getElementById("dev-open-anger");
+    if (oa) oa.onclick = openAngerSheet;
+    const oh = document.getElementById("dev-open-hunter");
+    if (oh) oh.onclick = openHunterSheet;
     document.getElementById("dev-flush-sw").onclick = async () => {
       if ("caches" in window) { const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); }
       toast("SW shell cache cleared — reload to re-cache.");
@@ -2910,6 +4214,102 @@
     };
   }
 
+  function openAngerSheet() {
+    const logs = tbl("anger_logs").slice().reverse();
+    const today = todayISO();
+    const well = tbl("wellness_daily").find((w) => w.date === today);
+    openSheet(`
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 style="margin:0">🧘 Anger Management</h3>
+        <span class="m-pill green">${logs.length} logs</span>
+      </div>
+      <div class="m-card" style="padding:10px;font-size:12px">
+        <strong>Box Breathing (4-4-4-4)</strong>
+        <div class="m-muted" id="m-ang-breath-txt">Inhale 4s • Hold 4s • Exhale 4s • Hold 4s</div>
+        <div style="display:flex;gap:8px;margin-top:6px">
+          <button type="button" class="m-btn primary sm" id="m-ang-breath-go">▶ Start 60s Pause</button>
+          <button type="button" class="m-btn sm" id="m-ang-reframe">💡 Reframe</button>
+        </div>
+        <div class="m-muted" id="m-ang-reframe-out" style="margin-top:6px;font-style:italic"></div>
+      </div>
+      ${well ? `<div class="m-muted" style="font-size:11.5px">Today's Wellness: Sleep ${esc(well.sleep_hours ?? "—")}h • Mood ${esc(well.mood ?? "—")}/5 • Energy ${esc(well.energy ?? "—")}/5</div>` : ""}
+      <form id="m-ang-form" style="display:flex;flex-direction:column;gap:8px">
+        <div class="m-grid-2">
+          <div class="m-field"><label>Trigger</label><select name="trigger_category"><option value="work">Work</option><option value="traffic">Traffic</option><option value="finance">Finance</option><option value="disc_golf">Disc Golf</option><option value="sleep">Tired/Hangry</option><option value="hunter">Hunter Being Late</option><option value="other">Other</option></select></div>
+          <div class="m-field"><label>Intensity (1-10)</label><input type="number" name="intensity_before" min="1" max="10" value="6" /></div>
+        </div>
+        <div class="m-field"><label>What happened?</label><input name="situation" required placeholder="Short note…" /></div>
+        <div class="m-field"><label>Coping used</label><input name="coping_strategy" placeholder="Breathing, walk, pause…" /></div>
+        <button type="submit" class="m-btn primary sm">+ Log Incident</button>
+      </form>
+      <div style="max-height:160px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+        ${logs.slice(0, 12).map((r) => `<div class="m-card" style="padding:8px;font-size:12px"><div><strong>${esc(r.situation || r.trigger_category)}</strong> <span class="m-pill ${Number(r.intensity_before) >= 7 ? "red" : "amber"}">${esc(r.intensity_before)}/10</span></div><div class="m-muted">${esc(r.date)} • ${esc(r.coping_strategy || "—")}</div></div>`).join("") || `<div class="m-muted" style="font-size:12px">No incidents logged yet.</div>`}
+      </div>
+      <button type="button" class="m-btn sm" id="m-ang-back">← Dev Mode</button>
+    `);
+    document.getElementById("m-ang-back").onclick = openDevModeSheet;
+    document.getElementById("m-ang-breath-go").onclick = () => {
+      let s = 60;
+      const el = document.getElementById("m-ang-breath-txt");
+      const iv = setInterval(() => {
+        s -= 1;
+        if (!document.getElementById("m-ang-breath-txt") || s <= 0) { clearInterval(iv); if (el) el.textContent = "Pause complete! Take one more slow exhale."; return; }
+        el.textContent = `Pause before reacting: ${s}s remaining…`;
+      }, 1000);
+    };
+    const rf = ["Will this matter in 7 days?", "What's the smallest calm next step?", "Drop your shoulders & unclench your jaw.", "Am I reacting to this moment or today's stress?"];
+    document.getElementById("m-ang-reframe").onclick = () => { document.getElementById("m-ang-reframe-out").textContent = rf[Math.floor(Math.random() * rf.length)]; };
+    document.getElementById("m-ang-form").onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const arr = ensureTable("anger_logs");
+      arr.push({ id: nextId(arr), date: todayISO(), time: new Date().toTimeString().slice(0, 5), trigger_category: fd.get("trigger_category"), intensity_before: Number(fd.get("intensity_before") || 6), situation: fd.get("situation"), coping_strategy: fd.get("coping_strategy"), notes: "" });
+      markDirty();
+      toast("Incident logged!");
+      openAngerSheet();
+    };
+  }
+
+  function openHunterSheet() {
+    const logs = tbl("hunter_logs").slice().reverse();
+    const status = getPref("hunter_status", 'Definitely "5 minutes away"');
+    openSheet(`
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 style="margin:0">🕵️ Hunter Tracker</h3>
+        <span class="m-pill amber">Joke • Dev</span>
+      </div>
+      <div class="m-card" style="padding:10px;font-size:12px">
+        <div>Status: <strong>${esc(status)}</strong></div>
+        <div class="m-muted" style="margin-top:4px">ETA Translator: 5 mins claimed ≈ 27–48 mins IRL</div>
+        <div class="m-grid-2" style="margin-top:8px">
+          <button type="button" class="m-btn primary sm" id="m-hun-5">+1 "5 mins away"</button>
+          <button type="button" class="m-btn sm" id="m-hun-show">+1 Showed Up!</button>
+        </div>
+        <button type="button" class="m-btn sm" id="m-hun-exc" style="margin-top:6px">🎲 Random Excuse</button>
+        <div class="m-muted" id="m-hun-exc-out" style="margin-top:4px;font-style:italic"></div>
+      </div>
+      <div style="max-height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+        ${logs.slice(0, 15).map((r) => `<div class="m-card" style="padding:8px;font-size:12px"><div><strong>${esc(r.activity)}</strong> ${r.actually_showed ? `<span class="m-pill green">Showed</span>` : `<span class="m-pill red">No-Show</span>`}</div><div class="m-muted">${esc(r.date)} • ${esc(r.location || "Taco Bell?")} • ${esc(r.promised_mins || 5)}m → ${esc(r.actual_delay_mins || 0)}m</div></div>`).join("") || `<div class="m-muted" style="font-size:12px">No sightings yet.</div>`}
+      </div>
+      <button type="button" class="m-btn sm" id="m-hun-back">← Dev Mode</button>
+    `);
+    document.getElementById("m-hun-back").onclick = openDevModeSheet;
+    document.getElementById("m-hun-5").onclick = () => {
+      const arr = ensureTable("hunter_logs");
+      arr.push({ id: nextId(arr), date: todayISO(), activity: 'Claimed "5 minutes away"', location: "Probably Taco Bell", promised_mins: 5, actual_delay_mins: 32, actually_showed: 0 });
+      savePref("hunter_status", 'Definitely "5 minutes away"');
+      markDirty(); toast("Logged certified '5 min' moment!"); openHunterSheet();
+    };
+    document.getElementById("m-hun-show").onclick = () => {
+      const arr = ensureTable("hunter_logs");
+      arr.push({ id: nextId(arr), date: todayISO(), activity: "Actually showed up! (Historic)", location: "IRL", promised_mins: 5, actual_delay_mins: 5, actually_showed: 1 });
+      savePref("hunter_status", "Actually On Time (RARE)");
+      markDirty(); toast("Historic event recorded!"); openHunterSheet();
+    };
+    const exc = ['"Walking out the door rn"', '"Phone died"', '"Crazy traffic"', '"Grabbing food real quick"', '"Thought we said 8?"'];
+    document.getElementById("m-hun-exc").onclick = () => { document.getElementById("m-hun-exc-out").textContent = exc[Math.floor(Math.random() * exc.length)]; };
+  }
+
   function renderMoreTab() {
     const notes = tbl("notes").slice(0, 6);
     const stay = Boolean(state.auth && state.auth.stay_signed_in);
@@ -2939,22 +4339,43 @@
       </div>
 
       <div class="m-card">
+        <div class="m-card-title"><span>∞ Everything — Full Data Page</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" data-m-tab="everything">Open →</button></div>
+        <div class="m-row-sub">Scroll top-to-bottom through every single table and record in full detail with instant search &amp; jump links.</div>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-title"><span>👥 People &amp; 📍 Course Presets</span></div>
+        <div class="m-row-sub">Save teammates/running buddies &amp; disc golf courses once — tap them as presets while logging rounds or runs.</div>
+        <div class="m-grid-2">
+          <button type="button" class="m-btn sm" id="btn-more-people">👥 People (${tbl("saved_people").length})</button>
+          <button type="button" class="m-btn sm" id="btn-more-courses">📍 Courses (${tbl("disc_golf_courses").length})</button>
+        </div>
+      </div>
+
+      <div class="m-card">
         <div class="m-card-title"><span>🗂 Full Data Explorer</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-all-data">Open All →</button></div>
         <div class="m-row-sub">Browse every synced LifeLedger category with live KPIs (401k, Investing, School, Vehicles, Paystubs, Spark, Planner, Health, Disc Golf, Vault metadata &amp; more).</div>
       </div>
 
       <div class="m-card">
-        <div class="m-card-title"><span>🎨 App Focus &amp; Data Mode</span></div>
+        <div class="m-card-title"><span>🎨 App Focus &amp; Per-Preset Basic/Advanced</span></div>
         <div class="m-mode-bar">
           ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-more-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
         </div>
         <div class="m-focus-grid">
-          ${Object.entries(FOCUS_PRESETS).map(([k, p]) => `
+          ${Object.entries(FOCUS_PRESETS).map(([k, p]) => {
+            const pc = getPresetCfg(k);
+            const adv = pc.depth === "advanced" || pc.depth === "analyst";
+            return `
             <button type="button" class="m-focus-card ${state.focus === k ? "active" : ""}" data-more-focus="${k}">
               <strong>${p.icon} ${esc(p.label)}</strong>
               <span>${esc(p.desc)}</span>
-            </button>
-          `).join("")}
+              <div style="display:flex;gap:5px;margin-top:4px">
+                <span class="m-pill ${adv ? "green" : "neutral"}" style="font-size:9px">${adv ? "Advanced" : "Basic"}</span>
+                <span class="m-pill neutral" style="font-size:9px" data-open-preset-cfg="${k}">⚙ Options</span>
+              </div>
+            </button>`;
+          }).join("")}
         </div>
       </div>
 
@@ -3273,6 +4694,8 @@
       ensureValidTab();
       const t = state.tab;
       const body = t === "money" ? renderMoneyTab()
+        : t === "divisions" ? renderDivisionsTab()
+        : t === "everything" ? renderEverythingTab()
         : t === "data" ? renderAllDataTab()
         : t === "analytics" ? renderAnalyticsTab()
         : t === "shopping" ? renderShoppingTab()
@@ -3547,9 +4970,138 @@
     const wVit = document.getElementById("btn-w-vitals");
     if (wVit) wVit.onclick = openVitalsSheet;
     const dgAdd = document.getElementById("btn-dg-add");
-    if (dgAdd) dgAdd.onclick = openDiscRoundSheet;
+    if (dgAdd) dgAdd.onclick = () => openDiscRoundSheet();
+    const dgCourses = document.getElementById("btn-dg-courses");
+    if (dgCourses) dgCourses.onclick = () => openCourseManagerSheet();
+    const dgPeople = document.getElementById("btn-dg-people");
+    if (dgPeople) dgPeople.onclick = () => openPeopleManagerSheet("disc_golf");
+    const dgAddDisc = document.getElementById("btn-dg-add-disc");
+    if (dgAddDisc) dgAddDisc.onclick = () => openDiscSheet();
+    document.querySelectorAll("[data-dg-edit-disc]").forEach((el) => {
+      el.onclick = () => { const hit = tbl("disc_golf_discs").find((d) => String(d.id) === el.dataset.dgEditDisc); if (hit) openDiscSheet(hit); };
+    });
+    document.querySelectorAll("[data-dg-edit-round]").forEach((el) => {
+      el.onclick = () => { const hit = tbl("disc_golf_rounds").find((r) => String(r.id) === el.dataset.dgEditRound); if (hit) openDiscRoundSheet(hit); };
+    });
+    document.querySelectorAll("[data-dg-cfilter]").forEach((b) => {
+      b.onclick = () => { state.dgCourseFilter = b.dataset.dgCfilter; render(); };
+    });
+
     const runAdd = document.getElementById("btn-run-add");
-    if (runAdd) runAdd.onclick = openRunSheet;
+    if (runAdd) runAdd.onclick = () => openRunSheet();
+    const runPeople = document.getElementById("btn-run-people");
+    if (runPeople) runPeople.onclick = () => openPeopleManagerSheet("running");
+    const runAddShoe = document.getElementById("btn-run-add-shoe");
+    if (runAddShoe) runAddShoe.onclick = () => openShoeSheet();
+    document.querySelectorAll("[data-run-edit-shoe]").forEach((el) => {
+      el.onclick = () => { const hit = tbl("running_shoes").find((s) => String(s.id) === el.dataset.runEditShoe); if (hit) openShoeSheet(hit); };
+    });
+    document.querySelectorAll("[data-run-edit]").forEach((el) => {
+      el.onclick = () => { const hit = tbl("runs").find((r) => String(r.id) === el.dataset.runEdit); if (hit) openRunSheet(hit); };
+    });
+    document.querySelectorAll("[data-run-tfilter]").forEach((b) => {
+      b.onclick = () => { state.runTypeFilter = b.dataset.runTfilter; render(); };
+    });
+
+    // Quick per-preset Basic/Advanced toggles & Preset Options drawer
+    document.querySelectorAll("[data-quick-depth]").forEach((b) => {
+      b.onclick = () => { const [pk, dp] = b.dataset.quickDepth.split("|"); savePresetCfg(pk, { depth: dp }); render(); };
+    });
+    document.querySelectorAll("[data-open-preset-cfg]").forEach((b) => {
+      b.onclick = (e) => { e.stopPropagation(); openPresetSettingsSheet(b.dataset.openPresetCfg); };
+    });
+
+    // More tab People & Course shortcuts
+    const morePeople = document.getElementById("btn-more-people");
+    if (morePeople) morePeople.onclick = () => openPeopleManagerSheet("disc_golf");
+    const moreCourses = document.getElementById("btn-more-courses");
+    if (moreCourses) moreCourses.onclick = () => openCourseManagerSheet();
+
+    // Finance Advanced bindings (tx filter/search, quick balance edit, goal bump, tx delete)
+    document.querySelectorAll("[data-tx-filter]").forEach((b) => {
+      b.onclick = () => { state.txFilter = b.dataset.txFilter; render(); };
+    });
+    const txSearch = document.getElementById("m-tx-search");
+    if (txSearch) txSearch.oninput = () => {
+      state.txSearch = txSearch.value;
+      const pos = txSearch.selectionStart || txSearch.value.length;
+      render();
+      const next = document.getElementById("m-tx-search");
+      if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
+    };
+    document.querySelectorAll("[data-m-edit-acc]").forEach((el) => {
+      el.onclick = () => {
+        const acc = tbl("accounts").find((a) => String(a.id) === el.dataset.mEditAcc);
+        if (!acc) return;
+        const val = prompt(`Update balance for "${acc.name}":`, String(acc.balance ?? 0));
+        if (val === null) return;
+        const num = Number(val);
+        if (Number.isNaN(num)) { toast("Enter a valid number.", true); return; }
+        acc.balance = Math.round(num * 100) / 100;
+        commitLocalEdit(`Updated ${acc.name} balance 🏦`);
+      };
+    });
+    document.querySelectorAll("[data-m-del-tx]").forEach((el) => {
+      el.onclick = () => {
+        const tx = tbl("transactions").find((t) => String(t.id) === el.dataset.mDelTx);
+        if (!tx) return;
+        if (!confirm(`Delete transaction "${tx.merchant || tx.description || "Entry"}" (${money(tx.amount)})?`)) return;
+        state.snapshot.tables.transactions = tbl("transactions").filter((t) => String(t.id) !== el.dataset.mDelTx);
+        commitLocalEdit("Transaction deleted");
+      };
+    });
+    document.querySelectorAll("[data-goal-bump]").forEach((b) => {
+      b.onclick = () => {
+        const [gid, amt] = b.dataset.goalBump.split("|");
+        const g = tbl("goals").find((x) => String(x.id) === gid);
+        if (!g) return;
+        g.current_amount = Math.round((Number(g.current_amount || 0) + Number(amt || 0)) * 100) / 100;
+        commitLocalEdit(`+$${amt} added to ${g.name} ◎`);
+      };
+    });
+
+    // Divisions tab bindings
+    document.querySelectorAll("[data-open-div]").forEach((b) => {
+      b.onclick = () => { state.activeDivision = b.dataset.openDiv; render(); };
+    });
+    const divBack = document.getElementById("btn-div-back");
+    if (divBack) divBack.onclick = () => { state.activeDivision = ""; render(); };
+    const divCi = document.getElementById("btn-div-ci");
+    if (divCi) divCi.onclick = openCheckinSheet;
+    const divDg = document.getElementById("btn-div-dg");
+    if (divDg) divDg.onclick = () => openDiscRoundSheet();
+    const divRun = document.getElementById("btn-div-run");
+    if (divRun) divRun.onclick = () => openRunSheet();
+    document.querySelectorAll("[data-div-link]").forEach((b) => {
+      b.onclick = () => {
+        const tgt = b.dataset.divLink;
+        if (tgt === "__courses") openCourseManagerSheet();
+        else if (tgt === "__dg_people") openPeopleManagerSheet("disc_golf");
+        else if (tgt === "__run_people") openPeopleManagerSheet("running");
+        else if (tgt === "__checkin") openCheckinSheet();
+        else if (tgt === "__vault") requireBioScope("vault", "Safe & Vault", () => openVaultSheet("password"));
+        else if (tgt === "__import") openImportHubSheet();
+        else if (tgt.startsWith("__tbl:")) { const t = tgt.slice(6); openTableInspectorSheet(t, t.replace(/_/g, " ")); }
+        else { state.activeDivision = ""; state.tab = tgt; render(); }
+      };
+    });
+
+    // Everything tab bindings
+    const evSearch = document.getElementById("m-ev-search");
+    if (evSearch) evSearch.oninput = () => {
+      state.everythingSearch = evSearch.value;
+      const pos = evSearch.selectionStart || evSearch.value.length;
+      render();
+      const next = document.getElementById("m-ev-search");
+      if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
+    };
+    document.querySelectorAll("[data-ev-jump]").forEach((b) => {
+      b.onclick = () => { const el = document.getElementById(b.dataset.evJump); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); };
+    });
+    const evExp = document.getElementById("btn-ev-export");
+    if (evExp) evExp.onclick = () => requireBioScope("exports", "JSON Export", exportDecryptedBackup);
+    const evPrt = document.getElementById("btn-ev-print");
+    if (evPrt) evPrt.onclick = () => window.print();
     const nAdd = document.getElementById("btn-note-add");
     if (nAdd) nAdd.onclick = () => openNoteSheet();
     document.querySelectorAll("[data-open-imp]").forEach((b) => {
