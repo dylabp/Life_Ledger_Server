@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.1.0";
+  const PWA_VERSION = "4.2.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -3432,9 +3432,9 @@
     const hCfg = getPresetCfg("all");
     const remsDue = tbl("reminders").filter((r) => !Number(r.is_completed) && (!r.due_date || r.due_date <= td)).slice(0, advHome ? 6 : 4);
     const subsDue = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.active !== 0 && s.next_due_date && s.next_due_date <= new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)).slice(0, 4);
-    const medsAct = tbl("medications").filter((m) => m.active !== 0 && m.is_active !== 0);
+    const medsAct = tbl("medications").filter((m) => isMedDueToday(m, td));
     const medLogsTd = tbl("medication_logs").filter((l) => String(l.log_date || "").slice(0, 10) === td && l.status === "taken");
-    const medTakenSet = new Set(medLogsTd.map((l) => String(l.medication_id)));
+    const medTakenSet = new Set(medLogsTd.map((l) => String(l.med_id ?? l.medication_id ?? "")));
     const shopOpenCnt = tbl("shopping_items").filter((i) => !Number(i.is_checked)).length;
     const cashAccs = net.accounts.filter((a) => CASH_TYPES.has(String(a.type || "").toLowerCase())).slice(0, 3);
     const ciToday = tbl("daily_checkins").find((c) => c.date === td) || null;
@@ -3825,25 +3825,97 @@
       </div>`;
   }
 
+  function isMedDueToday(m, td) {
+    if (!m || m.active === 0 || m.is_active === 0) return false;
+    const st = String(m.schedule_type || "daily").toLowerCase();
+    if (st === "as_needed" || st === "prn") return false;
+    if (st === "one_time" || st === "once" || st === "specific_date") {
+      const target = String(m.start_date || m.due_date || "").slice(0, 10);
+      return !target || target === td;
+    }
+    if (st === "weekly" || st === "days") {
+      const rawDays = m.days_of_week || m.days_json;
+      if (rawDays) {
+        try {
+          const parsed = typeof rawDays === "string" ? (rawDays.trim().startsWith("[") ? JSON.parse(rawDays) : rawDays.split(",").map(Number)) : rawDays;
+          if (Array.isArray(parsed) && parsed.length) {
+            const dow = new Date(td + "T12:00:00").getDay();
+            return parsed.map(Number).includes(dow);
+          }
+        } catch {}
+      }
+    }
+    return true;
+  }
+
+  function medLogMatches(l, m) {
+    return String(l.med_id ?? l.medication_id ?? "") === String(m.id);
+  }
+
   function renderWellnessTab() {
     const td = todayISO();
     const daily = tbl("wellness_daily").find((w) => w.date === td) || {};
     const fitMode = getFitnessMode();
+    const medsDue = tbl("medications").filter((m) => isMedDueToday(m, td));
+    const medLogsTd = tbl("medication_logs").filter((l) => String(l.log_date || "").slice(0, 10) === td && l.status === "taken");
+    const medsTakenCnt = medsDue.filter((m) => medLogsTd.some((l) => medLogMatches(l, m))).length;
+    const ciToday = tbl("daily_checkins").find((c) => c.date === td) || {};
+    const wkCount = tbl("wellness_workouts").length;
+    const runCount = tbl("runs").length;
     return `
       <div class="m-card m-card-hero">
-        <div class="m-card-title"><span>♥ Today's Vitals</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-w-vitals">Update</button></div>
-        <div class="m-kpi-row">
-          <div class="m-kpi"><div class="m-kpi-lbl">Sleep</div><div class="m-kpi-val">${daily.sleep_hours ?? "—"}h</div></div>
-          <div class="m-kpi"><div class="m-kpi-lbl">Steps</div><div class="m-kpi-val">${daily.steps ?? "—"}</div></div>
-          <div class="m-kpi"><div class="m-kpi-lbl">Water</div><div class="m-kpi-val">${daily.water_oz ?? "—"} oz</div></div>
-          <div class="m-kpi"><div class="m-kpi-lbl">Weight</div><div class="m-kpi-val">${daily.weight ?? "—"}</div></div>
+        <div class="m-card-title"><span>♥ Health Summary</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-w-vitals">Update</button></div>
+        <div class="m-muted" style="font-size:12px">Organized like Apple Health — only medications due today appear here.</div>
+      </div>
+
+      <div class="m-grid-2">
+        <div class="m-card" style="border-left:3px solid #a78bfa;padding:12px">
+          <div class="m-kpi-lbl">😴 Sleep (last night)</div>
+          <div class="m-kpi-val" style="font-size:22px">${daily.sleep_hours != null ? `${daily.sleep_hours}h` : "—"}</div>
+          <div class="m-row-sub">${daily.sleep_hours != null ? "Logged today" : "Tap Update to log"}</div>
+        </div>
+        <div class="m-card" style="border-left:3px solid #06b6d4;padding:12px">
+          <div class="m-kpi-lbl">💧 Hydration</div>
+          <div class="m-kpi-val" style="font-size:22px">${daily.water_oz != null ? `${daily.water_oz} oz` : "—"}</div>
+          <div class="m-row-sub">Today's water</div>
+        </div>
+        <div class="m-card" style="border-left:3px solid var(--blue);padding:12px">
+          <div class="m-kpi-lbl">👣 Steps</div>
+          <div class="m-kpi-val" style="font-size:22px">${daily.steps != null ? Number(daily.steps).toLocaleString() : "—"}</div>
+          <div class="m-row-sub">Daily activity</div>
+        </div>
+        <div class="m-card" style="border-left:3px solid var(--amber);padding:12px">
+          <div class="m-kpi-lbl">⚖️ Body / Weight</div>
+          <div class="m-kpi-val" style="font-size:22px">${daily.weight != null ? `${daily.weight}` : "—"}</div>
+          <div class="m-row-sub">Latest check-in</div>
         </div>
       </div>
+
+      <div class="m-card" style="border-left:3px solid var(--green)">
+        <div class="m-card-title"><span>🙂 Mind &amp; Mood</span><span class="m-pill neutral">${daily.mood ? `${daily.mood}/5` : "—"}</span></div>
+        <div class="m-row-sub">${ciToday.notes ? esc(ciToday.notes) : "Log mood, energy & reflection in Daily Check-In."}</div>
+      </div>
+
+      <div class="m-card" style="border-left:3px solid #f43f5e">
+        <div class="m-card-title"><span>💊 Medications Due Today</span><span class="m-pill ${medsDue.length && medsTakenCnt >= medsDue.length ? "green" : "amber"}">${medsTakenCnt}/${medsDue.length}</span></div>
+        ${medsDue.length
+          ? medsDue.map((m) => {
+              const taken = medLogsTd.some((l) => medLogMatches(l, m));
+              return `<div class="m-row">
+                <div class="m-row-main"><div class="m-row-title">${esc(m.name)}</div><div class="m-row-sub">${esc(m.dosage || m.schedule_type || "Daily")}</div></div>
+                ${taken ? `<span class="m-pill green">Taken ✓</span>` : `<button type="button" class="m-btn primary sm" style="min-height:30px;padding:3px 11px;font-size:12px" data-m-med="${m.id}|taken">Take</button>`}
+              </div>`;
+            }).join("")
+          : `<div class="m-muted" style="font-size:12.5px">No medications due today.</div>`}
+        <button type="button" class="m-btn sm" data-m-tab="meds" style="margin-top:4px">All Medications &amp; As-Needed ›</button>
+      </div>
+
       ${state.focus === "no_workout" ? "" : `
-        <div class="m-card" style="padding:10px 12px">
+        <div class="m-card" style="padding:12px">
+          <div class="m-card-title"><span>💪 Activity &amp; Training</span></div>
           <div class="m-chip-bar" style="padding:0">
-            ${fitMode !== "running_only" ? `<button type="button" class="m-chip" data-m-tab="workouts">💪 Workouts →</button>` : ""}
-            ${fitMode !== "workouts_only" ? `<button type="button" class="m-chip" data-m-tab="run_log">🏃 Running →</button>` : ""}
+            ${fitMode !== "running_only" ? `<button type="button" class="m-chip" data-m-tab="workouts">💪 Workouts (${wkCount}) →</button>` : ""}
+            ${fitMode !== "workouts_only" ? `<button type="button" class="m-chip" data-m-tab="run_log">🏃 Running (${runCount}) →</button>` : ""}
           </div>
         </div>`}`;
   }
@@ -5185,11 +5257,17 @@
         </button>` : ""}
       </div>
 
-      ${state.focus === "no_workout" ? "" : (() => {
+      ${(() => {
         const fm = getFitnessMode();
+        const noWork = state.focus === "no_workout";
         return `
       <div class="m-menu-group">
-        ${fm === "combined" ? `
+        ${!isTabDisabled("wellness") ? `<button type="button" class="m-menu-row" data-m-tab="wellness">
+          <span class="m-menu-ico">♥</span>
+          <span class="m-menu-main"><div class="m-menu-title">Health &amp; Wellness</div><div class="m-menu-sub">Sleep, meds due today, steps, water, body &amp; mood</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>` : ""}
+        ${noWork ? "" : (fm === "combined" ? `
           <button type="button" class="m-menu-row" data-m-tab="workouts">
             <span class="m-menu-ico">💪</span>
             <span class="m-menu-main"><div class="m-menu-title">Workouts &amp; Running</div><div class="m-menu-sub">Strength/cardio logs, GPS runs, shoes &amp; PBs</div></span>
@@ -5204,8 +5282,8 @@
             <span class="m-menu-ico">🏃</span>
             <span class="m-menu-main"><div class="m-menu-title">Running</div><div class="m-menu-sub">Runs, shoes, buddies &amp; PBs</div></span>
             <span class="m-menu-chev">›</span>
-          </button>` : ""}`}
-        ${!isTabDisabled("dg_rounds") ? `<button type="button" class="m-menu-row" data-m-tab="dg_rounds">
+          </button>` : ""}`)}
+        ${!noWork && !isTabDisabled("dg_rounds") ? `<button type="button" class="m-menu-row" data-m-tab="dg_rounds">
           <span class="m-menu-ico">🥏</span>
           <span class="m-menu-main"><div class="m-menu-title">Disc Golf</div><div class="m-menu-sub">Rounds, courses, teammates &amp; bag</div></span>
           <span class="m-menu-chev">›</span>
@@ -5213,11 +5291,6 @@
         ${!isTabDisabled("routines") ? `<button type="button" class="m-menu-row" data-m-tab="routines">
           <span class="m-menu-ico">🔁</span>
           <span class="m-menu-main"><div class="m-menu-title">Routines</div><div class="m-menu-sub">Daily checklists &amp; timers</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-        ${!isTabDisabled("wellness") ? `<button type="button" class="m-menu-row" data-m-tab="wellness">
-          <span class="m-menu-ico">♥</span>
-          <span class="m-menu-main"><div class="m-menu-title">Wellness &amp; Vitals</div><div class="m-menu-sub">Sleep, steps, water, weight &amp; mood</div></span>
           <span class="m-menu-chev">›</span>
         </button>` : ""}
       </div>`;
