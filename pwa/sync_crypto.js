@@ -293,6 +293,44 @@
     };
   }
 
+  async function regenerateRecoveryKey(currentPassphrase, keystore, userId) {
+    if (!keystore || !keystore.kdf_salt || !keystore.wrapped_dek_passphrase) {
+      throw new Error("No encryption keystore found on the server yet.");
+    }
+    const passKek = await deriveKek(String(currentPassphrase || ""), keystore.kdf_salt, keystore.kdf_iterations);
+    let dekRaw;
+    try {
+      dekRaw = await unwrapDekBytes(keystore.wrapped_dek_passphrase, keystore.wrapped_dek_passphrase_iv, passKek);
+    } catch {
+      throw new Error("Incorrect sync encryption passphrase.");
+    }
+    const recKey = normalizeRecoveryKey(generateRecoveryKey());
+    const recSalt = bytesToB64(randomBytes(16));
+    const recKek = await deriveKek(recKey, recSalt, PBKDF2_ITERS);
+    const recWrap = await wrapDekBytes(dekRaw, recKek);
+
+    _activeDek = await importRuntimeDek(dekRaw);
+    _activeEpoch = Number(keystore.key_epoch || 1);
+    _activeUserId = userId != null ? Number(userId) : null;
+    dekRaw.fill(0);
+
+    return {
+      recoveryKey: recKey,
+      keystore: {
+        kdf_alg: "PBKDF2-SHA256",
+        kdf_iterations: Number(keystore.kdf_iterations || PBKDF2_ITERS),
+        kdf_salt: keystore.kdf_salt,
+        wrapped_dek_passphrase: keystore.wrapped_dek_passphrase,
+        wrapped_dek_passphrase_iv: keystore.wrapped_dek_passphrase_iv,
+        recovery_kdf_iterations: PBKDF2_ITERS,
+        recovery_kdf_salt: recSalt,
+        wrapped_dek_recovery: recWrap.wrapped,
+        wrapped_dek_recovery_iv: recWrap.iv,
+        key_epoch: _activeEpoch,
+      },
+    };
+  }
+
   async function encryptBlob(payloadObj, aadMeta) {
     if (!_activeDek) throw new Error("Sync encryption is locked. Unlock with your sync passphrase first.");
     const meta = {
@@ -396,6 +434,7 @@
     unlockWithPassphrase,
     recoverAndRewrap,
     changePassphrase,
+    regenerateRecoveryKey,
     encryptBlob,
     decryptBlob,
     lock,

@@ -187,6 +187,7 @@ html, body {
   padding: 15px;
   display: flex;
   flex-direction: column;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.16);
   gap: 10px;
 }
 .m-card-hero {
@@ -362,19 +363,36 @@ html, body {
 }
 
 .m-toggle-row {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 10px;
   font-size: 13px;
   color: var(--text-sec);
   padding: 6px 0;
+  min-height: 38px;
+  min-width: 0;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.m-toggle-row > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .m-toggle-row input {
   width: 20px;
   height: 20px;
   accent-color: var(--green);
   flex-shrink: 0;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+.m-btn, .m-menu-row, .m-sub-back, .m-select, .m-input, .m-pill {
+  touch-action: manipulation;
 }
 
 /* Buttons */
@@ -621,13 +639,17 @@ html, body {
 
 .m-grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 .m-grid-3 {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 7px;
+}
+.m-grid-2 > *, .m-grid-3 > *, .m-field, .m-input, .m-select {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .m-mode-bar {
@@ -1019,6 +1041,8 @@ html[data-theme="cyber_mint"] {
 }
 html[data-theme="cyber_mint"] .m-btn.primary,
 html[data-theme="cyber_mint"] .m-fab { color: #080b12; }
+html[data-theme="slate_indigo"] { --bg:#0f121d; --surface:#171c2e; --surface-2:#20273f; --border:#2f3a5c; --text:#f0f4ff; --text-sec:#b0bce0; --text-muted:#7382ad; --green:#818cf8; --green-soft:rgba(129,140,248,.16); }
+html[data-theme="warm_sand"] { --bg:#f6f1e7; --surface:#fffcf5; --surface-2:#efe7d6; --border:#dcd0b8; --text:#2b261d; --text-sec:#5e5443; --text-muted:#8b7e68; --green:#2d6a4f; --green-soft:rgba(45,106,79,.13); color-scheme: light; }
 
 /* ---- v3.5.0 / v3.11.0: Mobile App Layouts & Generous Airy Default Spacing ---- */
 .m-main { gap: var(--m-card-gap, 16px); padding: 18px 16px calc(var(--safe-bot) + 96px); }

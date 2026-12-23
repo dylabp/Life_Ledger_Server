@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.6.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.6.0 — Automated Linux/Windows/Docker Releases & Bundle Mobile PWA v4.6.0",
+        "highlights": [
+            "Added GitHub Actions release workflow (.github/workflows/build-release.yml) publishing Portable ZIP, Linux .tar.gz, Windows .zip, and Docker GHCR images (ghcr.io/dylabp/life_ledger_server) on v* tags or manual runs.",
+            "Bundled LifeLedger Mobile PWA v4.6.0 (/m/) featuring Slate Indigo & Warm Sand themes, mobile touch fixes, password-verified Recovery Key rotation, and password-gated Sync Conflict comparison.",
+        ],
+    },
+    {
         "version": "2.5.0",
         "date": "2026-12-23",
         "channel": "release",

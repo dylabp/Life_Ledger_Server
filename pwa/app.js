@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.5.0";
+  const PWA_VERSION = "4.6.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -41,6 +41,8 @@
     ["ocean_breeze", "Ocean Breeze", "#0284c7"],
     ["espresso", "Espresso", "#d4a373"],
     ["cyber_mint", "Cyber Mint", "#00f5d4"],
+    ["slate_indigo", "Slate Indigo", "#818cf8"],
+    ["warm_sand", "Warm Sand", "#2d6a4f"],
   ];
 
   const APP_LAYOUTS = [
@@ -1021,13 +1023,22 @@
   }
 
   function showConflictSheet(remoteRev) {
+    const localSync = (state.auth && state.auth.last_sync_at) ? String(state.auth.last_sync_at).slice(0, 16).replace("T", " ") + " UTC" : "—";
     openSheet(`
-      <h3>Sync Conflict Detected</h3>
-      <div class="m-banner warn">Server is at <strong>r${esc(remoteRev)}</strong>, this phone has unsynced edits from <strong>r${esc(state.localRev)}</strong>. Nothing overwritten yet.</div>
-      <div class="m-btn-row">
-        <button type="button" class="m-btn primary" id="cf-use-srv">Use Server (r${esc(remoteRev)})</button>
-        <button type="button" class="m-btn danger" id="cf-keep-mine">Keep Mine &amp; Push</button>
+      <h3>⚠️ Sync Conflict Detected</h3>
+      <div class="m-banner warn">Nothing has been overwritten yet. Another device pushed a newer snapshot while this phone had unsynced changes.</div>
+      <div class="m-card" style="padding:10px;font-size:12px;gap:4px">
+        <div class="m-row" style="padding:4px 0"><span class="m-muted">This Phone Base Rev</span><strong>r${esc(state.localRev)} (${state.pendingQueue.length} pending edit${state.pendingQueue.length === 1 ? "" : "s"})</strong></div>
+        <div class="m-row" style="padding:4px 0"><span class="m-muted">Server Latest Rev</span><strong>r${esc(remoteRev)}</strong></div>
+        <div class="m-row" style="padding:4px 0"><span class="m-muted">Last Synced</span><strong>${esc(localSync)}</strong></div>
       </div>
+      <div class="m-muted" style="font-size:11.5px">Private record contents stay hidden until you unlock with your passphrase below.</div>
+      <div id="cf-diff-area" class="hidden"></div>
+      <div class="m-btn-row">
+        <button type="button" class="m-btn primary" id="cf-use-srv">Keep Server (r${esc(remoteRev)})</button>
+        <button type="button" class="m-btn danger" id="cf-keep-mine">Keep This Phone</button>
+      </div>
+      <button type="button" class="m-btn sm" id="cf-inspect">🔍 Unlock &amp; Compare Details</button>
       <button type="button" class="m-btn sm" id="cf-export">⬇ Export Local JSON First</button>
       <button type="button" class="m-btn sm" id="cf-close">Decide Later</button>
     `);
@@ -1035,6 +1046,76 @@
     document.getElementById("cf-close").onclick = closeSheet;
     document.getElementById("cf-use-srv").onclick = async () => { closeSheet(); await pullLatestFromServer({ force: true }); };
     document.getElementById("cf-keep-mine").onclick = async () => { closeSheet(); await pushLocalToServer({ overwrite: true }); };
+    document.getElementById("cf-inspect").onclick = async () => {
+      const area = document.getElementById("cf-diff-area");
+      area.classList.remove("hidden");
+      area.innerHTML = `<form id="cf-pw-form" style="display:flex;gap:6px"><input class="m-input" type="password" id="cf-pw-inp" placeholder="Enter sync passphrase…" required style="min-height:38px;font-size:13px" /><button type="submit" class="m-btn primary sm">Compare</button></form>`;
+      document.getElementById("cf-pw-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const pw = document.getElementById("cf-pw-inp").value;
+        try {
+          await fetchKeystore();
+          await Crypto.unlockWithPassphrase(pw, state.keystore, state.auth.user_id);
+          const res = await api("/sync/v1/blobs/latest");
+          const remSnap = await Crypto.decryptBlob(res.blob, { user_id: state.auth.user_id, blob_type: "snapshot" });
+          const lt = (state.snapshot && state.snapshot.tables) || {};
+          const rt = (remSnap && remSnap.tables) || {};
+          const keys = [...new Set([...Object.keys(lt), ...Object.keys(rt)])].sort();
+          const diffs = keys.map((k) => [k, (lt[k] || []).length, (rt[k] || []).length]).filter(([, a, b]) => a !== b);
+          area.innerHTML = diffs.length
+            ? `<div class="m-card" style="padding:9px;font-size:11.5px;gap:3px"><strong>Record Count Differences (Phone vs Server)</strong>${diffs.map(([k, a, b]) => `<div class="m-row" style="padding:2px 0"><span>${esc(k)}</span><span>${a} vs <strong>${b}</strong></span></div>`).join("")}</div>`
+            : `<div class="m-banner ok" style="font-size:12px">Same table counts — individual fields or timestamps were edited.</div>`;
+        } catch (err) {
+          area.innerHTML = `<div class="m-banner err" style="font-size:12px">${esc(err.message)}</div>`;
+        }
+      };
+    };
+  }
+
+  function openRegenerateRecoverySheet() {
+    openSheet(`
+      <h3>🛟 Recovery Key</h3>
+      <div class="m-muted" style="font-size:12px;line-height:1.45">For zero-knowledge security, your original 24 words are <strong>never stored anywhere in plaintext</strong>. Re-enter your sync encryption passphrase below to generate a brand-new 24-word recovery key for your <strong>exact same data</strong> (nothing is re-encrypted or lost).</div>
+      <div id="m-recgen-err" class="m-banner err hidden"></div>
+      <form id="m-recgen-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Sync Encryption Passphrase</label><input class="m-input" type="password" id="m-recgen-pw" required autocomplete="current-password" placeholder="Enter your sync passphrase" /></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="m-recgen-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary" id="m-recgen-go">Generate New Key</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("m-recgen-cancel").onclick = closeSheet;
+    document.getElementById("m-recgen-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById("m-recgen-err");
+      const btn = document.getElementById("m-recgen-go");
+      errBox.classList.add("hidden");
+      btn.disabled = true; btn.textContent = "Verifying…";
+      try {
+        await fetchKeystore();
+        const out = await Crypto.regenerateRecoveryKey(document.getElementById("m-recgen-pw").value, state.keystore, state.auth.user_id);
+        await api("/sync/v1/keystore", { method: "PUT", body: JSON.stringify(out.keystore) });
+        state.keystore = out.keystore;
+        openSheet(`
+          <h3>🛟 Save Your New Recovery Key</h3>
+          <div class="m-banner ok" style="font-size:12px">Old recovery key invalidated. Write down these 24 words somewhere safe offline.</div>
+          <div class="m-rec-box">${esc(out.recoveryKey)}</div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn" id="m-rec-copy">📋 Copy Key</button>
+            <button type="button" class="m-btn primary" id="m-rec-ok">I Saved It</button>
+          </div>
+        `);
+        document.getElementById("m-rec-copy").onclick = async () => {
+          try { await navigator.clipboard.writeText(out.recoveryKey); toast("Recovery key copied!"); } catch { toast("Select & copy manually."); }
+        };
+        document.getElementById("m-rec-ok").onclick = closeSheet;
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.remove("hidden");
+        btn.disabled = false; btn.textContent = "Generate New Key";
+      }
+    };
   }
 
   /* ---------------- Local Domain Helpers ---------------- */
@@ -5238,8 +5319,7 @@
               ${[["cozy", "Roomy"], ["standard", "Normal"], ["compact", "Compact"], ["ultra", "Tight"]].map(([v, lbl]) => `<button type="button" class="${readPref("density", "standard") === v ? "active" : ""}" data-pref-density="${v}">${lbl}</button>`).join("")}
             </div>
           </div>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_fab" ${readPref("hide_fab", "0") === "1" ? "checked" : ""} /><span>Hide floating + button</span></label>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom bar</span></label>
+          <div class="m-muted" style="font-size:11px">Header, FAB &amp; nav-label visibility toggles live in <strong>Advanced Preferences</strong>.</div>
         </div>
         ${sAdv ? `
           <div class="m-card">
@@ -5417,6 +5497,7 @@
             <button type="button" class="m-btn sm" id="btn-more-export">⬇ Export Backup</button>
             <button type="button" class="m-btn sm" id="btn-more-lock">🔒 Lock App</button>
           </div>
+          <button type="button" class="m-btn sm" id="btn-more-recgen" style="width:100%">🛟 Generate New Recovery Key (Password)</button>
           <button type="button" class="m-btn danger sm" id="btn-more-forget">Sign Out &amp; Forget Device</button>
         </div>
         <div class="m-card">
@@ -6008,6 +6089,10 @@
       root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main">${backBar}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       bindAppEvents();
     }
+  }
+
+  function safeBind(fn) {
+    try { fn(); } catch (err) { console.error("LifeLedger bind warning:", err); }
   }
 
   /* ---------------- Event Binding ---------------- */
@@ -6635,11 +6720,18 @@
     }
     const mNotifEn = document.getElementById("btn-m-notif-enable");
     if (mNotifEn) mNotifEn.onclick = async () => {
-      if (!("Notification" in window)) { toast("Add to iPhone Home Screen (iOS 16.4+) or use .ics alarms below.", true); return; }
-      const perm = await Notification.requestPermission();
-      savePref("notif_enabled", perm === "granted" ? "1" : "0");
-      toast(perm === "granted" ? "Notifications enabled! 🔔" : "Permission denied — use .ics alarms below.");
-      render();
+      try {
+        if (!("Notification" in window) || typeof Notification.requestPermission !== "function") {
+          toast("Add to iPhone Home Screen (iOS 16.4+) or use .ics alarms below.", true);
+          return;
+        }
+        const perm = await Notification.requestPermission();
+        savePref("notif_enabled", perm === "granted" ? "1" : "0");
+        toast(perm === "granted" ? "Notifications enabled! 🔔" : "Permission denied — use .ics alarms below.");
+        render();
+      } catch (err) {
+        toast("Notifications unavailable here — use .ics alarms below.", true);
+      }
     };
     const mNotifTest = document.getElementById("btn-m-notif-test");
     if (mNotifTest) mNotifTest.onclick = async () => {
@@ -6807,6 +6899,8 @@
     };
     const ml = document.getElementById("btn-more-lock");
     if (ml) ml.onclick = async () => { Crypto.lock(); state.snapshot = null; await fetchKeystore().catch(() => {}); state.screen = "unlock"; render(); };
+    const mRecGen = document.getElementById("btn-more-recgen");
+    if (mRecGen) mRecGen.onclick = openRegenerateRecoverySheet;
     const mf = document.getElementById("btn-more-forget");
     if (mf) mf.onclick = () => requireBioScope("security", "Forget Device", async () => {
       if (!confirm("Sign out and wipe local keys & cached snapshots from this iPhone?")) return;

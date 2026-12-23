@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v2.4.0`)
+# LifeLedger Sync Server (`v2.6.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v2.4.0` *(bundles Mobile PWA `v4.4.0` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v4.4.0`)
+**Current Version:** `v2.6.0` *(bundles Mobile PWA `v4.6.0` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v4.6.0`)
 
 ---
 
@@ -22,7 +22,7 @@
 ## Quick Start — Portable ZIP *(Recommended)*
 
 ### 3-Step Start (Linux / Windows)
-1. **Download** `lifeledger-server-portable.zip` from this repo (or `git clone https://github.com/dylabp/Life_Ledger_Server`).
+1. **Download** `lifeledger-server-portable.zip`, `lifeledger-server-linux.tar.gz`, or `lifeledger-server-windows.zip` from **[Releases](https://github.com/dylabp/Life_Ledger_Server/releases)** (or run via Docker: `docker run -p 8750:8750 -v ./data:/data ghcr.io/dylabp/life_ledger_server:latest`).
 2. **Unzip** into a permanent folder (e.g., `C:\lifeledger-server` or `~/lifeledger-server`).
 3. **Start the server:**
    - **Windows (PowerShell):** `.\run-server.bat` *(first time: `.\setup-admin.bat` to create your admin login)*.
