@@ -9,11 +9,12 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.0.0";
+  const PWA_VERSION = "3.1.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
   const Importers = window.LifeLedgerMobileImporters;
+  const Starter = window.LifeLedgerMobileStarter;
 
   const THEMES = [
     ["robinhood", "Robinhood Dark", "#00c805"],
@@ -1977,9 +1978,76 @@
     `;
   }
 
+  function openFirstRunWizard() {
+    if (!Starter) { toast("Setup module failed to load — reload app.", true); return; }
+    openSheet(`
+      <h3>🚀 Start Fresh on Your Phone</h3>
+      <div class="m-muted" style="font-size:12px">No PC or desktop setup needed — choose a starter preset below. Everything encrypts locally with AES-256-GCM and syncs to your server.</div>
+      <form id="m-setup-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Your Name</label><input class="m-input" name="userName" value="${esc((state.auth && state.auth.username) || "You")}" required /></div>
+        <div class="m-field"><label>Starter Preset</label>
+          <select class="m-select" name="preset">
+            <option value="all">✦ All-Around Hub (Checking + Groceries + Daily Reset)</option>
+            <option value="finance">💰 Finance Starter (Checking + Categories + Rules)</option>
+            <option value="disc_golf">🥏 Disc Golf Tracker</option>
+            <option value="running">🏃 Running Log</option>
+            <option value="health">♥ Health &amp; Routines</option>
+            <option value="clean">🧱 Clean Slate (Blank, minimal)</option>
+          </select>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Starting Checking ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="startingBalance" placeholder="0.00" /></div>
+          <div class="m-field"><label>Categories &amp; Rules</label>
+            <select class="m-select" name="categoryTier">
+              <option value="basic">Basic (14 cats)</option>
+              <option value="advanced">Advanced (25 cats)</option>
+              <option value="none">Clean Slate (0)</option>
+            </select>
+          </div>
+        </div>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="simpleShopping" /><span>Use simple checklist-only Shopping List (no prices)</span></label>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="msw-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">Create &amp; Sync</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("msw-cancel").onclick = closeSheet;
+    document.getElementById("m-setup-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const preset = f.preset.value;
+      const simpleShop = Boolean(f.simpleShopping.checked);
+      state.snapshot = Starter.buildStarterSnapshot({
+        userName: f.userName.value.trim(),
+        preset,
+        startingBalance: f.startingBalance.value || 0,
+        categoryTier: f.categoryTier.value,
+        simpleShopping: simpleShop,
+      });
+      if (simpleShop) savePref("shop_simple", "1");
+      if (FOCUS_PRESETS[preset]) { state.focus = preset; savePref("focus", preset); }
+      ensureValidTab();
+      closeSheet();
+      await commitLocalEdit("LifeLedger initialized! 🎉");
+    };
+  }
+
   function renderTodayTab() {
     if (!state.snapshot) {
-      return `<div class="m-card" style="text-align:center;padding:26px 18px"><div style="font-size:38px">☁️</div><div style="font-size:17px;font-weight:800">No Synced Snapshot Yet</div><div class="m-sec" style="font-size:13px">Push from desktop LifeLedger, or tap + to start creating right on your iPhone!</div><button type="button" class="m-btn primary" id="btn-empty-sync">↻ Pull Latest Snapshot</button></div>`;
+      return `
+        <div class="m-card m-card-hero" style="text-align:center;padding:24px 16px;gap:12px">
+          <div style="font-size:40px">✦</div>
+          <div style="font-size:20px;font-weight:800">Welcome to LifeLedger</div>
+          <div class="m-sec" style="font-size:13px">Start right here on your phone — no PC app required! Pick a setup option below, or pull an existing sync.</div>
+          <button type="button" class="m-btn primary" id="btn-empty-wizard">🚀 Start Fresh Setup Wizard</button>
+          <button type="button" class="m-btn" id="btn-empty-sample">🧪 Load Sample Data (Explore)</button>
+          <div class="m-grid-2">
+            <button type="button" class="m-btn sm" data-open-imp="json">📦 Import Backup</button>
+            <button type="button" class="m-btn sm" id="btn-empty-sync">↻ Pull Sync</button>
+          </div>
+        </div>
+      `;
     }
     const net = computeNetSummary();
     const fin = computeFinanceStats30d();
@@ -2568,6 +2636,7 @@
     return lists;
   }
   function renderShoppingTab() {
+    const simpleShop = isSimple() || readPref("shop_simple", "0") === "1";
     const lists = tbl("shopping_lists").length ? tbl("shopping_lists") : [{ id: 1, name: "Groceries", icon: "🛒", store: "Walmart" }];
     const active = lists.find((l) => Number(l.id) === Number(state.shopListId)) || lists[0];
     const items = tbl("shopping_items").filter((it) => Number(it.list_id) === Number(active.id));
@@ -2585,19 +2654,20 @@
           <input type="checkbox" class="m-row-check" data-ms-tog="${esc(it.id)}" ${it.is_checked ? "checked" : ""} />
           <div class="m-row-main" style="${it.is_checked ? "text-decoration:line-through;opacity:0.55" : ""}">
             <div class="m-row-title">${esc(it.name)}</div>
-            ${qtyTxt || it.store ? `<div class="m-row-sub">${[qtyTxt, it.store].filter(Boolean).map(esc).join(" • ")}</div>` : ""}
+            ${!simpleShop && (qtyTxt || it.store) ? `<div class="m-row-sub">${[qtyTxt, it.store].filter(Boolean).map(esc).join(" • ")}</div>` : (qtyTxt ? `<div class="m-row-sub">${esc(qtyTxt)}</div>` : "")}
           </div>
-          ${val > 0 ? `<strong class="m-num" style="font-size:12.5px">${money(val)}</strong>` : ""}
+          ${!simpleShop && val > 0 ? `<strong class="m-num" style="font-size:12.5px">${money(val)}</strong>` : ""}
           <button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-ms-del="${esc(it.id)}">✕</button>
         </div>`;
     };
     return `
       <div class="m-card m-card-hero">
         <div class="m-card-title"><span>${esc(active.icon || "🛒")} ${esc(active.name)}</span><span class="m-pill green">${openIts.length} open</span></div>
+        ${!simpleShop ? `
         <div class="m-kpi-row">
           <div class="m-kpi"><div class="m-kpi-lbl">Est. Cart</div><div class="m-kpi-val">${money(estOpen)}</div></div>
           <div class="m-kpi"><div class="m-kpi-lbl">Checked</div><div class="m-kpi-val m-pos">${money(estChk)}</div></div>
-        </div>
+        </div>` : ""}
         <div class="m-chip-row">
           ${lists.map((l) => `<button type="button" class="m-chip ${Number(l.id) === Number(active.id) ? "active" : ""}" data-ms-list="${esc(l.id)}">${esc(l.icon || "🛒")} ${esc(l.name)}</button>`).join("")}
           <button type="button" class="m-chip" id="btn-ms-new-list">+ List</button>
@@ -2606,7 +2676,8 @@
           <input class="m-input" id="m-shop-inp" placeholder='Add item (e.g. "2 gal Milk")…' required style="flex:1" />
           <button type="submit" class="m-btn primary sm">+</button>
         </form>
-        ${chkIts.length ? `<div class="m-btn-row"><button type="button" class="m-btn primary sm" id="btn-ms-checkout">💳 Log → Expense</button><button type="button" class="m-btn sm" id="btn-ms-clear">Clear Checked</button></div>` : ""}
+        ${!isSimple() ? `<label class="m-toggle-row" style="font-size:12px"><input type="checkbox" class="m-row-check" id="chk-ms-simple" ${simpleShop ? "checked" : ""} /><span>Simple checklist only (hide prices)</span></label>` : ""}
+        ${chkIts.length ? `<div class="m-btn-row">${!simpleShop ? `<button type="button" class="m-btn primary sm" id="btn-ms-checkout">💳 Log → Expense</button>` : ""}<button type="button" class="m-btn sm" id="btn-ms-clear">Clear Checked</button></div>` : ""}
       </div>
       ${Object.keys(byAisle).sort().map((aisle) => `
         <div class="m-card">
@@ -2671,6 +2742,16 @@
     const usageMb = state.storageInfo && state.storageInfo.usage ? (state.storageInfo.usage / 1048576).toFixed(2) + " MB" : "—";
     const srvUrl = `${window.location.origin}/sync/v1/health`;
     return `
+      <div class="m-card">
+        <div class="m-card-title"><span>🚀 Setup, Sample Data &amp; Start Fresh</span>${Starter && Starter.hasSampleData(state.snapshot) ? `<span class="m-pill amber">Sample Active</span>` : ""}</div>
+        <div class="m-row-sub">Use LifeLedger completely standalone on your phone — load demo data to explore or start fresh with presets anytime.</div>
+        <div class="m-grid-2">
+          <button type="button" class="m-btn sm" id="btn-more-wizard">🚀 Start Fresh</button>
+          <button type="button" class="m-btn sm" id="btn-more-sample">🧪 Load Sample</button>
+        </div>
+        ${Starter && Starter.hasSampleData(state.snapshot) ? `<button type="button" class="m-btn danger sm" id="btn-more-clear-sample">🗑 Remove Sample Data</button>` : ""}
+      </div>
+
       <div class="m-card">
         <div class="m-card-title"><span>🗂 Full Data Explorer</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-all-data">Open All →</button></div>
         <div class="m-row-sub">Browse every synced LifeLedger category with live KPIs (401k, Investing, School, Vehicles, Paystubs, Spark, Planner, Health, Disc Golf, Vault metadata &amp; more).</div>
@@ -3027,6 +3108,34 @@
     if (moreRq) moreRq.onclick = async () => { await fetchHealth(); await syncNow(); await checkOfflineReadiness(); render(); };
     const emptySync = document.getElementById("btn-empty-sync");
     if (emptySync) emptySync.onclick = () => pullLatestFromServer({ force: true });
+    const emptyWiz = document.getElementById("btn-empty-wizard");
+    if (emptyWiz) emptyWiz.onclick = openFirstRunWizard;
+    const emptySample = document.getElementById("btn-empty-sample");
+    if (emptySample) emptySample.onclick = async () => {
+      if (!Starter) return;
+      state.snapshot = Starter.buildSampleSnapshot((state.auth && state.auth.username) || "Demo User");
+      await commitLocalEdit("Loaded sample data! 🧪");
+    };
+    const moreWiz = document.getElementById("btn-more-wizard");
+    if (moreWiz) moreWiz.onclick = openFirstRunWizard;
+    const moreSample = document.getElementById("btn-more-sample");
+    if (moreSample) moreSample.onclick = async () => {
+      if (!Starter) return;
+      if (state.snapshot && !confirm("Replace current data with fresh sample data? (Export a backup first if needed.)")) return;
+      state.snapshot = Starter.buildSampleSnapshot((state.auth && state.auth.username) || "Demo User");
+      await commitLocalEdit("Sample data loaded! 🧪");
+    };
+    const moreClearSample = document.getElementById("btn-more-clear-sample");
+    if (moreClearSample) moreClearSample.onclick = async () => {
+      if (!Starter || !confirm("Remove all sample demo items? Your own real items will stay untouched.")) return;
+      const cnt = Starter.clearSampleData(state.snapshot);
+      await commitLocalEdit(`Removed ${cnt} sample item(s) ✓`);
+    };
+    const msSimpleChk = document.getElementById("chk-ms-simple");
+    if (msSimpleChk) msSimpleChk.onchange = () => {
+      savePref("shop_simple", msSimpleChk.checked ? "1" : "0");
+      render();
+    };
     const confBtn = document.getElementById("btn-open-conflict");
     if (confBtn) confBtn.onclick = () => showConflictSheet(state.conflictRemoteRev);
     const updBanner = document.getElementById("btn-apply-pwa-upd");
