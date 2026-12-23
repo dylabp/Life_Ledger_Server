@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v2.7.0`)
+# LifeLedger Sync Server (`v2.7.1`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v2.7.0` *(bundles Mobile PWA `v4.7.0` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v4.7.0`)
+**Current Version:** `v2.7.1` *(bundles Mobile PWA `v4.7.1` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v4.7.1`)
 
 ---
 
@@ -34,6 +34,15 @@
 2. Point a **Cloudflare Tunnel** (or Caddy/nginx TLS proxy) public hostname (e.g. `sync.yourdomain.com`) to `http://127.0.0.1:8750` (or `http://host.docker.internal:8750` if `cloudflared` runs in Docker).
 3. Set `SYNC_TRUST_PROXY=1` and `SYNC_NO_AUTO_FIRST_ADMIN=1` once your admin account exists.
 4. Connect Desktop (**Settings → Sync & Cloud**) and iPhone (`https://sync.yourdomain.com/m/`).
+
+---
+
+## Risks & Self-Hosting Trade-Offs *(Please Read)*
+- **Metadata Visibility:** Even with zero-knowledge AES-256-GCM encryption, the server sees account metadata (username, IP, login/sync timestamps, device names, encrypted blob sizes).
+- **Web-App Trust:** Anyone who controls the server also serves the `/m/` HTML/JS files to browsers. Only use servers you trust (ideally your own).
+- **Volumetric DDoS:** In-process rate limiting stops bots/scrapers and crashes, but large network-layer DDoS attacks require **Cloudflare Tunnel + Bot Fight Mode + WAF Rate Limiting** in front of the server.
+- **90-Day Sessions (`Keep me signed in`):** Convenient, but anyone with access to your unlocked device stays signed in until you sign out or revoke the session.
+- **Closed-App Mobile Push:** JS timers/WebSockets stop when iOS closes a PWA; use `.ics` iPhone Alarms for guaranteed offline Lock Screen reminders until VAPID Web Push is added.
 
 ---
 

@@ -427,3 +427,28 @@ code {
 .sec-glossary-sum { cursor: pointer; font-size: 14px; padding: 2px 0; }
 .sec-glossary-list { margin: 10px 0 0; padding-left: 20px; font-size: 12.5px; color: #cbd5e1; display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
 .mb-12 { margin-bottom: 12px; }
+.risk-inline-note { margin: -2px 0 6px; font-size: 11.5px; color: #fca5a5; line-height: 1.4; }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+@media (max-width: 640px) {
+  .shell {
+    padding: calc(env(safe-area-inset-top, 0px) + 14px) 12px calc(env(safe-area-inset-bottom, 0px) + 28px);
+  }
+  .brand-title { font-size: 16.5px; }
+  .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab-btn { flex-shrink: 0; white-space: nowrap; padding: 7px 12px; font-size: 12.5px; }
+  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .grid-2 { grid-template-columns: 1fr; }
+  .kpi { padding: 11px 12px; }
+  .kpi-val { font-size: 20px; }
+  .card { padding: 14px; }
+  .field input, .field select, input, select { font-size: 16px; }
+  .ip-input, .reason-input { width: 100%; min-width: 0; }
+  .actions-cell { width: 100%; }
+}

@@ -2,7 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f13" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="LL Server" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <title>LifeLedger Sync Server (E2EE)</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -17,7 +24,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v2.7.0</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v2.7.1</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -74,6 +81,7 @@
             <input type="checkbox" id="auth-keep-signed-in" class="check-input" />
             <span>Keep me signed in locally on this device (90 days)</span>
           </label>
+          <p class="risk-inline-note">Risk: anyone using this unlocked device stays signed in for up to 90 days until you sign out or revoke the session.</p>
           <button type="submit" class="btn btn-primary btn-block" id="auth-submit">Sign In</button>
         </form>
         <p class="footnote">New accounts stay <strong>Pending</strong> until approved by the server admin (except the very first account when auto-first-admin is enabled).</p>
@@ -622,7 +630,7 @@
           <h3>Security &amp; DDoS Hardening</h3>
           <ul class="steps">
             <li>Keep the server bound to <code>127.0.0.1</code> and expose it strictly via <strong>Cloudflare Tunnel</strong> or a TLS reverse proxy (Caddy/nginx). Never port-forward <code>8750</code>.</li>
-            <li><strong>Built-in in-process defenses (v2.7.0):</strong> 120 req/min global per-IP rate limit, 15/5m login limit, 3/hr registration limit, 15-min automatic temp flood blocks, 64 concurrent request cap (<code>503</code> under flood), 15s slowloris timeout, 16 KB cap on non-blob JSON bodies, max 25 pending users, strict path/dotfile traversal checks, HSTS + strict CSP + Permissions-Policy headers, and zero leaked tracebacks.</li>
+            <li><strong>Built-in in-process defenses (v2.7.1):</strong> 120 req/min global per-IP rate limit, 15/5m login limit, 3/hr registration limit, 15-min automatic temp flood blocks, 64 concurrent request cap (<code>503</code> under flood), 15s slowloris timeout, 16 KB cap on non-blob JSON bodies, max 25 pending users, strict path/dotfile traversal checks, HSTS + strict CSP + Permissions-Policy headers, and zero leaked tracebacks.</li>
             <li><strong>Edge DDoS protection (recommended):</strong> No home-PC app alone can stop a huge volumetric flood. In <strong>Cloudflare Dashboard → Security</strong>, turn on <strong>Bot Fight Mode</strong>, set <strong>Security Level: Medium/High</strong>, and add a free <strong>WAF Rate Limiting rule</strong> (e.g., block IPs exceeding 60 req/10s on <code>/sync/v1/auth/*</code>).</li>
             <li>After creating your admin account, set <code>SYNC_NO_AUTO_FIRST_ADMIN=1</code> and <code>SYNC_TRUST_PROXY=1</code>.</li>
             <li>Back up <code>data/sync_server.db</code> regularly (it contains only encrypted blobs &amp; metadata).</li>
@@ -768,7 +776,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v2.7.0</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v2.7.1</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -784,7 +792,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v2.7.0 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v2.7.1 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

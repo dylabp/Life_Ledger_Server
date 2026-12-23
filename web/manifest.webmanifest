@@ -1,0 +1,18 @@
+{
+  "name": "LifeLedger Sync Server",
+  "short_name": "LL Server",
+  "description": "Admin Console & Account Portal for LifeLedger Zero-Knowledge E2EE Sync Server",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b0f13",
+  "theme_color": "#0b0f13",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

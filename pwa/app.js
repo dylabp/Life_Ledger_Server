@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.7.0";
+  const PWA_VERSION = "4.7.1";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5182,6 +5182,23 @@
             <span class="m-menu-chev">›</span>
           </button>
         </div>
+        ${(() => {
+          const risks = [];
+          risks.push(["External Sync Server", `This mobile app loads from & syncs encrypted blobs to ${window.location.host}. Data is AES-256-GCM encrypted, but the server sees metadata (username, IP, timestamps, size).`]);
+          if (stay) risks.push(["Keep Me Signed In (90d)", "Your saved key handle lets anyone with this unlocked phone open LifeLedger until you sign out or revoke the device."]);
+          if (!hasBioEnabled()) risks.push(["Biometric Lock Off", "Face ID / Touch ID is not required when opening the app."]);
+          if (readPref("hide_update_popup", "0") === "1") risks.push(["Update Pop-Up Muted", "You may miss security or bug-fix updates when new versions arrive."]);
+          if (readPref("auto_push_edits", "1") !== "1") risks.push(["Auto-Push Disabled", "Edits stay only on this phone until you manually tap Sync."]);
+          if (readPref("notif_quiet_enabled", "0") === "1" && readPref("notif_quiet_bypass_crit", "1") !== "1") risks.push(["Quiet Hours Block Security Alerts", "Critical security alerts will be silenced during quiet hours."]);
+          if (readPref("custom_css", "").trim()) risks.push(["Custom CSS Active", "Custom styles can accidentally hide buttons or break layout on phone."]);
+          if (state.devUnlocked) risks.push(["Developer Mode Unlocked", "Raw table inspector and experimental tools can modify/break data if misused."]);
+          return `<div class="m-card" style="border-color:rgba(255,80,64,0.45);background:rgba(255,80,64,0.08)">
+            <div class="m-card-title" style="color:var(--red)"><span>⚠ Active Risks (${risks.length})</span><span class="m-pill red">Review</span></div>
+            <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;line-height:1.4">
+              ${risks.map(([t, d]) => `<div><strong style="color:#fca5a5">${esc(t)}:</strong> <span class="m-sec">${esc(d)}</span></div>`).join("")}
+            </div>
+          </div>`;
+        })()}
         <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong></div>`;
     }
 
@@ -6609,7 +6626,15 @@
       b.onclick = () => { savePref("font_scale", b.dataset.prefScale); applyAppearancePrefs(); render(); };
     });
     document.querySelectorAll("[data-pref-tog]").forEach((cb) => {
-      cb.onchange = () => { savePref(cb.dataset.prefTog, cb.checked ? "1" : "0"); applyAppearancePrefs(); };
+      cb.onchange = () => {
+        const k = cb.dataset.prefTog;
+        const on = cb.checked;
+        savePref(k, on ? "1" : "0");
+        applyAppearancePrefs();
+        if (k === "hide_update_popup" && on) toast("Risk: you may miss security updates until re-enabled.", true);
+        if (k === "auto_push_edits" && !on) toast("Risk: edits stay only on this phone until manual sync.", true);
+        if (k === "notif_quiet_bypass_crit" && !on) toast("Risk: security alerts silenced during quiet hours.", true);
+      };
     });
     document.querySelectorAll("[data-pref-font]").forEach((b) => {
       b.onclick = () => { savePref("font_family", b.dataset.prefFont); applyAppearancePrefs(); render(); };
@@ -6897,7 +6922,7 @@
     if (stayCb) stayCb.onchange = async () => {
       state.auth.stay_signed_in = stayCb.checked;
       await Store.setAuth(state.auth);
-      if (stayCb.checked && Crypto.isUnlocked()) { await Store.setDeviceKey(Crypto.getRuntimeKey()); toast("Stay signed in enabled."); }
+      if (stayCb.checked && Crypto.isUnlocked()) { await Store.setDeviceKey(Crypto.getRuntimeKey()); toast("Stay signed in enabled (risk: anyone with unlocked phone has access)."); }
       else { await Store.clearDeviceKey(); toast("Device key cleared."); }
     };
     const ml = document.getElementById("btn-more-lock");

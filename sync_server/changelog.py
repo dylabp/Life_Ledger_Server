@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.7.1",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.7.1 — Root Server iPhone Home Screen Support, Risks Docs & PWA v4.7.1",
+        "highlights": [
+            "Added root /manifest.webmanifest, /apple-touch-icon.png, and iOS meta tags so adding the Server Admin Console (/) directly to iPhone Home Screen displays the proper icon and standalone layout.",
+            "Added responsive mobile layout polish for the Server Console on iPhone (safe-area insets, scrollable tabs, 2-column KPIs, 16px inputs to prevent iOS zoom).",
+            "Added inline risk note on Keep me signed in (90 days) and Risks section in README.md.",
+            "Bundled LifeLedger Mobile PWA v4.7.1 (/m/) featuring the red Active Risks summary card at the bottom of Settings.",
+        ],
+    },
+    {
         "version": "2.7.0",
         "date": "2026-12-23",
         "channel": "release",
