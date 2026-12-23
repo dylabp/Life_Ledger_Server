@@ -9,12 +9,14 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import io
+import json
 import os
 import re
 import shutil
 import sqlite3
 import stat
 import subprocess
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -26,6 +28,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPO_DISPLAY = "github.com/dylabp/Life_Ledger_Server"
 REPO_HTTPS = "https://github.com/dylabp/Life_Ledger_Server.git"
 REPO_ZIP_URL = "https://codeload.github.com/dylabp/Life_Ledger_Server/zip/refs/heads/{branch}"
+REPO_ARCHIVE_URL = "https://github.com/dylabp/Life_Ledger_Server/archive/refs/heads/{branch}.zip"
+REPO_API_URL = "https://api.github.com/repos/dylabp/Life_Ledger_Server"
 DEFAULT_BRANCH = "master"
 ALLOWED_BRANCHES = ("master", "main")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
@@ -214,6 +218,7 @@ def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20) -
     base_info["default_branch"] = ref_branch
     ref = f"origin/{ref_branch}"
     tip = _git(["rev-parse", "--short", ref])
+    base_info["fetched_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     if tip.returncode == 0:
         ab = _git(["rev-list", "--left-right", "--count", f"HEAD...{ref}"])
         ahead = behind = 0
@@ -227,6 +232,10 @@ def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20) -
         base_info["ahead"] = ahead
         base_info["behind"] = behind
         base_info["update_available"] = behind > 0
+        if behind == 0 and ahead == 0 and not dirty_files:
+            base_info["message"] = f"Already up to date on {cur_branch} ({head_short} matches origin/{ref_branch})."
+        elif ahead > 0 and behind == 0:
+            base_info["message"] = f"Local {cur_branch} ({head_short}) is {ahead} commit(s) ahead of origin/{ref_branch} ({tip.stdout.strip()})."
 
     log_res = _git(["log", "--date-order", f"-n{max(5, min(50, limit))}", "--format=%H|%h|%ci|%s|%D", "HEAD", "--remotes=origin"])
     commits: list[dict[str, Any]] = []
@@ -449,27 +458,84 @@ def apply_update_zip_base64(store: SyncStore, zip_base64: str) -> dict[str, Any]
     return apply_update_zip_bytes(store, zip_bytes, reason="pre-pkg-update")
 
 
+def _fetch_github_default_branch() -> str:
+    req = urllib.request.Request(
+        REPO_API_URL,
+        headers={
+            "User-Agent": "LifeLedger-Server-Updater/0.6",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read(256 * 1024).decode("utf-8", errors="ignore"))
+            b = str(data.get("default_branch") or "").strip()
+            if b and SAFE_BRANCH_RE.match(b):
+                return b
+    except Exception:
+        pass
+    return ""
+
+
+def _fmt_http_err(exc: Exception) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code} {exc.reason}"
+    return str(exc)
+
+
 def sync_from_github_zip(store: SyncStore, branch: str = "") -> dict[str, Any]:
     req_br = (branch or "").strip()
-    if req_br and req_br not in ALLOWED_BRANCHES:
+    if req_br and not SAFE_BRANCH_RE.match(req_br):
         raise ValueError(f"Unsupported branch '{req_br}'.")
-    candidates = [req_br] + [b for b in ALLOWED_BRANCHES if b != req_br] if req_br else list(ALLOWED_BRANCHES)
+    candidates: list[str] = []
+    for cand in ([req_br] if req_br else []) + list(ALLOWED_BRANCHES):
+        if cand and cand not in candidates:
+            candidates.append(cand)
     zip_bytes = None
     br = DEFAULT_BRANCH
-    last_exc: Exception | None = None
+    used_url = ""
+    errors: list[str] = []
+
+    def _try_branch(cand: str) -> bytes | None:
+        nonlocal br, used_url
+        for tmpl in (REPO_ZIP_URL, REPO_ARCHIVE_URL):
+            url = tmpl.format(branch=cand)
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "LifeLedger-Server-Updater/0.6",
+                    "Accept": "application/zip,*/*",
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=40) as resp:
+                    raw = resp.read(30 * 1024 * 1024 + 1)
+                    if raw[:2] != b"PK":
+                        errors.append(f"{cand} ({url}): response was not a ZIP archive")
+                        continue
+                    br = cand
+                    used_url = url
+                    return raw
+            except Exception as exc:
+                errors.append(f"{cand} ({_fmt_http_err(exc)})")
+        return None
+
     for cand in candidates:
-        url = REPO_ZIP_URL.format(branch=cand)
-        req = urllib.request.Request(url, headers={"User-Agent": "LifeLedger-Server-Updater/0.5"})
-        try:
-            with urllib.request.urlopen(req, timeout=35) as resp:
-                zip_bytes = resp.read(30 * 1024 * 1024 + 1)
-                br = cand
-                break
-        except Exception as exc:
-            last_exc = exc
+        zip_bytes = _try_branch(cand)
+        if zip_bytes is not None:
+            break
     if zip_bytes is None:
-        raise RuntimeError(f"Could not download {' / '.join(candidates)} from GitHub: {last_exc}")
+        api_br = _fetch_github_default_branch()
+        if api_br and api_br not in candidates:
+            zip_bytes = _try_branch(api_br)
+    if zip_bytes is None:
+        detail = "; ".join(errors[-4:]) if errors else "unknown network error"
+        raise RuntimeError(
+            f"Could not download update ZIP from {REPO_DISPLAY} ({detail}). "
+            "If this server has limited outbound HTTPS, download lifeledger-server-portable.zip from GitHub and use the Drop-In ZIP Package Updater."
+        )
     res = apply_update_zip_bytes(store, zip_bytes, reason="pre-cloud-update")
     res["branch"] = br
+    res["source_url"] = used_url
     res["message"] = f"Updated {res['updated_count']} file(s) directly from GitHub '{br}' (data/ & .env untouched). Restart server to apply!"
     return res

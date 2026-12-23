@@ -25,6 +25,7 @@
 
   function fmtBytes(n) {
     const num = Number(n || 0);
+    if (num >= 1073741824) return (num / 1073741824).toFixed(2) + " GB";
     if (num >= 1048576) return (num / 1048576).toFixed(2) + " MB";
     if (num >= 1024) return (num / 1024).toFixed(1) + " KB";
     return num + " B";
@@ -73,9 +74,12 @@
     });
     el("panel-account").classList.toggle("hidden", name !== "account");
     el("panel-admin").classList.toggle("hidden", name !== "admin");
+    el("panel-database").classList.toggle("hidden", name !== "database");
     el("panel-setup").classList.toggle("hidden", name !== "setup");
     if (name === "admin" && state.me && state.me.role === "admin") {
       loadAdmin();
+    } else if (name === "database" && state.me && state.me.role === "admin") {
+      loadDatabasePage();
     }
   }
 
@@ -111,7 +115,7 @@
       el("srv-version").textContent = res.data.version || "—";
       el("srv-max-rev").textContent = res.data.max_revisions != null ? String(res.data.max_revisions) : "—";
       el("srv-max-bak").textContent = res.data.max_backups_per_user != null ? String(res.data.max_backups_per_user) : "—";
-      el("srv-quota").textContent = res.data.default_quota_mb != null ? res.data.default_quota_mb + " MB" : "—";
+      el("srv-quota").textContent = res.data.default_quota_mb != null ? (res.data.default_quota_mb >= 1024 ? (res.data.default_quota_mb / 1024).toFixed(res.data.default_quota_mb % 1024 === 0 ? 0 : 1) + " GB" : res.data.default_quota_mb + " MB") : "—";
     } catch (_) {
       dot.className = "dot offline";
       txt.textContent = "Offline";
@@ -123,7 +127,8 @@
       el("auth-card").classList.remove("hidden");
       el("account-dashboard").classList.add("hidden");
       el("tab-btn-admin").classList.add("hidden");
-      if (state.activeTab === "admin") switchTab("account");
+      el("tab-btn-db").classList.add("hidden");
+      if (state.activeTab === "admin" || state.activeTab === "database") switchTab("account");
       return;
     }
     const meRes = await api("GET", "/sync/v1/me");
@@ -153,6 +158,7 @@
 
     const isAdmin = meRes.data.role === "admin";
     el("tab-btn-admin").classList.toggle("hidden", !isAdmin);
+    el("tab-btn-db").classList.toggle("hidden", !isAdmin);
 
     const devRes = await api("GET", "/sync/v1/devices");
     const tbody = el("devices-tbody");
@@ -371,7 +377,122 @@
     }
   }
 
+  async function loadDatabasePage() {
+    if (!state.token || !state.me || state.me.role !== "admin") return;
+    const uFilter = el("db-user-filter").value;
+    const qs = uFilter ? "?user_id=" + encodeURIComponent(uFilter) : "";
+    const res = await api("GET", "/sync/v1/admin/database" + qs);
+    if (!res.ok) return showAlert(res.data.error || "Could not load database metadata.", "danger");
+    const d = res.data;
+    el("db-kpi-file").textContent = fmtBytes(d.db.total_db_files_bytes);
+    el("db-kpi-stored").textContent = fmtBytes(d.totals.stored_bytes);
+    el("db-kpi-baks").textContent = d.db.backups_dir_count + " (" + fmtBytes(d.db.backups_dir_bytes) + ")";
+    el("db-kpi-free").textContent = fmtBytes(d.disk.free_bytes) + (d.disk.total_bytes ? " / " + fmtBytes(d.disk.total_bytes) : "");
+
+    el("db-file-path").textContent = d.db.path;
+    el("db-journal").textContent = String(d.db.journal_mode || "—").toUpperCase();
+    el("db-pages").textContent = d.db.page_count + " pages × " + d.db.page_size + " B";
+    el("db-free-pages").textContent = d.db.freelist_count + " pages (" + fmtBytes(d.db.reclaimable_bytes) + ")";
+    el("db-breakdown").textContent = fmtBytes(d.totals.blob_bytes) + " / " + fmtBytes(d.totals.backup_bytes) + " / " + fmtBytes(d.totals.attachment_bytes);
+    el("db-bak-folder").textContent = d.db.backups_dir_count + " file(s) • " + fmtBytes(d.db.backups_dir_bytes);
+
+    el("db-lim-quota").textContent = fmtBytes(d.limits.default_quota_mb * 1048576) + " (max " + fmtBytes(d.limits.max_quota_mb_ceiling * 1048576) + ")";
+    el("db-lim-revs").textContent = String(d.limits.max_revisions);
+    el("db-lim-baks").textContent = String(d.limits.max_backups_per_user);
+    el("db-lim-upload").textContent = fmtBytes(d.limits.max_upload_mb * 1048576);
+
+    el("db-table-counts").innerHTML = Object.entries(d.table_counts || {}).map(([t, c]) => (
+      '<span class="badge badge-neutral mono">' + esc(t) + ": " + esc(c) + "</span>"
+    )).join("");
+
+    const sel = el("db-user-filter");
+    const curVal = sel.value;
+    sel.innerHTML = '<option value="">All Users</option>' + (d.users || []).map((u) => (
+      '<option value="' + esc(u.id) + '">' + esc(u.username) + " (" + esc(u.used_bytes ? fmtBytes(u.used_bytes) : "0 B") + ")</option>"
+    )).join("");
+    sel.value = curVal;
+
+    el("db-users-tbody").innerHTML = (d.users || []).map((u) => {
+      const pct = Math.min(100, Number(u.quota_pct || 0)).toFixed(1);
+      const revRange = u.blob_count ? ("r" + u.oldest_rev + "–r" + u.latest_rev) : "—";
+      const ks = u.has_keystore ? ('<span class="badge badge-green">epoch ' + esc(u.key_epoch) + "</span>") : '<span class="badge badge-neutral">none</span>';
+      return (
+        "<tr>" +
+        "<td><strong>" + esc(u.username) + '</strong><div class="muted small">' + esc(u.role) + " • " + esc(u.status) + " • " + esc(u.active_sessions) + "/" + esc(u.total_sessions) + " sess</div></td>" +
+        "<td>" + ks + "</td>" +
+        '<td class="right mono">' + esc(u.blob_count) + " / " + esc(d.limits.max_revisions) + '<div class="muted small">' + esc(revRange) + " • " + esc(fmtBytes(u.blob_bytes)) + "</div></td>" +
+        '<td class="right mono">' + esc(u.backup_count) + " / " + esc(d.limits.max_backups_per_user) + '<div class="muted small">' + esc(fmtBytes(u.backup_bytes)) + "</div></td>" +
+        '<td class="right mono">' + esc(u.attachment_count) + '<div class="muted small">' + esc(fmtBytes(u.attachment_bytes)) + "</div></td>" +
+        '<td class="db-quota-cell"><div class="mono small">' + esc(fmtBytes(u.used_bytes)) + " / " + esc(fmtBytes(u.quota_bytes)) + " (" + esc(u.quota_pct) + '%)</div><div class="progress db-quota-bar"><div class="progress-fill" data-pct="' + pct + '"></div></div></td>' +
+        '<td class="right"><button type="button" class="btn btn-ghost btn-xs" data-db-quota-uid="' + esc(u.id) + '" data-db-quota-cur="' + esc(u.quota_mb) + '" data-db-quota-name="' + esc(u.username) + '">Set Quota</button></td>' +
+        "</tr>"
+      );
+    }).join("") || '<tr><td colspan="7" class="muted">No users yet.</td></tr>';
+
+    el("db-users-tbody").querySelectorAll("[data-pct]").forEach((bar) => {
+      bar.style.width = bar.dataset.pct + "%";
+    });
+    el("db-users-tbody").querySelectorAll("[data-db-quota-uid]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingQuotaUid = btn.dataset.dbQuotaUid;
+        el("db-qe-title").textContent = 'Set Quota for "' + btn.dataset.dbQuotaName + '"';
+        el("db-qe-mb").value = btn.dataset.dbQuotaCur;
+        el("db-quota-editor").classList.remove("hidden");
+        el("db-qe-mb").focus();
+      });
+    });
+
+    el("db-objects-tbody").innerHTML = (d.objects || []).map((o) => {
+      const kindCls = o.kind === "backup" ? "badge-blue" : o.kind === "attachment" ? "badge-amber" : "badge-green";
+      return (
+        "<tr>" +
+        '<td><span class="badge ' + kindCls + '">' + esc(o.kind) + "</span></td>" +
+        "<td><strong>" + esc(o.username) + "</strong></td>" +
+        '<td class="mono">' + esc(o.item_ref) + "</td>" +
+        '<td class="muted small">' + esc(o.detail) + "</td>" +
+        '<td class="right mono small">e' + esc(o.key_epoch) + (o.schema_version ? " / v" + esc(o.schema_version) : "") + "</td>" +
+        '<td class="right mono">' + esc(fmtBytes(o.size_bytes)) + "</td>" +
+        '<td class="mono small muted">' + esc(o.sha_prefix) + "…</td>" +
+        '<td class="mono small muted">' + esc(fmtTime(o.created_at)) + "</td>" +
+        "</tr>"
+      );
+    }).join("") || '<tr><td colspan="8" class="muted">No encrypted objects saved yet.</td></tr>';
+  }
+
+  let editingQuotaUid = "";
+  document.querySelectorAll("[data-db-qe-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => { el("db-qe-mb").value = btn.dataset.dbQePreset; });
+  });
+  el("btn-db-qe-cancel").addEventListener("click", () => {
+    editingQuotaUid = "";
+    el("db-quota-editor").classList.add("hidden");
+  });
+  el("btn-db-qe-save").addEventListener("click", async () => {
+    if (!editingQuotaUid) return;
+    const mb = Number(el("db-qe-mb").value);
+    if (!Number.isFinite(mb) || mb < 50 || mb > 102400) return showAlert("Enter a quota between 50 and 102400 MB (100 GB).", "warn");
+    const r = await api("PUT", "/sync/v1/admin/users/" + encodeURIComponent(editingQuotaUid) + "/quota", { quota_mb: Math.round(mb) });
+    if (!r.ok) return showAlert(r.data.error || "Could not update user quota.", "danger");
+    showAlert("Updated quota to " + fmtBytes(r.data.quota_bytes) + ".", "secure");
+    editingQuotaUid = "";
+    el("db-quota-editor").classList.add("hidden");
+    loadDatabasePage();
+  });
+
   // Bind UI controls
+  el("btn-db-refresh").addEventListener("click", () => loadDatabasePage());
+  el("db-user-filter").addEventListener("change", () => loadDatabasePage());
+  el("btn-db-check").addEventListener("click", async () => {
+    const r = await api("POST", "/sync/v1/admin/database/check", {});
+    if (!r.ok) return showAlert(r.data.error || "Integrity check failed.", "danger");
+    showAlert("SQLite integrity check: " + (r.data.messages || []).join(", "), r.data.ok ? "secure" : "danger");
+  });
+  el("btn-db-backup").addEventListener("click", async () => {
+    const r = await api("POST", "/sync/v1/admin/database/backup", {});
+    if (!r.ok) return showAlert(r.data.error || "Backup failed.", "danger");
+    showAlert("Saved consistent SQLite backup: " + (r.data.backup_file || "ok"), "secure");
+    loadDatabasePage();
+  });
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });

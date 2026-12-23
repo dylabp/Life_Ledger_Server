@@ -9,9 +9,10 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.0.2-alpha";
+  const PWA_VERSION = "3.0.3-alpha";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
+  const Importers = window.LifeLedgerMobileImporters;
 
   const LIABILITY_TYPES = new Set([
     "credit_card", "pay_in_4", "student_loan", "car_loan", "loan", "auto_loan", "mortgage", "debt", "personal_loan",
@@ -550,6 +551,7 @@
           ["run", "🏃 Log Run"],
           ["dg-round", "🥏 Log Disc Golf Round"],
           ["note", "✎ Add Note"],
+          ["import", "⇪ Import from Files"],
         ];
     openSheet(`
       <h3>Quick Add</h3>
@@ -572,6 +574,7 @@
         else if (k === "dg-round") openDiscRoundSheet();
         else if (k === "note") openNoteSheet();
         else if (k === "med-add") openAddMedSheet();
+        else if (k === "import") openImportHubSheet();
       };
     });
   }
@@ -1208,6 +1211,275 @@
     `;
   }
 
+  /* ---------------- Phase 3: Client-Side Phone Importers ---------------- */
+
+  function openImportHubSheet(initialKind = "") {
+    if (!Importers) { toast("Importers failed to load — reload app.", true); return; }
+    if (initialKind) return openImporterDetailSheet(initialKind);
+    openSheet(`
+      <h3>⇪ Import from iPhone Files</h3>
+      <div class="m-muted" style="font-size:12px">100% private &amp; browser-local — files are parsed on your phone, encrypted with AES-256-GCM, and never sent in plaintext to the server.</div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button type="button" class="m-btn" style="justify-content:flex-start" data-imp-kind="bank">🏦 Bank / BHFCU CSV (Transactions)</button>
+        <button type="button" class="m-btn" style="justify-content:flex-start" data-imp-kind="udisc">🥏 UDisc CSV (Disc Golf Scorecards)</button>
+        <button type="button" class="m-btn" style="justify-content:flex-start" data-imp-kind="stride">🚗 Stride Mileage / Spark CSV</button>
+        <button type="button" class="m-btn" style="justify-content:flex-start" data-imp-kind="gps">🏃 GPX / Garmin TCX (Runs + Route)</button>
+        <button type="button" class="m-btn" style="justify-content:flex-start" data-imp-kind="json">📦 LifeLedger JSON Backup</button>
+      </div>
+      <button type="button" class="m-btn sm" id="imp-hub-close">Close</button>
+    `);
+    document.getElementById("imp-hub-close").onclick = closeSheet;
+    document.querySelectorAll("[data-imp-kind]").forEach((b) => {
+      b.onclick = () => openImporterDetailSheet(b.dataset.impKind);
+    });
+  }
+
+  function openImporterDetailSheet(kind) {
+    const meta = {
+      bank: { title: "🏦 Import Bank / BHFCU CSV", accept: ".csv,.txt", multi: false, hint: "Auto-skips bank metadata rows, cleans merchant names, applies category rules, and skips duplicates." },
+      udisc: { title: "🥏 Import UDisc CSV", accept: ".csv,.txt", multi: false, hint: "Supports classic & modern UDisc exports, keeps exact Par rows and hole-by-hole scores." },
+      stride: { title: "🚗 Import Stride / Spark CSV", accept: ".csv,.txt", multi: false, hint: "Groups trips into Mon–Sun weekly spark_entries rows (miles, pay, tips, hours, gas)." },
+      gps: { title: "🏃 Import GPX / TCX Runs", accept: ".gpx,.tcx,.xml", multi: true, hint: "Select one or more GPX/TCX files from iPhone Files — calculates pace, splits, elevation & HR." },
+      json: { title: "📦 Import JSON Backup", accept: ".json", multi: false, hint: "Restore or merge a LifeLedger .json backup exported from Desktop or mobile." },
+    }[kind];
+    if (!meta) return openImportHubSheet();
+
+    const accs = tbl("accounts");
+    let parsedState = null;
+    let lastRawFiles = null;
+
+    const renderView = () => {
+      let optsHtml = "";
+      if (kind === "bank") {
+        optsHtml = `
+          <div class="m-field"><label>Target Account</label>
+            <select class="m-select" id="imp-acc-id">
+              <option value="">— No account —</option>
+              ${accs.map((a) => `<option value="${a.id}">${esc(a.name)} (${money(a.balance)})</option>`).join("")}
+            </select>
+          </div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="imp-invert" /><span>Invert signs (if charges show positive)</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="imp-upd-bal" checked /><span>Update account balance automatically</span></label>
+        `;
+      } else if (kind === "stride") {
+        optsHtml = `
+          <div class="m-grid-2">
+            <div class="m-field"><label>Purpose Filter</label><select class="m-select" id="imp-st-filt"><option value="business">Business Only</option><option value="all">All Drives</option></select></div>
+            <div class="m-field"><label>Existing Weeks</label><select class="m-select" id="imp-st-mode"><option value="add">Add onto week</option><option value="replace_miles">Replace miles</option><option value="skip_existing">Skip existing</option></select></div>
+          </div>
+        `;
+      } else if (kind === "json") {
+        optsHtml = `
+          <div class="m-field"><label>Restore Mode</label><select class="m-select" id="imp-js-mode"><option value="replace">Replace current snapshot</option><option value="merge">Merge new rows only</option></select></div>
+        `;
+      }
+
+      let previewHtml = "";
+      if (parsedState) {
+        if (kind === "bank") {
+          const sample = parsedState.rows.slice(0, 6).map((r) => `
+            <div class="m-row">
+              <div class="m-row-main"><div class="m-row-title">${esc(r.merchant)} ${r.is_dup ? '<span class="m-pill neutral">dup</span>' : ""}</div><div class="m-row-sub">${esc(r.date)} • ${esc(r.category)}</div></div>
+              <strong class="m-num ${r.type === "income" ? "m-pos" : "m-neg"}">${money(r.signed_amount, true)}</strong>
+            </div>`).join("");
+          previewHtml = `<div class="m-card" style="padding:10px;gap:6px"><div class="m-row-sub"><strong>${esc(parsedState.format)}</strong> • ${parsedState.new_count} new • ${parsedState.dup_count} duplicate(s) skipped</div>${sample}</div>`;
+        } else if (kind === "udisc") {
+          const pOpts = (parsedState.players || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+          previewHtml = `<div class="m-card" style="padding:10px;gap:6px">
+            <div class="m-row-sub"><strong>${parsedState.new_count}</strong> new round(s) • ${parsedState.dup_count} duplicate(s) skipped</div>
+            ${parsedState.players.length > 1 ? `<div class="m-field"><label>Mark as "Me"</label><select class="m-select" id="imp-dg-me">${pOpts}</select></div>` : ""}
+            ${parsedState.rounds.slice(0, 5).map((r) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.course_name)} ${r.is_dup ? '<span class="m-pill neutral">dup</span>' : ""}</div><div class="m-row-sub">${esc(r.date)} • ${esc(r.layout)} • ${r.holes_count}h (Par ${r.course_par})</div></div><strong class="m-num">${r.scores[0]?.total_score ?? ""}</strong></div>`).join("")}
+          </div>`;
+        } else if (kind === "stride") {
+          previewHtml = `<div class="m-card" style="padding:10px;gap:6px">
+            <div class="m-row-sub"><strong>${esc(parsedState.format)}</strong> • ${parsedState.weeks.length} week(s) • <strong>${parsedState.total_miles.toFixed(1)} mi</strong> • ${money(parsedState.total_pay)}${parsedState.skipped_personal ? ` • ${parsedState.skipped_personal} personal skipped` : ""}</div>
+            ${parsedState.weeks.slice(0, 5).map((w) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">Week of ${esc(w.week_start)}</div><div class="m-row-sub">${w.trips_count} trips • ${w.hours_worked.toFixed(1)}h</div></div><strong class="m-num">${w.mileage.toFixed(1)} mi</strong></div>`).join("")}
+          </div>`;
+        } else if (kind === "gps") {
+          const newRuns = parsedState.filter((r) => !r.is_dup).length;
+          previewHtml = `<div class="m-card" style="padding:10px;gap:6px">
+            <div class="m-row-sub"><strong>${newRuns}</strong> new run(s) • ${parsedState.length - newRuns} duplicate(s) skipped</div>
+            ${parsedState.slice(0, 5).map((r) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.title)} ${r.is_dup ? '<span class="m-pill neutral">dup</span>' : ""}</div><div class="m-row-sub">${esc(r.date)} • ${fmtPace(r.duration_sec, r.distance_mi)} • ${r.elevation_gain_ft} ft</div></div><strong class="m-num">${r.distance_mi.toFixed(2)} mi</strong></div>`).join("")}
+          </div>`;
+        } else if (kind === "json") {
+          previewHtml = `<div class="m-card" style="padding:10px;gap:6px">
+            <div class="m-row-sub"><strong>${esc(parsedState.app)}</strong> • Schema v${esc(parsedState.schema_version)} • ${parsedState.total_rows} rows across ${parsedState.summary.length} tables</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px">${parsedState.summary.slice(0, 10).map((s) => `<span class="m-pill neutral">${esc(s.table)}: ${s.count}</span>`).join("")}</div>
+          </div>`;
+        }
+      }
+
+      openSheet(`
+        <h3>${meta.title}</h3>
+        <div class="m-muted" style="font-size:12px">${meta.hint}</div>
+        ${optsHtml}
+        <div class="m-field">
+          <label>Choose file from iPhone Files / Downloads</label>
+          <input class="m-input" type="file" id="imp-file-in" accept="${meta.accept}" ${meta.multi ? "multiple" : ""} />
+        </div>
+        ${previewHtml}
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="imp-back">← Back</button>
+          <button type="button" class="m-btn primary" id="imp-commit" ${parsedState ? "" : "disabled"}>Import &amp; Sync</button>
+        </div>
+      `);
+
+      document.getElementById("imp-back").onclick = () => openImportHubSheet();
+      const fileIn = document.getElementById("imp-file-in");
+
+      const parseFiles = async (files) => {
+        try {
+          if (kind === "bank") {
+            const text = await files[0].text();
+            const accId = document.getElementById("imp-acc-id")?.value || "";
+            const inv = Boolean(document.getElementById("imp-invert")?.checked);
+            const hashes = new Set(tbl("transactions").map((t) => t.import_hash).filter(Boolean));
+            parsedState = Importers.parseBankCsv(text, { accountId: accId, invertSign: inv, existingHashes: hashes, rules: tbl("category_rules") });
+          } else if (kind === "udisc") {
+            const text = await files[0].text();
+            const rKeys = new Set(tbl("disc_golf_rounds").map((r) => {
+              const nm = String(r.course_name || r.course || "").toLowerCase();
+              const ly = String(r.layout || "main").toLowerCase();
+              const sc = r.total_score != null ? r.total_score : (r.score != null ? r.score : "");
+              return `${r.date}|${nm}|${ly}|${sc}`;
+            }));
+            parsedState = Importers.parseUdiscCsv(text, rKeys);
+          } else if (kind === "stride") {
+            const text = await files[0].text();
+            const filt = document.getElementById("imp-st-filt")?.value || "business";
+            parsedState = Importers.parseStrideOrSparkCsv(text, filt);
+          } else if (kind === "gps") {
+            const hashes = new Set(tbl("runs").map((r) => r.import_hash).filter(Boolean));
+            const out = [];
+            for (const fl of files) {
+              const text = await fl.text();
+              out.push(Importers.parseGpsRun(text, fl.name, hashes));
+            }
+            parsedState = out;
+          } else if (kind === "json") {
+            const text = await files[0].text();
+            parsedState = Importers.parseBackupJson(text);
+          }
+          renderView();
+        } catch (err) {
+          parsedState = null;
+          toast(err.message || "Could not parse file.", true);
+        }
+      };
+
+      fileIn.onchange = () => {
+        if (fileIn.files && fileIn.files.length) {
+          lastRawFiles = Array.from(fileIn.files);
+          parseFiles(lastRawFiles);
+        }
+      };
+      ["imp-acc-id", "imp-invert", "imp-st-filt"].forEach((id) => {
+        const node = document.getElementById(id);
+        if (node) node.onchange = () => { if (lastRawFiles) parseFiles(lastRawFiles); };
+      });
+
+      const commitBtn = document.getElementById("imp-commit");
+      if (commitBtn) commitBtn.onclick = async () => {
+        if (!parsedState) return;
+        let msg = "";
+        if (kind === "bank") {
+          const arr = ensureTable("transactions");
+          const updBal = Boolean(document.getElementById("imp-upd-bal")?.checked);
+          let added = 0;
+          parsedState.rows.forEach((r) => {
+            if (r.is_dup) return;
+            const { is_dup, signed_amount, ...clean } = r;
+            arr.push({ id: nextId(arr), ...clean });
+            if (updBal && clean.account_id) adjustAccountBal(clean.account_id, clean.type === "income" ? clean.amount : -clean.amount);
+            added++;
+          });
+          msg = `Imported ${added} transaction(s) (${parsedState.dup_count} duplicate(s) skipped) 🏦`;
+        } else if (kind === "udisc") {
+          const rArr = ensureTable("disc_golf_rounds");
+          const sArr = ensureTable("disc_golf_scores");
+          const meSel = document.getElementById("imp-dg-me")?.value || parsedState.players[0] || "";
+          let added = 0;
+          parsedState.rounds.forEach((rd) => {
+            if (rd.is_dup) return;
+            const rid = nextId(rArr);
+            const meScore = rd.scores.find((s) => s.player_name === meSel) || rd.scores[0];
+            rArr.push({
+              id: rid, date: rd.date, course_name: rd.course_name, course: rd.course_name,
+              layout: rd.layout, holes_count: rd.holes_count, holes: rd.holes_count,
+              course_par: rd.course_par, par: rd.course_par, hole_pars: rd.hole_pars,
+              total_score: meScore ? meScore.total_score : rd.course_par,
+              score: meScore ? meScore.total_score : rd.course_par,
+              notes: rd.notes, is_demo: 0,
+            });
+            rd.scores.forEach((sc) => {
+              sArr.push({ id: nextId(sArr), round_id: rid, is_me: sc.player_name === meSel ? 1 : 0, ...sc, notes: "", is_demo: 0 });
+            });
+            added++;
+          });
+          msg = `Imported ${added} UDisc round(s) 🥏`;
+        } else if (kind === "stride") {
+          const arr = ensureTable("spark_entries");
+          const mode = document.getElementById("imp-st-mode")?.value || "add";
+          let ins = 0, upd = 0, skp = 0;
+          parsedState.weeks.forEach((w) => {
+            const ex = arr.find((x) => x.week_start === w.week_start);
+            if (ex) {
+              if (mode === "skip_existing") { skp++; return; }
+              if (mode === "replace_miles") ex.mileage = w.mileage;
+              else {
+                ex.mileage = Math.round((Number(ex.mileage || 0) + w.mileage) * 100) / 100;
+                ex.base_pay = Math.round((Number(ex.base_pay || 0) + w.base_pay) * 100) / 100;
+                ex.tips = Math.round((Number(ex.tips || 0) + w.tips) * 100) / 100;
+                ex.incentives = Math.round((Number(ex.incentives || 0) + w.incentives) * 100) / 100;
+                ex.hours_worked = Math.round((Number(ex.hours_worked || 0) + w.hours_worked) * 100) / 100;
+                ex.trips_count = Number(ex.trips_count || 0) + w.trips_count;
+                ex.gas_expense = Math.round((Number(ex.gas_expense || 0) + w.gas_expense) * 100) / 100;
+              }
+              upd++;
+            } else {
+              arr.push({ id: nextId(arr), ...w });
+              ins++;
+            }
+          });
+          msg = `Stride/Spark: ${ins} added, ${upd} updated${skp ? `, ${skp} skipped` : ""} 🚗`;
+        } else if (kind === "gps") {
+          const arr = ensureTable("runs");
+          let added = 0;
+          parsedState.forEach((rn) => {
+            if (rn.is_dup) return;
+            const { is_dup, point_count, ...clean } = rn;
+            arr.push({ id: nextId(arr), ...clean });
+            added++;
+          });
+          msg = `Imported ${added} GPS run(s) 🏃`;
+        } else if (kind === "json") {
+          const mode = document.getElementById("imp-js-mode")?.value || "replace";
+          if (mode === "replace") {
+            if (!confirm(`Replace your current synced snapshot with ${parsedState.total_rows} rows from this JSON backup?`)) return;
+            state.snapshot = { app: "LifeLedger", schema_version: parsedState.schema_version, exported_at: new Date().toISOString(), tables: parsedState.tables };
+            msg = `Restored backup (${parsedState.total_rows} rows) 📦`;
+          } else {
+            let added = 0;
+            Object.entries(parsedState.tables).forEach(([tname, rows]) => {
+              if (!Array.isArray(rows)) return;
+              const dst = ensureTable(tname);
+              const existingIds = new Set(dst.map((x) => x && x.id).filter((id) => id != null));
+              rows.forEach((r) => {
+                if (r && r.id != null && existingIds.has(r.id)) return;
+                dst.push(r && r.id != null ? r : { id: nextId(dst), ...r });
+                added++;
+              });
+            });
+            msg = `Merged ${added} new row(s) from backup 📦`;
+          }
+        }
+        closeSheet();
+        await commitLocalEdit(msg);
+      };
+    };
+    renderView();
+  }
+
   function renderHeader() {
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     const hit = preset.tabs.find(([k]) => k === state.tab);
@@ -1309,7 +1581,7 @@
     ];
     return `
       <div class="m-card m-card-hero">
-        <div class="m-card-title"><span>Net Worth</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-money-add-tx">+ Transaction</button></div>
+        <div class="m-card-title"><span>Net Worth</span><div style="display:flex;gap:6px"><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-open-imp="bank">⇪ Import</button><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-money-add-tx">+ Transaction</button></div></div>
         <div class="m-hero-val">${money(net.netWorth)}</div>
         <div class="m-kpi-row">
           <div class="m-kpi"><div class="m-kpi-lbl">Cash</div><div class="m-kpi-val m-pos">${money(net.cash)}</div></div>
@@ -1515,7 +1787,7 @@
       return `<div class="m-card m-card-hero"><div class="m-card-title"><span>🏆 Disc Golf PBs</span></div><div class="m-kpi-row"><div class="m-kpi"><div class="m-kpi-lbl">Best vs Par</div><div class="m-kpi-val m-pos">${best == null ? "—" : best === 0 ? "E" : best > 0 ? "+" + best : best}</div></div><div class="m-kpi"><div class="m-kpi-lbl">Avg vs Par</div><div class="m-kpi-val">${avg}</div></div></div><div class="m-muted" style="font-size:12px">${rounds.length} rounds tracked</div></div>`;
     }
     return `
-      <div class="m-card"><div class="m-card-title"><span>🥏 Recent Rounds</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-dg-add">+ Round</button></div>
+      <div class="m-card"><div class="m-card-title"><span>🥏 Recent Rounds</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" data-open-imp="udisc">⇪ UDisc</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-dg-add">+ Round</button></div></div>
         ${rounds.length ? rounds.slice(0, 20).map((r) => {
           const sc = Number(r.score || r.total_score || 0), p = Number(r.par || (Number(r.holes || 18) * 3)), d = sc - p;
           return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.course || "Course")}</div><div class="m-row-sub">${esc(r.date || "")} • ${r.holes || 18} holes</div></div><strong class="m-num ${d <= 0 ? "m-pos" : "m-neg"}">${sc} (${d === 0 ? "E" : d > 0 ? "+" + d : d})</strong></div>`;
@@ -1541,7 +1813,7 @@
       return `<div class="m-card m-card-hero"><div class="m-card-title"><span>🏆 Running Stats &amp; PBs</span></div><div class="m-kpi-row"><div class="m-kpi"><div class="m-kpi-lbl">Total Miles</div><div class="m-kpi-val m-pos">${totMi.toFixed(1)}</div></div><div class="m-kpi"><div class="m-kpi-lbl">Longest Run</div><div class="m-kpi-val">${longest.toFixed(2)} mi</div></div></div><div class="m-muted" style="font-size:12px">${runs.length} runs logged</div></div>`;
     }
     return `
-      <div class="m-card"><div class="m-card-title"><span>🏃 Runs</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-run-add">+ Run</button></div>
+      <div class="m-card"><div class="m-card-title"><span>🏃 Runs</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" data-open-imp="gps">⇪ GPX</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-run-add">+ Run</button></div></div>
         ${runs.length ? runs.slice(0, 20).map((r) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.title || "Run")}</div><div class="m-row-sub">${esc(r.date || "")} • ${fmtPace(r.duration_seconds, r.distance_mi)} • ${esc(r.run_type || "easy")}</div></div><strong class="m-num">${Number(r.distance_mi || 0).toFixed(2)} mi</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No runs logged yet — tap + Run!</div>`}
       </div>
     `;
@@ -1582,8 +1854,19 @@
         ${notes.length ? notes.map((n) => `<div class="m-row" data-m-note-edit="${esc(n.id)}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(n.title || "Note")}</div><div class="m-row-sub">${esc((n.content || "").slice(0, 70))}</div></div></div>`).join("") : `<div class="m-muted" style="font-size:13px">No notes yet.</div>`}
       </div>
 
+      <div class="m-card">
+        <div class="m-card-title"><span>⇪ Import Data (Local / Encrypted)</span><span class="m-pill green">Phase 3</span></div>
+        <div class="m-row-sub">Pick files directly from iPhone Files — parsed locally, never uploaded in plaintext.</div>
+        <div class="m-grid-2">
+          <button type="button" class="m-btn sm" data-open-imp="bank">🏦 Bank / BHFCU</button>
+          <button type="button" class="m-btn sm" data-open-imp="udisc">🥏 UDisc CSV</button>
+          <button type="button" class="m-btn sm" data-open-imp="stride">🚗 Stride / Spark</button>
+          <button type="button" class="m-btn sm" data-open-imp="gps">🏃 GPX / TCX</button>
+        </div>
+        <button type="button" class="m-btn sm" data-open-imp="json">📦 Restore / Merge JSON Backup</button>
+      </div>
+
       <div class="m-card" style="font-size:12px">
-        <div class="m-sec"><strong>Phone Imports (UDisc / Bank / Stride / GPX):</strong> Coming in Phase 3 (<code>v3.0.3-alpha</code>).</div>
         <div class="m-sec"><strong>Safe &amp; Vault / Passwords:</strong> Separately encrypted (Phase 4). <strong>IMAP Mail:</strong> Desktop-only.</div>
       </div>
     `;
@@ -1741,6 +2024,9 @@
     if (runAdd) runAdd.onclick = openRunSheet;
     const nAdd = document.getElementById("btn-note-add");
     if (nAdd) nAdd.onclick = () => openNoteSheet();
+    document.querySelectorAll("[data-open-imp]").forEach((b) => {
+      b.onclick = () => openImportHubSheet(b.dataset.openImp || "");
+    });
 
     document.querySelectorAll("[data-m-rem]").forEach((cb) => { cb.onchange = () => toggleReminder(cb.dataset.mRem, cb.checked); });
     document.querySelectorAll("[data-m-rem-edit]").forEach((el) => {

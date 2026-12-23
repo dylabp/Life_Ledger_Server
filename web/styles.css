@@ -277,3 +277,42 @@ code {
   font-size: 11.5px;
   color: var(--muted);
 }
+
+/* Topbar & Database Inspector (CSP-clean, zero inline styles) */
+.topbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pwa-link {
+  text-decoration: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(0, 200, 5, 0.14);
+  border: 1px solid rgba(0, 200, 5, 0.4);
+  color: #7ef07e;
+  font-size: 12px;
+  font-weight: 700;
+}
+.pwa-link:hover { background: rgba(0, 200, 5, 0.24); }
+.db-table-counts { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border-subtle); margin-top: 6px; }
+.db-table-counts .badge { text-transform: none; }
+.db-quota-editor { margin-bottom: 12px; }
+.db-qe-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.db-qe-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.db-qe-input {
+  width: 112px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.db-user-filter {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.db-quota-cell { min-width: 165px; }
+.db-quota-bar { margin-top: 4px; }
+.kpi-val-sm { font-size: 19px; }

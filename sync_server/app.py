@@ -87,6 +87,7 @@ from .updater import (
     init_git_repo,
     pull_latest,
     reset_local_code,
+    safe_backup_db,
     sync_from_github_zip,
 )
 
@@ -510,6 +511,18 @@ def make_handler(
                     self._send_json({"settings": store.get_settings(conn), "metadata_only": True})
                     return
 
+                if path == "/sync/v1/admin/database":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    qs = parse_qs(parsed.query)
+                    uf_raw = (qs.get("user_id", [""])[0] or "").strip()
+                    user_filter = int(uf_raw) if uf_raw.isdigit() else None
+                    lim_raw = (qs.get("limit", ["80"])[0] or "80").strip()
+                    lim = int(lim_raw) if lim_raw.isdigit() else 80
+                    self._send_json(store.get_database_overview(conn, user_filter=user_filter, limit=lim))
+                    return
+
                 if path == "/sync/v1/admin/updates/status":
                     adm = self._require_admin(conn)
                     if not adm:
@@ -923,6 +936,26 @@ def make_handler(
                         self._send_error(str(exc), 400)
                     return
 
+                if path == "/sync/v1/admin/database/check":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    chk = conn.execute("PRAGMA integrity_check").fetchall()
+                    msgs = [str(r[0]) for r in chk]
+                    ok = len(msgs) == 1 and msgs[0].lower() == "ok"
+                    store.log_event(conn, "admin_db_check", adm["user_id"], None, "ok" if ok else msgs[0][:80])
+                    self._send_json({"ok": ok, "messages": msgs})
+                    return
+
+                if path == "/sync/v1/admin/database/backup":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    bname = safe_backup_db(store, "admin-manual")
+                    store.log_event(conn, "admin_db_backup", adm["user_id"], None, bname)
+                    self._send_json({"ok": bool(bname), "backup_file": bname})
+                    return
+
                 # --- ADMIN ACTIONS (ACCOUNT & SESSION MANAGEMENT ONLY) ---
                 m_adm = re.fullmatch(r"/sync/v1/admin/users/(\d+)/(approve|reject|disable|enable|revoke-sessions)", path)
                 if m_adm:
@@ -1018,6 +1051,25 @@ def make_handler(
                     )
                     store.log_event(conn, "keystore_updated", sess["user_id"], sess["user_id"], f"epoch={max(1, int(body.get('key_epoch', 1)))}")
                     self._send_json({"ok": True, "key_epoch": max(1, int(body.get("key_epoch", 1)))})
+                    return
+
+                m_quota = re.fullmatch(r"/sync/v1/admin/users/(\d+)/quota", path)
+                if m_quota:
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    target_uid = int(m_quota.group(1))
+                    trow = conn.execute("SELECT id, username FROM users WHERE id = ?", (target_uid,)).fetchone()
+                    if not trow:
+                        self._send_error("User not found.", 404)
+                        return
+                    try:
+                        qbytes = store.set_user_quota_mb(conn, target_uid, int(body.get("quota_mb", 0)))
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "admin_user_quota", adm["user_id"], target_uid, f"{trow['username']}={qbytes // (1024 * 1024)}MB")
+                    self._send_json({"ok": True, "user_id": target_uid, "quota_bytes": qbytes, "quota_mb": qbytes // (1024 * 1024)})
                     return
 
                 if path == "/sync/v1/admin/settings":

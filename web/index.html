@@ -17,12 +17,12 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v0.5</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v0.6</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <a href="/m/" style="text-decoration:none;padding:6px 12px;border-radius:999px;background:rgba(0,200,5,0.14);border:1px solid rgba(0,200,5,0.4);color:#7ef07e;font-size:12px;font-weight:700">📱 iPhone App (/m/)</a>
+      <div class="topbar-right">
+        <a href="/m/" class="pwa-link">📱 iPhone App (/m/)</a>
         <div class="status-pill" id="server-status-pill">
           <span class="dot"></span>
           <span id="server-status-text">Checking...</span>
@@ -43,6 +43,7 @@
     <nav class="tabs" role="tablist">
       <button type="button" class="tab-btn active" data-tab="account" id="tab-btn-account">Account &amp; Devices</button>
       <button type="button" class="tab-btn hidden" data-tab="admin" id="tab-btn-admin">Admin Console</button>
+      <button type="button" class="tab-btn hidden" data-tab="database" id="tab-btn-db">Database</button>
       <button type="button" class="tab-btn" data-tab="setup" id="tab-btn-setup">Connect &amp; Info</button>
     </nav>
 
@@ -190,17 +191,21 @@
         <div class="card-hdr">
           <div>
             <h3>Server Storage &amp; Sync Limits</h3>
-            <div class="muted small">Customize max sync quota (1–2 GB recommended), revision history (prunes oldest first), and cloud backups</div>
+            <div class="muted small">Customize max sync quota (up to 100 GB), revision history (prunes oldest first), and cloud backups</div>
           </div>
         </div>
         <form id="adm-settings-form" class="grid-2">
           <label class="field">
-            <span>Max Storage Quota per User (MB) — 50 to 2048 MB (2 GB)</span>
-            <input type="number" id="adm-quota-mb" min="50" max="2048" step="1" required />
+            <span>Max Storage Quota per User (MB) — 50 to 102,400 MB (100 GB)</span>
+            <input type="number" id="adm-quota-mb" min="50" max="102400" step="1" required />
             <div class="preset-row">
               <button type="button" class="btn btn-ghost btn-xs" data-quota-preset="1024">1 GB</button>
-              <button type="button" class="btn btn-ghost btn-xs" data-quota-preset="1536">1.5 GB</button>
               <button type="button" class="btn btn-ghost btn-xs" data-quota-preset="2048">2 GB</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-quota-preset="5120">5 GB</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-quota-preset="10240">10 GB</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-quota-preset="25600">25 GB</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-quota-preset="51200">50 GB</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-quota-preset="102400">100 GB</button>
             </div>
           </label>
           <label class="field">
@@ -212,12 +217,12 @@
             <input type="number" id="adm-max-backups" min="0" max="10" step="1" required />
           </label>
           <label class="field">
-            <span>Max Single Upload Body (MB, 10–2048)</span>
-            <input type="number" id="adm-max-upload" min="10" max="2048" step="1" required />
+            <span>Max Single Upload Body (MB, 10–4096)</span>
+            <input type="number" id="adm-max-upload" min="10" max="4096" step="1" required />
           </label>
           <div class="field-full">
             <label class="check-row"><input type="checkbox" id="adm-apply-quota" checked /> Apply new storage quota to all existing users immediately</label>
-            <p class="footnote">Note: Cloudflare Tunnel's free tier caps individual HTTP requests at 100 MB, even when total user quota is 1–2 GB.</p>
+            <p class="footnote">Note: Cloudflare Tunnel's free tier caps individual HTTP requests at 100 MB, even when total user quota is 5–100 GB. You can also set custom per-user quotas on the <strong>Database</strong> tab.</p>
           </div>
           <div class="field-full">
             <button type="submit" class="btn btn-primary btn-sm">Save Server Limits</button>
@@ -278,6 +283,126 @@
               <tr><th>Timestamp (UTC)</th><th>Event</th><th>Detail</th></tr>
             </thead>
             <tbody id="adm-audit-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab: Database Inspector (Admin Metadata Only) -->
+    <section id="panel-database" class="panel hidden">
+      <div class="banner banner-secure">
+        <span class="banner-icon">🗄️</span>
+        <div><strong>Metadata-Only Database Inspector:</strong> Shows SQLite disk usage, per-user storage vs max limits, row counts, and opaque ciphertext object metadata. Zero plaintext data, passphrases, or decryption keys are ever visible here.</div>
+      </div>
+
+      <div class="grid-4 mt-16">
+        <div class="kpi"><div class="kpi-label">SQLite DB (+WAL/SHM)</div><div class="kpi-val" id="db-kpi-file">0 B</div></div>
+        <div class="kpi"><div class="kpi-label">Encrypted Stored</div><div class="kpi-val" id="db-kpi-stored">0 B</div></div>
+        <div class="kpi"><div class="kpi-label">Server Backup Files</div><div class="kpi-val" id="db-kpi-baks">0</div></div>
+        <div class="kpi"><div class="kpi-label">Host Disk Free</div><div class="kpi-val kpi-val-sm" id="db-kpi-free">0 B</div></div>
+      </div>
+
+      <div class="grid-2 mt-16">
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <h3>SQLite File &amp; Health</h3>
+              <div class="muted small mono" id="db-file-path">—</div>
+            </div>
+            <div class="actions-cell">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-db-check">✓ Check Integrity</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-db-backup">⬇ Backup DB Now</button>
+            </div>
+          </div>
+          <div class="kv"><span>Journal Mode</span><strong id="db-journal" class="mono">—</strong></div>
+          <div class="kv"><span>Pages / Size</span><strong id="db-pages" class="mono">—</strong></div>
+          <div class="kv"><span>Reclaimable Freelist</span><strong id="db-free-pages" class="mono">—</strong></div>
+          <div class="kv"><span>Snapshots / Backups / Attachments</span><strong id="db-breakdown" class="mono">—</strong></div>
+          <div class="kv"><span>Server Backups Folder</span><strong id="db-bak-folder" class="mono">—</strong></div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <h3>Active Max Limits &amp; Table Rows</h3>
+              <div class="muted small">Global caps and live SQLite row counts</div>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-db-refresh">↻ Refresh</button>
+          </div>
+          <div class="kv"><span>Default Quota / Max Ceiling</span><strong id="db-lim-quota" class="mono">—</strong></div>
+          <div class="kv"><span>Max Revisions / User</span><strong id="db-lim-revs" class="mono">—</strong></div>
+          <div class="kv"><span>Max Cloud Backups / User</span><strong id="db-lim-baks" class="mono">—</strong></div>
+          <div class="kv"><span>Max Single Upload Body</span><strong id="db-lim-upload" class="mono">—</strong></div>
+          <div id="db-table-counts" class="db-table-counts"></div>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Per-User Saved Data &amp; Quotas</h3>
+            <div class="muted small">Inspect what each account stores (encrypted blobs, backups, attachments, keys) and adjust individual quotas up to 100 GB</div>
+          </div>
+        </div>
+        <div id="db-quota-editor" class="subcard db-quota-editor hidden">
+          <div class="db-qe-row">
+            <div><strong id="db-qe-title">Edit Quota</strong> <span class="muted small">(50 – 102,400 MB / 100 GB)</span></div>
+            <div class="db-qe-controls">
+              <input type="number" id="db-qe-mb" class="db-qe-input" min="50" max="102400" step="1" />
+              <span class="muted small">MB</span>
+              <button type="button" class="btn btn-ghost btn-xs" data-db-qe-preset="2048">2G</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-db-qe-preset="5120">5G</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-db-qe-preset="10240">10G</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-db-qe-preset="25600">25G</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-db-qe-preset="102400">100G</button>
+              <button type="button" class="btn btn-primary btn-xs" id="btn-db-qe-save">Save</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-db-qe-cancel">Cancel</button>
+            </div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Keystore</th>
+                <th class="right">Revisions (Max)</th>
+                <th class="right">Backups (Max)</th>
+                <th class="right">Attachments</th>
+                <th>Quota Used / Max</th>
+                <th class="right">Quota</th>
+              </tr>
+            </thead>
+            <tbody id="db-users-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Recent Stored Objects <span class="badge badge-green">Ciphertext Metadata Only</span></h3>
+            <div class="muted small">Latest encrypted revisions, cloud backups, and attachments saved in SQLite</div>
+          </div>
+          <select id="db-user-filter" class="db-user-filter">
+            <option value="">All Users</option>
+          </select>
+        </div>
+        <div class="table-wrap scroll-y">
+          <table>
+            <thead>
+              <tr>
+                <th>Type</th>
+                <th>User</th>
+                <th>Ref</th>
+                <th>Detail</th>
+                <th class="right">Epoch / Schema</th>
+                <th class="right">Size</th>
+                <th>SHA-256</th>
+                <th>Saved (UTC)</th>
+              </tr>
+            </thead>
+            <tbody id="db-objects-tbody"></tbody>
           </table>
         </div>
       </div>

@@ -11,17 +11,19 @@ import hashlib
 import hmac
 import os
 import secrets
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "0.5"
+SERVER_VERSION = "0.6"
 PASSWORD_ITERATIONS = 210_000
-DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–2048 MB in Admin)
+MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
+DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
 DEFAULT_QUOTA_BYTES = DEFAULT_QUOTA_MB * 1024 * 1024
 DEFAULT_MAX_REVISIONS = 30       # Oldest first pruning (customizable 1–200 in Admin)
 DEFAULT_MAX_BACKUPS = 3          # Max encrypted cloud backups per user (customizable 0–10 in Admin)
-DEFAULT_MAX_UPLOAD_MB = 256      # Max single HTTP upload body (customizable 10–2048 MB; Cloudflare free plan caps at 100 MB)
+DEFAULT_MAX_UPLOAD_MB = 256      # Max single HTTP upload body (customizable 10–4096 MB; Cloudflare free plan caps at 100 MB)
 SESSION_DAYS = 30
 
 _env_dir = os.environ.get("SYNC_SERVER_DATA_DIR", "").strip()
@@ -229,10 +231,10 @@ class SyncStore:
                 except (TypeError, ValueError):
                     return default
             return {
-                "default_quota_mb": _gi("default_quota_mb", max(50, round(self.default_quota_bytes / (1024 * 1024))), 50, 2048),
+                "default_quota_mb": _gi("default_quota_mb", max(50, round(self.default_quota_bytes / (1024 * 1024))), 50, MAX_QUOTA_MB),
                 "max_revisions": _gi("max_revisions", self.max_revisions, 1, 200),
                 "max_backups_per_user": _gi("max_backups_per_user", DEFAULT_MAX_BACKUPS, 0, 10),
-                "max_upload_mb": _gi("max_upload_mb", DEFAULT_MAX_UPLOAD_MB, 10, 2048),
+                "max_upload_mb": _gi("max_upload_mb", DEFAULT_MAX_UPLOAD_MB, 10, 4096),
             }
         finally:
             if own:
@@ -246,10 +248,10 @@ class SyncStore:
     ) -> dict[str, Any]:
         cur = self.get_settings(conn)
         bounds = {
-            "default_quota_mb": (50, 2048),
+            "default_quota_mb": (50, MAX_QUOTA_MB),
             "max_revisions": (1, 200),
             "max_backups_per_user": (0, 10),
-            "max_upload_mb": (10, 2048),
+            "max_upload_mb": (10, 4096),
         }
         for key, (lo, hi) in bounds.items():
             if key in updates and updates[key] not in (None, ""):
@@ -291,3 +293,147 @@ class SyncStore:
         b2 = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_attachments WHERE user_id = ?", (user_id,)).fetchone()[0])
         b3 = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_backups WHERE user_id = ?", (user_id,)).fetchone()[0])
         return b1 + b2 + b3
+
+    def set_user_quota_mb(self, conn: sqlite3.Connection, user_id: int, quota_mb: int) -> int:
+        q = int(quota_mb)
+        if q < 50 or q > MAX_QUOTA_MB:
+            raise ValueError(f"quota_mb must be between 50 and {MAX_QUOTA_MB} MB ({MAX_QUOTA_MB // 1024} GB).")
+        qbytes = q * 1024 * 1024
+        conn.execute("UPDATE users SET quota_bytes = ? WHERE id = ?", (qbytes, int(user_id)))
+        return qbytes
+
+    def get_database_overview(self, conn: sqlite3.Connection, user_filter: int | None = None, limit: int = 80) -> dict[str, Any]:
+        """Strictly metadata-only database overview — NEVER reads ciphertext, salts, hashes, or keys."""
+        def _fsize(p: Path) -> int:
+            try:
+                return int(p.stat().st_size) if p.is_file() else 0
+            except OSError:
+                return 0
+
+        db_bytes = _fsize(self.db_path)
+        wal_bytes = _fsize(Path(str(self.db_path) + "-wal"))
+        shm_bytes = _fsize(Path(str(self.db_path) + "-shm"))
+        bdir = self.data_dir / "backups"
+        backup_files = sorted(bdir.glob("*.db")) if bdir.is_dir() else []
+        backups_dir_bytes = sum(_fsize(p) for p in backup_files)
+        try:
+            du = shutil.disk_usage(str(self.data_dir))
+            disk = {"total_bytes": int(du.total), "used_bytes": int(du.used), "free_bytes": int(du.free)}
+        except OSError:
+            disk = {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0}
+
+        jm = str(conn.execute("PRAGMA journal_mode").fetchone()[0] or "")
+        page_size = int(conn.execute("PRAGMA page_size").fetchone()[0] or 0)
+        page_count = int(conn.execute("PRAGMA page_count").fetchone()[0] or 0)
+        freelist = int(conn.execute("PRAGMA freelist_count").fetchone()[0] or 0)
+
+        table_names = ["users", "sessions", "keystores", "sync_blobs", "sync_backups", "sync_attachments", "server_settings", "audit_log"]
+        table_counts = {t: int(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]) for t in table_names}
+        limits = self.get_settings(conn)
+
+        now = now_iso()
+        u_rows = conn.execute(
+            """SELECT u.id, u.username, u.role, u.status, u.quota_bytes,
+                      u.created_at, u.last_login_at, u.last_sync_at,
+                      (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.revoked_at = '' AND s.expires_at >= ?) AS active_sessions,
+                      (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id) AS total_sessions,
+                      (SELECT COUNT(*) FROM sync_blobs b WHERE b.user_id = u.id) AS blob_count,
+                      (SELECT COALESCE(SUM(b.size_bytes), 0) FROM sync_blobs b WHERE b.user_id = u.id) AS blob_bytes,
+                      (SELECT COALESCE(MIN(b.rev), 0) FROM sync_blobs b WHERE b.user_id = u.id) AS oldest_rev,
+                      (SELECT COALESCE(MAX(b.rev), 0) FROM sync_blobs b WHERE b.user_id = u.id) AS latest_rev,
+                      (SELECT COALESCE(MAX(b.created_at), '') FROM sync_blobs b WHERE b.user_id = u.id) AS last_blob_at,
+                      (SELECT COUNT(*) FROM sync_backups k WHERE k.user_id = u.id) AS backup_count,
+                      (SELECT COALESCE(SUM(k.size_bytes), 0) FROM sync_backups k WHERE k.user_id = u.id) AS backup_bytes,
+                      (SELECT COUNT(*) FROM sync_attachments a WHERE a.user_id = u.id) AS attachment_count,
+                      (SELECT COALESCE(SUM(a.size_bytes), 0) FROM sync_attachments a WHERE a.user_id = u.id) AS attachment_bytes,
+                      (SELECT COUNT(*) FROM keystores ks WHERE ks.user_id = u.id) AS has_keystore,
+                      (SELECT COALESCE(ks.key_epoch, 0) FROM keystores ks WHERE ks.user_id = u.id) AS key_epoch,
+                      (SELECT COALESCE(ks.updated_at, '') FROM keystores ks WHERE ks.user_id = u.id) AS keystore_updated_at
+               FROM users u
+               ORDER BY u.id ASC""",
+            (now,),
+        ).fetchall()
+
+        per_user: list[dict[str, Any]] = []
+        tot_blob = tot_bak = tot_att = 0
+        for r in u_rows:
+            d = dict(r)
+            used = int(d["blob_bytes"] or 0) + int(d["backup_bytes"] or 0) + int(d["attachment_bytes"] or 0)
+            q = max(1, int(d["quota_bytes"] or self.default_quota_bytes))
+            d["used_bytes"] = used
+            d["quota_pct"] = round(min(999.0, (used / q) * 100.0), 2)
+            d["quota_mb"] = round(q / (1024 * 1024))
+            d["has_keystore"] = bool(d["has_keystore"])
+            tot_blob += int(d["blob_bytes"] or 0)
+            tot_bak += int(d["backup_bytes"] or 0)
+            tot_att += int(d["attachment_bytes"] or 0)
+            per_user.append(d)
+
+        cap = max(10, min(200, int(limit)))
+        items: list[dict[str, Any]] = []
+        where_u = "WHERE x.user_id = ?" if user_filter else ""
+        params: tuple[Any, ...] = (int(user_filter), cap) if user_filter else (cap,)
+
+        for r in conn.execute(
+            f"""SELECT 'snapshot_rev' AS kind, u.username, x.user_id, ('r' || x.rev) AS item_ref,
+                       x.device_id AS detail, x.key_epoch, x.schema_version, x.size_bytes,
+                       substr(x.ciphertext_sha256, 1, 16) AS sha_prefix, x.created_at
+                FROM sync_blobs x JOIN users u ON u.id = x.user_id {where_u}
+                ORDER BY x.created_at DESC LIMIT ?""",
+            params,
+        ).fetchall():
+            items.append(dict(r))
+
+        for r in conn.execute(
+            f"""SELECT 'backup' AS kind, u.username, x.user_id, ('#' || x.id) AS item_ref,
+                       COALESCE(NULLIF(x.label, ''), 'Cloud backup') AS detail, x.key_epoch, x.schema_version, x.size_bytes,
+                       substr(x.ciphertext_sha256, 1, 16) AS sha_prefix, x.created_at
+                FROM sync_backups x JOIN users u ON u.id = x.user_id {where_u}
+                ORDER BY x.created_at DESC LIMIT ?""",
+            params,
+        ).fetchall():
+            items.append(dict(r))
+
+        for r in conn.execute(
+            f"""SELECT 'attachment' AS kind, u.username, x.user_id, x.blob_id AS item_ref,
+                       'Encrypted attachment' AS detail, x.key_epoch, 0 AS schema_version, x.size_bytes,
+                       substr(x.ciphertext_sha256, 1, 16) AS sha_prefix, x.created_at
+                FROM sync_attachments x JOIN users u ON u.id = x.user_id {where_u}
+                ORDER BY x.created_at DESC LIMIT ?""",
+            params,
+        ).fetchall():
+            items.append(dict(r))
+
+        items.sort(key=lambda it: str(it.get("created_at") or ""), reverse=True)
+        return {
+            "metadata_only": True,
+            "db": {
+                "path": str(self.db_path),
+                "data_dir": str(self.data_dir),
+                "db_size_bytes": db_bytes,
+                "wal_size_bytes": wal_bytes,
+                "shm_size_bytes": shm_bytes,
+                "total_db_files_bytes": db_bytes + wal_bytes + shm_bytes,
+                "backups_dir_count": len(backup_files),
+                "backups_dir_bytes": backups_dir_bytes,
+                "journal_mode": jm,
+                "page_size": page_size,
+                "page_count": page_count,
+                "freelist_count": freelist,
+                "reclaimable_bytes": freelist * page_size,
+            },
+            "disk": disk,
+            "limits": {
+                **limits,
+                "max_quota_mb_ceiling": MAX_QUOTA_MB,
+            },
+            "totals": {
+                "blob_bytes": tot_blob,
+                "backup_bytes": tot_bak,
+                "attachment_bytes": tot_att,
+                "stored_bytes": tot_blob + tot_bak + tot_att,
+            },
+            "table_counts": table_counts,
+            "users": per_user,
+            "objects": items[:cap],
+        }
