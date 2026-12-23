@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.16.0";
+  const PWA_VERSION = "3.17.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -3256,14 +3256,45 @@
     const medTakenSet = new Set(medLogsTd.map((l) => String(l.medication_id)));
     const shopOpenCnt = tbl("shopping_items").filter((i) => !Number(i.is_checked)).length;
     const cashAccs = net.accounts.filter((a) => CASH_TYPES.has(String(a.type || "").toLowerCase())).slice(0, 3);
+    const ciToday = tbl("daily_checkins").find((c) => c.date === td) || null;
+    const wellToday = tbl("wellness_daily").find((w) => w.date === td) || {};
+    const ciDone = Boolean(ciToday && (ciToday.completed_at || ciToday.mood_label || ciToday.reflection));
+    const disSecSetting = (tbl("settings").find((r) => r.key === "disabled_sections") || {}).value || "";
+    const sparkDisabled = String(disSecSetting).split(",").map((x) => x.trim()).includes("spark");
+    const sparkRemSetting = (tbl("settings").find((r) => r.key === "my_day_remind_spark") || {}).value;
+    const sparkRemOn = !sparkDisabled && String(sparkRemSetting ?? "true").toLowerCase() !== "false";
+    const wkStartIso = (() => { const d = new Date(); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return d.toISOString().slice(0, 10); })();
+    const sparkLoggedWk = tbl("spark_entries").some((e) => (e.week_end && e.week_end >= wkStartIso) || (e.week_start && e.week_start >= wkStartIso));
 
     return `
       ${state.syncState === "conflict" ? `<div class="m-banner err" id="btn-open-conflict" style="cursor:pointer">⚠ <strong>Sync conflict detected.</strong> Tap to resolve.</div>` : ""}
       ${state.updateAvailable ? `<div class="m-banner ok" id="btn-apply-pwa-upd" style="cursor:pointer">✨ <strong>New app version ready.</strong> Tap to reload.</div>` : ""}
 
-      <div class="m-card m-card-hero">
-        <div class="m-card-title"><span>Financial Glimpse</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-ci">✓ Check-In</button></div>
-        <div class="m-hero-val">${money(net.netWorth)}</div>
+      <div class="m-card m-card-hero" style="border-color:${ciDone ? "rgba(0,200,5,0.45)" : "rgba(245,185,66,0.55)"}">
+        <div class="m-card-title">
+          <span style="font-size:15px">✓ Daily Check-In</span>
+          <span class="m-pill ${ciDone ? "green" : "amber"}">${ciDone ? "Done Today ✓" : "Pending"}</span>
+        </div>
+        <div class="m-row-sub" style="font-size:13px">${ciDone ? "You checked in today! Tap below to update mood, sleep, or actual shift hours." : "Take 30 seconds to log sleep, steps, water, mood &amp; today's shift hours."}</div>
+        <div class="m-kpi-grid-3">
+          <div class="m-kpi-mini"><span>Sleep</span><strong>${wellToday.sleep_hours ? `${wellToday.sleep_hours}h` : "—"}</strong></div>
+          <div class="m-kpi-mini"><span>Steps</span><strong>${wellToday.steps ? Number(wellToday.steps).toLocaleString() : "—"}</strong></div>
+          <div class="m-kpi-mini"><span>Shift Hrs</span><strong>${ciToday && ciToday.actual_shift_hours != null ? `${ciToday.actual_shift_hours}h` : "—"}</strong></div>
+        </div>
+        <button type="button" class="m-btn ${ciDone ? "" : "primary"}" id="btn-open-ci" style="width:100%;min-height:46px">${ciDone ? "Update Daily Check-In" : "Start Daily Check-In →"}</button>
+      </div>
+
+      ${sparkRemOn && !sparkLoggedWk ? `
+        <div class="m-card" style="border-left:4px solid var(--amber);padding:12px 14px">
+          <div class="m-card-title"><span>⚡ Spark Weekly Log Reminder</span><span class="m-pill amber">This Week</span></div>
+          <div class="m-row-sub">Remember to record this week's Walmart Spark mileage &amp; earnings (configure in Settings).</div>
+          <button type="button" class="m-btn sm" data-open-imp="stride">⇪ Import Stride / Spark</button>
+        </div>
+      ` : ""}
+
+      <div class="m-card">
+        <div class="m-card-title"><span>Financial Glimpse</span></div>
+        <div class="m-hero-val" style="font-size:28px">${money(net.netWorth)}</div>
         <div class="m-kpi-row">
           <div class="m-kpi"><div class="m-kpi-lbl">Cash</div><div class="m-kpi-val m-pos">${money(net.cash)}</div></div>
           <div class="m-kpi"><div class="m-kpi-lbl">Debt</div><div class="m-kpi-val m-neg">${money(net.debt)}</div></div>
