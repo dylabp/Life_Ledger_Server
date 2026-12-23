@@ -92,14 +92,30 @@ html, body {
   justify-content: space-between;
   gap: 10px;
 }
+.m-header-left {
+  min-width: 0;
+  flex: 1;
+}
 .m-header-title {
   font-size: 20px;
   font-weight: 800;
   letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .m-header-sub {
   font-size: 11.5px;
   color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.m-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .m-sync-chip {
@@ -186,6 +202,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .m-hero-val {
@@ -1515,8 +1532,9 @@ html[data-dev-layout="dense_data"] .m-hero-val { font-size: 24px; }
   background: var(--surface);
   color: var(--text);
   border-radius: 999px;
-  padding: 6px 12px;
-  font-size: 12.5px;
+  min-height: 36px;
+  padding: 6px 14px;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
   align-self: flex-start;

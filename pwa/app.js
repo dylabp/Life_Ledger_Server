@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.12.0";
+  const PWA_VERSION = "3.13.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -142,11 +142,11 @@
   const FOCUS_PRESETS = {
     divisions: {
       group: "main",
-      label: "Divisions Home",
+      label: "Home",
       icon: "⊞",
-      desc: "Default main layout — choose a life division first",
+      desc: "Default start — pick a life area to open",
       tabs: [
-        ["divisions", "⊞", "Divisions"],
+        ["divisions", "⊞", "Home"],
         ["today", "☀", "Today"],
         ["shopping", "🛒", "Shop"],
         ["more", "⋯", "More"],
@@ -154,11 +154,11 @@
     },
     div_hybrid: {
       group: "hybrid",
-      label: "Divisions + Hub Mix",
+      label: "Home + Hub Mix",
       icon: "✦",
-      desc: "Divisions starting point plus Today, Money & Shop tabs",
+      desc: "Home grid plus Today, Money & Shop tabs",
       tabs: [
-        ["divisions", "⊞", "Divisions"],
+        ["divisions", "⊞", "Home"],
         ["today", "☀", "Today"],
         ["money", "◈", "Money"],
         ["shopping", "🛒", "Shop"],
@@ -167,11 +167,11 @@
     },
     div_sports: {
       group: "hybrid",
-      label: "Divisions + Sports Mix",
+      label: "Home + Sports Mix",
       icon: "🏅",
-      desc: "Divisions starting point plus Disc Golf, Running & Health",
+      desc: "Home grid plus Disc Golf, Running & Health tabs",
       tabs: [
-        ["divisions", "⊞", "Divisions"],
+        ["divisions", "⊞", "Home"],
         ["dg_rounds", "🥏", "Rounds"],
         ["run_log", "🏃", "Runs"],
         ["wellness", "♥", "Health"],
@@ -182,7 +182,7 @@
       group: "classic",
       label: "All-Around Hub",
       icon: "☀",
-      desc: "Classic flat hub without Divisions (Today, Money, Shop, Tasks)",
+      desc: "Direct tabs for Today, Money, Shop & Tasks",
       tabs: [
         ["today", "☀", "Today"],
         ["money", "◈", "Money"],
@@ -243,9 +243,9 @@
     },
     desktop_all: {
       group: "classic",
-      label: "All Data Hub",
+      label: "Classic Hub",
       icon: "🗂",
-      desc: "Classic hub with quick Money, Tasks & Shop (Data lives inside More)",
+      desc: "Today, Money, Tasks & Shop (Data lives inside More)",
       tabs: [
         ["today", "☀", "Today"],
         ["money", "◈", "Money"],
@@ -259,8 +259,8 @@
   function renderFocusPresetGroups(activeFocus, attrName, showBadges = true) {
     const groups = [
       ["main", "Main Starting Layout"],
-      ["hybrid", "Hybrid Mix (Divisions + Quick Tabs)"],
-      ["classic", "Alternatives (No Divisions)"],
+      ["hybrid", "Hybrid Mix (Home + Quick Tabs)"],
+      ["classic", "Direct Views (Skip Home Grid)"],
     ];
     return groups.map(([gk, glbl]) => {
       const items = Object.entries(FOCUS_PRESETS).filter(([, p]) => p.group === gk);
@@ -287,7 +287,7 @@
 
   const ALL_MOBILE_TABS = [
     ["today", "☀", "Today"],
-    ["divisions", "⊞", "Divisions"],
+    ["divisions", "⊞", "Home"],
     ["money", "◈", "Money"],
     ["bills", "↻", "Bills"],
     ["goals", "◎", "Goals"],
@@ -326,7 +326,7 @@
     const dis = getDisabledTabs();
     openSheet(`
       <h3>🚫 Show / Hide Entire Tabs</h3>
-      <div class="m-muted" style="font-size:12.5px">Turn off any feature you don't use. Hidden tabs disappear from your bottom bar, Divisions, and menus — works in Basic &amp; Advanced modes.</div>
+      <div class="m-muted" style="font-size:12.5px">Turn off any feature you don't use. Hidden tabs disappear from your bottom bar, Home grid, and menus — works in Basic &amp; Advanced modes.</div>
       <div style="display:flex;flex-direction:column;gap:8px;max-height:48dvh;overflow-y:auto">
         ${toggleable.map(([k, ico, lbl]) => `
           <label class="m-toggle-row">
@@ -526,6 +526,7 @@
     dataSearch: "",
     everythingSearch: "",
     activeDivision: "",
+    prevTab: "",
     moreSub: "",
     txFilter: "all",
     txSearch: "",
@@ -1152,8 +1153,8 @@
         ["show_vitals_strip", "Daily vitals KPI summary"],
       ],
       divisions: [
-        ["show_badges", "Live counts & key stats on division cards"],
-        ["show_quick_bar", "Top quick-jump chips (Everything, Shop, Check-In)"],
+        ["show_badges", "Live counts & key stats on Home area cards"],
+        ["show_quick_bar", "Top quick-action chips (Check-In, + Round, + Run, Shop)"],
       ],
       all: [
         ["show_cashflow", "30d cash flow mini strip"],
@@ -3100,28 +3101,45 @@
     renderView();
   }
 
+  function headerTitleForState() {
+    const t = state.tab;
+    if (t === "divisions") return state.activeDivision ? state.activeDivision : "Home";
+    if (t === "more") {
+      const mMap = { focus: "App Focus & Bar", data: "Data & Reports", appearance: "Appearance", account: "Account & Security", notes: "Notes" };
+      return mMap[state.moreSub] || "More";
+    }
+    const map = {
+      today: "Today", money: "Money", bills: "Bills", goals: "Goals",
+      shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
+      wellness: "Wellness", health: "Health", dg_rounds: "Disc Golf",
+      dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
+      run_shoes: "Shoes", run_pbs: "Run PBs", data: "All Categories",
+      analytics: "Analytics", everything: "Everything",
+    };
+    return map[t] || "LifeLedger";
+  }
+
   function renderHeader() {
-    const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
-    const hit = preset.tabs.find(([k]) => k === state.tab);
-    const title = state.tab === "everything" ? "Everything" : state.tab === "divisions" ? (state.activeDivision ? state.activeDivision : "Divisions") : hit ? hit[2] : (state.tab === "dg_rounds" ? "Disc Golf" : state.tab === "run_log" ? "Running" : "LifeLedger");
+    const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.divisions;
+    const title = headerTitleForState();
     const curPk = activePresetKeyForTab(state.tab);
     const curDepth = (getPresetCfg(curPk).depth === "advanced" || getPresetCfg(curPk).depth === "analyst") ? "Adv" : "Basic";
     const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict") ? "err" : "";
     const chipTxt = state.syncBusy ? "…" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
     const connBanner = state.connState === "offline"
-      ? `<div class="m-banner warn" style="margin:0 14px 8px"><strong>📡 Offline (No Internet):</strong> Working from your encrypted local cache. Changes are queued (${state.pendingQueue.length}) and will sync automatically when you reconnect.</div>`
+      ? `<div class="m-banner warn" style="margin:0 16px 8px"><strong>📡 Offline:</strong> Working from your local cache. Changes are queued (${state.pendingQueue.length}) and will sync when you reconnect.</div>`
       : state.connState === "server_down"
-      ? `<div class="m-banner err" style="margin:0 14px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><div><strong>⚠ Server Unreachable:</strong> ${esc(state.connErr || "PC/server or Cloudflare Tunnel may be off/restarting.")} Local edits stay safe.</div><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11px;flex-shrink:0" id="btn-banner-retry">Retry</button></div>`
+      ? `<div class="m-banner err" style="margin:0 16px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><div><strong>⚠ Server Unreachable:</strong> ${esc(state.connErr || "Server may be off or restarting.")} Local edits stay safe.</div><button type="button" class="m-btn sm" style="min-height:30px;padding:3px 10px;font-size:11.5px;flex-shrink:0" id="btn-banner-retry">Retry</button></div>`
       : "";
     return `
       <header class="m-header">
-        <div>
+        <div class="m-header-left">
           <div class="m-header-title">${esc(title)}</div>
           <div class="m-header-sub">${esc(preset.label)} • ${esc((state.auth && state.auth.username) || "")} • v${PWA_VERSION}</div>
         </div>
         <div class="m-header-actions">
-          ${state.tab !== "divisions" && readPref("hide_div_btn", "0") !== "1" ? `<button type="button" class="m-mode-chip" id="btn-hdr-div" title="Back to Divisions Home">⊞</button>` : ""}
-          <button type="button" class="m-mode-chip" id="btn-mode-chip" title="Preset Basic/Advanced &amp; Focus Settings">⚙ ${esc(curDepth)}</button>
+          ${state.tab !== "divisions" && readPref("hide_div_btn", "0") !== "1" ? `<button type="button" class="m-mode-chip" id="btn-hdr-div" title="Go to Home">⊞</button>` : ""}
+          <button type="button" class="m-mode-chip" id="btn-mode-chip" title="Preset Basic/Advanced &amp; Layout">⚙ ${esc(curDepth)}</button>
           <button type="button" class="m-sync-chip" id="btn-top-sync"><span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span></button>
         </div>
       </header>
@@ -3133,15 +3151,15 @@
     if (!Starter) { toast("Setup module failed to load — reload app.", true); return; }
     openSheet(`
       <h3>🚀 Start Fresh on Your Phone</h3>
-      <div class="m-muted" style="font-size:12px">No PC or desktop setup needed — choose a starter preset below. Everything encrypts locally with AES-256-GCM and syncs to your server.</div>
+      <div class="m-muted" style="font-size:12px">Start fresh right on your phone — pick a starter layout below. Everything encrypts locally with AES-256-GCM and syncs securely.</div>
       <form id="m-setup-form" style="display:flex;flex-direction:column;gap:10px">
         <div class="m-field"><label>Your Name</label><input class="m-input" name="userName" value="${esc((state.auth && state.auth.username) || "You")}" required /></div>
         <div class="m-field"><label>Starter Preset</label>
           <select class="m-select" name="preset">
-            <option value="divisions">⊞ Divisions Home (Default — Choose a Category First)</option>
-            <option value="div_hybrid">✦ Divisions + Hub Mix (Divisions + Today/Money/Shop)</option>
-            <option value="div_sports">🏅 Divisions + Sports Mix (Divisions + Disc Golf/Running)</option>
-            <option value="all">☀ All-Around Hub (Classic, No Divisions)</option>
+            <option value="divisions">⊞ Home (Default — Choose a Life Area First)</option>
+            <option value="div_hybrid">✦ Home + Hub Mix (Home + Today, Money &amp; Shop)</option>
+            <option value="div_sports">🏅 Home + Sports Mix (Home + Disc Golf &amp; Running)</option>
+            <option value="all">☀ All-Around Hub (Direct Tabs)</option>
             <option value="finance">💰 Finance Starter (Checking + Categories + Rules)</option>
             <option value="disc_golf">🥏 Disc Golf Tracker</option>
             <option value="running">🏃 Running Log</option>
@@ -3917,7 +3935,7 @@
         return `
           <div class="m-card m-card-hero">
             <div style="display:flex;align-items:center;gap:12px">
-              <button type="button" class="m-btn sm" id="btn-div-back">← Divisions</button>
+              <button type="button" class="m-btn sm" id="btn-div-back">‹ Home</button>
               <div class="m-div-ico" style="background:${div.grad};width:36px;height:36px;font-size:18px">${div.icon}</div>
               <div>
                 <div style="font-size:18px;font-weight:800">${esc(div.key)}</div>
@@ -3939,8 +3957,8 @@
     const dCfg = getPresetCfg("divisions");
     return `
       <div class="m-card m-card-hero">
-        <div class="m-card-title"><span>⊞ Choose a Division</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-open-preset-cfg="divisions">⚙</button></div>
-        <div class="m-muted" style="font-size:12.5px">Pick a category first — just like Desktop Simplified Home.</div>
+        <div class="m-card-title"><span>⊞ Life Areas</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-open-preset-cfg="divisions">⚙</button></div>
+        <div class="m-muted" style="font-size:13px">Pick an area to jump in.</div>
         ${dCfg.show_quick_bar !== false ? `
           <div class="m-chip-bar">
             <button type="button" class="m-chip active" id="btn-div-ci">✓ Check-In</button>
@@ -4573,8 +4591,8 @@
           </div>
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>🎯 Layouts (Branching from Divisions)</span></div>
-          <div class="m-row-sub">Start from <strong>Divisions Home</strong>, pick a Hybrid Mix, or switch to a classic layout without Divisions.</div>
+          <div class="m-card-title"><span>🎯 Layouts</span></div>
+          <div class="m-row-sub">Start from <strong>Home</strong>, pick a Hybrid Mix, or jump straight into dedicated tabs.</div>
           ${renderFocusPresetGroups(state.focus, "data-more-focus", true)}
           ${sAdv ? `
             <div class="m-field" style="margin-top:8px"><label>Global Data Depth</label>
@@ -4614,7 +4632,7 @@
           </button>` : ""}
           ${!isTabDisabled("divisions") ? `<button type="button" class="m-menu-row" data-m-tab="divisions">
             <span class="m-menu-ico">⊞</span>
-            <span class="m-menu-main"><div class="m-menu-title">Divisions Home</div><div class="m-menu-sub">Pick a life division first, like desktop Simple Home</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Home Grid</div><div class="m-menu-sub">Browse all life areas in one clean grid</div></span>
             <span class="m-menu-chev">›</span>
           </button>` : ""}
         </div>
@@ -4677,7 +4695,7 @@
             </div>
           </div>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_fab" ${readPref("hide_fab", "0") === "1" ? "checked" : ""} /><span>Hide floating + button</span></label>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_div_btn" ${readPref("hide_div_btn", "0") === "1" ? "checked" : ""} /><span>Hide header ⊞ Divisions button</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_div_btn" ${readPref("hide_div_btn", "0") === "1" ? "checked" : ""} /><span>Hide header ⊞ Home button</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom bar</span></label>
         </div>
         <div class="m-card">
@@ -5004,7 +5022,10 @@
         : t.startsWith("run_") ? renderRunningTab(t)
         : t === "more" ? renderMoreTab()
         : renderTodayTab();
-      root.innerHTML = `${renderHeader()}<main class="m-main">${body}</main><button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>${renderNav()}`;
+      const hideFab = ["more", "everything", "data", "analytics"].includes(t);
+      const needsBackBar = ["data", "analytics", "everything"].includes(t) && !getActiveNavTabs(state.focus).some(([k]) => k === t);
+      const backBar = needsBackBar ? `<button type="button" class="m-sub-back" id="btn-page-back">‹ Back</button>` : "";
+      root.innerHTML = `${renderHeader()}<main class="m-main">${backBar}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       bindAppEvents();
     }
   }
@@ -5091,7 +5112,20 @@
     document.querySelectorAll("[data-m-tab]").forEach((b) => {
       b.onclick = () => {
         const nextTab = b.dataset.mTab;
-        const go = () => { state.tab = nextTab; if (nextTab === "more") state.moreSub = ""; render(); if (state.tab === "more") fetchDevices().then(() => { if (state.tab === "more" && state.moreSub === "account") render(); }); };
+        const go = () => {
+          const isSame = state.tab === nextTab;
+          if (!isSame && !["data", "analytics", "everything"].includes(state.tab)) {
+            state.prevTab = state.tab;
+          }
+          state.tab = nextTab;
+          if (nextTab === "divisions") state.activeDivision = "";
+          if (nextTab === "more") state.moreSub = "";
+          if (isSame && nextTab === "data") state.dataSearch = "";
+          if (isSame && nextTab === "everything") state.everythingSearch = "";
+          render();
+          window.scrollTo({ top: 0, behavior: isSame ? "smooth" : "auto" });
+          if (state.tab === "more") fetchDevices().then(() => { if (state.tab === "more" && state.moreSub === "account") render(); });
+        };
         if (nextTab === "money" || nextTab === "bills" || nextTab === "goals") {
           requireBioScope("money", "Money & Bills", go);
         } else {
@@ -5099,6 +5133,14 @@
         }
       };
     });
+    const pageBack = document.getElementById("btn-page-back");
+    if (pageBack) {
+      pageBack.onclick = () => {
+        state.tab = state.prevTab || (getActiveNavTabs(state.focus)[0] && getActiveNavTabs(state.focus)[0][0]) || "more";
+        render();
+        window.scrollTo(0, 0);
+      };
+    }
     const modeChip = document.getElementById("btn-mode-chip");
     if (modeChip) modeChip.onclick = openModeFocusSheet;
     const hdrDiv = document.getElementById("btn-hdr-div");
@@ -5122,8 +5164,8 @@
     const bannerRetry = document.getElementById("btn-banner-retry");
     if (bannerRetry) bannerRetry.onclick = async () => { await fetchHealth(); if (state.connState === "online") await syncNow(); render(); };
     const openAllData = document.getElementById("btn-open-all-data");
-    if (openAllData) openAllData.onclick = () => { state.tab = "data"; render(); };
-    const goAnalytics = () => requireBioScope("analytics", "Analytics & Storage", () => { state.tab = "analytics"; render(); loadAnalyticsUsage(); });
+    if (openAllData) openAllData.onclick = () => { state.prevTab = state.tab; state.tab = "data"; render(); window.scrollTo(0, 0); };
+    const goAnalytics = () => requireBioScope("analytics", "Analytics & Storage", () => { state.prevTab = state.tab; state.tab = "analytics"; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); });
     ["btn-open-analytics", "btn-all-open-analytics", "btn-today-analytics"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.onclick = goAnalytics;
