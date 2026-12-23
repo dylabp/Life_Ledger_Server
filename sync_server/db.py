@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "1.3"
+SERVER_VERSION = "1.3.1"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -269,6 +269,32 @@ class SyncStore:
             rc = conn.execute("UPDATE users SET quota_bytes = ?", (cur["default_quota_mb"] * 1024 * 1024,))
             updated_users = int(rc.rowcount or 0)
         return {**cur, "pruned_revisions": pruned_revs, "updated_users": updated_users}
+
+    def is_mobile_blocked(self, conn: sqlite3.Connection | None = None) -> bool:
+        own = conn is None
+        c = self.connect() if own else conn
+        try:
+            row = c.execute("SELECT value FROM server_settings WHERE key = 'mobile_access_blocked'").fetchone()
+            return bool(row and str(row["value"]).strip().lower() in ("1", "true", "yes", "on"))
+        finally:
+            if own:
+                c.close()
+
+    def set_mobile_blocked(self, blocked: bool, conn: sqlite3.Connection | None = None) -> bool:
+        own = conn is None
+        c = self.connect() if own else conn
+        try:
+            val = "1" if blocked else "0"
+            c.execute(
+                "INSERT INTO server_settings (key, value) VALUES ('mobile_access_blocked', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (val,),
+            )
+            self.log_event(c, "terminal_mobile_access", None, None, "blocked" if blocked else "allowed")
+            return bool(blocked)
+        finally:
+            if own:
+                c.close()
 
     def get_auto_backup_settings(self, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
         own = conn is None

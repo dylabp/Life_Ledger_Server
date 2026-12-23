@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.3.0";
+  const PWA_VERSION = "3.4.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -58,6 +58,32 @@
     root.setAttribute("data-hide-sub", readPref("hide_sub", "0"));
     root.setAttribute("data-hide-rev", readPref("hide_rev", "0"));
     root.setAttribute("data-hide-nav-lbl", readPref("hide_nav_lbl", "0"));
+    const ffMap = {
+      system: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif',
+      rounded: '"SF Pro Rounded", "Nunito", ui-rounded, system-ui, sans-serif',
+      serif: 'Georgia, "Iowan Old Style", "Times New Roman", serif',
+      mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    };
+    const ff = readPref("font_family", "system");
+    root.style.setProperty("--font", ffMap[ff] || ffMap.system);
+    document.body.style.fontFamily = ffMap[ff] || ffMap.system;
+    const bgImg = readPref("bg_image", "").trim();
+    if (bgImg) {
+      const val = (bgImg.includes("gradient(") || bgImg.includes("url(")) ? bgImg : `url("${bgImg.replace(/"/g, "")}")`;
+      document.body.style.backgroundImage = val;
+      document.body.style.backgroundSize = "cover";
+      document.body.style.backgroundAttachment = "fixed";
+    } else {
+      document.body.style.backgroundImage = "";
+    }
+    let mCss = document.getElementById("ll-m-user-css");
+    const rawCss = readPref("custom_css", "");
+    if (rawCss.trim()) {
+      if (!mCss) { mCss = document.createElement("style"); mCss.id = "ll-m-user-css"; document.head.appendChild(mCss); }
+      mCss.textContent = rawCss;
+    } else if (mCss) {
+      mCss.remove();
+    }
   }
 
   function applyTheme(themeKey) {
@@ -320,7 +346,7 @@
   }
 
   async function api(path, opts = {}) {
-    const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+    const headers = { "Content-Type": "application/json", "X-LifeLedger-Client": "mobile", ...(opts.headers || {}) };
     if (state.auth && state.auth.token && !opts.noAuth) {
       headers.Authorization = `Bearer ${state.auth.token}`;
     }
@@ -2249,21 +2275,33 @@
 
   function renderBillsTab() {
     const subs = tbl("subscriptions");
-    const monthly = subs.filter((s) => (s.status || "active") === "active").reduce((sum, s) => {
+    const active = subs.filter((s) => (s.status || "active") === "active" && s.active !== 0);
+    const monthly = active.reduce((sum, s) => {
       const a = Number(s.amount || 0);
-      const f = String(s.frequency || "monthly");
+      const f = String(s.frequency || s.billing_cycle || "monthly");
       if (f === "weekly") return sum + a * 4.33;
       if (f === "biweekly") return sum + a * 2.17;
-      if (f === "annual") return sum + a / 12;
+      if (f === "annual" || f === "yearly") return sum + a / 12;
       if (f === "quarterly") return sum + a / 3;
       return sum + a;
     }, 0);
+    const annual = monthly * 12;
+    const avgBill = active.length ? monthly / active.length : 0;
+    const td = todayISO();
+    const soon = active.filter((s) => s.next_due_date && s.next_due_date >= td && s.next_due_date <= new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)).length;
     return `
       <div class="m-card m-card-hero">
         <div class="m-card-title"><span>Est. Monthly Bills &amp; Subs</span></div>
         <div class="m-hero-val m-neg">${money(monthly)}</div>
-        <div class="m-muted" style="font-size:12px">${subs.filter((s) => (s.status || "active") === "active").length} active recurring items</div>
+        <div class="m-muted" style="font-size:12px">${active.length} active recurring items${soon ? ` • ${soon} due in 7d` : ""}</div>
       </div>
+      ${isAdv() ? `
+        <div class="m-hstrip">
+          <div class="m-hstat"><div class="m-hstat-lbl">Annualized</div><div class="m-hstat-val m-neg">${money(annual)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Avg / Item</div><div class="m-hstat-val">${money(avgBill)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Daily Cost</div><div class="m-hstat-val">${money(annual / 365)}</div></div>
+        </div>
+      ` : ""}
       <div class="m-card">
         <div class="m-card-title"><span>All Subscriptions &amp; Bills</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-sub-add">+ Sub</button></div>
         ${subs.length ? subs.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">Due ${esc(s.next_due_date || "—")} • ${esc(s.frequency || s.billing_cycle || "monthly")}</div></div><strong class="m-num m-neg">${money(s.amount)}</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No subscriptions yet — tap + Sub to add one.</div>`}
@@ -2273,34 +2311,59 @@
 
   function renderGoalsTab() {
     const goals = tbl("goals");
+    const totSaved = goals.reduce((s, g) => s + Number(g.current_amount || 0), 0);
+    const totTarget = goals.reduce((s, g) => s + Number(g.target_amount || 0), 0);
+    const totPct = totTarget > 0 ? Math.min(100, Math.round((totSaved / totTarget) * 100)) : 0;
     return `
+      ${isAdv() && goals.length ? `
+        <div class="m-hstrip">
+          <div class="m-hstat"><div class="m-hstat-lbl">Total Saved</div><div class="m-hstat-val m-pos">${money(totSaved)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Total Goal</div><div class="m-hstat-val">${money(totTarget)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Overall</div><div class="m-hstat-val">${totPct}%</div></div>
+        </div>
+      ` : ""}
       <div class="m-card">
         <div class="m-card-title"><span>◎ Savings Goals</span><div style="display:flex;gap:6px;align-items:center"><span class="m-pill green">${goals.length}</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-goal-add">+ Goal</button></div></div>
         ${goals.length ? goals.map((g) => {
-          const p = g.target_amount > 0 ? Math.min(100, Math.round((Number(g.current_amount || 0) / Number(g.target_amount)) * 100)) : 0;
-          return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px"><div style="display:flex;justify-content:space-between"><strong>${esc(g.icon || "◎")} ${esc(g.name)}</strong><span class="m-num m-sec">${money(g.current_amount)} / ${money(g.target_amount)} (${p}%)</span></div><div class="m-progress"><span style="width:${p}%"></span></div></div>`;
+          const cur = Number(g.current_amount || 0), tgt = Number(g.target_amount || 0);
+          const p = tgt > 0 ? Math.min(100, Math.round((cur / tgt) * 100)) : 0;
+          const rem = Math.max(0, tgt - cur);
+          return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px"><div style="display:flex;justify-content:space-between"><strong>${esc(g.icon || "◎")} ${esc(g.name)}</strong><span class="m-num m-sec">${money(cur)} / ${money(tgt)} (${p}%)</span></div><div class="m-progress"><span style="width:${p}%"></span></div>${isAnalyst() ? `<div class="m-row-sub">Remaining: ${money(rem)}${g.target_date ? ` • Target ${esc(g.target_date)}` : ""}</div>` : ""}</div>`;
         }).join("") : `<div class="m-muted" style="font-size:13px">No goals yet — tap + Goal to create one.</div>`}
       </div>
     `;
   }
 
   function renderTasksTab() {
-    const rems = tbl("reminders").filter((r) => !Number(r.is_completed));
+    const allRems = tbl("reminders");
+    const rems = allRems.filter((r) => !Number(r.is_completed) && !Number(r.completed));
+    const doneCnt = allRems.length - rems.length;
+    const td = todayISO();
+    const overdue = rems.filter((r) => r.due_date && r.due_date < td).length;
+    const highP = rems.filter((r) => Number(r.priority) >= 3 || String(r.priority || "").toLowerCase() === "high").length;
     const assigns = tbl("assignments").filter((a) => !["done", "completed"].includes(String(a.status || "todo")));
     return `
+      ${isAdv() && allRems.length ? `
+        <div class="m-hstrip">
+          <div class="m-hstat"><div class="m-hstat-lbl">Open</div><div class="m-hstat-val">${rems.length}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Overdue</div><div class="m-hstat-val ${overdue ? "m-neg" : "m-pos"}">${overdue}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">High Prio</div><div class="m-hstat-val">${highP}</div></div>
+          ${isAnalyst() ? `<div class="m-hstat"><div class="m-hstat-lbl">Done Rate</div><div class="m-hstat-val m-pos">${Math.round((doneCnt / allRems.length) * 100)}%</div></div>` : ""}
+        </div>
+      ` : ""}
       <div class="m-card">
         <div class="m-card-title"><span>☑ Reminders (${rems.length})</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-quick-rem">+ Add</button></div>
         ${rems.length ? rems.map((r) => `
           <div class="m-row">
             <div class="m-row-main" data-m-rem-edit="${esc(r.id)}" style="cursor:pointer">
-              <div class="m-row-title">${Number(r.priority) >= 3 ? "🔴 " : ""}${esc(r.title)}</div>
+              <div class="m-row-title">${Number(r.priority) >= 3 || String(r.priority || "").toLowerCase() === "high" ? "🔴 " : ""}${esc(r.title)}</div>
               <div class="m-row-sub">${esc(r.due_date || "No date")}${r.due_time ? ` • ${esc(r.due_time)}` : ""}</div>
             </div>
             <input type="checkbox" class="m-row-check" data-m-rem="${esc(r.id)}" />
           </div>
         `).join("") : `<div class="m-muted" style="font-size:13px">No open reminders! 🎉</div>`}
       </div>
-      ${assigns.length ? `<div class="m-card"><div class="m-card-title"><span>📝 Assignments</span><span class="m-pill amber">${assigns.length}</span></div>${assigns.map((a) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(a.title)}</div><div class="m-row-sub">${esc(a.course_label || "School")} • Due ${esc(a.due_date || "TBD")}</div></div><span class="m-pill neutral">${esc(a.priority || "med")}</span></div>`).join("")}</div>` : ""}
+      ${assigns.length && !isSimple() ? `<div class="m-card"><div class="m-card-title"><span>📝 Assignments</span><span class="m-pill amber">${assigns.length}</span></div>${assigns.map((a) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(a.title)}</div><div class="m-row-sub">${esc(a.course_label || "School")} • Due ${esc(a.due_date || "TBD")}</div></div><span class="m-pill neutral">${esc(a.priority || "med")}</span></div>`).join("")}</div>` : ""}
     `;
   }
 
@@ -2939,6 +3002,26 @@
         <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_sub" ${readPref("hide_sub", "0") === "1" ? "checked" : ""} /><span>Hide header subtitle line</span></label>
         <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_rev" ${readPref("hide_rev", "0") === "1" ? "checked" : ""} /><span>Hide sync revision pill in header</span></label>
         <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom navigation bar</span></label>
+        <div class="m-an-subhdr" style="margin-top:6px">✨ Limitless Studio (v3.4)</div>
+        <div class="m-seg-row">
+          ${[["accessible", "Simple+"], ["minimal", "Minimal"], ["balanced", "Default"], ["power", "Max Data"]].map(([k, lbl]) => `<button type="button" data-m-clutter="${k}">${lbl}</button>`).join("")}
+        </div>
+        <div class="m-field"><label>Font Family</label>
+          <div class="m-seg-row">
+            ${[["system", "Sans"], ["rounded", "Round"], ["serif", "Serif"], ["mono", "Mono"]].map(([v, lbl]) => `<button type="button" class="${readPref("font_family", "system") === v ? "active" : ""}" data-pref-font="${v}">${lbl}</button>`).join("")}
+          </div>
+        </div>
+        <div class="m-field"><label>Background Gradient / Image URL</label>
+          <input class="m-input" id="m-bg-image" value="${esc(readPref("bg_image", ""))}" placeholder="e.g. linear-gradient(#0b1e13, #070a0f)" />
+        </div>
+        <div class="m-field"><label>Custom CSS Override</label>
+          <textarea class="m-textarea" id="m-custom-css" style="font-family:ui-monospace,monospace;font-size:12px;min-height:66px" placeholder="/* .m-card { border-width: 1px; } */">${esc(readPref("custom_css", ""))}</textarea>
+        </div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn primary sm" id="btn-m-save-studio">Save Studio</button>
+          <button type="button" class="m-btn sm" id="btn-m-exp-theme">⬇ Export</button>
+          <label class="m-btn sm" style="cursor:pointer;margin:0">⬆ Import<input type="file" id="inp-m-imp-theme" accept=".json,application/json" style="display:none" /></label>
+        </div>
       </div>
 
       <div class="m-card">
@@ -3441,6 +3524,46 @@
     document.querySelectorAll("[data-pref-tog]").forEach((cb) => {
       cb.onchange = () => { savePref(cb.dataset.prefTog, cb.checked ? "1" : "0"); applyAppearancePrefs(); };
     });
+    document.querySelectorAll("[data-pref-font]").forEach((b) => {
+      b.onclick = () => { savePref("font_family", b.dataset.prefFont); applyAppearancePrefs(); render(); };
+    });
+    document.querySelectorAll("[data-m-clutter]").forEach((b) => {
+      b.onclick = () => {
+        const p = b.dataset.mClutter;
+        if (p === "accessible") { state.mode = "simple"; savePref("mode", "simple"); savePref("font_scale", "110"); savePref("density", "cozy"); savePref("hide_fab", "0"); savePref("hide_nav_lbl", "0"); }
+        else if (p === "minimal") { state.mode = "basic"; savePref("mode", "basic"); savePref("hide_sub", "1"); savePref("hide_rev", "1"); savePref("hide_fab", "1"); savePref("hide_nav_lbl", "1"); savePref("density", "standard"); }
+        else if (p === "power") { state.mode = "analyst"; savePref("mode", "analyst"); savePref("font_scale", "90"); savePref("density", "ultra"); savePref("hide_sub", "0"); savePref("hide_rev", "0"); savePref("hide_fab", "0"); savePref("hide_nav_lbl", "0"); }
+        else { state.mode = "basic"; savePref("mode", "basic"); savePref("font_scale", "100"); savePref("density", "standard"); savePref("hide_sub", "0"); savePref("hide_rev", "0"); savePref("hide_fab", "0"); savePref("hide_nav_lbl", "0"); }
+        applyAppearancePrefs(); toast(`Applied ${p} preset!`); render();
+      };
+    });
+    const mSaveSt = document.getElementById("btn-m-save-studio");
+    if (mSaveSt) mSaveSt.onclick = () => {
+      savePref("bg_image", (document.getElementById("m-bg-image")?.value || "").trim());
+      savePref("custom_css", document.getElementById("m-custom-css")?.value || "");
+      applyAppearancePrefs(); toast("Saved Limitless Studio ✨");
+    };
+    const mExpTh = document.getElementById("btn-m-exp-theme");
+    if (mExpTh) mExpTh.onclick = () => {
+      const data = {};
+      try { Object.keys(localStorage).filter((k) => k.startsWith("ll_m_") && !k.includes("bio_")).forEach((k) => { data[k] = localStorage.getItem(k); }); } catch {}
+      const blob = new Blob([JSON.stringify({ app: "LifeLedgerMobile", type: "mobile_theme_v1", prefs: data }, null, 2)], { type: "application/json" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "lifeledger-mobile-theme.json"; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      toast("Exported mobile theme JSON ✓");
+    };
+    const mImpTh = document.getElementById("inp-m-imp-theme");
+    if (mImpTh) mImpTh.onchange = async () => {
+      const f = mImpTh.files && mImpTh.files[0]; if (!f) return;
+      try {
+        const obj = JSON.parse(await f.text());
+        const prefs = (obj && obj.prefs) || {};
+        Object.keys(prefs).forEach((k) => { if (k.startsWith("ll_m_") && !k.includes("bio_")) localStorage.setItem(k, String(prefs[k])); });
+        state.theme = applyTheme(readPref("theme", "robinhood"));
+        toast("Imported mobile theme ✨"); render();
+      } catch (err) { toast("Import failed: " + err.message, true); }
+      finally { mImpTh.value = ""; }
+    };
     const devBtn = document.getElementById("btn-open-dev-mode");
     if (devBtn) devBtn.onclick = openDevModeSheet;
     const bioChk = document.getElementById("chk-bio-lock");

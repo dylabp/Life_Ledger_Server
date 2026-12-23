@@ -20,6 +20,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 import traceback
@@ -170,6 +171,36 @@ def make_handler(
             self.wfile.write(raw)
             return True
 
+        def _is_mobile_client(self) -> bool:
+            cli = (self.headers.get("X-LifeLedger-Client") or "").strip().lower()
+            if cli in ("mobile", "pwa", "ios"):
+                return True
+            ref = (self.headers.get("Referer") or "").strip()
+            if ref and "/m/" in ref:
+                return True
+            return False
+
+        def _send_mobile_blocked(self, as_html: bool = False) -> None:
+            if as_html:
+                raw = (
+                    "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\">"
+                    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                    "<title>Mobile Access Disabled</title></head><body>"
+                    "<h2>Mobile Access Disabled</h2>"
+                    "<p>Mobile PWA access is currently blocked by the server administrator.</p>"
+                    "</body></html>"
+                ).encode("utf-8")
+                self.send_response(403)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Security-Policy", CSP_HEADER)
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            self._send_error("Mobile access is currently blocked by the server administrator.", 403)
+
         def _serve_pwa(self, path: str) -> bool:
             if path == "/m":
                 self.send_response(302)
@@ -178,6 +209,10 @@ def make_handler(
                 return True
             if not path.startswith("/m/"):
                 return False
+            if store.is_mobile_blocked():
+                as_html = path in ("/m/", "/m/index.html") or "text/html" in (self.headers.get("Accept") or "")
+                self._send_mobile_blocked(as_html=as_html)
+                return True
             if not PWA_DIR.is_dir():
                 self._send_error("Mobile PWA bundle not installed on this server yet.", 404)
                 return True
@@ -324,6 +359,7 @@ def make_handler(
             try:
                 if path == "/sync/v1/health":
                     cfg = store.get_settings(conn)
+                    m_blocked = store.is_mobile_blocked(conn)
                     self._send_json({
                         "ok": True,
                         "service": "LifeLedger E2EE Sync Relay",
@@ -334,10 +370,15 @@ def make_handler(
                         "max_backups_per_user": cfg["max_backups_per_user"],
                         "default_quota_mb": cfg["default_quota_mb"],
                         "max_upload_mb": cfg["max_upload_mb"],
-                        "pwa_enabled": PWA_DIR.is_dir(),
+                        "pwa_enabled": PWA_DIR.is_dir() and not m_blocked,
+                        "mobile_blocked": m_blocked,
                         "pwa_version": _read_pwa_version(),
                         "approval_required": True,
                     })
+                    return
+
+                if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
+                    self._send_mobile_blocked(as_html=False)
                     return
 
                 if path == "/sync/v1/me":
@@ -600,6 +641,9 @@ def make_handler(
             path = parsed.path
             conn = store.connect()
             try:
+                if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
+                    self._send_mobile_blocked(as_html=False)
+                    return
                 body = self._read_json()
 
                 if path == "/sync/v1/auth/register":
@@ -1040,6 +1084,9 @@ def make_handler(
             path = parsed.path
             conn = store.connect()
             try:
+                if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
+                    self._send_mobile_blocked(as_html=False)
+                    return
                 body = self._read_json()
                 if path == "/sync/v1/keystore":
                     sess = self._require_user(conn)
@@ -1157,6 +1204,9 @@ def make_handler(
             path = parsed.path
             conn = store.connect()
             try:
+                if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
+                    self._send_mobile_blocked(as_html=False)
+                    return
                 m_bak = re.fullmatch(r"/sync/v1/backups/(\d+)", path)
                 if m_bak:
                     sess = self._require_user(conn)
@@ -1243,6 +1293,43 @@ def _start_auto_backup_scheduler(store: SyncStore) -> threading.Thread:
     return t
 
 
+def _start_terminal_commands(store: SyncStore) -> threading.Thread | None:
+    """Interactive terminal commands when running in a live TTY console."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return None
+
+    def _loop() -> None:
+        while True:
+            try:
+                line = sys.stdin.readline()
+                if not line:
+                    break
+                cmd = line.strip().lower()
+                if not cmd:
+                    continue
+                if cmd in ("block-mobile", "mobile off", "disable-mobile"):
+                    store.set_mobile_blocked(True)
+                    print("[terminal] Mobile access is now BLOCKED (instant — no restart required).")
+                elif cmd in ("allow-mobile", "unblock-mobile", "mobile on", "enable-mobile"):
+                    store.set_mobile_blocked(False)
+                    print("[terminal] Mobile access is now ALLOWED (instant).")
+                elif cmd == "status":
+                    mb = "BLOCKED" if store.is_mobile_blocked() else "ALLOWED"
+                    print(f"[terminal] Server v{SERVER_VERSION} | Mobile PWA: {mb}")
+                elif cmd == "help":
+                    print("[terminal] Commands: block-mobile | allow-mobile | status | help")
+                else:
+                    print(f"[terminal] Unknown command '{cmd}'. Type 'help' for commands.")
+            except (EOFError, OSError):
+                break
+            except Exception as exc:
+                print(f"[terminal] Command error: {exc}")
+
+    t = threading.Thread(target=_loop, name="lifeledger-terminal-cmds", daemon=True)
+    t.start()
+    return t
+
+
 def run_sync_server(
     host: str = "127.0.0.1",
     port: int = 8750,
@@ -1284,9 +1371,21 @@ def main() -> None:
     parser.add_argument("--no-auto-first-admin", action="store_true", default=_env_flag("SYNC_NO_AUTO_FIRST_ADMIN"), help="Require --create-admin even for the very first account")
     parser.add_argument("--trust-proxy", action="store_true", default=_env_flag("SYNC_TRUST_PROXY"), help="Read CF-Connecting-IP / X-Forwarded-For behind Cloudflare Tunnel or reverse proxy")
     parser.add_argument("--create-admin", metavar="USERNAME", help="Create or promote an admin account interactively")
+    parser.add_argument("--block-mobile", action="store_true", default=_env_flag("SYNC_BLOCK_MOBILE"), help="Block all mobile PWA (/m/) access on startup (persists)")
+    parser.add_argument("--allow-mobile", action="store_true", help="Allow mobile PWA (/m/) access on startup (persists)")
+    parser.add_argument("--set-mobile-access", choices=("block", "allow"), help="Toggle mobile access live in the DB and exit (no restart needed)")
     args = parser.parse_args()
 
     store = SyncStore(data_dir=args.data_dir, default_quota_bytes=args.quota_mb * 1024 * 1024, max_revisions=args.max_revisions)
+    if args.set_mobile_access:
+        blocked = args.set_mobile_access == "block"
+        store.set_mobile_blocked(blocked)
+        print(f"Mobile access is now {'BLOCKED' if blocked else 'ALLOWED'} (applied immediately to running server).")
+        return
+    if args.block_mobile:
+        store.set_mobile_blocked(True)
+    elif args.allow_mobile:
+        store.set_mobile_blocked(False)
     if args.create_admin:
         if not USERNAME_RE.match(args.create_admin):
             raise SystemExit("Invalid username (3-32 chars: letters, numbers, ., _, -).")
@@ -1312,6 +1411,8 @@ def main() -> None:
     print("Zero-knowledge mode: stores only opaque ciphertext, wrapped key envelopes, and account metadata.")
     if args.trust_proxy:
         print("Proxy mode enabled: reading client IP from CF-Connecting-IP / X-Forwarded-For.")
+    print(f"Mobile PWA access: {'BLOCKED' if st.is_mobile_blocked() else 'ALLOWED'} (type 'block-mobile' or 'allow-mobile' anytime)")
+    _start_terminal_commands(st)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
