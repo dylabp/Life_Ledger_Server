@@ -1,6 +1,6 @@
 {
-  "pwa_version": "3.0.6-alpha",
-  "bundled_at": "2026-12-23T01:45:53+00:00",
+  "pwa_version": "3.0.0",
+  "bundled_at": "2026-12-23T02:04:31+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "app.js",

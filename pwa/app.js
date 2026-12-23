@@ -1,15 +1,15 @@
-/* LifeLedger Mobile PWA — Phase 2 (v3.0.2-alpha)
+/* LifeLedger Mobile PWA — v3.0.0 (All 6 Phases Complete)
  *
- * Focus Presets (All-Around, Finance, Disc Golf, Running, Health & Routines)
- * 4 Data Depth Modes (Simple / Basic / Advanced / Analyst) w/ Progressive Disclosure
- * Full touch-first daily forms (Transactions/Transfers, Daily Check-In, Routines + Timer,
- * Reminders, Medications, Disc Golf hole-by-hole, Running + Shoes, Wellness, Notes).
+ * Focus Presets (All-Around, Finance, Disc Golf, Running, Health & Routines, All Data Hub)
+ * 4 Data Depth Modes (Simple / Basic / Advanced / Analyst) + Full Color/Layout Customization
+ * Shopping List (aisle-grouped + Expense Checkout), Safe & Vault / Passwords, Client-Side Imports,
+ * Face ID / Touch ID Lock, Offline Cache, Sync Queue, Smart Heartbeat & Developer Mode.
  * Zero external dependencies. 100% client-side AES-256-GCM encryption.
  */
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.0.6-alpha";
+  const PWA_VERSION = "3.0.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -78,12 +78,12 @@
     all: {
       label: "All-Around Hub",
       icon: "✦",
-      desc: "Finance, tasks, routines & health together",
+      desc: "Finance, tasks, shopping & health together",
       tabs: [
         ["today", "☀", "Today"],
         ["money", "◈", "Money"],
+        ["shopping", "🛒", "Shop"],
         ["tasks", "☑", "Tasks"],
-        ["health", "♥", "Health"],
         ["more", "⋯", "More"],
       ],
     },
@@ -190,6 +190,7 @@
     offlineCacheReady: false,
     storageInfo: null,
     dataSearch: "",
+    shopListId: 0,
     devUnlocked: false,
     conflictRemoteRev: 0,
     devices: [],
@@ -199,7 +200,7 @@
   };
 
   function ensureValidTab() {
-    if (state.tab === "data") return;
+    if (state.tab === "data" || state.tab === "shopping") return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -688,6 +689,7 @@
           ["workout", "💪 Log Workout"],
           ["run", "🏃 Log Run"],
           ["dg-round", "🥏 Log Disc Golf Round"],
+          ["shop", "🛒 Add Shopping Item"],
           ["note", "✎ Add Note"],
           ["import", "⇪ Import from Files"],
         ];
@@ -710,6 +712,7 @@
         else if (k === "vitals") openVitalsSheet();
         else if (k === "run") openRunSheet();
         else if (k === "dg-round") openDiscRoundSheet();
+        else if (k === "shop") { state.tab = "shopping"; render(); setTimeout(() => document.getElementById("m-shop-inp")?.focus(), 80); }
         else if (k === "note") openNoteSheet();
         else if (k === "med-add") openAddMedSheet();
         else if (k === "import") openImportHubSheet();
@@ -2323,7 +2326,8 @@
     { group: "Planning & Life", items: [
       ["planner_blocks", "🗓", "Planner Blocks"], ["planner_daily", "📋", "Planner Daily"], ["appointments", "📅", "Appointments"],
       ["calendar_feeds", "🔗", "Calendar Feeds"], ["external_events", "📆", "Synced Events"], ["reminders", "☑", "Reminders"],
-      ["reminder_lists", "📑", "Reminder Lists"], ["goals", "◎", "Goals"], ["daily_checkins", "✓", "Daily Check-Ins"],
+      ["reminder_lists", "📑", "Reminder Lists"], ["shopping_lists", "🛒", "Shopping Lists"], ["shopping_items", "🧺", "Shopping Items"],
+      ["goals", "◎", "Goals"], ["daily_checkins", "✓", "Daily Check-Ins"],
       ["notes", "✎", "Notes"], ["note_folders", "📁", "Note Folders"],
     ]},
     { group: "Health & Fitness", items: [
@@ -2530,6 +2534,130 @@
     });
   }
 
+  /* ---------------- Mobile Shopping List (Synced w/ Finance & Reminders) ---------------- */
+
+  const M_SHOP_UNITS = new Set(["lb", "lbs", "oz", "g", "kg", "gal", "qt", "pt", "l", "ml", "pk", "pack", "bag", "box", "can", "btl", "bottle", "jar", "ct", "doz", "roll", "x"]);
+  function mGuessAisle(name) {
+    const low = String(name || "").toLowerCase();
+    if (/apple|banana|orange|berry|grape|lemon|lime|avocado|lettuce|spinach|tomato|onion|garlic|potato|carrot|broccoli|pepper|cucumber/.test(low)) return "Produce";
+    if (/milk|egg|butter|cheese|yogurt|cream/.test(low)) return "Dairy & Eggs";
+    if (/chicken|beef|steak|pork|bacon|sausage|turkey|ham|salmon|tuna|shrimp|fish/.test(low)) return "Meat & Deli";
+    if (/bread|bagel|bun|roll|tortilla|muffin/.test(low)) return "Bakery";
+    if (/frozen|ice cream|pizza|fries|waffle/.test(low)) return "Frozen";
+    if (/water|soda|coffee|tea|juice|gatorade|energy|celsius|cola/.test(low)) return "Drinks";
+    if (/chip|cracker|cookie|pretzel|popcorn|granola|candy|chocolate|salsa/.test(low)) return "Snacks";
+    if (/paper towel|toilet paper|soap|detergent|sponge|trash bag|foil|dish|cleaner|batter|bulb|wipes/.test(low)) return "Household";
+    if (/shampoo|toothpaste|toothbrush|deodorant|lotion|razor|vitamin|medicine|ibuprofen/.test(low)) return "Personal Care";
+    if (/rice|pasta|noodle|sauce|soup|bean|cereal|oat|flour|sugar|salt|oil|ketchup|mayo/.test(low)) return "Pantry";
+    return "Other";
+  }
+  function mParseShopItem(raw) {
+    const s = String(raw || "").trim();
+    const m = /^(\d+(?:\.\d+)?)\s*x?\s+([a-zA-Z]+)\s+(.+)$/.exec(s);
+    if (m && M_SHOP_UNITS.has(m[2].toLowerCase())) {
+      return { name: m[3].trim(), quantity: Number(m[1]), unit: m[2].toLowerCase(), aisle: mGuessAisle(m[3]) };
+    }
+    const m2 = /^(\d+(?:\.\d+)?)\s*x?\s+(.+)$/.exec(s);
+    if (m2) return { name: m2[2].trim(), quantity: Number(m2[1]), unit: "", aisle: mGuessAisle(m2[2]) };
+    return { name: s, quantity: 1, unit: "", aisle: mGuessAisle(s) };
+  }
+  function ensureMobileShopList() {
+    const lists = ensureTable("shopping_lists");
+    if (lists.length) return lists;
+    lists.push({ id: 1, name: "Groceries", icon: "🛒", store: "Walmart", color_hex: "#00c805", is_active: 1, sort_order: 0 });
+    return lists;
+  }
+  function renderShoppingTab() {
+    const lists = tbl("shopping_lists").length ? tbl("shopping_lists") : [{ id: 1, name: "Groceries", icon: "🛒", store: "Walmart" }];
+    const active = lists.find((l) => Number(l.id) === Number(state.shopListId)) || lists[0];
+    const items = tbl("shopping_items").filter((it) => Number(it.list_id) === Number(active.id));
+    const openIts = items.filter((x) => !x.is_checked);
+    const chkIts = items.filter((x) => x.is_checked);
+    const estOpen = openIts.reduce((a, x) => a + Number(x.est_price || 0) * Math.max(1, Number(x.quantity || 1)), 0);
+    const estChk = chkIts.reduce((a, x) => a + Number(x.est_price || 0) * Math.max(1, Number(x.quantity || 1)), 0);
+    const byAisle = {};
+    openIts.forEach((it) => { const a = it.aisle || "Other"; (byAisle[a] = byAisle[a] || []).push(it); });
+    const rowHtml = (it) => {
+      const qtyTxt = Number(it.quantity || 1) !== 1 || it.unit ? `${it.quantity}${it.unit ? " " + it.unit : "×"}` : "";
+      const val = Number(it.est_price || 0) * Math.max(1, Number(it.quantity || 1));
+      return `
+        <div class="m-row">
+          <input type="checkbox" class="m-row-check" data-ms-tog="${esc(it.id)}" ${it.is_checked ? "checked" : ""} />
+          <div class="m-row-main" style="${it.is_checked ? "text-decoration:line-through;opacity:0.55" : ""}">
+            <div class="m-row-title">${esc(it.name)}</div>
+            ${qtyTxt || it.store ? `<div class="m-row-sub">${[qtyTxt, it.store].filter(Boolean).map(esc).join(" • ")}</div>` : ""}
+          </div>
+          ${val > 0 ? `<strong class="m-num" style="font-size:12.5px">${money(val)}</strong>` : ""}
+          <button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-ms-del="${esc(it.id)}">✕</button>
+        </div>`;
+    };
+    return `
+      <div class="m-card m-card-hero">
+        <div class="m-card-title"><span>${esc(active.icon || "🛒")} ${esc(active.name)}</span><span class="m-pill green">${openIts.length} open</span></div>
+        <div class="m-kpi-row">
+          <div class="m-kpi"><div class="m-kpi-lbl">Est. Cart</div><div class="m-kpi-val">${money(estOpen)}</div></div>
+          <div class="m-kpi"><div class="m-kpi-lbl">Checked</div><div class="m-kpi-val m-pos">${money(estChk)}</div></div>
+        </div>
+        <div class="m-chip-row">
+          ${lists.map((l) => `<button type="button" class="m-chip ${Number(l.id) === Number(active.id) ? "active" : ""}" data-ms-list="${esc(l.id)}">${esc(l.icon || "🛒")} ${esc(l.name)}</button>`).join("")}
+          <button type="button" class="m-chip" id="btn-ms-new-list">+ List</button>
+        </div>
+        <form id="m-shop-form" style="display:flex;gap:6px">
+          <input class="m-input" id="m-shop-inp" placeholder='Add item (e.g. "2 gal Milk")…' required style="flex:1" />
+          <button type="submit" class="m-btn primary sm">+</button>
+        </form>
+        ${chkIts.length ? `<div class="m-btn-row"><button type="button" class="m-btn primary sm" id="btn-ms-checkout">💳 Log → Expense</button><button type="button" class="m-btn sm" id="btn-ms-clear">Clear Checked</button></div>` : ""}
+      </div>
+      ${Object.keys(byAisle).sort().map((aisle) => `
+        <div class="m-card">
+          <div class="m-card-title"><span>${esc(aisle)}</span><span class="m-pill neutral">${byAisle[aisle].length}</span></div>
+          ${byAisle[aisle].map(rowHtml).join("")}
+        </div>
+      `).join("") || `<div class="m-card" style="text-align:center"><div class="m-muted">List is empty — add items above!</div></div>`}
+      ${chkIts.length ? `<div class="m-card"><div class="m-card-title"><span>Checked Off (${chkIts.length})</span></div>${chkIts.map(rowHtml).join("")}</div>` : ""}
+    `;
+  }
+
+  function openMobileShopCheckoutSheet() {
+    const lists = ensureMobileShopList();
+    const active = lists.find((l) => Number(l.id) === Number(state.shopListId)) || lists[0];
+    const items = tbl("shopping_items").filter((it) => Number(it.list_id) === Number(active.id) && it.is_checked);
+    if (!items.length) return;
+    const est = items.reduce((a, x) => a + Number(x.est_price || 0) * Math.max(1, Number(x.quantity || 1)), 0);
+    const accs = tbl("accounts");
+    openSheet(`
+      <h3>💳 Log Checked → Expense</h3>
+      <form id="ms-chk-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Total Amount ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="amount" required value="${est > 0 ? est.toFixed(2) : ""}" placeholder="0.00" /></div>
+        <div class="m-field"><label>Store / Merchant</label><input class="m-input" name="merchant" value="${esc(active.store || active.name)}" required /></div>
+        <div class="m-field"><label>Account</label><select class="m-select" name="account_id"><option value="">— No account —</option>${accs.map((a) => `<option value="${a.id}">${esc(a.name)} (${money(a.balance)})</option>`).join("")}</select></div>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="clear_checked" checked /><span>Clear checked items after logging</span></label>
+        <div class="m-btn-row"><button type="button" class="m-btn" id="ms-chk-cancel">Cancel</button><button type="submit" class="m-btn primary">Log Expense</button></div>
+      </form>
+    `);
+    document.getElementById("ms-chk-cancel").onclick = closeSheet;
+    document.getElementById("ms-chk-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const amt = Math.round(Math.max(0, Number(f.amount.value || 0)) * 100) / 100;
+      const accId = f.account_id.value ? Number(f.account_id.value) : null;
+      const txArr = ensureTable("transactions");
+      txArr.push({
+        id: nextId(txArr), date: todayISO(), account_id: accId,
+        description: `Shopping Trip: ${f.merchant.value.trim()}`,
+        merchant: f.merchant.value.trim(), category: "Groceries",
+        type: "expense", amount: amt, source: "mobile_shopping",
+        notes: `Items: ${items.map((x) => x.name).slice(0, 8).join(", ")}`, is_demo: 0,
+      });
+      if (accId) adjustAccountBal(accId, "expense", amt);
+      if (f.clear_checked.checked) {
+        state.snapshot.tables.shopping_items = tbl("shopping_items").filter((it) => !(Number(it.list_id) === Number(active.id) && it.is_checked));
+      }
+      closeSheet();
+      await commitLocalEdit(`Logged ${money(amt)} shopping expense 🛒`);
+    };
+  }
+
   function renderMoreTab() {
     const notes = tbl("notes").slice(0, 6);
     const stay = Boolean(state.auth && state.auth.stay_signed_in);
@@ -2704,6 +2832,7 @@
       const t = state.tab;
       const body = t === "money" ? renderMoneyTab()
         : t === "data" ? renderAllDataTab()
+        : t === "shopping" ? renderShoppingTab()
         : t === "bills" ? renderBillsTab()
         : t === "goals" ? renderGoalsTab()
         : t === "tasks" ? renderTasksTab()
@@ -2812,6 +2941,70 @@
     if (bannerRetry) bannerRetry.onclick = async () => { await fetchHealth(); if (state.connState === "online") await syncNow(); render(); };
     const openAllData = document.getElementById("btn-open-all-data");
     if (openAllData) openAllData.onclick = () => { state.tab = "data"; render(); };
+    // Mobile Shopping List bindings
+    document.querySelectorAll("[data-ms-list]").forEach((b) => {
+      b.onclick = () => { state.shopListId = Number(b.dataset.msList); render(); };
+    });
+    const msNewList = document.getElementById("btn-ms-new-list");
+    if (msNewList) msNewList.onclick = () => {
+      openSheet(`
+        <h3>+ New Shopping List</h3>
+        <form id="ms-nl-form" style="display:flex;flex-direction:column;gap:10px">
+          <div class="m-field"><label>List Name</label><input class="m-input" name="name" required placeholder="e.g. Costco, Target" /></div>
+          <div class="m-field"><label>Default Store</label><input class="m-input" name="store" placeholder="Optional" /></div>
+          <div class="m-btn-row"><button type="button" class="m-btn" id="ms-nl-cancel">Cancel</button><button type="submit" class="m-btn primary">Create</button></div>
+        </form>
+      `);
+      document.getElementById("ms-nl-cancel").onclick = closeSheet;
+      document.getElementById("ms-nl-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const arr = ensureMobileShopList();
+        const nid = nextId(arr);
+        arr.push({ id: nid, name: e.target.name.value.trim(), icon: "🛒", store: e.target.store.value.trim(), color_hex: "#00c805", is_active: 1, sort_order: arr.length });
+        state.shopListId = nid;
+        closeSheet();
+        await commitLocalEdit("Shopping list created 🛒");
+      };
+    };
+    const msForm = document.getElementById("m-shop-form");
+    if (msForm) msForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("m-shop-inp");
+      const raw = (inp.value || "").trim();
+      if (!raw) return;
+      const lists = ensureMobileShopList();
+      const active = lists.find((l) => Number(l.id) === Number(state.shopListId)) || lists[0];
+      state.shopListId = active.id;
+      const p = mParseShopItem(raw);
+      const arr = ensureTable("shopping_items");
+      arr.push({ id: nextId(arr), list_id: active.id, name: p.name, quantity: p.quantity, unit: p.unit, aisle: p.aisle, store: active.store || "", est_price: 0, priority: "normal", is_checked: 0, notes: "" });
+      inp.value = "";
+      await commitLocalEdit(`Added ${p.name} 🛒`);
+    };
+    document.querySelectorAll("[data-ms-tog]").forEach((cb) => {
+      cb.onchange = async () => {
+        const it = tbl("shopping_items").find((x) => String(x.id) === cb.dataset.msTog);
+        if (!it) return;
+        it.is_checked = cb.checked ? 1 : 0;
+        it.checked_at = cb.checked ? new Date().toISOString() : "";
+        await commitLocalEdit(cb.checked ? "Checked off ✓" : "Unchecked");
+      };
+    });
+    document.querySelectorAll("[data-ms-del]").forEach((b) => {
+      b.onclick = async () => {
+        state.snapshot.tables.shopping_items = tbl("shopping_items").filter((x) => String(x.id) !== b.dataset.msDel);
+        await commitLocalEdit("Item removed");
+      };
+    });
+    const msClr = document.getElementById("btn-ms-clear");
+    if (msClr) msClr.onclick = async () => {
+      const lists = ensureMobileShopList();
+      const active = lists.find((l) => Number(l.id) === Number(state.shopListId)) || lists[0];
+      state.snapshot.tables.shopping_items = tbl("shopping_items").filter((x) => !(Number(x.list_id) === Number(active.id) && x.is_checked));
+      await commitLocalEdit("Cleared checked items");
+    };
+    const msChk = document.getElementById("btn-ms-checkout");
+    if (msChk) msChk.onclick = openMobileShopCheckoutSheet;
     const dataSearch = document.getElementById("m-data-search");
     if (dataSearch) dataSearch.oninput = () => {
       state.dataSearch = dataSearch.value;

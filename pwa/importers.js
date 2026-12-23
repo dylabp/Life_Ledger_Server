@@ -1,4 +1,4 @@
-/* LifeLedger Mobile PWA — Phase 3 Client-Side Phone Importers (v3.0.3-alpha)
+/* LifeLedger Mobile PWA — Client-Side Phone Importers (v3.0.0)
  *
  * 100% browser-local parsing from iPhone Files / Share / Downloads.
  * Plaintext CSV / GPX / TCX / JSON files NEVER touch the sync server —
