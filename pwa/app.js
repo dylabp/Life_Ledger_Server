@@ -9,7 +9,8 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.17.0";
+  const PWA_VERSION = "3.18.0";
+  const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -773,7 +774,12 @@
       state.connErr = "";
       state.heartbeatMs = Math.max(1, Date.now() - t0);
       state.lastHeartbeatAt = new Date().toISOString();
-      if (data && data.pwa_version && data.pwa_version !== PWA_VERSION) state.updateAvailable = true;
+      if (data && data.pwa_version && data.pwa_version !== PWA_VERSION) {
+        state.updateAvailable = true;
+        state.versionWarning = `Server bundles Mobile PWA v${data.pwa_version} while this copy is v${PWA_VERSION}. Sync still works safely — reload/update when convenient.`;
+      } else {
+        state.versionWarning = "";
+      }
       return true;
     } catch (err) {
       state.serverHealth = null;
@@ -839,6 +845,14 @@
         return true;
       }
       const dec = await Crypto.decryptBlob(res.blob, { user_id: state.auth.user_id, blob_type: "snapshot" });
+      const remSchema = Number(dec && dec.schema_version || 0);
+      if (remSchema && remSchema !== LOCAL_SCHEMA_VERSION) {
+        state.versionWarning = remSchema > LOCAL_SCHEMA_VERSION
+          ? `Note: synced data uses a newer schema (v${remSchema} vs mobile v${LOCAL_SCHEMA_VERSION}). Your data stays safe — update the app when convenient.`
+          : `Note: synced data uses an older schema (v${remSchema} vs mobile v${LOCAL_SCHEMA_VERSION}). Compatible records loaded safely.`;
+      } else if (!(state.serverHealth && state.serverHealth.pwa_version && state.serverHealth.pwa_version !== PWA_VERSION)) {
+        state.versionWarning = "";
+      }
       state.snapshot = dec;
       state.localRev = remoteRev;
       state.dirty = false;
@@ -4948,46 +4962,64 @@
         </button>
       </div>
 
+      ${(() => {
+        const sArr = tbl("settings");
+        const sVal = (k) => {
+          const hit = sArr.find((r) => r.key === k);
+          return hit ? String(hit.value) : "true";
+        };
+        const showJoint = sVal("feature_joint_enabled") !== "false";
+        const showDev = sVal("feature_dev_mode_enabled") !== "false";
+        if (!showJoint && !showDev) return "";
+        return `
       <div class="m-menu-group">
         <button type="button" class="m-menu-row" id="btn-more-adv-toggle">
           <span class="m-menu-ico">🧩</span>
-          <span class="m-menu-main"><div class="m-menu-title">Advanced</div><div class="m-menu-sub">Joint accounts, linked sync accounts &amp; diagnostics</div></span>
+          <span class="m-menu-main"><div class="m-menu-title">${showJoint ? "Household &amp; Tools" : "Tools &amp; Diagnostics"}</div><div class="m-menu-sub">${showJoint ? "Joint accounts, linked sync accounts &amp; export" : "Export backup &amp; diagnostics"}</div></span>
           <span class="m-menu-chev">${state.moreAdvOpen ? "⌄" : "›"}</span>
         </button>
         ${state.moreAdvOpen ? `
+          ${showJoint ? `
           <button type="button" class="m-menu-row" id="btn-more-joint">
             <span class="m-menu-ico">👥</span>
-            <span class="m-menu-main"><div class="m-menu-title">Household &amp; Joint Accounts</div><div class="m-menu-sub">${tbl("household_members").length} member(s) • ${tbl("joint_scopes").filter((s) => s.scope === "joint").length} shared item(s)</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Household &amp; Joint Accounts</div><div class="m-menu-sub">${tbl("household_members").length} member(s) • ${tbl("joint_scopes").filter((s) => s.scope === "joint").length} shared • Linked accounts</div></span>
             <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" id="btn-more-links">
-            <span class="m-menu-ico">🔗</span>
-            <span class="m-menu-main"><div class="m-menu-title">Linked Accounts (Experimental)</div><div class="m-menu-sub">Share an encrypted space on this sync server</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
+          </button>` : ""}
           <button type="button" class="m-menu-row" id="btn-more-export">
             <span class="m-menu-ico">⬇</span>
             <span class="m-menu-main"><div class="m-menu-title">Export JSON Backup</div><div class="m-menu-sub">Save a decrypted copy locally</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+          ${showDev ? `
           <button type="button" class="m-menu-row" id="btn-open-dev-mode">
             <span class="m-menu-ico">🛠</span>
             <span class="m-menu-main"><div class="m-menu-title">Developer Tools</div><div class="m-menu-sub">Table inspector &amp; offline simulators</div></span>
             <span class="m-menu-chev">›</span>
-          </button>
+          </button>` : ""}
         ` : ""}
-      </div>
+      </div>`;
+      })()}
+      ${state.versionWarning ? `<div class="m-banner warn" style="margin-top:8px;font-size:12px">ℹ️ ${esc(state.versionWarning)}</div>` : ""}
       <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong></div>
     `;
   }
 
   function openJointSheet() {
     const mems = tbl("household_members");
-    const scopes = tbl("joint_scopes").filter((s) => s.scope === "joint");
+    const scopes = tbl("joint_scopes");
     const accs = tbl("accounts");
+    const jobs = tbl("jobs");
+    const ownerTag = (tname, id) => {
+      const sc = scopes.find((s) => s.table_name === tname && String(s.record_id) === String(id));
+      if (!sc) return "";
+      if (sc.scope === "joint") return "Joint ✓";
+      if (sc.scope === "personal") return "Personal";
+      const mm = mems.find((m) => String(m.id) === String(sc.member_id));
+      return mm ? `${mm.emoji || "👤"} ${mm.name}` : "Assigned";
+    };
     openSheet(`
       <h3>👥 Household &amp; Joint Accounts</h3>
-      <div class="m-muted" style="font-size:12px">Add members inside this encrypted account and tag any item as <strong>Joint / Shared</strong> (works across Money, Shop, Tasks, Health &amp; more!).</div>
+      <div class="m-muted" style="font-size:12px">Add members inside this encrypted account, assign Jobs or Accounts, or link separate sync logins on your server.</div>
       <form id="mj-add-mem" style="display:flex;gap:6px">
         <input class="m-input" name="name" required placeholder="Member name (e.g. Alex)" style="min-height:40px" />
         <button type="submit" class="m-btn primary sm">+ Add</button>
@@ -4995,16 +5027,26 @@
       <div style="display:flex;flex-wrap:wrap;gap:6px">
         ${mems.map((m) => `<span class="m-pill neutral">${esc(m.emoji || "👤")} ${esc(m.name)} (${m.default_split_pct || 50}%)</span>`).join("") || `<span class="m-muted" style="font-size:12px">No members yet.</span>`}
       </div>
-      <div class="m-an-subhdr">Quick Tag Account as Joint</div>
-      <div style="display:flex;flex-direction:column;gap:6px;max-height:190px;overflow-y:auto">
+      <div class="m-an-subhdr">Accounts Ownership</div>
+      <div style="display:flex;flex-direction:column;gap:6px;max-height:140px;overflow-y:auto">
         ${accs.map((a) => {
-          const isJ = scopes.some((s) => s.table_name === "accounts" && String(s.record_id) === String(a.id));
-          return `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}</div><div class="m-row-sub">${money(a.balance)}</div></div><button type="button" class="m-btn ${isJ ? "primary" : ""} sm" style="min-height:30px;padding:2px 10px" data-mj-tog-acc="${esc(a.id)}">${isJ ? "Joint ✓" : "Make Joint"}</button></div>`;
+          const lbl = ownerTag("accounts", a.id);
+          return `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}</div><div class="m-row-sub">${money(a.balance)}</div></div><button type="button" class="m-btn ${lbl ? "primary" : ""} sm" style="min-height:30px;padding:2px 10px" data-mj-tog="accounts|${esc(a.id)}">${lbl ? esc(lbl) : "Make Joint"}</button></div>`;
         }).join("") || `<span class="m-muted" style="font-size:12px">No accounts yet.</span>`}
       </div>
+      ${jobs.length ? `
+      <div class="m-an-subhdr">Jobs Ownership</div>
+      <div style="display:flex;flex-direction:column;gap:6px;max-height:120px;overflow-y:auto">
+        ${jobs.map((jb) => {
+          const lbl = ownerTag("jobs", jb.id);
+          return `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(jb.name)}</div><div class="m-row-sub">${esc(jb.role || jb.pay_type || "")}</div></div><button type="button" class="m-btn ${lbl ? "primary" : ""} sm" style="min-height:30px;padding:2px 10px" data-mj-tog="jobs|${esc(jb.id)}">${lbl ? esc(lbl) : "Assign"}</button></div>`;
+        }).join("")}
+      </div>` : ""}
+      <button type="button" class="m-btn sm" id="mj-open-links" style="margin-top:4px">🔗 Linked Accounts (Same Sync Server)</button>
       <button type="button" class="m-btn sm" id="mj-close">Close</button>
     `);
     document.getElementById("mj-close").onclick = closeSheet;
+    document.getElementById("mj-open-links").onclick = () => openLinkedAccountsSheet();
     document.getElementById("mj-add-mem").onsubmit = async (e) => {
       e.preventDefault();
       const name = e.target.name.value.trim(); if (!name) return;
@@ -5013,21 +5055,35 @@
       await commitLocalEdit(`Added ${name} 👥`);
       openJointSheet();
     };
-    document.querySelectorAll("[data-mj-tog-acc]").forEach((b) => {
+    document.querySelectorAll("[data-mj-tog]").forEach((b) => {
       b.onclick = async () => {
-        const aid = Number(b.dataset.mjTogAcc);
+        const [tname, rawId] = b.dataset.mjTog.split("|");
+        const rid = Number(rawId);
         const arr = ensureTable("joint_scopes");
-        const idx = arr.findIndex((s) => s.table_name === "accounts" && Number(s.record_id) === aid);
-        if (idx >= 0) arr.splice(idx, 1);
-        else arr.push({ id: nextId(arr), table_name: "accounts", record_id: aid, scope: "joint", split_pct: 50 });
-        await commitLocalEdit("Updated joint tag ✓");
+        const idx = arr.findIndex((s) => s.table_name === tname && Number(s.record_id) === rid);
+        if (idx < 0) {
+          arr.push({ id: nextId(arr), table_name: tname, record_id: rid, scope: "joint", member_id: null, split_pct: 50 });
+        } else if (arr[idx].scope === "joint" && mems.length >= 1) {
+          arr[idx].scope = "member";
+          arr[idx].member_id = mems[0].id;
+        } else if (arr[idx].scope === "member" && mems.length > 1) {
+          const mi = mems.findIndex((m) => String(m.id) === String(arr[idx].member_id));
+          if (mi >= 0 && mi + 1 < mems.length) {
+            arr[idx].member_id = mems[mi + 1].id;
+          } else {
+            arr.splice(idx, 1);
+          }
+        } else {
+          arr.splice(idx, 1);
+        }
+        await commitLocalEdit("Updated ownership ✓");
         openJointSheet();
       };
     });
   }
 
   async function openLinkedAccountsSheet() {
-    openSheet(`<h3>🔗 Linked Accounts (Experimental)</h3><div class="m-muted" style="font-size:12px">Loading links from sync server…</div>`);
+    openSheet(`<h3>🔗 Linked Accounts</h3><div class="m-muted" style="font-size:12px">Loading links from sync server…</div>`);
     let links = [];
     try { const res = await api("/sync/v1/links"); links = res.links || []; }
     catch (err) {
@@ -5036,7 +5092,7 @@
       return;
     }
     openSheet(`
-      <h3>🔗 Linked Accounts (Experimental)</h3>
+      <h3>🔗 Linked Accounts</h3>
       <div class="m-muted" style="font-size:12px">Link two separate logins on this same sync server. Shared payloads are encrypted client-side — the server never sees your data.</div>
       <form id="ml-req-form" style="display:flex;gap:6px">
         <input class="m-input" name="username" required placeholder="Partner username" style="min-height:40px" />
