@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.0.4-alpha";
+  const PWA_VERSION = "3.0.5-alpha";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -97,6 +97,18 @@
         ["more", "⋯", "More"],
       ],
     },
+    desktop_all: {
+      label: "Full Hub (All Data)",
+      icon: "🖥",
+      desc: "Every synced desktop category on mobile",
+      tabs: [
+        ["today", "☀", "Today"],
+        ["data", "🗂", "All Data"],
+        ["money", "◈", "Money"],
+        ["tasks", "☑", "Tasks"],
+        ["more", "⋯", "More"],
+      ],
+    },
   };
 
   const MODE_LIST = ["simple", "basic", "advanced", "analyst"];
@@ -134,6 +146,14 @@
     syncBusy: false,
     syncState: "idle",
     syncMsg: "",
+    connState: "checking", // "online" | "offline" | "server_down" | "checking"
+    connErr: "",
+    lastHeartbeatAt: "",
+    heartbeatMs: 0,
+    pendingQueue: [],
+    offlineCacheReady: false,
+    storageInfo: null,
+    dataSearch: "",
     conflictRemoteRev: 0,
     devices: [],
     updateAvailable: false,
@@ -142,6 +162,7 @@
   };
 
   function ensureValidTab() {
+    if (state.tab === "data") return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -312,9 +333,63 @@
     render();
   }
 
+  async function checkOfflineReadiness() {
+    try {
+      if ("caches" in window) {
+        state.offlineCacheReady = await caches.has("lifeledger-mobile-" + PWA_VERSION);
+      }
+      if (Store.getStorageEstimate) {
+        state.storageInfo = await Store.getStorageEstimate();
+      }
+      if (Store.getSyncQueue) {
+        state.pendingQueue = await Store.getSyncQueue();
+      }
+    } catch {}
+  }
+
+  async function enqueuePendingOp(label) {
+    try {
+      const q = Array.isArray(state.pendingQueue) ? state.pendingQueue.slice(-24) : [];
+      q.push({ label: String(label || "Local edit").slice(0, 72), at: new Date().toISOString(), base_rev: state.localRev });
+      state.pendingQueue = q;
+      if (Store.setSyncQueue) await Store.setSyncQueue(q);
+    } catch {}
+  }
+
+  async function clearPendingOps() {
+    state.pendingQueue = [];
+    try { if (Store.clearSyncQueue) await Store.clearSyncQueue(); } catch {}
+  }
+
   async function fetchHealth() {
-    try { state.serverHealth = await api("/sync/v1/health", { noAuth: true }); }
-    catch { state.serverHealth = null; }
+    if (!navigator.onLine) {
+      state.connState = "offline";
+      state.connErr = "Device reports no internet connection.";
+      state.serverHealth = null;
+      return false;
+    }
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
+    const t0 = Date.now();
+    try {
+      const res = await fetch("/sync/v1/health", { cache: "no-store", signal: ctrl ? ctrl.signal : undefined });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      state.serverHealth = data;
+      state.connState = "online";
+      state.connErr = "";
+      state.heartbeatMs = Math.max(1, Date.now() - t0);
+      state.lastHeartbeatAt = new Date().toISOString();
+      if (data && data.pwa_version && data.pwa_version !== PWA_VERSION) state.updateAvailable = true;
+      return true;
+    } catch (err) {
+      state.serverHealth = null;
+      state.connState = navigator.onLine ? "server_down" : "offline";
+      state.connErr = (err && err.name === "AbortError") ? "Timed out after 6s" : ((err && err.message) || "Could not reach sync server");
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async function fetchKeystore() {
@@ -360,6 +435,7 @@
       state.snapshot = dec;
       state.localRev = remoteRev;
       state.dirty = false;
+      await clearPendingOps();
       state.auth.last_rev = remoteRev;
       state.auth.last_sync_at = new Date().toISOString();
       await Store.setAuth(state.auth);
@@ -407,6 +483,7 @@
       });
       state.localRev = Number(res.rev || nextRev);
       state.dirty = false;
+      await clearPendingOps();
       state.auth.last_rev = state.localRev;
       state.auth.last_sync_at = new Date().toISOString();
       await Store.setAuth(state.auth);
@@ -442,11 +519,12 @@
 
   async function commitLocalEdit(msg) {
     state.dirty = true;
+    await enqueuePendingOp(msg || "Local change");
     await saveEncryptedLocalSnapshot();
     if (msg) toast(msg);
     render();
     if (navigator.onLine) pushLocalToServer({ silent: true }).catch(() => {});
-    else { state.syncState = "offline"; state.syncMsg = "Saved locally (offline)"; render(); }
+    else { state.connState = "offline"; state.syncState = "offline"; state.syncMsg = "Saved locally (offline)"; render(); }
   }
 
   function exportDecryptedBackup() {
@@ -1839,6 +1917,11 @@
     const title = hit ? hit[2] : "LifeLedger";
     const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict") ? "err" : "";
     const chipTxt = state.syncBusy ? "…" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
+    const connBanner = state.connState === "offline"
+      ? `<div class="m-banner warn" style="margin:0 14px 8px"><strong>📡 Offline (No Internet):</strong> Working from your encrypted local cache. Changes are queued (${state.pendingQueue.length}) and will sync automatically when you reconnect.</div>`
+      : state.connState === "server_down"
+      ? `<div class="m-banner err" style="margin:0 14px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><div><strong>⚠ Server Unreachable:</strong> ${esc(state.connErr || "PC/server or Cloudflare Tunnel may be off/restarting.")} Local edits stay safe.</div><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11px;flex-shrink:0" id="btn-banner-retry">Retry</button></div>`
+      : "";
     return `
       <header class="m-header">
         <div>
@@ -1850,6 +1933,7 @@
           <button type="button" class="m-sync-chip" id="btn-top-sync"><span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span></button>
         </div>
       </header>
+      ${connBanner}
     `;
   }
 
@@ -2172,10 +2256,146 @@
     `;
   }
 
+  /* ---------------- Full Desktop Data View (All Synced Tables) ---------------- */
+
+  const DESKTOP_SECTIONS = [
+    { group: "Finance", items: [
+      ["accounts", "🏦", "Accounts"], ["transactions", "⇄", "Transactions"], ["budgets", "📊", "Budgets"],
+      ["categories", "🏷", "Categories"], ["category_rules", "⚙", "Auto-Rules"], ["balance_snapshots", "📸", "Balance Snapshots"],
+    ]},
+    { group: "Bills & Credit", items: [
+      ["subscriptions", "↻", "Subscriptions"], ["subscription_charges", "💳", "Sub Charges"], ["credit_scores", "📈", "Credit Scores"],
+    ]},
+    { group: "Investing & Retirement", items: [
+      ["holdings", "💹", "Holdings"], ["ira_contributions", "🏛", "IRA Contributions"],
+      ["four01k_contributions", "🪴", "401(k) Contributions"], ["four01k_holdings", "📦", "401(k) Holdings"],
+    ]},
+    { group: "Work & Gig", items: [
+      ["jobs", "💼", "Jobs"], ["work_shifts", "🕒", "Work Shifts"], ["work_time_off", "🏖", "Time Off / PTO"],
+      ["paystubs", "🧾", "Paystubs"], ["spark_entries", "🚗", "Spark / Stride Weeks"],
+    ]},
+    { group: "School", items: [
+      ["school_semesters", "🎓", "Semesters"], ["school_courses", "📚", "Courses"], ["assignments", "📝", "Assignments"],
+      ["school_items", "🎒", "School Items"], ["school_aid", "💰", "Financial Aid"],
+    ]},
+    { group: "Vehicles & Home", items: [
+      ["vehicles", "🚙", "Vehicles"], ["vehicle_odometer_logs", "⏲", "Odometer Logs"],
+      ["vehicle_maintenance", "🔧", "Maintenance"], ["vehicle_records", "📄", "Vehicle Records"], ["upkeep_items", "🏠", "Home Upkeep"],
+    ]},
+    { group: "Planning & Life", items: [
+      ["planner_blocks", "🗓", "Planner Blocks"], ["planner_daily", "📋", "Planner Daily"], ["appointments", "📅", "Appointments"],
+      ["calendar_feeds", "🔗", "Calendar Feeds"], ["external_events", "📆", "Synced Events"], ["reminders", "☑", "Reminders"],
+      ["goals", "◎", "Goals"], ["daily_checkins", "✓", "Daily Check-Ins"], ["notes", "✎", "Notes"],
+    ]},
+    { group: "Health & Fitness", items: [
+      ["routines", "🔁", "Routines"], ["routine_logs", "📊", "Routine Logs"], ["medications", "💊", "Medications"],
+      ["medication_logs", "✓", "Med Logs"], ["wellness_daily", "♥", "Wellness Daily"], ["wellness_workouts", "💪", "Workouts"],
+      ["runs", "🏃", "Runs"], ["running_shoes", "👟", "Running Shoes"], ["personal_best_overrides", "🏆", "PB Overrides"],
+    ]},
+    { group: "Disc Golf", items: [
+      ["disc_golf_discs", "🥏", "Bag / Discs"], ["disc_golf_rounds", "📋", "Rounds"], ["disc_golf_scores", "🎯", "Hole Scores"],
+    ]},
+  ];
+
+  function openTableInspectorSheet(tableName, label) {
+    const rows = tbl(tableName);
+    const fmtRowTitle = (r) => r.name || r.title || r.course_name || r.course || r.merchant || r.description || r.mold || r.label || r.week_start || r.date || r.log_date || `#${r.id ?? ""}`;
+    const fmtRowSub = (r) => {
+      const parts = [];
+      if (r.date || r.due_date || r.week_start || r.log_date) parts.push(r.date || r.due_date || r.week_start || r.log_date);
+      if (r.category) parts.push(r.category);
+      if (r.status) parts.push(r.status);
+      if (r.layout) parts.push(r.layout);
+      if (r.course_par != null) parts.push(`Par ${r.course_par}`);
+      if (r.distance_mi != null) parts.push(`${Number(r.distance_mi).toFixed(2)} mi`);
+      if (r.mileage != null) parts.push(`${Number(r.mileage).toFixed(1)} mi`);
+      if (r.score != null && !r.credit_score) parts.push(`Score ${r.score}`);
+      return parts.slice(0, 4).join(" • ");
+    };
+    const fmtRowRight = (r) => {
+      if (r.balance != null) return money(r.balance);
+      if (r.amount != null) return money(r.amount);
+      if (r.total_score != null) return String(r.total_score);
+      if (r.target_amount != null) return money(r.target_amount);
+      if (r.gross_pay != null) return money(r.gross_pay);
+      if (r.base_pay != null) return money(Number(r.base_pay) + Number(r.tips || 0));
+      if (r.score != null && r.bureau) return String(r.score);
+      return "";
+    };
+    const body = rows.length
+      ? rows.slice().reverse().slice(0, 60).map((r) => `
+          <div class="m-row">
+            <div class="m-row-main">
+              <div class="m-row-title">${esc(fmtRowTitle(r))}</div>
+              <div class="m-row-sub">${esc(fmtRowSub(r) || Object.keys(r).slice(0, 3).map((k) => `${k}: ${String(r[k] ?? "").slice(0, 20)}`).join(" • "))}</div>
+            </div>
+            ${fmtRowRight(r) ? `<strong class="m-num">${esc(fmtRowRight(r))}</strong>` : ""}
+          </div>`).join("")
+      : `<div class="m-muted" style="text-align:center;padding:18px">No rows saved in this section yet.</div>`;
+
+    openSheet(`
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <h3 style="margin:0">${esc(label)}</h3>
+        <span class="m-pill neutral">${rows.length} rows</span>
+      </div>
+      <div style="max-height:56dvh;overflow-y:auto;display:flex;flex-direction:column;gap:2px">${body}</div>
+      ${rows.length > 60 ? `<div class="m-muted" style="font-size:11px;text-align:center">Showing newest 60 of ${rows.length} rows.</div>` : ""}
+      <button type="button" class="m-btn sm" id="dt-insp-close">Close</button>
+    `);
+    document.getElementById("dt-insp-close").onclick = closeSheet;
+  }
+
+  function renderAllDataTab() {
+    const q = (state.dataSearch || "").trim().toLowerCase();
+    const totalRows = DESKTOP_SECTIONS.reduce((sum, g) => sum + g.items.reduce((s, [t]) => s + tbl(t).length, 0), 0);
+    return `
+      <div class="m-card m-card-hero">
+        <div class="m-card-title"><span>🖥 Full Desktop Data</span><span class="m-pill green">${totalRows} rows</span></div>
+        <div class="m-row-sub">Every synced LifeLedger category in one mobile hub. IMAP Mail stays Desktop-only; Vault &amp; Passwords stay behind their separate passphrase.</div>
+        <input class="m-input" id="m-data-search" placeholder="Search categories (e.g. 401k, vehicles, school, paystubs)…" value="${esc(state.dataSearch || "")}" />
+      </div>
+      ${DESKTOP_SECTIONS.map((g) => {
+        const items = g.items.filter(([, , lbl]) => !q || g.group.toLowerCase().includes(q) || lbl.toLowerCase().includes(q));
+        if (!items.length) return "";
+        return `
+          <div class="m-card">
+            <div class="m-card-title"><span>${esc(g.group)}</span></div>
+            <div class="m-grid-2">
+              ${items.map(([t, ico, lbl]) => {
+                const cnt = tbl(t).length;
+                return `<button type="button" class="m-btn sm" style="justify-content:space-between" data-open-tbl="${esc(t)}" data-open-tbl-lbl="${esc(ico + " " + lbl)}"><span>${ico} ${esc(lbl)}</span><span class="m-pill ${cnt ? "green" : "neutral"}">${cnt}</span></button>`;
+              }).join("")}
+            </div>
+          </div>`;
+      }).join("")}
+      <div class="m-card" style="font-size:12px">
+        <div class="m-row-sub"><strong>Need Passwords / Warranties?</strong> Tap below (separate Vault passphrase required).</div>
+        <div class="m-grid-2">
+          <button type="button" class="m-btn sm" data-open-vault="password">🔑 Passwords</button>
+          <button type="button" class="m-btn sm" data-open-vault="safe">🗄 Safe Items</button>
+        </div>
+      </div>
+    `;
+  }
+
   function renderMoreTab() {
     const notes = tbl("notes").slice(0, 6);
     const stay = Boolean(state.auth && state.auth.stay_signed_in);
+    const connBadge = state.connState === "online"
+      ? `<span class="m-pill green">Online ${state.heartbeatMs ? state.heartbeatMs + "ms" : ""}</span>`
+      : state.connState === "offline"
+      ? `<span class="m-pill amber">No Internet</span>`
+      : state.connState === "server_down"
+      ? `<span class="m-pill red">Server Down</span>`
+      : `<span class="m-pill neutral">Checking</span>`;
+    const usageMb = state.storageInfo && state.storageInfo.usage ? (state.storageInfo.usage / 1048576).toFixed(2) + " MB" : "—";
+    const srvUrl = `${window.location.origin}/sync/v1/health`;
     return `
+      <div class="m-card">
+        <div class="m-card-title"><span>🖥 Full Desktop Data View</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-all-data">Open All →</button></div>
+        <div class="m-row-sub">Browse all synced Desktop modules (401k, Investing, School, Vehicles, Paystubs, Spark, Planner, Health, Disc Golf).</div>
+      </div>
+
       <div class="m-card">
         <div class="m-card-title"><span>🎨 App Focus &amp; Data Mode</span></div>
         <div class="m-mode-bar">
@@ -2246,6 +2466,21 @@
         <div class="m-row-sub" style="font-size:11.5px">Uses WebAuthn platform biometrics on iPhone Safari/PWA; falls back to passphrase lock if unavailable.</div>
       </div>
 
+      <div class="m-card">
+        <div class="m-card-title"><span>📡 Offline, Queue &amp; Server Health</span>${connBadge}</div>
+        <div class="m-row-sub">App Shell Cache: <strong>${state.offlineCacheReady ? "Ready ✓" : "Caching…"}</strong> • Local Storage: <strong>${esc(usageMb)}</strong></div>
+        <div class="m-row-sub">Last Heartbeat: <strong>${state.lastHeartbeatAt ? esc(state.lastHeartbeatAt.slice(11, 19) + " UTC") : "—"}</strong>${state.connErr ? ` • ${esc(state.connErr)}` : ""}</div>
+        <div class="m-row-sub">Pending Queue: <strong>${state.pendingQueue.length}</strong> unsynced edit(s)</div>
+        ${state.pendingQueue.length ? `<div style="display:flex;flex-direction:column;gap:4px">${state.pendingQueue.slice(-4).map((q) => `<div class="m-row-sub">• ${esc(q.label)} (${esc((q.at || "").slice(11, 19))})</div>`).join("")}</div>` : ""}
+        <div class="m-btn-row">
+          <button type="button" class="m-btn sm" id="btn-more-heartbeat">↻ Test Server</button>
+          <button type="button" class="m-btn primary sm" id="btn-more-retry-q">${state.dirty ? "↑ Push Queue" : "↻ Sync Now"}</button>
+        </div>
+        <div style="font-size:11.5px;border-top:1px solid var(--border-subtle);padding-top:8px" class="m-muted">
+          <strong>Get Alerts When Your Server Is Down (Optional):</strong> Add free monitoring in <strong>UptimeRobot</strong>, <strong>Freshping</strong>, or <strong>Healthchecks.io</strong> pointing to <code>${esc(srvUrl)}</code> (keyword: <code>"ok": true</code>) to receive iPhone push alerts even when LifeLedger is closed.
+        </div>
+      </div>
+
       <div class="m-card" style="font-size:12px">
         <div class="m-sec"><strong>IMAP Mail:</strong> Desktop-only (zero-storage live RAM client).</div>
       </div>
@@ -2285,6 +2520,7 @@
       ensureValidTab();
       const t = state.tab;
       const body = t === "money" ? renderMoneyTab()
+        : t === "data" ? renderAllDataTab()
         : t === "bills" ? renderBillsTab()
         : t === "goals" ? renderGoalsTab()
         : t === "tasks" ? renderTasksTab()
@@ -2389,6 +2625,30 @@
     if (fab) fab.onclick = openQuickAddPicker;
     const topSync = document.getElementById("btn-top-sync");
     if (topSync) topSync.onclick = syncNow;
+    const bannerRetry = document.getElementById("btn-banner-retry");
+    if (bannerRetry) bannerRetry.onclick = async () => { await fetchHealth(); if (state.connState === "online") await syncNow(); render(); };
+    const openAllData = document.getElementById("btn-open-all-data");
+    if (openAllData) openAllData.onclick = () => { state.tab = "data"; render(); };
+    const dataSearch = document.getElementById("m-data-search");
+    if (dataSearch) dataSearch.oninput = () => {
+      state.dataSearch = dataSearch.value;
+      const pos = dataSearch.selectionStart || dataSearch.value.length;
+      render();
+      const next = document.getElementById("m-data-search");
+      if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
+    };
+    document.querySelectorAll("[data-open-tbl]").forEach((b) => {
+      b.onclick = () => openTableInspectorSheet(b.dataset.openTbl, b.dataset.openTblLbl);
+    });
+    const moreHb = document.getElementById("btn-more-heartbeat");
+    if (moreHb) moreHb.onclick = async () => {
+      const ok = await fetchHealth();
+      await checkOfflineReadiness();
+      toast(ok ? `Server online (${state.heartbeatMs} ms)` : (state.connState === "offline" ? "No internet connection" : `Server unreachable: ${state.connErr}`), !ok);
+      render();
+    };
+    const moreRq = document.getElementById("btn-more-retry-q");
+    if (moreRq) moreRq.onclick = async () => { await fetchHealth(); await syncNow(); await checkOfflineReadiness(); render(); };
     const emptySync = document.getElementById("btn-empty-sync");
     if (emptySync) emptySync.onclick = () => pullLatestFromServer({ force: true });
     const confBtn = document.getElementById("btn-open-conflict");
@@ -2527,7 +2787,17 @@
 
   async function boot() {
     registerSW();
+    await checkOfflineReadiness();
     await fetchHealth();
+    if (!window.__llHbTimer) {
+      window.__llHbTimer = setInterval(async () => {
+        if (document.visibilityState === "visible" && state.screen === "app") {
+          const prev = state.connState;
+          await fetchHealth();
+          if (state.connState !== prev) render();
+        }
+      }, 45000);
+    }
     try {
       const savedAuth = await Store.getAuth();
       if (!savedAuth || !savedAuth.token) { state.screen = "auth"; render(); return; }

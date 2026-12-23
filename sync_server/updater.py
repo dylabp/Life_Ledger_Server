@@ -320,12 +320,10 @@ def init_git_repo(store: SyncStore, branch: str = "") -> dict[str, Any]:
         raise RuntimeError(_short_git_err(fr, "Failed to fetch from GitHub."))
     br = _detect_remote_branch(req_br)
     _clear_pycache()
-    chk = _git(["checkout", "-B", br], timeout=30)
-    if chk.returncode != 0:
-        # Handle fresh git init over existing ZIP/Cloud files without dumping huge untracked errors
-        sym = _git(["symbolic-ref", "HEAD", f"refs/heads/{br}"])
-        if sym.returncode != 0:
-            raise RuntimeError(_short_git_err(chk, f"Failed to create local branch {br}."))
+    # Point HEAD directly at the branch and reset hard — avoids EVERY "untracked working tree files" checkout abort
+    sym = _git(["symbolic-ref", "HEAD", f"refs/heads/{br}"])
+    if sym.returncode != 0:
+        raise RuntimeError(_short_git_err(sym, f"Failed to select branch {br}."))
     rst = _git(["reset", "--hard", f"origin/{br}"], timeout=30)
     if rst.returncode != 0:
         raise RuntimeError(_short_git_err(rst, f"Failed to sync worktree to origin/{br}."))
@@ -358,9 +356,8 @@ def pull_latest(store: SyncStore, branch: str = "", force_clean: bool = False) -
     _prepare_clean_worktree(force_clean=force_clean)
     chk = _git(["checkout", br])
     if chk.returncode != 0:
-        chk = _git(["checkout", "-B", br, f"origin/{br}"])
-    if chk.returncode != 0:
-        if force_clean:
+        err_txt = (chk.stderr or chk.stdout or "").lower()
+        if force_clean or "untracked working tree files" in err_txt:
             _git(["symbolic-ref", "HEAD", f"refs/heads/{br}"])
             rst = _git(["reset", "--hard", f"origin/{br}"], timeout=30)
             if rst.returncode != 0:
