@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.9.0";
+  const PWA_VERSION = "3.10.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -131,10 +131,49 @@
   const CASH_TYPES = new Set(["checking", "savings", "deposit", "cash"]);
 
   const FOCUS_PRESETS = {
-    all: {
-      label: "All-Around Hub",
+    divisions: {
+      group: "main",
+      label: "Divisions Home",
+      icon: "⊞",
+      desc: "Default main layout — choose a life division first",
+      tabs: [
+        ["divisions", "⊞", "Divisions"],
+        ["today", "☀", "Today"],
+        ["data", "🗂", "Data"],
+        ["more", "⋯", "More"],
+      ],
+    },
+    div_hybrid: {
+      group: "hybrid",
+      label: "Divisions + Hub Mix",
       icon: "✦",
-      desc: "Finance, tasks, shopping & health together",
+      desc: "Divisions starting point plus Today, Money & Shop tabs",
+      tabs: [
+        ["divisions", "⊞", "Divisions"],
+        ["today", "☀", "Today"],
+        ["money", "◈", "Money"],
+        ["shopping", "🛒", "Shop"],
+        ["more", "⋯", "More"],
+      ],
+    },
+    div_sports: {
+      group: "hybrid",
+      label: "Divisions + Sports Mix",
+      icon: "🏅",
+      desc: "Divisions starting point plus Disc Golf, Running & Health",
+      tabs: [
+        ["divisions", "⊞", "Divisions"],
+        ["dg_rounds", "🥏", "Rounds"],
+        ["run_log", "🏃", "Runs"],
+        ["wellness", "♥", "Health"],
+        ["more", "⋯", "More"],
+      ],
+    },
+    all: {
+      group: "classic",
+      label: "All-Around Hub",
+      icon: "☀",
+      desc: "Classic flat hub without Divisions (Today, Money, Shop, Tasks)",
       tabs: [
         ["today", "☀", "Today"],
         ["money", "◈", "Money"],
@@ -143,21 +182,11 @@
         ["more", "⋯", "More"],
       ],
     },
-    divisions: {
-      label: "Divisions Home",
-      icon: "⊞",
-      desc: "Choose a life division first (like desktop Simple Home)",
-      tabs: [
-        ["divisions", "⊞", "Divisions"],
-        ["today", "☀", "Today"],
-        ["data", "🗂", "Data"],
-        ["more", "⋯", "More"],
-      ],
-    },
     finance: {
+      group: "classic",
       label: "Finance App",
       icon: "💰",
-      desc: "Balances, spending, bills & goals",
+      desc: "Dedicated money view (Overview, Accounts, Bills, Goals)",
       tabs: [
         ["today", "◈", "Overview"],
         ["money", "⇄", "Accounts"],
@@ -167,9 +196,10 @@
       ],
     },
     disc_golf: {
+      group: "classic",
       label: "Disc Golf App",
       icon: "🥏",
-      desc: "Rounds, hole-by-hole scoring, courses, teammates & bag",
+      desc: "Dedicated rounds, bag, courses, teammates & stats",
       tabs: [
         ["dg_rounds", "🥏", "Rounds"],
         ["dg_bag", "🎒", "Bag"],
@@ -178,9 +208,10 @@
       ],
     },
     running: {
+      group: "classic",
       label: "Running App",
       icon: "🏃",
-      desc: "Runs, mileage, pace, shoes, buddies & PBs",
+      desc: "Dedicated runs, mileage, pace, shoes & PBs",
       tabs: [
         ["run_log", "🏃", "Runs"],
         ["run_shoes", "👟", "Shoes"],
@@ -189,9 +220,10 @@
       ],
     },
     health: {
+      group: "classic",
       label: "Health & Routines",
       icon: "♥",
-      desc: "Routines, timer, meds & daily wellness",
+      desc: "Dedicated routines, timer, meds & daily wellness",
       tabs: [
         ["today", "☀", "Today"],
         ["routines", "🔁", "Routines"],
@@ -201,9 +233,10 @@
       ],
     },
     desktop_all: {
+      group: "classic",
       label: "All Data Hub",
       icon: "🗂",
-      desc: "Every synced LifeLedger category in one place",
+      desc: "Classic data-first layout (Today, Data, Money, Tasks)",
       tabs: [
         ["today", "☀", "Today"],
         ["data", "🗂", "Data"],
@@ -213,6 +246,35 @@
       ],
     },
   };
+
+  function renderFocusPresetGroups(activeFocus, attrName, showBadges = true) {
+    const groups = [
+      ["main", "Main Starting Layout"],
+      ["hybrid", "Hybrid Mix (Divisions + Quick Tabs)"],
+      ["classic", "Alternatives (No Divisions)"],
+    ];
+    return groups.map(([gk, glbl]) => {
+      const items = Object.entries(FOCUS_PRESETS).filter(([, p]) => p.group === gk);
+      return `
+        <div class="m-an-subhdr" style="margin-top:8px">${esc(glbl)}</div>
+        <div class="m-focus-grid">
+          ${items.map(([k, pr]) => {
+            const pc = getPresetCfg(k);
+            const adv = pc.depth === "advanced" || pc.depth === "analyst";
+            return `
+              <button type="button" class="m-focus-card ${activeFocus === k ? "active" : ""}" ${attrName}="${k}">
+                <strong>${pr.icon} ${esc(pr.label)}</strong>
+                <span>${esc(pr.desc)}</span>
+                ${showBadges ? `<div style="display:flex;gap:5px;margin-top:4px;flex-wrap:wrap">
+                  ${gk === "main" ? `<span class="m-pill blue" style="font-size:9px">Default</span>` : ""}
+                  <span class="m-pill ${adv ? "green" : "neutral"}" style="font-size:9px">${adv ? "Advanced" : "Basic"}</span>
+                  <span class="m-pill neutral" style="font-size:9px" data-open-preset-cfg="${k}">⚙ Options</span>
+                </div>` : ""}
+              </button>`;
+          }).join("")}
+        </div>`;
+    }).join("");
+  }
 
   const ALL_MOBILE_TABS = [
     ["today", "☀", "Today"],
@@ -313,6 +375,8 @@
   const PRESET_DEFAULT_CFG = {
     all: { depth: "basic", show_cashflow: true, show_bills_due: true, show_routines: true },
     divisions: { depth: "basic", show_badges: true, show_quick_bar: true },
+    div_hybrid: { depth: "basic", show_badges: true, show_quick_bar: true },
+    div_sports: { depth: "advanced", show_badges: true, show_quick_bar: true },
     finance: { depth: "basic", show_cashflow: true, show_top_cats: true, show_debt_ratio: true, show_bill_forecasts: true, show_goal_topups: true },
     disc_golf: { depth: "advanced", show_flight: true, show_stability: true, show_courses: true, show_leaderboard: true, show_scorecards: true, show_weather: true },
     running: { depth: "advanced", show_weekly_chart: true, show_pace_trend: true, show_shoe_alerts: true, show_riegel: true, show_hr_fields: true, show_teammates: true },
@@ -365,9 +429,9 @@
     bioUnlocked: false,
     bioErr: "",
     hiddenAt: 0,
-    focus: FOCUS_PRESETS[readPref("focus", "all")] ? readPref("focus", "all") : "all",
+    focus: FOCUS_PRESETS[readPref("focus", "divisions")] ? readPref("focus", "divisions") : "divisions",
     mode: MODE_LIST.includes(readPref("mode", "basic")) ? readPref("mode", "basic") : "basic",
-    tab: "today",
+    tab: "divisions",
     authMode: "login",
     authMsg: "",
     authErr: "",
@@ -967,18 +1031,8 @@
         </div>
       </div>
       <div class="m-field">
-        <label>App Focus Theme</label>
-        <div class="m-focus-grid">
-          ${Object.entries(FOCUS_PRESETS).map(([k, p]) => {
-            const pc = getPresetCfg(k);
-            return `
-            <button type="button" class="m-focus-card ${state.focus === k ? "active" : ""}" data-mf-focus="${k}">
-              <strong>${p.icon} ${esc(p.label)}</strong>
-              <span>${esc(p.desc)}</span>
-              <span class="m-pill ${pc.depth === "advanced" || pc.depth === "analyst" ? "green" : "neutral"}" style="align-self:flex-start;margin-top:2px;font-size:9.5px">${pc.depth === "advanced" || pc.depth === "analyst" ? "Advanced" : "Basic"}</span>
-            </button>`;
-          }).join("")}
-        </div>
+        <label>App Focus Layout</label>
+        ${renderFocusPresetGroups(state.focus, "data-mf-focus", false)}
       </div>
       <button type="button" class="m-btn sm" id="mf-edit-nav">🧭 Customize Bottom Navigation Bar…</button>
       <button type="button" class="m-btn primary" id="mf-done">Done</button>
@@ -2998,6 +3052,7 @@
           <div class="m-header-sub">${esc(preset.label)} • ${esc((state.auth && state.auth.username) || "")}</div>
         </div>
         <div class="m-header-actions">
+          ${state.tab !== "divisions" && readPref("hide_div_btn", "0") !== "1" ? `<button type="button" class="m-mode-chip" id="btn-hdr-div" title="Back to Divisions Home">⊞</button>` : ""}
           <button type="button" class="m-mode-chip" id="btn-mode-chip" title="Preset Basic/Advanced &amp; Focus Settings">⚙ ${esc(curDepth)}</button>
           <button type="button" class="m-sync-chip" id="btn-top-sync"><span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span></button>
         </div>
@@ -3015,8 +3070,10 @@
         <div class="m-field"><label>Your Name</label><input class="m-input" name="userName" value="${esc((state.auth && state.auth.username) || "You")}" required /></div>
         <div class="m-field"><label>Starter Preset</label>
           <select class="m-select" name="preset">
-            <option value="all">✦ All-Around Hub (Checking + Groceries + Daily Reset)</option>
-            <option value="divisions">⊞ Divisions Home (Choose a Category First)</option>
+            <option value="divisions">⊞ Divisions Home (Default — Choose a Category First)</option>
+            <option value="div_hybrid">✦ Divisions + Hub Mix (Divisions + Today/Money/Shop)</option>
+            <option value="div_sports">🏅 Divisions + Sports Mix (Divisions + Disc Golf/Running)</option>
+            <option value="all">☀ All-Around Hub (Classic, No Divisions)</option>
             <option value="finance">💰 Finance Starter (Checking + Categories + Rules)</option>
             <option value="disc_golf">🥏 Disc Golf Tracker</option>
             <option value="running">🏃 Running Log</option>
@@ -3785,6 +3842,8 @@
     if (state.activeDivision) {
       const div = DIVISIONS.find((d) => d.key === state.activeDivision);
       if (div) {
+        const branchMap = { Finance: "finance", "Disc Golf": "disc_golf", Running: "running", "Health & Routines": "health", "Tasks & Life": "all" };
+        const branchKey = branchMap[div.key];
         return `
           <div class="m-card m-card-hero">
             <div style="display:flex;align-items:center;gap:12px">
@@ -3795,6 +3854,7 @@
                 <div class="m-muted" style="font-size:11.5px">${esc(div.stat)} • ${esc(div.meta)}</div>
               </div>
             </div>
+            ${branchKey ? `<button type="button" class="m-btn sm" style="margin-top:4px" data-branch-focus="${branchKey}">Switch to Dedicated ${esc(div.key)} Layout →</button>` : ""}
           </div>
           <div class="m-card">
             <div class="m-card-title"><span>Choose a Tool</span></div>
@@ -4441,25 +4501,11 @@
           <button type="button" class="m-btn primary sm" id="btn-more-nav-edit">Customize Bottom Tabs…</button>
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>🎯 Choose Your App Focus</span></div>
-          <div class="m-row-sub">Pick what kind of app LifeLedger feels like on your phone. Each preset has its own Basic or Advanced view.</div>
-          <div class="m-focus-grid">
-            ${Object.entries(FOCUS_PRESETS).map(([k, pr]) => {
-              const pc = getPresetCfg(k);
-              const adv = pc.depth === "advanced" || pc.depth === "analyst";
-              return `
-              <button type="button" class="m-focus-card ${state.focus === k ? "active" : ""}" data-more-focus="${k}">
-                <strong>${pr.icon} ${esc(pr.label)}</strong>
-                <span>${esc(pr.desc)}</span>
-                <div style="display:flex;gap:5px;margin-top:4px">
-                  <span class="m-pill ${adv ? "green" : "neutral"}" style="font-size:9px">${adv ? "Advanced" : "Basic"}</span>
-                  <span class="m-pill neutral" style="font-size:9px" data-open-preset-cfg="${k}">⚙ Options</span>
-                </div>
-              </button>`;
-            }).join("")}
-          </div>
+          <div class="m-card-title"><span>🎯 Layouts (Branching from Divisions)</span></div>
+          <div class="m-row-sub">Start from <strong>Divisions Home</strong>, pick a Hybrid Mix, or switch to a classic layout without Divisions.</div>
+          ${renderFocusPresetGroups(state.focus, "data-more-focus", true)}
           ${sAdv ? `
-            <div class="m-field" style="margin-top:6px"><label>Global Data Depth</label>
+            <div class="m-field" style="margin-top:8px"><label>Global Data Depth</label>
               <div class="m-mode-bar">
                 ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-more-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
               </div>
@@ -4559,6 +4605,7 @@
             </div>
           </div>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_fab" ${readPref("hide_fab", "0") === "1" ? "checked" : ""} /><span>Hide floating + button</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_div_btn" ${readPref("hide_div_btn", "0") === "1" ? "checked" : ""} /><span>Hide header ⊞ Divisions button</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom bar</span></label>
         </div>
         ${sAdv ? `
@@ -4979,6 +5026,20 @@
     });
     const modeChip = document.getElementById("btn-mode-chip");
     if (modeChip) modeChip.onclick = openModeFocusSheet;
+    const hdrDiv = document.getElementById("btn-hdr-div");
+    if (hdrDiv) hdrDiv.onclick = () => { state.activeDivision = ""; state.tab = "divisions"; render(); };
+    document.querySelectorAll("[data-branch-focus]").forEach((b) => {
+      b.onclick = () => {
+        const fk = b.dataset.branchFocus;
+        state.focus = fk;
+        savePref("focus", fk);
+        state.activeDivision = "";
+        const pr = FOCUS_PRESETS[fk];
+        state.tab = pr ? pr.tabs[0][0] : "today";
+        toast(`Switched to ${pr ? pr.label : fk} layout`);
+        render();
+      };
+    });
     const fab = document.getElementById("btn-m-fab");
     if (fab) fab.onclick = openQuickAddPicker;
     const topSync = document.getElementById("btn-top-sync");
@@ -5473,7 +5534,14 @@
       b.onclick = () => { state.mode = b.dataset.moreMode; savePref("mode", state.mode); render(); };
     });
     document.querySelectorAll("[data-more-focus]").forEach((b) => {
-      b.onclick = () => { state.focus = b.dataset.moreFocus; savePref("focus", state.focus); ensureValidTab(); render(); };
+      b.onclick = () => {
+        state.focus = b.dataset.moreFocus;
+        savePref("focus", state.focus);
+        const pr = FOCUS_PRESETS[state.focus];
+        if (pr) state.tab = pr.tabs[0][0];
+        toast(`Layout: ${pr ? pr.label : state.focus}`);
+        render();
+      };
     });
 
     const ms = document.getElementById("btn-more-sync");
