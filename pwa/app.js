@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.4.0";
+  const PWA_VERSION = "4.5.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1721,6 +1721,19 @@
       if (sched === "midday") maybeFire("ci_l", getCiSetting("checkin_midday_time", "12:30"), "Lunch Check-In", "Quick midday check-in (and last night's sleep if missed).");
       if (sched === "evening" || sched === "split" || sched === "custom") maybeFire("ci_e", getCiSetting("checkin_reminder_time", "20:00"), "Evening Check-In", "Wrap up water, steps, shift hours & notes.");
     }
+    // Auto medication-time check-ins: fire even if a med is the ONLY thing due at that time
+    if (readPref("checkin_auto_meds", "1") === "1" && readPref("notif_meds", "1") === "1") {
+      const mLogsToday = tbl("medication_logs").filter((l) => String(l.log_date || l.date || "").slice(0, 10) === td);
+      tbl("medications").filter((m) => m.active !== 0 && m.is_active !== 0 && isMedDueToday(m)).forEach((m) => {
+        const done = mLogsToday.some((l) => medLogMatches(l, m.id) && (l.status === "taken" || l.status === "skipped"));
+        if (done) return;
+        const times = String(m.times_of_day || "").split(",").map((s) => s.trim()).filter((s) => /^\d{1,2}:\d{2}$/.test(s));
+        times.forEach((tm) => {
+          const padTm = tm.length === 4 ? "0" + tm : tm;
+          maybeFire(`med_${m.id}_${padTm}`, padTm, `💊 Med Check-In: ${m.name}`, `${m.dosage_display || m.dosage || "Scheduled dose"} due at ${padTm}`);
+        });
+      });
+    }
   }
 
   function openCheckinSheet() {
@@ -1735,11 +1748,32 @@
     const sleepMissing = curW.sleep_hours == null || curW.sleep_hours === "";
     const sleepLabel = isAfternoonOrEve && sleepMissing ? "Sleep — last night (hrs)" : "Sleep (hrs)";
     const periodBadge = hr < 12 ? "Morning" : hr < 16 ? "Midday / Lunch" : "Evening";
+    const autoMeds = readPref("checkin_auto_meds", "1") === "1";
+    const dueMeds = autoMeds ? tbl("medications").filter((m) => m.active !== 0 && m.is_active !== 0 && isMedDueToday(m)) : [];
+    const mLogsTd = tbl("medication_logs").filter((l) => String(l.log_date || l.date || "").slice(0, 10) === td);
+    const customPrompts = String(readPref("checkin_custom_items", "") || "").split(/\n|,/).map((s) => s.trim()).filter(Boolean);
+    const medsCiHtml = dueMeds.length
+      ? `<div class="m-card" style="padding:10px;gap:6px">
+          <div style="font-size:12px;font-weight:700">💊 Medications Due Today (${dueMeds.length})</div>
+          ${dueMeds.map((m) => {
+            const st = (mLogsTd.find((l) => medLogMatches(l, m.id)) || {}).status || "";
+            return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px">
+              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>${esc(m.name)}</strong>${m.times_of_day ? ` <span class="m-muted">${esc(String(m.times_of_day).split(",")[0].trim())}</span>` : ""}</span>
+              <span style="display:flex;gap:4px;flex-shrink:0">
+                <button type="button" class="m-pill ${st === "taken" ? "green" : "neutral"}" style="border:none;cursor:pointer" data-ci-med="${esc(m.id)}|taken">${st === "taken" ? "Taken ✓" : "Take"}</button>
+                ${st !== "taken" ? `<button type="button" class="m-pill ${st === "skipped" ? "amber" : "neutral"}" style="border:none;cursor:pointer" data-ci-med="${esc(m.id)}|skipped">Skip</button>` : ""}
+              </span>
+            </div>`;
+          }).join("")}
+        </div>`
+      : "";
     openSheet(`
       <h3>✓ Daily Check-In <span class="m-pill neutral" style="font-size:10px;vertical-align:middle">${esc(periodBadge)}</span></h3>
       <div class="m-banner ok">Today's spending so far: <strong>${money(spent)}</strong></div>
+      ${medsCiHtml}
       ${isAfternoonOrEve && sleepMissing && fields.has("sleep") ? `<div class="m-muted" style="font-size:11.5px;margin-top:-4px">Tip: sleep wasn't logged earlier today — enter <strong>last night's</strong> hours slept below.</div>` : ""}
       <form id="m-ci-form" style="display:flex;flex-direction:column;gap:10px">
+        ${customPrompts.length ? `<div class="m-field"><label>Custom Check-In Prompts</label><div style="display:flex;flex-direction:column;gap:4px">${customPrompts.map((p, i) => `<label class="m-toggle-row" style="padding:5px 8px"><input type="checkbox" class="m-row-check" name="ci_custom_${i}" ${curC["custom_" + i] ? "checked" : ""} /><span>${esc(p)}</span></label>`).join("")}</div></div>` : ""}
         ${(fields.has("sleep") || fields.has("water")) ? `<div class="m-grid-2">
           ${fields.has("sleep") ? `<div class="m-field"><label>${esc(sleepLabel)}</label><input class="m-input" type="number" step="0.1" name="sleep_hours" value="${esc(curW.sleep_hours ?? "")}" placeholder="7.5" /></div>` : ""}
           ${fields.has("water") ? `<div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(curW.water_oz ?? "")}" placeholder="64" /></div>` : ""}
@@ -1758,6 +1792,13 @@
       </form>
     `);
     document.getElementById("mci-cancel").onclick = closeSheet;
+    document.querySelectorAll("[data-ci-med]").forEach((btn) => {
+      btn.onclick = async () => {
+        const [mid, st] = btn.dataset.ciMed.split("|");
+        await logMedDose(mid, st);
+        openCheckinSheet();
+      };
+    });
     document.getElementById("m-ci-form").onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
@@ -5225,8 +5266,7 @@
             </div>
             <div class="m-field"><label>Corners</label><div class="m-seg-row">${[["6", "Sharp"], ["12", "Soft"], ["16", "Round"], ["24", "Pill"]].map(([v, lbl]) => `<button type="button" class="${readPref("radius", "16") === v ? "active" : ""}" data-pref-radius="${v}">${lbl}</button>`).join("")}</div></div>
             <div class="m-field"><label>Font</label><div class="m-seg-row">${[["system", "Sans"], ["rounded", "Round"], ["serif", "Serif"], ["mono", "Mono"]].map(([v, lbl]) => `<button type="button" class="${readPref("font_family", "system") === v ? "active" : ""}" data-pref-font="${v}">${lbl}</button>`).join("")}</div></div>
-            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_sub" ${readPref("hide_sub", "0") === "1" ? "checked" : ""} /><span>Hide header subtitle</span></label>
-            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_rev" ${readPref("hide_rev", "0") === "1" ? "checked" : ""} /><span>Hide sync badge in header</span></label>
+            <div class="m-muted" style="font-size:11px">Header, FAB &amp; nav-label visibility toggles live cleanly in <strong>Advanced Preferences</strong> (no duplicates).</div>
             <div class="m-field"><label>Background Gradient / Image URL</label><input class="m-input" id="m-bg-image" value="${esc(readPref("bg_image", ""))}" placeholder="e.g. linear-gradient(#0b1e13, #070a0f)" /></div>
             <div class="m-field"><label>Custom CSS Override</label><textarea class="m-textarea" id="m-custom-css" style="font-family:ui-monospace,monospace;font-size:12px;min-height:66px">${esc(readPref("custom_css", ""))}</textarea></div>
             <div class="m-btn-row">
@@ -5280,6 +5320,10 @@
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
                 ${fieldOpts.map(([k, lbl]) => `<label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check ci-fld-cb" value="${k}" ${fSet.has(k) ? "checked" : ""} /><span>${esc(lbl)}</span></label>`).join("")}
               </div>
+            </div>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="checkin_auto_meds" ${readPref("checkin_auto_meds", "1") === "1" ? "checked" : ""} /><span>Auto-create Medication Check-Ins (even if it's the only item at that time)</span></label>
+            <div class="m-field"><label>Custom Check-In Questions (comma or newline separated)</label>
+              <input class="m-input" name="checkin_custom_items" id="inp-ci-custom" value="${esc(readPref("checkin_custom_items", ""))}" placeholder="e.g. Took creatine?, Stretched today?, Highlight?" />
             </div>
             <button type="submit" class="m-btn primary sm">Save Check-In Settings</button>
           </form>
@@ -5368,6 +5412,7 @@
             <button type="button" class="m-btn sm" id="btn-more-check-upd">✨ Check Update</button>
           </div>
           <label class="m-toggle-row"><input type="checkbox" id="chk-stay-signed-in" ${stay ? "checked" : ""} /><span>Keep me signed in on this phone</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_update_popup" ${readPref("hide_update_popup", "0") === "1" ? "checked" : ""} /><span>Don't show update pop-up on launch</span></label>
           <div class="m-btn-row">
             <button type="button" class="m-btn sm" id="btn-more-export">⬇ Export Backup</button>
             <button type="button" class="m-btn sm" id="btn-more-lock">🔒 Lock App</button>
@@ -6582,6 +6627,8 @@
         savePref("checkin_midday_time", f.checkin_midday_time.value || "12:30");
         savePref("checkin_reminder_time", f.checkin_reminder_time.value || "20:00");
         savePref("checkin_fields", fieldsVal || "sleep,mood,reflection");
+        const custEl = document.getElementById("inp-ci-custom");
+        if (custEl) savePref("checkin_custom_items", custEl.value.trim());
         toast("Check-In settings saved ✓");
         render();
       };
@@ -6790,6 +6837,32 @@
     } catch {}
   }
 
+  function openUpdatePopup(remoteVer) {
+    if (readPref("hide_update_popup", "0") === "1") return;
+    if (window.__llUpdShown) return;
+    window.__llUpdShown = true;
+    openSheet(`
+      <h3>✨ Update Available</h3>
+      <div class="m-banner ok">A newer version of LifeLedger Mobile (<strong>v${esc(remoteVer)}</strong>) is ready on your server (you're on <strong>v${PWA_VERSION}</strong>).</div>
+      <div class="m-muted" style="font-size:12px">Updating reloads the app shell only — all of your encrypted local data stays completely safe.</div>
+      <div class="m-btn-row">
+        <button type="button" class="m-btn primary" id="m-upd-go">Update Now</button>
+        <button type="button" class="m-btn" id="m-upd-ignore">Ignore</button>
+      </div>
+      <button type="button" class="m-btn sm" id="m-upd-never">Don't Show Again</button>
+    `);
+    document.getElementById("m-upd-go").onclick = async () => {
+      if (state.swReg) await state.swReg.update().catch(() => {});
+      window.location.reload();
+    };
+    document.getElementById("m-upd-ignore").onclick = closeSheet;
+    document.getElementById("m-upd-never").onclick = () => {
+      savePref("hide_update_popup", "1");
+      closeSheet();
+      toast("Update pop-up muted (re-enable in Account & Security).");
+    };
+  }
+
   async function boot() {
     registerSW();
     await checkOfflineReadiness();
@@ -6818,7 +6891,10 @@
           if (navigator.onLine) {
             pullLatestFromServer({ silent: true }); fetchDevices(); pollServerNotifications();
             if (state.serverHealth && state.serverHealth.pwa_version && state.serverHealth.pwa_version !== PWA_VERSION) {
-              state.updateAvailable = true; render();
+              state.updateAvailable = true;
+              render();
+              if (readPref("notif_updates", "1") === "1") sendMobileNotification("LifeLedger Update Available", `Version v${state.serverHealth.pwa_version} is ready.`);
+              openUpdatePopup(state.serverHealth.pwa_version);
             }
           }
           return;

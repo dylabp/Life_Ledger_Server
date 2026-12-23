@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.5.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.5.0 — Bundle Mobile PWA v4.5.0 (Auto Med Check-Ins, Update Popup & Settings Cleanup)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v4.5.0 (/m/) with unified Daily Check-In (meds due today + auto med-time alerts + custom prompts), launch update pop-up (Update / Ignore / Don't Show Again), and de-duplicated settings.",
+        ],
+    },
+    {
         "version": "2.4.0",
         "date": "2026-12-23",
         "channel": "release",
