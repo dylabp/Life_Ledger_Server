@@ -100,7 +100,7 @@
       { key: "has_started_fresh", value: "true" },
       { key: "shopping_simple_mode", value: opts.simpleShopping ? "true" : "false" },
     ];
-    if (preset === "all" || preset === "finance" || startBal > 0) {
+    if (preset === "all" || preset === "finance" || preset === "no_workout" || preset === "essentials" || startBal > 0) {
       tables.accounts.push({ id: 1, name: "Checking", type: "checking", balance: Math.round(startBal * 100) / 100, is_demo: 0 });
     }
     tables.shopping_lists.push({ id: 1, name: "Groceries", icon: "🛒", store: "", color_hex: "#00c805", is_active: 1, sort_order: 0, is_demo: 0 });
@@ -111,7 +111,7 @@
     }
     return {
       app: "LifeLedger",
-      schema_version: 21,
+      schema_version: 25,
       exported_at: new Date().toISOString(),
       tables,
     };
@@ -232,7 +232,7 @@
     t.reminder_lists = [{ id: 1, name: "Inbox", icon: "☑", color_hex: "#3b82f6", sort_order: 0, is_demo: 1 }];
     return {
       app: "LifeLedger",
-      schema_version: 21,
+      schema_version: 25,
       exported_at: new Date().toISOString(),
       tables: t,
     };

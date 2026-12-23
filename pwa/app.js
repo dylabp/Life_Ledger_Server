@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.18.0";
+  const PWA_VERSION = "3.19.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -129,7 +129,12 @@
     document.documentElement.setAttribute("data-theme", valid);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute("content", valid === "light" ? "#f4f6f9" : valid === "catppuccin" ? "#1e1e2e" : valid === "midnight" ? "#060b18" : "#0b0f14");
+      const tcol = (valid === "light" || valid === "apple_frosted" || valid === "ocean_breeze") ? "#f4f6f9"
+        : valid === "paper_sepia" ? "#f4efe6"
+        : valid === "catppuccin" ? "#1e1e2e"
+        : valid === "midnight" ? "#060b18"
+        : "#0b0f14";
+      metaTheme.setAttribute("content", tcol);
     }
     applyAppearancePrefs();
     return valid;
@@ -193,10 +198,10 @@
       ],
     },
     all: {
-      group: "classic",
-      label: "All-Around Hub",
+      group: "everyday",
+      label: "All-Around Life",
       icon: "◈",
-      desc: "Today, Money, Shop & Tasks",
+      desc: "Today, Money, Shop, Tasks & More",
       tabs: [
         ["today", "☀", "Today"],
         ["money", "◈", "Money"],
@@ -205,9 +210,35 @@
         ["more", "⋯", "More"],
       ],
     },
+    no_workout: {
+      group: "everyday",
+      label: "Everyday (No Workouts)",
+      icon: "🧘",
+      desc: "Clean everyday hub — hides Running, Disc Golf & Workouts",
+      tabs: [
+        ["today", "☀", "Today"],
+        ["money", "◈", "Money"],
+        ["shopping", "🛒", "Shop"],
+        ["tasks", "☑", "Tasks"],
+        ["more", "⋯", "More"],
+      ],
+    },
+    essentials: {
+      group: "everyday",
+      label: "Essentials (No Vault Lock)",
+      icon: "📋",
+      desc: "Simple accounts, bills, notes & reminders without extra vault prompts",
+      tabs: [
+        ["today", "☀", "Today"],
+        ["money", "◈", "Money"],
+        ["tasks", "☑", "Tasks"],
+        ["shopping", "🛒", "Shop"],
+        ["more", "⋯", "More"],
+      ],
+    },
     finance: {
       group: "classic",
-      label: "Finance App",
+      label: "Finance",
       icon: "💰",
       desc: "Dedicated money view (Overview, Accounts, Bills, Goals)",
       tabs: [
@@ -215,30 +246,6 @@
         ["money", "⇄", "Accounts"],
         ["bills", "↻", "Bills"],
         ["goals", "◎", "Goals"],
-        ["more", "⋯", "More"],
-      ],
-    },
-    disc_golf: {
-      group: "classic",
-      label: "Disc Golf App",
-      icon: "🥏",
-      desc: "Dedicated rounds, bag, courses, teammates & stats",
-      tabs: [
-        ["dg_rounds", "🥏", "Rounds"],
-        ["dg_bag", "🎒", "Bag"],
-        ["dg_pbs", "🏆", "Stats"],
-        ["more", "⋯", "More"],
-      ],
-    },
-    running: {
-      group: "classic",
-      label: "Running App",
-      icon: "🏃",
-      desc: "Dedicated runs, mileage, pace, shoes & PBs",
-      tabs: [
-        ["run_log", "🏃", "Runs"],
-        ["run_shoes", "👟", "Shoes"],
-        ["run_pbs", "🏆", "PBs"],
         ["more", "⋯", "More"],
       ],
     },
@@ -255,16 +262,40 @@
         ["more", "⋯", "More"],
       ],
     },
-    desktop_all: {
+    disc_golf: {
       group: "classic",
-      label: "Classic Hub",
-      icon: "🗂",
-      desc: "Today, Money, Tasks & Shop (Data lives inside More)",
+      label: "Disc Golf",
+      icon: "🥏",
+      desc: "Dedicated rounds, bag, courses, teammates & stats",
       tabs: [
-        ["today", "☀", "Today"],
-        ["money", "◈", "Money"],
-        ["tasks", "☑", "Tasks"],
-        ["shopping", "🛒", "Shop"],
+        ["dg_rounds", "🥏", "Rounds"],
+        ["dg_bag", "🎒", "Bag"],
+        ["dg_pbs", "🏆", "Stats"],
+        ["more", "⋯", "More"],
+      ],
+    },
+    running: {
+      group: "classic",
+      label: "Running",
+      icon: "🏃",
+      desc: "Dedicated runs, mileage, pace, shoes & PBs",
+      tabs: [
+        ["run_log", "🏃", "Runs"],
+        ["run_shoes", "👟", "Shoes"],
+        ["run_pbs", "🏆", "PBs"],
+        ["more", "⋯", "More"],
+      ],
+    },
+    sports: {
+      group: "classic",
+      label: "Running & Disc Golf",
+      icon: "🏅",
+      desc: "Combined Running & Disc Golf tracker (Runs, Rounds, Bag, PBs)",
+      tabs: [
+        ["run_log", "🏃", "Runs"],
+        ["dg_rounds", "🥏", "Rounds"],
+        ["dg_bag", "🎒", "Bag"],
+        ["run_pbs", "🏆", "PBs"],
         ["more", "⋯", "More"],
       ],
     },
@@ -273,8 +304,9 @@
   function renderFocusPresetGroups(activeFocus, attrName, showBadges = true) {
     const groups = [
       ["main", "Main Starting Layout"],
-      ["hybrid", "Hybrid Mix (Home + Quick Tabs)"],
-      ["classic", "Direct Views (Skip Home Grid)"],
+      ["everyday", "All-Around & Everyday"],
+      ["classic", "Focused Single-Area Apps"],
+      ["hybrid", "Home Grid & Hybrids"],
     ];
     return groups.map(([gk, glbl]) => {
       const items = Object.entries(FOCUS_PRESETS).filter(([, p]) => p.group === gk);
@@ -454,12 +486,15 @@
 
   const PRESET_DEFAULT_CFG = {
     all: { depth: "basic", show_cashflow: true, show_bills_due: true, show_routines: true },
+    no_workout: { depth: "basic", show_cashflow: true, show_bills_due: true, show_routines: false },
+    essentials: { depth: "basic", show_cashflow: true, show_bills_due: true, show_routines: false },
     divisions: { depth: "basic", show_badges: true, show_quick_bar: true },
     div_hybrid: { depth: "basic", show_badges: true, show_quick_bar: true },
     div_sports: { depth: "advanced", show_badges: true, show_quick_bar: true },
     finance: { depth: "basic", show_cashflow: true, show_top_cats: true, show_debt_ratio: true, show_bill_forecasts: true, show_goal_topups: true },
     disc_golf: { depth: "advanced", show_flight: true, show_stability: true, show_courses: true, show_leaderboard: true, show_scorecards: true, show_weather: true },
     running: { depth: "advanced", show_weekly_chart: true, show_pace_trend: true, show_shoe_alerts: true, show_riegel: true, show_hr_fields: true, show_teammates: true },
+    sports: { depth: "advanced", show_flight: true, show_stability: true, show_courses: true, show_weekly_chart: true, show_pace_trend: true, show_shoe_alerts: true },
     health: { depth: "basic", show_timers: true, show_streaks: true, show_vitals_strip: true },
     desktop_all: { depth: "advanced" },
   };
@@ -659,8 +694,10 @@
   function openSheet(html) {
     const host = document.getElementById("m-modal-host");
     if (!host) return;
-    host.innerHTML = `<div class="m-sheet">${html}</div>`;
+    host.innerHTML = `<div class="m-sheet" role="dialog" aria-modal="true"><div class="m-sheet-close-bar"><button type="button" class="m-sheet-x" id="m-sheet-x-close" aria-label="Close">×</button></div>${html}</div>`;
     host.classList.remove("hidden");
+    const xBtn = document.getElementById("m-sheet-x-close");
+    if (xBtn) xBtn.onclick = closeSheet;
     host.onclick = (e) => { if (e.target === host) closeSheet(); };
   }
 
@@ -670,6 +707,12 @@
     host.classList.add("hidden");
     host.innerHTML = "";
   }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      const host = document.getElementById("m-modal-host");
+      if (host && !host.classList.contains("hidden")) closeSheet();
+    }
+  });
 
   async function api(path, opts = {}) {
     const headers = { "Content-Type": "application/json", "X-LifeLedger-Client": "mobile", ...(opts.headers || {}) };
@@ -3154,7 +3197,7 @@
     return map[t] || "LifeLedger";
   }
 
-  function renderHeader() {
+  function renderHeader(showBack = false) {
     const title = headerTitleForState();
     const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict") ? "err" : "";
     const chipTxt = state.syncBusy ? "…" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
@@ -3165,9 +3208,12 @@
       : "";
     return `
       <header class="m-header">
-        <div class="m-header-left">
-          <div class="m-header-title">${esc(title)}</div>
-          <div class="m-header-sub">${esc((state.auth && state.auth.username) || "LifeLedger")} • v${PWA_VERSION}</div>
+        <div class="m-header-left" style="display:flex;align-items:center;gap:6px">
+          ${showBack ? `<button type="button" class="m-hdr-back" id="btn-hdr-back" aria-label="Back">‹</button>` : ""}
+          <div style="min-width:0">
+            <div class="m-header-title">${esc(title)}</div>
+            <div class="m-header-sub">${esc((state.auth && state.auth.username) || "LifeLedger")} • v${PWA_VERSION}</div>
+          </div>
         </div>
         <div class="m-header-actions">
           <button type="button" class="m-sync-chip" id="btn-top-sync"><span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span></button>
@@ -3187,14 +3233,17 @@
         <div class="m-field"><label>Starter Preset</label>
           <select class="m-select" name="preset">
             <option value="daily">☀ Daily Focus (Default — Today, Shop, Tasks, Meds &amp; More)</option>
-            <option value="divisions">⊞ Home Grid (Choose a Life Area First)</option>
-            <option value="div_hybrid">✦ Home + Hub Mix (Home + Today, Money &amp; Shop)</option>
-            <option value="div_sports">🏅 Home + Sports Mix (Home + Disc Golf &amp; Running)</option>
-            <option value="all">☀ All-Around Hub (Direct Tabs)</option>
-            <option value="finance">💰 Finance Starter (Checking + Categories + Rules)</option>
+            <option value="all">◈ All-Around Life (Today, Money, Shop, Tasks)</option>
+            <option value="no_workout">🧘 Everyday (No Workouts — Hides Running &amp; Disc Golf)</option>
+            <option value="essentials">📋 Essentials (No Extra Vault Lock Prompts)</option>
+            <option value="finance">💰 Finance (Overview, Accounts, Bills, Goals)</option>
+            <option value="health">♥ Health &amp; Routines</option>
             <option value="disc_golf">🥏 Disc Golf Tracker</option>
             <option value="running">🏃 Running Log</option>
-            <option value="health">♥ Health &amp; Routines</option>
+            <option value="sports">🏅 Running &amp; Disc Golf Combined</option>
+            <option value="divisions">⊞ Home Grid (Choose a Life Area First)</option>
+            <option value="div_hybrid">✦ Home + Hub Mix</option>
+            <option value="div_sports">🏅 Home + Sports Mix</option>
             <option value="clean">🧱 Clean Slate (Blank, minimal)</option>
           </select>
         </div>
@@ -3276,7 +3325,8 @@
     const disSecSetting = (tbl("settings").find((r) => r.key === "disabled_sections") || {}).value || "";
     const sparkDisabled = String(disSecSetting).split(",").map((x) => x.trim()).includes("spark");
     const sparkRemSetting = (tbl("settings").find((r) => r.key === "my_day_remind_spark") || {}).value;
-    const sparkRemOn = !sparkDisabled && String(sparkRemSetting ?? "true").toLowerCase() !== "false";
+    const sparkHiddenByFocus = ["disc_golf", "running", "sports", "health"].includes(state.focus);
+    const sparkRemOn = !sparkDisabled && !sparkHiddenByFocus && String(sparkRemSetting ?? "true").toLowerCase() !== "false";
     const wkStartIso = (() => { const d = new Date(); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return d.toISOString().slice(0, 10); })();
     const sparkLoggedWk = tbl("spark_entries").some((e) => (e.week_end && e.week_end >= wkStartIso) || (e.week_start && e.week_start >= wkStartIso));
 
@@ -3302,7 +3352,7 @@
         <div class="m-card" style="border-left:4px solid var(--amber);padding:12px 14px">
           <div class="m-card-title"><span>⚡ Spark Weekly Log Reminder</span><span class="m-pill amber">This Week</span></div>
           <div class="m-row-sub">Remember to record this week's Walmart Spark mileage &amp; earnings (configure in Settings).</div>
-          <button type="button" class="m-btn sm" data-open-imp="stride">⇪ Import Stride / Spark</button>
+          <button type="button" class="m-btn sm" data-open-imp="stride">⇪ Import Spark</button>
         </div>
       ` : ""}
 
@@ -3444,7 +3494,7 @@
         ` : ""}
         ${filteredTxs.length ? filteredTxs.map((t) => {
           const isIn = ["income", "deposit", "refund"].includes(String(t.type || "").toLowerCase());
-          return `<div class="m-row" data-m-del-tx="${t.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(t.merchant || t.description || "Transaction")}</div><div class="m-row-sub">${esc(t.date || "")} • ${esc(t.category || "Other")}${adv && t.notes ? ` • ${esc(t.notes)}` : ""}</div></div><strong class="m-num ${isIn ? "m-pos" : "m-neg"}">${isIn ? "+" : "-"}${money(t.amount)}</strong></div>`;
+          return `<div class="m-row" data-m-tx-open="${t.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(t.merchant || t.description || "Transaction")}</div><div class="m-row-sub">${esc(t.date || "")} • ${esc(t.category || "Other")}${adv && t.notes ? ` • ${esc(t.notes)}` : ""}</div></div><strong class="m-num ${isIn ? "m-pos" : "m-neg"}">${isIn ? "+" : "-"}${money(t.amount)}</strong></div>`;
         }).join("") : `<div class="m-muted" style="font-size:13px">No matching transactions. Tap + Transaction to log one!</div>`}
       </div>
     `;
@@ -3977,7 +4027,7 @@
       { key: "Running", icon: "🏃", grad: "linear-gradient(135deg,#fc4c02,#c23b00)", stat: `${runs.reduce((a, r) => a + Number(r.distance_mi || 0), 0).toFixed(1)} mi`, meta: "Runs, shoes, pace, buddies & PBs", links: [["run_log", "Runs Log"], ["run_shoes", "Shoes"], ["run_pbs", "PBs & Charts"], ["__run_people", "👥 Buddies"]] },
       { key: "Health & Routines", icon: "♥", grad: "linear-gradient(135deg,#f43f5e,#be123c)", stat: `${medsAct} active meds`, meta: "Routines, timers, meds & wellness", links: [["routines", "Routines"], ["meds", "Medications"], ["wellness", "Wellness & Workouts"], ["__checkin", "✓ Daily Check-In"]] },
       { key: "Tasks & Life", icon: "☑", grad: "linear-gradient(135deg,#0a84ff,#0051c7)", stat: `${remsOpen} due • ${shopOpen} shop`, meta: "Reminders, shopping, notes & calendar", links: [["tasks", "Reminders & Notes"], ["shopping", "Shopping List"], ["today", "Today Hub"]] },
-      { key: "Work & School", icon: "🎓", grad: "linear-gradient(135deg,#6366f1,#4338ca)", stat: `${assignsOpen} homework`, meta: "Paystubs, Spark, shifts & school", links: [["data", "Browse Work & School"], ["__tbl:assignments", "📝 Assignments"], ["__tbl:paystubs", "🧾 Paystubs"], ["__tbl:spark_entries", "🚗 Spark / Stride"]] },
+      { key: "Work & School", icon: "🎓", grad: "linear-gradient(135deg,#6366f1,#4338ca)", stat: `${assignsOpen} homework`, meta: "Paystubs, Spark, shifts & school", links: [["data", "Browse Work & School"], ["__tbl:assignments", "📝 Assignments"], ["__tbl:paystubs", "🧾 Paystubs"], ["__tbl:spark_entries", "⚡ Spark Earnings"]] },
       { key: "Vehicles & Home", icon: "🚗", grad: "linear-gradient(135deg,#ef4444,#b91c1c)", stat: `${vehs} vehicle${vehs === 1 ? "" : "s"}`, meta: "Maintenance, odometer & upkeep", links: [["__tbl:vehicles", "🚙 Vehicles"], ["__tbl:vehicle_maintenance", "🔧 Maintenance"], ["__tbl:upkeep_items", "🏠 Home Upkeep"]] },
       { key: "Everything & Tools", icon: "∞", grad: "linear-gradient(135deg,#a855f7,#7e22ce)", stat: `${totalAll} total rows`, meta: "Full data scroll, analytics & vault", links: [["everything", "∞ Everything Page"], ["data", "🗂 All Categories"], ["analytics", "📊 Analytics"], ["__vault", "🔐 Safe & Vault"], ["__import", "⇪ Import Files"]] },
     ];
@@ -4018,14 +4068,16 @@
         ${dCfg.show_quick_bar !== false ? `
           <div class="m-chip-bar">
             <button type="button" class="m-chip active" id="btn-div-ci">✓ Check-In</button>
-            <button type="button" class="m-chip" id="btn-div-dg">+ Round</button>
-            <button type="button" class="m-chip" id="btn-div-run">+ Run</button>
+            ${state.focus === "no_workout" ? "" : `<button type="button" class="m-chip" id="btn-div-dg">+ Round</button><button type="button" class="m-chip" id="btn-div-run">+ Run</button>`}
             <button type="button" class="m-chip" data-m-tab="shopping">🛒 Shop</button>
           </div>
         ` : ""}
       </div>
       <div class="m-div-grid">
-        ${DIVISIONS.filter((d) => d.links.some(([t]) => t.startsWith("__") || !isTabDisabled(t))).map((d) => `
+        ${DIVISIONS.filter((d) => {
+          if (state.focus === "no_workout" && (d.key === "Disc Golf" || d.key === "Running")) return false;
+          return d.links.some(([t]) => t.startsWith("__") || !isTabDisabled(t));
+        }).map((d) => `
           <button type="button" class="m-div-card" data-open-div="${esc(d.key)}">
             <div class="m-div-ico" style="background:${d.grad}">${d.icon}</div>
             <div class="m-div-title">${esc(d.key)}</div>
@@ -4135,7 +4187,7 @@
     ]},
     { group: "Work & Gig", items: [
       ["jobs", "💼", "Jobs"], ["work_shifts", "🕒", "Work Shifts"], ["work_time_off", "🏖", "Time Off / PTO"],
-      ["paystubs", "🧾", "Paystubs"], ["spark_entries", "🚗", "Spark / Stride Weeks"],
+      ["paystubs", "🧾", "Paystubs"], ["spark_entries", "⚡", "Spark Earnings"],
     ]},
     { group: "School", items: [
       ["school_semesters", "🎓", "Semesters"], ["school_courses", "📚", "Courses"], ["assignments", "📝", "Assignments"],
@@ -4324,16 +4376,16 @@
       </div>
       <div class="m-grid-2">
         <button type="button" class="m-btn sm" id="dev-flush-sw">Flush SW Cache</button>
-        <button type="button" class="m-btn danger sm" id="dev-reset-ui">Reset UI Prefs</button>
+        <button type="button" class="m-btn danger sm" id="dev-reset-ui">↺ Reset Experimental &amp; UI</button>
       </div>
       <div class="m-card" style="padding:10px;gap:8px">
         <div class="m-card-title" style="font-size:13px"><span>🧪 Hidden &amp; Joke Tabs</span><span class="m-pill neutral">Off by default</span></div>
         <div class="m-grid-2">
-          <button type="button" class="m-btn sm ${getPref("anger_mgmt_enabled", "false") === "true" ? "primary" : ""}" id="dev-toggle-anger">🧘 Anger Mgmt: ${getPref("anger_mgmt_enabled", "false") === "true" ? "ON" : "OFF"}</button>
-          <button type="button" class="m-btn sm ${getPref("hunter_tracker_enabled", "false") === "true" ? "primary" : ""}" id="dev-toggle-hunter">🕵️ Hunter: ${getPref("hunter_tracker_enabled", "false") === "true" ? "ON" : "OFF"}</button>
+          <button type="button" class="m-btn sm ${readPref("anger_mgmt_enabled", "false") === "true" ? "primary" : ""}" id="dev-toggle-anger">🧘 Anger Mgmt: ${readPref("anger_mgmt_enabled", "false") === "true" ? "ON" : "OFF"}</button>
+          <button type="button" class="m-btn sm ${readPref("hunter_tracker_enabled", "false") === "true" ? "primary" : ""}" id="dev-toggle-hunter">🕵️ Hunter: ${readPref("hunter_tracker_enabled", "false") === "true" ? "ON" : "OFF"}</button>
         </div>
-        ${getPref("anger_mgmt_enabled", "false") === "true" ? `<button type="button" class="m-btn sm" id="dev-open-anger">🧘 Open Anger Management →</button>` : ""}
-        ${getPref("hunter_tracker_enabled", "false") === "true" ? `<button type="button" class="m-btn sm" id="dev-open-hunter">🕵️ Open Hunter Tracker (Joke) →</button>` : ""}
+        ${readPref("anger_mgmt_enabled", "false") === "true" ? `<button type="button" class="m-btn sm" id="dev-open-anger">🧘 Open Anger Management →</button>` : ""}
+        ${readPref("hunter_tracker_enabled", "false") === "true" ? `<button type="button" class="m-btn sm" id="dev-open-hunter">🕵️ Open Hunter Tracker (Joke) →</button>` : ""}
       </div>
       <div class="m-field">
         <label>Raw Snapshot Tables (${tableKeys.length})</label>
@@ -4352,13 +4404,13 @@
     document.getElementById("dev-sim-upd").onclick = () => { state.updateAvailable = true; closeSheet(); render(); };
     document.getElementById("dev-hb-now").onclick = async () => { await fetchHealth(); toast(`Heartbeat: ${state.connState} (${state.heartbeatMs}ms)`); openDevModeSheet(); };
     document.getElementById("dev-toggle-anger").onclick = () => {
-      const next = getPref("anger_mgmt_enabled", "false") === "true" ? "false" : "true";
+      const next = readPref("anger_mgmt_enabled", "false") === "true" ? "false" : "true";
       savePref("anger_mgmt_enabled", next);
       toast(next === "true" ? "Anger Management enabled!" : "Anger Management disabled.");
       openDevModeSheet();
     };
     document.getElementById("dev-toggle-hunter").onclick = () => {
-      const next = getPref("hunter_tracker_enabled", "false") === "true" ? "false" : "true";
+      const next = readPref("hunter_tracker_enabled", "false") === "true" ? "false" : "true";
       savePref("hunter_tracker_enabled", next);
       toast(next === "true" ? "Hunter Tracker enabled (Dev Mode only)!" : "Hunter Tracker disabled.");
       openDevModeSheet();
@@ -4372,7 +4424,7 @@
       toast("SW shell cache cleared — reload to re-cache.");
     };
     document.getElementById("dev-reset-ui").onclick = () => {
-      ["colors", "radius", "density", "font_scale", "dev_layout", "hide_fab", "hide_sub", "hide_rev", "hide_nav_lbl"].forEach((k) => {
+      ["colors", "radius", "density", "font_scale", "dev_layout", "app_layout", "card_gap", "card_pad", "font_family", "bg_image", "custom_css", "hide_fab", "hide_sub", "hide_rev", "hide_nav_lbl"].forEach((k) => {
         try { localStorage.removeItem("ll_m_" + k); } catch {}
       });
       applyAppearancePrefs();
@@ -4569,7 +4621,7 @@
 
   function openHunterSheet() {
     const logs = tbl("hunter_logs").slice().reverse();
-    const status = getPref("hunter_status", 'Definitely "5 minutes away"');
+    const status = readPref("hunter_status", 'Definitely "5 minutes away"');
     openSheet(`
       <div style="display:flex;justify-content:space-between;align-items:center">
         <h3 style="margin:0">🕵️ Hunter Tracker</h3>
@@ -4727,15 +4779,19 @@
             <span class="m-menu-chev">›</span>
           </button>` : ""}
         </div>
+        ${state.focus === "essentials" ? `
+        <div class="m-card" style="padding:10px 12px">
+          <div class="m-row-sub">Your main synced data (accounts, bills, notes, reminders) stays easy to reach without extra prompts. <strong>Vault &amp; Passwords</strong> below are optional and use a separate passphrase only if you open them.</div>
+        </div>` : ""}
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-open-vault="password">
             <span class="m-menu-ico">🔑</span>
-            <span class="m-menu-main"><div class="m-menu-title">Passwords</div><div class="m-menu-sub">Encrypted with your separate Vault passphrase</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Passwords <span class="m-pill neutral" style="font-size:9.5px">Optional</span></div><div class="m-menu-sub">Uses a separate Vault passphrase</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-open-vault="safe">
             <span class="m-menu-ico">🗄</span>
-            <span class="m-menu-main"><div class="m-menu-title">Safe &amp; Vault</div><div class="m-menu-sub">Private IDs, warranties &amp; secure notes</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Safe &amp; Vault <span class="m-pill neutral" style="font-size:9.5px">Optional</span></div><div class="m-menu-sub">Private IDs, warranties &amp; secure notes</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
@@ -4918,6 +4974,7 @@
         </button>` : ""}
       </div>
 
+      ${state.focus === "no_workout" ? "" : `
       <div class="m-menu-group">
         ${!isTabDisabled("dg_rounds") ? `<button type="button" class="m-menu-row" data-m-tab="dg_rounds">
           <span class="m-menu-ico">🥏</span>
@@ -4939,7 +4996,7 @@
           <span class="m-menu-main"><div class="m-menu-title">Wellness &amp; Workouts</div><div class="m-menu-sub">Vitals, sleep, mood &amp; workouts</div></span>
           <span class="m-menu-chev">›</span>
         </button>` : ""}
-      </div>
+      </div>`}
 
       <div class="m-menu-group">
         <button type="button" class="m-menu-row" data-more-sub="notes">
@@ -4969,34 +5026,14 @@
           return hit ? String(hit.value) : "true";
         };
         const showJoint = sVal("feature_joint_enabled") !== "false";
-        const showDev = sVal("feature_dev_mode_enabled") !== "false";
-        if (!showJoint && !showDev) return "";
+        if (!showJoint) return "";
         return `
       <div class="m-menu-group">
-        <button type="button" class="m-menu-row" id="btn-more-adv-toggle">
-          <span class="m-menu-ico">🧩</span>
-          <span class="m-menu-main"><div class="m-menu-title">${showJoint ? "Household &amp; Tools" : "Tools &amp; Diagnostics"}</div><div class="m-menu-sub">${showJoint ? "Joint accounts, linked sync accounts &amp; export" : "Export backup &amp; diagnostics"}</div></span>
-          <span class="m-menu-chev">${state.moreAdvOpen ? "⌄" : "›"}</span>
+        <button type="button" class="m-menu-row" id="btn-more-joint">
+          <span class="m-menu-ico">👥</span>
+          <span class="m-menu-main"><div class="m-menu-title">Household &amp; Joint Accounts</div><div class="m-menu-sub">${tbl("household_members").length} member(s) • ${tbl("joint_scopes").filter((s) => s.scope === "joint").length} shared • Linked accounts</div></span>
+          <span class="m-menu-chev">›</span>
         </button>
-        ${state.moreAdvOpen ? `
-          ${showJoint ? `
-          <button type="button" class="m-menu-row" id="btn-more-joint">
-            <span class="m-menu-ico">👥</span>
-            <span class="m-menu-main"><div class="m-menu-title">Household &amp; Joint Accounts</div><div class="m-menu-sub">${tbl("household_members").length} member(s) • ${tbl("joint_scopes").filter((s) => s.scope === "joint").length} shared • Linked accounts</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
-          <button type="button" class="m-menu-row" id="btn-more-export">
-            <span class="m-menu-ico">⬇</span>
-            <span class="m-menu-main"><div class="m-menu-title">Export JSON Backup</div><div class="m-menu-sub">Save a decrypted copy locally</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          ${showDev ? `
-          <button type="button" class="m-menu-row" id="btn-open-dev-mode">
-            <span class="m-menu-ico">🛠</span>
-            <span class="m-menu-main"><div class="m-menu-title">Developer Tools</div><div class="m-menu-sub">Table inspector &amp; offline simulators</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
-        ` : ""}
       </div>`;
       })()}
       ${state.versionWarning ? `<div class="m-banner warn" style="margin-top:8px;font-size:12px">ℹ️ ${esc(state.versionWarning)}</div>` : ""}
@@ -5292,9 +5329,11 @@
         : t === "more" ? renderMoreTab()
         : renderTodayTab();
       const hideFab = ["more", "everything", "data", "analytics"].includes(t);
-      const needsBackBar = ["data", "analytics", "everything"].includes(t) && !getActiveNavTabs(state.focus).some(([k]) => k === t);
-      const backBar = needsBackBar ? `<button type="button" class="m-sub-back" id="btn-page-back">‹ Back</button>` : "";
-      root.innerHTML = `${renderHeader()}<main class="m-main">${backBar}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
+      const inBottomBar = getActiveNavTabs(state.focus).some(([k]) => k === t);
+      const needsBackBar = !inBottomBar;
+      const backLabel = state.prevTab === "more" ? "‹ More" : state.prevTab === "divisions" ? "‹ Home" : "‹ Back";
+      const backBar = needsBackBar ? `<button type="button" class="m-sub-back" id="btn-page-back">${backLabel}</button>` : "";
+      root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main">${backBar}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       bindAppEvents();
     }
   }
@@ -5391,6 +5430,7 @@
           state.tab = nextTab;
           if (nextTab === "divisions") state.activeDivision = "";
           if (nextTab === "more") state.moreSub = "";
+      if (state.tab !== nextTab && nextTab !== "more") state.prevTab = state.tab;
           if (isSame && nextTab === "data") state.dataSearch = "";
           if (isSame && nextTab === "everything") state.everythingSearch = "";
           render();
@@ -5404,14 +5444,17 @@
         }
       };
     });
+    const goBackPage = () => {
+      const target = state.prevTab && state.prevTab !== state.tab ? state.prevTab : "more";
+      state.tab = target;
+      if (target === "more") state.moreSub = "";
+      render();
+      window.scrollTo(0, 0);
+    };
     const pageBack = document.getElementById("btn-page-back");
-    if (pageBack) {
-      pageBack.onclick = () => {
-        state.tab = state.prevTab || (getActiveNavTabs(state.focus)[0] && getActiveNavTabs(state.focus)[0][0]) || "more";
-        render();
-        window.scrollTo(0, 0);
-      };
-    }
+    if (pageBack) pageBack.onclick = goBackPage;
+    const hdrBack = document.getElementById("btn-hdr-back");
+    if (hdrBack) hdrBack.onclick = goBackPage;
     const modeChip = document.getElementById("btn-mode-chip");
     if (modeChip) modeChip.onclick = openModeFocusSheet;
     const hdrDiv = document.getElementById("btn-hdr-div");
@@ -5674,13 +5717,46 @@
         commitLocalEdit(`Updated ${acc.name} balance 🏦`);
       };
     });
-    document.querySelectorAll("[data-m-del-tx]").forEach((el) => {
+    document.querySelectorAll("[data-m-tx-open]").forEach((el) => {
       el.onclick = () => {
-        const tx = tbl("transactions").find((t) => String(t.id) === el.dataset.mDelTx);
+        const tx = tbl("transactions").find((t) => String(t.id) === el.dataset.mTxOpen);
         if (!tx) return;
-        if (!confirm(`Delete transaction "${tx.merchant || tx.description || "Entry"}" (${money(tx.amount)})?`)) return;
-        state.snapshot.tables.transactions = tbl("transactions").filter((t) => String(t.id) !== el.dataset.mDelTx);
-        commitLocalEdit("Transaction deleted");
+        const cats = catNames();
+        openSheet(`
+          <h3>${esc(tx.merchant || tx.description || "Transaction")}</h3>
+          <div class="m-muted" style="font-size:12px">${esc(tx.date || "")} • ${esc(tx.type || "expense")} • <strong class="${["income","deposit","refund"].includes(String(tx.type||"").toLowerCase()) ? "m-pos" : "m-neg"}">${money(tx.amount)}</strong></div>
+          <form id="m-tx-edit-form" style="display:flex;flex-direction:column;gap:9px">
+            <div class="m-field"><label>Merchant / Description</label><input class="m-input" name="description" value="${esc(tx.description || tx.merchant || "")}" required /></div>
+            <div class="m-grid-2">
+              <div class="m-field"><label>Amount ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="amount" value="${esc(tx.amount ?? 0)}" required /></div>
+              <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${esc(tx.date || todayISO())}" /></div>
+            </div>
+            <div class="m-field"><label>Category</label><select class="m-select" name="category">${cats.map((c) => `<option ${tx.category === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
+            <div class="m-field"><label>Notes</label><input class="m-input" name="notes" value="${esc(tx.notes || "")}" placeholder="Optional" /></div>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn danger sm" id="mtx-edit-del">Delete</button>
+              <button type="submit" class="m-btn primary sm">Save Changes</button>
+            </div>
+          </form>
+        `);
+        document.getElementById("mtx-edit-del").onclick = () => {
+          if (!confirm(`Delete transaction "${tx.merchant || tx.description || "Entry"}" (${money(tx.amount)})?`)) return;
+          state.snapshot.tables.transactions = tbl("transactions").filter((t) => String(t.id) !== String(tx.id));
+          closeSheet();
+          commitLocalEdit("Transaction deleted");
+        };
+        document.getElementById("m-tx-edit-form").onsubmit = async (e) => {
+          e.preventDefault();
+          const f = e.target;
+          tx.description = f.description.value.trim();
+          tx.merchant = tx.description;
+          tx.amount = Math.round(Math.max(0, Number(f.amount.value || 0)) * 100) / 100;
+          tx.date = f.date.value || tx.date;
+          tx.category = f.category.value;
+          tx.notes = f.notes.value.trim();
+          closeSheet();
+          await commitLocalEdit("Transaction updated ✓");
+        };
       };
     });
     document.querySelectorAll("[data-goal-bump]").forEach((b) => {
@@ -5744,7 +5820,12 @@
       b.onclick = () => requireBioScope("vault", "Safe & Vault", () => openVaultSheet(b.dataset.openVault || "password"));
     });
     document.querySelectorAll("[data-more-theme]").forEach((b) => {
-      b.onclick = () => { state.theme = applyTheme(b.dataset.moreTheme); savePref("theme", state.theme); render(); };
+      b.onclick = () => {
+        try { localStorage.removeItem("ll_m_colors"); } catch {}
+        state.theme = applyTheme(b.dataset.moreTheme);
+        savePref("theme", state.theme);
+        render();
+      };
     });
     const resetCols = document.getElementById("btn-reset-colors");
     if (resetCols) resetCols.onclick = () => { try { localStorage.removeItem("ll_m_colors"); } catch {} applyAppearancePrefs(); toast("Colors reset to theme."); render(); };
