@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.4.0";
+  const PWA_VERSION = "3.5.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -18,11 +18,32 @@
   const Analytics = window.LifeLedgerMobileAnalytics;
 
   const THEMES = [
-    ["robinhood", "Robinhood Dark", "#00c805"],
-    ["apple", "Apple Frosted", "#0a84ff"],
-    ["catppuccin", "Catppuccin Mocha", "#cba6f7"],
-    ["midnight", "Midnight Cyan", "#22d3ee"],
+    ["robinhood", "Robinhood", "#00c805"],
+    ["obsidian", "Obsidian", "#00c805"],
+    ["apple", "Apple Dark", "#0a84ff"],
+    ["apple_frosted", "Apple Light", "#0071e3"],
+    ["vista", "Vista Aero", "#1d8ee6"],
+    ["catppuccin", "Catppuccin", "#cba6f7"],
+    ["tokyo_night", "Tokyo Night", "#7aa2f7"],
+    ["dracula", "Dracula", "#50fa7b"],
+    ["gruvbox", "Gruvbox", "#b8bb26"],
+    ["solarized_dark", "Solarized", "#2aa198"],
+    ["forest_sage", "Forest Sage", "#4ade80"],
+    ["sunset_synth", "Synthwave", "#f472b6"],
+    ["nord", "Nord Calm", "#88c0d0"],
+    ["midnight", "Midnight", "#22d3ee"],
     ["light", "Light Minimal", "#00a804"],
+    ["paper_sepia", "Paper Sepia", "#2d6a4f"],
+  ];
+
+  const APP_LAYOUTS = [
+    ["bottom_bar", "Bottom Bar", "Classic iOS"],
+    ["floating_dock", "Floating Dock", "Rounded Pill"],
+    ["top_tabs", "Top Tabs", "Ribbon Nav"],
+    ["two_col", "2-Col Grid", "Dense Side-by-Side"],
+    ["bento", "Wide Bento", "iPad / Desktop"],
+    ["compact_list", "Compact List", "Ultra Tight"],
+    ["terminal", "Terminal", "Mono Dashed"],
   ];
 
   function readJsonPref(k, fallback) {
@@ -36,9 +57,13 @@
     ["green", "Accent", "--green", "#00c805"],
     ["bg", "Background", "--bg", "#0b0f14"],
     ["surface", "Card", "--surface", "#131922"],
+    ["surface2", "Card 2", "--surface-2", "#1a2230"],
+    ["border", "Border", "--border", "#253042"],
     ["text", "Text", "--text", "#f3f6fa"],
+    ["muted", "Muted", "--text-muted", "#728096"],
     ["red", "Negative", "--red", "#ff5040"],
     ["amber", "Warning", "--amber", "#f5b942"],
+    ["blue", "Info / Blue", "--blue", "#3b82f6"],
   ];
 
   function applyAppearancePrefs() {
@@ -54,6 +79,9 @@
     document.body.style.fontSize = `${Math.round(15 * (scale / 100) * 10) / 10}px`;
     root.setAttribute("data-density", readPref("density", "standard"));
     root.setAttribute("data-dev-layout", readPref("dev_layout", "standard"));
+    root.setAttribute("data-app-layout", readPref("app_layout", "bottom_bar"));
+    root.style.setProperty("--m-card-gap", `${Math.max(4, Math.min(28, Number(readPref("card_gap", "12")) || 12))}px`);
+    root.style.setProperty("--m-card-pad", `${Math.max(6, Math.min(28, Number(readPref("card_pad", "14")) || 14))}px`);
     root.setAttribute("data-hide-fab", readPref("hide_fab", "0"));
     root.setAttribute("data-hide-sub", readPref("hide_sub", "0"));
     root.setAttribute("data-hide-rev", readPref("hide_rev", "0"));
@@ -2968,7 +2996,7 @@
       </div>
 
       <div class="m-card">
-        <div class="m-card-title"><span>🎨 Visual Theme &amp; Custom Colors</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-reset-colors">Reset</button></div>
+        <div class="m-card-title"><span>🎨 Themes &amp; Custom Theme Editor</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-reset-colors">Reset</button></div>
         <div class="m-theme-grid">
           ${THEMES.map(([k, lbl, color]) => `
             <button type="button" class="m-theme-chip ${state.theme === k ? "active" : ""}" data-more-theme="${k}">
@@ -2977,11 +3005,42 @@
             </button>
           `).join("")}
         </div>
+        <div class="m-an-subhdr">Full 10-Color Custom Palette</div>
         <div class="m-color-grid">
           ${CUSTOM_COLOR_KEYS.map(([k, lbl, , defHex]) => {
             const cur = (readJsonPref("colors", {}) || {})[k] || defHex;
             return `<label class="m-color-row"><span>${esc(lbl)}</span><input type="color" data-custom-color="${k}" value="${esc(cur)}" /></label>`;
           }).join("")}
+        </div>
+        <div class="m-btn-row">
+          <input class="m-input" id="m-save-theme-name" placeholder="Name custom theme…" style="min-height:36px;font-size:13px" />
+          <button type="button" class="m-btn primary sm" id="btn-m-save-theme">Save</button>
+        </div>
+        <div class="m-saved-list">
+          ${(readJsonPref("saved_themes", []) || []).map((t, i) => `<span class="m-saved-chip"><button type="button" style="background:none;border:none;color:var(--text);font-weight:700;cursor:pointer" data-m-load-th="${i}">🎨 ${esc(t.name)}</button><button type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer" data-m-del-th="${i}">×</button></span>`).join("")}
+        </div>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-title"><span>🧩 App Layout &amp; Custom Layout Editor</span><span class="m-pill green">v3.5</span></div>
+        <div class="m-focus-grid">
+          ${APP_LAYOUTS.map(([k, lbl, sub]) => `
+            <button type="button" class="m-focus-card ${readPref("app_layout", "bottom_bar") === k ? "active" : ""}" data-app-layout="${k}">
+              <strong>${esc(lbl)}</strong>
+              <span>${esc(sub)}</span>
+            </button>
+          `).join("")}
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Card Gap: <strong id="m-lbl-gap">${esc(readPref("card_gap", "12"))}px</strong></label><input type="range" min="4" max="28" step="2" id="m-rng-gap" value="${esc(readPref("card_gap", "12"))}" /></div>
+          <div class="m-field"><label>Card Pad: <strong id="m-lbl-pad">${esc(readPref("card_pad", "14"))}px</strong></label><input type="range" min="6" max="28" step="2" id="m-rng-pad" value="${esc(readPref("card_pad", "14"))}" /></div>
+        </div>
+        <div class="m-btn-row">
+          <input class="m-input" id="m-save-ly-name" placeholder="Name custom layout…" style="min-height:36px;font-size:13px" />
+          <button type="button" class="m-btn primary sm" id="btn-m-save-ly">Save</button>
+        </div>
+        <div class="m-saved-list">
+          ${(readJsonPref("saved_layouts", []) || []).map((l, i) => `<span class="m-saved-chip"><button type="button" style="background:none;border:none;color:var(--text);font-weight:700;cursor:pointer" data-m-load-ly="${i}">🧩 ${esc(l.name)}</button><button type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer" data-m-del-ly="${i}">×</button></span>`).join("")}
         </div>
         <div class="m-field"><label>Card Corner Radius</label>
           <div class="m-seg-row">
@@ -3526,6 +3585,57 @@
     });
     document.querySelectorAll("[data-pref-font]").forEach((b) => {
       b.onclick = () => { savePref("font_family", b.dataset.prefFont); applyAppearancePrefs(); render(); };
+    });
+    document.querySelectorAll("[data-app-layout]").forEach((b) => {
+      b.onclick = () => { savePref("app_layout", b.dataset.appLayout); applyAppearancePrefs(); toast("Layout updated 🧩"); render(); };
+    });
+    const mGap = document.getElementById("m-rng-gap");
+    if (mGap) {
+      mGap.oninput = () => { const l = document.getElementById("m-lbl-gap"); if (l) l.textContent = `${mGap.value}px`; savePref("card_gap", mGap.value); applyAppearancePrefs(); };
+    }
+    const mPad = document.getElementById("m-rng-pad");
+    if (mPad) {
+      mPad.oninput = () => { const l = document.getElementById("m-lbl-pad"); if (l) l.textContent = `${mPad.value}px`; savePref("card_pad", mPad.value); applyAppearancePrefs(); };
+    }
+    const mSaveTh = document.getElementById("btn-m-save-theme");
+    if (mSaveTh) mSaveTh.onclick = () => {
+      const name = (document.getElementById("m-save-theme-name")?.value || "").trim();
+      if (!name) { toast("Enter a name for your theme.", true); return; }
+      const list = readJsonPref("saved_themes", []) || [];
+      list.push({ name, theme: state.theme, colors: readJsonPref("colors", {}), radius: readPref("radius", "16"), font_family: readPref("font_family", "system"), bg_image: readPref("bg_image", ""), custom_css: readPref("custom_css", "") });
+      saveJsonPref("saved_themes", list);
+      toast(`Saved theme "${name}" 🎨`); render();
+    };
+    document.querySelectorAll("[data-m-load-th]").forEach((b) => {
+      b.onclick = () => {
+        const t = (readJsonPref("saved_themes", []) || [])[Number(b.dataset.mLoadTh)]; if (!t) return;
+        savePref("theme", t.theme || "robinhood"); saveJsonPref("colors", t.colors || {});
+        savePref("radius", t.radius || "16"); savePref("font_family", t.font_family || "system");
+        savePref("bg_image", t.bg_image || ""); savePref("custom_css", t.custom_css || "");
+        state.theme = applyTheme(t.theme || "robinhood"); toast(`Applied "${t.name}" ✨`); render();
+      };
+    });
+    document.querySelectorAll("[data-m-del-th]").forEach((b) => {
+      b.onclick = () => { const list = (readJsonPref("saved_themes", []) || []).filter((_, i) => i !== Number(b.dataset.mDelTh)); saveJsonPref("saved_themes", list); render(); };
+    });
+    const mSaveLy = document.getElementById("btn-m-save-ly");
+    if (mSaveLy) mSaveLy.onclick = () => {
+      const name = (document.getElementById("m-save-ly-name")?.value || "").trim();
+      if (!name) { toast("Enter a name for your layout.", true); return; }
+      const list = readJsonPref("saved_layouts", []) || [];
+      list.push({ name, app_layout: readPref("app_layout", "bottom_bar"), density: readPref("density", "standard"), card_gap: readPref("card_gap", "12"), card_pad: readPref("card_pad", "14"), font_scale: readPref("font_scale", "100"), hide_fab: readPref("hide_fab", "0"), hide_sub: readPref("hide_sub", "0"), hide_rev: readPref("hide_rev", "0"), hide_nav_lbl: readPref("hide_nav_lbl", "0") });
+      saveJsonPref("saved_layouts", list);
+      toast(`Saved layout "${name}" 🧩`); render();
+    };
+    document.querySelectorAll("[data-m-load-ly]").forEach((b) => {
+      b.onclick = () => {
+        const l = (readJsonPref("saved_layouts", []) || [])[Number(b.dataset.mLoadLy)]; if (!l) return;
+        ["app_layout","density","card_gap","card_pad","font_scale","hide_fab","hide_sub","hide_rev","hide_nav_lbl"].forEach((k) => { if (l[k] != null) savePref(k, l[k]); });
+        applyAppearancePrefs(); toast(`Applied "${l.name}" 🧩`); render();
+      };
+    });
+    document.querySelectorAll("[data-m-del-ly]").forEach((b) => {
+      b.onclick = () => { const list = (readJsonPref("saved_layouts", []) || []).filter((_, i) => i !== Number(b.dataset.mDelLy)); saveJsonPref("saved_layouts", list); render(); };
     });
     document.querySelectorAll("[data-m-clutter]").forEach((b) => {
       b.onclick = () => {

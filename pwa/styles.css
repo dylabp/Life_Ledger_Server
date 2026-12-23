@@ -841,6 +841,109 @@ html[data-theme="light"] .m-toast { background: #ffffff; color: var(--text); bor
 html[data-theme="light"] .m-btn.primary,
 html[data-theme="light"] .m-fab { color: #ffffff; }
 
+/* ---- v3.5.0: Expanded Mobile Themes (16 Total) ---- */
+html[data-theme="apple_frosted"] {
+  --bg: #e7eef8; --surface: rgba(255,255,255,0.82); --surface-2: rgba(235,242,252,0.88);
+  --border: rgba(15,23,42,0.14); --border-subtle: rgba(15,23,42,0.08);
+  --text: #0f172a; --text-sec: #334155; --text-muted: #64748b;
+  --green: #0071e3; --green-soft: rgba(0,113,227,0.14); --red: #ff3b30; --amber: #f59e0b; --blue: #0071e3; color-scheme: light;
+}
+html[data-theme="apple_frosted"] .m-header,
+html[data-theme="apple_frosted"] .m-nav { background: rgba(244,248,255,0.88); border-color: rgba(15,23,42,0.1); }
+html[data-theme="apple_frosted"] .m-btn.primary,
+html[data-theme="apple_frosted"] .m-fab { color: #ffffff; }
+html[data-theme="vista"] {
+  --bg: #0e4a6e; --surface: rgba(240,250,255,0.92); --surface-2: rgba(203,231,247,0.9);
+  --border: rgba(255,255,255,0.45); --border-subtle: rgba(11,34,52,0.14);
+  --text: #0b2234; --text-sec: #1a3b52; --text-muted: #3b617a;
+  --green: #1d8ee6; --green-soft: rgba(29,142,230,0.16); --red: #cc2929; --amber: #c27803; --blue: #0b6fb8; color-scheme: light;
+}
+html[data-theme="vista"] .m-header,
+html[data-theme="vista"] .m-nav { background: rgba(14,74,110,0.92); color: #f0faff; }
+html[data-theme="vista"] .m-header-sub,
+html[data-theme="vista"] .m-nav-btn { color: rgba(240,250,255,0.88); }
+html[data-theme="vista"] .m-btn.primary,
+html[data-theme="vista"] .m-fab { color: #ffffff; }
+html[data-theme="obsidian"] {
+  --bg: #000000; --surface: #121518; --surface-2: #1a1f24; --border: #252b32;
+  --green: #00c805; --green-soft: rgba(0,200,5,0.14); --red: #ff5000;
+}
+html[data-theme="nord"] {
+  --bg: #242933; --surface: #2e3440; --surface-2: #3b4252; --border: #4c566a;
+  --text: #eceff4; --text-sec: #d8dee9; --text-muted: #9aa5b8;
+  --green: #88c0d0; --green-soft: rgba(136,192,208,0.18); --red: #bf616a; --amber: #ebcb8b; --blue: #81a1c1;
+}
+html[data-theme="tokyo_night"] {
+  --bg: #1a1b26; --surface: #212333; --surface-2: #292e42; --border: #3b4261;
+  --text: #c0caf5; --text-sec: #9aa5ce; --text-muted: #6c77a0;
+  --green: #7aa2f7; --green-soft: rgba(122,162,247,0.16); --red: #f7768e; --amber: #e0af68; --blue: #7dcfff;
+}
+html[data-theme="dracula"] {
+  --bg: #21222c; --surface: #282a36; --surface-2: #343746; --border: #44475a;
+  --text: #f8f8f2; --text-sec: #c7c9d6; --text-muted: #8b91b0;
+  --green: #50fa7b; --green-soft: rgba(80,250,123,0.16); --red: #ff5555; --amber: #f1fa8c; --blue: #8be9fd;
+}
+html[data-theme="gruvbox"] {
+  --bg: #1d2021; --surface: #282828; --surface-2: #32302f; --border: #504945;
+  --text: #ebdbb2; --text-sec: #d5c4a1; --text-muted: #a89984;
+  --green: #b8bb26; --green-soft: rgba(184,187,38,0.16); --red: #fb4934; --amber: #fabd2f; --blue: #83a598;
+}
+html[data-theme="solarized_dark"] {
+  --bg: #002b36; --surface: #073642; --surface-2: #0d4452; --border: #1e5c6b;
+  --text: #eee8d5; --text-sec: #b5c3c6; --text-muted: #839496;
+  --green: #2aa198; --green-soft: rgba(42,161,152,0.18); --red: #dc322f; --amber: #b58900; --blue: #268bd2;
+}
+html[data-theme="forest_sage"] {
+  --bg: #0b1410; --surface: #122019; --surface-2: #192c22; --border: #284536;
+  --text: #e9f5ee; --text-sec: #a8c7b6; --text-muted: #709480;
+  --green: #4ade80; --green-soft: rgba(74,222,128,0.16); --red: #fb7185; --amber: #fbbf24; --blue: #38bdf8;
+}
+html[data-theme="sunset_synth"] {
+  --bg: #120b1f; --surface: #1d1230; --surface-2: #281942; --border: #4b2d75;
+  --text: #fdf2f8; --text-sec: #d8b4fe; --text-muted: #a78bfa;
+  --green: #f472b6; --green-soft: rgba(244,114,182,0.18); --red: #fb7185; --amber: #fbbf24; --blue: #38bdf8;
+}
+html[data-theme="paper_sepia"] {
+  --bg: #f4ede0; --surface: #fffaf0; --surface-2: #ede3d0; --border: #d4c4a8;
+  --border-subtle: rgba(74,58,36,0.12); --text: #2e2418; --text-sec: #5c4b37; --text-muted: #85725c;
+  --green: #2d6a4f; --green-soft: rgba(45,106,79,0.14); --red: #b53d2a; --amber: #b36b00; --blue: #2f5d8a; color-scheme: light;
+}
+html[data-theme="paper_sepia"] .m-header,
+html[data-theme="paper_sepia"] .m-nav { background: rgba(244,237,224,0.95); border-color: var(--border); }
+html[data-theme="paper_sepia"] .m-btn.primary,
+html[data-theme="paper_sepia"] .m-fab { color: #fffaf0; }
+
+/* ---- v3.5.0: Mobile App Layouts & Custom Layout Variables ---- */
+.m-main { gap: var(--m-card-gap, 12px); }
+.m-card { padding: var(--m-card-pad, 14px); }
+html[data-app-layout="floating_dock"] .m-nav {
+  bottom: calc(var(--safe-bot) + 12px); left: 16px; right: 16px;
+  border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+}
+html[data-app-layout="top_tabs"] .m-nav {
+  position: sticky; top: calc(var(--safe-top) + 60px); bottom: auto;
+  border-top: none; border-bottom: 1px solid var(--border-subtle); z-index: 19;
+}
+html[data-app-layout="top_tabs"] .m-main { padding-bottom: calc(var(--safe-bot) + 28px); }
+html[data-app-layout="two_col"] .m-main {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
+}
+html[data-app-layout="two_col"] .m-card-hero { grid-column: 1 / -1; }
+html[data-app-layout="bento"] .m-app { max-width: 960px; }
+html[data-app-layout="bento"] .m-main {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start;
+}
+html[data-app-layout="bento"] .m-card-hero { grid-column: 1 / -1; }
+html[data-app-layout="compact_list"] .m-card { padding: 9px 11px; gap: 6px; border-radius: 10px; }
+html[data-app-layout="compact_list"] .m-row { padding: 6px 0; }
+html[data-app-layout="terminal"] { --font: ui-monospace, SFMono-Regular, Menlo, monospace; --radius: 4px; }
+html[data-app-layout="terminal"] .m-card { border-style: dashed; }
+.m-saved-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.m-saved-chip {
+  display: inline-flex; align-items: center; gap: 3px; padding: 3px 6px 3px 9px;
+  border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 11.5px;
+}
+
 .m-ptr-pill {
   position: fixed;
   top: calc(var(--safe-top) + 10px);
