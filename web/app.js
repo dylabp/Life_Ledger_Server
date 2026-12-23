@@ -229,7 +229,7 @@
       box.textContent = u.message;
     } else {
       box.className = "banner banner-secure";
-      box.textContent = "Up to date on " + (u.branch || "main") + (u.head_short ? " (" + u.head_short + ")" : "") + ".";
+      box.textContent = "Up to date on " + (u.branch || u.default_branch || "master") + (u.head_short ? " (" + u.head_short + ")" : "") + ".";
     }
 
     meta.textContent = u.is_git_repo
@@ -389,15 +389,17 @@
   el("btn-upd-restart").addEventListener("click", () => triggerServerRestart());
   el("btn-upd-git-pull").addEventListener("click", async () => {
     const isDirty = Boolean(latestUpdaterStatus && latestUpdaterStatus.dirty);
-    if (!window.confirm("Pull latest server code from GitHub (main)?\n\nA SQLite backup runs first; data/ & .env stay untouched.")) return;
-    const r = await api("POST", "/sync/v1/admin/updates/git-pull", { branch: "main", force_clean: isDirty });
+    const br = (latestUpdaterStatus && latestUpdaterStatus.default_branch) || "master";
+    if (!window.confirm(`Pull latest server code from GitHub (${br})?\n\nA SQLite backup runs first; data/ & .env stay untouched.`)) return;
+    const r = await api("POST", "/sync/v1/admin/updates/git-pull", { branch: br, force_clean: isDirty });
     if (!r.ok) return showAlert(r.data.error || "Git update failed.", "danger");
     showAlert(r.data.message || "Updated via Git!", "secure");
     loadUpdaterStatus(false);
   });
   el("btn-upd-git-init").addEventListener("click", async () => {
-    if (!window.confirm("Connect this folder to github.com/dylabp/Life_Ledger_Server (main)?\n\ndata/ & .env will be auto-excluded and backed up first.")) return;
-    const r = await api("POST", "/sync/v1/admin/updates/git-init", { branch: "main" });
+    const br = (latestUpdaterStatus && latestUpdaterStatus.default_branch) || "master";
+    if (!window.confirm(`Connect this folder to github.com/dylabp/Life_Ledger_Server (${br})?\n\ndata/ & .env will be auto-excluded and backed up first.`)) return;
+    const r = await api("POST", "/sync/v1/admin/updates/git-init", { branch: br });
     if (!r.ok) return showAlert(r.data.error || "Git connect failed.", "danger");
     showAlert(r.data.message || "Connected to GitHub!", "secure");
     loadUpdaterStatus(false);
@@ -410,9 +412,10 @@
     loadUpdaterStatus(false);
   });
   el("btn-upd-cloud").addEventListener("click", async () => {
-    if (!window.confirm("Download & install the latest main branch directly from GitHub?\n\nWorks even without Git installed. data/ & .env stay untouched.")) return;
+    const br = (latestUpdaterStatus && latestUpdaterStatus.default_branch) || "master";
+    if (!window.confirm(`Download & install the latest ${br} branch directly from GitHub?\n\nWorks even without Git installed. data/ & .env stay untouched.`)) return;
     showAlert("Downloading latest server archive from GitHub...", "info");
-    const r = await api("POST", "/sync/v1/admin/updates/cloud-sync", { branch: "main" });
+    const r = await api("POST", "/sync/v1/admin/updates/cloud-sync", { branch: br });
     if (!r.ok) return showAlert(r.data.error || "Cloud update failed.", "danger");
     showAlert(r.data.message || "Updated from GitHub!", "secure");
     loadUpdaterStatus(false);

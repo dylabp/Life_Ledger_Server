@@ -26,7 +26,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPO_DISPLAY = "github.com/dylabp/Life_Ledger_Server"
 REPO_HTTPS = "https://github.com/dylabp/Life_Ledger_Server.git"
 REPO_ZIP_URL = "https://codeload.github.com/dylabp/Life_Ledger_Server/zip/refs/heads/{branch}"
-ALLOWED_BRANCHES = ("main",)
+DEFAULT_BRANCH = "master"
+ALLOWED_BRANCHES = ("master", "main")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 SAFE_BRANCH_RE = re.compile(r"^[a-zA-Z0-9._/-]{1,48}$")
 
@@ -135,12 +136,29 @@ def safe_backup_db(store: SyncStore, reason: str = "pre-update", keep_count: int
         return ""
 
 
+def _detect_remote_branch(preferred: str = "") -> str:
+    """Detect the real branch on origin (prefers requested, then origin/HEAD, then master/main)."""
+    pref = (preferred or "").strip()
+    if pref and pref in ALLOWED_BRANCHES and _git(["rev-parse", "--verify", f"origin/{pref}"]).returncode == 0:
+        return pref
+    sym = (_git(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]).stdout or "").strip()
+    if sym.startswith("origin/"):
+        b = sym[len("origin/"):]
+        if b in ALLOWED_BRANCHES:
+            return b
+    for cand in ("master", "main"):
+        if _git(["rev-parse", "--verify", f"origin/{cand}"]).returncode == 0:
+            return cand
+    return DEFAULT_BRANCH
+
+
 def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20) -> dict[str, Any]:
     git_bin = shutil.which("git")
     in_docker = Path("/.dockerenv").exists()
     base_info: dict[str, Any] = {
         "repo_display": REPO_DISPLAY,
         "remote_url": REPO_HTTPS,
+        "default_branch": DEFAULT_BRANCH,
         "in_docker": in_docker,
         "git_available": bool(git_bin),
         "is_git_repo": False,
@@ -192,7 +210,8 @@ def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20) -
         "dirty_files": dirty_files[:12],
     })
 
-    ref_branch = branch_out if branch_out and SAFE_BRANCH_RE.match(branch_out) else "main"
+    ref_branch = _detect_remote_branch(branch_out if branch_out and SAFE_BRANCH_RE.match(branch_out) else "")
+    base_info["default_branch"] = ref_branch
     ref = f"origin/{ref_branch}"
     tip = _git(["rev-parse", "--short", ref])
     if tip.returncode == 0:
@@ -250,10 +269,10 @@ def reset_local_code(store: SyncStore) -> dict[str, Any]:
     }
 
 
-def init_git_repo(store: SyncStore, branch: str = "main") -> dict[str, Any]:
-    br = (branch or "main").strip()
-    if br not in ALLOWED_BRANCHES:
-        raise ValueError(f"Unsupported branch '{br}'.")
+def init_git_repo(store: SyncStore, branch: str = "") -> dict[str, Any]:
+    req_br = (branch or "").strip()
+    if req_br and req_br not in ALLOWED_BRANCHES:
+        raise ValueError(f"Unsupported branch '{req_br}'.")
     if not shutil.which("git"):
         raise RuntimeError("Git CLI is not installed. Use Direct Cloud Update or ZIP Package instead.")
 
@@ -273,6 +292,7 @@ def init_git_repo(store: SyncStore, branch: str = "main") -> dict[str, Any]:
     fr = _git(["fetch", "origin", "--prune"], timeout=40)
     if fr.returncode != 0:
         raise RuntimeError((fr.stderr or fr.stdout or "Failed to fetch from GitHub.").strip())
+    br = _detect_remote_branch(req_br)
     _clear_pycache()
     chk = _git(["checkout", "-f", "-B", br, f"origin/{br}"], timeout=30)
     if chk.returncode != 0:
@@ -288,16 +308,18 @@ def init_git_repo(store: SyncStore, branch: str = "main") -> dict[str, Any]:
     }
 
 
-def pull_latest(store: SyncStore, branch: str = "main", force_clean: bool = False) -> dict[str, Any]:
+def pull_latest(store: SyncStore, branch: str = "", force_clean: bool = False) -> dict[str, Any]:
     if not shutil.which("git") or not _is_git_repo():
         raise RuntimeError("Git repository is not available in this folder.")
-    br = (branch or "main").strip()
-    if br not in ALLOWED_BRANCHES:
-        raise ValueError(f"Unsupported branch '{br}'.")
+    req_br = (branch or "").strip()
+    if req_br and req_br not in ALLOWED_BRANCHES:
+        raise ValueError(f"Unsupported branch '{req_br}'.")
 
     fr = _git(["fetch", "origin", "--prune"], timeout=30)
     if fr.returncode != 0:
         raise RuntimeError((fr.stderr or fr.stdout or "Failed to fetch from GitHub.").strip())
+    cur_branch = (_git(["symbolic-ref", "--short", "-q", "HEAD"]).stdout or "").strip()
+    br = _detect_remote_branch(req_br or cur_branch)
 
     backup_file = safe_backup_db(store, "pre-git-update")
     _prepare_clean_worktree(force_clean=force_clean)
@@ -427,17 +449,26 @@ def apply_update_zip_base64(store: SyncStore, zip_base64: str) -> dict[str, Any]
     return apply_update_zip_bytes(store, zip_bytes, reason="pre-pkg-update")
 
 
-def sync_from_github_zip(store: SyncStore, branch: str = "main") -> dict[str, Any]:
-    br = (branch or "main").strip()
-    if br not in ALLOWED_BRANCHES:
-        raise ValueError(f"Unsupported branch '{br}'.")
-    url = REPO_ZIP_URL.format(branch=br)
-    req = urllib.request.Request(url, headers={"User-Agent": "LifeLedger-Server-Updater/0.3"})
-    try:
-        with urllib.request.urlopen(req, timeout=35) as resp:
-            zip_bytes = resp.read(30 * 1024 * 1024 + 1)
-    except Exception as exc:
-        raise RuntimeError(f"Could not download {br} from GitHub: {exc}")
+def sync_from_github_zip(store: SyncStore, branch: str = "") -> dict[str, Any]:
+    req_br = (branch or "").strip()
+    if req_br and req_br not in ALLOWED_BRANCHES:
+        raise ValueError(f"Unsupported branch '{req_br}'.")
+    candidates = [req_br] + [b for b in ALLOWED_BRANCHES if b != req_br] if req_br else list(ALLOWED_BRANCHES)
+    zip_bytes = None
+    br = DEFAULT_BRANCH
+    last_exc: Exception | None = None
+    for cand in candidates:
+        url = REPO_ZIP_URL.format(branch=cand)
+        req = urllib.request.Request(url, headers={"User-Agent": "LifeLedger-Server-Updater/0.5"})
+        try:
+            with urllib.request.urlopen(req, timeout=35) as resp:
+                zip_bytes = resp.read(30 * 1024 * 1024 + 1)
+                br = cand
+                break
+        except Exception as exc:
+            last_exc = exc
+    if zip_bytes is None:
+        raise RuntimeError(f"Could not download {' / '.join(candidates)} from GitHub: {last_exc}")
     res = apply_update_zip_bytes(store, zip_bytes, reason="pre-cloud-update")
     res["branch"] = br
     res["message"] = f"Updated {res['updated_count']} file(s) directly from GitHub '{br}' (data/ & .env untouched). Restart server to apply!"

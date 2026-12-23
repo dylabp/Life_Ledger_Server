@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v0.3`)
+# LifeLedger Sync Server (`v0.5`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone is free to self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v0.3`  
-**Companion Client App:** **[LifeLedger Desktop (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** *(optional zero-knowledge E2EE sync available on the experimental `ALPHA-CROSSPLAT` / `v2.3.B-alpha+` branch)*
+**Current Version:** `v0.5` *(bundles iPhone PWA `v3.0.2-alpha` at `/m/`)*  
+**Companion Client App:** **[LifeLedger Desktop (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** *(optional zero-knowledge E2EE sync & iPhone PWA source on the `ALPHA` branch)*
 
 Standalone, zero-dependency server app for syncing **LifeLedger** across your devices.
 
@@ -11,7 +11,8 @@ Standalone, zero-dependency server app for syncing **LifeLedger** across your de
 - **Zero-Knowledge End-to-End Encrypted**: stores only account metadata, PBKDF2-SHA256 hashed login passwords, SHA-256 hashed session tokens, wrapped DEK envelopes, and opaque `AES-256-GCM` ciphertext blobs.
 - **No shared password & no server-side decryption**: your Sync Encryption Passphrase and 24-word Recovery Key never leave your client device.
 - **Approval-gated accounts**: new sign-ups stay `pending` until an admin approves them.
-- **Built-in Web Console** (`/`): status, account/device session revocation, connection instructions, and a strictly **metadata-only** Admin Console.
+- **Built-in Web Console** (`/`): status, account/device session revocation, connection instructions, a strictly **metadata-only** Admin Console, and an Admin Auto-Updater (auto-detects `master`/`main` Git branches + Direct Cloud ZIP update).
+- **Bundled iPhone PWA** (`/m/`): zero-knowledge mobile web app with **5 Focus Presets**, **4 Data Depth Modes**, and touch-first daily logging synced via `AES-256-GCM` ciphertext.
 - **Self-hostable by anyone**: clone this repo on your own home server, VPS, or Docker host to run your own private relay — no third-party account required.
 
 ---

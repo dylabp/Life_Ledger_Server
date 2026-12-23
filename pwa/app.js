@@ -1,13 +1,15 @@
-/* LifeLedger Mobile PWA — Phase 1 (v3.0.1-alpha)
+/* LifeLedger Mobile PWA — Phase 2 (v3.0.2-alpha)
  *
- * Zero external dependencies. 100% client-side AES-256-GCM encryption via PulseSyncCrypto.
- * Sync server sees ONLY auth/approval metadata, revision numbers, and opaque ciphertext.
- * Safe & Vault / Passwords stay independently locked; IMAP Mail stays desktop-only.
+ * Focus Presets (All-Around, Finance, Disc Golf, Running, Health & Routines)
+ * 4 Data Depth Modes (Simple / Basic / Advanced / Analyst) w/ Progressive Disclosure
+ * Full touch-first daily forms (Transactions/Transfers, Daily Check-In, Routines + Timer,
+ * Reminders, Medications, Disc Golf hole-by-hole, Running + Shoes, Wellness, Notes).
+ * Zero external dependencies. 100% client-side AES-256-GCM encryption.
  */
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.0.1-alpha";
+  const PWA_VERSION = "3.0.2-alpha";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
 
@@ -16,30 +18,112 @@
   ]);
   const CASH_TYPES = new Set(["checking", "savings", "deposit", "cash"]);
 
+  const FOCUS_PRESETS = {
+    all: {
+      label: "All-Around Hub",
+      icon: "✦",
+      desc: "Finance, tasks, routines & health together",
+      tabs: [
+        ["today", "☀", "Today"],
+        ["money", "◈", "Money"],
+        ["tasks", "☑", "Tasks"],
+        ["health", "♥", "Health"],
+        ["more", "⋯", "More"],
+      ],
+    },
+    finance: {
+      label: "Finance App",
+      icon: "💰",
+      desc: "Balances, spending, bills & goals",
+      tabs: [
+        ["today", "◈", "Overview"],
+        ["money", "⇄", "Accounts"],
+        ["bills", "↻", "Bills"],
+        ["goals", "◎", "Goals"],
+        ["more", "⋯", "More"],
+      ],
+    },
+    disc_golf: {
+      label: "Disc Golf App",
+      icon: "🥏",
+      desc: "Rounds, hole-by-hole scoring, bag & PBs",
+      tabs: [
+        ["dg_rounds", "🥏", "Rounds"],
+        ["dg_bag", "🎒", "Bag"],
+        ["dg_pbs", "🏆", "PBs"],
+        ["more", "⋯", "More"],
+      ],
+    },
+    running: {
+      label: "Running App",
+      icon: "🏃",
+      desc: "Runs, mileage, pace, shoes & PBs",
+      tabs: [
+        ["run_log", "🏃", "Runs"],
+        ["run_shoes", "👟", "Shoes"],
+        ["run_pbs", "🏆", "PBs"],
+        ["more", "⋯", "More"],
+      ],
+    },
+    health: {
+      label: "Health & Routines",
+      icon: "♥",
+      desc: "Routines, timer, meds & daily wellness",
+      tabs: [
+        ["today", "☀", "Today"],
+        ["routines", "🔁", "Routines"],
+        ["meds", "💊", "Meds"],
+        ["wellness", "♥", "Wellness"],
+        ["more", "⋯", "More"],
+      ],
+    },
+  };
+
+  const MODE_LIST = ["simple", "basic", "advanced", "analyst"];
+  const DEFAULT_CATS = ["Groceries", "Dining & Fast Food", "Gas & Fuel", "Auto & Maintenance", "Phone & Subscriptions", "Rent & Housing", "Utilities & Internet", "Entertainment", "Health & Medical", "Shopping", "School & Books", "Income", "Transfer", "Other"];
+
+  function readPref(k, fallback) {
+    try { return localStorage.getItem("ll_m_" + k) || fallback; } catch { return fallback; }
+  }
+  function savePref(k, v) {
+    try { localStorage.setItem("ll_m_" + k, String(v)); } catch {}
+  }
+
   const state = {
-    screen: "loading", // loading | auth | unlock | app
-    tab: "today",      // today | money | tasks | more
-    authMode: "login", // login | register
+    screen: "loading",
+    focus: FOCUS_PRESETS[readPref("focus", "all")] ? readPref("focus", "all") : "all",
+    mode: MODE_LIST.includes(readPref("mode", "basic")) ? readPref("mode", "basic") : "basic",
+    tab: "today",
+    authMode: "login",
     authMsg: "",
     authErr: "",
-    unlockMode: "pass", // pass | recover
+    unlockMode: "pass",
     unlockErr: "",
     newRecoveryKey: "",
     keystoreExists: false,
     keystore: null,
     serverHealth: null,
-    auth: null,        // { server_url, token, user_id, username, role, device_id, device_name, stay_signed_in, last_rev, last_sync_at }
-    snapshot: null,    // Decrypted LifeLedger backup JSON (RAM ONLY)
+    auth: null,
+    snapshot: null,
     localRev: 0,
     dirty: false,
     syncBusy: false,
-    syncState: "idle", // idle | ok | busy | err | conflict | offline
+    syncState: "idle",
     syncMsg: "",
     conflictRemoteRev: 0,
     devices: [],
     updateAvailable: false,
     swReg: null,
+    rtTimers: {}, // routine_id -> { secs, running }
   };
+
+  function ensureValidTab() {
+    const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
+    if (!preset.tabs.some(([k]) => k === state.tab)) {
+      state.tab = preset.tabs[0][0];
+    }
+  }
+  ensureValidTab();
 
   function esc(s) {
     return String(s ?? "")
@@ -59,10 +143,46 @@
 
   function todayISO() {
     const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function nextId(arr) {
+    let max = 0;
+    (arr || []).forEach((x) => { const n = Number(x && x.id); if (Number.isFinite(n) && n > max) max = n; });
+    return max + 1;
+  }
+
+  function ensureTable(name) {
+    if (!state.snapshot) state.snapshot = { app: "LifeLedger", schema_version: 20, exported_at: new Date().toISOString(), tables: {} };
+    if (!state.snapshot.tables) state.snapshot.tables = {};
+    if (!Array.isArray(state.snapshot.tables[name])) state.snapshot.tables[name] = [];
+    return state.snapshot.tables[name];
+  }
+
+  function tbl(name) {
+    const t = state.snapshot && state.snapshot.tables;
+    return (t && Array.isArray(t[name])) ? t[name] : [];
+  }
+
+  function catNames() {
+    const rows = tbl("categories").map((c) => c.name).filter(Boolean);
+    return rows.length ? rows : DEFAULT_CATS;
+  }
+
+  function fmtPace(secs, distMi) {
+    if (!secs || !distMi || distMi <= 0) return "—";
+    const spm = secs / distMi;
+    const m = Math.floor(spm / 60);
+    const s = Math.round(spm % 60);
+    return `${m}:${String(s).padStart(2, "0")}/mi`;
+  }
+
+  function fmtDur(secs) {
+    const s = Math.max(0, Math.round(Number(secs) || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}:${String(r).padStart(2, "0")}`;
   }
 
   function detectDeviceName() {
@@ -83,6 +203,10 @@
     return Boolean(window.navigator.standalone || window.matchMedia("(display-mode: standalone)").matches);
   }
 
+  function isSimple() { return state.mode === "simple"; }
+  function isAdv() { return state.mode === "advanced" || state.mode === "analyst"; }
+  function isAnalyst() { return state.mode === "analyst"; }
+
   function toast(msg, isErr = false) {
     const host = document.getElementById("m-toast-host");
     if (!host) return;
@@ -90,7 +214,7 @@
     el.className = "m-toast" + (isErr ? " err" : "");
     el.textContent = msg;
     host.appendChild(el);
-    setTimeout(() => el.remove(), 3400);
+    setTimeout(() => el.remove(), 3200);
   }
 
   function openSheet(html) {
@@ -106,11 +230,6 @@
     if (!host) return;
     host.classList.add("hidden");
     host.innerHTML = "";
-  }
-
-  function tbl(name) {
-    const t = state.snapshot && state.snapshot.tables;
-    return (t && Array.isArray(t[name])) ? t[name] : [];
   }
 
   async function api(path, opts = {}) {
@@ -150,26 +269,19 @@
     const saved = await Store.getEncryptedSnapshot();
     if (!saved || !Crypto.isUnlocked() || !state.auth) return false;
     try {
-      const obj = await Crypto.decryptBlob(saved, {
-        user_id: state.auth.user_id,
-        blob_type: "local_cache",
-      });
+      const obj = await Crypto.decryptBlob(saved, { user_id: state.auth.user_id, blob_type: "local_cache" });
       state.snapshot = obj;
       state.localRev = Number(saved.rev || 0);
       state.dirty = Boolean(saved.dirty);
       return true;
-    } catch {
-      return false;
-    }
+    } catch { return false; }
   }
 
   async function handleRevokedSession() {
     Crypto.lock();
     await Store.clearDeviceKey().catch(() => {});
-    if (state.auth) {
-      state.auth = { ...state.auth, token: "" };
-      await Store.clearAuth().catch(() => {});
-    }
+    await Store.clearAuth().catch(() => {});
+    state.auth = null;
     state.snapshot = null;
     state.authErr = "This device session was revoked or expired. Please sign in again.";
     state.screen = "auth";
@@ -177,11 +289,8 @@
   }
 
   async function fetchHealth() {
-    try {
-      state.serverHealth = await api("/sync/v1/health", { noAuth: true });
-    } catch {
-      state.serverHealth = null;
-    }
+    try { state.serverHealth = await api("/sync/v1/health", { noAuth: true }); }
+    catch { state.serverHealth = null; }
   }
 
   async function fetchKeystore() {
@@ -192,10 +301,7 @@
   }
 
   async function fetchDevices() {
-    try {
-      const res = await api("/sync/v1/devices");
-      state.devices = res.devices || [];
-    } catch {}
+    try { state.devices = (await api("/sync/v1/devices")).devices || []; } catch {}
   }
 
   async function pullLatestFromServer({ force = false, silent = false } = {}) {
@@ -208,14 +314,14 @@
       if (!res.exists || !res.blob) {
         state.localRev = 0;
         state.syncState = "ok";
-        state.syncMsg = "Connected — no synced snapshot from desktop yet.";
+        state.syncMsg = "Connected — no desktop snapshot yet.";
         return false;
       }
       const remoteRev = Number(res.latest_rev || res.blob.rev || 0);
       if (!force && state.dirty && remoteRev > state.localRev) {
         state.syncState = "conflict";
         state.conflictRemoteRev = remoteRev;
-        state.syncMsg = `Conflict: desktop is at r${remoteRev}, phone has unsynced edits on r${state.localRev}.`;
+        state.syncMsg = `Conflict: server r${remoteRev} vs local edits on r${state.localRev}.`;
         showConflictSheet(remoteRev);
         return false;
       }
@@ -226,10 +332,7 @@
         state.syncMsg = `Up to date (r${remoteRev})`;
         return true;
       }
-      const dec = await Crypto.decryptBlob(res.blob, {
-        user_id: state.auth.user_id,
-        blob_type: "snapshot",
-      });
+      const dec = await Crypto.decryptBlob(res.blob, { user_id: state.auth.user_id, blob_type: "snapshot" });
       state.snapshot = dec;
       state.localRev = remoteRev;
       state.dirty = false;
@@ -242,18 +345,10 @@
       if (!silent) toast(`Synced latest snapshot (r${remoteRev})`);
       return true;
     } catch (err) {
-      if (err.status === 401) {
-        await handleRevokedSession();
-        return false;
-      }
-      if (!navigator.onLine) {
-        state.syncState = "offline";
-        state.syncMsg = "Offline — using encrypted local copy.";
-      } else {
-        state.syncState = "err";
-        state.syncMsg = err.message;
-        if (!silent) toast(err.message, true);
-      }
+      if (err.status === 401) { await handleRevokedSession(); return false; }
+      state.syncState = navigator.onLine ? "err" : "offline";
+      state.syncMsg = navigator.onLine ? err.message : "Offline — using encrypted local copy.";
+      if (!silent && navigator.onLine) toast(err.message, true);
       return false;
     } finally {
       state.syncBusy = false;
@@ -273,11 +368,7 @@
         baseRev = Number(latest.latest_rev || 0);
       }
       const nextRev = baseRev + 1;
-      const enc = await Crypto.encryptBlob(state.snapshot, {
-        user_id: state.auth.user_id,
-        blob_type: "snapshot",
-        rev: nextRev,
-      });
+      const enc = await Crypto.encryptBlob(state.snapshot, { user_id: state.auth.user_id, blob_type: "snapshot", rev: nextRev });
       const res = await api("/sync/v1/blobs", {
         method: "POST",
         body: JSON.stringify({
@@ -301,10 +392,7 @@
       if (!silent) toast(`Saved & synced (r${state.localRev})`);
       return true;
     } catch (err) {
-      if (err.status === 401) {
-        await handleRevokedSession();
-        return false;
-      }
+      if (err.status === 401) { await handleRevokedSession(); return false; }
       if (err.status === 409) {
         const remoteRev = Number((err.data && err.data.latest_rev) || 0);
         state.syncState = "conflict";
@@ -314,7 +402,7 @@
         return false;
       }
       state.syncState = navigator.onLine ? "err" : "offline";
-      state.syncMsg = navigator.onLine ? err.message : "Saved locally — will sync when back online.";
+      state.syncMsg = navigator.onLine ? err.message : "Saved locally (offline).";
       if (!silent) toast(state.syncMsg, navigator.onLine);
       return false;
     } finally {
@@ -324,11 +412,17 @@
   }
 
   async function syncNow() {
-    if (state.dirty) {
-      await pushLocalToServer();
-    } else {
-      await pullLatestFromServer();
-    }
+    if (state.dirty) await pushLocalToServer();
+    else await pullLatestFromServer();
+  }
+
+  async function commitLocalEdit(msg) {
+    state.dirty = true;
+    await saveEncryptedLocalSnapshot();
+    if (msg) toast(msg);
+    render();
+    if (navigator.onLine) pushLocalToServer({ silent: true }).catch(() => {});
+    else { state.syncState = "offline"; state.syncMsg = "Saved locally (offline)"; render(); }
   }
 
   function exportDecryptedBackup() {
@@ -345,9 +439,7 @@
   function showConflictSheet(remoteRev) {
     openSheet(`
       <h3>Sync Conflict Detected</h3>
-      <div class="m-banner warn">
-        Your server has newer revision <strong>r${esc(remoteRev)}</strong>, while this iPhone has unsynced edits based on <strong>r${esc(state.localRev)}</strong>. Nothing has been overwritten yet.
-      </div>
+      <div class="m-banner warn">Server is at <strong>r${esc(remoteRev)}</strong>, this phone has unsynced edits from <strong>r${esc(state.localRev)}</strong>. Nothing overwritten yet.</div>
       <div class="m-btn-row">
         <button type="button" class="m-btn primary" id="cf-use-srv">Use Server (r${esc(remoteRev)})</button>
         <button type="button" class="m-btn danger" id="cf-keep-mine">Keep Mine &amp; Push</button>
@@ -357,85 +449,64 @@
     `);
     document.getElementById("cf-export").onclick = exportDecryptedBackup;
     document.getElementById("cf-close").onclick = closeSheet;
-    document.getElementById("cf-use-srv").onclick = async () => {
-      closeSheet();
-      await pullLatestFromServer({ force: true });
-    };
-    document.getElementById("cf-keep-mine").onclick = async () => {
-      closeSheet();
-      await pushLocalToServer({ overwrite: true });
-    };
+    document.getElementById("cf-use-srv").onclick = async () => { closeSheet(); await pullLatestFromServer({ force: true }); };
+    document.getElementById("cf-keep-mine").onclick = async () => { closeSheet(); await pushLocalToServer({ overwrite: true }); };
   }
 
-  // Mark snapshot dirty, re-encrypt locally into IndexedDB, and sync in background
-  async function commitLocalEdit(msg) {
-    state.dirty = true;
-    await saveEncryptedLocalSnapshot();
-    if (msg) toast(msg);
-    render();
-    if (navigator.onLine) {
-      pushLocalToServer({ silent: true }).catch(() => {});
-    } else {
-      state.syncState = "offline";
-      state.syncMsg = "Saved locally (offline)";
-      render();
-    }
-  }
-
-  // Quick interactive edit helpers (Phase 1: Reminders check-off & Routine quick complete)
-  async function toggleReminder(remId, checked) {
-    const rows = tbl("reminders");
-    const hit = rows.find((r) => String(r.id) === String(remId));
-    if (!hit) return;
-    hit.is_completed = checked ? 1 : 0;
-    hit.completed_at = checked ? new Date().toISOString() : "";
-    await commitLocalEdit(checked ? "Reminder completed ✓" : "Reminder reopened");
-  }
-
-  async function toggleRoutineToday(routineId, checked) {
-    if (!state.snapshot || !state.snapshot.tables) return;
-    const t = state.snapshot.tables;
-    if (!Array.isArray(t.routine_logs)) t.routine_logs = [];
-    const td = todayISO();
-    const steps = tbl("routine_steps").filter((s) => String(s.routine_id) === String(routineId)).map((s) => Number(s.id));
-    let log = t.routine_logs.find((l) => String(l.routine_id) === String(routineId) && l.log_date === td);
-    if (!log) {
-      log = {
-        id: Date.now(),
-        routine_id: Number(routineId),
-        log_date: td,
-        completed_steps_json: "[]",
-        total_steps: steps.length,
-        status: "pending",
-        duration_mins: 0,
-        effort_rating: 0,
-        notes: "",
-        completed_at: "",
-      };
-      t.routine_logs.push(log);
-    }
-    log.status = checked ? "completed" : "pending";
-    log.completed_steps_json = JSON.stringify(checked ? steps : []);
-    log.completed_at = checked ? new Date().toISOString() : "";
-    await commitLocalEdit(checked ? "Routine completed! 🎉" : "Routine unchecked");
-  }
+  /* ---------------- Local Domain Helpers ---------------- */
 
   function computeNetSummary() {
     const accs = tbl("accounts");
     let cash = 0, invest = 0, debt = 0;
     accs.forEach((a) => {
       const b = Number(a.balance || 0);
-      const t = String(a.type || "").toLowerCase();
-      if (LIABILITY_TYPES.has(t)) debt += Math.abs(b);
-      else if (CASH_TYPES.has(t)) cash += b;
+      if (LIABILITY_TYPES.has(String(a.type || "").toLowerCase())) debt += Math.abs(b);
+      else if (CASH_TYPES.has(String(a.type || "").toLowerCase())) cash += b;
       else invest += b;
     });
     return { cash, invest, debt, netWorth: cash + invest - debt, accounts: accs };
   }
 
-  function isRoutineDueToday(r) {
+  function computeFinanceStats30d() {
+    const cut = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    let inc = 0, exp = 0;
+    const byCat = {};
+    tbl("transactions").forEach((t) => {
+      if ((t.date || "") < cut) return;
+      const amt = Number(t.amount || 0);
+      const ty = String(t.type || "").toLowerCase();
+      if (["income", "deposit", "refund"].includes(ty)) inc += amt;
+      else if (ty === "expense") {
+        exp += amt;
+        const c = t.category || "Other";
+        byCat[c] = (byCat[c] || 0) + amt;
+      }
+    });
+    const savingsRate = inc > 0 ? Math.round(((inc - exp) / inc) * 100) : 0;
+    const topCats = Object.entries(byCat).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    return { inc, exp, net: inc - exp, savingsRate, topCats };
+  }
+
+  function adjustAccountBal(accId, txType, amount) {
+    if (!accId || !amount) return;
+    const a = tbl("accounts").find((x) => String(x.id) === String(accId));
+    if (!a) return;
+    const isLiab = LIABILITY_TYPES.has(String(a.type || "").toLowerCase());
+    let delta = 0;
+    if (isLiab) {
+      if (txType === "expense") delta = amount;
+      else if (["payment", "refund", "income", "deposit"].includes(txType)) delta = -amount;
+    } else {
+      if (["income", "deposit", "refund"].includes(txType)) delta = amount;
+      else if (["expense", "payment"].includes(txType)) delta = -amount;
+    }
+    a.balance = Math.round((isLiab ? Math.max(0, Number(a.balance || 0) + delta) : Number(a.balance || 0) + delta) * 100) / 100;
+  }
+
+  function isRoutineDue(r, dateStr) {
     if (Number(r.is_active) === 0) return false;
-    const dow = new Date().getDay(); // 0=Sun..6=Sat
+    const d = dateStr ? new Date(dateStr + "T12:00:00") : new Date();
+    const dow = d.getDay();
     const f = String(r.frequency || "daily").toLowerCase();
     if (f === "daily") return true;
     if (f === "weekdays") return dow >= 1 && dow <= 5;
@@ -446,7 +517,637 @@
     } catch { return true; }
   }
 
-  /* ---------------- Renderers ---------------- */
+  function ensureRoutineTimerTick() {
+    if (window.__llRtTick) return;
+    window.__llRtTick = setInterval(() => {
+      const active = Object.entries(state.rtTimers).some(([, t]) => t && t.running);
+      if (!active) { clearInterval(window.__llRtTick); window.__llRtTick = null; return; }
+      Object.entries(state.rtTimers).forEach(([rid, t]) => {
+        if (!t || !t.running) return;
+        t.secs = (Number(t.secs) || 0) + 1;
+        const el = document.querySelector(`[data-m-rt-disp="${rid}"]`);
+        if (el) el.textContent = fmtDur(t.secs);
+      });
+    }, 1000);
+  }
+
+  function openQuickAddPicker() {
+    const f = state.focus;
+    const opts = f === "disc_golf"
+      ? [["dg-round", "🥏 Log Disc Golf Round"], ["rem", "☑ Add Reminder"], ["note", "✎ Add Note"]]
+      : f === "running"
+      ? [["run", "🏃 Log Run"], ["workout", "💪 Log Workout"], ["note", "✎ Add Note"]]
+      : f === "health"
+      ? [["checkin", "✓ Daily Check-In"], ["routine", "🔁 New Routine"], ["workout", "💪 Log Workout"], ["vitals", "♥ Daily Vitals"], ["med-add", "💊 Add Medication"]]
+      : f === "finance"
+      ? [["tx", "⇄ Transaction / Transfer"], ["checkin", "✓ Daily Check-In"], ["rem", "☑ Add Reminder"], ["note", "✎ Add Note"]]
+      : [
+          ["tx", "⇄ Transaction / Transfer"],
+          ["checkin", "✓ Daily Check-In"],
+          ["rem", "☑ Add Reminder"],
+          ["routine", "🔁 New Routine"],
+          ["workout", "💪 Log Workout"],
+          ["run", "🏃 Log Run"],
+          ["dg-round", "🥏 Log Disc Golf Round"],
+          ["note", "✎ Add Note"],
+        ];
+    openSheet(`
+      <h3>Quick Add</h3>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${opts.map(([k, lbl]) => `<button type="button" class="m-btn" style="justify-content:flex-start" data-qa="${k}">${lbl}</button>`).join("")}
+      </div>
+      <button type="button" class="m-btn sm" id="qa-cancel">Cancel</button>
+    `);
+    document.getElementById("qa-cancel").onclick = closeSheet;
+    document.querySelectorAll("[data-qa]").forEach((b) => {
+      b.onclick = () => {
+        const k = b.dataset.qa;
+        if (k === "tx") openTxSheet();
+        else if (k === "checkin") openCheckinSheet();
+        else if (k === "rem") openReminderSheet();
+        else if (k === "routine") openRoutineSheet();
+        else if (k === "workout") openWorkoutSheet();
+        else if (k === "vitals") openVitalsSheet();
+        else if (k === "run") openRunSheet();
+        else if (k === "dg-round") openDiscRoundSheet();
+        else if (k === "note") openNoteSheet();
+        else if (k === "med-add") openAddMedSheet();
+      };
+    });
+  }
+
+  /* ---------------- Touch-First Forms (Bottom Sheets) ---------------- */
+
+  function openModeFocusSheet() {
+    openSheet(`
+      <h3>Mode &amp; App Focus</h3>
+      <div class="m-field">
+        <label>Data Depth Mode</label>
+        <div class="m-mode-bar">
+          ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-mf-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
+        </div>
+      </div>
+      <div class="m-field">
+        <label>App Focus Theme</label>
+        <div class="m-focus-grid">
+          ${Object.entries(FOCUS_PRESETS).map(([k, p]) => `
+            <button type="button" class="m-focus-card ${state.focus === k ? "active" : ""}" data-mf-focus="${k}">
+              <strong>${p.icon} ${esc(p.label)}</strong>
+              <span>${esc(p.desc)}</span>
+            </button>
+          `).join("")}
+        </div>
+      </div>
+      <button type="button" class="m-btn primary" id="mf-done">Done</button>
+    `);
+    document.querySelectorAll("[data-mf-mode]").forEach((b) => {
+      b.onclick = () => { state.mode = b.dataset.mfMode; savePref("mode", state.mode); openModeFocusSheet(); };
+    });
+    document.querySelectorAll("[data-mf-focus]").forEach((b) => {
+      b.onclick = () => { state.focus = b.dataset.mfFocus; savePref("focus", state.focus); ensureValidTab(); openModeFocusSheet(); };
+    });
+    document.getElementById("mf-done").onclick = () => { closeSheet(); render(); };
+  }
+
+  function openTxSheet() {
+    const accs = tbl("accounts");
+    const cats = catNames();
+    openSheet(`
+      <h3>Log Transaction / Transfer</h3>
+      <form id="m-tx-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-grid-2">
+          <div class="m-field"><label>Type</label>
+            <select class="m-select" name="type" id="mtx-type">
+              <option value="expense">Expense</option>
+              <option value="income">Income</option>
+              <option value="transfer">Transfer</option>
+              <option value="payment">Payment</option>
+              <option value="refund">Refund</option>
+            </select>
+          </div>
+          <div class="m-field"><label>Amount ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="amount" required placeholder="0.00" /></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${todayISO()}" required /></div>
+          <div class="m-field"><label>Category</label><select class="m-select" name="category">${cats.map((c) => `<option>${esc(c)}</option>`).join("")}</select></div>
+        </div>
+        <div class="m-field"><label id="mtx-acc-lbl">Account</label>
+          <select class="m-select" name="account_id">
+            <option value="">— No account —</option>
+            ${accs.map((a) => `<option value="${a.id}">${esc(a.name)} (${money(a.balance)})</option>`).join("")}
+          </select>
+        </div>
+        <div class="m-field hidden" id="mtx-to-wrap"><label>To Account</label>
+          <select class="m-select" name="to_account_id">
+            <option value="">— Select destination —</option>
+            ${accs.map((a) => `<option value="${a.id}">${esc(a.name)} (${money(a.balance)})</option>`).join("")}
+          </select>
+        </div>
+        <div class="m-field"><label>Merchant / Description</label><input class="m-input" name="description" required placeholder="e.g. Groceries, Gas, Paycheck" /></div>
+        ${isAdv() ? `<div class="m-field"><label>Notes</label><input class="m-input" name="notes" placeholder="Optional details" /></div>` : ""}
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mtx-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">Save</button>
+        </div>
+      </form>
+    `);
+    const tSel = document.getElementById("mtx-type");
+    tSel.onchange = () => {
+      const isTr = tSel.value === "transfer";
+      document.getElementById("mtx-to-wrap").classList.toggle("hidden", !isTr);
+      document.getElementById("mtx-acc-lbl").textContent = isTr ? "From Account" : "Account";
+    };
+    document.getElementById("mtx-cancel").onclick = closeSheet;
+    document.getElementById("m-tx-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const amt = Math.round(Math.max(0, Number(f.amount.value || 0)) * 100) / 100;
+      const ty = f.type.value;
+      const accId = f.account_id.value ? Number(f.account_id.value) : null;
+      const toAccId = f.to_account_id.value ? Number(f.to_account_id.value) : null;
+      if (ty === "transfer" && (!accId || !toAccId || accId === toAccId)) {
+        toast("Pick two different accounts for a transfer.", true);
+        return;
+      }
+      const txs = ensureTable("transactions");
+      txs.push({
+        id: nextId(txs),
+        date: f.date.value || todayISO(),
+        type: ty,
+        amount: amt,
+        account_id: accId,
+        to_account_id: ty === "transfer" ? toAccId : null,
+        category: ty === "transfer" ? "Transfer" : f.category.value,
+        merchant: f.description.value.trim(),
+        description: f.description.value.trim(),
+        status: "cleared",
+        notes: f.notes ? f.notes.value.trim() : "",
+      });
+      if (ty === "transfer") {
+        adjustAccountBal(accId, "expense", amt);
+        adjustAccountBal(toAccId, "income", amt);
+      } else {
+        adjustAccountBal(accId, ty, amt);
+      }
+      closeSheet();
+      await commitLocalEdit(ty === "transfer" ? "Transfer saved ⇄" : "Transaction logged ✓");
+    };
+  }
+
+  function openCheckinSheet() {
+    const td = todayISO();
+    const curW = tbl("wellness_daily").find((w) => w.date === td) || {};
+    const curC = tbl("daily_checkins").find((c) => c.date === td) || {};
+    const spent = tbl("transactions").filter((t) => t.date === td && t.type === "expense").reduce((s, t) => s + Number(t.amount || 0), 0);
+    openSheet(`
+      <h3>✓ Daily Check-In (${td})</h3>
+      <div class="m-banner ok">Today's spending so far: <strong>${money(spent)}</strong></div>
+      <form id="m-ci-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-grid-2">
+          <div class="m-field"><label>Sleep (hrs)</label><input class="m-input" type="number" step="0.1" name="sleep_hours" value="${esc(curW.sleep_hours ?? "")}" placeholder="7.5" /></div>
+          <div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(curW.water_oz ?? "")}" placeholder="64" /></div>
+        </div>
+        <div class="m-grid-3">
+          <div class="m-field"><label>Steps</label><input class="m-input" type="number" name="steps" value="${esc(curW.steps ?? "")}" placeholder="8000" /></div>
+          <div class="m-field"><label>Weight</label><input class="m-input" type="number" step="0.1" name="weight" value="${esc(curW.weight ?? "")}" placeholder="lbs" /></div>
+          <div class="m-field"><label>Mood (1–5)</label><input class="m-input" type="number" min="1" max="5" name="mood" value="${esc(curW.mood ?? "")}" placeholder="4" /></div>
+        </div>
+        <div class="m-field"><label>Actual Shift Hours (optional)</label><input class="m-input" type="number" step="0.25" name="actual_hours" value="${esc(curC.actual_shift_hours ?? "")}" placeholder="Leave blank for scheduled" /></div>
+        <div class="m-field"><label>Reflection / Notes</label><textarea class="m-textarea" name="notes" placeholder="How did today go?">${esc(curC.notes || curW.notes || "")}</textarea></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mci-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">Complete Check-In</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("mci-cancel").onclick = closeSheet;
+    document.getElementById("m-ci-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const wTbl = ensureTable("wellness_daily");
+      let w = wTbl.find((x) => x.date === td);
+      if (!w) { w = { id: nextId(wTbl), date: td }; wTbl.push(w); }
+      if (f.sleep_hours.value !== "") w.sleep_hours = Number(f.sleep_hours.value);
+      if (f.water_oz.value !== "") w.water_oz = Number(f.water_oz.value);
+      if (f.steps.value !== "") w.steps = Number(f.steps.value);
+      if (f.weight.value !== "") w.weight = Number(f.weight.value);
+      if (f.mood.value !== "") w.mood = Number(f.mood.value);
+      w.notes = f.notes.value.trim();
+
+      const cTbl = ensureTable("daily_checkins");
+      let c = cTbl.find((x) => x.date === td);
+      if (!c) { c = { id: nextId(cTbl), date: td }; cTbl.push(c); }
+      c.completed_at = new Date().toISOString();
+      c.notes = f.notes.value.trim();
+      if (f.actual_hours.value !== "") c.actual_shift_hours = Number(f.actual_hours.value);
+
+      closeSheet();
+      await commitLocalEdit("Daily Check-In completed! 🎉");
+    };
+  }
+
+  function openReminderSheet(existing = null) {
+    const r = existing || { title: "", priority: 0, due_date: todayISO(), due_time: "", notes: "" };
+    openSheet(`
+      <h3>${existing ? "Edit Reminder" : "New Reminder"}</h3>
+      <form id="m-rem-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Title</label><input class="m-input" name="title" required value="${esc(r.title || "")}" placeholder="What do you need to do?" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Due Date</label><input class="m-input" type="date" name="due_date" value="${esc(r.due_date || "")}" /></div>
+          <div class="m-field"><label>Time</label><input class="m-input" type="time" name="due_time" value="${esc(r.due_time || "")}" /></div>
+        </div>
+        <div class="m-field"><label>Priority</label>
+          <select class="m-select" name="priority">
+            <option value="0" ${Number(r.priority || 0) === 0 ? "selected" : ""}>None</option>
+            <option value="1" ${Number(r.priority) === 1 ? "selected" : ""}>Low (!)</option>
+            <option value="2" ${Number(r.priority) === 2 ? "selected" : ""}>Medium (!!)</option>
+            <option value="3" ${Number(r.priority) === 3 ? "selected" : ""}>High (!!!)</option>
+            <option value="4" ${Number(r.priority) === 4 ? "selected" : ""}>Urgent (!!!!)</option>
+          </select>
+        </div>
+        <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" placeholder="Optional details">${esc(r.notes || "")}</textarea></div>
+        <div class="m-btn-row">
+          ${existing ? `<button type="button" class="m-btn danger sm" id="mrem-del">Delete</button>` : `<button type="button" class="m-btn" id="mrem-cancel">Cancel</button>`}
+          <button type="submit" class="m-btn primary">${existing ? "Save" : "Add Reminder"}</button>
+        </div>
+      </form>
+    `);
+    const cBtn = document.getElementById("mrem-cancel");
+    if (cBtn) cBtn.onclick = closeSheet;
+    const dBtn = document.getElementById("mrem-del");
+    if (dBtn) dBtn.onclick = async () => {
+      if (!confirm("Delete this reminder?")) return;
+      const arr = ensureTable("reminders");
+      state.snapshot.tables.reminders = arr.filter((x) => String(x.id) !== String(existing.id));
+      closeSheet();
+      await commitLocalEdit("Reminder deleted.");
+    };
+    document.getElementById("m-rem-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const arr = ensureTable("reminders");
+      if (existing) {
+        Object.assign(existing, { title: f.title.value.trim(), due_date: f.due_date.value, due_time: f.due_time.value, priority: Number(f.priority.value), notes: f.notes.value.trim() });
+      } else {
+        arr.push({ id: nextId(arr), title: f.title.value.trim(), due_date: f.due_date.value, due_time: f.due_time.value, priority: Number(f.priority.value), notes: f.notes.value.trim(), is_completed: 0, subtasks_json: "[]", tags: "" });
+      }
+      closeSheet();
+      await commitLocalEdit(existing ? "Reminder updated." : "Reminder added ✓");
+    };
+  }
+
+  function openRoutineSheet() {
+    openSheet(`
+      <h3>New Routine</h3>
+      <form id="m-rt-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Name</label><input class="m-input" name="name" required placeholder="e.g. Morning Reset, Push Day" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Category</label>
+            <select class="m-select" name="category">
+              <option value="morning">☀ Morning</option>
+              <option value="evening">🌙 Evening</option>
+              <option value="chores">🧹 Chores</option>
+              <option value="workout">🏋 Workout</option>
+              <option value="study">📚 Study</option>
+              <option value="daily">🔁 Daily</option>
+            </select>
+          </div>
+          <div class="m-field"><label>Time of Day</label>
+            <select class="m-select" name="time_of_day">
+              <option value="morning">Morning</option>
+              <option value="afternoon">Afternoon</option>
+              <option value="evening">Evening</option>
+              <option value="anytime">Anytime</option>
+            </select>
+          </div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Frequency</label>
+            <select class="m-select" name="frequency">
+              <option value="daily">Every Day</option>
+              <option value="weekdays">Weekdays</option>
+              <option value="weekends">Weekends</option>
+            </select>
+          </div>
+          <div class="m-field"><label>Target (mins)</label><input class="m-input" type="number" name="target_minutes" value="20" /></div>
+        </div>
+        <div class="m-field"><label>Steps (one per line)</label><textarea class="m-textarea" name="steps" placeholder="Drink water&#10;Stretch 5m&#10;Review My Day"></textarea></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mrt-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">Create Routine</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("mrt-cancel").onclick = closeSheet;
+    document.getElementById("m-rt-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const icons = { morning: "☀", evening: "🌙", chores: "🧹", workout: "🏋", study: "📚", daily: "🔁" };
+      const rArr = ensureTable("routines");
+      const rid = nextId(rArr);
+      rArr.push({
+        id: rid, name: f.name.value.trim(), category: f.category.value, icon: icons[f.category.value] || "🔁",
+        color_hex: "#10b981", description: "", frequency: f.frequency.value, days_json: "[0,1,2,3,4,5,6]",
+        time_of_day: f.time_of_day.value, scheduled_time: "", target_minutes: Number(f.target_minutes.value) || 0, is_active: 1,
+      });
+      const sArr = ensureTable("routine_steps");
+      let sid = nextId(sArr);
+      f.steps.value.split("\n").map((s) => s.trim()).filter(Boolean).forEach((title, idx) => {
+        sArr.push({ id: sid++, routine_id: rid, title, detail: "", duration_mins: 0, sets_reps: "", sort_order: idx, is_required: 1 });
+      });
+      closeSheet();
+      await commitLocalEdit("Routine created 🔁");
+    };
+  }
+
+  function openWorkoutSheet() {
+    openSheet(`
+      <h3>Log Workout</h3>
+      <form id="m-wk-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Title</label><input class="m-input" name="title" required placeholder="e.g. Lift, Core, Walk" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Type</label><select class="m-select" name="workout_type"><option>strength</option><option>cardio</option><option>mobility</option><option>sports</option><option>walk</option><option>other</option></select></div>
+          <div class="m-field"><label>Duration (min)</label><input class="m-input" type="number" name="duration_mins" value="40" required /></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${todayISO()}" /></div>
+          <div class="m-field"><label>Intensity</label><select class="m-select" name="intensity"><option>light</option><option selected>moderate</option><option>high</option></select></div>
+        </div>
+        <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" placeholder="Sets, reps, how it felt"></textarea></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mwk-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">Save Workout</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("mwk-cancel").onclick = closeSheet;
+    document.getElementById("m-wk-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const arr = ensureTable("wellness_workouts");
+      arr.push({ id: nextId(arr), date: f.date.value || todayISO(), title: f.title.value.trim(), workout_type: f.workout_type.value, duration_mins: Number(f.duration_mins.value) || 0, intensity: f.intensity.value, notes: f.notes.value.trim() });
+      closeSheet();
+      await commitLocalEdit("Workout logged 💪");
+    };
+  }
+
+  function openVitalsSheet() {
+    const td = todayISO();
+    const cur = tbl("wellness_daily").find((w) => w.date === td) || {};
+    openSheet(`
+      <h3>Daily Vitals (${td})</h3>
+      <form id="m-vt-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-grid-2">
+          <div class="m-field"><label>Sleep (hrs)</label><input class="m-input" type="number" step="0.1" name="sleep_hours" value="${esc(cur.sleep_hours ?? "")}" /></div>
+          <div class="m-field"><label>Weight</label><input class="m-input" type="number" step="0.1" name="weight" value="${esc(cur.weight ?? "")}" /></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(cur.water_oz ?? "")}" /></div>
+          <div class="m-field"><label>Steps</label><input class="m-input" type="number" name="steps" value="${esc(cur.steps ?? "")}" /></div>
+        </div>
+        <div class="m-field"><label>Mood (1–5)</label><input class="m-input" type="number" min="1" max="5" name="mood" value="${esc(cur.mood ?? "")}" /></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mvt-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">Save Vitals</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("mvt-cancel").onclick = closeSheet;
+    document.getElementById("m-vt-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const arr = ensureTable("wellness_daily");
+      let w = arr.find((x) => x.date === td);
+      if (!w) { w = { id: nextId(arr), date: td }; arr.push(w); }
+      ["sleep_hours", "weight", "water_oz", "steps", "mood"].forEach((k) => { if (f[k].value !== "") w[k] = Number(f[k].value); });
+      closeSheet();
+      await commitLocalEdit("Vitals updated ♥");
+    };
+  }
+
+  function openRunSheet() {
+    const shoes = tbl("running_shoes");
+    openSheet(`
+      <h3>🏃 Log Run</h3>
+      <form id="m-run-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Title</label><input class="m-input" name="title" value="Easy Run" required /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Distance (mi)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="distance_mi" required placeholder="3.10" /></div>
+          <div class="m-field"><label>Duration (min)</label><input class="m-input" type="number" step="0.1" inputmode="decimal" name="duration_min" required placeholder="26.5" /></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${todayISO()}" /></div>
+          <div class="m-field"><label>Run Type</label><select class="m-select" name="run_type"><option>easy</option><option>tempo</option><option>interval</option><option>long</option><option>race</option><option>recovery</option></select></div>
+        </div>
+        ${shoes.length ? `<div class="m-field"><label>Shoes</label><select class="m-select" name="shoe_id"><option value="">— None —</option>${shoes.map((s) => `<option value="${s.id}">${esc(s.name || s.model || "Shoe")}</option>`).join("")}</select></div>` : ""}
+        <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" placeholder="Weather, splits, how legs felt"></textarea></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mrun-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">Save Run</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("mrun-cancel").onclick = closeSheet;
+    document.getElementById("m-run-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const dist = Number(f.distance_mi.value || 0);
+      const secs = Math.round(Number(f.duration_min.value || 0) * 60);
+      const arr = ensureTable("runs");
+      arr.push({
+        id: nextId(arr), date: f.date.value || todayISO(), title: f.title.value.trim(),
+        distance_mi: dist, duration_seconds: secs, run_type: f.run_type.value,
+        shoe_id: f.shoe_id && f.shoe_id.value ? Number(f.shoe_id.value) : null,
+        notes: f.notes.value.trim(),
+      });
+      closeSheet();
+      await commitLocalEdit(`Run saved (${dist.toFixed(2)} mi • ${fmtPace(secs, dist)}) 🏃`);
+    };
+  }
+
+  function openDiscRoundSheet() {
+    let byHole = false;
+    let customPar = false;
+    let holeCount = 18;
+    const renderDgForm = () => {
+      const boxes = byHole ? Array.from({ length: holeCount }, (_, i) => `
+        <div class="m-hole-box">
+          <strong>H${i + 1}</strong>
+          <input type="number" min="1" max="15" value="3" data-dg-sc="${i}" aria-label="Hole ${i + 1} score" />
+          ${customPar ? `<input type="number" min="2" max="6" value="3" data-dg-par="${i}" style="font-size:11px;min-height:24px;color:var(--text-muted)" title="Par" />` : ""}
+        </div>`).join("") : "";
+      openSheet(`
+        <h3>🥏 Log Disc Golf Round</h3>
+        <form id="m-dg-form" style="display:flex;flex-direction:column;gap:10px">
+          <div class="m-field"><label>Course Name</label><input class="m-input" name="course" required placeholder="e.g. Jackson Park" /></div>
+          <div class="m-grid-2">
+            <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${todayISO()}" /></div>
+            <div class="m-field"><label>Holes</label><select class="m-select" id="mdg-holes"><option value="9" ${holeCount === 9 ? "selected" : ""}>9</option><option value="18" ${holeCount === 18 ? "selected" : ""}>18</option><option value="27" ${holeCount === 27 ? "selected" : ""}>27</option></select></div>
+          </div>
+          <label class="m-toggle-row"><input type="checkbox" id="mdg-byhole" ${byHole ? "checked" : ""} /><span>Score hole-by-hole</span></label>
+          ${byHole ? `
+            <label class="m-toggle-row"><input type="checkbox" id="mdg-cpar" ${customPar ? "checked" : ""} /><span>Customize par per hole (default Par 3)</span></label>
+            <div class="m-hole-grid">${boxes}</div>
+          ` : `
+            <div class="m-grid-2">
+              <div class="m-field"><label>Total Score</label><input class="m-input" type="number" name="total_score" required value="54" /></div>
+              <div class="m-field"><label>Course Par</label><input class="m-input" type="number" name="par_total" required value="${holeCount * 3}" /></div>
+            </div>
+          `}
+          <div class="m-btn-row">
+            <button type="button" class="m-btn" id="mdg-cancel">Cancel</button>
+            <button type="submit" class="m-btn primary">Save Round</button>
+          </div>
+        </form>
+      `);
+      document.getElementById("mdg-holes").onchange = (e) => { holeCount = Number(e.target.value); renderDgForm(); };
+      document.getElementById("mdg-byhole").onchange = (e) => { byHole = e.target.checked; renderDgForm(); };
+      const cp = document.getElementById("mdg-cpar");
+      if (cp) cp.onchange = (e) => { customPar = e.target.checked; renderDgForm(); };
+      document.getElementById("mdg-cancel").onclick = closeSheet;
+      document.getElementById("m-dg-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        let total = 0, parTot = holeCount * 3;
+        if (byHole) {
+          parTot = 0;
+          document.querySelectorAll("[data-dg-sc]").forEach((inp, i) => {
+            total += Number(inp.value || 3);
+            const pInp = document.querySelector(`[data-dg-par="${i}"]`);
+            parTot += Number(pInp ? pInp.value : 3);
+          });
+        } else {
+          total = Number(f.total_score.value || 54);
+          parTot = Number(f.par_total.value || holeCount * 3);
+        }
+        const arr = ensureTable("disc_golf_rounds");
+        arr.push({ id: nextId(arr), date: f.date.value || todayISO(), course: f.course.value.trim(), holes: holeCount, score: total, par: parTot, total_score: total, notes: "" });
+        const diff = total - parTot;
+        closeSheet();
+        await commitLocalEdit(`Round saved: ${total} (${diff === 0 ? "E" : diff > 0 ? "+" + diff : diff}) 🥏`);
+      };
+    };
+    renderDgForm();
+  }
+
+  function openAddMedSheet() {
+    openSheet(`
+      <h3>💊 Add Medication</h3>
+      <form id="m-med-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Name</label><input class="m-input" name="name" required placeholder="e.g. Vitamin D, Ibuprofen" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Dosage</label><input class="m-input" name="dosage" placeholder="e.g. 2000 IU" /></div>
+          <div class="m-field"><label>Schedule</label><select class="m-select" name="schedule_type"><option value="daily">Daily</option><option value="as_needed">As Needed</option><option value="weekly">Weekly</option></select></div>
+        </div>
+        <div class="m-field"><label>Pills Remaining (optional)</label><input class="m-input" type="number" name="pills_remaining" placeholder="30" /></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mmed-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">Save</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("mmed-cancel").onclick = closeSheet;
+    document.getElementById("m-med-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const arr = ensureTable("medications");
+      arr.push({
+        id: nextId(arr), name: f.name.value.trim(), dosage: f.dosage.value.trim(),
+        schedule_type: f.schedule_type.value, is_active: 1,
+        pills_remaining: f.pills_remaining.value !== "" ? Number(f.pills_remaining.value) : null,
+      });
+      closeSheet();
+      await commitLocalEdit("Medication added 💊");
+    };
+  }
+
+  function openNoteSheet(existing = null) {
+    const n = existing || { title: "", content: "" };
+    openSheet(`
+      <h3>${existing ? "Edit Note" : "New Note"}</h3>
+      <form id="m-note-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Title</label><input class="m-input" name="title" required value="${esc(n.title || "")}" placeholder="Note title" /></div>
+        <div class="m-field"><label>Content</label><textarea class="m-textarea" name="content" rows="6" placeholder="Write your note…">${esc(n.content || "")}</textarea></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mn-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">Save Note</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("mn-cancel").onclick = closeSheet;
+    document.getElementById("m-note-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const arr = ensureTable("notes");
+      if (existing) { existing.title = f.title.value.trim(); existing.content = f.content.value; }
+      else arr.push({ id: nextId(arr), title: f.title.value.trim(), content: f.content.value, updated_at: new Date().toISOString() });
+      closeSheet();
+      await commitLocalEdit("Note saved ✎");
+    };
+  }
+
+  /* ---------------- Quick Toggle Actions ---------------- */
+
+  async function toggleReminder(remId, checked) {
+    const hit = tbl("reminders").find((r) => String(r.id) === String(remId));
+    if (!hit) return;
+    hit.is_completed = checked ? 1 : 0;
+    hit.completed_at = checked ? new Date().toISOString() : "";
+    await commitLocalEdit(checked ? "Reminder done ✓" : "Reminder reopened");
+  }
+
+  async function toggleRoutineStep(routineId, stepId, checked) {
+    const lArr = ensureTable("routine_logs");
+    const td = todayISO();
+    const steps = tbl("routine_steps").filter((s) => String(s.routine_id) === String(routineId));
+    const reqIds = steps.filter((s) => Number(s.is_required) !== 0).map((s) => Number(s.id));
+    let log = lArr.find((l) => String(l.routine_id) === String(routineId) && l.log_date === td);
+    if (!log) {
+      log = { id: nextId(lArr), routine_id: Number(routineId), log_date: td, completed_steps_json: "[]", total_steps: steps.length, status: "pending", duration_mins: 0, effort_rating: 0, notes: "", completed_at: "" };
+      lArr.push(log);
+    }
+    let comp = [];
+    try { comp = JSON.parse(log.completed_steps_json || "[]").map(Number); } catch { comp = []; }
+    const sid = Number(stepId);
+    if (checked && !comp.includes(sid)) comp.push(sid);
+    if (!checked) comp = comp.filter((x) => x !== sid);
+    const target = reqIds.length ? reqIds : steps.map((s) => Number(s.id));
+    const allDone = target.length > 0 && target.every((id) => comp.includes(id));
+    log.completed_steps_json = JSON.stringify(comp);
+    log.status = allDone ? "completed" : comp.length ? "in_progress" : "pending";
+    log.completed_at = allDone ? new Date().toISOString() : "";
+    await commitLocalEdit(allDone ? "Routine complete! 🎉" : "");
+  }
+
+  async function toggleRoutineComplete(routineId, checked) {
+    const lArr = ensureTable("routine_logs");
+    const td = todayISO();
+    const stepIds = tbl("routine_steps").filter((s) => String(s.routine_id) === String(routineId)).map((s) => Number(s.id));
+    let log = lArr.find((l) => String(l.routine_id) === String(routineId) && l.log_date === td);
+    if (!log) {
+      log = { id: nextId(lArr), routine_id: Number(routineId), log_date: td, completed_steps_json: "[]", total_steps: stepIds.length, status: "pending", duration_mins: 0, effort_rating: 0, notes: "", completed_at: "" };
+      lArr.push(log);
+    }
+    const tm = state.rtTimers[routineId];
+    if (checked && tm && tm.secs >= 30) { log.duration_mins = Math.max(1, Math.round(tm.secs / 60)); tm.running = false; }
+    log.status = checked ? "completed" : "pending";
+    log.completed_steps_json = JSON.stringify(checked ? stepIds : []);
+    log.completed_at = checked ? new Date().toISOString() : "";
+    await commitLocalEdit(checked ? "Routine completed! 🎉" : "Routine unchecked");
+  }
+
+  async function logMedDose(medId, status) {
+    const med = tbl("medications").find((m) => String(m.id) === String(medId));
+    if (!med) return;
+    const logs = ensureTable("medication_logs");
+    logs.push({ id: nextId(logs), med_id: Number(medId), log_date: todayISO(), taken_at: new Date().toISOString(), status });
+    if (status === "taken" && med.pills_remaining != null && Number(med.pills_remaining) > 0) {
+      med.pills_remaining = Math.round((Number(med.pills_remaining) - 1) * 100) / 100;
+    }
+    await commitLocalEdit(status === "taken" ? `Took ${med.name} 💊` : `Skipped ${med.name}`);
+  }
+
+  /* ---------------- View Renderers ---------------- */
 
   function renderAuthScreen() {
     const isReg = state.authMode === "register";
@@ -454,16 +1155,10 @@
     return `
       <div class="m-auth-wrap">
         <div class="m-auth-head">
-          <div class="m-logo-mark">
-            <svg viewBox="0 0 28 28" width="28" height="28" fill="none">
-              <path d="M3 18 L9 12 L14 16 L22 6 L25 8" stroke="#00C805" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
-              <circle cx="22" cy="6" r="2.6" fill="#00C805"/>
-            </svg>
-          </div>
+          <div class="m-logo-mark"><svg viewBox="0 0 28 28" width="28" height="28" fill="none"><path d="M3 18 L9 12 L14 16 L22 6 L25 8" stroke="#00C805" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="22" cy="6" r="2.6" fill="#00C805"/></svg></div>
           <h1>LifeLedger</h1>
-          <p>Zero-knowledge personal hub for iPhone. Sync server v${esc(srvVer)} • Private &amp; approval-gated.</p>
+          <p>Zero-knowledge personal hub for iPhone. Sync server v${esc(srvVer)} • Approval-gated.</p>
         </div>
-
         <div class="m-card">
           <div class="m-seg">
             <button type="button" class="${!isReg ? "active" : ""}" id="au-tab-login">Sign In</button>
@@ -472,27 +1167,12 @@
           ${state.authMsg ? `<div class="m-banner ok">${esc(state.authMsg)}</div>` : ""}
           ${state.authErr ? `<div class="m-banner err">${esc(state.authErr)}</div>` : ""}
           <form id="m-auth-form" style="display:flex;flex-direction:column;gap:12px">
-            <div class="m-field">
-              <label>Username</label>
-              <input class="m-input" name="username" autocomplete="username" autocapitalize="none" required placeholder="yourname" />
-            </div>
-            <div class="m-field">
-              <label>Account Password${isReg ? " (min 8 chars)" : ""}</label>
-              <input class="m-input" type="password" name="password" autocomplete="${isReg ? "new-password" : "current-password"}" required placeholder="••••••••" />
-            </div>
+            <div class="m-field"><label>Username</label><input class="m-input" name="username" autocomplete="username" autocapitalize="none" required placeholder="yourname" /></div>
+            <div class="m-field"><label>Account Password${isReg ? " (min 8 chars)" : ""}</label><input class="m-input" type="password" name="password" autocomplete="${isReg ? "new-password" : "current-password"}" required placeholder="••••••••" /></div>
             <button type="submit" class="m-btn primary" id="m-auth-submit">${isReg ? "Submit Account Request" : "Sign In"}</button>
           </form>
-          <div class="m-muted" style="font-size:11.5px;text-align:center">
-            ${isReg ? "New accounts start as <strong>Pending</strong> until approved by the server owner." : "Your sync account only authenticates encrypted blobs — it never unlocks your data."}
-          </div>
         </div>
-
-        ${!isStandaloneIOS() ? `
-          <div class="m-card" style="font-size:12.5px">
-            <div class="m-card-title">📲 Install on iPhone</div>
-            <div class="m-sec">Open in Safari → tap <strong>Share</strong> → <strong>Add to Home Screen</strong>. This keeps your encrypted offline data &amp; instant login persistent!</div>
-          </div>
-        ` : ""}
+        ${!isStandaloneIOS() ? `<div class="m-card" style="font-size:12.5px"><div class="m-card-title">📲 Install on iPhone</div><div class="m-sec">Open in Safari → <strong>Share</strong> → <strong>Add to Home Screen</strong> for persistent encrypted offline storage.</div></div>` : ""}
       </div>
     `;
   }
@@ -501,57 +1181,25 @@
     if (state.newRecoveryKey) {
       return `
         <div class="m-auth-wrap">
-          <div class="m-auth-head">
-            <div class="m-logo-mark"><span style="font-size:26px">🛟</span></div>
-            <h1>Save Your Recovery Key</h1>
-            <p>Write down these 24 words offline. Your server cannot reset a forgotten passphrase.</p>
-          </div>
-          <div class="m-card">
-            <div class="m-rec-box">${esc(state.newRecoveryKey)}</div>
-            <button type="button" class="m-btn primary" id="btn-rec-done">I Saved It — Open LifeLedger</button>
-          </div>
+          <div class="m-auth-head"><div class="m-logo-mark"><span style="font-size:26px">🛟</span></div><h1>Save Your Recovery Key</h1><p>Write down these 24 words offline.</p></div>
+          <div class="m-card"><div class="m-rec-box">${esc(state.newRecoveryKey)}</div><button type="button" class="m-btn primary" id="btn-rec-done">I Saved It — Open LifeLedger</button></div>
         </div>
       `;
     }
-
     const isRecover = state.unlockMode === "recover";
     const needCreate = !state.keystoreExists;
     return `
       <div class="m-auth-wrap">
-        <div class="m-auth-head">
-          <div class="m-logo-mark"><span style="font-size:26px">🔐</span></div>
-          <h1>${needCreate ? "Create Encryption Key" : "Unlock Your Data"}</h1>
-          <p>Signed in as <strong>${esc(state.auth && state.auth.username)}</strong>. Decrypts strictly on this iPhone using AES-256-GCM.</p>
-        </div>
-
+        <div class="m-auth-head"><div class="m-logo-mark"><span style="font-size:26px">🔐</span></div><h1>${needCreate ? "Create Encryption Key" : "Unlock Your Data"}</h1><p>Signed in as <strong>${esc(state.auth && state.auth.username)}</strong> • Decrypts on-device only.</p></div>
         <div class="m-card">
-          ${!needCreate ? `
-            <div class="m-seg">
-              <button type="button" class="${!isRecover ? "active" : ""}" id="uk-tab-pass">Passphrase</button>
-              <button type="button" class="${isRecover ? "active" : ""}" id="uk-tab-rec">Recovery Key</button>
-            </div>
-          ` : ""}
+          ${!needCreate ? `<div class="m-seg"><button type="button" class="${!isRecover ? "active" : ""}" id="uk-tab-pass">Passphrase</button><button type="button" class="${isRecover ? "active" : ""}" id="uk-tab-rec">Recovery Key</button></div>` : ""}
           ${state.unlockErr ? `<div class="m-banner err">${esc(state.unlockErr)}</div>` : ""}
           <form id="m-unlock-form" style="display:flex;flex-direction:column;gap:12px">
             ${isRecover && !needCreate ? `
-              <div class="m-field">
-                <label>24-Word Recovery Key</label>
-                <textarea class="m-textarea" name="recovery_key" required placeholder="word1 word2 word3 …"></textarea>
-              </div>
-              <div class="m-field">
-                <label>New Sync Passphrase (min 10 chars)</label>
-                <input class="m-input" type="password" name="passphrase" required placeholder="New passphrase" />
-              </div>
-            ` : `
-              <div class="m-field">
-                <label>${needCreate ? "New Sync Encryption Passphrase (min 10 chars)" : "Sync Encryption Passphrase"}</label>
-                <input class="m-input" type="password" name="passphrase" autocomplete="off" required placeholder="Use your desktop sync passphrase" />
-              </div>
-            `}
-            <label class="m-toggle-row">
-              <input type="checkbox" name="stay_signed_in" checked />
-              <span><strong>Stay signed in on this iPhone</strong> — remember an opaque non-extractable key handle so you jump right back in without retyping your passphrase.</span>
-            </label>
+              <div class="m-field"><label>24-Word Recovery Key</label><textarea class="m-textarea" name="recovery_key" required></textarea></div>
+              <div class="m-field"><label>New Passphrase (min 10 chars)</label><input class="m-input" type="password" name="passphrase" required /></div>
+            ` : `<div class="m-field"><label>${needCreate ? "New Sync Passphrase (min 10 chars)" : "Sync Encryption Passphrase"}</label><input class="m-input" type="password" name="passphrase" autocomplete="off" required /></div>`}
+            <label class="m-toggle-row"><input type="checkbox" name="stay_signed_in" checked /><span><strong>Stay signed in</strong> (non-extractable key handle in IndexedDB)</span></label>
             <button type="submit" class="m-btn primary" id="m-unlock-btn">${needCreate ? "Create Key & Unlock" : isRecover ? "Recover & Unlock" : "Unlock LifeLedger"}</button>
           </form>
           <button type="button" class="m-btn sm" id="m-unlock-signout">Sign Out / Switch Account</button>
@@ -561,53 +1209,47 @@
   }
 
   function renderHeader() {
-    const titles = { today: "Today", money: "Money", tasks: "Tasks", more: "More" };
+    const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
+    const hit = preset.tabs.find(([k]) => k === state.tab);
+    const title = hit ? hit[2] : "LifeLedger";
     const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict") ? "err" : "";
-    const chipTxt = state.syncBusy ? "Syncing" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Unsynced" : state.localRev ? `r${state.localRev}` : "Sync";
+    const chipTxt = state.syncBusy ? "…" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
     return `
       <header class="m-header">
         <div>
-          <div class="m-header-title">${titles[state.tab] || "LifeLedger"}</div>
-          <div class="m-header-sub">${esc((state.auth && state.auth.username) || "")} • ZERO-KNOWLEDGE</div>
+          <div class="m-header-title">${esc(title)}</div>
+          <div class="m-header-sub">${esc(preset.label)} • ${esc((state.auth && state.auth.username) || "")}</div>
         </div>
-        <button type="button" class="m-sync-chip" id="btn-top-sync">
-          <span class="m-dot ${dotCls}"></span>
-          <span>${esc(chipTxt)}</span>
-        </button>
+        <div class="m-header-actions">
+          <button type="button" class="m-mode-chip" id="btn-mode-chip">${esc(state.mode)}</button>
+          <button type="button" class="m-sync-chip" id="btn-top-sync"><span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span></button>
+        </div>
       </header>
     `;
   }
 
   function renderTodayTab() {
     if (!state.snapshot) {
-      return `
-        <div class="m-card" style="text-align:center;padding:26px 18px">
-          <div style="font-size:38px">☁️</div>
-          <div style="font-size:17px;font-weight:800">No Synced Snapshot Yet</div>
-          <div class="m-sec" style="font-size:13px">On your desktop LifeLedger app, open <strong>Settings → Sync &amp; Cloud (E2EE)</strong> and push your first encrypted snapshot. Then tap Sync below!</div>
-          <button type="button" class="m-btn primary" id="btn-empty-sync">↻ Pull Latest Snapshot</button>
-        </div>
-      `;
+      return `<div class="m-card" style="text-align:center;padding:26px 18px"><div style="font-size:38px">☁️</div><div style="font-size:17px;font-weight:800">No Synced Snapshot Yet</div><div class="m-sec" style="font-size:13px">Push from desktop LifeLedger, or tap + to start creating right on your iPhone!</div><button type="button" class="m-btn primary" id="btn-empty-sync">↻ Pull Latest Snapshot</button></div>`;
     }
     const net = computeNetSummary();
+    const fin = computeFinanceStats30d();
     const td = todayISO();
-    const routines = tbl("routines").filter(isRoutineDueToday);
+    const routines = tbl("routines").filter((r) => isRoutineDue(r, td));
     const rLogs = tbl("routine_logs").filter((l) => l.log_date === td);
     const rDoneMap = {};
     rLogs.forEach((l) => { rDoneMap[l.routine_id] = l.status === "completed"; });
     const rDoneCnt = routines.filter((r) => rDoneMap[r.id]).length;
     const rPct = routines.length ? Math.round((rDoneCnt / routines.length) * 100) : 0;
-
-    const rems = tbl("reminders").filter((r) => !Number(r.is_completed));
-    const remsDue = rems.filter((r) => !r.due_date || r.due_date <= td).slice(0, 5);
+    const remsDue = tbl("reminders").filter((r) => !Number(r.is_completed) && (!r.due_date || r.due_date <= td)).slice(0, isSimple() ? 4 : 6);
     const subs = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.next_due_date && s.next_due_date <= td).slice(0, 4);
 
     return `
-      ${state.syncState === "conflict" ? `<div class="m-banner err" id="btn-open-conflict" style="cursor:pointer">⚠ <strong>Sync conflict detected.</strong> Tap to choose Keep Mine or Use Server.</div>` : ""}
-      ${state.updateAvailable ? `<div class="m-banner ok" id="btn-apply-pwa-upd" style="cursor:pointer">✨ <strong>New iPhone app version ready.</strong> Tap to reload &amp; update.</div>` : ""}
+      ${state.syncState === "conflict" ? `<div class="m-banner err" id="btn-open-conflict" style="cursor:pointer">⚠ <strong>Sync conflict detected.</strong> Tap to resolve.</div>` : ""}
+      ${state.updateAvailable ? `<div class="m-banner ok" id="btn-apply-pwa-upd" style="cursor:pointer">✨ <strong>New iPhone app version ready.</strong> Tap to reload.</div>` : ""}
 
       <div class="m-card m-card-hero">
-        <div class="m-card-title"><span>Net Worth</span><span class="m-pill green">Offline-Ready</span></div>
+        <div class="m-card-title"><span>Net Worth</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-open-ci">✓ Check-In</button></div>
         <div class="m-hero-val">${money(net.netWorth)}</div>
         <div class="m-kpi-row">
           <div class="m-kpi"><div class="m-kpi-lbl">Cash</div><div class="m-kpi-val m-pos">${money(net.cash)}</div></div>
@@ -615,16 +1257,22 @@
         </div>
       </div>
 
+      ${isAnalyst() ? `
+        <div class="m-hstrip">
+          <div class="m-hstat"><div class="m-hstat-lbl">30d Income</div><div class="m-hstat-val m-pos">${money(fin.inc)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">30d Spending</div><div class="m-hstat-val m-neg">${money(fin.exp)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Savings Rate</div><div class="m-hstat-val">${fin.savingsRate}%</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Routines Today</div><div class="m-hstat-val">${rPct}%</div></div>
+        </div>
+      ` : ""}
+
       ${routines.length ? `
         <div class="m-card">
-          <div class="m-card-title"><span>🔁 Routines Today</span><span class="m-num">${rDoneCnt}/${routines.length} (${rPct}%)</span></div>
+          <div class="m-card-title"><span>🔁 Routines Today</span><span class="m-num">${rDoneCnt}/${routines.length}</span></div>
           <div class="m-progress"><span style="width:${rPct}%"></span></div>
           ${routines.map((r) => `
             <label class="m-row" style="cursor:pointer">
-              <div class="m-row-main">
-                <div class="m-row-title">${esc(r.icon || "🔁")} ${esc(r.name)}</div>
-                <div class="m-row-sub">${esc(r.time_of_day || "anytime")}${r.target_minutes ? ` • ~${r.target_minutes}m` : ""}</div>
-              </div>
+              <div class="m-row-main"><div class="m-row-title">${esc(r.icon || "🔁")} ${esc(r.name)}</div><div class="m-row-sub">${esc(r.time_of_day || "anytime")}${r.target_minutes ? ` • ~${r.target_minutes}m` : ""}</div></div>
               <input type="checkbox" class="m-row-check" data-m-rt="${esc(r.id)}" ${rDoneMap[r.id] ? "checked" : ""} />
             </label>
           `).join("")}
@@ -632,43 +1280,28 @@
       ` : ""}
 
       <div class="m-card">
-        <div class="m-card-title"><span>☑ Reminders Due</span><span class="m-pill neutral">${remsDue.length}</span></div>
+        <div class="m-card-title"><span>☑ Reminders Due</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-quick-rem">+ Add</button></div>
         ${remsDue.length ? remsDue.map((r) => `
-          <label class="m-row" style="cursor:pointer">
-            <div class="m-row-main">
-              <div class="m-row-title">${esc(r.title)}</div>
-              <div class="m-row-sub">${r.due_date ? esc(r.due_date) : "Inbox"}${r.due_time ? ` • ${esc(r.due_time)}` : ""}</div>
-            </div>
+          <div class="m-row">
+            <div class="m-row-main" data-m-rem-edit="${esc(r.id)}" style="cursor:pointer"><div class="m-row-title">${esc(r.title)}</div><div class="m-row-sub">${r.due_date ? esc(r.due_date) : "Inbox"}${r.due_time ? ` • ${esc(r.due_time)}` : ""}</div></div>
             <input type="checkbox" class="m-row-check" data-m-rem="${esc(r.id)}" />
-          </label>
-        `).join("") : `<div class="m-muted" style="font-size:13px">All caught up on reminders today! 🎉</div>`}
+          </div>
+        `).join("") : `<div class="m-muted" style="font-size:13px">All caught up today! 🎉</div>`}
       </div>
 
-      ${subs.length ? `
+      ${subs.length && !isSimple() ? `
         <div class="m-card">
-          <div class="m-card-title"><span>↻ Bills &amp; Subs Due</span><span class="m-pill amber">${subs.length}</span></div>
-          ${subs.map((s) => `
-            <div class="m-row">
-              <div class="m-row-main">
-                <div class="m-row-title">${esc(s.name)}</div>
-                <div class="m-row-sub">Due ${esc(s.next_due_date)} • ${s.auto_deduct ? "Auto-Pay" : "Manual"}</div>
-              </div>
-              <strong class="m-num m-neg">${money(s.amount)}</strong>
-            </div>
-          `).join("")}
+          <div class="m-card-title"><span>↻ Bills Due</span><span class="m-pill amber">${subs.length}</span></div>
+          ${subs.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">${esc(s.next_due_date)}</div></div><strong class="m-num m-neg">${money(s.amount)}</strong></div>`).join("")}
         </div>
       ` : ""}
-
-      <div class="m-muted" style="font-size:11.5px;text-align:center;padding:4px 0">
-        Phase 1 Preview • Quick-logging Transaction &amp; Check-In forms arrive in Phase 2 (v3.0.2-alpha).
-      </div>
     `;
   }
 
   function renderMoneyTab() {
-    if (!state.snapshot) return renderTodayTab();
     const net = computeNetSummary();
-    const txs = [...tbl("transactions")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.id) - Number(a.id))).slice(0, 25);
+    const fin = computeFinanceStats30d();
+    const txs = [...tbl("transactions")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.id) - Number(a.id))).slice(0, isAdv() ? 40 : 20);
     const groups = [
       ["Cash & Checking", net.accounts.filter((a) => CASH_TYPES.has(String(a.type || "").toLowerCase()))],
       ["Investments & Retirement", net.accounts.filter((a) => !CASH_TYPES.has(String(a.type || "").toLowerCase()) && !LIABILITY_TYPES.has(String(a.type || "").toLowerCase()))],
@@ -676,193 +1309,293 @@
     ];
     return `
       <div class="m-card m-card-hero">
-        <div class="m-card-title"><span>Total Net Worth</span><span class="m-pill green">${net.accounts.length} accts</span></div>
+        <div class="m-card-title"><span>Net Worth</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-money-add-tx">+ Transaction</button></div>
         <div class="m-hero-val">${money(net.netWorth)}</div>
         <div class="m-kpi-row">
-          <div class="m-kpi"><div class="m-kpi-lbl">Investments</div><div class="m-kpi-val">${money(net.invest)}</div></div>
           <div class="m-kpi"><div class="m-kpi-lbl">Cash</div><div class="m-kpi-val m-pos">${money(net.cash)}</div></div>
+          <div class="m-kpi"><div class="m-kpi-lbl">Debt</div><div class="m-kpi-val m-neg">${money(net.debt)}</div></div>
         </div>
       </div>
+      ${isAnalyst() ? `
+        <div class="m-hstrip">
+          <div class="m-hstat"><div class="m-hstat-lbl">30d Net</div><div class="m-hstat-val ${fin.net >= 0 ? "m-pos" : "m-neg"}">${money(fin.net, true)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Savings Rate</div><div class="m-hstat-val">${fin.savingsRate}%</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Investments</div><div class="m-hstat-val">${money(net.invest)}</div></div>
+        </div>
+        ${fin.topCats.length ? `<div class="m-card"><div class="m-card-title"><span>Top Categories (30d)</span></div>${fin.topCats.map(([c, amt]) => `<div class="m-row"><span class="m-row-title">${esc(c)}</span><strong class="m-num m-neg">${money(amt)}</strong></div>`).join("")}</div>` : ""}
+      ` : ""}
       ${groups.filter(([, arr]) => arr.length).map(([lbl, arr]) => `
         <div class="m-card">
           <div class="m-card-title"><span>${esc(lbl)}</span></div>
-          ${arr.map((a) => `
-            <div class="m-row">
-              <div class="m-row-main">
-                <div class="m-row-title">${esc(a.name)}</div>
-                <div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))}</div>
-              </div>
-              <strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong>
-            </div>
-          `).join("")}
+          ${arr.map((a) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))}</div></div><strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`).join("")}
         </div>
       `).join("")}
       <div class="m-card">
         <div class="m-card-title"><span>Recent Transactions</span><span class="m-pill neutral">${txs.length}</span></div>
         ${txs.length ? txs.map((t) => {
           const isIn = ["income", "deposit", "refund"].includes(String(t.type || "").toLowerCase());
-          return `
-            <div class="m-row">
-              <div class="m-row-main">
-                <div class="m-row-title">${esc(t.merchant || t.description || "Transaction")}</div>
-                <div class="m-row-sub">${esc(t.date || "")} • ${esc(t.category || "Other")}</div>
-              </div>
-              <strong class="m-num ${isIn ? "m-pos" : "m-neg"}">${isIn ? "+" : "-"}${money(t.amount)}</strong>
-            </div>
-          `;
-        }).join("") : `<div class="m-muted" style="font-size:13px">No transactions yet.</div>`}
+          return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(t.merchant || t.description || "Transaction")}</div><div class="m-row-sub">${esc(t.date || "")} • ${esc(t.category || "Other")}${isAdv() && t.notes ? ` • ${esc(t.notes)}` : ""}</div></div><strong class="m-num ${isIn ? "m-pos" : "m-neg"}">${isIn ? "+" : "-"}${money(t.amount)}</strong></div>`;
+        }).join("") : `<div class="m-muted" style="font-size:13px">Tap + Transaction to log your first entry!</div>`}
+      </div>
+    `;
+  }
+
+  function renderBillsTab() {
+    const subs = tbl("subscriptions");
+    const monthly = subs.filter((s) => (s.status || "active") === "active").reduce((sum, s) => {
+      const a = Number(s.amount || 0);
+      const f = String(s.frequency || "monthly");
+      if (f === "weekly") return sum + a * 4.33;
+      if (f === "biweekly") return sum + a * 2.17;
+      if (f === "annual") return sum + a / 12;
+      if (f === "quarterly") return sum + a / 3;
+      return sum + a;
+    }, 0);
+    return `
+      <div class="m-card m-card-hero">
+        <div class="m-card-title"><span>Est. Monthly Bills &amp; Subs</span></div>
+        <div class="m-hero-val m-neg">${money(monthly)}</div>
+        <div class="m-muted" style="font-size:12px">${subs.filter((s) => (s.status || "active") === "active").length} active recurring items</div>
+      </div>
+      <div class="m-card">
+        <div class="m-card-title"><span>All Subscriptions &amp; Bills</span></div>
+        ${subs.length ? subs.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">Due ${esc(s.next_due_date || "—")} • ${esc(s.frequency || "monthly")}</div></div><strong class="m-num m-neg">${money(s.amount)}</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No subscriptions synced yet.</div>`}
+      </div>
+    `;
+  }
+
+  function renderGoalsTab() {
+    const goals = tbl("goals");
+    return `
+      <div class="m-card">
+        <div class="m-card-title"><span>◎ Savings Goals</span><span class="m-pill green">${goals.length}</span></div>
+        ${goals.length ? goals.map((g) => {
+          const p = g.target_amount > 0 ? Math.min(100, Math.round((Number(g.current_amount || 0) / Number(g.target_amount)) * 100)) : 0;
+          return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px"><div style="display:flex;justify-content:space-between"><strong>${esc(g.icon || "◎")} ${esc(g.name)}</strong><span class="m-num m-sec">${money(g.current_amount)} / ${money(g.target_amount)} (${p}%)</span></div><div class="m-progress"><span style="width:${p}%"></span></div></div>`;
+        }).join("") : `<div class="m-muted" style="font-size:13px">No goals synced yet.</div>`}
       </div>
     `;
   }
 
   function renderTasksTab() {
-    if (!state.snapshot) return renderTodayTab();
-    const rems = tbl("reminders").filter((r) => !Number(r.is_completed)).slice(0, 30);
-    const assigns = tbl("assignments").filter((a) => (a.status || "todo") !== "done" && (a.status || "todo") !== "completed").slice(0, 15);
-    const meds = tbl("medications").filter((m) => Number(m.is_active) !== 0);
+    const rems = tbl("reminders").filter((r) => !Number(r.is_completed));
+    const assigns = tbl("assignments").filter((a) => !["done", "completed"].includes(String(a.status || "todo")));
     return `
       <div class="m-card">
-        <div class="m-card-title"><span>☑ Active Reminders</span><span class="m-pill blue">${rems.length}</span></div>
+        <div class="m-card-title"><span>☑ Reminders (${rems.length})</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-quick-rem">+ Add</button></div>
         ${rems.length ? rems.map((r) => `
-          <label class="m-row" style="cursor:pointer">
-            <div class="m-row-main">
-              <div class="m-row-title">${esc(r.title)}</div>
+          <div class="m-row">
+            <div class="m-row-main" data-m-rem-edit="${esc(r.id)}" style="cursor:pointer">
+              <div class="m-row-title">${Number(r.priority) >= 3 ? "🔴 " : ""}${esc(r.title)}</div>
               <div class="m-row-sub">${esc(r.due_date || "No date")}${r.due_time ? ` • ${esc(r.due_time)}` : ""}</div>
             </div>
             <input type="checkbox" class="m-row-check" data-m-rem="${esc(r.id)}" />
-          </label>
-        `).join("") : `<div class="m-muted" style="font-size:13px">No open reminders!</div>`}
+          </div>
+        `).join("") : `<div class="m-muted" style="font-size:13px">No open reminders! 🎉</div>`}
+      </div>
+      ${assigns.length ? `<div class="m-card"><div class="m-card-title"><span>📝 Assignments</span><span class="m-pill amber">${assigns.length}</span></div>${assigns.map((a) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(a.title)}</div><div class="m-row-sub">${esc(a.course_label || "School")} • Due ${esc(a.due_date || "TBD")}</div></div><span class="m-pill neutral">${esc(a.priority || "med")}</span></div>`).join("")}</div>` : ""}
+    `;
+  }
+
+  function renderRoutinesTab() {
+    const td = todayISO();
+    const routines = tbl("routines").filter((r) => isRoutineDue(r, td));
+    const allLogs = tbl("routine_logs");
+    const todayLogs = {};
+    allLogs.filter((l) => l.log_date === td).forEach((l) => { todayLogs[l.routine_id] = l; });
+    const allSteps = tbl("routine_steps");
+    const doneCnt = routines.filter((r) => todayLogs[r.id] && todayLogs[r.id].status === "completed").length;
+    const pct = routines.length ? Math.round((doneCnt / routines.length) * 100) : 0;
+
+    return `
+      <div class="m-card m-card-hero">
+        <div class="m-card-title"><span>🔁 Today's Routines</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-rt-new">+ New</button></div>
+        <div class="m-hero-val">${doneCnt}/${routines.length} (${pct}%)</div>
+        <div class="m-progress"><span style="width:${pct}%"></span></div>
       </div>
 
-      ${assigns.length ? `
+      ${isAnalyst() && routines.length ? `
         <div class="m-card">
-          <div class="m-card-title"><span>📝 Assignments</span><span class="m-pill amber">${assigns.length}</span></div>
-          ${assigns.map((a) => `
-            <div class="m-row">
-              <div class="m-row-main">
-                <div class="m-row-title">${esc(a.title)}</div>
-                <div class="m-row-sub">${esc(a.course_label || "School")} • Due ${esc(a.due_date || "TBD")}</div>
-              </div>
-              <span class="m-pill neutral">${esc(a.priority || "med")}</span>
-            </div>
-          `).join("")}
+          <div class="m-card-title"><span>30-Day Heatmap</span></div>
+          <div class="m-hm-strip">
+            ${Array.from({ length: 30 }, (_, idx) => {
+              const d = new Date(); d.setDate(d.getDate() - (29 - idx));
+              const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+              const hit = allLogs.filter((l) => l.log_date === ds && l.status === "completed").length;
+              const bg = hit === 0 ? "var(--surface-2)" : hit === 1 ? "rgba(0,200,5,0.35)" : "var(--green)";
+              const fg = hit >= 2 ? "#041104" : "var(--text-muted)";
+              return `<div class="m-hm-c" style="background:${bg};color:${fg}">${d.getDate()}</div>`;
+            }).join("")}
+          </div>
         </div>
       ` : ""}
 
-      ${meds.length ? `
-        <div class="m-card">
-          <div class="m-card-title"><span>💊 Active Medications</span><span class="m-pill neutral">${meds.length}</span></div>
-          ${meds.map((m) => `
-            <div class="m-row">
-              <div class="m-row-main">
-                <div class="m-row-title">${esc(m.name)}</div>
-                <div class="m-row-sub">${esc(m.dosage || "")} • ${esc(m.schedule_type || "daily")}</div>
+      ${routines.length ? routines.map((r) => {
+        const lg = todayLogs[r.id] || {};
+        const isDone = lg.status === "completed";
+        let comp = [];
+        try { comp = JSON.parse(lg.completed_steps_json || "[]").map(Number); } catch { comp = []; }
+        const rSteps = allSteps.filter((s) => String(s.routine_id) === String(r.id));
+        const tm = state.rtTimers[r.id] || { secs: 0, running: false };
+        return `
+          <div class="m-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <div><strong style="font-size:15px">${esc(r.icon || "🔁")} ${esc(r.name)}</strong><div class="m-row-sub">${esc(r.time_of_day || "anytime")}${r.target_minutes ? ` • ~${r.target_minutes}m` : ""}</div></div>
+              <div style="display:flex;gap:5px;align-items:center">
+                ${!isSimple() ? `<span class="m-timer-pill ${tm.running ? "running" : ""}" data-m-rt-disp="${r.id}">${fmtDur(tm.secs)}</span><button type="button" class="m-btn sm" style="min-height:30px;padding:2px 8px" data-m-rt-tm="${r.id}">${tm.running ? "⏸" : "▶"}</button>` : ""}
               </div>
-              <span class="m-pill green">Active</span>
             </div>
-          `).join("")}
+            ${rSteps.length ? `<div style="display:flex;flex-direction:column;gap:5px">${rSteps.map((s) => {
+              const ck = isDone || comp.includes(Number(s.id));
+              return `<label class="m-step-row ${ck ? "checked" : ""}"><input type="checkbox" class="m-row-check" style="width:20px;height:20px" data-m-rt-step="${r.id}|${s.id}" ${ck ? "checked" : ""} /><span class="m-step-t" style="flex:1">${esc(s.title)}</span>${s.sets_reps ? `<span class="m-pill neutral">${esc(s.sets_reps)}</span>` : ""}</label>`;
+            }).join("")}</div>` : ""}
+            <div class="m-btn-row">
+              <button type="button" class="m-btn sm ${isDone ? "" : "primary"}" data-m-rt-btn="${r.id}|${isDone ? "0" : "1"}">${isDone ? "↺ Undo" : "✓ Complete"}</button>
+            </div>
+          </div>
+        `;
+      }).join("") : `<div class="m-card" style="text-align:center"><div class="m-muted">No routines due today. Tap + New to build one!</div></div>`}
+    `;
+  }
+
+  function renderMedsTab() {
+    const meds = tbl("medications").filter((m) => Number(m.is_active) !== 0);
+    const td = todayISO();
+    const tLogs = tbl("medication_logs").filter((l) => l.log_date === td);
+    return `
+      <div class="m-card">
+        <div class="m-card-title"><span>💊 Medications (${meds.length})</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-med-add">+ Add</button></div>
+        ${meds.length ? meds.map((m) => {
+          const taken = tLogs.filter((l) => String(l.med_id) === String(m.id) && l.status === "taken").length;
+          const low = m.pills_remaining != null && Number(m.pills_remaining) <= 7;
+          return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div><div class="m-row-title">${esc(m.name)} ${taken ? `<span class="m-pill green">Taken ×${taken}</span>` : ""} ${low ? `<span class="m-pill red">Low: ${m.pills_remaining}</span>` : ""}</div><div class="m-row-sub">${esc(m.dosage || "")} • ${esc(m.schedule_type || "daily")}${m.pills_remaining != null ? ` • ${m.pills_remaining} left` : ""}</div></div>
+            </div>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn primary sm" data-m-med="${m.id}|taken">✓ Take</button>
+              <button type="button" class="m-btn sm" data-m-med="${m.id}|skipped">Skip</button>
+            </div>
+          </div>`;
+        }).join("") : `<div class="m-muted" style="font-size:13px">No active medications. Tap + Add to track meds or supplements.</div>`}
+      </div>
+    `;
+  }
+
+  function renderWellnessTab() {
+    const td = todayISO();
+    const daily = tbl("wellness_daily").find((w) => w.date === td) || {};
+    const wks = [...tbl("wellness_workouts")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 12);
+    return `
+      <div class="m-card m-card-hero">
+        <div class="m-card-title"><span>♥ Today's Vitals</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-w-vitals">Update</button></div>
+        <div class="m-kpi-row">
+          <div class="m-kpi"><div class="m-kpi-lbl">Sleep</div><div class="m-kpi-val">${daily.sleep_hours ?? "—"}h</div></div>
+          <div class="m-kpi"><div class="m-kpi-lbl">Steps</div><div class="m-kpi-val">${daily.steps ?? "—"}</div></div>
+          <div class="m-kpi"><div class="m-kpi-lbl">Water</div><div class="m-kpi-val">${daily.water_oz ?? "—"} oz</div></div>
+          <div class="m-kpi"><div class="m-kpi-lbl">Weight</div><div class="m-kpi-val">${daily.weight ?? "—"}</div></div>
         </div>
-      ` : ""}
+      </div>
+      <div class="m-card">
+        <div class="m-card-title"><span>Workouts</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-w-add">+ Log</button></div>
+        ${wks.length ? wks.map((w) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(w.title)}</div><div class="m-row-sub">${esc(w.date)} • ${esc(w.workout_type)} • ${esc(w.intensity)}</div></div><strong>${w.duration_mins}m</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No workouts logged yet.</div>`}
+      </div>
+    `;
+  }
+
+  function renderDiscGolfTab(sub) {
+    const rounds = [...tbl("disc_golf_rounds")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const discs = tbl("disc_golf_discs");
+    if (sub === "dg_bag") {
+      return `<div class="m-card"><div class="m-card-title"><span>🎒 Disc Bag (${discs.length})</span></div>${discs.length ? discs.map((d) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(d.name || d.mold || "Disc")}</div><div class="m-row-sub">${esc(d.plastic || "")}${d.speed != null ? ` • ${d.speed}/${d.glide}/${d.turn}/${d.fade}` : ""}${d.stability_override ? ` • ${esc(d.stability_override)}` : ""}</div></div><span class="m-pill neutral">${esc(d.disc_type || "disc")}</span></div>`).join("") : `<div class="m-muted" style="font-size:13px">No discs in bag yet.</div>`}</div>`;
+    }
+    if (sub === "dg_pbs") {
+      const best = rounds.length ? Math.min(...rounds.map((r) => (Number(r.score || r.total_score || 99) - Number(r.par || 54)))) : null;
+      const avg = rounds.length ? (rounds.reduce((s, r) => s + (Number(r.score || r.total_score || 54) - Number(r.par || 54)), 0) / rounds.length).toFixed(1) : "—";
+      return `<div class="m-card m-card-hero"><div class="m-card-title"><span>🏆 Disc Golf PBs</span></div><div class="m-kpi-row"><div class="m-kpi"><div class="m-kpi-lbl">Best vs Par</div><div class="m-kpi-val m-pos">${best == null ? "—" : best === 0 ? "E" : best > 0 ? "+" + best : best}</div></div><div class="m-kpi"><div class="m-kpi-lbl">Avg vs Par</div><div class="m-kpi-val">${avg}</div></div></div><div class="m-muted" style="font-size:12px">${rounds.length} rounds tracked</div></div>`;
+    }
+    return `
+      <div class="m-card"><div class="m-card-title"><span>🥏 Recent Rounds</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-dg-add">+ Round</button></div>
+        ${rounds.length ? rounds.slice(0, 20).map((r) => {
+          const sc = Number(r.score || r.total_score || 0), p = Number(r.par || (Number(r.holes || 18) * 3)), d = sc - p;
+          return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.course || "Course")}</div><div class="m-row-sub">${esc(r.date || "")} • ${r.holes || 18} holes</div></div><strong class="m-num ${d <= 0 ? "m-pos" : "m-neg"}">${sc} (${d === 0 ? "E" : d > 0 ? "+" + d : d})</strong></div>`;
+        }).join("") : `<div class="m-muted" style="font-size:13px">No rounds yet — tap + Round to log!</div>`}
+      </div>
+    `;
+  }
+
+  function renderRunningTab(sub) {
+    const runs = [...tbl("runs")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const shoes = tbl("running_shoes");
+    if (sub === "run_shoes") {
+      return `<div class="m-card"><div class="m-card-title"><span>👟 Running Shoes</span></div>${shoes.length ? shoes.map((s) => {
+        const used = runs.filter((r) => String(r.shoe_id) === String(s.id)).reduce((sum, r) => sum + Number(r.distance_mi || 0), 0) + Number(s.initial_miles || 0);
+        const max = Number(s.max_miles || 400);
+        const p = Math.min(100, Math.round((used / max) * 100));
+        return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px"><div style="display:flex;justify-content:space-between"><strong>${esc(s.name || s.model || "Shoe")}</strong><span class="m-num m-sec">${used.toFixed(1)} / ${max} mi</span></div><div class="m-progress"><span style="width:${p}%;background:${p > 85 ? "var(--red)" : "var(--green)"}"></span></div></div>`;
+      }).join("") : `<div class="m-muted" style="font-size:13px">No shoes added yet.</div>`}</div>`;
+    }
+    if (sub === "run_pbs") {
+      const totMi = runs.reduce((s, r) => s + Number(r.distance_mi || 0), 0);
+      const longest = runs.length ? Math.max(...runs.map((r) => Number(r.distance_mi || 0))) : 0;
+      return `<div class="m-card m-card-hero"><div class="m-card-title"><span>🏆 Running Stats &amp; PBs</span></div><div class="m-kpi-row"><div class="m-kpi"><div class="m-kpi-lbl">Total Miles</div><div class="m-kpi-val m-pos">${totMi.toFixed(1)}</div></div><div class="m-kpi"><div class="m-kpi-lbl">Longest Run</div><div class="m-kpi-val">${longest.toFixed(2)} mi</div></div></div><div class="m-muted" style="font-size:12px">${runs.length} runs logged</div></div>`;
+    }
+    return `
+      <div class="m-card"><div class="m-card-title"><span>🏃 Runs</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-run-add">+ Run</button></div>
+        ${runs.length ? runs.slice(0, 20).map((r) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.title || "Run")}</div><div class="m-row-sub">${esc(r.date || "")} • ${fmtPace(r.duration_seconds, r.distance_mi)} • ${esc(r.run_type || "easy")}</div></div><strong class="m-num">${Number(r.distance_mi || 0).toFixed(2)} mi</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No runs logged yet — tap + Run!</div>`}
+      </div>
     `;
   }
 
   function renderMoreTab() {
-    const goals = tbl("goals").slice(0, 8);
-    const notes = tbl("notes").slice(0, 8);
+    const notes = tbl("notes").slice(0, 6);
     const stay = Boolean(state.auth && state.auth.stay_signed_in);
     return `
       <div class="m-card">
-        <div class="m-card-title"><span>🔄 Sync &amp; Encryption</span><span class="m-pill green">v${PWA_VERSION}</span></div>
-        <div class="m-row">
-          <div class="m-row-main">
-            <div class="m-row-title">${esc((state.auth && state.auth.username) || "")}</div>
-            <div class="m-row-sub">Rev: r${state.localRev}${state.dirty ? " (unsynced edits)" : ""} • ${esc(state.syncMsg || "Zero-knowledge encrypted")}</div>
-          </div>
+        <div class="m-card-title"><span>🎨 App Focus &amp; Data Mode</span></div>
+        <div class="m-mode-bar">
+          ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-more-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
         </div>
-        <div class="m-btn-row">
-          <button type="button" class="m-btn primary sm" id="btn-more-sync">↻ Sync Now</button>
-          <button type="button" class="m-btn sm" id="btn-more-pull">⬇ Force Pull</button>
-        </div>
-        <label class="m-toggle-row">
-          <input type="checkbox" id="chk-stay-signed-in" ${stay ? "checked" : ""} />
-          <span>Stay signed in on this iPhone (non-extractable key in IndexedDB)</span>
-        </label>
-        <div class="m-btn-row">
-          <button type="button" class="m-btn sm" id="btn-more-export">⬇ Export JSON</button>
-          <button type="button" class="m-btn sm" id="btn-more-check-upd">✨ Check Update</button>
-        </div>
-        <div class="m-btn-row">
-          <button type="button" class="m-btn sm" id="btn-more-lock">🔒 Lock Now</button>
-          <button type="button" class="m-btn danger sm" id="btn-more-forget">Forget Device</button>
+        <div class="m-focus-grid">
+          ${Object.entries(FOCUS_PRESETS).map(([k, p]) => `
+            <button type="button" class="m-focus-card ${state.focus === k ? "active" : ""}" data-more-focus="${k}">
+              <strong>${p.icon} ${esc(p.label)}</strong>
+              <span>${esc(p.desc)}</span>
+            </button>
+          `).join("")}
         </div>
       </div>
 
-      ${state.devices.length ? `
-        <div class="m-card">
-          <div class="m-card-title"><span>📱 Signed-In Devices</span></div>
-          ${state.devices.filter((d) => d.is_active).map((d) => `
-            <div class="m-row">
-              <div class="m-row-main">
-                <div class="m-row-title">${esc(d.device_name || "Device")} ${d.is_current ? `<span class="m-pill green">This phone</span>` : ""}</div>
-                <div class="m-row-sub">Last seen ${esc((d.last_seen_at || "").slice(0, 16).replace("T", " "))}</div>
-              </div>
-              ${!d.is_current ? `<button type="button" class="m-btn danger sm" data-revoke-dev="${esc(d.id)}">Revoke</button>` : ""}
-            </div>
-          `).join("")}
-        </div>
-      ` : ""}
+      <div class="m-card">
+        <div class="m-card-title"><span>🔄 Sync &amp; Encryption</span><span class="m-pill green">v${PWA_VERSION}</span></div>
+        <div class="m-row-sub">Signed in as <strong>${esc((state.auth && state.auth.username) || "")}</strong> • r${state.localRev}${state.dirty ? " (unsynced)" : ""} • ${esc(state.syncMsg || "Zero-knowledge")}</div>
+        <div class="m-btn-row"><button type="button" class="m-btn primary sm" id="btn-more-sync">↻ Sync Now</button><button type="button" class="m-btn sm" id="btn-more-pull">⬇ Force Pull</button></div>
+        <label class="m-toggle-row"><input type="checkbox" id="chk-stay-signed-in" ${stay ? "checked" : ""} /><span>Stay signed in (non-extractable key in IndexedDB)</span></label>
+        <div class="m-btn-row"><button type="button" class="m-btn sm" id="btn-more-export">⬇ Export JSON</button><button type="button" class="m-btn sm" id="btn-more-check-upd">✨ Check Update</button></div>
+        <div class="m-btn-row"><button type="button" class="m-btn sm" id="btn-more-lock">🔒 Lock</button><button type="button" class="m-btn danger sm" id="btn-more-forget">Forget Device</button></div>
+      </div>
 
-      ${goals.length ? `
-        <div class="m-card">
-          <div class="m-card-title"><span>◎ Goals</span></div>
-          ${goals.map((g) => {
-            const p = g.target_amount > 0 ? Math.min(100, Math.round((Number(g.current_amount || 0) / Number(g.target_amount)) * 100)) : 0;
-            return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
-              <div style="display:flex;justify-content:space-between"><strong>${esc(g.icon || "◎")} ${esc(g.name)}</strong><span class="m-num m-sec">${money(g.current_amount)} / ${money(g.target_amount)}</span></div>
-              <div class="m-progress"><span style="width:${p}%"></span></div>
-            </div>`;
-          }).join("")}
-        </div>
-      ` : ""}
+      ${state.devices.length ? `<div class="m-card"><div class="m-card-title"><span>📱 Devices</span></div>${state.devices.filter((d) => d.is_active).map((d) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(d.device_name || "Device")} ${d.is_current ? `<span class="m-pill green">This phone</span>` : ""}</div><div class="m-row-sub">${esc((d.last_seen_at || "").slice(0, 16).replace("T", " "))}</div></div>${!d.is_current ? `<button type="button" class="m-btn danger sm" data-revoke-dev="${esc(d.id)}">Revoke</button>` : ""}</div>`).join("")}</div>` : ""}
 
-      ${notes.length ? `
-        <div class="m-card">
-          <div class="m-card-title"><span>✎ Recent Notes</span></div>
-          ${notes.map((n) => `
-            <div class="m-row">
-              <div class="m-row-main">
-                <div class="m-row-title">${esc(n.title || "Note")}</div>
-                <div class="m-row-sub">${esc((n.content || "").slice(0, 72))}</div>
-              </div>
-            </div>
-          `).join("")}
-        </div>
-      ` : ""}
+      <div class="m-card">
+        <div class="m-card-title"><span>✎ Notes</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-note-add">+ Note</button></div>
+        ${notes.length ? notes.map((n) => `<div class="m-row" data-m-note-edit="${esc(n.id)}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(n.title || "Note")}</div><div class="m-row-sub">${esc((n.content || "").slice(0, 70))}</div></div></div>`).join("") : `<div class="m-muted" style="font-size:13px">No notes yet.</div>`}
+      </div>
 
-      <div class="m-card" style="font-size:12.5px">
-        <div class="m-card-title"><span>🔒 Extra-Protected &amp; Desktop-Only</span></div>
-        <div class="m-sec"><strong>Safe &amp; Vault / Passwords</strong> are encrypted with their own separate passphrase (mobile quick lookup planned in Phase 3).</div>
-        <div class="m-sec"><strong>Zero-Storage Mail (IMAP)</strong> runs on desktop LifeLedger only — Safari cannot open raw IMAP/SMTP TCP sockets without routing creds through a server.</div>
+      <div class="m-card" style="font-size:12px">
+        <div class="m-sec"><strong>Phone Imports (UDisc / Bank / Stride / GPX):</strong> Coming in Phase 3 (<code>v3.0.3-alpha</code>).</div>
+        <div class="m-sec"><strong>Safe &amp; Vault / Passwords:</strong> Separately encrypted (Phase 4). <strong>IMAP Mail:</strong> Desktop-only.</div>
       </div>
     `;
   }
 
   function renderNav() {
-    const items = [
-      ["today", "☀", "Today"],
-      ["money", "◈", "Money"],
-      ["tasks", "☑", "Tasks"],
-      ["more", "⋯", "More"],
-    ];
+    const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
+    const cols = preset.tabs.length;
     return `
       <nav class="m-nav">
-        <div class="m-nav-inner">
-          ${items.map(([k, ico, lbl]) => `
-            <button type="button" class="m-nav-btn ${state.tab === k ? "active" : ""}" data-m-tab="${k}">
-              <span class="ico">${ico}</span>
-              <span>${lbl}</span>
-            </button>
-          `).join("")}
+        <div class="m-nav-inner" style="grid-template-columns:repeat(${cols},1fr)">
+          ${preset.tabs.map(([k, ico, lbl]) => `<button type="button" class="m-nav-btn ${state.tab === k ? "active" : ""}" data-m-tab="${k}"><span class="ico">${ico}</span><span>${lbl}</span></button>`).join("")}
         </div>
       </nav>
     `;
@@ -871,27 +1604,29 @@
   function render() {
     const root = document.getElementById("app");
     if (!root) return;
-    if (state.screen === "auth") {
-      root.innerHTML = renderAuthScreen();
-      bindAuthEvents();
-      return;
-    }
-    if (state.screen === "unlock") {
-      root.innerHTML = renderUnlockScreen();
-      bindUnlockEvents();
-      return;
-    }
+    if (state.screen === "auth") { root.innerHTML = renderAuthScreen(); bindAuthEvents(); return; }
+    if (state.screen === "unlock") { root.innerHTML = renderUnlockScreen(); bindUnlockEvents(); return; }
     if (state.screen === "app") {
-      const body = state.tab === "money" ? renderMoneyTab()
-        : state.tab === "tasks" ? renderTasksTab()
-        : state.tab === "more" ? renderMoreTab()
+      ensureValidTab();
+      const t = state.tab;
+      const body = t === "money" ? renderMoneyTab()
+        : t === "bills" ? renderBillsTab()
+        : t === "goals" ? renderGoalsTab()
+        : t === "tasks" ? renderTasksTab()
+        : t === "health" ? `${renderRoutinesTab()}${renderMedsTab()}${renderWellnessTab()}`
+        : t === "routines" ? renderRoutinesTab()
+        : t === "meds" ? renderMedsTab()
+        : t === "wellness" ? renderWellnessTab()
+        : t.startsWith("dg_") ? renderDiscGolfTab(t)
+        : t.startsWith("run_") ? renderRunningTab(t)
+        : t === "more" ? renderMoreTab()
         : renderTodayTab();
-      root.innerHTML = `${renderHeader()}<main class="m-main">${body}</main>${renderNav()}`;
+      root.innerHTML = `${renderHeader()}<main class="m-main">${body}</main><button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>${renderNav()}`;
       bindAppEvents();
     }
   }
 
-  /* ---------------- Event Wiring ---------------- */
+  /* ---------------- Event Binding ---------------- */
 
   function bindAuthEvents() {
     document.getElementById("au-tab-login").onclick = () => { state.authMode = "login"; state.authErr = ""; state.authMsg = ""; render(); };
@@ -899,65 +1634,35 @@
     document.getElementById("m-auth-form").onsubmit = async (e) => {
       e.preventDefault();
       const btn = document.getElementById("m-auth-submit");
-      const username = e.target.username.value.trim();
-      const password = e.target.password.value;
       btn.disabled = true;
-      state.authErr = "";
-      state.authMsg = "";
+      state.authErr = ""; state.authMsg = "";
       try {
+        const username = e.target.username.value.trim();
+        const password = e.target.password.value;
         if (state.authMode === "register") {
-          const res = await api("/sync/v1/auth/register", {
-            method: "POST",
-            noAuth: true,
-            body: JSON.stringify({ username, password }),
-          });
+          const res = await api("/sync/v1/auth/register", { method: "POST", noAuth: true, body: JSON.stringify({ username, password }) });
           state.authMode = "login";
           state.authMsg = res.message || "Request sent! Waiting for admin approval.";
           render();
           return;
         }
         const devId = (state.auth && state.auth.device_id) || randomDeviceId();
-        const res = await api("/sync/v1/auth/login", {
-          method: "POST",
-          noAuth: true,
-          body: JSON.stringify({ username, password, device_id: devId, device_name: detectDeviceName() }),
-        });
-        state.auth = {
-          server_url: window.location.origin,
-          token: res.token,
-          session_id: res.session_id,
-          user_id: res.user.user_id,
-          username: res.user.username,
-          role: res.user.role,
-          device_id: res.device_id,
-          device_name: res.device_name,
-          stay_signed_in: true,
-          last_rev: 0,
-          last_sync_at: "",
-        };
+        const res = await api("/sync/v1/auth/login", { method: "POST", noAuth: true, body: JSON.stringify({ username, password, device_id: devId, device_name: detectDeviceName() }) });
+        state.auth = { server_url: window.location.origin, token: res.token, session_id: res.session_id, user_id: res.user.user_id, username: res.user.username, role: res.user.role, device_id: res.device_id, device_name: res.device_name, stay_signed_in: true, last_rev: 0, last_sync_at: "" };
         await Store.setAuth(state.auth);
         await Store.requestPersistentStorage();
         await fetchKeystore();
         state.unlockErr = "";
         state.screen = "unlock";
         render();
-      } catch (err) {
-        state.authErr = err.message;
-        render();
-      }
+      } catch (err) { state.authErr = err.message; render(); }
     };
   }
 
   function bindUnlockEvents() {
     const doneBtn = document.getElementById("btn-rec-done");
     if (doneBtn) {
-      doneBtn.onclick = async () => {
-        state.newRecoveryKey = "";
-        state.screen = "app";
-        render();
-        await pullLatestFromServer({ silent: true });
-        fetchDevices();
-      };
+      doneBtn.onclick = async () => { state.newRecoveryKey = ""; state.screen = "app"; render(); await pullLatestFromServer({ silent: true }); fetchDevices(); };
       return;
     }
     const tp = document.getElementById("uk-tab-pass");
@@ -966,18 +1671,12 @@
     if (tr) tr.onclick = () => { state.unlockMode = "recover"; state.unlockErr = ""; render(); };
     document.getElementById("m-unlock-signout").onclick = async () => {
       try { await api("/sync/v1/auth/logout", { method: "POST", body: "{}" }); } catch {}
-      Crypto.lock();
-      await Store.wipeAll();
-      state.auth = null;
-      state.snapshot = null;
-      state.screen = "auth";
-      render();
+      Crypto.lock(); await Store.wipeAll(); state.auth = null; state.snapshot = null; state.screen = "auth"; render();
     };
     document.getElementById("m-unlock-form").onsubmit = async (e) => {
       e.preventDefault();
       const btn = document.getElementById("m-unlock-btn");
-      btn.disabled = true;
-      btn.textContent = "Decrypting…";
+      btn.disabled = true; btn.textContent = "Decrypting…";
       state.unlockErr = "";
       const stay = Boolean(e.target.stay_signed_in && e.target.stay_signed_in.checked);
       const pass = e.target.passphrase.value;
@@ -985,40 +1684,23 @@
         if (!state.keystoreExists) {
           const created = await Crypto.createKeystore(pass, state.auth.user_id);
           await api("/sync/v1/keystore", { method: "PUT", body: JSON.stringify(created.keystore) });
-          state.keystoreExists = true;
-          state.keystore = created.keystore;
-          state.newRecoveryKey = created.recoveryKey;
+          state.keystoreExists = true; state.keystore = created.keystore; state.newRecoveryKey = created.recoveryKey;
         } else if (state.unlockMode === "recover") {
-          const recKey = e.target.recovery_key.value;
-          const rewrapped = await Crypto.recoverAndRewrap(recKey, pass, state.keystore, state.auth.user_id);
+          const rewrapped = await Crypto.recoverAndRewrap(e.target.recovery_key.value, pass, state.keystore, state.auth.user_id);
           await api("/sync/v1/keystore", { method: "PUT", body: JSON.stringify(rewrapped) });
           state.keystore = rewrapped;
         } else {
           await Crypto.unlockWithPassphrase(pass, state.keystore, state.auth.user_id);
         }
-
         state.auth.stay_signed_in = stay;
         await Store.setAuth(state.auth);
-        if (stay) {
-          await Store.setDeviceKey(Crypto.getRuntimeKey());
-          await Store.requestPersistentStorage();
-        } else {
-          await Store.clearDeviceKey();
-        }
-
-        if (state.newRecoveryKey) {
-          render();
-          return;
-        }
+        if (stay) { await Store.setDeviceKey(Crypto.getRuntimeKey()); await Store.requestPersistentStorage(); }
+        else await Store.clearDeviceKey();
+        if (state.newRecoveryKey) { render(); return; }
         await loadEncryptedLocalSnapshot();
-        state.screen = "app";
-        render();
-        await pullLatestFromServer({ silent: true });
-        fetchDevices();
-      } catch (err) {
-        state.unlockErr = err.message;
-        render();
-      }
+        state.screen = "app"; render();
+        await pullLatestFromServer({ silent: true }); fetchDevices();
+      } catch (err) { state.unlockErr = err.message; render(); }
     };
   }
 
@@ -1026,8 +1708,12 @@
     document.querySelectorAll("[data-m-tab]").forEach((b) => {
       b.onclick = () => { state.tab = b.dataset.mTab; render(); if (state.tab === "more") fetchDevices().then(render); };
     });
+    const modeChip = document.getElementById("btn-mode-chip");
+    if (modeChip) modeChip.onclick = openModeFocusSheet;
+    const fab = document.getElementById("btn-m-fab");
+    if (fab) fab.onclick = openQuickAddPicker;
     const topSync = document.getElementById("btn-top-sync");
-    if (topSync) topSync.onclick = () => syncNow();
+    if (topSync) topSync.onclick = syncNow;
     const emptySync = document.getElementById("btn-empty-sync");
     if (emptySync) emptySync.onclick = () => pullLatestFromServer({ force: true });
     const confBtn = document.getElementById("btn-open-conflict");
@@ -1035,20 +1721,64 @@
     const updBanner = document.getElementById("btn-apply-pwa-upd");
     if (updBanner) updBanner.onclick = () => window.location.reload();
 
-    document.querySelectorAll("[data-m-rem]").forEach((cb) => {
-      cb.onchange = () => toggleReminder(cb.dataset.mRem, cb.checked);
+    const ciBtn = document.getElementById("btn-open-ci");
+    if (ciBtn) ciBtn.onclick = openCheckinSheet;
+    const addTxBtn = document.getElementById("btn-money-add-tx");
+    if (addTxBtn) addTxBtn.onclick = openTxSheet;
+    const qRem = document.getElementById("btn-quick-rem");
+    if (qRem) qRem.onclick = () => openReminderSheet();
+    const rtNew = document.getElementById("btn-rt-new");
+    if (rtNew) rtNew.onclick = openRoutineSheet;
+    const medAdd = document.getElementById("btn-med-add");
+    if (medAdd) medAdd.onclick = openAddMedSheet;
+    const wAdd = document.getElementById("btn-w-add");
+    if (wAdd) wAdd.onclick = openWorkoutSheet;
+    const wVit = document.getElementById("btn-w-vitals");
+    if (wVit) wVit.onclick = openVitalsSheet;
+    const dgAdd = document.getElementById("btn-dg-add");
+    if (dgAdd) dgAdd.onclick = openDiscRoundSheet;
+    const runAdd = document.getElementById("btn-run-add");
+    if (runAdd) runAdd.onclick = openRunSheet;
+    const nAdd = document.getElementById("btn-note-add");
+    if (nAdd) nAdd.onclick = () => openNoteSheet();
+
+    document.querySelectorAll("[data-m-rem]").forEach((cb) => { cb.onchange = () => toggleReminder(cb.dataset.mRem, cb.checked); });
+    document.querySelectorAll("[data-m-rem-edit]").forEach((el) => {
+      el.onclick = () => { const hit = tbl("reminders").find((x) => String(x.id) === el.dataset.mRemEdit); if (hit) openReminderSheet(hit); };
     });
-    document.querySelectorAll("[data-m-rt]").forEach((cb) => {
-      cb.onchange = () => toggleRoutineToday(cb.dataset.mRt, cb.checked);
+    document.querySelectorAll("[data-m-note-edit]").forEach((el) => {
+      el.onclick = () => { const hit = tbl("notes").find((x) => String(x.id) === el.dataset.mNoteEdit); if (hit) openNoteSheet(hit); };
+    });
+    document.querySelectorAll("[data-m-rt]").forEach((cb) => { cb.onchange = () => toggleRoutineComplete(cb.dataset.mRt, cb.checked); });
+    document.querySelectorAll("[data-m-rt-btn]").forEach((b) => {
+      b.onclick = () => { const [rid, val] = b.dataset.mRtBtn.split("|"); toggleRoutineComplete(rid, val === "1"); };
+    });
+    document.querySelectorAll("[data-m-rt-step]").forEach((cb) => {
+      cb.onchange = () => { const [rid, sid] = cb.dataset.mRtStep.split("|"); toggleRoutineStep(rid, sid, cb.checked); };
+    });
+    document.querySelectorAll("[data-m-rt-tm]").forEach((b) => {
+      b.onclick = () => {
+        const rid = b.dataset.mRtTm;
+        if (!state.rtTimers[rid]) state.rtTimers[rid] = { secs: 0, running: false };
+        state.rtTimers[rid].running = !state.rtTimers[rid].running;
+        if (state.rtTimers[rid].running) ensureRoutineTimerTick();
+        render();
+      };
+    });
+    document.querySelectorAll("[data-m-med]").forEach((b) => {
+      b.onclick = () => { const [mid, st] = b.dataset.mMed.split("|"); logMedDose(mid, st); };
+    });
+    document.querySelectorAll("[data-more-mode]").forEach((b) => {
+      b.onclick = () => { state.mode = b.dataset.moreMode; savePref("mode", state.mode); render(); };
+    });
+    document.querySelectorAll("[data-more-focus]").forEach((b) => {
+      b.onclick = () => { state.focus = b.dataset.moreFocus; savePref("focus", state.focus); ensureValidTab(); render(); };
     });
 
     const ms = document.getElementById("btn-more-sync");
-    if (ms) ms.onclick = () => syncNow();
+    if (ms) ms.onclick = syncNow;
     const mp = document.getElementById("btn-more-pull");
-    if (mp) mp.onclick = () => {
-      if (state.dirty && !confirm("Discard unsynced changes on this iPhone and pull the server snapshot?")) return;
-      pullLatestFromServer({ force: true });
-    };
+    if (mp) mp.onclick = () => { if (state.dirty && !confirm("Discard unsynced phone changes?")) return; pullLatestFromServer({ force: true }); };
     const me = document.getElementById("btn-more-export");
     if (me) me.onclick = exportDecryptedBackup;
     const mcu = document.getElementById("btn-more-check-upd");
@@ -1056,61 +1786,32 @@
       await fetchHealth();
       if (state.swReg) await state.swReg.update().catch(() => {});
       const remotePwa = (state.serverHealth && state.serverHealth.pwa_version) || PWA_VERSION;
-      if (remotePwa !== PWA_VERSION) {
-        state.updateAvailable = true;
-        toast(`New PWA v${remotePwa} available! Reload to update.`);
-        render();
-      } else {
-        toast(`Up to date (PWA v${PWA_VERSION}).`);
-      }
+      if (remotePwa !== PWA_VERSION) { state.updateAvailable = true; toast(`New PWA v${remotePwa} ready!`); render(); }
+      else toast(`Up to date (PWA v${PWA_VERSION}).`);
     };
     const stayCb = document.getElementById("chk-stay-signed-in");
     if (stayCb) stayCb.onchange = async () => {
       state.auth.stay_signed_in = stayCb.checked;
       await Store.setAuth(state.auth);
-      if (stayCb.checked && Crypto.isUnlocked()) {
-        await Store.setDeviceKey(Crypto.getRuntimeKey());
-        toast("Stay signed in enabled (non-extractable key saved).");
-      } else {
-        await Store.clearDeviceKey();
-        toast("Device key cleared — you'll enter your passphrase next launch.");
-      }
+      if (stayCb.checked && Crypto.isUnlocked()) { await Store.setDeviceKey(Crypto.getRuntimeKey()); toast("Stay signed in enabled."); }
+      else { await Store.clearDeviceKey(); toast("Device key cleared."); }
     };
     const ml = document.getElementById("btn-more-lock");
-    if (ml) ml.onclick = async () => {
-      Crypto.lock();
-      state.snapshot = null;
-      await fetchKeystore().catch(() => {});
-      state.screen = "unlock";
-      render();
-    };
+    if (ml) ml.onclick = async () => { Crypto.lock(); state.snapshot = null; await fetchKeystore().catch(() => {}); state.screen = "unlock"; render(); };
     const mf = document.getElementById("btn-more-forget");
     if (mf) mf.onclick = async () => {
-      if (!confirm("Sign out and wipe ALL local keys & cached snapshots from this iPhone? Your synced server data stays safe.")) return;
+      if (!confirm("Sign out and wipe local keys & cached snapshots from this iPhone?")) return;
       try { await api("/sync/v1/auth/logout", { method: "POST", body: "{}" }); } catch {}
-      Crypto.lock();
-      await Store.wipeAll();
-      state.auth = null;
-      state.snapshot = null;
-      state.dirty = false;
-      state.localRev = 0;
-      state.screen = "auth";
-      render();
+      Crypto.lock(); await Store.wipeAll(); state.auth = null; state.snapshot = null; state.dirty = false; state.localRev = 0; state.screen = "auth"; render();
     };
     document.querySelectorAll("[data-revoke-dev]").forEach((b) => {
       b.onclick = async () => {
         if (!confirm("Revoke this device session?")) return;
-        try {
-          await api(`/sync/v1/devices/${b.dataset.revokeDev}/revoke`, { method: "POST", body: "{}" });
-          toast("Device revoked.");
-          await fetchDevices();
-          render();
-        } catch (err) { toast(err.message, true); }
+        try { await api(`/sync/v1/devices/${b.dataset.revokeDev}/revoke`, { method: "POST", body: "{}" }); toast("Device revoked."); await fetchDevices(); render(); }
+        catch (err) { toast(err.message, true); }
       };
     });
   }
-
-  /* ---------------- Boot & Service Worker ---------------- */
 
   async function registerSW() {
     if (!("serviceWorker" in navigator)) return;
@@ -1121,10 +1822,7 @@
         const w = reg.installing;
         if (!w) return;
         w.addEventListener("statechange", () => {
-          if (w.state === "installed" && navigator.serviceWorker.controller) {
-            state.updateAvailable = true;
-            if (state.screen === "app") render();
-          }
+          if (w.state === "installed" && navigator.serviceWorker.controller) { state.updateAvailable = true; if (state.screen === "app") render(); }
         });
       });
     } catch {}
@@ -1135,55 +1833,23 @@
     await fetchHealth();
     try {
       const savedAuth = await Store.getAuth();
-      if (!savedAuth || !savedAuth.token) {
-        state.screen = "auth";
-        render();
-        return;
-      }
+      if (!savedAuth || !savedAuth.token) { state.screen = "auth"; render(); return; }
       state.auth = savedAuth;
-      // Fast instant re-entry if user enabled "Stay signed in"
       if (savedAuth.stay_signed_in) {
         const keyHandle = await Store.getDeviceKey();
         if (keyHandle && keyHandle.dek && Crypto.restoreRuntimeKey(keyHandle)) {
           await loadEncryptedLocalSnapshot();
-          state.screen = "app";
-          render();
-          // Background silent refresh + update check
-          if (navigator.onLine) {
-            pullLatestFromServer({ silent: true });
-            fetchDevices();
-          }
+          state.screen = "app"; render();
+          if (navigator.onLine) { pullLatestFromServer({ silent: true }); fetchDevices(); }
           return;
         }
       }
-      // Otherwise prompt for passphrase (keep account signed in)
-      try {
-        await fetchKeystore();
-      } catch (err) {
-        if (err.status === 401) {
-          await handleRevokedSession();
-          return;
-        }
-      }
-      state.screen = "unlock";
-      render();
-    } catch (err) {
-      state.authErr = err.message;
-      state.screen = "auth";
-      render();
-    }
+      try { await fetchKeystore(); } catch (err) { if (err.status === 401) { await handleRevokedSession(); return; } }
+      state.screen = "unlock"; render();
+    } catch (err) { state.authErr = err.message; state.screen = "auth"; render(); }
   }
 
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && state.screen === "app" && navigator.onLine) {
-      syncNow().catch(() => {});
-    }
-  });
-  window.addEventListener("online", () => {
-    if (state.screen === "app") {
-      syncNow().catch(() => {});
-    }
-  });
-
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state.screen === "app" && navigator.onLine) syncNow().catch(() => {}); });
+  window.addEventListener("online", () => { if (state.screen === "app") syncNow().catch(() => {}); });
   boot();
 })();
