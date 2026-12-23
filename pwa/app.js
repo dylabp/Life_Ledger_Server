@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "3.14.0";
+  const PWA_VERSION = "3.15.0";
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -2402,6 +2402,7 @@
           <form id="m-auth-form" style="display:flex;flex-direction:column;gap:12px">
             <div class="m-field"><label>Username</label><input class="m-input" name="username" autocomplete="username" autocapitalize="none" required placeholder="yourname" /></div>
             <div class="m-field"><label>Account Password${isReg ? " (min 8 chars)" : ""}</label><input class="m-input" type="password" name="password" autocomplete="${isReg ? "new-password" : "current-password"}" required placeholder="••••••••" /></div>
+            ${!isReg ? `<label class="m-toggle-row"><input type="checkbox" name="keep_signed_in" ${readPref("keep_login", "1") !== "0" ? "checked" : ""} /><span><strong>Keep me signed in</strong> on this phone (90 days)</span></label>` : ""}
             <button type="submit" class="m-btn primary" id="m-auth-submit">${isReg ? "Submit Account Request" : "Sign In"}</button>
           </form>
         </div>
@@ -4814,6 +4815,15 @@
           <button type="button" class="m-btn danger sm" id="btn-more-forget">Sign Out &amp; Forget Device</button>
         </div>
         <div class="m-card">
+          <div class="m-card-title"><span>🛡 Lockdown Ledger</span>${(() => {
+            const st = tbl("settings");
+            const hit = st.find((r) => r.key === "lockdown_active");
+            const on = hit && String(hit.value).toLowerCase() === "true";
+            return on ? `<span class="m-pill amber">Active</span>` : `<span class="m-pill neutral">Off</span>`;
+          })()}</div>
+          <div class="m-row-sub">Lockdown protects your SQLite data at rest with AES-256-GCM. With <strong>Keep me signed in</strong> enabled above, your non-extractable key handle stays saved locally so you won't be prompted on every app start.</div>
+        </div>
+        <div class="m-card">
           <div class="m-card-title"><span>🧬 Face ID / Touch ID</span>${hasBioEnabled() ? `<span class="m-pill green">On</span>` : `<span class="m-pill neutral">Off</span>`}</div>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-bio-lock" ${hasBioEnabled() ? "checked" : ""} /><span>Require Face ID / Touch ID</span></label>
           ${hasBioEnabled() && sAdv ? `
@@ -5100,8 +5110,10 @@
           return;
         }
         const devId = (state.auth && state.auth.device_id) || randomDeviceId();
-        const res = await api("/sync/v1/auth/login", { method: "POST", noAuth: true, body: JSON.stringify({ username, password, device_id: devId, device_name: detectDeviceName() }) });
-        state.auth = { server_url: window.location.origin, token: res.token, session_id: res.session_id, user_id: res.user.user_id, username: res.user.username, role: res.user.role, device_id: res.device_id, device_name: res.device_name, stay_signed_in: true, last_rev: 0, last_sync_at: "" };
+        const keepLogin = e.target.keep_signed_in ? Boolean(e.target.keep_signed_in.checked) : true;
+        savePref("keep_login", keepLogin ? "1" : "0");
+        const res = await api("/sync/v1/auth/login", { method: "POST", noAuth: true, body: JSON.stringify({ username, password, device_id: devId, device_name: detectDeviceName(), keep_signed_in: keepLogin }) });
+        state.auth = { server_url: window.location.origin, token: res.token, session_id: res.session_id, user_id: res.user.user_id, username: res.user.username, role: res.user.role, device_id: res.device_id, device_name: res.device_name, stay_signed_in: keepLogin, last_rev: 0, last_sync_at: "" };
         await Store.setAuth(state.auth);
         await Store.requestPersistentStorage();
         await fetchKeystore();

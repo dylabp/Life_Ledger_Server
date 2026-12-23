@@ -557,6 +557,22 @@
     }
   }
 
+  async function deriveLockdownKey(secret, container) {
+    if (!isSupported()) throw new Error("Web Crypto API is unavailable in this browser context.");
+    if (!container || !container.kdf_salt) throw new Error("Lockdown container is missing salt.");
+    const salt = b64ToBytes(container.kdf_salt);
+    const iters = Number(container.kdf_iterations || DEFAULT_ITERATIONS);
+    return deriveKey(String(secret || ""), salt, iters); // Non-extractable CryptoKey
+  }
+
+  async function decryptLockdownWithKey(cryptoKey, container) {
+    if (!isSupported()) throw new Error("Web Crypto API is unavailable in this browser context.");
+    if (!cryptoKey || !container || !container.iv || !container.ciphertext) {
+      throw new Error("Saved Lockdown key or container is invalid.");
+    }
+    return decryptJson(container.iv, container.ciphertext, cryptoKey);
+  }
+
   window.PulseVaultCrypto = {
     DEFAULT_ITERATIONS,
     isSupported,
@@ -572,6 +588,8 @@
     decryptBytes,
     encryptLockdownPayload,
     decryptLockdownPayload,
+    deriveLockdownKey,
+    decryptLockdownWithKey,
     prepareRekey,
     applyRekeyedKey,
     generatePassword,
