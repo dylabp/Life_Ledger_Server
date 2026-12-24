@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.3.0-beta.1";
+  const PWA_VERSION = "5.3.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -93,8 +93,12 @@
     root.setAttribute("data-dev-layout", readPref("dev_layout", "standard"));
     root.setAttribute("data-app-layout", readPref("app_layout", "airy_cards"));
     root.setAttribute("data-mobile-layout", readPref("mobile_layout", "clean"));
-    root.style.setProperty("--m-card-gap", `${Math.max(4, Math.min(28, Number(readPref("card_gap", "16")) || 16))}px`);
-    root.style.setProperty("--m-card-pad", `${Math.max(6, Math.min(28, Number(readPref("card_pad", "18")) || 18))}px`);
+    const rawGap = readPref("card_gap", "");
+    const rawPad = readPref("card_pad", "");
+    if (rawGap) root.style.setProperty("--m-card-gap", `${Math.max(4, Math.min(28, Number(rawGap) || 16))}px`);
+    else root.style.removeProperty("--m-card-gap");
+    if (rawPad) root.style.setProperty("--m-card-pad", `${Math.max(6, Math.min(28, Number(rawPad) || 18))}px`);
+    else root.style.removeProperty("--m-card-pad");
     root.setAttribute("data-hide-fab", readPref("hide_fab", "0"));
     root.setAttribute("data-hide-sub", readPref("hide_sub", "0"));
     root.setAttribute("data-hide-rev", readPref("hide_rev", "0"));
@@ -6636,7 +6640,7 @@
       toast("SW shell cache cleared — reload to re-cache.");
     };
     document.getElementById("dev-reset-ui").onclick = () => {
-      ["colors", "radius", "density", "font_scale", "dev_layout", "app_layout", "card_gap", "card_pad", "font_family", "bg_image", "custom_css", "hide_fab", "hide_sub", "hide_rev", "hide_nav_lbl"].forEach((k) => {
+      ["colors", "radius", "density", "font_scale", "dev_layout", "app_layout", "mobile_layout", "card_gap", "card_pad", "font_family", "bg_image", "custom_css", "hide_fab", "hide_sub", "hide_rev", "hide_nav_lbl"].forEach((k) => {
         try { localStorage.removeItem("ll_m_" + k); } catch {}
       });
       applyAppearancePrefs();
@@ -8538,7 +8542,10 @@
       const radBtn = inRoot("button[data-pref-radius]");
       if (radBtn) { savePref("radius", radBtn.dataset.prefRadius); applyAppearancePrefs(); render(); return; }
       const denBtn = inRoot("button[data-pref-density]");
-      if (denBtn) { savePref("density", denBtn.dataset.prefDensity); applyAppearancePrefs(); render(); return; }
+      if (denBtn) {
+        try { localStorage.removeItem("ll_m_card_gap"); localStorage.removeItem("ll_m_card_pad"); } catch {}
+        savePref("density", denBtn.dataset.prefDensity); applyAppearancePrefs(); render(); return;
+      }
       const sclBtn = inRoot("button[data-pref-scale]");
       if (sclBtn) { savePref("font_scale", sclBtn.dataset.prefScale); applyAppearancePrefs(); render(); return; }
       const fntBtn = inRoot("button[data-pref-font]");
@@ -8546,7 +8553,10 @@
       const layBtn = inRoot("button[data-app-layout]");
       if (layBtn) { savePref("app_layout", layBtn.dataset.appLayout); applyAppearancePrefs(); render(); return; }
       const mLayBtn = inRoot("button[data-mobile-layout-opt]");
-      if (mLayBtn) { savePref("mobile_layout", mLayBtn.dataset.mobileLayoutOpt); applyAppearancePrefs(); toast("Mobile display layout updated!"); render(); return; }
+      if (mLayBtn) {
+        try { localStorage.removeItem("ll_m_card_gap"); localStorage.removeItem("ll_m_card_pad"); } catch {}
+        savePref("mobile_layout", mLayBtn.dataset.mobileLayoutOpt); applyAppearancePrefs(); toast("Mobile display layout updated!"); render(); return;
+      }
       const clutterBtn = inRoot("button[data-m-clutter]");
       if (clutterBtn) {
         const p = clutterBtn.dataset.mClutter;

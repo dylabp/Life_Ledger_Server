@@ -1373,13 +1373,37 @@ html[data-hide-rev="1"] .m-sync-chip { display: none !important; }
 html[data-hide-nav-lbl="1"] .m-nav-btn span:not(.ico) { display: none !important; }
 html[data-hide-nav-lbl="1"] .m-nav-btn { min-height: 44px; justify-content: center; }
 
-/* Density Overrides */
-html[data-density="cozy"] .m-card { padding: 18px; gap: 13px; }
-html[data-density="compact"] .m-card { padding: 10px 12px; gap: 7px; }
-html[data-density="compact"] .m-main { gap: 8px; padding: 10px 10px calc(var(--safe-bot) + 84px); }
-html[data-density="ultra"] .m-card { padding: 8px 10px; gap: 5px; }
+/* Independent Mobile Display Layout defaults (applied before density/dev overrides) */
+html[data-mobile-layout="clean"] { --ml-gap: 12px; --ml-pad: 15px; }
+html[data-mobile-layout="clean"] .m-main { gap: var(--m-card-gap, var(--ml-gap)); padding: 14px 14px calc(var(--safe-bot) + 92px); }
+html[data-mobile-layout="clean"] .m-card { padding: var(--m-card-pad, var(--ml-pad)); gap: 10px; }
+html[data-mobile-layout="clean"] .m-btn-row { gap: 8px; }
+html[data-mobile-layout="clean"] .m-btn-row > .m-btn { min-width: 118px; min-height: 42px; }
+
+html[data-mobile-layout="roomy"] { --ml-gap: 16px; --ml-pad: 18px; }
+html[data-mobile-layout="roomy"] .m-main { gap: var(--m-card-gap, var(--ml-gap)); padding: 18px 16px calc(var(--safe-bot) + 98px); }
+html[data-mobile-layout="roomy"] .m-card { padding: var(--m-card-pad, var(--ml-pad)); gap: 13px; }
+html[data-mobile-layout="roomy"] .m-btn-row { flex-direction: column; align-items: stretch; }
+html[data-mobile-layout="roomy"] .m-btn-row > .m-btn { width: 100%; min-height: 44px; }
+html[data-mobile-layout="roomy"] .m-focus-grid,
+html[data-mobile-layout="roomy"] .m-mlay-grid,
+html[data-mobile-layout="roomy"] .m-grid-3 { grid-template-columns: 1fr; }
+
+html[data-mobile-layout="dense"] { --ml-gap: 8px; --ml-pad: 11px; }
+html[data-mobile-layout="dense"] .m-main { gap: var(--m-card-gap, var(--ml-gap)); padding: 10px 10px calc(var(--safe-bot) + 84px); }
+html[data-mobile-layout="dense"] .m-card { padding: var(--m-card-pad, var(--ml-pad)) 12px; gap: 7px; border-radius: 12px; }
+html[data-mobile-layout="dense"] .m-row { padding: 6px 0; }
+html[data-mobile-layout="dense"] .m-btn-row > .m-btn { min-width: 88px; min-height: 36px; }
+html[data-mobile-layout="dense"] .m-focus-grid,
+html[data-mobile-layout="dense"] .m-mlay-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* Density Overrides (always win over mobile_layout base spacing when chosen) */
+html[data-density="cozy"] .m-card { padding: var(--m-card-pad, 18px); gap: 13px; }
+html[data-density="compact"] .m-card { padding: var(--m-card-pad, 10px) 12px; gap: 7px; }
+html[data-density="compact"] .m-main { gap: var(--m-card-gap, 8px); padding: 10px 10px calc(var(--safe-bot) + 84px); }
+html[data-density="ultra"] .m-card { padding: var(--m-card-pad, 8px) 10px; gap: 5px; }
 html[data-density="ultra"] .m-row { padding: 5px 0; }
-html[data-density="ultra"] .m-main { gap: 6px; padding: 8px 8px calc(var(--safe-bot) + 80px); }
+html[data-density="ultra"] .m-main { gap: var(--m-card-gap, 6px); padding: 8px 8px calc(var(--safe-bot) + 80px); }
 
 /* Developer Mode Experimental Layouts */
 html[data-dev-layout="wide_bento"] .m-main { max-width: 960px; }
@@ -2025,66 +2049,6 @@ html[data-dev-layout="dense_data"] .m-hero-val { font-size: 24px; }
   gap: 8px;
 }
 .m-app { overflow-x: clip; }
-
-/* Independent Mobile Display Layout overrides (separate from App Layout preset) */
-html[data-mobile-layout="clean"] .m-main {
-  gap: 12px;
-  padding: 14px 14px calc(var(--safe-bot) + 92px);
-}
-html[data-mobile-layout="clean"] .m-card {
-  padding: 15px;
-  gap: 10px;
-}
-html[data-mobile-layout="clean"] .m-btn-row {
-  gap: 8px;
-}
-html[data-mobile-layout="clean"] .m-btn-row > .m-btn {
-  min-width: 118px;
-  min-height: 42px;
-}
-
-html[data-mobile-layout="roomy"] .m-main {
-  gap: 16px;
-  padding: 18px 16px calc(var(--safe-bot) + 98px);
-}
-html[data-mobile-layout="roomy"] .m-card {
-  padding: 18px;
-  gap: 13px;
-}
-html[data-mobile-layout="roomy"] .m-btn-row {
-  flex-direction: column;
-  align-items: stretch;
-}
-html[data-mobile-layout="roomy"] .m-btn-row > .m-btn {
-  width: 100%;
-  min-height: 44px;
-}
-html[data-mobile-layout="roomy"] .m-focus-grid,
-html[data-mobile-layout="roomy"] .m-mlay-grid,
-html[data-mobile-layout="roomy"] .m-grid-3 {
-  grid-template-columns: 1fr;
-}
-
-html[data-mobile-layout="dense"] .m-main {
-  gap: 8px;
-  padding: 10px 10px calc(var(--safe-bot) + 84px);
-}
-html[data-mobile-layout="dense"] .m-card {
-  padding: 11px 12px;
-  gap: 7px;
-  border-radius: 12px;
-}
-html[data-mobile-layout="dense"] .m-row {
-  padding: 6px 0;
-}
-html[data-mobile-layout="dense"] .m-btn-row > .m-btn {
-  min-width: 88px;
-  min-height: 36px;
-}
-html[data-mobile-layout="dense"] .m-focus-grid,
-html[data-mobile-layout="dense"] .m-mlay-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
 
 @media (max-width: 400px) {
   .m-focus-grid { grid-template-columns: 1fr; }

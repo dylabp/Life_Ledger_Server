@@ -4,6 +4,20 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.2.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.2.0 — Two-Mode E2EE Auth, SMTP Mailer, 2FA (TOTP/Email OTP/Backup Codes), Email Reset & Multi-Branch Updater",
+        "highlights": [
+            "Two-Mode E2EE Auth: Mode B (Two-Password Mode, default) and Mode A (Single-Password Mode verifying client-derived auth_hash double-hashed at rest — plaintext passwords never sent to or stored on the server), plus atomic /sync/v1/me/auth-mode switching and anti-enumeration /sync/v1/auth/params.",
+            "Pure-stdlib SMTP Email Service (sync_server/mailer.py via SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_USE_SSL, SYNC_PUBLIC_BASE_URL) that gracefully disables Email OTP & Reset when unset while keeping TOTP fully active.",
+            "Pure-stdlib RFC 6238 TOTP (sync_server/totp.py) with Encrypt-then-MAC secret storage (data/.totp_key, 0600) and ISO/IEC 18004 QR Code SVG data-URI generator (strict CSP, 0 inline styles).",
+            "Email OTP (6-digit hashed, 10m expiry, max 5 attempts, 60s resend cooldown), 8 single-use hashed backup codes, 5m pending_auth_tokens 2FA challenge, and single-use 15m Email Password Reset (revokes all sessions without touching encrypted vault blobs).",
+            "Multi-Branch Auto Updater (master / Beta / ALPHA): fetches all remote branches even on single-branch clones, switches cleanly across diverged histories without touching data/ or .env, and displays live status chips for all 3 branches.",
+            "Bundled Mobile PWA v5.3.0 (independent Mobile Display Layout setting, .m-focus-grid collision fix, de-cluttered Settings & Account/Security, zero duplicate IDs).",
+        ],
+    },
+    {
         "version": "3.2.0-beta.2",
         "date": "2026-12-23",
         "channel": "beta",
