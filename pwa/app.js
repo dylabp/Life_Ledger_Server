@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.18.0";
+  const PWA_VERSION = "6.18.1";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2763,7 +2763,7 @@
     const accsTbl = tbl("accounts");
     const rules = tbl("category_rules");
     const allowOverwrite = isDevSyncOverwriteManual();
-    let imported = 0, updated = 0, removed = 0, skippedProtected = 0;
+    let imported = 0, updated = 0, removed = 0, skippedProtected = 0, balancesUpdated = 0;
     const balLockedSeen = new Set();
     const touched = [];
     const errs = [];
@@ -2852,6 +2852,29 @@
         enr.last_error = "";
         const ts = new Date().toISOString().slice(0, 19);
         for (const a of Object.values(mapped)) a.last_synced_at = ts;
+        // Pull LIVE balances from Plaid (/accounts/balance/get -> fallback /accounts/get)
+        try {
+          let bRes = null;
+          try { bRes = await mobilePlaidReq("/accounts/balance/get", {}, enr.access_token); }
+          catch { bRes = await mobilePlaidReq("/accounts/get", {}, enr.access_token); }
+          for (const pa of (bRes && bRes.accounts) || []) {
+            const ma = mapped[String(pa.account_id || "")];
+            if (!ma) continue;
+            const curBal = pa.balances && pa.balances.current;
+            if (curBal === null || curBal === undefined || !Number.isFinite(Number(curBal))) continue;
+            const balVal = Math.round(Number(curBal) * 100) / 100;
+            const localAcc = accsTbl.find((x) => Number(x.id) === Number(ma.local_account_id));
+            if (!localAcc) continue;
+            if (!allowOverwrite && Number(localAcc.balance_locked || 0) === 1) {
+              balLockedSeen.add(Number(localAcc.id));
+              continue;
+            }
+            if (Math.abs(Number(localAcc.balance || 0) - balVal) >= 0.005) {
+              localAcc.balance = balVal;
+              balancesUpdated += 1;
+            }
+          }
+        } catch {}
       } catch (err) {
         enr.status = err.needs_relink ? "needs_relink" : "error";
         enr.last_error = err.message || String(err);
@@ -2860,8 +2883,8 @@
     }
     saveMobilePlaidEnrs(enrs);
     const matched = touched.length ? matchMobileTransfers(touched) : 0;
-    const protNote = [skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
-    if (imported || updated || removed || matched) {
+    const protNote = [balancesUpdated ? `${balancesUpdated} live bal` : "", skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
+    if (imported || updated || removed || matched || balancesUpdated) {
       await commitLocalEdit(`Plaid Sync: +${imported} new, ${updated} updated, ${removed} removed, ${matched} transfer pair(s)${protNote ? ` • ${protNote}` : ""}`);
     } else if (errs.length) {
       toast(errs[0], true);
