@@ -10,7 +10,7 @@
   "use strict";
 
   const PWA_VERSION = "6.18.0-beta.1";
-  const LOCAL_SCHEMA_VERSION = 26;
+  const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -7511,6 +7511,193 @@
     }).join("")}</div>`;
   }
 
+  function computeMobileMedPlanState(pr, focusStr) {
+    let rawSteps = [];
+    try {
+      rawSteps = Array.isArray(pr.steps) ? pr.steps : JSON.parse(pr.steps_json || "[]");
+      if (!Array.isArray(rawSteps)) rawSteps = [];
+    } catch { rawSteps = []; }
+    const steps = rawSteps.filter((s) => s && typeof s === "object").map((s, i) => ({
+      label: String(s.label || `Step ${i + 1}`).trim(),
+      duration_days: Math.max(1, Number(s.duration_days || 1)),
+      dosage: String(s.dosage || "").trim(),
+      times: Array.isArray(s.times) ? s.times.map(String).filter(Boolean) : String(s.times || "").split(",").map((x) => x.trim()).filter(Boolean),
+      with_food: Boolean(s.with_food),
+      instructions: String(s.instructions || "").trim(),
+    }));
+    const startStr = String(pr.start_date || focusStr).slice(0, 10);
+    const parseIso = (s) => new Date(`${s}T12:00:00`);
+    const fmtIso = (d) => d.toISOString().slice(0, 10);
+    const startD = parseIso(startStr);
+    const focusD = parseIso(focusStr);
+    const totalDays = steps.reduce((sum, s) => sum + s.duration_days, 0);
+    const elapsed = Math.round((focusD - startD) / 86400000);
+    const repeatLoop = Boolean(Number(pr.repeat_loop || 0) || pr.repeat_loop === true);
+    const isActive = Number(pr.is_active ?? 1) !== 0;
+    const endD = new Date(startD.getTime() + Math.max(0, totalDays - 1) * 86400000);
+    let status = "active", activeStep = null, nextStep = null, stepIndex = -1, dayInStep = 0, daysLeft = 0, pct = 0, cycleNum = 1;
+    if (!steps.length || totalDays <= 0) status = "empty";
+    else if (!isActive) status = "paused";
+    else if (elapsed < 0) { status = "upcoming"; nextStep = steps[0]; daysLeft = Math.abs(elapsed); }
+    else if (repeatLoop) {
+      const pos = elapsed % totalDays;
+      cycleNum = Math.floor(elapsed / totalDays) + 1;
+      pct = Math.round(((pos + 1) / totalDays) * 100);
+      let cur = 0;
+      for (let i = 0; i < steps.length; i++) {
+        if (pos < cur + steps[i].duration_days) {
+          stepIndex = i; activeStep = steps[i]; dayInStep = (pos - cur) + 1; daysLeft = steps[i].duration_days - dayInStep + 1;
+          nextStep = steps.length > 1 ? steps[(i + 1) % steps.length] : steps[i];
+          break;
+        }
+        cur += steps[i].duration_days;
+      }
+    } else if (elapsed >= totalDays) { status = "completed"; pct = 100; }
+    else {
+      pct = Math.round(((elapsed + 1) / totalDays) * 100);
+      let cur = 0;
+      for (let i = 0; i < steps.length; i++) {
+        if (elapsed < cur + steps[i].duration_days) {
+          stepIndex = i; activeStep = steps[i]; dayInStep = (elapsed - cur) + 1; daysLeft = steps[i].duration_days - dayInStep + 1;
+          nextStep = (i + 1 < steps.length) ? steps[i + 1] : null;
+          break;
+        }
+        cur += steps[i].duration_days;
+      }
+    }
+    let cd = new Date(startD.getTime());
+    const timeline = steps.map((s, i) => {
+      const sd = fmtIso(cd);
+      const ed = new Date(cd.getTime() + (s.duration_days - 1) * 86400000);
+      const edStr = fmtIso(ed);
+      cd = new Date(ed.getTime() + 86400000);
+      return { ...s, start_date: sd, end_date: edStr, is_current: status === "active" && i === stepIndex, is_done: status === "completed" || (status === "active" && !repeatLoop && i < stepIndex) };
+    });
+    const medObj = pr.med_id ? tbl("medications").find((m) => String(m.id) === String(pr.med_id)) : null;
+    return {
+      ...pr,
+      steps, timeline, total_days: totalDays, end_date: fmtIso(endD),
+      status, active_step: activeStep, next_step: nextStep, step_index: stepIndex,
+      day_in_step: dayInStep, days_left: daysLeft, pct, cycle_num: cycleNum,
+      repeat_loop: repeatLoop, is_active: isActive,
+      med_name: medObj ? medObj.name : "", med_icon: medObj ? (medObj.icon || "💊") : "📋",
+    };
+  }
+
+  function openMedPlanSheet(plan = null, isTemplate = false) {
+    const isEdit = Boolean(plan && plan.id && !isTemplate);
+    const meds = tbl("medications");
+    const steps = (plan && Array.isArray(plan.steps) && plan.steps.length)
+      ? plan.steps.map((s) => ({ ...s, times: Array.isArray(s.times) ? [...s.times] : String(s.times || "").split(",").map((x) => x.trim()).filter(Boolean) }))
+      : [
+          { label: "Phase 1", duration_days: 7, dosage: "", times: ["08:00"], with_food: false, instructions: "" },
+          { label: "Phase 2", duration_days: 7, dosage: "", times: ["08:00"], with_food: false, instructions: "" },
+        ];
+    const renderSteps = () => steps.map((s, i) => `
+      <div class="m-card" style="padding:10px;gap:6px;background:var(--surface-2);margin:0">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong style="font-size:12.5px">Step ${i + 1}</strong>
+          ${steps.length > 1 ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:1px 8px;font-size:11px;color:var(--red)" data-mp-rm="${i}">×</button>` : ""}
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Label</label><input class="m-input" data-mp-i="${i}" data-mp-f="label" value="${esc(s.label || "")}" placeholder="e.g. Week 1 — 40 mg" /></div>
+          <div class="m-field"><label>Days</label><input class="m-input" type="number" min="1" max="3650" data-mp-i="${i}" data-mp-f="duration_days" value="${Number(s.duration_days || 7)}" /></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Dose</label><input class="m-input" data-mp-i="${i}" data-mp-f="dosage" value="${esc(s.dosage || "")}" placeholder="e.g. 20 mg" /></div>
+          <div class="m-field"><label>Times</label><input class="m-input" data-mp-i="${i}" data-mp-f="times" value="${esc((s.times || []).join(", "))}" placeholder="08:00, 20:00" /></div>
+        </div>
+        <div class="m-field"><label>Instructions</label><input class="m-input" data-mp-i="${i}" data-mp-f="instructions" value="${esc(s.instructions || "")}" placeholder="e.g. Take with food; then switch" /></div>
+        <label class="m-toggle-row" style="padding:2px 0"><input type="checkbox" class="m-row-check" data-mp-i="${i}" data-mp-f="with_food" ${s.with_food ? "checked" : ""} /><span>🍽 Take with food</span></label>
+      </div>`).join("");
+
+    openSheet(`
+      <div class="m-card-title"><span>${isEdit ? "Edit Medication Plan" : "New Medication Plan"}</span></div>
+      <div class="m-field"><label>Plan Name *</label><input class="m-input" id="mp-name" value="${esc(plan?.name || "")}" placeholder="e.g. Prednisone Taper" /></div>
+      <div class="m-grid-2">
+        <div class="m-field"><label>Type</label>
+          <select class="m-select" id="mp-type">
+            ${[["taper", "Taper (Step Down)"], ["titration", "Titration (Ramp Up)"], ["course", "Course"], ["cycle", "On/Off Cycle"], ["custom", "Custom"]].map(([v, l]) => `<option value="${v}" ${(plan?.plan_type || "taper") === v ? "selected" : ""}>${l}</option>`).join("")}
+          </select>
+        </div>
+        <div class="m-field"><label>Start Date</label><input class="m-input" type="date" id="mp-start" value="${esc(plan?.start_date || todayISO())}" /></div>
+      </div>
+      <div class="m-field"><label>Link Medication (Optional)</label>
+        <select class="m-select" id="mp-med">
+          <option value="">— Standalone Plan —</option>
+          ${meds.map((m) => `<option value="${esc(m.id)}" ${String(plan?.med_id || "") === String(m.id) ? "selected" : ""}>${esc(m.icon || "💊")} ${esc(m.name)}</option>`).join("")}
+        </select>
+      </div>
+      <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="mp-loop" ${plan?.repeat_loop ? "checked" : ""} /><span>Repeat continuously as a cycle</span></label>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px">
+        <strong style="font-size:13px">Steps (in order)</strong>
+        <button type="button" class="m-btn sm" id="btn-mp-add-step">+ Add Step</button>
+      </div>
+      <div id="mp-steps-host" style="display:flex;flex-direction:column;gap:8px">${renderSteps()}</div>
+      <div class="m-field" style="margin-top:8px"><label>Overall Notes</label><input class="m-input" id="mp-notes" value="${esc(plan?.notes || "")}" placeholder="Optional doctor notes" /></div>
+      <div class="m-btn-row" style="margin-top:12px">
+        <button type="button" class="m-btn primary" id="btn-mp-save">${isEdit ? "Save Plan" : "Create Plan"}</button>
+        ${isEdit ? `<button type="button" class="m-btn danger" id="btn-mp-del">Delete</button>` : ""}
+      </div>
+    `);
+    const host = document.getElementById("mp-steps-host");
+    const syncDom = () => {
+      if (!host) return;
+      host.querySelectorAll("[data-mp-i]").forEach((el) => {
+        const i = Number(el.dataset.mpI), f = el.dataset.mpF;
+        if (!steps[i]) return;
+        if (f === "with_food") steps[i][f] = Boolean(el.checked);
+        else if (f === "duration_days") steps[i][f] = Math.max(1, Number(el.value || 1));
+        else if (f === "times") steps[i][f] = String(el.value || "").split(",").map((x) => x.trim()).filter(Boolean);
+        else steps[i][f] = el.value;
+      });
+    };
+    const repaint = () => {
+      if (!host) return;
+      host.innerHTML = renderSteps();
+      host.querySelectorAll("[data-mp-rm]").forEach((b) => { b.onclick = () => { syncDom(); steps.splice(Number(b.dataset.mpRm), 1); repaint(); }; });
+    };
+    repaint();
+    const addB = document.getElementById("btn-mp-add-step");
+    if (addB) addB.onclick = () => { syncDom(); steps.push({ label: `Step ${steps.length + 1}`, duration_days: 7, dosage: "", times: ["08:00"], with_food: false, instructions: "" }); repaint(); };
+    const delB = document.getElementById("btn-mp-del");
+    if (delB) delB.onclick = () => {
+      if (!confirm("Delete this medication plan?")) return;
+      const arr = ensureTable("medication_plans");
+      const idx = arr.findIndex((x) => String(x.id) === String(plan.id));
+      if (idx >= 0) arr.splice(idx, 1);
+      closeSheet();
+      commitLocalEdit("Medication plan deleted");
+    };
+    const saveB = document.getElementById("btn-mp-save");
+    if (saveB) saveB.onclick = () => {
+      syncDom();
+      const name = (document.getElementById("mp-name").value || "").trim();
+      if (!name) return toast("Plan name is required.", true);
+      const arr = ensureTable("medication_plans");
+      const medVal = document.getElementById("mp-med").value;
+      const rec = {
+        id: isEdit ? plan.id : nextId("medication_plans"),
+        name,
+        plan_type: document.getElementById("mp-type").value || "taper",
+        start_date: document.getElementById("mp-start").value || todayISO(),
+        med_id: medVal ? (Number(medVal) || medVal) : null,
+        repeat_loop: document.getElementById("mp-loop").checked ? 1 : 0,
+        color_hex: plan?.color_hex || "#30d158",
+        notes: (document.getElementById("mp-notes").value || "").trim(),
+        steps_json: JSON.stringify(steps),
+        is_active: isEdit ? (plan.is_active ? 1 : 0) : 1,
+        created_at: isEdit ? (plan.created_at || new Date().toISOString()) : new Date().toISOString(),
+      };
+      if (isEdit) {
+        const idx = arr.findIndex((x) => String(x.id) === String(plan.id));
+        if (idx >= 0) arr[idx] = rec; else arr.push(rec);
+      } else arr.push(rec);
+      closeSheet();
+      commitLocalEdit(isEdit ? "Plan updated ✓" : "Medication plan saved ✓");
+    };
+  }
+
   function renderMedsTab() {
     const allMeds = tbl("medications");
     const td = todayISO();
@@ -7626,6 +7813,41 @@
           </div>
         </details>
       ` : ""}
+
+      ${(() => {
+        const plans = tbl("medication_plans").map((p) => computeMobileMedPlanState(p, td));
+        return `<div class="m-card" style="gap:8px">
+          <div class="m-card-title"><span>📋 Plans &amp; Tapers (${plans.length})</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-m-med-plan-add">+ Plan</button></div>
+          <div class="m-chip-row">
+            <button type="button" class="m-chip" data-m-plan-tpl="taper">↘ Taper</button>
+            <button type="button" class="m-chip" data-m-plan-tpl="titration">↗ Ramp</button>
+            <button type="button" class="m-chip" data-m-plan-tpl="course">⏱ Course</button>
+            <button type="button" class="m-chip" data-m-plan-tpl="cycle">↻ 5/2 Cycle</button>
+          </div>
+          ${plans.length ? plans.map((p) => {
+            const st = p.active_step;
+            return `<div class="m-med-card" style="--med-c:${esc(p.color_hex || "var(--green)")};padding:10px;gap:5px">
+              <div class="m-med-head">
+                <div style="min-width:0;flex:1">
+                  <div class="m-row-title" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+                    <span>${esc(p.med_icon || "📋")} ${esc(p.name)}</span>
+                    <span class="m-pill ${p.status === "active" ? "green" : p.status === "upcoming" ? "blue" : "neutral"}" style="font-size:10px">${esc(p.status)}${p.repeat_loop && p.status === "active" ? ` #${p.cycle_num}` : ""}</span>
+                  </div>
+                  <div class="m-row-sub">${p.status === "active" && st
+                    ? `<strong>Step ${p.step_index + 1}/${p.steps.length}: ${esc(st.label)}</strong>${st.dosage ? ` • ${esc(st.dosage)}` : ""} • Day ${p.day_in_step}/${st.duration_days}${p.next_step ? ` • Next: ${esc(p.next_step.label)}` : ""}`
+                    : `${esc(p.start_date)} • ${p.total_days}d (${p.steps.length} step${p.steps.length === 1 ? "" : "s"})`}</div>
+                  ${p.status === "active" && st && st.instructions ? `<div style="font-size:11.5px;margin-top:2px">📝 ${esc(st.instructions)}</div>` : ""}
+                </div>
+                <div style="display:flex;gap:4px;flex-shrink:0">
+                  ${p.med_id && p.status === "active" && st ? `<button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 9px;font-size:11px" data-m-plan-log="${esc(p.med_id)}|${esc(st.dosage || st.label || "")}">✓</button>` : ""}
+                  <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-m-plan-edit="${esc(p.id)}">Edit</button>
+                </div>
+              </div>
+              <div class="m-progress"><span style="width:${Math.min(100, Math.max(0, p.pct || 0))}%"></span></div>
+            </div>`;
+          }).join("") : `<div class="m-muted" style="font-size:12px">Multi-week tapers, courses, or custom step-by-step instructions. Tap a template or <strong>+ Plan</strong> to start.</div>`}
+        </div>`;
+      })()}
     `;
   }
 
@@ -13031,6 +13253,31 @@
           hit.pills_remaining = Math.round(((Number(hit.pills_remaining || 0)) + 30) * 100) / 100;
           commitLocalEdit(`Refilled ${hit.name} (+30) 💊`);
         }
+        return;
+      }
+      if (target.closest("#btn-m-med-plan-add")) { openMedPlanSheet(null, false); return; }
+      const mPlanTplBtn = target.closest("[data-m-plan-tpl]");
+      if (mPlanTplBtn) {
+        const td = todayISO();
+        const tpls = {
+          taper: { name: "Steroid Taper", plan_type: "taper", start_date: td, color_hex: "#f59e0b", repeat_loop: 0, steps: [{ label: "40 mg", duration_days: 3, dosage: "40 mg", times: ["08:00"], with_food: true, instructions: "Take with breakfast." }, { label: "30 mg", duration_days: 3, dosage: "30 mg", times: ["08:00"], with_food: true, instructions: "Step down." }, { label: "20 mg", duration_days: 3, dosage: "20 mg", times: ["08:00"], with_food: true, instructions: "Step down." }, { label: "10 mg", duration_days: 3, dosage: "10 mg", times: ["08:00"], with_food: true, instructions: "Final days, then stop." }] },
+          titration: { name: "Titration Ramp", plan_type: "titration", start_date: td, color_hex: "#3b82f6", repeat_loop: 0, steps: [{ label: "Week 1 Starter", duration_days: 7, dosage: "25 mg", times: ["08:00"], with_food: true, instructions: "Start low." }, { label: "Week 2 Step Up", duration_days: 7, dosage: "50 mg", times: ["08:00"], with_food: true, instructions: "Step up if tolerated." }, { label: "Maintenance", duration_days: 30, dosage: "100 mg", times: ["08:00"], with_food: true, instructions: "Full dose." }] },
+          course: { name: "10-Day Course", plan_type: "course", start_date: td, color_hex: "#10b981", repeat_loop: 0, steps: [{ label: "Full Course", duration_days: 10, dosage: "500 mg", times: ["08:00", "20:00"], with_food: true, instructions: "Finish all 10 days." }] },
+          cycle: { name: "5 On / 2 Off Cycle", plan_type: "cycle", start_date: td, color_hex: "#22c55e", repeat_loop: 1, steps: [{ label: "ON Days", duration_days: 5, dosage: "1 dose", times: ["08:00"], with_food: false, instructions: "Take normally." }, { label: "OFF Days", duration_days: 2, dosage: "Skip", times: [], with_food: false, instructions: "Rest days." }] },
+        };
+        openMedPlanSheet(tpls[mPlanTplBtn.dataset.mPlanTpl] || null, true);
+        return;
+      }
+      const mPlanEditBtn = target.closest("[data-m-plan-edit]");
+      if (mPlanEditBtn) {
+        const hit = tbl("medication_plans").find((p) => String(p.id) === String(mPlanEditBtn.dataset.mPlanEdit));
+        if (hit) openMedPlanSheet(computeMobileMedPlanState(hit, todayISO()), false);
+        return;
+      }
+      const mPlanLogBtn = target.closest("[data-m-plan-log]");
+      if (mPlanLogBtn) {
+        const [mid, dose] = String(mPlanLogBtn.dataset.mPlanLog || "").split("|");
+        logMedDose(mid, "taken", dose || "plan");
         return;
       }
       const ciShiftBtn = target.closest("[data-ci-shift-tog]");
