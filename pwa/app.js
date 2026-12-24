@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.0.0-beta.2";
+  const PWA_VERSION = "5.0.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4627,9 +4627,11 @@
     if (routines.length > rDoneCnt) focusUnfin.push(`${routines.length - rDoneCnt} routine${routines.length - rDoneCnt === 1 ? "" : "s"}`);
     if (openRemsTd) focusUnfin.push(`${openRemsTd} reminder${openRemsTd === 1 ? "" : "s"}`);
 
+    const relinkBanks = getMobileTellerEnrs().filter((e) => e.status === "needs_relink");
     return `
       ${state.syncState === "conflict" ? `<div class="m-banner err" id="btn-open-conflict" style="cursor:pointer">⚠ <strong>Sync conflict detected.</strong> Tap to resolve.</div>` : ""}
       ${state.updateAvailable ? `<div class="m-banner ok" id="btn-apply-pwa-upd" style="cursor:pointer">✨ <strong>New app version ready.</strong> Tap to reload.</div>` : ""}
+      ${relinkBanks.length ? `<div class="m-banner warn" data-more-sub="bank_sync" style="cursor:pointer">🏦 <strong>Bank needs reconnect:</strong> ${esc(relinkBanks.map((b) => b.institution_name || "Bank").join(", "))}. Tap to edit &amp; relink.</div>` : ""}
 
       ${fCfg.focusBanner && focusUnfin.length ? `
         <div class="m-card" style="border-left:4px solid var(--amber);padding:11px 14px;gap:6px;background:rgba(245,185,66,0.08)">
@@ -7215,6 +7217,15 @@
               <li><strong>Why offline backups matter:</strong> Clearing Safari/browser website data, removing the Home Screen icon, losing your phone, or forgetting both your passphrase &amp; 24-word recovery key can erase cached website data.</li>
               <li><strong>iPhone tip:</strong> Always install via <strong>Safari → Share → Add to Home Screen</strong>. Plain browser tabs can be evicted by iOS Safari after ~7 days of inactivity.</li>
               <li><strong>How to back up in 5 seconds:</strong> Open <em>Settings → Account &amp; Security → Export Offline JSON Backup</em>, then choose <strong>Save to Files</strong>.</li>
+            </ul>
+          </div>`],
+        ["bank_sync_teller", "🏦 Automatic Bank Sync (Teller.io)", "3-step setup, Basic vs Advanced, and transfer matching", `
+          <div style="font-size:12.5px;line-height:1.55;margin-top:6px">
+            <p style="margin:0 0 6px"><strong>Easiest way:</strong> Connect your bank once on <strong>Desktop</strong> (<em>Settings → Bank Sync</em>). Transactions encrypt locally and show up here automatically via E2EE sync.</p>
+            <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px">
+              <li><strong>Directly on Phone (Mode B Stateless Proxy):</strong> If your sync server host enabled Teller in <code>.env</code>, open <em>Settings → Bank Sync → ＋ Add a Bank</em>. No bank password or token is ever stored on the server (JSON passes through RAM during sync).</li>
+              <li><strong>Edit &amp; Relink:</strong> Tap <em>✎ Edit</em> on any bank card to rename it, toggle accounts, tap <em>+ Add Missing</em>, or paste a fresh token if your bank requests 2FA.</li>
+              <li><strong>Automatic Transfer Matching:</strong> Checking outflows &amp; credit card payments (±4 days, opposite sign) link as <strong>⇄ Transfer</strong> so they never double-count in 30d income, spending, or categories.</li>
             </ul>
           </div>`],
         ["email_app_passwords", "📧 Email App Passwords (Gmail, iCloud, Outlook…)", "Step-by-step setup to connect email services safely (Desktop Mail Client)", `

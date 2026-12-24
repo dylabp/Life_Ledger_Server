@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.0.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.0.0 — Stateless Teller.io Proxy, Beta/Alpha Updater Channels & Mobile PWA v5.0.0",
+        "highlights": [
+            "Optional zero-storage, zero-logging stateless Teller.io mTLS proxy at /api/teller-proxy/* (strict endpoint whitelist, query sanitizer, Bearer auth gate default ON, redacted RAM request logs, Cache-Control: no-store).",
+            "Full Stable (master) / Beta / Alpha branch channel selector in the Admin Auto Updater for Git pull, Connect to GitHub, and Direct Cloud ZIP updates (never silently falls back when Beta/ALPHA is chosen).",
+            "Live Teller.io Proxy status readout inside the Admin Updates tab (Admin Console CSP strictly locked to 'self', 0 inline styles; PWA CSP scoped to allow on-demand Teller Connect widget).",
+            "Bundled LifeLedger Mobile PWA v5.0.0 (/m/) with Basic/Advanced Bank Sync, transfer badges/exclusions, symmetric transfer matcher, Help guide, and quiet Needs Reconnect banner.",
+        ],
+    },
+    {
         "version": "3.0.0-beta.2",
         "date": "2026-12-23",
         "channel": "beta",
