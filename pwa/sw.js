@@ -1,4 +1,4 @@
-const PWA_VERSION = "4.9.0";
+const PWA_VERSION = "4.9.1";
 const CACHE_NAME = "lifeledger-mobile-" + PWA_VERSION;
 const SHELL_ASSETS = [
   "/m/",
@@ -41,8 +41,8 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/sync/")) return;
   if (!url.pathname.startsWith("/m/")) return;
 
-  // Network-first for HTML/manifest so updates land fast; fallback to cache offline
-  if (url.pathname === "/m/" || url.pathname === "/m/index.html" || url.pathname.endsWith(".webmanifest")) {
+  // Network-first for HTML/manifest/app shell JS & CSS so fixes land immediately on iPhone; fallback to cache offline
+  if (url.pathname === "/m/" || url.pathname === "/m/index.html" || url.pathname.endsWith(".webmanifest") || url.pathname.endsWith("/app.js") || url.pathname.endsWith("/styles.css")) {
     event.respondWith(
       fetch(req)
         .then((res) => {

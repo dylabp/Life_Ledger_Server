@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.9.0";
+  const PWA_VERSION = "4.9.1";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -6488,15 +6488,93 @@
       if (fntBtn) { savePref("font_family", fntBtn.dataset.prefFont); applyAppearancePrefs(); render(); return; }
       const layBtn = target.closest("[data-app-layout]");
       if (layBtn) { savePref("app_layout", layBtn.dataset.appLayout); applyAppearancePrefs(); render(); return; }
+      const clutterBtn = target.closest("[data-m-clutter]");
+      if (clutterBtn) {
+        const p = clutterBtn.dataset.mClutter;
+        if (p === "accessible") { state.mode = "simple"; savePref("mode", "simple"); savePref("font_scale", "110"); savePref("density", "cozy"); savePref("hide_fab", "0"); savePref("hide_nav_lbl", "0"); }
+        else if (p === "minimal") { state.mode = "basic"; savePref("mode", "basic"); savePref("hide_sub", "1"); savePref("hide_rev", "1"); savePref("hide_fab", "1"); savePref("hide_nav_lbl", "1"); savePref("density", "standard"); }
+        else if (p === "power") { state.mode = "analyst"; savePref("mode", "analyst"); savePref("font_scale", "90"); savePref("density", "ultra"); savePref("hide_sub", "0"); savePref("hide_rev", "0"); savePref("hide_fab", "0"); savePref("hide_nav_lbl", "0"); }
+        else { state.mode = "basic"; savePref("mode", "basic"); savePref("font_scale", "100"); savePref("density", "standard"); savePref("hide_sub", "0"); savePref("hide_rev", "0"); savePref("hide_fab", "0"); savePref("hide_nav_lbl", "0"); }
+        applyAppearancePrefs(); toast(`Applied ${p} preset!`); render(); return;
+      }
+      if (target.closest("#btn-m-notif-enable")) {
+        (async () => {
+          try {
+            if (!("Notification" in window) || typeof Notification.requestPermission !== "function") {
+              toast("Add to iPhone Home Screen (iOS 16.4+) or use .ics alarms below.", true);
+              return;
+            }
+            const perm = await Notification.requestPermission();
+            savePref("notif_enabled", perm === "granted" ? "1" : "0");
+            toast(perm === "granted" ? "Notifications enabled! 🔔" : "Permission denied — use .ics alarms below.");
+            render();
+          } catch { toast("Notifications unavailable here — use .ics alarms below.", true); }
+        })();
+        return;
+      }
+      if (target.closest("#btn-m-notif-test")) { sendMobileNotification("LifeLedger Test Alert", "Notifications are working on this device! 🎉", { force: true }); return; }
+      if (target.closest("#btn-m-notif-reset")) {
+        const defs = { notif_delivery: "both", notif_min_sev: "info", notif_admin: "1", notif_security: "1", notif_checkin: "1", notif_meds: "1", notif_reminders: "1", notif_bills: "1", notif_sync: "0", notif_updates: "1", notif_quiet_enabled: "0", notif_quiet_start: "22:00", notif_quiet_end: "07:30", notif_quiet_bypass_crit: "1", notif_vibrate: "1" };
+        Object.entries(defs).forEach(([k, v]) => savePref(k, v));
+        toast("Notification defaults restored ✓"); render(); return;
+      }
+      if (target.closest("#btn-m-srv-notifs-refresh")) {
+        pollServerNotifications(true).then(() => { toast("Checked server alerts ✓"); render(); });
+        return;
+      }
+      if (target.closest("#btn-m-export-ics")) { exportCheckinIcsAlarms(); return; }
+      if (target.closest("#btn-adv-clear-q")) {
+        if (!confirm("Clear the pending offline sync queue? Only do this if a queued edit is stuck.")) return;
+        clearPendingOps().then(() => { state.dirty = false; toast("Sync queue cleared."); render(); });
+        return;
+      }
+      if (target.closest("#btn-adv-reset-prefs")) {
+        if (!confirm("Reset all mobile display & behavior preferences? Your encrypted data and sign-in will stay untouched.")) return;
+        ["default_tab","currency_sym","date_fmt","week_start","compact_nums","privacy_blur","confirm_delete","hide_nav_lbl","hide_fab","hide_sub","hide_rev","auto_push_edits","auto_sync_resume"].forEach((k) => {
+          try { localStorage.removeItem("ll_m_" + k); } catch {}
+        });
+        applyAppearancePrefs(); toast("Preferences reset ✓"); render(); return;
+      }
+      if (target.closest("#btn-more-nav-edit")) { openNavEditorSheet(); return; }
+      if (target.closest("#btn-more-dis-tabs")) { openDisableTabsSheet(); return; }
+      if (target.closest("#btn-more-people")) { openPeopleManagerSheet("disc_golf"); return; }
+      if (target.closest("#btn-more-courses")) { openCourseManagerSheet(); return; }
+      if (target.closest("#btn-open-dev-mode")) { openDevModeSheet(); return; }
+      if (target.closest("#btn-more-sync")) { syncNow(); return; }
+      if (target.closest("#btn-more-recgen")) { openRegenerateRecoverySheet(); return; }
+      if (target.closest("#btn-help-open-imp")) { openImportHubSheet(); return; }
+      if (target.closest("#btn-reset-colors")) { try { localStorage.removeItem("ll_m_colors"); } catch {} applyAppearancePrefs(); toast("Colors reset to theme."); render(); return; }
+      if (target.closest("#btn-m-save-studio")) {
+        savePref("bg_image", (document.getElementById("m-bg-image")?.value || "").trim());
+        savePref("custom_css", document.getElementById("m-custom-css")?.value || "");
+        applyAppearancePrefs(); toast("Saved Limitless Studio ✨"); return;
+      }
+      const bioTtlBtn = target.closest("[data-bio-ttl]");
+      if (bioTtlBtn) { savePref("bio_timeout_s", bioTtlBtn.dataset.bioTtl); toast("Re-lock timeout saved."); render(); return; }
     });
     document.addEventListener("change", (e) => {
-      const asg = e.target && e.target.closest ? e.target.closest("[data-asg-tog]") : null;
+      const t = e.target;
+      if (!t || !t.id && !(t.closest && (t.closest("[data-pref-tog]") || t.closest("[data-asg-tog]") || t.closest("[data-bio-scope]")))) return;
+      const asg = t.closest ? t.closest("[data-asg-tog]") : null;
       if (asg) {
         const hit = tbl("assignments").find((a) => String(a.id) === asg.dataset.asgTog);
         if (hit) { hit.status = asg.checked ? "completed" : "pending"; commitLocalEdit(asg.checked ? "Assignment done ✓" : "Assignment reopened"); }
         return;
       }
-      const cb = e.target && e.target.closest ? e.target.closest("[data-pref-tog]") : null;
+      const bsc = t.closest ? t.closest("[data-bio-scope]") : null;
+      if (bsc) {
+        const cur = getBioScopes(); cur[bsc.dataset.bioScope] = bsc.checked; saveJsonPref("bio_scopes", cur); delete _bioPassedAt[bsc.dataset.bioScope]; toast("Biometric protection updated."); return;
+      }
+      if (t.id === "sel-notif-delivery") { savePref("notif_delivery", t.value); toast("Delivery style saved ✓"); return; }
+      if (t.id === "sel-notif-min-sev") { savePref("notif_min_sev", t.value); toast("Priority filter saved ✓"); return; }
+      if (t.id === "sel-notif-bg-mode") { savePref("notif_bg_mode", t.value); toast("Background alert mode saved ✓"); return; }
+      if (t.id === "inp-notif-qstart") { savePref("notif_quiet_start", t.value || "22:00"); return; }
+      if (t.id === "inp-notif-qend") { savePref("notif_quiet_end", t.value || "07:30"); return; }
+      if (t.id === "sel-adv-deftab") { savePref("default_tab", t.value); toast("Default opening tab saved ✓"); return; }
+      if (t.id === "sel-adv-curr") { savePref("currency_sym", t.value); toast("Currency updated ✓"); render(); return; }
+      if (t.id === "sel-adv-datefmt") { savePref("date_fmt", t.value); toast("Date format saved ✓"); return; }
+      if (t.id === "sel-adv-wkstart") { savePref("week_start", t.value); toast("Week start saved ✓"); return; }
+      const cb = t.closest ? t.closest("[data-pref-tog]") : null;
       if (!cb) return;
       const k = cb.dataset.prefTog;
       const on = Boolean(cb.checked);
@@ -6505,6 +6583,21 @@
       if (k === "hide_update_popup" && on) toast("Risk: you may miss security updates until re-enabled.", true);
       if (k === "auto_push_edits" && !on) toast("Risk: edits stay only on this phone until manual sync.", true);
       if (k === "notif_quiet_bypass_crit" && !on) toast("Risk: security alerts silenced during quiet hours.", true);
+    });
+    document.addEventListener("submit", (e) => {
+      const form = e.target;
+      if (!form || form.id !== "m-ci-cfg-form") return;
+      e.preventDefault();
+      const fieldsVal = [...form.querySelectorAll(".ci-fld-cb:checked")].map((cb) => cb.value).join(",");
+      savePref("checkin_schedule", form.checkin_schedule.value);
+      savePref("checkin_morning_time", form.checkin_morning_time.value || "08:30");
+      savePref("checkin_midday_time", form.checkin_midday_time.value || "12:30");
+      savePref("checkin_reminder_time", form.checkin_reminder_time.value || "20:00");
+      savePref("checkin_fields", fieldsVal || "sleep,mood,reflection");
+      const custEl = document.getElementById("inp-ci-custom");
+      if (custEl) savePref("checkin_custom_items", custEl.value.trim());
+      toast("Check-In settings saved ✓");
+      render();
     });
   }
   initDelegatedEvents();
@@ -7008,23 +7101,9 @@
         applyAppearancePrefs();
       };
     });
-    document.querySelectorAll("[data-pref-radius]").forEach((b) => {
-      b.onclick = () => { savePref("radius", b.dataset.prefRadius); applyAppearancePrefs(); render(); };
-    });
-    document.querySelectorAll("[data-pref-density]").forEach((b) => {
-      b.onclick = () => { savePref("density", b.dataset.prefDensity); applyAppearancePrefs(); render(); };
-    });
-    document.querySelectorAll("[data-pref-scale]").forEach((b) => {
-      b.onclick = () => { savePref("font_scale", b.dataset.prefScale); applyAppearancePrefs(); render(); };
-    });
+    // Permanent delegation handles [data-pref-*], [data-more-*], [data-app-layout], [data-m-clutter]
     document.querySelectorAll("[data-pref-tog]").forEach((cb) => { cb.onchange = null; });
-    document.querySelectorAll("[data-more-theme],[data-pref-radius],[data-pref-density],[data-pref-scale],[data-pref-font],[data-app-layout],[data-more-mode],[data-fit-mode],[data-more-focus]").forEach((b) => { b.onclick = null; });
-    document.querySelectorAll("[data-pref-font]").forEach((b) => {
-      b.onclick = () => { savePref("font_family", b.dataset.prefFont); applyAppearancePrefs(); render(); };
-    });
-    document.querySelectorAll("[data-app-layout]").forEach((b) => {
-      b.onclick = () => { savePref("app_layout", b.dataset.appLayout); applyAppearancePrefs(); render(); };
-    });
+    document.querySelectorAll("[data-more-theme],[data-pref-radius],[data-pref-density],[data-pref-scale],[data-pref-font],[data-app-layout],[data-more-mode],[data-fit-mode],[data-more-focus],[data-m-clutter],[data-bio-ttl]").forEach((b) => { b.onclick = null; });
     const mGap = document.getElementById("m-rng-gap");
     if (mGap) {
       mGap.oninput = () => { const l = document.getElementById("m-lbl-gap"); if (l) l.textContent = `${mGap.value}px`; savePref("card_gap", mGap.value); applyAppearancePrefs(); };
@@ -7110,64 +7189,11 @@
       } catch (err) { toast("Import failed: " + err.message, true); }
       finally { mImpTh.value = ""; }
     };
-    const devBtn = document.getElementById("btn-open-dev-mode");
-    if (devBtn) devBtn.onclick = openDevModeSheet;
-    const ciCfgForm = document.getElementById("m-ci-cfg-form");
-    if (ciCfgForm) {
-      ciCfgForm.onsubmit = async (e) => {
-        e.preventDefault();
-        const f = e.target;
-        const fieldsVal = [...ciCfgForm.querySelectorAll(".ci-fld-cb:checked")].map((cb) => cb.value).join(",");
-        savePref("checkin_schedule", f.checkin_schedule.value);
-        savePref("checkin_morning_time", f.checkin_morning_time.value || "08:30");
-        savePref("checkin_midday_time", f.checkin_midday_time.value || "12:30");
-        savePref("checkin_reminder_time", f.checkin_reminder_time.value || "20:00");
-        savePref("checkin_fields", fieldsVal || "sleep,mood,reflection");
-        const custEl = document.getElementById("inp-ci-custom");
-        if (custEl) savePref("checkin_custom_items", custEl.value.trim());
-        toast("Check-In settings saved ✓");
-        render();
-      };
-    }
-    const mNotifEn = document.getElementById("btn-m-notif-enable");
-    if (mNotifEn) mNotifEn.onclick = async () => {
-      try {
-        if (!("Notification" in window) || typeof Notification.requestPermission !== "function") {
-          toast("Add to iPhone Home Screen (iOS 16.4+) or use .ics alarms below.", true);
-          return;
-        }
-        const perm = await Notification.requestPermission();
-        savePref("notif_enabled", perm === "granted" ? "1" : "0");
-        toast(perm === "granted" ? "Notifications enabled! 🔔" : "Permission denied — use .ics alarms below.");
-        render();
-      } catch (err) {
-        toast("Notifications unavailable here — use .ics alarms below.", true);
-      }
-    };
-    const mNotifTest = document.getElementById("btn-m-notif-test");
-    if (mNotifTest) mNotifTest.onclick = async () => {
-      await sendMobileNotification("LifeLedger Test Alert", "Notifications are working on this device! 🎉", { force: true });
-    };
-    const mNotifDel = document.getElementById("sel-notif-delivery");
-    if (mNotifDel) mNotifDel.onchange = () => { savePref("notif_delivery", mNotifDel.value); toast("Delivery style saved ✓"); };
-    const mNotifSev = document.getElementById("sel-notif-min-sev");
-    if (mNotifSev) mNotifSev.onchange = () => { savePref("notif_min_sev", mNotifSev.value); toast("Priority filter saved ✓"); };
-    const mQS = document.getElementById("inp-notif-qstart");
-    if (mQS) mQS.onchange = () => { savePref("notif_quiet_start", mQS.value || "22:00"); };
-    const mQE = document.getElementById("inp-notif-qend");
-    if (mQE) mQE.onchange = () => { savePref("notif_quiet_end", mQE.value || "07:30"); };
-    const mNotifReset = document.getElementById("btn-m-notif-reset");
-    if (mNotifReset) mNotifReset.onclick = () => {
-      const defs = { notif_delivery: "both", notif_min_sev: "info", notif_admin: "1", notif_security: "1", notif_checkin: "1", notif_meds: "1", notif_reminders: "1", notif_bills: "1", notif_sync: "0", notif_updates: "1", notif_quiet_enabled: "0", notif_quiet_start: "22:00", notif_quiet_end: "07:30", notif_quiet_bypass_crit: "1", notif_vibrate: "1" };
-      Object.entries(defs).forEach(([k, v]) => savePref(k, v));
-      toast("Notification defaults restored ✓"); render();
-    };
-    const mSrvRef = document.getElementById("btn-m-srv-notifs-refresh");
-    if (mSrvRef) mSrvRef.onclick = async () => { await pollServerNotifications(true); toast("Checked server alerts ✓"); render(); };
-    const mBgMode = document.getElementById("sel-notif-bg-mode");
-    if (mBgMode) mBgMode.onchange = () => { savePref("notif_bg_mode", mBgMode.value); toast("Background alert mode saved ✓"); };
-    const mIcsBtn = document.getElementById("btn-m-export-ics");
-    if (mIcsBtn) mIcsBtn.onclick = exportCheckinIcsAlarms;
+    // Delegated permanently in initDelegatedEvents() — prevents dead taps on re-render
+    const _nullClick = ["#btn-m-notif-enable","#btn-m-notif-test","#btn-m-notif-reset","#btn-m-srv-notifs-refresh","#btn-m-export-ics","#btn-adv-clear-q","#btn-adv-reset-prefs","#btn-more-nav-edit","#btn-more-dis-tabs","#btn-more-people","#btn-more-courses","#btn-open-dev-mode","#btn-more-sync","#btn-more-recgen","#btn-help-open-imp","#btn-reset-colors","#btn-m-save-studio"];
+    _nullClick.forEach((sel) => { const x = document.querySelector(sel); if (x) x.onclick = null; });
+    const _ciForm = document.getElementById("m-ci-cfg-form"); if (_ciForm) _ciForm.onsubmit = null;
+    ["#sel-notif-delivery","#sel-notif-min-sev","#sel-notif-bg-mode","#inp-notif-qstart","#inp-notif-qend","#sel-adv-deftab","#sel-adv-curr","#sel-adv-datefmt","#sel-adv-wkstart"].forEach((sel) => { const x = document.querySelector(sel); if (x) x.onchange = null; });
 
     const helpSearch = document.getElementById("m-help-search");
     if (helpSearch) helpSearch.oninput = () => {
@@ -7178,29 +7204,9 @@
       if (nx) { nx.focus(); try { nx.setSelectionRange(pos, pos); } catch {} }
     };
     const helpImp = document.getElementById("btn-help-open-imp");
-    if (helpImp) helpImp.onclick = () => openImportHubSheet();
+    if (helpImp) helpImp.onclick = null;
 
-    const advDefTab = document.getElementById("sel-adv-deftab");
-    if (advDefTab) advDefTab.onchange = () => { savePref("default_tab", advDefTab.value); toast("Default opening tab saved ✓"); };
-    const advCurr = document.getElementById("sel-adv-curr");
-    if (advCurr) advCurr.onchange = () => { savePref("currency_sym", advCurr.value); toast("Currency updated ✓"); render(); };
-    const advDateFmt = document.getElementById("sel-adv-datefmt");
-    if (advDateFmt) advDateFmt.onchange = () => { savePref("date_fmt", advDateFmt.value); toast("Date format saved ✓"); };
-    const advWk = document.getElementById("sel-adv-wkstart");
-    if (advWk) advWk.onchange = () => { savePref("week_start", advWk.value); toast("Week start saved ✓"); };
-    const advClrQ = document.getElementById("btn-adv-clear-q");
-    if (advClrQ) advClrQ.onclick = async () => {
-      if (!confirm("Clear the pending offline sync queue? Only do this if a queued edit is stuck.")) return;
-      await clearPendingOps(); state.dirty = false; toast("Sync queue cleared."); render();
-    };
-    const advResetPrefs = document.getElementById("btn-adv-reset-prefs");
-    if (advResetPrefs) advResetPrefs.onclick = () => {
-      if (!confirm("Reset all mobile display & behavior preferences? Your encrypted data and sign-in will stay untouched.")) return;
-      ["default_tab","currency_sym","date_fmt","week_start","compact_nums","privacy_blur","confirm_delete","hide_nav_lbl","hide_fab","hide_sub","hide_rev","auto_push_edits","auto_sync_resume"].forEach((k) => {
-        try { localStorage.removeItem("ll_m_" + k); } catch {}
-      });
-      applyAppearancePrefs(); toast("Preferences reset ✓"); render();
-    };
+    // Advanced preferences, sync, recovery key, bio scopes & TTL handled permanently in initDelegatedEvents()
 
     const mAdvTog = document.getElementById("btn-more-adv-toggle");
     if (mAdvTog) mAdvTog.onclick = () => { state.moreAdvOpen = !state.moreAdvOpen; render(); };
@@ -7269,8 +7275,6 @@
     });
     // Delegated permanently above (avoid double firing)
 
-    const ms = document.getElementById("btn-more-sync");
-    if (ms) ms.onclick = syncNow;
     const mp = document.getElementById("btn-more-pull");
     if (mp) mp.onclick = () => requireBioScope("security", "Force Pull", () => { if (state.dirty && !confirm("Discard unsynced phone changes?")) return; pullLatestFromServer({ force: true }); });
     const me = document.getElementById("btn-more-export");
@@ -7292,8 +7296,6 @@
     };
     const ml = document.getElementById("btn-more-lock");
     if (ml) ml.onclick = async () => { Crypto.lock(); state.snapshot = null; await fetchKeystore().catch(() => {}); state.screen = "unlock"; render(); };
-    const mRecGen = document.getElementById("btn-more-recgen");
-    if (mRecGen) mRecGen.onclick = openRegenerateRecoverySheet;
     const mf = document.getElementById("btn-more-forget");
     if (mf) mf.onclick = () => requireBioScope("security", "Forget Device", async () => {
       if (!confirm("Sign out and wipe local keys & cached snapshots from this iPhone?")) return;

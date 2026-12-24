@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.9.1",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.9.1 — Bundle Mobile PWA v4.9.1 (Full Delegated Settings Touch Fix)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v4.9.1 (/m/) with full document-level event delegation across Settings, Advanced Preferences, and Notifications plus network-first SW shell updates.",
+        ],
+    },
+    {
         "version": "2.9.0",
         "date": "2026-12-23",
         "channel": "release",
