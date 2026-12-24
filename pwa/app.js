@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.12.0";
+  const PWA_VERSION = "6.12.1";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1255,6 +1255,10 @@
     "balance", "amount", "credit_limit", "target_amount", "current_amount", "shares",
     "avg_cost", "gross_pay", "net_pay", "total_score", "distance_mi", "ciphertext", "password",
   ]);
+  // Only prompt the user when an encrypted password or vault secret clashes with no clear newer timestamp.
+  // Everything else auto-merges silently with a backup + entry in the Sync Change Log.
+  const CRITICAL_PROMPT_TABLES = new Set(["safe_items", "password_items"]);
+  const CRITICAL_PROMPT_FIELDS = new Set(["ciphertext", "password"]);
   function getSyncChangeLog() {
     try { const arr = JSON.parse(localStorage.getItem("ll_m_sync_log") || "[]"); return Array.isArray(arr) ? arr : []; } catch { return []; }
   }
@@ -1324,6 +1328,7 @@
         });
         const isImpTable = IMPORTANT_SYNC_TABLES.has(tn);
         const isImpField = diffs.some((d) => IMPORTANT_SYNC_FIELDS.has(d.field));
+        const isCriticalClash = CRITICAL_PROMPT_TABLES.has(tn) && diffs.some((d) => CRITICAL_PROMPT_FIELDS.has(d.field));
         const tsAmbiguous = !(lTs && rTs && Math.abs(lTs - rTs) > 1000);
         if (winner === "local") localWon++;
         if (isImpTable && isImpField) {
@@ -1332,11 +1337,11 @@
             id: isSettings ? rRow.key : rRow.id,
             label: String(lRow.name || rRow.name || lRow.merchant || rRow.merchant || lRow.title || rRow.title || `${tn} #${rRow.id || ""}`),
             winner,
-            ambiguous: tsAmbiguous,
+            ambiguous: isCriticalClash && tsAmbiguous,
             diffs: diffs.slice(0, 4),
             overridden_backup: winner === "local" ? rRow : lRow,
           });
-          if (tsAmbiguous) hasAmbiguous = true;
+          if (isCriticalClash && tsAmbiguous) hasAmbiguous = true;
         } else {
           autoResolved++;
         }
@@ -1408,8 +1413,8 @@
           state.syncState = "conflict";
           state.conflictRemoteRev = remoteRev;
           state.lastMergePreview = m;
-          state.syncMsg = `Needs review: ${m.importantOverrides.filter((o) => o.ambiguous).length} important override(s) vs r${remoteRev}.`;
-          showConflictSheet(remoteRev);
+          state.syncMsg = `Needs review: ${m.importantOverrides.filter((o) => o.ambiguous).length} vault/password clash(es) vs r${remoteRev}.`;
+          if (!silent) showConflictSheet(remoteRev);
           return false;
         }
         state.snapshot = m.merged;
@@ -1429,8 +1434,8 @@
           state.syncState = "ok";
           state.syncMsg = `Merged r${remoteRev}`;
         }
-        if (!silent || m.importantOverrides.length) {
-          toast(`Auto-merged (${m.summary})${m.importantOverrides.length ? " — backed up!" : " ✓"}`);
+        if (!silent) {
+          toast(`Auto-merged (${m.summary})${m.importantOverrides.length ? " — logged & backed up" : " ✓"}`);
         }
         return pushed;
       }
@@ -1639,8 +1644,8 @@
     const mp = state.lastMergePreview;
     const ambList = (mp && Array.isArray(mp.importantOverrides)) ? mp.importantOverrides.filter((o) => o.ambiguous) : [];
     openSheet(`
-      <h3>⚠️ Important Change Needs Review</h3>
-      <div class="m-banner warn">Minor edits were auto-merged safely, but <strong>${ambList.length || "1+"} important record(s)</strong> changed on both this phone and the server without a clear newer timestamp. A backup of your phone copy has already been logged.</div>
+      <h3>⚠️ Encrypted Vault Clash Needs Review</h3>
+      <div class="m-banner warn">All normal edits and financial changes auto-merge silently to the Sync Log, but <strong>${ambList.length || "1+"} encrypted password/vault record(s)</strong> changed on both devices without a clear newer timestamp. A backup of your phone copy has already been saved.</div>
       ${ambList.length ? `<div class="m-card" style="padding:10px;font-size:11.5px;gap:5px;max-height:180px;overflow-y:auto">
         ${ambList.slice(0, 8).map((o) => `<div><strong>${esc(o.table)}: ${esc(o.label)}</strong>${o.diffs.map((d) => `<div class="m-muted">${esc(d.field)}: phone <code>${esc(_fmtSyncVal(d.field, d.local))}</code> vs server <code>${esc(_fmtSyncVal(d.field, d.remote))}</code></div>`).join("")}</div>`).join("")}
       </div>` : `<div class="m-card" style="padding:10px;font-size:12px;gap:4px">
