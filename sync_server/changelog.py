@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.9.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.9.0 — Bundle Mobile PWA v6.9.0 (Reworked Household Hub & Linked Accounts)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.9.0 (/m/) featuring the reworked Household & Shared hub (Solo / Local / Online / Both modes, Edit & Remove members, Bills/Accounts/Jobs assignment, and Decline/Accept/Revoke on same-server linked online accounts).",
+            "Paired with Finance_manager v6.9.0.",
+        ],
+    },
+    {
         "version": "4.8.0",
         "date": "2026-12-23",
         "channel": "release",

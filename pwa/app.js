@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.8.0";
+  const PWA_VERSION = "6.9.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -9977,7 +9977,8 @@
           !isTabDisabled("school") && { ico: "🎓", title: "School & Assignments", sub: "Semesters, classes & due dates", attr: 'data-m-tab="school"', kws: "school college classes semesters assignments homework" },
           !isTabDisabled("vehicles") && { ico: "🚗", title: "Vehicles & Upkeep", sub: "Odometer, gas & maintenance", attr: 'data-m-tab="vehicles"', kws: "vehicles cars odometer maintenance oil gas" },
           { ico: "◷", title: "Home & Appointments", sub: `${tbl("appointments").length} scheduled item(s)`, attr: 'data-more-open-tbl="appointments" data-more-open-tbl-lbl="Upkeep & Appointments"', kws: "appointments upkeep home dentist doctor" },
-          showJoint && { ico: "👥", title: "Household & Joint", sub: `${tbl("household_members").length} member(s) • Shared items`, attr: 'id="btn-more-joint"', kws: "household joint family shared linked accounts" },
+              showJoint && { ico: "👥", title: "Household & Shared", sub: `${tbl("household_members").length} member(s) • Local or linked online`, attr: 'id="btn-more-joint"', kws: "household joint family shared linked accounts" },
+          showJoint && { ico: "🔗", title: "Linked Online Accounts", sub: "Connect separate logins on this sync server", attr: 'id="btn-more-links"', kws: "linked online accounts partner server household" },
         ].filter(Boolean),
       },
       {
@@ -10655,52 +10656,128 @@
     const scopes = tbl("joint_scopes");
     const accs = tbl("accounts");
     const jobs = tbl("jobs");
+    const subs = tbl("subscriptions");
+    const hhOn = sFlag("feature_joint_enabled") !== "false";
+    const hhMode = !hhOn ? "off" : (sFlag("household_mode") || "local");
     const ownerTag = (tname, id) => {
       const sc = scopes.find((s) => s.table_name === tname && String(s.record_id) === String(id));
       if (!sc) return "";
-      if (sc.scope === "joint") return "Joint ✓";
-      if (sc.scope === "personal") return "Personal";
+      if (sc.scope === "joint") return "Shared ✓";
+      if (sc.scope === "personal") return "Just Me";
       const mm = mems.find((m) => String(m.id) === String(sc.member_id));
       return mm ? `${mm.emoji || "👤"} ${mm.name}` : "Assigned";
     };
+    const renderRowList = (tname, items, subFn, emptyLbl) => items.length
+      ? items.map((x) => {
+          const lbl = ownerTag(tname, x.id);
+          return `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(x.name || ("#" + x.id))}</div><div class="m-row-sub">${subFn(x)}</div></div><button type="button" class="m-btn ${lbl ? "primary" : ""} sm" style="min-height:30px;padding:2px 10px" data-mj-tog="${tname}|${esc(x.id)}">${lbl ? esc(lbl) : "Assign"}</button></div>`;
+        }).join("")
+      : `<span class="m-muted" style="font-size:12px">${emptyLbl}</span>`;
     openSheet(`
-      <h3>👥 Household &amp; Joint Accounts</h3>
-      <div class="m-muted" style="font-size:12px">Add members inside this encrypted account, assign Jobs or Accounts, or link separate sync logins on your server.</div>
-      <form id="mj-add-mem" style="display:flex;gap:6px">
-        <input class="m-input" name="name" required placeholder="Member name (e.g. Alex)" style="min-height:40px" />
-        <button type="submit" class="m-btn primary sm">+ Add</button>
-      </form>
-      <div style="display:flex;flex-wrap:wrap;gap:6px">
-        ${mems.map((m) => `<span class="m-pill neutral">${esc(m.emoji || "👤")} ${esc(m.name)} (${m.default_split_pct || 50}%)</span>`).join("") || `<span class="m-muted" style="font-size:12px">No members yet.</span>`}
+      <h3>👥 Household &amp; Shared</h3>
+      <div class="m-muted" style="font-size:12px">Choose Solo (off), Local Members inside this account, or link separate online logins on the same sync server.</div>
+      <div class="m-seg-row" style="flex-wrap:wrap">
+        ${[["off", "Off (Solo)"], ["local", "Local"], ["online", "Online"], ["both", "Both"]].map(([k, lbl]) => `<button type="button" class="${hhMode === k ? "active" : ""}" data-mj-mode="${k}">${lbl}</button>`).join("")}
       </div>
-      <div class="m-an-subhdr">Accounts Ownership</div>
-      <div style="display:flex;flex-direction:column;gap:6px;max-height:140px;overflow-y:auto">
-        ${accs.map((a) => {
-          const lbl = ownerTag("accounts", a.id);
-          return `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}</div><div class="m-row-sub">${money(a.balance)}</div></div><button type="button" class="m-btn ${lbl ? "primary" : ""} sm" style="min-height:30px;padding:2px 10px" data-mj-tog="accounts|${esc(a.id)}">${lbl ? esc(lbl) : "Make Joint"}</button></div>`;
-        }).join("") || `<span class="m-muted" style="font-size:12px">No accounts yet.</span>`}
-      </div>
-      ${jobs.length ? `
-      <div class="m-an-subhdr">Jobs Ownership</div>
-      <div style="display:flex;flex-direction:column;gap:6px;max-height:120px;overflow-y:auto">
-        ${jobs.map((jb) => {
-          const lbl = ownerTag("jobs", jb.id);
-          return `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(jb.name)}</div><div class="m-row-sub">${esc(jb.role || jb.pay_type || "")}</div></div><button type="button" class="m-btn ${lbl ? "primary" : ""} sm" style="min-height:30px;padding:2px 10px" data-mj-tog="jobs|${esc(jb.id)}">${lbl ? esc(lbl) : "Assign"}</button></div>`;
-        }).join("")}
-      </div>` : ""}
-      <button type="button" class="m-btn sm" id="mj-open-links" style="margin-top:4px">🔗 Linked Accounts (Same Sync Server)</button>
+      ${hhMode === "off" ? `
+        <div class="m-banner warn">Household features are turned off (Solo mode). Your existing members &amp; tags stay safely saved if you re-enable later.</div>
+      ` : `
+        ${(hhMode === "local" || hhMode === "both") ? `
+          <div class="m-an-subhdr">Local Members (${mems.length})</div>
+          <form id="mj-add-mem" style="display:flex;gap:6px">
+            <input class="m-input" name="name" required placeholder="Member name (e.g. Alex)" style="min-height:40px;flex:1" />
+            <input class="m-input" name="split" type="number" min="0" max="100" value="50" style="min-height:40px;width:68px;text-align:center" title="Default share %" />
+            <button type="submit" class="m-btn primary sm">+ Add</button>
+          </form>
+          <div style="display:flex;flex-direction:column;gap:5px">
+            ${mems.map((m) => `
+              <div class="m-row" style="padding:5px 0">
+                <div class="m-row-main"><div class="m-row-title">${esc(m.emoji || "👤")} ${esc(m.name)}${m.is_primary ? " <span class=\"m-muted\" style=\"font-size:10.5px\">(You)</span>" : ""}</div><div class="m-row-sub">${esc(m.role || "Partner")} • Default share ${m.default_split_pct ?? 50}%</div></div>
+                <div style="display:flex;gap:4px">
+                  <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" data-mj-edit="${esc(m.id)}">✎</button>
+                  <button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 8px" data-mj-del="${esc(m.id)}">×</button>
+                </div>
+              </div>
+            `).join("") || `<span class="m-muted" style="font-size:12px">No local members yet.</span>`}
+          </div>
+          <div class="m-an-subhdr">Accounts</div>
+          <div style="display:flex;flex-direction:column;gap:4px;max-height:130px;overflow-y:auto">${renderRowList("accounts", accs, (a) => money(a.balance), "No accounts yet.")}</div>
+          ${subs.length ? `<div class="m-an-subhdr">Bills &amp; Subscriptions</div><div style="display:flex;flex-direction:column;gap:4px;max-height:110px;overflow-y:auto">${renderRowList("subscriptions", subs, (s) => money(s.amount) + " • " + esc(s.frequency || "monthly"), "")}</div>` : ""}
+          ${jobs.length ? `<div class="m-an-subhdr">Jobs</div><div style="display:flex;flex-direction:column;gap:4px;max-height:110px;overflow-y:auto">${renderRowList("jobs", jobs, (jb) => esc(jb.role || jb.pay_type || ""), "")}</div>` : ""}
+        ` : ""}
+        ${(hhMode === "online" || hhMode === "both") ? `
+          <button type="button" class="m-btn primary sm" id="mj-open-links" style="margin-top:4px">🔗 Manage Linked Online Accounts</button>
+        ` : `<button type="button" class="m-btn sm" id="mj-open-links" style="margin-top:4px">🔗 Link a Separate Online Account</button>`}
+      `}
       <button type="button" class="m-btn sm" id="mj-close">Close</button>
     `);
     document.getElementById("mj-close").onclick = closeSheet;
-    document.getElementById("mj-open-links").onclick = () => openLinkedAccountsSheet();
-    document.getElementById("mj-add-mem").onsubmit = async (e) => {
+    const linksBtn = document.getElementById("mj-open-links");
+    if (linksBtn) linksBtn.onclick = () => openLinkedAccountsSheet();
+    document.querySelectorAll("[data-mj-mode]").forEach((b) => {
+      b.onclick = async () => {
+        const mode = b.dataset.mjMode;
+        const st = ensureTable("settings");
+        const setKV = (k, v) => {
+          const idx = st.findIndex((r) => r.key === k);
+          if (idx >= 0) st[idx].value = v;
+          else st.push({ key: k, value: v });
+        };
+        setKV("household_mode", mode);
+        setKV("feature_joint_enabled", mode === "off" ? "false" : "true");
+        await commitLocalEdit(mode === "off" ? "Household disabled (Solo) ✓" : `Household mode: ${mode} ✓`);
+        openJointSheet();
+      };
+    });
+    const addForm = document.getElementById("mj-add-mem");
+    if (addForm) addForm.onsubmit = async (e) => {
       e.preventDefault();
       const name = e.target.name.value.trim(); if (!name) return;
+      const sp = Math.max(0, Math.min(100, Number(e.target.split.value || 50)));
       const arr = ensureTable("household_members");
-      arr.push({ id: nextId(arr), name, role: "Partner", emoji: "👤", color: "#3b82f6", default_split_pct: 50, is_primary: arr.length ? 0 : 1, is_active: 1 });
+      arr.push({ id: nextId(arr), name, role: "Partner", emoji: "👤", color: "#3b82f6", default_split_pct: sp, is_primary: arr.length ? 0 : 1, is_active: 1 });
       await commitLocalEdit(`Added ${name} 👥`);
       openJointSheet();
     };
+    document.querySelectorAll("[data-mj-edit]").forEach((b) => {
+      b.onclick = () => {
+        const m = mems.find((x) => String(x.id) === b.dataset.mjEdit);
+        if (!m) return;
+        openSheet(`
+          <h3>Edit ${esc(m.name)}</h3>
+          <form id="mj-ed-f" style="display:flex;flex-direction:column;gap:9px">
+            <div class="m-field"><label>Name</label><input class="m-input" name="name" required value="${esc(m.name)}" /></div>
+            <div class="m-field"><label>Role</label><select class="m-select" name="role">${["Owner", "Partner", "Family", "Roommate"].map((r) => `<option ${m.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></div>
+            <div class="m-field"><label>Default Share %</label><input class="m-input" type="number" min="0" max="100" name="default_split_pct" value="${esc(m.default_split_pct ?? 50)}" /></div>
+            <div class="m-btn-row"><button type="button" class="m-btn sm" id="mj-ed-cancel">Cancel</button><button type="submit" class="m-btn primary sm">Save</button></div>
+          </form>
+        `);
+        document.getElementById("mj-ed-cancel").onclick = openJointSheet;
+        document.getElementById("mj-ed-f").onsubmit = async (ev) => {
+          ev.preventDefault();
+          m.name = ev.target.name.value.trim() || m.name;
+          m.role = ev.target.role.value;
+          m.default_split_pct = Math.max(0, Math.min(100, Number(ev.target.default_split_pct.value || 50)));
+          await commitLocalEdit(`Updated ${m.name} ✓`);
+          openJointSheet();
+        };
+      };
+    });
+    document.querySelectorAll("[data-mj-del]").forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm("Remove this household member and their personal assignments?")) return;
+        const mid = b.dataset.mjDel;
+        const arr = ensureTable("household_members");
+        const idx = arr.findIndex((x) => String(x.id) === mid);
+        if (idx >= 0) arr.splice(idx, 1);
+        const scArr = ensureTable("joint_scopes");
+        for (let i = scArr.length - 1; i >= 0; i--) {
+          if (String(scArr[i].member_id) === mid) scArr.splice(i, 1);
+        }
+        await commitLocalEdit("Removed member ✓");
+        openJointSheet();
+      };
+    });
     document.querySelectorAll("[data-mj-tog]").forEach((b) => {
       b.onclick = async () => {
         const [tname, rawId] = b.dataset.mjTog.split("|");
@@ -10709,16 +10786,16 @@
         const idx = arr.findIndex((s) => s.table_name === tname && Number(s.record_id) === rid);
         if (idx < 0) {
           arr.push({ id: nextId(arr), table_name: tname, record_id: rid, scope: "joint", member_id: null, split_pct: 50 });
-        } else if (arr[idx].scope === "joint" && mems.length >= 1) {
+        } else if (arr[idx].scope === "joint") {
+          arr[idx].scope = "personal";
+          arr[idx].member_id = null;
+        } else if (arr[idx].scope === "personal" && mems.length >= 1) {
           arr[idx].scope = "member";
           arr[idx].member_id = mems[0].id;
         } else if (arr[idx].scope === "member" && mems.length > 1) {
           const mi = mems.findIndex((m) => String(m.id) === String(arr[idx].member_id));
-          if (mi >= 0 && mi + 1 < mems.length) {
-            arr[idx].member_id = mems[mi + 1].id;
-          } else {
-            arr.splice(idx, 1);
-          }
+          if (mi >= 0 && mi + 1 < mems.length) arr[idx].member_id = mems[mi + 1].id;
+          else arr.splice(idx, 1);
         } else {
           arr.splice(idx, 1);
         }
@@ -10749,8 +10826,8 @@
           <div class="m-row" style="padding:7px 0">
             <div class="m-row-main"><div class="m-row-title">${esc(l.partner_username || "User")} <span class="m-pill ${l.status === "accepted" ? "green" : "amber"}">${esc(l.status)}</span></div><div class="m-row-sub">${esc(l.direction)}</div></div>
             <div style="display:flex;gap:4px">
-              ${l.status === "pending" && l.direction === "incoming" ? `<button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 8px" data-ml-act="accept|${l.id}">Accept</button>` : ""}
-              ${l.status !== "revoked" ? `<button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 8px" data-ml-act="revoke|${l.id}">Revoke</button>` : ""}
+              ${l.status === "pending" && l.direction === "incoming" ? `<button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 8px" data-ml-act="accept|${l.id}">Accept</button><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" data-ml-act="reject|${l.id}">Decline</button>` : ""}
+              ${l.status !== "revoked" && l.status !== "rejected" ? `<button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 8px" data-ml-act="revoke|${l.id}">Revoke</button>` : ""}
             </div>
           </div>
         `).join("") : `<div class="m-muted" style="font-size:12px">No linked accounts yet.</div>`}
