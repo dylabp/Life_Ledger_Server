@@ -1,10 +1,11 @@
-/* LifeLedger Mobile PWA — v3.0.0 (All 6 Phases Complete)
+/* LifeLedger Mobile PWA
  *
  * Focus Presets (All-Around, Finance, Disc Golf, Running, Health & Routines, All Data Hub)
  * 4 Data Depth Modes (Simple / Basic / Advanced / Analyst) + Full Color/Layout Customization
- * Shopping List (aisle-grouped + Expense Checkout), Safe & Vault / Passwords, Client-Side Imports,
- * Face ID / Touch ID Lock, Offline Cache, Sync Queue, Smart Heartbeat & Developer Mode.
- * Zero external dependencies. 100% client-side AES-256-GCM encryption.
+ * Shopping List (aisle-grouped + Expense Checkout), Safe & Vault / Passwords, Mail (IndexedDB cache),
+ * Plaid Live Bank Sync, Medication Plans & Tapers, Closed-App iOS Web Push (VAPID via server pywebpush),
+ * Client-Side Imports, Face ID / Touch ID Lock, Offline Cache, Sync Queue & Smart Heartbeat.
+ * Zero external runtime dependencies. 100% client-side AES-256-GCM encryption.
  */
 (function () {
   "use strict";

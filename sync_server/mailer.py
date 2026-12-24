@@ -1,4 +1,4 @@
-"""Pure-stdlib SMTP email sender for LifeLedger Sync Server (Phase 2).
+"""Pure-stdlib SMTP email sender for LifeLedger Sync Server (Email OTP 2FA & password reset).
 
 Reads configuration exclusively from environment variables:
   SMTP_HOST            (e.g. smtp.gmail.com)

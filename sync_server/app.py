@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""LifeLedger Zero-Knowledge E2EE Sync Server (ALPHA-CROSSPLAT).
+"""LifeLedger Zero-Knowledge E2EE Sync Server.
 
-Pure Python stdlib + isolated SQLite. Zero external dependencies.
+Python stdlib + isolated SQLite (+ optional `pywebpush` for closed-app iOS push).
 Stores ONLY account identity/approval metadata, hashed credentials, hashed session
 tokens, wrapped DEK envelopes, and opaque client-encrypted ciphertext payloads.
 

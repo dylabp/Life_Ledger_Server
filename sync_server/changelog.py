@@ -1,4 +1,4 @@
-"""Release changelog for LifeLedger Sync Server (v0.1 → v2.0.0)."""
+"""Release changelog for LifeLedger Sync Server."""
 
 from __future__ import annotations
 
