@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.7.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.7.0 — Bundled Mobile PWA v5.8.0 (Gig Work Presets & Expanded Notification Center)",
+        "highlights": [
+            "Bundled Mobile PWA v5.8.0 with multi-platform Gig Work presets & custom schedules (Spark, DoorDash, Instacart, Uber, Lyft, Stride…) and the expanded Mobile Notification Center Inbox, snooze, digest mode, haptic patterns & multi-platform .ics alarm export.",
+        ],
+    },
+    {
         "version": "3.6.0",
         "date": "2026-12-23",
         "channel": "release",

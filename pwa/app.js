@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.7.0";
+  const PWA_VERSION = "5.8.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2406,7 +2406,7 @@
     const tEve = getCiSetting("checkin_reminder_time", "20:00");
     const today = todayISO().replace(/-/g, "");
     const events = [];
-    const pushEv = (uid, title, desc, hhmm) => {
+    const pushEv = (uid, title, desc, hhmm, rrule = "RRULE:FREQ=DAILY") => {
       const [hh, mm] = String(hhmm || "09:00").split(":");
       const dt = `${today}T${String(hh || "09").padStart(2, "0")}${String(mm || "00").padStart(2, "0")}00`;
       events.push([
@@ -2414,7 +2414,7 @@
         `UID:${uid}@lifeledger`,
         `DTSTAMP:${today}T120000Z`,
         `DTSTART:${dt}`,
-        "RRULE:FREQ=DAILY",
+        rrule,
         `SUMMARY:${title}`,
         `DESCRIPTION:${desc}`,
         "BEGIN:VALARM",
@@ -2435,6 +2435,23 @@
           pushEv(`ll-med-${m.id}`, `Med: ${m.name}`, String(m.dosage || "Scheduled dose"), firstTime);
         }
       });
+    }
+    if (readPref("notif_gig", "1") === "1") {
+      const ICS_D = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+      getMobileGigPlatforms().filter((p) => p.enabled && p.schedule !== "off").forEach((p) => {
+        const rr = p.schedule === "daily"
+          ? "RRULE:FREQ=DAILY"
+          : p.schedule === "custom_days"
+          ? `RRULE:FREQ=WEEKLY;BYDAY=${((p.custom_days || [0]).map((d) => ICS_D[Number(d) % 7]).join(",") || "SU")}`
+          : `RRULE:FREQ=WEEKLY;BYDAY=${ICS_D[Number(p.weekly_day || 0) % 7]}`;
+        pushEv(`ll-gig-${p.id}`, `${p.emoji || "🚗"} Log ${p.name}`, `Record ${p.name} miles, pay & tips in LifeLedger.`, p.reminder_time || "19:00", rr);
+      });
+    }
+    if (readPref("notif_routines", "1") === "1" && tbl("routines").some((r) => r.is_active !== 0)) {
+      pushEv("ll-routines", "LifeLedger: Daily Routines", "Check off today's active routines & chores.", readPref("notif_routines_time", "18:30"));
+    }
+    if (readPref("notif_workouts", "0") === "1") {
+      pushEv("ll-workouts", "LifeLedger: Workout / Run", "Log today's workout or run.", readPref("notif_workouts_time", "17:30"));
     }
     if (!events.length) { toast("No alarms selected to export.", true); return; }
     const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//LifeLedger//Mobile Reminders//EN", ...events, "END:VCALENDAR"].join("\r\n");
@@ -2517,17 +2534,233 @@
     }
   }
 
+  // Shared Multi-Platform Gig Work helpers (Spark is default preset)
+  const GIG_DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const DEFAULT_MOBILE_GIG = [
+    { id: "spark", name: "Walmart Spark", emoji: "⚡", color: "#0071ce", enabled: true, schedule: "weekly", weekly_day: 0, custom_days: [0, 5, 6], reminder_time: "19:00", track_miles: true, track_pay: true, track_tips: true, track_hours: true, track_trips: true },
+    { id: "doordash", name: "DoorDash", emoji: "🚗", color: "#ff3008", enabled: false, schedule: "weekly", weekly_day: 0, custom_days: [0, 5, 6], reminder_time: "20:00", track_miles: true, track_pay: true, track_tips: true, track_hours: true, track_trips: true },
+    { id: "instacart", name: "Instacart", emoji: "🛒", color: "#43b02a", enabled: false, schedule: "weekly", weekly_day: 0, custom_days: [0, 6], reminder_time: "19:30", track_miles: true, track_pay: true, track_tips: true, track_hours: true, track_trips: true },
+    { id: "uber_eats", name: "Uber Eats", emoji: "🍔", color: "#06c167", enabled: false, schedule: "weekly", weekly_day: 0, custom_days: [0, 5, 6], reminder_time: "20:00", track_miles: true, track_pay: true, track_tips: true, track_hours: true, track_trips: true },
+    { id: "uber", name: "Uber Rideshare", emoji: "🚘", color: "#374151", enabled: false, schedule: "weekly", weekly_day: 0, custom_days: [0, 5, 6], reminder_time: "20:00", track_miles: true, track_pay: true, track_tips: true, track_hours: true, track_trips: true },
+    { id: "lyft", name: "Lyft", emoji: "💗", color: "#ff00bf", enabled: false, schedule: "weekly", weekly_day: 0, custom_days: [0, 5, 6], reminder_time: "20:00", track_miles: true, track_pay: true, track_tips: true, track_hours: true, track_trips: true },
+    { id: "grubhub", name: "Grubhub", emoji: "🥡", color: "#f63440", enabled: false, schedule: "weekly", weekly_day: 0, custom_days: [0, 5, 6], reminder_time: "20:00", track_miles: true, track_pay: true, track_tips: true, track_hours: true, track_trips: true },
+    { id: "amazon_flex", name: "Amazon Flex", emoji: "📦", color: "#ff9900", enabled: false, schedule: "weekly", weekly_day: 0, custom_days: [0, 3, 6], reminder_time: "19:00", track_miles: true, track_pay: true, track_tips: true, track_hours: true, track_trips: true },
+    { id: "shipt", name: "Shipt", emoji: "🛍", color: "#00a86b", enabled: false, schedule: "weekly", weekly_day: 0, custom_days: [0, 6], reminder_time: "19:30", track_miles: true, track_pay: true, track_tips: true, track_hours: true, track_trips: true },
+    { id: "stride", name: "Stride Mileage", emoji: "🛣", color: "#0ea5e9", enabled: false, schedule: "weekly", weekly_day: 0, custom_days: [0], reminder_time: "19:00", track_miles: true, track_pay: false, track_tips: false, track_hours: false, track_trips: false },
+  ];
+  const GIG_PACK_ALLOW = {
+    spark_only: ["spark"],
+    food_delivery: ["doordash", "uber_eats", "grubhub"],
+    grocery_delivery: ["spark", "instacart", "shipt"],
+    rideshare: ["uber", "lyft"],
+    multi_app: ["spark", "doordash", "instacart", "uber_eats", "stride"],
+    none: [],
+  };
+  function getMobileGigPlatforms() {
+    const row = tbl("settings").find((r) => r.key === "gig_platforms_json");
+    if (row && row.value) {
+      try {
+        const arr = JSON.parse(row.value);
+        if (Array.isArray(arr) && arr.length) return arr;
+      } catch {}
+    }
+    try {
+      const loc = JSON.parse(localStorage.getItem("ll_m_gig_platforms") || "[]");
+      if (Array.isArray(loc) && loc.length) return loc;
+    } catch {}
+    return DEFAULT_MOBILE_GIG.map((p) => ({ ...p }));
+  }
+  async function saveMobileGigPlatforms(list, presetName) {
+    try { localStorage.setItem("ll_m_gig_platforms", JSON.stringify(list)); } catch {}
+    const stArr = ensureTable("settings");
+    const upsert = (k, v) => {
+      const hit = stArr.find((r) => r.key === k);
+      if (hit) hit.value = String(v);
+      else stArr.push({ key: k, value: String(v) });
+    };
+    upsert("gig_platforms_json", JSON.stringify(list));
+    if (presetName !== undefined) upsert("gig_active_preset", presetName);
+    await commitLocalEdit("Gig settings saved 🚗");
+  }
+  function isMobileGigDueOnDate(p, dObj) {
+    if (!p || !p.enabled || p.schedule === "off") return false;
+    if (p.schedule === "daily") return true;
+    const wd = dObj.getDay();
+    if (p.schedule === "weekly") return wd === Number(p.weekly_day || 0);
+    if (p.schedule === "custom_days") return (p.custom_days || []).map(Number).includes(wd);
+    return false;
+  }
+  function getDueMobileGigReminders() {
+    const disSec = (tbl("settings").find((r) => r.key === "disabled_sections") || {}).value || "";
+    if (String(disSec).split(",").map((x) => x.trim()).includes("spark")) return [];
+    const now = new Date();
+    const td = todayISO();
+    const wkStart = (() => { const d = new Date(); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return d.toISOString().slice(0, 10); })();
+    const entries = tbl("spark_entries");
+    return getMobileGigPlatforms().filter((p) => p.enabled && isMobileGigDueOnDate(p, now)).filter((p) => {
+      const match = (e) => String(e.platform || "spark") === p.id;
+      if (p.schedule === "daily") return !entries.some((e) => match(e) && (e.week_start === td || e.week_end === td));
+      return !entries.some((e) => match(e) && ((e.week_end && e.week_end >= wkStart) || (e.week_start && e.week_start >= wkStart)));
+    });
+  }
+  function openMobileGigLogSheet(defaultPlatId = "") {
+    const all = getMobileGigPlatforms();
+    const enabled = all.filter((p) => p.enabled);
+    const list = enabled.length ? enabled : all.slice(0, 1);
+    const sel = defaultPlatId || (list[0] && list[0].id) || "spark";
+    const selObj = all.find((p) => p.id === sel) || list[0];
+    openSheet(`<h3>${esc(selObj.emoji || "🚗")} Log Gig Work</h3>
+      <form id="m-gig-log-f" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-field"><label>Platform</label><select class="m-select" name="platform">${list.map((p) => `<option value="${esc(p.id)}" ${p.id === sel ? "selected" : ""}>${esc(p.emoji || "🚗")} ${esc(p.name)}</option>`).join("")}</select></div>
+        <div class="m-grid-2"><div class="m-field"><label>Start / Date</label><input class="m-input" type="date" name="week_start" value="${todayISO()}" /></div><div class="m-field"><label>End Date</label><input class="m-input" type="date" name="week_end" value="${todayISO()}" /></div></div>
+        <div class="m-grid-2"><input class="m-input" type="number" step="0.01" name="base_pay" placeholder="Base Pay $" /><input class="m-input" type="number" step="0.01" name="tips" placeholder="Tips $" /></div>
+        <div class="m-grid-2"><input class="m-input" type="number" step="0.1" name="mileage" placeholder="Miles" /><input class="m-input" type="number" step="0.25" name="hours_worked" placeholder="Hours" /></div>
+        <input class="m-input" type="number" step="1" name="trips_count" placeholder="Trips / Deliveries (optional)" />
+        <button type="submit" class="m-btn primary">Save Gig Entry</button>
+      </form>`);
+    document.getElementById("m-gig-log-f").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const f = ev.target;
+      const arr = ensureTable("spark_entries");
+      arr.push({
+        id: nextId(arr),
+        platform: f.platform.value || "spark",
+        week_start: f.week_start.value,
+        week_end: f.week_end.value || f.week_start.value,
+        base_pay: Number(f.base_pay.value || 0),
+        tips: Number(f.tips.value || 0),
+        mileage: Number(f.mileage.value || 0),
+        hours_worked: Number(f.hours_worked.value || 0),
+        trips_count: Number(f.trips_count.value || 0),
+      });
+      closeSheet();
+      await commitLocalEdit("Gig entry saved 🚗");
+    };
+  }
+
+  // Mobile Notification Center / Inbox (stores alert history, snooze & jump targets locally)
+  function readNotifInbox() {
+    try { const arr = JSON.parse(localStorage.getItem("ll_m_notif_inbox_v1") || "[]"); return Array.isArray(arr) ? arr : []; } catch { return []; }
+  }
+  function saveNotifInbox(arr) {
+    try { localStorage.setItem("ll_m_notif_inbox_v1", JSON.stringify((arr || []).slice(0, 80))); } catch {}
+  }
+  function pushNotifInbox(title, body, opts = {}) {
+    const arr = readNotifInbox();
+    const id = `n_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    arr.unshift({
+      id,
+      title: String(title || "Alert"),
+      body: String(body || ""),
+      severity: String(opts.severity || "info"),
+      category: String(opts.category || "general"),
+      nav: String(opts.nav || ""),
+      ts: new Date().toISOString(),
+      read: false,
+    });
+    saveNotifInbox(arr);
+  }
+  function getUnreadNotifCount() {
+    const localUnread = readNotifInbox().filter((x) => !x.read).length;
+    const seenSrv = readSeenSrvNotifs();
+    const srvUnread = (state.srvNotifications || []).filter((n) => !seenSrv.includes(n.id)).length;
+    return localUnread + srvUnread;
+  }
+  function isNotifSnoozed(slot) {
+    try {
+      const map = JSON.parse(localStorage.getItem("ll_m_notif_snooze") || "{}");
+      const until = Number(map[slot] || 0);
+      return until > Date.now();
+    } catch { return false; }
+  }
+  function snoozeNotifSlot(slot, mins) {
+    try {
+      const map = JSON.parse(localStorage.getItem("ll_m_notif_snooze") || "{}");
+      map[slot] = Date.now() + (mins * 60000);
+      localStorage.setItem("ll_m_notif_snooze", JSON.stringify(map));
+    } catch {}
+    toast(`Snoozed for ${mins >= 1440 ? "24h" : mins >= 60 ? `${Math.round(mins / 60)}h` : `${mins}m`} 💤`);
+  }
+  function openMobileNotifCenter() {
+    const inbox = readNotifInbox();
+    const srvList = (state.srvNotifications || []).slice(0, 10);
+    openSheet(`
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <h3 style="margin:0">🔔 Notification Center</h3>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-nc-read-all">Mark Read</button>
+          <button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-nc-clear">Clear</button>
+        </div>
+      </div>
+      <div class="m-btn-row" style="margin:6px 0">
+        <button type="button" class="m-btn sm" id="btn-nc-test">🔔 Send Test</button>
+        <button type="button" class="m-btn sm" data-nc-snooze-all="60">💤 Snooze 1h</button>
+        <button type="button" class="m-btn sm" data-nc-open-set="1">⚙ Settings</button>
+      </div>
+      ${srvList.length ? `<div class="m-an-subhdr">Server &amp; Security Alerts</div>${srvList.map((n) => `
+        <div class="m-row" style="flex-direction:column;align-items:flex-start;gap:4px">
+          <div style="display:flex;justify-content:space-between;width:100%;gap:6px;align-items:center">
+            <strong style="font-size:13px">${esc(n.title)}</strong>
+            <span class="m-pill ${(n.severity === "critical" || n.severity === "security") ? "red" : n.severity === "warn" ? "amber" : "blue"}">${esc(n.severity || "info")}</span>
+          </div>
+          <div class="m-row-sub">${esc(n.message)}</div>
+        </div>`).join("")}` : ""}
+      <div class="m-an-subhdr">Recent Phone Alerts (${inbox.length})</div>
+      <div style="max-height:46dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+        ${inbox.length ? inbox.map((it) => `
+          <div class="m-card" style="padding:10px;gap:5px;border-left:3px solid ${it.read ? "var(--border-subtle)" : it.severity === "critical" ? "var(--red)" : "var(--blue)"}">
+            <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">
+              <strong style="font-size:13px">${esc(it.title)}</strong>
+              <span class="m-muted" style="font-size:10.5px">${esc((it.ts || "").slice(11, 16))}</span>
+            </div>
+            <div class="m-row-sub">${esc(it.body)}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px">
+              ${it.nav ? `<button type="button" class="m-pill blue" style="border:none;cursor:pointer" data-nc-jump="${esc(it.nav)}">Open →</button>` : ""}
+              <button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-nc-snooze="${esc(it.category || "global")}|60">Snooze 1h</button>
+              <button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-nc-snooze="${esc(it.category || "global")}|1440">Tomorrow</button>
+            </div>
+          </div>`).join("") : `<div class="m-muted" style="font-size:12px;text-align:center;padding:16px">All caught up — no recent notifications yet.</div>`}
+      </div>
+    `);
+    document.getElementById("btn-nc-read-all").onclick = () => {
+      saveNotifInbox(readNotifInbox().map((x) => ({ ...x, read: true })));
+      (state.srvNotifications || []).forEach((n) => markSrvNotifSeen(n.id));
+      state.srvNotifBanner = null;
+      toast("Marked all read ✓");
+      openMobileNotifCenter();
+      render();
+    };
+    document.getElementById("btn-nc-clear").onclick = () => { saveNotifInbox([]); toast("Cleared alert history."); openMobileNotifCenter(); render(); };
+    document.getElementById("btn-nc-test").onclick = () => { sendMobileNotification("LifeLedger Test Alert", "Notification Center & alerts are working! 🎉", { force: true, category: "test", nav: "checkin" }); openMobileNotifCenter(); };
+    document.querySelectorAll("[data-nc-snooze-all]").forEach((b) => b.onclick = () => { snoozeNotifSlot("global", Number(b.dataset.ncSnoozeAll || 60)); closeSheet(); });
+    document.querySelectorAll("[data-nc-snooze]").forEach((b) => b.onclick = () => { const [sl, m] = b.dataset.ncSnooze.split("|"); snoozeNotifSlot(sl, Number(m || 60)); });
+    document.querySelectorAll("[data-nc-jump]").forEach((b) => b.onclick = () => {
+      const nv = b.dataset.ncJump; closeSheet();
+      if (nv === "gig_work") { state.tab = "more"; state.moreSub = "gig_work"; }
+      else if (nv === "account") { state.tab = "more"; state.moreSub = "account"; }
+      else state.tab = nv;
+      render();
+    });
+    document.querySelectorAll("[data-nc-open-set]").forEach((b) => b.onclick = () => { closeSheet(); state.tab = "more"; state.moreSub = "checkin_notif"; render(); });
+  }
+
   async function sendMobileNotification(title, body, opts = {}) {
     const delivery = readPref("notif_delivery", "both");
     const sev = String(opts.severity || "info").toLowerCase();
+    const cat = String(opts.category || "general");
     const isCrit = sev === "critical" || sev === "security";
-    const quiet = isInNotifQuietHours() && !(isCrit && readPref("notif_quiet_bypass_crit", "1") === "1");
-    if (delivery === "silent" || (quiet && !opts.force)) {
+    const isMed = cat === "meds";
+    const bypassQuiet = (isCrit && readPref("notif_quiet_bypass_crit", "1") === "1") || (isMed && readPref("notif_quiet_bypass_meds", "1") === "1");
+    const quiet = isInNotifQuietHours() && !bypassQuiet;
+    if (!opts.skipInbox) pushNotifInbox(title, body, { severity: sev, category: cat, nav: opts.nav || "" });
+    if (delivery === "silent" || (quiet && !opts.force) || (!isCrit && !opts.force && isNotifSnoozed("global"))) {
       if (opts.force) toast(title + ": " + body);
       return false;
     }
-    if (readPref("notif_vibrate", "1") === "1" && !quiet && navigator.vibrate) {
-      try { navigator.vibrate(isCrit ? [180, 60, 180] : [90]); } catch {}
+    const vPat = readPref("notif_vibrate_pattern", readPref("notif_vibrate", "1") === "1" ? "short" : "off");
+    if (vPat !== "off" && !quiet && navigator.vibrate) {
+      const patMap = { short: [90], double: [90, 60, 90], pulse: [180, 60, 180, 60, 120] };
+      try { navigator.vibrate(isCrit ? patMap.pulse : (patMap[vPat] || patMap.short)); } catch {}
     }
     if (delivery === "banner") {
       toast(title + ": " + body);
@@ -2539,7 +2772,7 @@
     }
     try {
       if (state.swReg && state.swReg.showNotification) {
-        await state.swReg.showNotification(title, { body, icon: "/m/apple-touch-icon.png", badge: "/m/apple-touch-icon.png", tag: isCrit ? "ll-sec" : "ll-alert" });
+        await state.swReg.showNotification(title, { body, icon: "/m/apple-touch-icon.png", badge: "/m/apple-touch-icon.png", tag: isCrit ? "ll-sec" : `ll-${cat}` });
       } else {
         new Notification(title, { body, icon: "/m/apple-touch-icon.png" });
       }
@@ -2611,7 +2844,7 @@
     const sched = getCiSetting("checkin_schedule", "evening");
     const ciDone = tbl("daily_checkins").some((c) => c.date === td && c.completed_at);
     const repeatMs = Math.max(15, fCfg.repeatMins || 90) * 60000;
-    const maybeFire = (slot, targetTime, title, body, allowRepeat = false) => {
+    const maybeFire = (slot, targetTime, title, body, allowRepeat = false, meta = {}) => {
       if (targetTime && hhmm < targetTime) return;
       const key = `ll_m_nf_${td}_${slot}`;
       try {
@@ -2624,15 +2857,25 @@
         }
         localStorage.setItem(key, String(Date.now()));
       } catch { return; }
-      sendMobileNotification(title, body);
+      sendMobileNotification(title, body, meta);
+    };
+    const digestMode = readPref("notif_digest_mode", "0") === "1";
+    const digestItems = [];
+    const dispatch = (slot, targetTime, title, body, allowRepeat, cat, nav) => {
+      if (isNotifSnoozed(cat) || isNotifSnoozed("global")) return;
+      if (digestMode && cat !== "meds" && cat !== "security") {
+        if (targetTime && hhmm < targetTime) return;
+        digestItems.push(`${title}: ${body}`);
+        return;
+      }
+      maybeFire(slot, targetTime, title, body, allowRepeat, { category: cat, nav });
     };
     const canRepeat = fCfg.level >= 4;
     if (!fCfg.essentialsOnly && readPref("notif_checkin", "1") === "1" && !ciDone) {
-      if (sched === "morning" || sched === "split") maybeFire("ci_m", getCiSetting("checkin_morning_time", "08:30"), "Morning Check-In", "Log last night's sleep & set your day.", canRepeat);
-      if (sched === "midday") maybeFire("ci_l", getCiSetting("checkin_midday_time", "12:30"), "Lunch Check-In", "Quick midday check-in (and last night's sleep if missed).", canRepeat);
-      if (sched === "evening" || sched === "split" || sched === "custom") maybeFire("ci_e", getCiSetting("checkin_reminder_time", "20:00"), "Evening Check-In", "Wrap up water, steps, shift hours & notes.", canRepeat);
+      if (sched === "morning" || sched === "split") dispatch("ci_m", getCiSetting("checkin_morning_time", "08:30"), "Morning Check-In", "Log last night's sleep & set your day.", canRepeat, "checkin", "checkin");
+      if (sched === "midday") dispatch("ci_l", getCiSetting("checkin_midday_time", "12:30"), "Lunch Check-In", "Quick midday check-in (and last night's sleep if missed).", canRepeat, "checkin", "checkin");
+      if (sched === "evening" || sched === "split" || sched === "custom") dispatch("ci_e", getCiSetting("checkin_reminder_time", "20:00"), "Evening Check-In", "Wrap up water, steps, shift hours & notes.", canRepeat, "checkin", "checkin");
     }
-    // Auto medication-time check-ins: fire even if a med is the ONLY thing due at that time
     if (readPref("checkin_auto_meds", "1") === "1" && readPref("notif_meds", "1") === "1") {
       const mLogsToday = tbl("medication_logs").filter((l) => String(l.log_date || l.date || "").slice(0, 10) === td);
       tbl("medications").filter((m) => m.active !== 0 && m.is_active !== 0 && isMedDueToday(m)).forEach((m) => {
@@ -2641,9 +2884,41 @@
         const times = String(m.times_of_day || "").split(",").map((s) => s.trim()).filter((s) => /^\d{1,2}:\d{2}$/.test(s));
         times.forEach((tm) => {
           const padTm = tm.length === 4 ? "0" + tm : tm;
-          maybeFire(`med_${m.id}_${padTm}`, padTm, `💊 Med Check-In: ${m.name}`, `${m.dosage_display || m.dosage || "Scheduled dose"} due at ${padTm}`, canRepeat);
+          dispatch(`med_${m.id}_${padTm}`, padTm, `💊 Med Check-In: ${m.name}`, `${m.dosage_display || m.dosage || "Scheduled dose"} due at ${padTm}`, canRepeat, "meds", "checkin");
         });
       });
+    }
+    if (!fCfg.essentialsOnly && readPref("notif_gig", "1") === "1") {
+      getDueMobileGigReminders().forEach((gp) => {
+        dispatch(`gig_${gp.id}`, gp.reminder_time || "19:00", `${gp.emoji || "🚗"} ${gp.name} Log Due`, gp.schedule === "daily" ? `Log today's ${gp.name} miles & pay.` : `Log this week's ${gp.name} miles & pay.`, canRepeat, "gig", "work");
+      });
+    }
+    if (!fCfg.essentialsOnly && readPref("notif_routines", "1") === "1") {
+      const rtCnt = tbl("routines").filter((r) => r.is_active !== 0).length;
+      if (rtCnt) dispatch("routines_daily", readPref("notif_routines_time", "18:30"), "🔁 Daily Routines", `${rtCnt} active routine${rtCnt === 1 ? "" : "s"} waiting today.`, false, "routines", "routines");
+    }
+    if (!fCfg.essentialsOnly && readPref("notif_workouts", "0") === "1") {
+      const wDone = tbl("workouts").some((w) => String(w.date || "").slice(0, 10) === td) || tbl("runs").some((r) => String(r.date || "").slice(0, 10) === td);
+      if (!wDone) dispatch("workout_daily", readPref("notif_workouts_time", "17:30"), "💪 Workout Reminder", "Ready to log today's workout or run?", false, "workouts", "workouts");
+    }
+    if (!fCfg.essentialsOnly && readPref("notif_shopping", "0") === "1") {
+      const shCnt = tbl("shopping_items").filter((i) => !Number(i.is_checked || i.checked)).length;
+      if (shCnt) dispatch("shopping_daily", "17:00", "🛒 Shopping List", `${shCnt} unchecked item${shCnt === 1 ? "" : "s"} on your list.`, false, "shopping", "shopping");
+    }
+    if (!fCfg.essentialsOnly && readPref("notif_bills", "1") === "1") {
+      const lead = Number(readPref("notif_bills_lead_days", "1"));
+      const cut = new Date(); cut.setDate(cut.getDate() + lead); const cutIso = cut.toISOString().slice(0, 10);
+      const dueB = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.active !== 0 && s.next_due_date && s.next_due_date <= cutIso);
+      if (dueB.length) dispatch("bills_lead", "09:30", `💳 ${dueB.length} Bill${dueB.length === 1 ? "" : "s"} Due Soon`, dueB.slice(0, 2).map((b) => b.name || b.title).join(", "), false, "bills", "bills");
+    }
+    if (!fCfg.essentialsOnly && readPref("notif_school", "1") === "1") {
+      const sLead = Number(readPref("notif_school_lead_days", "1"));
+      const sCut = new Date(); sCut.setDate(sCut.getDate() + sLead); const sCutIso = sCut.toISOString().slice(0, 10);
+      const dueA = tbl("assignments").filter((a) => a.status !== "completed" && a.due_date && String(a.due_date).slice(0, 10) <= sCutIso);
+      if (dueA.length) dispatch("school_lead", "10:00", `🎓 ${dueA.length} Assignment${dueA.length === 1 ? "" : "s"} Due`, dueA.slice(0, 2).map((a) => a.title).join(", "), false, "school", "school");
+    }
+    if (digestMode && digestItems.length) {
+      maybeFire("digest_daily", "18:00", `📋 Daily Digest (${digestItems.length})`, digestItems.slice(0, 3).join(" • "), false, { category: "digest", nav: "checkin" });
     }
     // Levels 4 & 5: proactive unfinished daily item follow-ups
     if (fCfg.level >= 4) {
@@ -5051,6 +5326,7 @@
         appearance: "Appearance",
         checkin_notif: "Check-In & Alerts",
         account: "Account & Security",
+        gig_work: "Gig Work",
         server_admin: "Server Admin",
         adv_prefs: "Advanced Preferences",
         help: "Help & Import Guides",
@@ -5096,6 +5372,7 @@
         </div>
         <div class="m-header-actions">
           ${!getActiveNavTabs(state.focus).some(([k]) => k === "more") ? `<button type="button" class="m-hdr-more" id="btn-hdr-jump-more" aria-label="Open More &amp; Settings">≡</button>` : ""}
+          ${(() => { const uc = getUnreadNotifCount(); return `<button type="button" class="m-hdr-more" id="btn-hdr-notif" aria-label="Notification Center" style="position:relative">🔔${uc ? `<span style="position:absolute;top:-2px;right:-2px;min-width:15px;height:15px;border-radius:999px;background:var(--red,#ef4444);color:#fff;font-size:9.5px;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 3px">${uc > 9 ? "9+" : uc}</span>` : ""}</button>`; })()}
           <button type="button" class="m-sync-chip" id="btn-top-sync"><span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span></button>
           <button type="button" class="m-hdr-more" id="btn-hdr-opts" aria-label="Section options &amp; advanced">⋯</button>
         </div>
@@ -5271,13 +5548,20 @@
         </div>`;
       })()}
 
-      ${fCfg.showNudges && sparkRemOn && !sparkLoggedWk ? `
-        <div class="m-card" style="border-left:4px solid var(--amber);padding:12px 14px">
-          <div class="m-card-title"><span>⚡ Spark Weekly Log Reminder</span><span class="m-pill amber">This Week</span></div>
-          <div class="m-row-sub">Remember to record this week's Walmart Spark mileage &amp; earnings (configure in Settings).</div>
-          <button type="button" class="m-btn sm" data-open-imp="stride">⇪ Import Spark</button>
-        </div>
-      ` : ""}
+      ${(() => {
+        if (!fCfg.showNudges || ["disc_golf", "running", "sports", "health"].includes(state.focus)) return "";
+        const dueGigs = getDueMobileGigReminders();
+        if (!dueGigs.length) return "";
+        return dueGigs.map((gp) => `
+          <div class="m-card" style="border-left:4px solid ${esc(gp.color || "var(--amber)")};padding:12px 14px;gap:6px">
+            <div class="m-card-title"><span>${esc(gp.emoji || "🚗")} ${esc(gp.name)} Log Due</span><span class="m-pill amber">${gp.schedule === "daily" ? "Today" : "This Week"}</span></div>
+            <div class="m-row-sub">${gp.schedule === "daily" ? `Record today's ${esc(gp.name)} miles &amp; pay.` : `Record this week's ${esc(gp.name)} miles &amp; pay.`}</div>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn primary sm" data-open-gig-log="${esc(gp.id)}">+ Log ${esc(gp.name)}</button>
+              <button type="button" class="m-btn sm" data-open-imp="stride">⇪ Import CSV</button>
+            </div>
+          </div>`).join("");
+      })()}
 
       <div class="m-card">
         <div class="m-card-title"><span>Financial Glimpse</span></div>
@@ -7105,6 +7389,7 @@
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
       { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account & Security", sub: sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup developer mode sample packs sql" },
       ...(isServerAdmin() ? [{ id: "server_admin", attr: 'data-more-sub="server_admin"', ico: "🛠", title: "Server Updates & Admin", sub: "Update server, branches, restart & relay", kws: "admin server update updater git pull branch beta alpha master cloud zip package restart rollback mail relay mobile access block" }] : []),
+      { id: "gig_work", attr: 'data-more-sub="gig_work"', ico: "🚗", title: "Gig Work & Presets", sub: `${getMobileGigPlatforms().filter((p) => p.enabled).length} platform(s) • Spark, DoorDash, Instacart…`, kws: "gig spark walmart doordash instacart uber lyft grubhub amazon flex shipt stride mileage pay tips preset sunday daily custom days reminder" },
       { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Teller.io)", sub: "Optional stateless proxy bank sync & transfers", kws: "teller teller.io bank sync automatic bank proxy stateless proxy access token connect bank chase credit card pending posted transfer matching unlink" },
       { id: "adv_prefs", attr: 'data-more-sub="adv_prefs"', ico: "🎛", title: "Advanced Preferences", sub: "Startup tab, currency, privacy mask & reset", kws: "startup default tab currency privacy mask hide balances auto push auto sync resume fab header nav labels spark reminder reset" },
       { id: "help", attr: 'data-more-sub="help"', ico: "❓", title: "Help & Import Guides", sub: "CSVs, email app passwords, privacy & FAQ", kws: "help guide faq csv import chase bank apple card amex udisc stride garmin email app password gmail icloud yahoo outlook microsoft 365 proton bridge fastmail zoho push closed app privacy offline backup safari" },
@@ -7169,6 +7454,11 @@
             <span class="m-menu-main"><div class="m-menu-title">Server Updates &amp; Admin</div><div class="m-menu-sub">Git / Cloud / ZIP updater, restart &amp; live toggles</div></span>
             <span class="m-menu-chev">›</span>
           </button>` : ""}
+          <button type="button" class="m-menu-row" data-more-sub="gig_work">
+            <span class="m-menu-ico">🚗</span>
+            <span class="m-menu-main"><div class="m-menu-title">Gig Work &amp; Presets</div><div class="m-menu-sub">${getMobileGigPlatforms().filter((p) => p.enabled).length} platform(s) • Spark, DoorDash, Instacart &amp; schedules</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
           <button type="button" class="m-menu-row" data-more-sub="bank_sync">
             <span class="m-menu-ico">🏦</span>
             <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Teller.io)</div><div class="m-menu-sub">${getMobileTellerEnrs().length ? `${getMobileTellerEnrs().length} bank(s) connected locally` : "Optional stateless proxy (desktop syncs automatically)"}</div></span>
@@ -7486,7 +7776,8 @@
           <div class="m-row-sub">Browser alerts work in iOS 16.4+ Home Screen PWAs while active/open. For <strong>guaranteed Lock Screen &amp; Apple Watch alerts</strong> even when the app is closed (no VAPID push server required), tap <strong>Export iPhone Alarms (.ics)</strong> below!</div>
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" id="btn-m-notif-enable">${notifPerm === "granted" ? "Notifications Ready ✓" : "Enable Alerts"}</button>
-            <button type="button" class="m-btn sm" id="btn-m-notif-test">🔔 Test Alert</button>
+            <button type="button" class="m-btn sm" id="btn-m-notif-inbox">📬 Inbox (${getUnreadNotifCount()})</button>
+            <button type="button" class="m-btn sm" id="btn-m-notif-test">🔔 Test</button>
           </div>
           <div class="m-grid-2">
             <div class="m-field"><label>Delivery Style</label>
@@ -7497,6 +7788,16 @@
                 <option value="silent" ${readPref("notif_delivery", "both") === "silent" ? "selected" : ""}>Silent (Log Only)</option>
               </select>
             </div>
+            <div class="m-field"><label>Haptic Pattern</label>
+              <select class="m-select" id="sel-notif-vibrate">
+                <option value="short" ${readPref("notif_vibrate_pattern", "short") === "short" ? "selected" : ""}>Short Tap</option>
+                <option value="double" ${readPref("notif_vibrate_pattern", "short") === "double" ? "selected" : ""}>Double Buzz</option>
+                <option value="pulse" ${readPref("notif_vibrate_pattern", "short") === "pulse" ? "selected" : ""}>Strong Pulse</option>
+                <option value="off" ${readPref("notif_vibrate_pattern", "short") === "off" ? "selected" : ""}>Off</option>
+              </select>
+            </div>
+          </div>
+          <div class="m-grid-2">
             <div class="m-field"><label>Admin Alert Priority</label>
               <select class="m-select" id="sel-notif-min-sev">
                 <option value="info" ${readPref("notif_min_sev", "info") === "info" ? "selected" : ""}>All (Info+)</option>
@@ -7505,16 +7806,26 @@
                 <option value="critical" ${readPref("notif_min_sev", "info") === "critical" ? "selected" : ""}>Critical Only</option>
               </select>
             </div>
+            <div class="m-field"><label>Bills Lead Notice</label>
+              <select class="m-select" id="sel-notif-bills-lead">
+                ${[["0", "Same Day"], ["1", "1 Day Before"], ["3", "3 Days Before"], ["7", "7 Days Before"]].map(([v, l]) => `<option value="${v}" ${readPref("notif_bills_lead_days", "1") === v ? "selected" : ""}>${l}</option>`).join("")}
+              </select>
+            </div>
           </div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="notif_digest_mode" ${readPref("notif_digest_mode", "0") === "1" ? "checked" : ""} /><span>Daily Digest Mode (bundle non-urgent alerts into 1 summary)</span></label>
           <div class="m-field"><label>Alert Categories</label>
             <div class="m-check-grid">
-              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_admin" ${readPref("notif_admin", "1") === "1" ? "checked" : ""} /><span>Admin Broadcasts</span></label>
-              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_security" ${readPref("notif_security", "1") === "1" ? "checked" : ""} /><span>Security Alerts</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_gig" ${readPref("notif_gig", "1") === "1" ? "checked" : ""} /><span>Gig Platforms</span></label>
               <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_checkin" ${readPref("notif_checkin", "1") === "1" ? "checked" : ""} /><span>Check-In</span></label>
               <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_meds" ${readPref("notif_meds", "1") === "1" ? "checked" : ""} /><span>Medications</span></label>
-              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_reminders" ${readPref("notif_reminders", "1") === "1" ? "checked" : ""} /><span>Reminders</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_routines" ${readPref("notif_routines", "1") === "1" ? "checked" : ""} /><span>Routines</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_workouts" ${readPref("notif_workouts", "0") === "1" ? "checked" : ""} /><span>Workouts</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_shopping" ${readPref("notif_shopping", "0") === "1" ? "checked" : ""} /><span>Shopping List</span></label>
               <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_bills" ${readPref("notif_bills", "1") === "1" ? "checked" : ""} /><span>Bills Due</span></label>
-              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_sync" ${readPref("notif_sync", "0") === "1" ? "checked" : ""} /><span>Sync Status</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_school" ${readPref("notif_school", "1") === "1" ? "checked" : ""} /><span>Assignments</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_reminders" ${readPref("notif_reminders", "1") === "1" ? "checked" : ""} /><span>Reminders</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_security" ${readPref("notif_security", "1") === "1" ? "checked" : ""} /><span>Security Alerts</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_admin" ${readPref("notif_admin", "1") === "1" ? "checked" : ""} /><span>Admin Broadcasts</span></label>
               <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_updates" ${readPref("notif_updates", "1") === "1" ? "checked" : ""} /><span>App Updates</span></label>
             </div>
           </div>
@@ -7525,9 +7836,9 @@
           </div>
           <div class="m-check-grid">
             <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_quiet_bypass_crit" ${readPref("notif_quiet_bypass_crit", "1") === "1" ? "checked" : ""} /><span>Bypass for Security</span></label>
-            <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_vibrate" ${readPref("notif_vibrate", "1") === "1" ? "checked" : ""} /><span>Vibrate / Haptic</span></label>
+            <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_quiet_bypass_meds" ${readPref("notif_quiet_bypass_meds", "1") === "1" ? "checked" : ""} /><span>Bypass for Meds</span></label>
           </div>
-          <button type="button" class="m-btn sm" id="btn-m-export-ics" style="width:100%">📅 Export iPhone Alarms (.ics — Check-In &amp; Meds)</button>
+          <button type="button" class="m-btn sm" id="btn-m-export-ics" style="width:100%">📅 Export iPhone Alarms (.ics — Check-In, Meds &amp; Gig Days)</button>
           <button type="button" class="m-btn sm" id="btn-m-notif-reset" style="width:100%">↺ Reset Notification Defaults</button>
         </div>
         <div class="m-card">
@@ -7549,6 +7860,57 @@
                 <div class="m-row-sub">${esc(n.message)}</div>
               </div>`).join("")
             : `<div class="m-muted" style="font-size:12px">No active server notifications.</div>`}
+        </div>`;
+    }
+
+    if (sub === "gig_work") {
+      const plats = getMobileGigPlatforms();
+      const activePreset = (tbl("settings").find((r) => r.key === "gig_active_preset") || {}).value || "spark_only";
+      const packs = [
+        ["spark_only", "⚡ Spark Only"],
+        ["food_delivery", "🍔 Food"],
+        ["grocery_delivery", "🛒 Grocery"],
+        ["rideshare", "🚘 Rides"],
+        ["multi_app", "🚀 Multi-App"],
+        ["none", "Off"],
+      ];
+      return `${backToSettings}
+        <div class="m-card">
+          <div class="m-card-title"><span>🚗 Gig Platforms &amp; Presets</span><span class="m-pill green">${plats.filter((p) => p.enabled).length} on</span></div>
+          <div class="m-row-sub">Spark is now a preset alongside DoorDash, Instacart, Uber, Lyft, Grubhub, Amazon Flex, Shipt, Stride &amp; custom platforms. Pick one or multiple — schedules sync to Desktop &amp; Phone Alarms.</div>
+          <div class="m-chip-row" style="margin-top:4px">
+            ${packs.map(([id, lbl]) => `<button type="button" class="m-chip ${activePreset === id ? "active" : ""}" data-m-gig-preset="${id}">${lbl}</button>`).join("")}
+          </div>
+        </div>
+        ${plats.map((p, idx) => {
+          const cDays = new Set((p.custom_days || []).map(Number));
+          return `
+          <div class="m-card" style="gap:8px;border-left:4px solid ${p.enabled ? esc(p.color || "var(--green)") : "var(--border-subtle)"}">
+            <label class="m-toggle-row" style="padding:2px 0"><input type="checkbox" class="m-row-check" data-m-gig-idx="${idx}" data-m-gig-tog="enabled" ${p.enabled ? "checked" : ""} /><strong style="font-size:14px">${esc(p.emoji || "🚗")} ${esc(p.name)}</strong></label>
+            ${p.enabled ? `
+            <div class="m-grid-2">
+              <div class="m-field"><label>Log Cadence</label>
+                <select class="m-select" data-m-gig-idx="${idx}" data-m-gig-sel="schedule">
+                  <option value="daily" ${p.schedule === "daily" ? "selected" : ""}>Every Day</option>
+                  <option value="weekly" ${p.schedule === "weekly" ? "selected" : ""}>Weekly</option>
+                  <option value="custom_days" ${p.schedule === "custom_days" ? "selected" : ""}>Custom Days</option>
+                  <option value="off" ${p.schedule === "off" ? "selected" : ""}>Manual Only</option>
+                </select>
+              </div>
+              <div class="m-field"><label>Reminder Time</label><input class="m-input" type="time" data-m-gig-idx="${idx}" data-m-gig-sel="reminder_time" value="${esc(p.reminder_time || "19:00")}" /></div>
+            </div>
+            ${p.schedule === "weekly" ? `<div class="m-field"><label>Day of Week</label><select class="m-select" data-m-gig-idx="${idx}" data-m-gig-sel="weekly_day">${GIG_DAY_LABELS.map((dl, di) => `<option value="${di}" ${Number(p.weekly_day || 0) === di ? "selected" : ""}>Every ${dl}</option>`).join("")}</select></div>` : ""}
+            ${p.schedule === "custom_days" ? `<div class="m-chip-row">${GIG_DAY_LABELS.map((dl, di) => `<button type="button" class="m-chip ${cDays.has(di) ? "active" : ""}" data-m-gig-cday="${idx}|${di}">${dl}</button>`).join("")}</div>` : ""}
+            <button type="button" class="m-btn primary sm" data-open-gig-log="${esc(p.id)}">+ Log ${esc(p.name)}</button>` : ""}
+          </div>`;
+        }).join("")}
+        <div class="m-card">
+          <div class="m-card-title"><span>＋ Add Custom Platform</span></div>
+          <form id="m-gig-add-custom" style="display:flex;flex-direction:column;gap:8px">
+            <div class="m-grid-2"><input class="m-input" name="emoji" value="🚚" placeholder="Emoji" /><input class="m-input" name="name" required placeholder="e.g. Roadie" /></div>
+            <div class="m-grid-2"><select class="m-select" name="schedule"><option value="daily">Every Day</option><option value="weekly" selected>Every Sunday</option><option value="custom_days">Custom Days</option></select><input class="m-input" type="time" name="reminder_time" value="19:00" /></div>
+            <button type="submit" class="m-btn primary sm">Add Custom Platform</button>
+          </form>
         </div>`;
     }
 
@@ -9101,8 +9463,16 @@
         ${shifts.slice(0, 8).map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.role || s.title || "Shift")}</div><div class="m-row-sub">${esc(s.shift_date || s.date || "")} • ${esc(s.hours || 0)}h</div></div><strong>${s.hourly_rate ? money(Number(s.hours || 0) * Number(s.hourly_rate)) : ""}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shifts logged yet.</div>`}
       </div>
       <div class="m-card">
-        <div class="m-card-title"><span>⚡ Spark Driver (${spark.length})</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-mw-add-spark">+ Week</button></div>
-        ${spark.slice(0, 6).map((e) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">Week of ${esc(e.week_start || "")}</div><div class="m-row-sub">${esc(e.mileage || 0)} mi • ${esc(e.hours || 0)}h</div></div><strong class="m-pos">${money(Number(e.earnings || 0) + Number(e.tips || 0))}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No Spark entries yet.</div>`}
+        <div class="m-card-title"><span>🚗 Gig Work (${spark.length})</span><div style="display:flex;gap:6px"><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-more-sub="gig_work">Presets</button><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-mw-add-spark">+ Log</button></div></div>
+        ${(() => {
+          const pMap = Object.fromEntries(getMobileGigPlatforms().map((p) => [p.id, p]));
+          return spark.slice(0, 8).map((e) => {
+            const p = pMap[String(e.platform || "spark")] || { emoji: "⚡", name: e.platform || "Walmart Spark" };
+            const amt = Number(e.base_pay || e.earnings || 0) + Number(e.tips || 0) + Number(e.incentives || 0);
+            const hrs = e.hours_worked || e.hours || 0;
+            return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(p.emoji || "🚗")} ${esc(p.name)} • ${esc(e.week_start || "")}</div><div class="m-row-sub">${esc(e.mileage || 0)} mi • ${esc(hrs)}h</div></div><strong class="m-pos">${money(amt)}</strong></div>`;
+          }).join("") || `<div class="m-muted" style="font-size:12px">No gig entries yet. Tap <strong>Presets</strong> to enable Spark, DoorDash, Instacart &amp; more.</div>`;
+        })()}
       </div>
       ${to.length ? `<div class="m-card"><div class="m-card-title"><span>🏖 Time Off</span></div>${to.slice(0, 6).map((o) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(o.reason || "Time off")}</div><div class="m-row-sub">${esc(o.start_date || "")} → ${esc(o.end_date || o.start_date || "")}</div></div><span class="m-pill ${o.status === "approved" ? "green" : o.status === "declined" ? "red" : "amber"}">${esc(o.status || "pending")}</span></div>`).join("")}</div>` : ""}`;
   }
@@ -9379,8 +9749,7 @@
         return;
       }
       if (target.closest("#btn-mw-add-spark")) {
-        openSheet(`<h3>+ Spark Week</h3><form id="mw-sp-f" style="display:flex;flex-direction:column;gap:9px"><input class="m-input" type="date" name="week_start" value="${todayISO()}" /><div class="m-grid-2"><input class="m-input" type="number" step="0.01" name="earnings" required placeholder="Base $" /><input class="m-input" type="number" step="0.01" name="tips" placeholder="Tips $" /></div><div class="m-grid-2"><input class="m-input" type="number" step="0.1" name="mileage" placeholder="Miles" /><input class="m-input" type="number" step="0.25" name="hours" placeholder="Hours" /></div><button type="submit" class="m-btn primary">Save Week</button></form>`);
-        document.getElementById("mw-sp-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("spark_entries"); arr.push({ id: nextId(arr), week_start: f.week_start.value, earnings: Number(f.earnings.value || 0), tips: Number(f.tips.value || 0), mileage: Number(f.mileage.value || 0), hours: Number(f.hours.value || 0) }); closeSheet(); await commitLocalEdit("Spark week saved ⚡"); };
+        openMobileGigLogSheet();
         return;
       }
       if (target.closest("#btn-msch-add-asg")) {
@@ -9452,7 +9821,32 @@
         })();
         return;
       }
-      if (target.closest("#btn-m-notif-test")) { sendMobileNotification("LifeLedger Test Alert", "Notifications are working on this device! 🎉", { force: true }); return; }
+      if (target.closest("#btn-hdr-notif")) { openMobileNotifCenter(); return; }
+      if (target.closest("#btn-m-notif-inbox")) { openMobileNotifCenter(); return; }
+      const openGigBtn = target.closest("[data-open-gig-log]");
+      if (openGigBtn) { openMobileGigLogSheet(openGigBtn.dataset.openGigLog); return; }
+      const gigPackBtn = target.closest("[data-m-gig-preset]");
+      if (gigPackBtn) {
+        const pid = gigPackBtn.dataset.mGigPreset;
+        const allow = new Set(GIG_PACK_ALLOW[pid] || []);
+        const next = getMobileGigPlatforms().map((p) => ({ ...p, enabled: allow.has(p.id) }));
+        saveMobileGigPlatforms(next, pid);
+        return;
+      }
+      const gigCdayBtn = target.closest("[data-m-gig-cday]");
+      if (gigCdayBtn) {
+        const [idxStr, dStr] = gigCdayBtn.dataset.mGigCday.split("|");
+        const i = Number(idxStr), d = Number(dStr);
+        const next = getMobileGigPlatforms().map((p) => ({ ...p }));
+        if (next[i]) {
+          const s = new Set((next[i].custom_days || []).map(Number));
+          if (s.has(d)) s.delete(d); else s.add(d);
+          next[i].custom_days = Array.from(s).sort((a, b) => a - b);
+          saveMobileGigPlatforms(next, "custom");
+        }
+        return;
+      }
+      if (target.closest("#btn-m-notif-test")) { sendMobileNotification("LifeLedger Test Alert", "Notifications are working on this device! 🎉", { force: true, category: "test", nav: "checkin" }); return; }
       if (target.closest("#btn-m-notif-reset")) {
         const defs = { focus_level: "3", notif_delivery: "both", notif_min_sev: "info", notif_admin: "1", notif_security: "1", notif_checkin: "1", notif_meds: "1", notif_reminders: "1", notif_bills: "1", notif_sync: "0", notif_updates: "1", notif_quiet_enabled: "0", notif_quiet_start: "22:00", notif_quiet_end: "07:30", notif_quiet_bypass_crit: "1", notif_vibrate: "1" };
         Object.entries(defs).forEach(([k, v]) => savePref(k, v));
@@ -9780,6 +10174,23 @@
         const inp = document.getElementById("inp-m-mail-search");
         state.mailSearch = inp ? inp.value.trim() : "";
         refreshMobileMail();
+        return;
+      }
+      if (e.target && e.target.id === "m-gig-add-custom") {
+        e.preventDefault();
+        const f = e.target;
+        const name = (f.name && f.name.value || "").trim();
+        if (!name) return;
+        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 32) || (`custom_${Date.now()}`);
+        const next = getMobileGigPlatforms().map((p) => ({ ...p }));
+        next.push({
+          id: slug, name, emoji: (f.emoji && f.emoji.value || "🚚").trim() || "🚚", color: "#0ea5e9",
+          enabled: true, schedule: (f.schedule && f.schedule.value) || "weekly", weekly_day: 0, custom_days: [0, 5, 6],
+          reminder_time: (f.reminder_time && f.reminder_time.value) || "19:00",
+          track_miles: true, track_pay: true, track_tips: true, track_hours: true, track_trips: true,
+          is_custom: true,
+        });
+        saveMobileGigPlatforms(next, "custom");
       }
     });
     document.addEventListener("change", (e) => {
@@ -9928,6 +10339,20 @@
         const cur = getBioScopes(); cur[bsc.dataset.bioScope] = bsc.checked; saveJsonPref("bio_scopes", cur); delete _bioPassedAt[bsc.dataset.bioScope]; toast("Biometric protection updated."); return;
       }
       if (t.id === "sel-notif-delivery") { savePref("notif_delivery", t.value); toast("Delivery style saved ✓"); return; }
+      if (t.id === "sel-notif-vibrate") { savePref("notif_vibrate_pattern", t.value); toast("Haptic pattern saved ✓"); return; }
+      if (t.id === "sel-notif-bills-lead") { savePref("notif_bills_lead_days", t.value); toast("Bills notice saved ✓"); return; }
+      if (t.dataset && t.dataset.mGigTog) {
+        const i = Number(t.dataset.mGigIdx);
+        const next = getMobileGigPlatforms().map((p) => ({ ...p }));
+        if (next[i]) { next[i][t.dataset.mGigTog] = t.checked; saveMobileGigPlatforms(next, "custom"); }
+        return;
+      }
+      if (t.dataset && t.dataset.mGigSel) {
+        const i = Number(t.dataset.mGigIdx);
+        const next = getMobileGigPlatforms().map((p) => ({ ...p }));
+        if (next[i]) { next[i][t.dataset.mGigSel] = t.dataset.mGigSel === "weekly_day" ? Number(t.value || 0) : t.value; saveMobileGigPlatforms(next, "custom"); }
+        return;
+      }
       if (t.id === "sel-notif-min-sev") { savePref("notif_min_sev", t.value); toast("Priority filter saved ✓"); return; }
       if (t.id === "sel-notif-bg-mode") { savePref("notif_bg_mode", t.value); toast("Background alert mode saved ✓"); return; }
       if (t.id === "inp-notif-qstart") { savePref("notif_quiet_start", t.value || "22:00"); return; }
