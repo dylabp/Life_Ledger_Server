@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.3.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.3.0 — Bundle Mobile PWA v6.3.0 (Form Draft Auto-Save & Credit Helper)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.3.0 (/m/) featuring automatic temporary form draft saving across all Add/New/Log/Compose sheets and the optional Developer Mode Credit Monitoring Helper.",
+            "Paired with Finance_manager v6.3.0.",
+        ],
+    },
+    {
         "version": "4.2.1",
         "date": "2026-12-23",
         "channel": "release",

@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.2.1";
+  const PWA_VERSION = "6.3.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -899,6 +899,107 @@
     setTimeout(() => el.remove(), 3200);
   }
 
+  /* Universal Temporary Form Draft Auto-Save (24h localStorage TTL, zero server upload) */
+  const M_DRAFT_PREFIX = "ll_m_draft_v1_";
+  const M_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+  let _lastMSheetSubmit = { id: "", ts: 0 };
+  let _restoringMDraft = false;
+
+  function _isMDraftEligible(form) {
+    if (!form || !form.id || form.dataset.noDraft === "1") return false;
+    if (form.querySelector('input[type="password"]')) return false;
+    if (/auth|login|register|unlock|recover|2fa|totp|otp|passkey|reset|wipe|del-acct|recgen|swmode|m-ma-|plaid-keys|plaid-paste|plaid-edit|teller|search|import|email-upd|tx-edit|credit-helper/i.test(form.id)) return false;
+    const h = (form.closest(".m-sheet") && form.closest(".m-sheet").querySelector("h3") && form.closest(".m-sheet").querySelector("h3").textContent) || "";
+    if (/^(edit|✎|delete|confirm|remove|unlock|lock|verify)/i.test(h.trim())) return false;
+    return true;
+  }
+  function _readMDraft(fid) {
+    try {
+      const raw = localStorage.getItem(M_DRAFT_PREFIX + fid);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (!obj || !obj.values || !obj.ts || (Date.now() - obj.ts > M_DRAFT_TTL_MS)) {
+        localStorage.removeItem(M_DRAFT_PREFIX + fid);
+        return null;
+      }
+      return obj;
+    } catch { return null; }
+  }
+  function _clearMDraft(fid) { if (fid) try { localStorage.removeItem(M_DRAFT_PREFIX + fid); } catch {} }
+  function _saveMDraft(form) {
+    if (_restoringMDraft || !_isMDraftEligible(form)) return;
+    const values = {};
+    let hasAny = false;
+    form.querySelectorAll("input, select, textarea").forEach((el) => {
+      if (!el.name || el.type === "password" || el.type === "file" || el.type === "hidden" || el.type === "submit" || el.type === "button") return;
+      if (el.type === "checkbox") values[el.name] = { __cb: true, checked: Boolean(el.checked) };
+      else if (el.type === "radio") { if (el.checked) values[el.name] = { __rd: true, value: el.value }; }
+      else {
+        values[el.name] = el.value;
+        if (String(el.value || "").trim() !== "" && el.tagName !== "SELECT") hasAny = true;
+      }
+    });
+    if (hasAny || Object.keys(values).some((k) => values[k] && (values[k].__cb || values[k].__rd))) {
+      try { localStorage.setItem(M_DRAFT_PREFIX + form.id, JSON.stringify({ values, ts: Date.now() })); } catch {}
+    }
+  }
+  function _restoreMDraft(form) {
+    if (!_isMDraftEligible(form)) return;
+    const draft = _readMDraft(form.id);
+    if (!draft) return;
+    const vals = draft.values || {};
+    const keys = Object.keys(vals);
+    if (!keys.length) return;
+    let changed = false;
+    _restoringMDraft = true;
+    try {
+      if (vals.type !== undefined) {
+        const tyEl = form.querySelector('[name="type"]');
+        if (tyEl && typeof vals.type === "string" && tyEl.value !== vals.type) {
+          tyEl.value = vals.type;
+          tyEl.dispatchEvent(new Event("change", { bubbles: true }));
+          changed = true;
+        }
+      }
+      keys.forEach((k) => {
+        if (k === "type") return;
+        const v = vals[k];
+        if (v && v.__cb) {
+          const cb = form.querySelector(`input[type="checkbox"][name="${k.replace(/"/g, "")}"]`);
+          if (cb && cb.checked !== Boolean(v.checked)) { cb.checked = Boolean(v.checked); changed = true; }
+        } else if (v && v.__rd) {
+          const rd = form.querySelector(`input[type="radio"][name="${k.replace(/"/g, "")}"][value="${String(v.value).replace(/"/g, "")}"]`);
+          if (rd && !rd.checked) { rd.checked = true; rd.dispatchEvent(new Event("change", { bubbles: true })); changed = true; }
+        } else {
+          const el = form.querySelector(`[name="${k.replace(/"/g, "")}"]`);
+          if (el && el.type !== "password" && el.type !== "file" && el.type !== "hidden" && el.value !== String(v ?? "")) {
+            el.value = String(v ?? "");
+            if (el.tagName === "SELECT") el.dispatchEvent(new Event("change", { bubbles: true }));
+            changed = true;
+          }
+        }
+      });
+    } finally { _restoringMDraft = false; }
+    if (!changed) return;
+    const mins = Math.max(0, Math.round((Date.now() - Number(draft.ts || 0)) / 60000));
+    const age = mins < 1 ? "just now" : mins < 60 ? `${mins}m ago` : `${Math.round(mins / 60)}h ago`;
+    const banner = document.createElement("div");
+    banner.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:8px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.42);font-size:12px";
+    banner.innerHTML = `<span>📝 Restored draft (${esc(age)})</span><button type="button" style="background:none;border:none;color:#f87171;font-weight:700;cursor:pointer;padding:0" data-m-discard-draft="1">Discard</button>`;
+    form.insertBefore(banner, form.firstChild);
+    banner.querySelector("[data-m-discard-draft]").onclick = () => {
+      _clearMDraft(form.id);
+      form.reset();
+      const tyEl = form.querySelector('[name="type"]');
+      if (tyEl) tyEl.dispatchEvent(new Event("change", { bubbles: true }));
+      banner.remove();
+      toast("Draft discarded.");
+    };
+  }
+  document.addEventListener("input", (e) => { const f = e.target && e.target.closest && e.target.closest("#m-modal-host form"); if (f) _saveMDraft(f); }, true);
+  document.addEventListener("change", (e) => { const f = e.target && e.target.closest && e.target.closest("#m-modal-host form"); if (f) _saveMDraft(f); }, true);
+  document.addEventListener("submit", (e) => { const f = e.target && e.target.closest && e.target.closest("#m-modal-host form"); if (f && f.id) _lastMSheetSubmit = { id: f.id, ts: Date.now() }; }, true);
+
   function openSheet(html) {
     const host = document.getElementById("m-modal-host");
     if (!host) return;
@@ -907,6 +1008,8 @@
     const xBtn = document.getElementById("m-sheet-x-close");
     if (xBtn) xBtn.onclick = closeSheet;
     host.onclick = (e) => { if (e.target === host) closeSheet(); };
+    const sForm = host.querySelector("form");
+    if (sForm) queueMicrotask(() => { if (document.body.contains(sForm)) _restoreMDraft(sForm); });
   }
 
   function isTextInputFocused() {
@@ -938,6 +1041,11 @@
   function closeSheet() {
     const host = document.getElementById("m-modal-host");
     if (!host) return;
+    const f = host.querySelector("form");
+    if (f && f.id && _lastMSheetSubmit.id === f.id && (Date.now() - _lastMSheetSubmit.ts) < 15000) {
+      _clearMDraft(f.id);
+      _lastMSheetSubmit = { id: "", ts: 0 };
+    }
     host.classList.add("hidden");
     host.innerHTML = "";
   }
@@ -2058,6 +2166,68 @@
   function isDevShowAllFormFields() { return _readDevFlag("dev_show_all_form_fields", false); }
   function isDevSyncOverwriteManual() { return _readDevFlag("dev_sync_allow_overwrite_manual", false); }
   function isDevMobileMailEnabled() { return _readDevFlag("dev_mobile_mail_enabled", false); }
+  function isDevCreditHelperEnabled() { return _readDevFlag("dev_credit_sync_helper_enabled", false); }
+  function parseMobileCreditAlert(rawText) {
+    const txt = String(rawText || "");
+    const score = (txt.match(/\b([3-8]\d{2})\b/g) || []).map(Number).find((n) => n >= 300 && n <= 850) || null;
+    const low = txt.toLowerCase();
+    const bureau = low.includes("transunion") ? "transunion" : low.includes("equifax") ? "equifax" : "experian";
+    const model = low.includes("vantage") ? "VantageScore 3.0" : (low.includes("fico 9") ? "FICO 9" : "FICO 8");
+    const dateM = txt.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+    const deltaM = txt.match(/\(([+-]\d{1,3})\)/);
+    return { score, bureau, model, date: dateM ? dateM[1] : todayISO(), delta: deltaM ? deltaM[1] : "" };
+  }
+  function openCreditSyncHelperSheet() {
+    openSheet(`
+      <h3>★ Credit Monitoring Helper</h3>
+      <div class="m-banner warn" style="font-size:11.5px">Equifax, Experian &amp; TransUnion don't offer free personal APIs (FCRA + business vetting required; Plaid Trial excludes Consumer Report). Use these free local helpers instead!</div>
+      <form id="m-credit-helper-form" data-no-draft="1" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-field"><label>Paste Credit Alert Text</label><textarea class="m-textarea" name="alert_text" rows="3" placeholder="Your Experian FICO Score is 742 (+8)"></textarea></div>
+        <button type="button" class="m-btn primary sm" id="btn-m-ch-parse">⚡ Parse &amp; Save Score</button>
+        <div class="m-field"><label>Bulk CSV Lines (date,bureau,score,model)</label><textarea class="m-textarea" name="csv_lines" rows="2" placeholder="2026-12-01,experian,742,FICO 8"></textarea></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn sm" id="btn-m-ch-csv">⇪ Import Lines</button>
+          <button type="button" class="m-btn sm" id="btn-m-ch-remind">🔔 Monthly Reminder</button>
+        </div>
+        <div class="m-muted" style="font-size:11px;text-align:center">Free official reports: <a href="https://www.annualcreditreport.com" target="_blank" rel="noopener">AnnualCreditReport.com</a></div>
+        <button type="button" class="m-btn sm" id="btn-m-ch-close">Close</button>
+      </form>
+    `);
+    document.getElementById("btn-m-ch-close").onclick = closeSheet;
+    document.getElementById("btn-m-ch-parse").onclick = async () => {
+      if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
+      const f = document.getElementById("m-credit-helper-form");
+      const p = parseMobileCreditAlert(f.alert_text.value);
+      if (!p.score) { toast("No valid score (300–850) found in text.", true); return; }
+      const arr = ensureTable("credit_scores");
+      arr.push({ id: nextId(arr), date: p.date, bureau: p.bureau, score: p.score, model: p.model, source: "Alert Text Parser", notes: p.delta ? `Change: ${p.delta}` : "", is_demo: 0 });
+      f.alert_text.value = "";
+      await commitLocalEdit(`Saved ${p.bureau.toUpperCase()} ${p.score} (${p.model}) ★`);
+    };
+    document.getElementById("btn-m-ch-csv").onclick = async () => {
+      if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
+      const f = document.getElementById("m-credit-helper-form");
+      const lines = String(f.csv_lines.value || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const arr = ensureTable("credit_scores");
+      let added = 0;
+      for (const ln of lines) {
+        const parts = ln.split(",").map((s) => s.trim());
+        const sc = parseInt(parts[2], 10);
+        if (parts.length < 3 || Number.isNaN(sc) || sc < 300 || sc > 850) continue;
+        arr.push({ id: nextId(arr), date: parts[0] || todayISO(), bureau: (parts[1] || "experian").toLowerCase(), score: sc, model: parts[3] || "FICO 8", source: "CSV Quick Import", is_demo: 0 });
+        added += 1;
+      }
+      if (added) { f.csv_lines.value = ""; await commitLocalEdit(`Imported ${added} credit score(s) ★`); }
+      else toast("No valid rows (expected: YYYY-MM-DD,bureau,score,model).", true);
+    };
+    document.getElementById("btn-m-ch-remind").onclick = async () => {
+      if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
+      const d = new Date(); d.setMonth(d.getMonth() + 1);
+      const rems = ensureTable("reminders");
+      rems.push({ id: nextId(rems), title: "Check free credit score (AnnualCreditReport / Experian)", due_date: d.toISOString().slice(0, 10), category: "Finance", is_done: 0, recurrence: "monthly", notes: "Paste alert text into Credit Monitoring Helper." });
+      await commitLocalEdit("Monthly credit check reminder added 🔔");
+    };
+  }
   async function setDevFlag(key, val) {
     const str = val ? "true" : "false";
     try { localStorage.setItem("ll_m_" + key, str); } catch {}
@@ -2070,7 +2240,9 @@
         ? (val ? "Show all form fields: ON" : "Smart form fields restored")
         : key === "dev_mobile_mail_enabled"
           ? (val ? "Mobile Mail Client enabled (Dev Mode) ✉" : "Mobile Mail Client hidden.")
-          : (val ? "Warning: sync can overwrite manual edits" : "Manual edits protected from sync 🔒");
+          : key === "dev_credit_sync_helper_enabled"
+            ? (val ? "Credit Monitoring Helper enabled (Dev Beta) ★" : "Credit Monitoring Helper hidden.")
+            : (val ? "Warning: sync can overwrite manual edits" : "Manual edits protected from sync 🔒");
       await commitLocalEdit(msg);
     } else {
       toast(val ? "Enabled locally." : "Disabled locally.");
@@ -7579,6 +7751,14 @@
         </div>
       </div>
       <div class="m-card" style="padding:10px;gap:8px">
+        <div class="m-card-title" style="font-size:13px"><span>★ Credit Monitoring Helper (Dev)</span><span class="m-pill neutral">Local Only</span></div>
+        <div class="m-row-sub">No free personal Equifax/Experian/TransUnion live API exists (FCRA/business-only). Use the local alert text parser, CSV quick import &amp; monthly check reminder.</div>
+        <div class="m-grid-2">
+          <button type="button" class="m-btn sm ${isDevCreditHelperEnabled() ? "primary" : ""}" id="dev-toggle-credit">Credit Helper: ${isDevCreditHelperEnabled() ? "ON" : "OFF"}</button>
+          ${isDevCreditHelperEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-credit">⚡ Open Helper →</button>` : `<button type="button" class="m-btn sm" id="dev-open-credit-quick">Preview Parser</button>`}
+        </div>
+      </div>
+      <div class="m-card" style="padding:10px;gap:8px">
         <div class="m-card-title" style="font-size:13px"><span>🧩 Smart Forms &amp; Sync Protection</span><span class="m-pill neutral">Overrides</span></div>
         <div class="m-row-sub">Default: forms hide irrelevant fields (installments only show on Pay in 4) and manual edits to synced balances/transactions are protected from overwrite.</div>
         <div class="m-grid-2">
@@ -7630,6 +7810,10 @@
     if (devChkRelayBtn) devChkRelayBtn.onclick = async () => { const info = await fetchMailProxyConfig(); toast(info.enabled ? "Server Mail Relay is ON ✓" : "Server Mail Relay is OFF — toggle it in Server Admin Console (/).", !info.enabled); openDevModeSheet(); };
     const devAllFBtn = document.getElementById("dev-toggle-all-fields");
     if (devAllFBtn) devAllFBtn.onclick = async () => { await setDevFlag("dev_show_all_form_fields", !isDevShowAllFormFields()); openDevModeSheet(); };
+    const devCredBtn = document.getElementById("dev-toggle-credit");
+    if (devCredBtn) devCredBtn.onclick = async () => { await setDevFlag("dev_credit_sync_helper_enabled", !isDevCreditHelperEnabled()); openDevModeSheet(); };
+    const devOpenCred = document.getElementById("dev-open-credit") || document.getElementById("dev-open-credit-quick");
+    if (devOpenCred) devOpenCred.onclick = openCreditSyncHelperSheet;
     const devOwBtn = document.getElementById("dev-toggle-sync-ow");
     if (devOwBtn) devOwBtn.onclick = async () => { await setDevFlag("dev_sync_allow_overwrite_manual", !isDevSyncOverwriteManual()); openDevModeSheet(); };
     document.getElementById("dev-toggle-anger").onclick = () => {
