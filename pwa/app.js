@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.10.0";
+  const PWA_VERSION = "6.10.1";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -816,8 +816,15 @@
     return (hit && hit.value) ? String(hit.value) : "combined";
   }
 
+  function sFlag(k, fallback = "true") {
+    const hit = tbl("settings").find((r) => r.key === k);
+    return hit && hit.value !== undefined && hit.value !== null && String(hit.value) !== ""
+      ? String(hit.value)
+      : fallback;
+  }
+
   function ensureValidTab() {
-    if (["data", "mydata", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
+    if (["data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -6150,6 +6157,7 @@
     if (t === "more") {
       const mMap = {
         settings: "Settings",
+        more_settings: "Advanced & More",
         focus: "Layouts & Tabs",
         data: "Data & Reports",
         appearance: "Appearance",
@@ -6213,7 +6221,7 @@
 
   function openInterfaceSetupWizard() {
     const curMode = state.themeMode || "dark";
-    const curHh = sFlag("feature_joint_enabled") === "false" ? "off" : (sFlag("household_mode") || "local");
+    const curHh = sFlag("feature_joint_enabled") === "false" ? "off" : sFlag("household_mode", "local");
     const themeChoices = [
       ["obsidian", "Clean"], ["robinhood", "Robinhood"], ["apple_frosted", "Apple Frosted"],
       ["catppuccin", "Catppuccin"], ["nord", "Nord Calm"], ["tokyo_night", "Tokyo Night"],
@@ -8974,7 +8982,7 @@
     if (sub === "settings") {
       const sq = (state.settingsSearch || "").trim().toLowerCase();
       const sTerms = sq ? sq.split(/\s+/).filter(Boolean) : [];
-      const curHh = sFlag("feature_joint_enabled") === "false" ? "Solo (Off)" : (sFlag("household_mode") === "online" ? "Online Linked" : sFlag("household_mode") === "both" ? "Local + Online" : "Local");
+      const curHh = sFlag("feature_joint_enabled") === "false" ? "Solo (Off)" : (sFlag("household_mode", "local") === "online" ? "Online Linked" : sFlag("household_mode", "local") === "both" ? "Local + Online" : "Local");
       const curTm = (state.themeMode || "dark") === "light" ? "Light" : "Dark";
       const renderSearchRes = () => {
         if (!sq) return "";
@@ -10066,11 +10074,6 @@
     // Root More tab — Desktop-parity categorized hub with instant search, List/Grid toggle & collapsible zones
     const moreView = readPref("more_view", "list") === "grid" ? "grid" : "list";
     const openZones = new Set(readJsonPref("more_open_zones", ["daily", "money", "tools"]) || []);
-    const sArrM = tbl("settings");
-    const sFlag = (k) => {
-      const hit = sArrM.find((r) => r.key === k);
-      return hit ? String(hit.value) : "true";
-    };
     const showJoint = sFlag("feature_joint_enabled") !== "false";
     const angerOn = readPref("anger_enabled", "0") === "1" || sFlag("feature_anger_enabled") === "true";
     const hunterOn = readPref("hunter_enabled", "0") === "1" || sFlag("feature_hunter_enabled") === "true";
@@ -10796,7 +10799,7 @@
     const jobs = tbl("jobs");
     const subs = tbl("subscriptions");
     const hhOn = sFlag("feature_joint_enabled") !== "false";
-    const hhMode = !hhOn ? "off" : (sFlag("household_mode") || "local");
+    const hhMode = !hhOn ? "off" : sFlag("household_mode", "local");
     const ownerTag = (tname, id) => {
       const sc = scopes.find((s) => s.table_name === tname && String(s.record_id) === String(id));
       if (!sc) return "";

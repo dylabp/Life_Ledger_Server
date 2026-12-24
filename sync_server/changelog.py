@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.10.1",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Hotfix v4.10.1 — Bundle Mobile PWA v6.10.1 (8-Tab Mail Fix & Settings Scope Fix)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.10.1 (/m/) fixing 6/8-tab Mail bounce-back to Today, promoting sFlag() globally to fix Settings/Household/Interface Wizard crashes, and passing full 28-tab / 18-sub-page / 56-theme VM test sweep (0 issues).",
+            "Paired with Finance_manager v6.10.1.",
+        ],
+    },
+    {
         "version": "4.10.0",
         "date": "2026-12-23",
         "channel": "release",
