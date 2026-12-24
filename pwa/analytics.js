@@ -745,6 +745,7 @@
         <div class="m-btn-row" style="margin-top:8px">
           <button type="button" class="m-btn sm" id="btn-md-open-data">🗂 Browse Categories</button>
           <button type="button" class="m-btn sm" id="btn-md-open-analytics">📊 Charts &amp; Analytics</button>
+          <button type="button" class="m-btn sm" id="btn-md-sync-log">📋 Sync Log</button>
         </div>
       </div>
     `;

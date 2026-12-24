@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.11.0";
+  const PWA_VERSION = "6.12.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1247,6 +1247,128 @@
     if (state.screen === "app" && (state.tab === "analytics" || state.tab === "mydata")) render();
   }
 
+  const IMPORTANT_SYNC_TABLES = new Set([
+    "accounts", "transactions", "subscriptions", "goals", "holdings", "paystubs",
+    "spark_entries", "disc_golf_rounds", "runs", "safe_items", "password_items",
+  ]);
+  const IMPORTANT_SYNC_FIELDS = new Set([
+    "balance", "amount", "credit_limit", "target_amount", "current_amount", "shares",
+    "avg_cost", "gross_pay", "net_pay", "total_score", "distance_mi", "ciphertext", "password",
+  ]);
+  function getSyncChangeLog() {
+    try { const arr = JSON.parse(localStorage.getItem("ll_m_sync_log") || "[]"); return Array.isArray(arr) ? arr : []; } catch { return []; }
+  }
+  function pushSyncChangeLog(entry) {
+    try {
+      const arr = getSyncChangeLog();
+      arr.unshift({ at: new Date().toISOString(), ...entry });
+      localStorage.setItem("ll_m_sync_log", JSON.stringify(arr.slice(0, 40)));
+    } catch {}
+  }
+  function _syncNormRow(r) {
+    if (!r || typeof r !== "object") return JSON.stringify(r);
+    const copy = {};
+    Object.keys(r).sort().forEach((k) => {
+      if (k === "updated_at" || k === "last_synced_at") return;
+      copy[k] = r[k];
+    });
+    return JSON.stringify(copy);
+  }
+  function _syncTs(r) {
+    const raw = r && (r.updated_at || r.last_synced_at || r.completed_at || r.created_at || r.date);
+    const ms = raw ? Date.parse(String(raw)) : 0;
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  function smartMergeSnapshots(localSnap, remoteSnap, preferSide = "newer") {
+    const lt = (localSnap && localSnap.tables) || {};
+    const rt = (remoteSnap && remoteSnap.tables) || {};
+    const allNames = new Set([...Object.keys(lt), ...Object.keys(rt)]);
+    const mergedTables = {};
+    let addedFromRemote = 0, addedFromLocal = 0, autoResolved = 0, localWon = 0;
+    const importantOverrides = [];
+    let hasAmbiguous = false;
+
+    allNames.forEach((tn) => {
+      const lArr = Array.isArray(lt[tn]) ? lt[tn] : [];
+      const rArr = Array.isArray(rt[tn]) ? rt[tn] : [];
+      const isSettings = tn === "settings";
+      const keyOf = (row) => isSettings ? `k:${row && row.key}` : (row && row.id != null ? `id:${row.id}` : `j:${_syncNormRow(row)}`);
+      const lMap = new Map();
+      const rMap = new Map();
+      lArr.forEach((r) => lMap.set(keyOf(r), r));
+      rArr.forEach((r) => rMap.set(keyOf(r), r));
+      const out = [];
+      const seen = new Set();
+      rMap.forEach((rRow, k) => {
+        seen.add(k);
+        if (!lMap.has(k)) {
+          out.push(rRow);
+          addedFromRemote++;
+          return;
+        }
+        const lRow = lMap.get(k);
+        if (_syncNormRow(lRow) === _syncNormRow(rRow)) {
+          out.push(rRow);
+          return;
+        }
+        // Row differs on both sides — compare timestamps & importance
+        const lTs = _syncTs(lRow), rTs = _syncTs(rRow);
+        const winner = preferSide === "local" ? "local" : preferSide === "remote" ? "remote" : (lTs && rTs && lTs !== rTs ? (lTs > rTs ? "local" : "remote") : "local");
+        const diffs = [];
+        const fKeys = new Set([...Object.keys(lRow || {}), ...Object.keys(rRow || {})]);
+        fKeys.forEach((fk) => {
+          if (fk === "updated_at" || fk === "last_synced_at") return;
+          if (JSON.stringify(lRow[fk]) !== JSON.stringify(rRow[fk])) {
+            diffs.push({ field: fk, local: lRow[fk], remote: rRow[fk] });
+          }
+        });
+        const isImpTable = IMPORTANT_SYNC_TABLES.has(tn);
+        const isImpField = diffs.some((d) => IMPORTANT_SYNC_FIELDS.has(d.field));
+        const tsAmbiguous = !(lTs && rTs && Math.abs(lTs - rTs) > 1000);
+        if (winner === "local") localWon++;
+        if (isImpTable && isImpField) {
+          importantOverrides.push({
+            table: tn,
+            id: isSettings ? rRow.key : rRow.id,
+            label: String(lRow.name || rRow.name || lRow.merchant || rRow.merchant || lRow.title || rRow.title || `${tn} #${rRow.id || ""}`),
+            winner,
+            ambiguous: tsAmbiguous,
+            diffs: diffs.slice(0, 4),
+            overridden_backup: winner === "local" ? rRow : lRow,
+          });
+          if (tsAmbiguous) hasAmbiguous = true;
+        } else {
+          autoResolved++;
+        }
+        out.push(winner === "local" ? lRow : rRow);
+      });
+      lMap.forEach((lRow, k) => {
+        if (!seen.has(k)) {
+          out.push(lRow);
+          addedFromLocal++;
+        }
+      });
+      mergedTables[tn] = out;
+    });
+
+    const schemaV = Math.max(Number(localSnap && localSnap.schema_version || 0), Number(remoteSnap && remoteSnap.schema_version || 0)) || LOCAL_SCHEMA_VERSION;
+    const summaryParts = [];
+    if (addedFromRemote) summaryParts.push(`+${addedFromRemote} from server`);
+    if (addedFromLocal) summaryParts.push(`+${addedFromLocal} kept local`);
+    if (autoResolved) summaryParts.push(`${autoResolved} minor updated`);
+    if (importantOverrides.length) summaryParts.push(`${importantOverrides.length} important backed up`);
+    return {
+      merged: { ...(remoteSnap || {}), schema_version: schemaV, tables: mergedTables },
+      addedFromRemote,
+      addedFromLocal,
+      autoResolved,
+      localWon,
+      importantOverrides,
+      hasAmbiguous,
+      summary: summaryParts.length ? summaryParts.join(" • ") : "Already in sync",
+    };
+  }
+
   async function pullLatestFromServer({ force = false, silent = false } = {}) {
     if (!state.auth || !state.auth.token || !Crypto.isUnlocked()) return false;
     state.syncBusy = true;
@@ -1261,13 +1383,6 @@
         return false;
       }
       const remoteRev = Number(res.latest_rev || res.blob.rev || 0);
-      if (!force && state.dirty && remoteRev > state.localRev) {
-        state.syncState = "conflict";
-        state.conflictRemoteRev = remoteRev;
-        state.syncMsg = `Conflict: server r${remoteRev} vs local edits on r${state.localRev}.`;
-        showConflictSheet(remoteRev);
-        return false;
-      }
       if (!force && !state.dirty && state.snapshot && remoteRev === state.localRev) {
         state.auth.last_sync_at = new Date().toISOString();
         await Store.setAuth(state.auth);
@@ -1276,6 +1391,49 @@
         return true;
       }
       const dec = await Crypto.decryptBlob(res.blob, { user_id: state.auth.user_id, blob_type: "snapshot" });
+      if (!force && state.dirty && state.snapshot && remoteRev > state.localRev) {
+        // Smart auto-merge: combine non-conflicting changes silently, back up & log overrides,
+        // and only prompt if an important financial/security field has an ambiguous clash!
+        const prevLocalRev = state.localRev;
+        const m = smartMergeSnapshots(state.snapshot, dec, "newer");
+        try { localStorage.setItem("ll_m_pre_merge_backup_meta", JSON.stringify({ at: new Date().toISOString(), remoteRev, localRev: prevLocalRev, summary: m.summary })); } catch {}
+        try {
+          if (Store.setPreMergeBackup && Crypto.encryptBlob) {
+            const bakEnc = await Crypto.encryptBlob(state.snapshot, { user_id: state.auth.user_id, blob_type: "pre_merge_backup", rev: prevLocalRev });
+            await Store.setPreMergeBackup(bakEnc);
+          }
+        } catch {}
+        if (m.hasAmbiguous) {
+          pushSyncChangeLog({ remoteRev, localRev: prevLocalRev, action: "prompted", summary: m.summary, overrides: m.importantOverrides });
+          state.syncState = "conflict";
+          state.conflictRemoteRev = remoteRev;
+          state.lastMergePreview = m;
+          state.syncMsg = `Needs review: ${m.importantOverrides.filter((o) => o.ambiguous).length} important override(s) vs r${remoteRev}.`;
+          showConflictSheet(remoteRev);
+          return false;
+        }
+        state.snapshot = m.merged;
+        state.localRev = remoteRev;
+        await saveEncryptedLocalSnapshot();
+        pushSyncChangeLog({ remoteRev, localRev: prevLocalRev, action: "auto_merged", summary: m.summary, overrides: m.importantOverrides });
+        let pushed = true;
+        if (m.addedFromLocal > 0 || m.localWon > 0) {
+          state.syncBusy = false;
+          pushed = await pushLocalToServer({ overwrite: true, silent: true });
+        } else {
+          state.dirty = false;
+          await clearPendingOps();
+          state.auth.last_rev = remoteRev;
+          state.auth.last_sync_at = new Date().toISOString();
+          await Store.setAuth(state.auth);
+          state.syncState = "ok";
+          state.syncMsg = `Merged r${remoteRev}`;
+        }
+        if (!silent || m.importantOverrides.length) {
+          toast(`Auto-merged (${m.summary})${m.importantOverrides.length ? " — backed up!" : " ✓"}`);
+        }
+        return pushed;
+      }
       const remSchema = Number(dec && dec.schema_version || 0);
       if (remSchema && remSchema !== LOCAL_SCHEMA_VERSION) {
         state.versionWarning = remSchema > LOCAL_SCHEMA_VERSION
@@ -1348,10 +1506,13 @@
       if (err.status === 401) { await handleRevokedSession(); return false; }
       if (err.status === 409) {
         const remoteRev = Number((err.data && err.data.latest_rev) || 0);
+        // Attempt smart auto-merge before bothering the user!
+        state.syncBusy = false;
+        const mergedOk = await pullLatestFromServer({ force: false, silent });
+        if (mergedOk) return true;
         state.syncState = "conflict";
         state.conflictRemoteRev = remoteRev;
-        state.syncMsg = `Conflict with server r${remoteRev}.`;
-        showConflictSheet(remoteRev);
+        state.syncMsg = `Needs review with server r${remoteRev}.`;
         return false;
       }
       state.syncState = navigator.onLine ? "err" : "offline";
@@ -1419,30 +1580,101 @@
     if (state.screen === "app") safeBgRender();
   }
 
+  function _fmtSyncVal(field, val) {
+    if (field === "ciphertext" || field === "password") return "(encrypted)";
+    const s = String(val);
+    return s.length > 48 ? s.slice(0, 48) + "…" : s;
+  }
+
+  function openSyncChangeLogSheet() {
+    const log = getSyncChangeLog();
+    let bakMeta = null;
+    try { bakMeta = JSON.parse(localStorage.getItem("ll_m_pre_merge_backup_meta") || "null"); } catch {}
+    openSheet(`
+      <h3>📋 Sync Change Log</h3>
+      <div class="m-muted" style="font-size:12px">Smart merge keeps non-conflicting edits automatically, backs up overridden data, and records changes here so you can review or recover anytime.</div>
+      ${bakMeta ? `<div class="m-banner ok" style="font-size:11.5px">Latest encrypted pre-merge backup: <strong>${esc(String(bakMeta.at || "").slice(0, 16).replace("T", " "))} UTC</strong> (r${esc(bakMeta.localRev)} vs r${esc(bakMeta.remoteRev)})</div>` : ""}
+      ${log.length ? `<div style="display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow-y:auto">
+        ${log.slice(0, 25).map((e) => {
+          const badge = e.action === "auto_merged" ? "Auto-merged" : e.action === "user_auto_merged" ? "Merged" : "Prompted";
+          const ov = Array.isArray(e.overrides) ? e.overrides : [];
+          return `<div class="m-card" style="padding:10px;font-size:11.5px;gap:4px">
+            <div class="m-row" style="padding:0;border-bottom:none"><strong>${esc(badge)} (r${esc(e.localRev)} ↔ r${esc(e.remoteRev)})</strong><span class="m-muted">${esc(String(e.at || "").slice(0, 16).replace("T", " "))}</span></div>
+            <div class="m-muted">${esc(e.summary || "—")}</div>
+            ${ov.slice(0, 5).map((o) => `<div style="padding-top:3px;border-top:1px solid var(--border)"><strong>${esc(o.table)}: ${esc(o.label)}</strong> <span class="m-muted">(kept ${esc(o.winner)})</span>${(o.diffs || []).map((d) => `<div class="m-muted">${esc(d.field)}: phone <code>${esc(_fmtSyncVal(d.field, d.local))}</code> vs srv <code>${esc(_fmtSyncVal(d.field, d.remote))}</code></div>`).join("")}</div>`).join("")}
+          </div>`;
+        }).join("")}
+      </div>` : `<div class="m-card" style="padding:12px;font-size:12px"><span class="m-muted">No auto-merges or overrides logged yet on this device.</span></div>`}
+      <div class="m-btn-row">
+        <button type="button" class="m-btn primary sm" id="btn-scl-export-bak">⬇ Export Pre-Merge Backup</button>
+        ${log.length ? `<button type="button" class="m-btn danger sm" id="btn-scl-clear">Clear Log</button>` : ""}
+      </div>
+      <button type="button" class="m-btn sm" id="btn-scl-close">Close</button>
+    `);
+    document.getElementById("btn-scl-close").onclick = closeSheet;
+    const clrBtn = document.getElementById("btn-scl-clear");
+    if (clrBtn) clrBtn.onclick = () => { try { localStorage.removeItem("ll_m_sync_log"); } catch {} closeSheet(); toast("Sync log cleared ✓"); };
+    const expBtn = document.getElementById("btn-scl-export-bak");
+    if (expBtn) expBtn.onclick = async () => {
+      try {
+        if (!Store.getPreMergeBackup) return toast("Pre-merge backup unavailable.", true);
+        const enc = await Store.getPreMergeBackup();
+        if (!enc) return toast("No pre-merge backup stored yet.");
+        if (!Crypto.isUnlocked()) return toast("Unlock your vault first to decrypt the backup.", true);
+        const dec = await Crypto.decryptBlob(enc, { user_id: state.auth.user_id, blob_type: "pre_merge_backup" });
+        const jsonStr = JSON.stringify(dec, null, 2);
+        const blob = new Blob([jsonStr], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `lifeledger-pre-merge-backup-${todayISO()}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        toast("Exported pre-merge backup ✓");
+      } catch (err) { toast(err.message || "Failed to export backup.", true); }
+    };
+  }
+
   function showConflictSheet(remoteRev) {
     const localSync = (state.auth && state.auth.last_sync_at) ? String(state.auth.last_sync_at).slice(0, 16).replace("T", " ") + " UTC" : "—";
+    const mp = state.lastMergePreview;
+    const ambList = (mp && Array.isArray(mp.importantOverrides)) ? mp.importantOverrides.filter((o) => o.ambiguous) : [];
     openSheet(`
-      <h3>⚠️ Sync Conflict Detected</h3>
-      <div class="m-banner warn">Nothing has been overwritten yet. Another device pushed a newer snapshot while this phone had unsynced changes.</div>
-      <div class="m-card" style="padding:10px;font-size:12px;gap:4px">
+      <h3>⚠️ Important Change Needs Review</h3>
+      <div class="m-banner warn">Minor edits were auto-merged safely, but <strong>${ambList.length || "1+"} important record(s)</strong> changed on both this phone and the server without a clear newer timestamp. A backup of your phone copy has already been logged.</div>
+      ${ambList.length ? `<div class="m-card" style="padding:10px;font-size:11.5px;gap:5px;max-height:180px;overflow-y:auto">
+        ${ambList.slice(0, 8).map((o) => `<div><strong>${esc(o.table)}: ${esc(o.label)}</strong>${o.diffs.map((d) => `<div class="m-muted">${esc(d.field)}: phone <code>${esc(_fmtSyncVal(d.field, d.local))}</code> vs server <code>${esc(_fmtSyncVal(d.field, d.remote))}</code></div>`).join("")}</div>`).join("")}
+      </div>` : `<div class="m-card" style="padding:10px;font-size:12px;gap:4px">
         <div class="m-row" style="padding:4px 0"><span class="m-muted">This Phone Base Rev</span><strong>r${esc(state.localRev)} (${state.pendingQueue.length} pending edit${state.pendingQueue.length === 1 ? "" : "s"})</strong></div>
         <div class="m-row" style="padding:4px 0"><span class="m-muted">Server Latest Rev</span><strong>r${esc(remoteRev)}</strong></div>
         <div class="m-row" style="padding:4px 0"><span class="m-muted">Last Synced</span><strong>${esc(localSync)}</strong></div>
-      </div>
-      <div class="m-muted" style="font-size:11.5px">Private record contents stay hidden until you unlock with your passphrase below.</div>
-      <div id="cf-diff-area" class="hidden"></div>
+      </div>`}
+      ${mp ? `<button type="button" class="m-btn primary" id="cf-auto-merge">✨ Keep Newer &amp; Back Up Overridden</button>` : ""}
       <div class="m-btn-row">
-        <button type="button" class="m-btn primary" id="cf-use-srv">Keep Server (r${esc(remoteRev)})</button>
+        <button type="button" class="m-btn ${mp ? "" : "primary"}" id="cf-use-srv">Keep Server (r${esc(remoteRev)})</button>
         <button type="button" class="m-btn danger" id="cf-keep-mine">Keep This Phone</button>
       </div>
+      <div id="cf-diff-area" class="hidden"></div>
       <button type="button" class="m-btn sm" id="cf-inspect">🔍 Unlock &amp; Compare Details</button>
       <button type="button" class="m-btn sm" id="cf-export">⬇ Export Local JSON First</button>
       <button type="button" class="m-btn sm" id="cf-close">Decide Later</button>
     `);
     document.getElementById("cf-export").onclick = exportDecryptedBackup;
     document.getElementById("cf-close").onclick = closeSheet;
-    document.getElementById("cf-use-srv").onclick = async () => { closeSheet(); await pullLatestFromServer({ force: true }); };
-    document.getElementById("cf-keep-mine").onclick = async () => { closeSheet(); await pushLocalToServer({ overwrite: true }); };
+    const autoBtn = document.getElementById("cf-auto-merge");
+    if (autoBtn && mp) {
+      autoBtn.onclick = async () => {
+        closeSheet();
+        state.snapshot = mp.merged;
+        state.localRev = remoteRev;
+        state.lastMergePreview = null;
+        await saveEncryptedLocalSnapshot();
+        pushSyncChangeLog({ remoteRev, localRev: state.localRev, action: "user_auto_merged", summary: mp.summary, overrides: mp.importantOverrides });
+        const ok = await pushLocalToServer({ overwrite: true, silent: true });
+        if (ok) toast(`Auto-merged (${mp.summary}) — overridden values backed up in Sync Log! ✓`);
+      };
+    }
+    document.getElementById("cf-use-srv").onclick = async () => { closeSheet(); state.lastMergePreview = null; await pullLatestFromServer({ force: true }); };
+    document.getElementById("cf-keep-mine").onclick = async () => { closeSheet(); state.lastMergePreview = null; await pushLocalToServer({ overwrite: true }); };
     document.getElementById("cf-inspect").onclick = async () => {
       const area = document.getElementById("cf-diff-area");
       area.classList.remove("hidden");
@@ -12808,6 +13040,8 @@
     if (mdOpenData) mdOpenData.onclick = () => { state.prevTab = "mydata"; state.tab = "data"; render(); window.scrollTo(0, 0); };
     const mdOpenAn = document.getElementById("btn-md-open-analytics");
     if (mdOpenAn) mdOpenAn.onclick = () => { state.prevTab = "mydata"; state.tab = "analytics"; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); };
+    const mdSyncLog = document.getElementById("btn-md-sync-log");
+    if (mdSyncLog) mdSyncLog.onclick = openSyncChangeLogSheet;
     const mdClearDrafts = document.getElementById("btn-md-clear-drafts");
     if (mdClearDrafts) mdClearDrafts.onclick = () => {
       let cleared = 0;

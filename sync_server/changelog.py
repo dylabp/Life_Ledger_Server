@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.12.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.12.0 — Bundle Mobile PWA v6.12.0 (Smart Auto-Merge, Encrypted Pre-Merge Backups & Sync Log)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.12.0 (/m/) with smart row-level auto-merge, encrypted IndexedDB pre-merge backups (zero plaintext), redacted conflict field diffs, and a Sync Change Log viewer inside My Data & Storage.",
+            "Paired with Finance_manager v6.12.0.",
+        ],
+    },
+    {
         "version": "4.11.0",
         "date": "2026-12-23",
         "channel": "release",
