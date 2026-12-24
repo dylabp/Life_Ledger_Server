@@ -39,7 +39,8 @@ except Exception as _exc:
     _IMPORT_ERROR = str(_exc)
 
 _KEY_LOCK = threading.Lock()
-_DEFAULT_SUBJECT = "mailto:admin@lifeledger.local"
+# Apple APNs (web.push.apple.com) strictly rejects `.local` mailto subjects (HTTP 400 BadJwtToken).
+_DEFAULT_SUBJECT = "https://github.com/dylabp/Life_Ledger_Server"
 
 
 def _now_iso() -> str:
@@ -52,7 +53,7 @@ def is_installed() -> bool:
 
 def get_vapid_subject() -> str:
     subj = (os.environ.get("VAPID_SUBJECT") or "").strip()
-    if subj.startswith(("mailto:", "https://")):
+    if subj.startswith(("mailto:", "https://")) and not subj.lower().endswith(".local"):
         return subj
     return _DEFAULT_SUBJECT
 
@@ -266,7 +267,12 @@ def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payloa
         safe_payload["body"] = safe_payload["body"][:80]
         encoded = json.dumps(safe_payload)
     payload_len = len(encoded.encode("utf-8"))
-    claims = {"sub": get_vapid_subject()}
+    vapid_obj = None
+    if Vapid is not None:
+        try:
+            vapid_obj = Vapid.from_pem(priv_pem.encode("ascii"))
+        except Exception:
+            vapid_obj = None
     sent = 0
     failed = 0
     pruned = 0
@@ -277,12 +283,14 @@ def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payloa
             "endpoint": row["endpoint"],
             "keys": {"p256dh": row["p256dh"], "auth": row["auth"]},
         }
+        # Fresh claims dict per subscription: pywebpush mutates `vapid_claims` in place (aud/exp).
+        per_claims = {"sub": get_vapid_subject()}
         try:
             webpush(
                 subscription_info=sub_info,
                 data=encoded,
-                vapid_private_key=priv_pem,
-                vapid_claims=claims,
+                vapid_private_key=vapid_obj if vapid_obj is not None else priv_pem,
+                vapid_claims=per_claims,
                 ttl=3600,
                 timeout=8,
             )
@@ -292,23 +300,43 @@ def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payloa
                 (ts, int(row["id"])),
             )
         except WebPushException as exc:
-            status = getattr(getattr(exc, "response", None), "status_code", None)
+            resp = getattr(exc, "response", None)
+            status = getattr(resp, "status_code", None)
+            body_txt = ""
+            try:
+                if resp is not None and getattr(resp, "text", None):
+                    body_txt = str(resp.text).strip().replace("\n", " ")[:140]
+            except Exception:
+                body_txt = ""
             if status in (404, 410):
                 conn.execute("DELETE FROM push_subscriptions WHERE id = ?", (int(row["id"]),))
                 pruned += 1
+                last_err = f"Push subscription expired (HTTP {status}) — please re-enable Closed-App Push."
             else:
                 failed += 1
-                msg = str(exc)[:180]
-                last_err = msg
-                conn.execute("UPDATE push_subscriptions SET last_error = ? WHERE id = ?", (msg, int(row["id"])))
+                msg = f"Push rejected (HTTP {status or '?'})" + (f": {body_txt}" if body_txt else f": {str(exc)[:140]}")
+                last_err = msg[:220]
+                conn.execute("UPDATE push_subscriptions SET last_error = ? WHERE id = ?", (last_err, int(row["id"])))
         except Exception as exc:
             failed += 1
-            msg = str(exc)[:180]
+            msg = str(exc)[:220]
             last_err = msg
             conn.execute("UPDATE push_subscriptions SET last_error = ? WHERE id = ?", (msg, int(row["id"])))
     # Estimate real network wire bytes (encrypted body + HTTP/2 + VAPID JWT headers ~1.2 KB per push)
     wire_bytes = sent * (payload_len + 1200)
-    return {"ok": sent > 0 or (failed == 0 and pruned == 0), "sent": sent, "failed": failed, "pruned": pruned, "payload_bytes": sent * payload_len, "wire_bytes": wire_bytes, "last_error": last_err}
+    ok = sent > 0 or (failed == 0 and pruned == 0)
+    out: dict[str, Any] = {
+        "ok": ok,
+        "sent": sent,
+        "failed": failed,
+        "pruned": pruned,
+        "payload_bytes": sent * payload_len,
+        "wire_bytes": wire_bytes,
+        "last_error": last_err,
+    }
+    if not ok:
+        out["error"] = last_err or "Push delivery failed."
+    return out
 
 
 def send_push_to_user(conn, data_dir: Path | str, user_id: int, payload: dict[str, Any], max_payload_bytes: int = 512) -> dict[str, Any]:

@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "4.19.0"
+SERVER_VERSION = "4.20.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -436,6 +436,31 @@ class SyncStore:
                     updated_at TEXT NOT NULL
                 )"""
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS ingest_tokens (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    label TEXT NOT NULL DEFAULT 'iPhone Shortcut',
+                    token_hash TEXT NOT NULL UNIQUE,
+                    token_prefix TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    last_used_at TEXT DEFAULT '',
+                    revoked_at TEXT DEFAULT '',
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS shortcut_inbox (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'generic',
+                    source TEXT NOT NULL DEFAULT 'ios_shortcut',
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_shortcut_inbox_user ON shortcut_inbox(user_id, id)")
             ts_seed = now_iso()
             for rdef in DEFAULT_SYSTEM_ROLES:
                 conn.execute(
@@ -810,6 +835,108 @@ class SyncStore:
         }
 
     # --- Custom Roles & Granular RBAC ---
+
+    # --- iOS Shortcuts / Webhook Ingest Queue (Temporary, Purged on Client Import) ---
+
+    def create_ingest_token(self, conn: sqlite3.Connection, user_id: int, label: str = "iPhone Shortcut") -> dict[str, Any]:
+        lbl = str(label or "iPhone Shortcut").strip()[:60] or "iPhone Shortcut"
+        raw = "llsc_" + secrets.token_urlsafe(24)
+        th = hash_token(raw)
+        pref = raw[:12]
+        ts = now_iso()
+        cur = conn.execute(
+            """INSERT INTO ingest_tokens (user_id, label, token_hash, token_prefix, created_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (int(user_id), lbl, th, pref, ts),
+        )
+        self.log_event(conn, "ingest_token_created", int(user_id), int(user_id), lbl)
+        return {"id": int(cur.lastrowid), "label": lbl, "token": raw, "token_prefix": pref, "created_at": ts}
+
+    def list_ingest_tokens(self, conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """SELECT id, label, token_prefix, created_at, last_used_at, revoked_at
+               FROM ingest_tokens WHERE user_id = ? AND revoked_at = '' ORDER BY id DESC""",
+            (int(user_id),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def revoke_ingest_token(self, conn: sqlite3.Connection, user_id: int, token_id: int) -> bool:
+        rc = conn.execute(
+            "UPDATE ingest_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at = ''",
+            (now_iso(), int(token_id), int(user_id)),
+        )
+        return int(rc.rowcount or 0) > 0
+
+    def verify_ingest_token(self, conn: sqlite3.Connection, raw_token: str) -> int | None:
+        raw = str(raw_token or "").strip()
+        if not raw.startswith("llsc_") or len(raw) < 20:
+            return None
+        row = conn.execute(
+            """SELECT it.id, it.user_id FROM ingest_tokens it
+               JOIN users u ON u.id = it.user_id
+               WHERE it.token_hash = ? AND it.revoked_at = '' AND u.status = 'approved' AND u.is_banned = 0""",
+            (hash_token(raw),),
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute("UPDATE ingest_tokens SET last_used_at = ? WHERE id = ?", (now_iso(), int(row["id"])))
+        return int(row["user_id"])
+
+    def enqueue_shortcut_items(self, conn: sqlite3.Connection, user_id: int, kind: str, items: list[dict[str, Any]], source: str = "ios_shortcut") -> list[int]:
+        allowed_kinds = {"health", "transaction", "medication", "reminder", "note", "shift", "gig", "workout", "generic"}
+        k = str(kind or "generic").strip().lower()
+        if k not in allowed_kinds:
+            k = "generic"
+        src = str(source or "ios_shortcut").strip()[:40] or "ios_shortcut"
+        ts = now_iso()
+        ids: list[int] = []
+        for obj in items[:50]:
+            if not isinstance(obj, dict):
+                continue
+            item_k = str(obj.get("kind") or k).strip().lower()
+            if item_k not in allowed_kinds:
+                item_k = k
+            raw_json = json.dumps(obj)
+            if len(raw_json.encode("utf-8")) > 32768:
+                raise ValueError("Single Shortcut item exceeds 32 KB limit.")
+            cur = conn.execute(
+                "INSERT INTO shortcut_inbox (user_id, kind, source, payload_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                (int(user_id), item_k, src, raw_json, ts),
+            )
+            ids.append(int(cur.lastrowid))
+        # Cap inbox at 500 items per user (prune oldest)
+        conn.execute(
+            """DELETE FROM shortcut_inbox WHERE user_id = ? AND id NOT IN (
+                   SELECT id FROM shortcut_inbox WHERE user_id = ? ORDER BY id DESC LIMIT 500
+               )""",
+            (int(user_id), int(user_id)),
+        )
+        return ids
+
+    def list_shortcut_inbox(self, conn: sqlite3.Connection, user_id: int, limit: int = 200) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            "SELECT id, kind, source, payload_json, created_at FROM shortcut_inbox WHERE user_id = ? ORDER BY id ASC LIMIT ?",
+            (int(user_id), max(1, min(500, int(limit)))),
+        ).fetchall()
+        out = []
+        for r in rows:
+            try:
+                pl = json.loads(r["payload_json"] or "{}")
+            except Exception:
+                pl = {}
+            out.append({"id": int(r["id"]), "kind": r["kind"], "source": r["source"], "payload": pl, "created_at": r["created_at"]})
+        return out
+
+    def ack_shortcut_inbox(self, conn: sqlite3.Connection, user_id: int, item_ids: list[int] | None = None) -> int:
+        if item_ids is None:
+            rc = conn.execute("DELETE FROM shortcut_inbox WHERE user_id = ?", (int(user_id),))
+            return int(rc.rowcount or 0)
+        clean = [int(i) for i in item_ids if str(i).isdigit()]
+        if not clean:
+            return 0
+        ph = ",".join("?" for _ in clean)
+        rc = conn.execute(f"DELETE FROM shortcut_inbox WHERE user_id = ? AND id IN ({ph})", [int(user_id), *clean])
+        return int(rc.rowcount or 0)
 
     def _normalize_role_slug(self, raw: str) -> str:
         import re as _re
@@ -1787,6 +1914,8 @@ class SyncStore:
                 "push_subscriptions": int(conn.execute("DELETE FROM push_subscriptions WHERE user_id = ?", (uid,)).rowcount or 0),
                 "push_schedules": int(conn.execute("DELETE FROM push_schedules WHERE user_id = ?", (uid,)).rowcount or 0),
                 "push_usage": int(conn.execute("DELETE FROM push_usage_daily WHERE user_id = ?", (uid,)).rowcount or 0),
+                "ingest_tokens": int(conn.execute("DELETE FROM ingest_tokens WHERE user_id = ?", (uid,)).rowcount or 0),
+                "shortcut_inbox": int(conn.execute("DELETE FROM shortcut_inbox WHERE user_id = ?", (uid,)).rowcount or 0),
                 "archives": int(conn.execute("DELETE FROM archived_vaults WHERE user_id = ?", (uid,)).rowcount or 0) if include_archives else 0,
                 "user": int(conn.execute("DELETE FROM users WHERE id = ?", (uid,)).rowcount or 0),
             }

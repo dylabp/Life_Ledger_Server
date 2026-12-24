@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.19.0";
+  const PWA_VERSION = "6.20.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -6946,6 +6946,7 @@
         account: "Account & Security",
         gig_work: "Gig Work",
         server_admin: "Server Admin",
+      shortcuts: "iPhone Shortcuts",
         adv_prefs: "Advanced Preferences",
         help: "Help & Import Guides",
         notes: "Notes",
@@ -9967,7 +9968,8 @@
       { id: "mydata", attr: 'data-m-tab="mydata"', ico: "💽", title: "My Data & Storage", sub: "Breakdown, cache locations, backups & cloud quota", kws: "my data storage indexeddb localstorage cache backups quota space breakdown" },
       { id: "household", attr: 'id="btn-more-joint"', ico: "👥", title: "Household & Shared", sub: "Solo / Local members / Linked online accounts", kws: "household joint shared family partner split linked accounts same server" },
       { id: "more_settings", attr: 'data-more-sub="more_settings"', ico: "⚙", title: "Advanced & More Settings", sub: "All deeper controls, Plaid, Gig presets, Courses & Admin", kws: "advanced more settings developer admin plaid gig spark courses people start fresh" },
-      ...(isServerAdmin() ? [{ id: "server_admin", attr: 'data-more-sub="server_admin"', ico: "🛠", title: "Server Updates & Admin", sub: "Update server, branches, restart & relay", kws: "admin server update updater git pull branch beta alpha master cloud zip package restart rollback mail relay mobile access block" }] : []),
+      ...(isServerAdmin() ? [{ id: "server_admin", attr: 'data-more-sub="server_admin"', ico: "🛠", title: "Server Updates & Admin", sub: "Update server, branches, restart & relay", kws: "admin server update updater git pull branch beta alpha master cloud zip package restart rollback mail relay mobile access block roles permissions mod" }] : []),
+      { id: "shortcuts", attr: 'data-more-sub="shortcuts"', ico: "⚡", title: "iPhone Shortcuts & Apple Health", sub: "Auto-sync Health, Apple Pay, Siri & XML import", kws: "ios iphone shortcuts apple health healthkit export xml apple pay wallet transaction siri action button webhook token automation sleep steps weight workouts shift gig" },
       { id: "gig_work", attr: 'data-more-sub="gig_work"', ico: "🚗", title: "Gig Work & Presets", sub: `${getMobileGigPlatforms().filter((p) => p.enabled).length} platform(s) • Spark, DoorDash, Instacart…`, kws: "gig spark walmart doordash instacart uber lyft grubhub amazon flex shipt stride mileage pay tips preset sunday daily custom days reminder" },
       { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Free • Plaid)", sub: "Free auto bank sync ($0/mo, no certs) & transfers", kws: "plaid bank sync automatic free trial proxy access token connect bank chase capital one amex credit card pending posted transfer matching teller deprecated" },
       { id: "adv_prefs", attr: 'data-more-sub="adv_prefs"', ico: "🎛", title: "App Behavior & Preferences", sub: "Startup tab, currency, privacy mask & reset", kws: "startup default tab currency privacy mask hide balances auto push auto sync resume fab header nav labels spark reminder reset" },
@@ -10002,6 +10004,11 @@
           <button type="button" class="m-menu-row" data-more-sub="bank_sync">
             <span class="m-menu-ico">🏦</span>
             <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Free • Plaid)</div><div class="m-menu-sub">$0/mo Plaid Trial Plan • Connect banks &amp; cards</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="shortcuts">
+            <span class="m-menu-ico">⚡</span>
+            <span class="m-menu-main"><div class="m-menu-title">iPhone Shortcuts &amp; Apple Health</div><div class="m-menu-sub">Sync Health, Apple Pay, Siri, Shifts &amp; import export.xml</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           ${isServerAdmin() ? `<button type="button" class="m-menu-row" data-more-sub="server_admin">
@@ -10903,6 +10910,14 @@
             <button type="button" class="m-btn danger sm" id="btn-more-del-account">⚠ Delete Account &amp; Wipe Sync Data</button>
           </div>
         </details>`;
+    }
+
+    if (sub === "shortcuts") {
+      if (window.MobileShortcutsHub) {
+        window._llRefreshShortcuts = () => window.MobileShortcutsHub.refresh(state, api, safeBgRender);
+        return `${backToSettings}${window.MobileShortcutsHub.render(state)}`;
+      }
+      return `${backToSettings}<div class="m-card"><div class="m-row-sub">Shortcuts Hub unavailable.</div></div>`;
     }
 
     if (sub === "server_admin") {
@@ -13714,6 +13729,26 @@
         loadMobileServerAdmin(false);
         return;
       }
+      if (window.MobileShortcutsHub && window.MobileShortcutsHub.handleClick(target, {
+        state,
+        api,
+        tbl,
+        upsert: (tableName, obj) => {
+          if (!state.snapshot) state.snapshot = { tables: {} };
+          if (!state.snapshot.tables) state.snapshot.tables = {};
+          if (!Array.isArray(state.snapshot.tables[tableName])) state.snapshot.tables[tableName] = [];
+          const arr = state.snapshot.tables[tableName];
+          if (obj.id != null) {
+            const idx = arr.findIndex((r) => String(r.id) === String(obj.id));
+            if (idx >= 0) { arr[idx] = { ...arr[idx], ...obj }; return; }
+          }
+          const maxId = arr.reduce((m, r) => Math.max(m, Number(r.id || 0) || 0), 0);
+          arr.push({ ...obj, id: obj.id != null ? obj.id : maxId + 1 });
+        },
+        saveLocal: () => saveEncryptedLocalSnapshot(),
+        toast,
+        rerender: safeBgRender,
+      })) return;
       if (window.MobileServerAdmin && window.MobileServerAdmin.handleClick(target, { state, api, toast, rerender: safeBgRender })) return;
       if (target.closest("#btn-m-srv-check")) { loadMobileServerAdmin(true); return; }
       if (target.closest("#btn-m-srv-restart")) { triggerMobileServerRestart(); return; }
@@ -14067,6 +14102,29 @@
       if (window.MobileServerAdmin && t && window.MobileServerAdmin.handleChange(t, { state, api, toast, rerender: safeBgRender })) return;
       if (t && t.id === "sel-m-mail-folder") { state.mailFolder = t.value; refreshMobileMail(); return; }
       if (t && t.id === "m-srv-zip-input" && t.files && t.files[0]) { handleMobileServerZipUpload(t.files[0]); return; }
+      if (t && t.id === "inp-m-health-xml" && t.files && t.files[0] && window.MobileShortcutsHub) {
+        window.MobileShortcutsHub.importAppleHealthXml(
+          t.files[0],
+          (tableName, obj) => {
+            if (!state.snapshot) state.snapshot = { tables: {} };
+            if (!state.snapshot.tables) state.snapshot.tables = {};
+            if (!Array.isArray(state.snapshot.tables[tableName])) state.snapshot.tables[tableName] = [];
+            const arr = state.snapshot.tables[tableName];
+            if (obj.id != null) {
+              const idx = arr.findIndex((r) => String(r.id) === String(obj.id));
+              if (idx >= 0) { arr[idx] = { ...arr[idx], ...obj }; return; }
+            }
+            const maxId = arr.reduce((m, r) => Math.max(m, Number(r.id || 0) || 0), 0);
+            arr.push({ ...obj, id: obj.id != null ? obj.id : maxId + 1 });
+          },
+          tbl,
+          () => saveEncryptedLocalSnapshot(),
+          toast,
+          safeBgRender,
+          state
+        );
+        return;
+      }
     });
     document.addEventListener("input", (e) => {
       const t = e.target;

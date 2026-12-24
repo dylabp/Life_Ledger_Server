@@ -844,6 +844,8 @@ def make_handler(
                         raw_path = "/api/plaid-proxy/[redacted]"
                     elif raw_path.startswith("/api/mail-proxy/"):
                         raw_path = "/api/mail-proxy/[redacted]"
+                    elif raw_path.startswith("/sync/v1/ingest"):
+                        raw_path = "/sync/v1/ingest/[redacted]"
                     code = int(getattr(self, "_last_status", 0) or 0)
                     # Don't self-spam the security feed with its own polling endpoint
                     if raw_path != "/sync/v1/admin/security" or code >= 400:
@@ -1595,6 +1597,25 @@ def make_handler(
                         "push_usage": store.get_push_usage_summary(conn),
                         "scheduler": push_sched_mod.get_scheduler_meta(),
                     })
+                    return
+
+                if path == "/sync/v1/shortcuts/tokens":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    inbox_cnt = int(conn.execute("SELECT COUNT(*) FROM shortcut_inbox WHERE user_id = ?", (int(sess["user_id"]),)).fetchone()[0])
+                    self._send_json({
+                        "tokens": store.list_ingest_tokens(conn, sess["user_id"]),
+                        "inbox_count": inbox_cnt,
+                    })
+                    return
+
+                if path == "/sync/v1/shortcuts/inbox":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    items = store.list_shortcut_inbox(conn, sess["user_id"])
+                    self._send_json({"items": items, "count": len(items)})
                     return
 
                 if path == "/sync/v1/push/schedules":
@@ -2988,6 +3009,60 @@ def make_handler(
                     self._send_json({"ok": True, "removed": removed, "status": st})
                     return
 
+                if path == "/sync/v1/shortcuts/tokens":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    tok = store.create_ingest_token(conn, sess["user_id"], str(body.get("label") or "iPhone Shortcut"))
+                    self._send_json({"ok": True, **tok, "tokens": store.list_ingest_tokens(conn, sess["user_id"])}, 201)
+                    return
+
+                if path == "/sync/v1/shortcuts/inbox/ack":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    ids = body.get("ids") if isinstance(body.get("ids"), list) else None
+                    removed = store.ack_shortcut_inbox(conn, sess["user_id"], ids)
+                    rem_cnt = int(conn.execute("SELECT COUNT(*) FROM shortcut_inbox WHERE user_id = ?", (int(sess["user_id"]),)).fetchone()[0])
+                    self._send_json({"ok": True, "removed": removed, "remaining": rem_cnt})
+                    return
+
+                if path == "/sync/v1/ingest" or path.startswith("/sync/v1/ingest/"):
+                    qs = parse_qs(parsed.query)
+                    raw_tok = ""
+                    ah = str(self.headers.get("Authorization") or "").strip()
+                    if ah.startswith("Bearer "):
+                        raw_tok = ah[7:].strip()
+                    if not raw_tok:
+                        raw_tok = str(self.headers.get("X-Shortcut-Token") or "").strip()
+                    if not raw_tok:
+                        raw_tok = str((qs.get("token") or [""])[0] or "").strip()
+                    uid = store.verify_ingest_token(conn, raw_tok)
+                    if not uid:
+                        self._send_error("Invalid or revoked Shortcut ingest token.", 401)
+                        return
+                    sub_kind = path[len("/sync/v1/ingest/"):].strip("/").lower() if path.startswith("/sync/v1/ingest/") else ""
+                    kind = sub_kind or str(body.get("kind") or (qs.get("kind") or ["generic"])[0] or "generic").strip().lower()
+                    src = str(body.get("source") or (qs.get("source") or ["ios_shortcut"])[0] or "ios_shortcut").strip()[:40]
+                    if isinstance(body.get("items"), list):
+                        items_in = [x for x in body["items"] if isinstance(x, dict)]
+                    elif isinstance(body, dict) and body:
+                        items_in = [body]
+                    else:
+                        self._send_error("Send a JSON object or { \"items\": [...] } array.", 400)
+                        return
+                    if not items_in:
+                        self._send_error("No items provided.", 400)
+                        return
+                    try:
+                        ids = store.enqueue_shortcut_items(conn, uid, kind, items_in, source=src)
+                    except ValueError as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "shortcut_ingest", uid, uid, f"kind={kind} count={len(ids)}")
+                    self._send_json({"ok": True, "queued": len(ids), "ids": ids, "kind": kind}, 201)
+                    return
+
                 if path == "/sync/v1/push/test":
                     sess = self._require_user(conn)
                     if not sess:
@@ -3003,6 +3078,17 @@ def make_handler(
                             503,
                         )
                         return
+                    sub_cnt = webpush_mod.count_subscriptions(conn, sess["user_id"])
+                    if sub_cnt == 0:
+                        self._send_json(
+                            {
+                                "ok": False,
+                                "sent": 0,
+                                "error": "No push subscription registered on this server for your account yet. Tap 'Enable Closed-App Push' on your iPhone first.",
+                            },
+                            400,
+                        )
+                        return
                     payload = {
                         "title": str(body.get("title") or "LifeLedger Closed-App Push Test 🔔")[:80],
                         "body": str(body.get("body") or "If you see this with LifeLedger closed, iOS Web Push is LIVE! 🎉")[:200],
@@ -3013,6 +3099,8 @@ def make_handler(
                     }
                     res = webpush_mod.send_push_to_user(conn, store.data_dir, sess["user_id"], payload)
                     store.record_push_usage(conn, sess["user_id"], int(res.get("sent") or 0), int(res.get("failed") or 0), int(res.get("wire_bytes") or 0))
+                    if not res.get("ok") and not res.get("error"):
+                        res["error"] = res.get("last_error") or "Push delivery failed — re-enable Closed-App Push on your iPhone and verify VAPID_SUBJECT."
                     self._send_json(res, 200 if res.get("ok") else 400)
                     return
 
@@ -3451,6 +3539,24 @@ def make_handler(
                     return
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
+                    return
+                m_scdel = re.fullmatch(r"/sync/v1/shortcuts/tokens/(\d+)", path)
+                if m_scdel:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    ok = store.revoke_ingest_token(conn, sess["user_id"], int(m_scdel.group(1)))
+                    if not ok:
+                        self._send_error("Token not found.", 404)
+                        return
+                    self._send_json({"ok": True, "tokens": store.list_ingest_tokens(conn, sess["user_id"])})
+                    return
+                if path == "/sync/v1/shortcuts/inbox":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    removed = store.ack_shortcut_inbox(conn, sess["user_id"], None)
+                    self._send_json({"ok": True, "removed": removed})
                     return
                 if path == "/sync/v1/push/schedules":
                     sess = self._require_user(conn)
