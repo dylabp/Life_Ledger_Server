@@ -9,20 +9,20 @@
 
 ## What Is This?
 
-**LifeLedger Sync Server** is the optional, self-hosted, **zero-knowledge encrypted relay** that lets **LifeLedger Desktop** and the **LifeLedger iPhone / Mobile PWA (`/m/`)** stay in sync across your devices.
+**LifeLedger Sync Server** is the optional, self-hosted, **zero-knowledge encrypted relay** that keeps **LifeLedger Desktop** and the **LifeLedger iPhone / Mobile PWA (`/m/`)** in sync across your devices.
 
 - **Zero external dependencies:** Pure Python 3 standard library + SQLite (no `pip install`, no Postgres, no Redis).
 - **Zero-knowledge privacy:** Passwords (in Mode A), Master Passkeys, and encryption keys **never leave your phone or computer**. The server stores only opaque ciphertext, wrapped key envelopes, and account metadata.
 - **Approval-gated access:** New sign-ups stay `Pending` until approved by an admin (or opt in to Public Sign-Up with a customizable Max Users cap).
-- **Built-in Admin Console (`/`):** Manage users, permissions, IP bans, database charts/quotas (up to **100 GB** per user), auto-backups, live **Mobile Mail Relay** & **Mobile Access** switches, **Security & Traffic Monitor**, **Changelog**, and 1-click **Multi-Branch Auto-Updater**.
-- **Built-in Mobile App (`/m/`):** Open `https://your-domain/m/` on your iPhone in Safari → **Share → Add to Home Screen**.
+- **Built-in Admin Console (`/`):** Manage users, permissions (`can_shared_plaid`, admin, bans), IP bans, database charts & quotas (up to **100 GB** per user), auto-backups, live **Mobile Mail Relay** / **Plaid Relay** / **Mobile Access** switches, **Security & Traffic Monitor**, **Changelog**, and 1-click **Multi-Branch Auto-Updater** (with Windows Git auto-install!).
+- **Built-in Mobile App (`/m/`):** Open `https://your-domain/m/` on your iPhone in Safari → **Share → Add to Home Screen**. Includes overhauled **Settings**, always-visible **Advanced & More Settings**, **My Data & Storage** (for all users, even non-admins), **Household & Shared**, **26+ dual-mode themes (incl. Windows 11/10/8/7/Vista/XP/98)**, and **Redo Interface Setup**.
 
 ---
 
 ## Quick Start — Portable ZIP *(Recommended)*
 
 ### 3-Step Start (Linux / Windows / Docker)
-1. **Download** `lifeledger-server-portable.zip`, `lifeledger-server-linux.tar.gz`, or `lifeledger-server-windows.zip` from **[Releases](https://github.com/dylabp/Life_Ledger_Server/releases)** (or run Docker: `docker run -p 8750:8750 -v ./data:/data ghcr.io/dylabp/life_ledger_server:latest`).
+1. **Download** `lifeledger-server-portable.zip`, `lifeledger-server-linux.tar.gz`, or `lifeledger-server-windows.zip` from **[Releases](https://github.com/dylabp/Life_Ledger_Server/releases)** *(or run Docker: `docker run -p 8750:8750 -v ./data:/data ghcr.io/dylabp/life_ledger_server:latest`)*.
 2. **Unzip** into a permanent folder (e.g., `C:\lifeledger-server` or `~/lifeledger-server`).
 3. **Start the server:**
    - **Windows (PowerShell):** `.\run-server.bat` *(first time: `.\setup-admin.bat` to create your admin login)*.
@@ -42,31 +42,37 @@
 - **Metadata Visibility:** Even with AES-256-GCM zero-knowledge encryption, the server sees metadata (username, IP, login/sync timestamps, device names, encrypted blob sizes).
 - **Web-App Trust:** Whoever controls the server serves the `/m/` HTML/JS files to browsers. Only use servers you trust (ideally your own).
 - **Volumetric DDoS:** In-process defenses stop bots/scrapers and crashes, but large network-layer DDoS attacks require **Cloudflare Tunnel + Bot Fight Mode + WAF Rate Limiting** in front of the server.
-- **Stateless Proxies (Plaid / Mobile Mail / Legacy Teller):** Zero keys, tokens, passwords, or payloads are stored or logged on the server, though active response JSON / mail content streams pass through server RAM. Host-shared Plaid key & Mobile Mail relay are **OFF by default**; per-user Plaid key relay (`PLAID_ALLOW_USER_KEYS`) is ON so each friend brings their own 10-bank free key with zero host quota used.
+- **Stateless Proxies (Plaid / Mobile Mail / Legacy Teller):** Zero keys, tokens, passwords, or payloads are stored or logged on the server, though active response JSON / mail content streams pass through server RAM. Host-shared Plaid key & Mobile Mail relay are **OFF by default**; per-user Plaid key relay (`PLAID_ALLOW_USER_KEYS`) is **ON** so each friend brings their own 10-bank free key with zero host quota used.
 - **90-Day Sessions (`Keep me signed in`):** Anyone holding your unlocked device stays signed in until you sign out or revoke the session.
 - **Public Sign-Up (OFF by default):** Turning it ON allows anyone who finds your URL to auto-activate up to `max_users`. Leave OFF for private servers.
+- **Short PINs / Account-Linked Vaults on Clients:** Mobile/Desktop clients allow `4+` char Vault PINs (with an explicit warning) and Online-Account-linked Vault keys. Stronger passwords + 2FA are strongly recommended for sensitive secrets.
 - **Closed-App Mobile Push:** JS timers/WebSockets stop when iOS closes a PWA; use the built-in **`.ics` iPhone Alarms** export for reliable offline Lock Screen & Apple Watch reminders until W3C Web Push (VAPID) is added.
 
 ---
 
 ## Built-In Features
 
-### Authentication, E2EE & 2FA
+### Authentication, E2EE, Linked Accounts & 2FA
 - **Two-Mode E2EE Auth:** Supports **Mode B** (separate server login & Master Passkey, default) and **Mode A** (Single-Password HKDF-derived `auth_hash` double-hashed at rest — plaintext password never leaves client). Atomic switching via `/sync/v1/me/auth-mode`.
 - **Two-Factor Authentication (2FA):** Pure-stdlib RFC 6238 **TOTP** with built-in QR SVG data URI, optional **Email OTP** (6-digit, 10m expiry, 5-attempt cap, 60s cooldown), and **8 single-use backup codes**.
 - **Email Password Reset & Vault Wipe:** Single-use 15m reset links revoke all sessions while never touching encrypted vault blobs (users recover via their 32-char Recovery Key or **Wipe & Reset Vault**). Gracefully disables email flows when SMTP env vars are unset while keeping TOTP fully active.
-- **Linked Accounts Relay:** Shared opaque client-encrypted spaces between two separate logins.
+- **Linked Online Accounts Relay (`/sync/v1/links/*`):** Request, accept, decline, or revoke links between two separate logins on the same server, relaying opaque client-encrypted shared spaces.
+- **Non-Admin Data & Quota Visibility:** Authenticated users can inspect their own storage usage, revisions (`/sync/v1/blobs`), and encrypted cloud backups (`/sync/v1/backups`) via the **My Data & Storage** page on both Desktop & Mobile PWA.
 
 ### Admin Controls, Remote Updating & Security
-- **Admin Console & Database Inspector (metadata only):** Approve/reject/ban users, IP bans, granular per-user permissions, customizable quotas (up to **100 GB**), FIFO revision pruning, encrypted cloud backups, scheduled SQLite auto-backups, 14-day activity chart, SVG donut & per-user stacked bars.
-- **Multi-Branch Auto-Updater (`master` / `Beta` / `ALPHA`):** Works even on single-branch clones via Git, Direct Cloud ZIP, or uploaded `.zip` with live all-3-branch status chips and automatic SQLite pre-update backup. Accessible from **Admin Console (`/`)**, **Desktop App**, **and** **Mobile PWA (`Role: admin`)**!
-- **Live Admin Switches (no restart needed):** Toggle **Mobile Mail Relay** (`GET/PUT /sync/v1/admin/mail-proxy`) and **Mobile App Access Kill Switch** (`GET/PUT /sync/v1/admin/mobile-access`, or `block-mobile` / `allow-mobile` in server terminal).
+- **Admin Console & Database Inspector (metadata only):** Approve/reject/ban users, IP bans, granular per-user permissions (incl. `can_shared_plaid`), customizable quotas (up to **100 GB**), FIFO revision pruning, encrypted cloud backups, scheduled SQLite auto-backups, 14-day activity chart, SVG donut & per-user stacked bars.
+- **Multi-Branch Auto-Updater (`master` / `Beta` / `ALPHA`):** Works even on single-branch clones via Git, Direct Cloud ZIP, or uploaded `.zip` with automatic SQLite pre-update backup. Includes **smart Windows Git path discovery**, a **1-click `⬇ Auto-Install Git (Windows)`** button (`winget`), and a step-by-step Windows setup guide. Accessible from **Admin Console (`/`)**, **Desktop App**, and **Mobile PWA (`Role: admin`)**.
+- **Live Admin Switches (no restart needed):** Toggle **Mobile Mail Relay**, **Plaid Relay settings**, and **Mobile App Access Kill Switch** (`block-mobile` / `allow-mobile` in server terminal).
 - **Security & Traffic Monitor:** Live metadata-only request buffer (last 500 — zero passwords/tokens/ciphertext logged), plain-English posture checklist, status breakdown bar, Top IPs with 1-click **Ban IP**, flagged probes, temp auto-blocks, persistent SQLite `security_events` (bounded 1,000 rows), and JSON export.
 - **Admin Notifications & Built-in Changelog:** Broadcast announcements (All Users or Admins Only) to Web Console & Mobile PWA, automatic security/quota alerts, and public `GET /sync/v1/changelog`.
 
 ### Optional Zero-Storage Stateless Relays
-- **Mobile Mail Relay (`/api/mail-proxy/*`, OFF by default):** Toggle live in Admin Dashboard or set `MAIL_PROXY_ENABLED=1` in `.env`. Enables Mobile PWA to read, search, flag, and send mail over TLS-only IMAP/SMTP (`993/143`, `465/587`) with strict SSRF blocking (blocks private/loopback/link-local/reserved IPs across all A/AAAA records), Bearer auth, `Cache-Control: no-store`, and zero storage/logging.
-- **Plaid Free Tier Per-User Relay (`/api/plaid-proxy/*`, ON by default for per-user keys):** Plaid's Free Trial Plan grants **10 live US/Canada banks per developer account ($0/mo, no credit card, no cert files)** — so each person uses their own free keys (6 friends = 60 free banks!). Sign up at `https://dashboard.plaid.com/signup` *(starts in Sandbox)* → visit **`https://dashboard.plaid.com/trial-plan`** to unlock real banks → copy `client_id` + **`production`** `secret` *(warning: `/item/remove` does not reset the 10-Item cap)*. Per-user key relay (`PLAID_ALLOW_USER_KEYS=1`, **ON by default**) requires zero host setup and forwards headers statelessly through RAM without storing or logging anything. Optional host key sharing stays OFF by default unless you enable `PLAID_SHARE_HOST_GLOBALLY=1` or grant individual users **`Shared Plaid Key`** (`can_shared_plaid`) in **Admin → Users → Permissions**.
+- **Plaid Free Tier Per-User Relay (`/api/plaid-proxy/*`, ON by default for per-user keys):** Plaid's Free Trial Plan grants **10 live US/Canada banks per developer account ($0/mo, no credit card, no cert files)** — so each person brings their own free keys (6 friends = 60 free banks!).
+  1. Sign up at `https://dashboard.plaid.com/signup` *(starts in Sandbox)*.
+  2. Visit **`https://dashboard.plaid.com/trial-plan`** to unlock real banks.
+  3. Copy `client_id` + **`production`** `secret` *(warning: `/item/remove` does not reset the 10-Item cap)*.
+  - Per-user key relay (`PLAID_ALLOW_USER_KEYS=1`, **ON by default**) forwards headers statelessly through RAM with zero storage/logging. Optional host key sharing stays OFF unless you set `PLAID_SHARE_HOST_GLOBALLY=1` or grant **`Shared Plaid Key`** (`can_shared_plaid`) per user.
+- **Mobile Mail Relay (`/api/mail-proxy/*`, OFF by default):** Toggle live in Admin Dashboard or set `MAIL_PROXY_ENABLED=1` in `.env`. Enables Mobile PWA to read, search, flag, and send mail over TLS-only IMAP/SMTP (`993/143`, `465/587`) with strict SSRF blocking across all A/AAAA records, Bearer auth, `Cache-Control: no-store`, and zero storage/logging.
 - **Teller.io Proxy (`/api/teller-proxy/*`, Deprecated/Legacy):** Kept tucked under Legacy/Deprecated only for existing pre-shutdown certificates.
 
 ### Hardening & Cloudflare DDoS Tips
@@ -81,14 +87,15 @@
 
 ## Recent Releases
 
-- **`v3.7.0` (Current)** — Bundled Mobile PWA **`v5.8.0`** (Multi-platform Gig Work presets & custom schedules + expanded Mobile Notification Center Inbox, snooze, digest mode, haptic patterns & `.ics` alarm export).
-- **`v3.6.0`** — Bundled Mobile PWA **`v5.7.0`** (mode-aware Lockdown Ledger status aligned with Desktop's dedicated Online Account tab).
-- **`v3.5.0`** — Bundled Mobile PWA **`v5.6.0`** (admin-only Server Updates & Live Switches directly from Mobile & Desktop).
-- **`v3.4.0`** — Live **Mobile Mail Relay Control** dashboard toggle (`GET/PUT /sync/v1/admin/mail-proxy`), PWA `img-src 'self' data: https:` CSP for opt-in remote email images, bundled Mobile PWA `v5.5.0`.
-- **`v3.3.0`** — Opt-in stateless TLS-only SSRF-protected **Mobile Mail Relay** (`sync_server/mail_proxy.py`), bundled Mobile PWA `v5.4.0`.
-- **`v3.2.0`** — Two-Mode E2EE Auth, SMTP mailer (`mailer.py`), RFC 6238 TOTP (`totp.py`), Email OTP, 8 backup codes, Email Reset, and fixed multi-branch updater (`updater.py`).
-- **`v3.0.0`** — Optional stateless **Teller.io mTLS Proxy** (`/api/teller-proxy/*`).
-- **`v2.0.0`–`v2.9.0`** — Security & Traffic Monitor, Public Sign-Up & Max Users cap, Admin Notifications, Built-in Changelog, 100 GB quotas, DB analytics charts, and abuse hardening.
+- **`v4.10.0` (Current)** — Bundled Mobile PWA **`v6.10.0`** (overhauled Settings with always-visible **Advanced & More Settings** hub & non-destructive **Redo Interface Setup** wizard).
+- **`v4.9.1`** — Bundled Mobile PWA **`v6.9.1`** (fixed `applyTheme()` Temporal Dead Zone startup hang).
+- **`v4.9.0`** — Bundled Mobile PWA **`v6.9.0`** (reworked Household & Shared hub: Solo / Local / Online / Both, member edit/delete, Decline on linked account requests).
+- **`v4.8.0`** — Bundled Mobile PWA **`v6.8.0`** (**My Data & Storage** page for all users) + Windows Git path discovery, `winget` **Auto-Install Git (Windows)** button (`POST /sync/v1/admin/updates/install-git`), and setup guide.
+- **`v4.7.0`** — Bundled Mobile PWA **`v6.7.0`** (per-theme Light/Dark toggles + **Windows 11 / 10 / 8 / 7 / Vista / XP / 98** themes).
+- **`v4.6.0`** — Bundled Mobile PWA **`v6.6.0`** (Vault Online Account key linking + 4+ char PINs w/ warning).
+- **`v4.5.0`** — Bundled Mobile PWA **`v6.5.0`** (Disc Golf Live Round Mode + optional Dev GPS).
+- **`v4.1.0`–`v4.4.0`** — **Plaid Free Tier** per-user relay (`PLAID_ALLOW_USER_KEYS`, `can_shared_plaid`, `/trial-plan` guides), Variable Bills, Draft Auto-Save, Smart Forms, Dev Mobile Mail toggle.
+- **`v3.0.0`–`v3.7.0`** — Two-Mode E2EE Auth, TOTP/Email OTP 2FA, Mobile Mail Relay, multi-branch updater, remote admin controls & Gig Work/Notifications PWA bundles.
 
 ---
 ---
@@ -102,19 +109,20 @@
 ```text
 sync_server/
   __init__.py
-  app.py         # ThreadingHTTPServer, CSP headers, auth/RBAC, /sync/v1/* API, / & /m/ serving
-  db.py          # Isolated SQLite WAL store, SERVER_VERSION, password/token hashing, analytics
-  updater.py     # Multi-branch Git / Cloud ZIP / local ZIP updater with pre-update DB backup
-  mailer.py      # Optional pure-stdlib SMTP sender (gracefully disabled when unset)
-  mail_proxy.py  # Optional stateless TLS-only SSRF-protected IMAP/SMTP relay for /m/
-  totp.py        # Pure-stdlib RFC 6238 TOTP, Encrypt-then-MAC sealing & QR SVG generator
-  changelog.py   # Structured release history served via GET /sync/v1/changelog
+  app.py          # ThreadingHTTPServer, CSP headers, auth/RBAC, /sync/v1/* API, / & /m/ serving
+  db.py           # Isolated SQLite WAL store, SERVER_VERSION, password/token hashing, analytics
+  updater.py      # Multi-branch Git / Cloud ZIP / local ZIP updater + Windows Git detect & winget install
+  plaid_proxy.py  # Stateless Plaid Free Tier relay (per-user headers default ON, shared host OFF)
+  mail_proxy.py   # Optional stateless TLS-only SSRF-protected IMAP/SMTP relay for /m/
+  mailer.py       # Optional pure-stdlib SMTP sender (gracefully disabled when unset)
+  totp.py         # Pure-stdlib RFC 6238 TOTP, Encrypt-then-MAC sealing & QR SVG generator
+  changelog.py    # Structured release history served via GET /sync/v1/changelog
 web/
-  index.html     # Zero-inline-style Web Console (Account, Admin, Database, Security, Changelog)
-  styles.css     # Strictly self-hosted CSS (CSP style-src 'self')
-  app.js         # Zero-dependency console client
-pwa/             # Bundled output of Finance_manager/package_pwa.py (served at /m/)
-package_clean.py # Builds lifeledger-server-portable.zip (excludes data/, *.db, .env)
+  index.html      # Zero-inline-style Web Console (Account, Admin, Database, Security, Changelog)
+  styles.css      # Strictly self-hosted CSS (CSP style-src 'self')
+  app.js          # Zero-dependency console client
+pwa/              # Bundled output of Finance_manager/package_pwa.py (served at /m/)
+package_clean.py  # Builds lifeledger-server-portable.zip (excludes data/, *.db, .env)
 ```
 
 ## Security & CSP Rules
@@ -143,9 +151,9 @@ package_clean.py # Builds lifeledger-server-portable.zip (excludes data/, *.db, 
 | `GET`/`POST` | `/sync/v1/blobs`, `/latest`, `/{rev}` | User | Opaque AES-256-GCM snapshot blobs (optimistic locking) |
 | `GET`/`POST`/`DELETE` | `/sync/v1/backups`, `/{id}` | User | Encrypted cloud backups |
 | `GET`/`POST` | `/sync/v1/devices`, `/{id}/revoke` | User | List/revoke active sessions |
-| `GET`/`POST` | `/sync/v1/links`, `/request`, `/{id}/accept\|revoke`, `/blobs` | User | E2EE Linked Accounts relay |
+| `GET`/`POST` | `/sync/v1/links`, `/request`, `/{id}/accept\|reject\|revoke`, `/blobs` | User | E2EE Linked Online Accounts relay |
 | `GET` | `/sync/v1/notifications` | User | Server broadcasts & security alerts for user |
-| `GET`/`POST`/`PUT`/`DELETE` | `/sync/v1/admin/*` | Admin | Overview, users, bans, IP bans, quotas, DB stats, backups, notifications, security logs, `mail-proxy`, `mobile-access`, `updates/*` |
+| `GET`/`POST`/`PUT`/`DELETE` | `/sync/v1/admin/*` | Admin | Overview, users, bans, IP bans, quotas, DB stats, backups, notifications, security logs, `mail-proxy`, `plaid-proxy`, `mobile-access`, `updates/*` (incl. `install-git`) |
 | `*` | `/api/mail-proxy/*` | User (opt-in) | Stateless TLS-only SSRF-protected IMAP/SMTP relay |
 | `*` | `/api/plaid-proxy/*` | User (opt-in) | Stateless Plaid Free Tier relay (per-user keys or permitted shared host key) |
 | `*` | `/api/teller-proxy/*` | User (legacy) | Deprecated stateless mTLS Teller.io relay |
@@ -155,7 +163,7 @@ package_clean.py # Builds lifeledger-server-portable.zip (excludes data/, *.db, 
 - **Core:** `SYNC_HOST`, `SYNC_PORT`, `SYNC_SERVER_DATA_DIR`, `SYNC_QUOTA_MB`, `SYNC_MAX_REVISIONS`, `SYNC_NO_AUTO_FIRST_ADMIN`, `SYNC_TRUST_PROXY`, `SYNC_CORS_ORIGINS`.
 - **SMTP (optional):** `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_USE_SSL`, `SYNC_PUBLIC_BASE_URL`.
 - **Mobile Mail Relay (optional):** `MAIL_PROXY_ENABLED`, `MAIL_PROXY_REQUIRE_AUTH` *(overridable live via Admin Dashboard)*.
-- **Plaid Free Tier Relay (optional):** `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV`, `PLAID_REQUIRE_AUTH`, `PLAID_ALLOW_USER_KEYS` *(default `1`)*, `PLAID_SHARE_HOST_GLOBALLY` *(default `0`)* — all overridable live via Admin Dashboard + per-user `can_shared_plaid` permission.
+- **Plaid Free Tier Relay (optional):** `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV`, `PLAID_REQUIRE_AUTH`, `PLAID_ALLOW_USER_KEYS` *(default `1`)*, `PLAID_SHARE_HOST_GLOBALLY` *(default `0`)* — overridable live via Admin Dashboard + per-user `can_shared_plaid` permission.
 - **Teller.io Proxy (deprecated/legacy):** `TELLER_APP_ID`, `TELLER_ENV`, `TELLER_CERT_PATH`, `TELLER_KEY_PATH`, `TELLER_PROXY_REQUIRE_AUTH`.
 
 ## Local Development, Testing & Packaging
