@@ -263,6 +263,7 @@ from . import mail_proxy
 from . import plaid_proxy
 from . import totp as totp_mod
 from . import deps as deps_mod
+from . import push_scheduler as push_sched_mod
 from . import webpush as webpush_mod
 from .teller_proxy import forward_teller_request, get_proxy_env_config, get_public_proxy_info
 from .db import (
@@ -1513,6 +1514,29 @@ def make_handler(
                         "notifications": store.list_all_notifications_admin(conn),
                         "settings": store.get_notif_settings(conn),
                         "webpush": webpush_mod.get_status(conn, store.data_dir, user_id=adm["user_id"]),
+                        "push_usage": store.get_push_usage_summary(conn),
+                        "scheduler": push_sched_mod.get_scheduler_meta(),
+                    })
+                    return
+
+                if path == "/sync/v1/push/schedules":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    self._send_json({
+                        "schedules": store.list_push_schedules(conn, sess["user_id"]),
+                        "limits": store.get_push_limits(conn),
+                        "usage_today": store.get_push_usage_today_map(conn).get(int(sess["user_id"]), 0),
+                    })
+                    return
+
+                if path == "/sync/v1/admin/push-usage":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    self._send_json({
+                        **store.get_push_usage_summary(conn),
+                        "scheduler": push_sched_mod.get_scheduler_meta(),
                     })
                     return
 
@@ -2907,6 +2931,7 @@ def make_handler(
                         "renotify": True,
                     }
                     res = webpush_mod.send_push_to_user(conn, store.data_dir, sess["user_id"], payload)
+                    store.record_push_usage(conn, sess["user_id"], int(res.get("sent") or 0), int(res.get("failed") or 0), int(res.get("wire_bytes") or 0))
                     self._send_json(res, 200 if res.get("ok") else 400)
                     return
 
@@ -3209,6 +3234,33 @@ def make_handler(
                     self._send_json({"ok": True, "settings": cfg, "backups": store.list_server_backups()})
                     return
 
+                if path == "/sync/v1/push/schedules":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    items = body.get("schedules") if isinstance(body.get("schedules"), list) else []
+                    try:
+                        saved = store.replace_push_schedules(conn, sess["user_id"], items)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "push_schedules_updated", sess["user_id"], sess["user_id"], f"count={len(saved)}")
+                    self._send_json({
+                        "ok": True,
+                        "schedules": saved,
+                        "limits": store.get_push_limits(conn),
+                    })
+                    return
+
+                if path == "/sync/v1/admin/push-limits":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    limits = store.update_push_limits(conn, body)
+                    store.log_event(conn, "admin_push_limits", adm["user_id"], None, json.dumps(limits))
+                    self._send_json({"ok": True, "limits": limits, "usage": store.get_push_usage_summary(conn)})
+                    return
+
                 if path == "/sync/v1/admin/notifications/settings":
                     adm = self._require_admin(conn)
                     if not adm:
@@ -3266,6 +3318,13 @@ def make_handler(
                     return
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
+                    return
+                if path == "/sync/v1/push/schedules":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    rc = conn.execute("DELETE FROM push_schedules WHERE user_id = ?", (int(sess["user_id"]),)).rowcount
+                    self._send_json({"ok": True, "removed": int(rc or 0)})
                     return
                 m_bak = re.fullmatch(r"/sync/v1/backups/(\d+)", path)
                 if m_bak:
@@ -3543,6 +3602,7 @@ def main() -> None:
         print("Proxy mode enabled: reading client IP from CF-Connecting-IP / X-Forwarded-For.")
     print(f"Mobile PWA access: {'BLOCKED' if st.is_mobile_blocked() else 'ALLOWED'} (type 'block-mobile' or 'allow-mobile' anytime)")
     _start_terminal_commands(st)
+    push_sched_mod.start_scheduler(st)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -4047,6 +4047,99 @@
     }
   }
 
+  function buildMobilePushSchedules(includeTitles) {
+    const tzOff = new Date().getTimezoneOffset();
+    const out = [];
+    const add = (label, body, category, hhmm, days) => {
+      const t = String(hhmm || "").trim().slice(0, 5);
+      if (t.length !== 5 || t[2] !== ":") return;
+      out.push({
+        label: String(label).slice(0, 80),
+        body: String(body).slice(0, 180),
+        category,
+        hhmm: t,
+        days: Array.isArray(days) && days.length ? days : [0, 1, 2, 3, 4, 5, 6],
+        tz_offset_min: tzOff,
+        enabled: true,
+      });
+    };
+    if (readPref("notif_checkin", "1") === "1") {
+      add(
+        includeTitles ? "Daily Check-In Reminder" : "LifeLedger Check-In",
+        includeTitles ? "Review meds, bills, shifts & daily check-in." : "Open LifeLedger for your scheduled check-in.",
+        "checkin",
+        readPref("checkin_time", "20:00"),
+        [0, 1, 2, 3, 4, 5, 6]
+      );
+    }
+    if (readPref("notif_meds", "1") === "1") {
+      tbl("medications").filter((m) => Number(m.is_active ?? m.active ?? 1) !== 0).forEach((m) => {
+        const slots = getMedSlots(m);
+        slots.forEach((sl) => {
+          if (/^\d{2}:\d{2}$/.test(String(sl))) {
+            add(
+              includeTitles ? `Take ${m.name}` : "Medication Reminder",
+              includeTitles ? `${getMedDosageText(m) || "Scheduled dose"}` : "Time for a scheduled medication.",
+              "meds",
+              sl,
+              [0, 1, 2, 3, 4, 5, 6]
+            );
+          }
+        });
+      });
+    }
+    if (readPref("notif_gig", "1") === "1") {
+      getMobileGigPlatforms().filter((g) => g.enabled).forEach((g) => {
+        const days = g.schedule === "daily" ? [0, 1, 2, 3, 4, 5, 6]
+          : g.schedule === "custom" ? ((g.custom_days || []).map(Number))
+          : [Number(g.weekly_day ?? 0)];
+        add(
+          includeTitles ? `Log ${g.name} Earnings` : "Earnings Log Reminder",
+          includeTitles ? `Record ${g.name} miles & pay.` : "Time to log your gig/job earnings.",
+          "gig",
+          g.reminder_time || "19:00",
+          days.length ? days : [0]
+        );
+      });
+    }
+    return out;
+  }
+
+  async function syncMobilePushSchedulesToServer() {
+    if (!state.auth || !state.auth.token) {
+      toast("Sign in to your sync server first.", true);
+      return;
+    }
+    if (readPref("push_locked_broadcast_enabled", "0") !== "1") {
+      await clearMobilePushSchedulesFromServer();
+      return;
+    }
+    const incTitles = readPref("push_locked_broadcast_titles", "0") === "1";
+    const schedules = buildMobilePushSchedules(incTitles);
+    try {
+      const res = await api("/sync/v1/push/schedules", {
+        method: "PUT",
+        body: JSON.stringify({ schedules }),
+      });
+      const lim = (res && res.limits && res.limits.push_max_schedules_per_user) || 20;
+      toast(`Synced ${(res.schedules || []).length}/${lim} locked-screen ping(s) to server ✓`);
+      render();
+    } catch (err) {
+      toast((err && err.message) || "Could not sync push schedule.", true);
+    }
+  }
+
+  async function clearMobilePushSchedulesFromServer() {
+    if (!state.auth || !state.auth.token) return;
+    try {
+      await api("/sync/v1/push/schedules", { method: "DELETE" });
+      toast("Cleared unencrypted push schedule from server ✓");
+      render();
+    } catch (err) {
+      toast((err && err.message) || "Could not clear schedule.", true);
+    }
+  }
+
   async function testMobileWebPush() {
     try {
       if (!state.webPushSubscribed) {
@@ -10440,6 +10533,22 @@
               <option value="resume" ${readPref("notif_bg_mode", "webpush") === "resume" ? "selected" : ""}>On Open &amp; Resume only (Zero push servers)</option>
             </select>
           </div>
+          <div style="border:1px solid rgba(245,158,11,0.55);background:rgba(245,158,11,0.08);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px">
+            <label class="m-toggle-row" style="padding:0"><input type="checkbox" class="m-row-check" id="chk-m-push-locked-bcast" ${readPref("push_locked_broadcast_enabled", "0") === "1" ? "checked" : ""} /><strong>Broadcast scheduled reminders when locked/closed</strong></label>
+            <div class="m-row-sub" style="color:var(--amber)"><strong>⚠ Privacy warning:</strong> When ON, your reminder clock times, days, and chosen labels <strong>(nothing else — zero balances, transactions, notes, or keys)</strong> are stored <strong>unencrypted</strong> on your sync server so it can wake your iPhone even after swiping up to close the app.</div>
+            ${readPref("push_locked_broadcast_enabled", "0") === "1" ? `
+              <div class="m-field"><label>What gets sent unencrypted</label>
+                <select class="m-select" id="sel-m-push-bcast-titles">
+                  <option value="0" ${readPref("push_locked_broadcast_titles", "0") === "0" ? "selected" : ""}>Generic labels only (Recommended — e.g. "Medication Reminder")</option>
+                  <option value="1" ${readPref("push_locked_broadcast_titles", "0") === "1" ? "selected" : ""}>Include reminder titles (e.g. Med/Gig names — leaves encryption!)</option>
+                </select>
+              </div>
+              <div class="m-btn-row" style="flex-wrap:wrap">
+                <button type="button" class="m-btn primary sm" id="btn-m-push-sched-sync">↻ Sync Schedule to Server</button>
+                <button type="button" class="m-btn sm" id="btn-m-push-sched-clear">Clear from Server</button>
+              </div>
+            ` : ""}
+          </div>
           <button type="button" class="m-btn sm" data-more-sub="help">❓ Read Full Push &amp; Privacy Guide</button>
         </div>
         ${(state.auth && state.auth.role === "admin") ? (() => {
@@ -13465,6 +13574,8 @@
       if (target.closest("#btn-m-webpush-disable")) { unsubscribeMobileWebPush(); return; }
       if (target.closest("#btn-m-webpush-test")) { testMobileWebPush(); return; }
       if (target.closest("#btn-m-webpush-check")) { fetchWebPushStatus({ autoSync: false }).then(() => fetchMobileServerDeps()).then(() => { toast("Checked server Web Push status ✓"); render(); }); return; }
+      if (target.closest("#btn-m-push-sched-sync")) { syncMobilePushSchedulesToServer(); return; }
+      if (target.closest("#btn-m-push-sched-clear")) { clearMobilePushSchedulesFromServer(); return; }
       if (target.closest("#btn-m-srv-deps-check")) { fetchMobileServerDeps().then(() => { toast("Checked server dependencies ✓"); render(); }); return; }
       if (target.closest("#btn-m-srv-deps-install-all")) { installMobileServerDep("all"); return; }
       const mSrvDepBtn = target.closest("[data-m-srv-dep-install]");
@@ -14076,6 +14187,19 @@
       }
       if (t.id === "sel-notif-min-sev") { savePref("notif_min_sev", t.value); toast("Priority filter saved ✓"); return; }
       if (t.id === "sel-notif-bg-mode") { savePref("notif_bg_mode", t.value); toast("Background alert mode saved ✓"); return; }
+      if (t.id === "chk-m-push-locked-bcast") {
+        const on = Boolean(t.checked);
+        savePref("push_locked_broadcast_enabled", on ? "1" : "0");
+        if (on) { toast("Locked-screen broadcast ON — tap Sync Schedule to upload times."); }
+        else { clearMobilePushSchedulesFromServer(); }
+        render();
+        return;
+      }
+      if (t.id === "sel-m-push-bcast-titles") {
+        savePref("push_locked_broadcast_titles", t.value);
+        if (readPref("push_locked_broadcast_enabled", "0") === "1") syncMobilePushSchedulesToServer();
+        return;
+      }
       if (t.id === "inp-notif-qstart") { savePref("notif_quiet_start", t.value || "22:00"); return; }
       if (t.id === "inp-notif-qend") { savePref("notif_quiet_end", t.value || "07:30"); return; }
       if (t.id === "sel-adv-deftab") { savePref("default_tab", t.value); toast("Default opening tab saved ✓"); return; }

@@ -244,15 +244,15 @@ def get_status(conn, data_dir: Path | str, user_id: int | None = None) -> dict[s
     }
 
 
-def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payload: dict[str, Any]) -> dict[str, Any]:
+def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payload: dict[str, Any], max_payload_bytes: int = 512) -> dict[str, Any]:
     if not _WEBPUSH_AVAILABLE:
-        return {"ok": False, "sent": 0, "failed": 0, "pruned": 0, "reason": "pywebpush not installed"}
+        return {"ok": False, "sent": 0, "failed": 0, "pruned": 0, "payload_bytes": 0, "wire_bytes": 0, "reason": "pywebpush not installed"}
     if not rows:
-        return {"ok": True, "sent": 0, "failed": 0, "pruned": 0}
+        return {"ok": True, "sent": 0, "failed": 0, "pruned": 0, "payload_bytes": 0, "wire_bytes": 0}
     keys = ensure_vapid_keys(data_dir)
     priv_pem = keys.get("private_pem") or ""
     if not priv_pem:
-        return {"ok": False, "sent": 0, "failed": len(rows), "pruned": 0, "reason": "Missing VAPID private key"}
+        return {"ok": False, "sent": 0, "failed": len(rows), "pruned": 0, "payload_bytes": 0, "wire_bytes": 0, "reason": "Missing VAPID private key"}
     safe_payload = {
         "title": str(payload.get("title") or "LifeLedger")[:80],
         "body": str(payload.get("body") or "You have a new alert — open LifeLedger to view.")[:200],
@@ -262,6 +262,10 @@ def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payloa
         "renotify": bool(payload.get("renotify", True)),
     }
     encoded = json.dumps(safe_payload)
+    if len(encoded.encode("utf-8")) > max(128, int(max_payload_bytes or 512)):
+        safe_payload["body"] = safe_payload["body"][:80]
+        encoded = json.dumps(safe_payload)
+    payload_len = len(encoded.encode("utf-8"))
     claims = {"sub": get_vapid_subject()}
     sent = 0
     failed = 0
@@ -302,12 +306,14 @@ def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payloa
             msg = str(exc)[:180]
             last_err = msg
             conn.execute("UPDATE push_subscriptions SET last_error = ? WHERE id = ?", (msg, int(row["id"])))
-    return {"ok": sent > 0 or (failed == 0 and pruned == 0), "sent": sent, "failed": failed, "pruned": pruned, "last_error": last_err}
+    # Estimate real network wire bytes (encrypted body + HTTP/2 + VAPID JWT headers ~1.2 KB per push)
+    wire_bytes = sent * (payload_len + 1200)
+    return {"ok": sent > 0 or (failed == 0 and pruned == 0), "sent": sent, "failed": failed, "pruned": pruned, "payload_bytes": sent * payload_len, "wire_bytes": wire_bytes, "last_error": last_err}
 
 
-def send_push_to_user(conn, data_dir: Path | str, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+def send_push_to_user(conn, data_dir: Path | str, user_id: int, payload: dict[str, Any], max_payload_bytes: int = 512) -> dict[str, Any]:
     rows = list_subscriptions_for_user(conn, user_id)
-    return _send_to_rows(conn, data_dir, rows, payload)
+    return _send_to_rows(conn, data_dir, rows, payload, max_payload_bytes=max_payload_bytes)
 
 
 def send_push_to_admins(conn, data_dir: Path | str, payload: dict[str, Any]) -> dict[str, Any]:

@@ -356,6 +356,33 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id)")
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS push_schedules (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    label TEXT NOT NULL,
+                    body TEXT DEFAULT '',
+                    category TEXT DEFAULT 'checkin',
+                    hhmm TEXT NOT NULL,
+                    days_json TEXT NOT NULL DEFAULT '[0,1,2,3,4,5,6]',
+                    tz_offset_min INTEGER NOT NULL DEFAULT 0,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    last_sent_local_date TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_push_sched_user ON push_schedules(user_id)")
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS push_usage_daily (
+                    day TEXT NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    pushes_sent INTEGER NOT NULL DEFAULT 0,
+                    pushes_failed INTEGER NOT NULL DEFAULT 0,
+                    payload_bytes INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (day, user_id)
+                )"""
+            )
         finally:
             conn.close()
 
@@ -420,6 +447,167 @@ class SyncStore:
                     (k, val),
                 )
         return self.get_notif_settings(conn)
+
+    def get_push_limits(self, conn: sqlite3.Connection) -> dict[str, Any]:
+        defaults = {
+            "push_scheduler_enabled": True,
+            "push_max_schedules_per_user": 20,
+            "push_max_per_user_day": 40,
+            "push_max_global_day": 500,
+            "push_max_payload_bytes": 512,
+        }
+        rows = conn.execute("SELECT key, value FROM server_settings WHERE key LIKE 'push_%'").fetchall()
+        out: dict[str, Any] = dict(defaults)
+        for r in rows:
+            k, v = r[0], str(r[1])
+            if k == "push_scheduler_enabled":
+                out[k] = v.lower() in ("1", "true", "yes", "on")
+            elif k in out:
+                try:
+                    out[k] = int(v)
+                except Exception:
+                    pass
+        return out
+
+    def update_push_limits(self, conn: sqlite3.Connection, patch: dict[str, Any]) -> dict[str, Any]:
+        bounds = {
+            "push_max_schedules_per_user": (0, 200),
+            "push_max_per_user_day": (0, 500),
+            "push_max_global_day": (0, 10000),
+            "push_max_payload_bytes": (128, 3500),
+        }
+        for k, v in (patch or {}).items():
+            if k == "push_scheduler_enabled":
+                conn.execute(
+                    """INSERT INTO server_settings (key, value) VALUES (?, ?)
+                       ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
+                    (k, "1" if bool(v) else "0"),
+                )
+            elif k in bounds:
+                lo, hi = bounds[k]
+                iv = max(lo, min(hi, int(v)))
+                conn.execute(
+                    """INSERT INTO server_settings (key, value) VALUES (?, ?)
+                       ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
+                    (k, str(iv)),
+                )
+        return self.get_push_limits(conn)
+
+    def record_push_usage(
+        self,
+        conn: sqlite3.Connection,
+        user_id: int,
+        sent: int = 0,
+        failed: int = 0,
+        payload_bytes: int = 0,
+        day_utc: str | None = None,
+    ) -> None:
+        if not sent and not failed:
+            return
+        d = day_utc or now_iso()[:10]
+        conn.execute(
+            """INSERT INTO push_usage_daily (day, user_id, pushes_sent, pushes_failed, payload_bytes)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(day, user_id) DO UPDATE SET
+                   pushes_sent = pushes_sent + excluded.pushes_sent,
+                   pushes_failed = pushes_failed + excluded.pushes_failed,
+                   payload_bytes = payload_bytes + excluded.payload_bytes""",
+            (d, int(user_id), int(sent), int(failed), int(payload_bytes)),
+        )
+
+    def get_push_usage_today_map(self, conn: sqlite3.Connection, day_utc: str | None = None) -> dict[int, int]:
+        d = day_utc or now_iso()[:10]
+        rows = conn.execute("SELECT user_id, pushes_sent FROM push_usage_daily WHERE day = ?", (d,)).fetchall()
+        return {int(r[0]): int(r[1] or 0) for r in rows}
+
+    def get_push_usage_summary(self, conn: sqlite3.Connection) -> dict[str, Any]:
+        today_s = now_iso()[:10]
+        cut30 = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=30)).date().isoformat()
+        t_row = conn.execute(
+            "SELECT COALESCE(SUM(pushes_sent),0), COALESCE(SUM(pushes_failed),0), COALESCE(SUM(payload_bytes),0) FROM push_usage_daily WHERE day = ?",
+            (today_s,),
+        ).fetchone()
+        m_row = conn.execute(
+            "SELECT COALESCE(SUM(pushes_sent),0), COALESCE(SUM(pushes_failed),0), COALESCE(SUM(payload_bytes),0) FROM push_usage_daily WHERE day >= ?",
+            (cut30,),
+        ).fetchone()
+        a_row = conn.execute(
+            "SELECT COALESCE(SUM(pushes_sent),0), COALESCE(SUM(pushes_failed),0), COALESCE(SUM(payload_bytes),0) FROM push_usage_daily"
+        ).fetchone()
+        tot_sched = int(conn.execute("SELECT COUNT(*) FROM push_schedules WHERE enabled = 1").fetchone()[0] or 0)
+        tot_subs = int(conn.execute("SELECT COUNT(*) FROM push_subscriptions").fetchone()[0] or 0)
+        per_user = [
+            dict(r)
+            for r in conn.execute(
+                """SELECT u.id AS user_id, u.username,
+                          (SELECT COUNT(*) FROM push_subscriptions ps WHERE ps.user_id = u.id) AS devices,
+                          (SELECT COUNT(*) FROM push_schedules sc WHERE sc.user_id = u.id AND sc.enabled = 1) AS schedules,
+                          COALESCE((SELECT pushes_sent FROM push_usage_daily ud WHERE ud.user_id = u.id AND ud.day = ?), 0) AS sent_today,
+                          COALESCE((SELECT SUM(pushes_sent) FROM push_usage_daily ud WHERE ud.user_id = u.id AND ud.day >= ?), 0) AS sent_30d,
+                          COALESCE((SELECT SUM(payload_bytes) FROM push_usage_daily ud WHERE ud.user_id = u.id AND ud.day >= ?), 0) AS bytes_30d
+                   FROM users u
+                   WHERE u.status = 'approved'
+                   ORDER BY sent_30d DESC, schedules DESC, u.username ASC""",
+                (today_s, cut30, cut30),
+            ).fetchall()
+        ]
+        return {
+            "today": {"sent": int(t_row[0]), "failed": int(t_row[1]), "bytes": int(t_row[2])},
+            "last_30d": {"sent": int(m_row[0]), "failed": int(m_row[1]), "bytes": int(m_row[2])},
+            "all_time": {"sent": int(a_row[0]), "failed": int(a_row[1]), "bytes": int(a_row[2])},
+            "active_schedules": tot_sched,
+            "active_devices": tot_subs,
+            "per_user": per_user,
+            "limits": self.get_push_limits(conn),
+        }
+
+    def list_push_schedules(self, conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            "SELECT id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date FROM push_schedules WHERE user_id = ? ORDER BY hhmm ASC, id ASC",
+            (int(user_id),),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["days"] = json.loads(d.pop("days_json", "[]") or "[]")
+            except Exception:
+                d["days"] = [0, 1, 2, 3, 4, 5, 6]
+            d["enabled"] = bool(d.get("enabled", 1))
+            out.append(d)
+        return out
+
+    def replace_push_schedules(self, conn: sqlite3.Connection, user_id: int, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        limits = self.get_push_limits(conn)
+        max_sc = int(limits.get("push_max_schedules_per_user") or 20)
+        max_b = int(limits.get("push_max_payload_bytes") or 512)
+        if len(items) > max_sc:
+            raise ValueError(f"Too many reminder schedules ({len(items)}). Server limit is {max_sc} per user.")
+        ts = now_iso()
+        conn.execute("DELETE FROM push_schedules WHERE user_id = ?", (int(user_id),))
+        for raw in items:
+            if not isinstance(raw, dict):
+                continue
+            hhmm = str(raw.get("hhmm") or "").strip()[:5]
+            if len(hhmm) != 5 or hhmm[2] != ":":
+                continue
+            label = str(raw.get("label") or "LifeLedger Reminder").strip()[:80]
+            body = str(raw.get("body") or "Tap to open LifeLedger.").strip()[:180]
+            # Enforce payload byte ceiling
+            est_len = len((label + body).encode("utf-8"))
+            if est_len > max_b:
+                body = body[:max(0, max_b - len(label.encode("utf-8")) - 16)]
+            cat = str(raw.get("category") or "checkin").strip()[:24]
+            days = raw.get("days") if isinstance(raw.get("days"), list) else [0, 1, 2, 3, 4, 5, 6]
+            clean_days = sorted({int(x) for x in days if str(x).isdigit() and 0 <= int(x) <= 6}) or [0, 1, 2, 3, 4, 5, 6]
+            tz_off = max(-840, min(840, int(raw.get("tz_offset_min") or 0)))
+            en = 1 if raw.get("enabled", True) else 0
+            conn.execute(
+                """INSERT INTO push_schedules (user_id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?)""",
+                (int(user_id), label, body, cat, hhmm, json.dumps(clean_days), tz_off, en, ts),
+            )
+        return self.list_push_schedules(conn, user_id)
 
     def create_notification(
         self,
@@ -1360,6 +1548,8 @@ class SyncStore:
                 "pending_auth": int(conn.execute("DELETE FROM pending_auth_tokens WHERE user_id = ?", (uid,)).rowcount or 0),
                 "reset_tokens": int(conn.execute("DELETE FROM password_reset_tokens WHERE user_id = ?", (uid,)).rowcount or 0),
                 "push_subscriptions": int(conn.execute("DELETE FROM push_subscriptions WHERE user_id = ?", (uid,)).rowcount or 0),
+                "push_schedules": int(conn.execute("DELETE FROM push_schedules WHERE user_id = ?", (uid,)).rowcount or 0),
+                "push_usage": int(conn.execute("DELETE FROM push_usage_daily WHERE user_id = ?", (uid,)).rowcount or 0),
                 "archives": int(conn.execute("DELETE FROM archived_vaults WHERE user_id = ?", (uid,)).rowcount or 0) if include_archives else 0,
                 "user": int(conn.execute("DELETE FROM users WHERE id = ?", (uid,)).rowcount or 0),
             }
@@ -1376,6 +1566,7 @@ class SyncStore:
                 "pending_auth_tokens": int(conn.execute("SELECT COUNT(*) FROM pending_auth_tokens WHERE user_id = ?", (uid,)).fetchone()[0]),
                 "password_reset_tokens": int(conn.execute("SELECT COUNT(*) FROM password_reset_tokens WHERE user_id = ?", (uid,)).fetchone()[0]),
                 "push_subscriptions": int(conn.execute("SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?", (uid,)).fetchone()[0]),
+                "push_schedules": int(conn.execute("SELECT COUNT(*) FROM push_schedules WHERE user_id = ?", (uid,)).fetchone()[0]),
                 "account_links": int(conn.execute("SELECT COUNT(*) FROM account_links WHERE requester_user_id = ? OR target_user_id = ?", (uid, uid)).fetchone()[0]),
             }
             if include_archives:

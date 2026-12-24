@@ -136,6 +136,28 @@
         pDesc.textContent = (wp.reason || "pywebpush not installed.") + " " + (wp.install_hint || "Run ./install-server.sh or install-server.bat and restart.");
       }
     }
+    const pu = res.data.push_usage || null;
+    if (pu) {
+      const t = pu.today || {}, m30 = pu.last_30d || {}, lim = pu.limits || {};
+      const fmtB = (n) => n >= 1048576 ? (n / 1048576).toFixed(2) + " MB" : n >= 1024 ? (n / 1024).toFixed(1) + " KB" : (n || 0) + " B";
+      if (el("adm-push-usage-badge")) el("adm-push-usage-badge").textContent = (t.sent || 0) + " today";
+      if (el("pu-today")) el("pu-today").textContent = String(t.sent || 0) + (t.failed ? " (" + t.failed + " fail)" : "");
+      if (el("pu-30d")) el("pu-30d").textContent = String(m30.sent || 0);
+      if (el("pu-bytes")) el("pu-bytes").textContent = fmtB(m30.bytes || 0);
+      if (el("pu-sched-dev")) el("pu-sched-dev").textContent = String(pu.active_schedules || 0) + " / " + String(pu.active_devices || 0);
+      if (el("pl-enabled")) el("pl-enabled").checked = lim.push_scheduler_enabled !== false;
+      if (el("pl-max-sched")) el("pl-max-sched").value = lim.push_max_schedules_per_user ?? 20;
+      if (el("pl-max-user-day")) el("pl-max-user-day").value = lim.push_max_per_user_day ?? 40;
+      if (el("pl-max-global-day")) el("pl-max-global-day").value = lim.push_max_global_day ?? 500;
+      if (el("pl-max-bytes")) el("pl-max-bytes").value = lim.push_max_payload_bytes ?? 512;
+      const puTbody = el("adm-pu-tbody");
+      if (puTbody) {
+        const uRows = Array.isArray(pu.per_user) ? pu.per_user : [];
+        puTbody.innerHTML = uRows.length
+          ? uRows.map((u) => "<tr><td><strong>" + esc(u.username) + "</strong></td><td>" + Number(u.devices || 0) + "</td><td>" + Number(u.schedules || 0) + "</td><td>" + Number(u.sent_today || 0) + "</td><td>" + Number(u.sent_30d || 0) + '</td><td class="right mono small">' + esc(fmtB(u.bytes_30d || 0)) + "</td></tr>").join("")
+          : '<tr><td colspan="6" class="muted">No approved users yet.</td></tr>';
+      }
+    }
     const tbody = el("adm-notif-tbody");
     if (!tbody) return;
     const rows = res.data.notifications || [];
@@ -1597,6 +1619,22 @@
       el("adm-notif-title").value = "";
       el("adm-notif-msg").value = "";
       showAlert("Notification sent to " + (audVal === "admins" ? "admins" : "all users") + "!", "secure");
+      loadAdminNotifications();
+    });
+  }
+  const _plForm = el("adm-push-limits-form");
+  if (_plForm) {
+    _plForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const res = await api("PUT", "/sync/v1/admin/push-limits", {
+        push_scheduler_enabled: Boolean(el("pl-enabled") && el("pl-enabled").checked),
+        push_max_schedules_per_user: Number((el("pl-max-sched") && el("pl-max-sched").value) || 20),
+        push_max_per_user_day: Number((el("pl-max-user-day") && el("pl-max-user-day").value) || 40),
+        push_max_global_day: Number((el("pl-max-global-day") && el("pl-max-global-day").value) || 500),
+        push_max_payload_bytes: Number((el("pl-max-bytes") && el("pl-max-bytes").value) || 512),
+      });
+      if (!res.ok) return showAlert((res.data && res.data.error) || "Failed to save push limits.", "danger");
+      showAlert("Push notification limits saved!", "secure");
       loadAdminNotifications();
     });
   }
