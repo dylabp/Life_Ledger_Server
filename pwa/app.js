@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.9.1";
+  const PWA_VERSION = "6.10.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -6211,6 +6211,86 @@
     `;
   }
 
+  function openInterfaceSetupWizard() {
+    const curMode = state.themeMode || "dark";
+    const curHh = sFlag("feature_joint_enabled") === "false" ? "off" : (sFlag("household_mode") || "local");
+    const themeChoices = [
+      ["obsidian", "Clean"], ["robinhood", "Robinhood"], ["apple_frosted", "Apple Frosted"],
+      ["catppuccin", "Catppuccin"], ["nord", "Nord Calm"], ["tokyo_night", "Tokyo Night"],
+      ["win11", "Windows 11"], ["win10", "Windows 10"], ["win8", "Windows 8"],
+      ["win7", "Windows 7 Aero"], ["vista", "Vista Aero"], ["winxp", "Windows XP"], ["win98", "Windows 98"],
+    ];
+    openSheet(`
+      <h3>🧭 Redo Interface Setup</h3>
+      <div class="m-muted" style="font-size:12px">Pick how LifeLedger looks &amp; feels. <strong>All your accounts, bills, and history stay 100% untouched.</strong></div>
+      <form id="m-iface-wiz-form" style="display:flex;flex-direction:column;gap:11px">
+        <div class="m-field"><label>1. Home Layout / Focus</label>
+          <select class="m-select" name="focus">
+            ${Object.entries(FOCUS_PRESETS).map(([k, p]) => `<option value="${k}" ${state.focus === k ? "selected" : ""}>${esc(p.icon || "")} ${esc(p.label)} — ${esc(p.desc || "")}</option>`).join("")}
+          </select>
+        </div>
+        <div class="m-field"><label>2. Data Depth (How Much Detail Shows)</label>
+          <select class="m-select" name="depth">
+            <option value="simple" ${state.mode === "simple" ? "selected" : ""}>Simple — Big buttons, calm essentials</option>
+            <option value="basic" ${state.mode === "basic" ? "selected" : ""}>Basic — Clean everyday view (Recommended)</option>
+            <option value="advanced" ${state.mode === "advanced" ? "selected" : ""}>Advanced — Full fields &amp; extra controls</option>
+            <option value="analyst" ${state.mode === "analyst" ? "selected" : ""}>Analyst — Maximum charts &amp; metrics</option>
+          </select>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>3. Theme</label>
+            <select class="m-select" name="theme">
+              ${themeChoices.map(([k, lbl]) => `<option value="${k}" ${state.theme === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="m-field"><label>Light / Dark</label>
+            <select class="m-select" name="themeMode">
+              <option value="dark" ${curMode === "dark" ? "selected" : ""}>☾ Dark</option>
+              <option value="light" ${curMode === "light" ? "selected" : ""}>☀ Light</option>
+            </select>
+          </div>
+        </div>
+        <div class="m-field"><label>4. Household Mode</label>
+          <select class="m-select" name="householdMode">
+            <option value="off" ${curHh === "off" ? "selected" : ""}>Solo (Household Off)</option>
+            <option value="local" ${curHh === "local" ? "selected" : ""}>Local Members (Same Account)</option>
+            <option value="online" ${curHh === "online" ? "selected" : ""}>Linked Online Accounts (Same Server)</option>
+            <option value="both" ${curHh === "both" ? "selected" : ""}>Both Local + Online Linked</option>
+          </select>
+        </div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="miw-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">Apply Interface</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("miw-cancel").onclick = closeSheet;
+    document.getElementById("m-iface-wiz-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const f = ev.target;
+      const newFocus = FOCUS_PRESETS[f.focus.value] ? f.focus.value : "daily";
+      const newDepth = MODE_LIST.includes(f.depth.value) ? f.depth.value : "basic";
+      const newTheme = f.theme.value;
+      const newThemeMode = f.themeMode.value === "light" ? "light" : "dark";
+      const newHh = f.householdMode.value;
+      state.focus = newFocus; savePref("focus", newFocus);
+      state.mode = newDepth; savePref("mode", newDepth);
+      savePref("theme_mode", newThemeMode); state.themeMode = newThemeMode;
+      state.theme = applyTheme(newTheme, newThemeMode); savePref("theme", state.theme);
+      if (state.snapshot) {
+        const st = ensureTable("settings");
+        const setKV = (k, v) => { const idx = st.findIndex((r) => r.key === k); if (idx >= 0) st[idx].value = v; else st.push({ key: k, value: v }); };
+        setKV("household_mode", newHh);
+        setKV("feature_joint_enabled", newHh === "off" ? "false" : "true");
+        await commitLocalEdit(`Interface updated: ${FOCUS_PRESETS[newFocus].label} • ${getMobileThemeLabel(state.theme)} (${newThemeMode}) ✓`);
+      } else {
+        toast(`Interface updated: ${FOCUS_PRESETS[newFocus].label} ✓`);
+      }
+      closeSheet();
+      render();
+    };
+  }
+
   function openFirstRunWizard() {
     if (!Starter) { toast("Setup module failed to load — reload app.", true); return; }
     openSheet(`
@@ -8821,23 +8901,81 @@
       </div>`;
 
     const MOBILE_SETTINGS_SEARCH_ITEMS = [
-      { id: "focus", attr: 'data-more-sub="focus"', ico: "🧭", title: "Layouts & Tabs", sub: `${curPreset.label} • Bottom bar & hide tabs`, kws: "preset focus layout tabs bottom bar reorder hide finance disc golf running health workout everyday essentials all-around fitness mode" },
-      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance", sub: sAdv ? "Mobile layout, 22 themes, colors & CSS" : "Mobile layout, themes & text size", kws: "mobile layout phone formatting clutter roomy dense clean theme color palette dark light obsidian robinhood catppuccin apple vista sepia dracula gruvbox tokyo midnight text size font radius corners gap pad gradient wallpaper custom css layout studio save theme" },
+      { id: "iface_wiz", attr: 'id="btn-redo-iface-setup"', ico: "🧭", title: "Redo Interface Setup", sub: "Re-pick layout, depth, theme & household (keeps all data)", kws: "redo reset interface setup wizard onboarding preset start over layout theme" },
+      { id: "focus", attr: 'data-more-sub="focus"', ico: "📐", title: "Layouts & Bottom Tabs", sub: `${curPreset.label} • Bottom bar & hide tabs`, kws: "preset focus layout tabs bottom bar reorder hide finance disc golf running health workout everyday essentials all-around fitness mode" },
+      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance & Themes", sub: `${THEMES.length} themes (Light & Dark), phone layout & text size`, kws: "mobile layout phone formatting clutter roomy dense clean theme color palette dark light obsidian robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox tokyo midnight text size font radius corners gap pad gradient wallpaper custom css layout studio save theme" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
-      { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account & Security", sub: sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup developer mode sample packs sql" },
+      { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account, Sync & Security", sub: sAdv ? "Sync, Face ID, 2FA, devices & dev tools" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup developer mode sample packs sql" },
+      { id: "mydata", attr: 'data-m-tab="mydata"', ico: "💽", title: "My Data & Storage", sub: "Breakdown, cache locations, backups & cloud quota", kws: "my data storage indexeddb localstorage cache backups quota space breakdown" },
+      { id: "household", attr: 'id="btn-more-joint"', ico: "👥", title: "Household & Shared", sub: "Solo / Local members / Linked online accounts", kws: "household joint shared family partner split linked accounts same server" },
+      { id: "more_settings", attr: 'data-more-sub="more_settings"', ico: "⚙", title: "Advanced & More Settings", sub: "All deeper controls, Plaid, Gig presets, Courses & Admin", kws: "advanced more settings developer admin plaid gig spark courses people start fresh" },
       ...(isServerAdmin() ? [{ id: "server_admin", attr: 'data-more-sub="server_admin"', ico: "🛠", title: "Server Updates & Admin", sub: "Update server, branches, restart & relay", kws: "admin server update updater git pull branch beta alpha master cloud zip package restart rollback mail relay mobile access block" }] : []),
       { id: "gig_work", attr: 'data-more-sub="gig_work"', ico: "🚗", title: "Gig Work & Presets", sub: `${getMobileGigPlatforms().filter((p) => p.enabled).length} platform(s) • Spark, DoorDash, Instacart…`, kws: "gig spark walmart doordash instacart uber lyft grubhub amazon flex shipt stride mileage pay tips preset sunday daily custom days reminder" },
       { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Free • Plaid)", sub: "Free auto bank sync ($0/mo, no certs) & transfers", kws: "plaid bank sync automatic free trial proxy access token connect bank chase capital one amex credit card pending posted transfer matching teller deprecated" },
-      { id: "adv_prefs", attr: 'data-more-sub="adv_prefs"', ico: "🎛", title: "Advanced Preferences", sub: "Startup tab, currency, privacy mask & reset", kws: "startup default tab currency privacy mask hide balances auto push auto sync resume fab header nav labels spark reminder reset" },
+      { id: "adv_prefs", attr: 'data-more-sub="adv_prefs"', ico: "🎛", title: "App Behavior & Preferences", sub: "Startup tab, currency, privacy mask & reset", kws: "startup default tab currency privacy mask hide balances auto push auto sync resume fab header nav labels spark reminder reset" },
       { id: "help", attr: 'data-more-sub="help"', ico: "❓", title: "Help & Import Guides", sub: "CSVs, email app passwords, privacy & FAQ", kws: "help guide faq csv import chase bank apple card amex udisc stride garmin email app password gmail icloud yahoo outlook microsoft 365 proton bridge fastmail zoho push closed app privacy offline backup safari" },
-      { id: "people", attr: 'data-m-open-sheet="people"', ico: "👥", title: "People & Teammates", sub: `${tbl("saved_people").length} saved for Disc Golf & Running`, kws: "people teammates friends disc golf running household joint" },
+      { id: "people", attr: 'data-m-open-sheet="people"', ico: "🏃", title: "People & Teammates", sub: `${tbl("saved_people").length} saved for Disc Golf & Running`, kws: "people teammates friends disc golf running" },
       { id: "courses", attr: 'data-m-open-sheet="courses"', ico: "📍", title: "Disc Golf Courses", sub: `${tbl("disc_golf_courses").length} saved course preset(s)`, kws: "disc golf courses preset holes par rotating jackson park" },
     ];
     window.__llSettingsSearchItems = MOBILE_SETTINGS_SEARCH_ITEMS;
 
+    if (sub === "more_settings") {
+      return `${backToSettings}${depthBar}
+        <div class="m-card" style="padding:12px 14px">
+          <div class="m-card-title"><span>⚙ Advanced &amp; More Settings</span><span class="m-pill neutral">All Tools</span></div>
+          <div class="m-muted" style="font-size:12px">Power controls, specialized integrations, and setup tools — always reachable here regardless of Basic/Advanced mode.</div>
+        </div>
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="adv_prefs">
+            <span class="m-menu-ico">🎛</span>
+            <span class="m-menu-main"><div class="m-menu-title">App Behavior &amp; Preferences</div><div class="m-menu-sub">Startup tab, currency, privacy mask, sync behavior &amp; reset</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="gig_work">
+            <span class="m-menu-ico">🚗</span>
+            <span class="m-menu-main"><div class="m-menu-title">Gig Work &amp; Presets</div><div class="m-menu-sub">${getMobileGigPlatforms().filter((p) => p.enabled).length} platform(s) • Spark, DoorDash, Instacart &amp; schedules</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="bank_sync">
+            <span class="m-menu-ico">🏦</span>
+            <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Free • Plaid)</div><div class="m-menu-sub">$0/mo Plaid Trial Plan • Connect banks &amp; cards</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          ${isServerAdmin() ? `<button type="button" class="m-menu-row" data-more-sub="server_admin">
+            <span class="m-menu-ico">🛠</span>
+            <span class="m-menu-main"><div class="m-menu-title">Server Updates &amp; Admin</div><div class="m-menu-sub">Git / Cloud / ZIP updater, restart &amp; live toggles</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
+        </div>
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" id="btn-more-people">
+            <span class="m-menu-ico">🏃</span>
+            <span class="m-menu-main"><div class="m-menu-title">People &amp; Teammates</div><div class="m-menu-sub">${tbl("saved_people").length} saved for Disc Golf &amp; Running</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" id="btn-more-courses">
+            <span class="m-menu-ico">📍</span>
+            <span class="m-menu-main"><div class="m-menu-title">Disc Golf Courses</div><div class="m-menu-sub">${tbl("disc_golf_courses").length} saved course preset(s)</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🚀 Setup &amp; Sample Data</span>${Starter && Starter.hasSampleData(state.snapshot) ? `<span class="m-pill amber">Sample Active</span>` : ""}</div>
+          <div class="m-muted" style="font-size:12px">Use <strong>Redo Interface Setup</strong> to change look/layout safely, or Start Fresh to create a brand-new starter dataset.</div>
+          <div class="m-btn-row" style="flex-wrap:wrap">
+            <button type="button" class="m-btn primary sm" id="btn-redo-iface-setup">🧭 Redo Interface Setup</button>
+            <button type="button" class="m-btn sm" id="btn-more-wizard">🚀 Start Fresh Data</button>
+            <button type="button" class="m-btn sm" id="btn-more-sample">🧪 Load Sample</button>
+          </div>
+          ${Starter && Starter.hasSampleData(state.snapshot) ? `<button type="button" class="m-btn danger sm" id="btn-more-clear-sample">🗑 Remove Sample Data</button>` : ""}
+        </div>`;
+    }
+
     if (sub === "settings") {
       const sq = (state.settingsSearch || "").trim().toLowerCase();
       const sTerms = sq ? sq.split(/\s+/).filter(Boolean) : [];
+      const curHh = sFlag("feature_joint_enabled") === "false" ? "Solo (Off)" : (sFlag("household_mode") === "online" ? "Online Linked" : sFlag("household_mode") === "both" ? "Local + Online" : "Local");
+      const curTm = (state.themeMode || "dark") === "light" ? "Light" : "Dark";
       const renderSearchRes = () => {
         if (!sq) return "";
         const hits = MOBILE_SETTINGS_SEARCH_ITEMS.filter((it) => {
@@ -8860,67 +8998,67 @@
       };
       return `${backToMore}
         <div class="m-card" style="padding:10px 12px;gap:6px">
-          <input class="m-input" type="search" id="m-settings-search" placeholder="Search settings (focus, backup, gmail, quiet…)" value="${esc(state.settingsSearch || "")}" style="min-height:40px" autocomplete="off" />
+          <input class="m-input" type="search" id="m-settings-search" placeholder="Search any setting (theme, backup, plaid, gmail…)" value="${esc(state.settingsSearch || "")}" style="min-height:40px" autocomplete="off" />
         </div>
         <div id="m-settings-search-results">${renderSearchRes()}</div>
         <div id="m-settings-default-lists" style="${sq ? "display:none" : ""}">
-        ${depthBar}
+        <div class="m-card m-card-hero" style="gap:9px">
+          <div class="m-card-title">
+            <span>✨ Your Setup</span>
+            <button type="button" class="m-pill neutral" id="btn-settings-quick-mode" style="border:none;cursor:pointer">${curTm === "Dark" ? "☀ Switch to Light" : "☾ Switch to Dark"}</button>
+          </div>
+          <div class="m-muted" style="font-size:12px">${esc(curPreset.label)} • ${esc(getMobileThemeLabel(state.theme))} (${curTm}) • ${state.mode[0].toUpperCase() + state.mode.slice(1)} • ${esc(curHh)}</div>
+          <button type="button" class="m-btn primary sm" id="btn-redo-iface-setup">🧭 Redo Interface Setup (keeps all data)</button>
+        </div>
+
+        <div class="m-an-subhdr" style="margin:6px 4px 4px">Look &amp; Feel</div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="focus">
-            <span class="m-menu-ico">🧭</span>
-            <span class="m-menu-main"><div class="m-menu-title">Layouts &amp; Tabs</div><div class="m-menu-sub">${esc(curPreset.label)} • Bottom bar &amp; hide tabs</div></span>
+            <span class="m-menu-ico">📐</span>
+            <span class="m-menu-main"><div class="m-menu-title">Layouts &amp; Bottom Tabs</div><div class="m-menu-sub">${esc(curPreset.label)} • Pick tabs &amp; hide sections</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="appearance">
             <span class="m-menu-ico">🎨</span>
-            <span class="m-menu-main"><div class="m-menu-title">Appearance</div><div class="m-menu-sub">${sAdv ? "Mobile layout, 22 themes, colors & CSS" : "Mobile layout, themes & text size"}</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Appearance &amp; Themes</div><div class="m-menu-sub">${esc(getMobileThemeLabel(state.theme))} (${curTm}) • ${THEMES.length} themes &amp; text size</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="checkin_notif">
             <span class="m-menu-ico">🔔</span>
-            <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Notifications</div><div class="m-menu-sub">Focus Lv ${getFocusLevel()} (${esc(getFocusLevelCfg().label)}) • Schedule &amp; iOS alarms</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="account">
-            <span class="m-menu-ico">🔒</span>
-            <span class="m-menu-main"><div class="m-menu-title">Account &amp; Security</div><div class="m-menu-sub">${sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup"}</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          ${isServerAdmin() ? `<button type="button" class="m-menu-row" data-more-sub="server_admin">
-            <span class="m-menu-ico">🛠</span>
-            <span class="m-menu-main"><div class="m-menu-title">Server Updates &amp; Admin</div><div class="m-menu-sub">Git / Cloud / ZIP updater, restart &amp; live toggles</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
-          <button type="button" class="m-menu-row" data-more-sub="gig_work">
-            <span class="m-menu-ico">🚗</span>
-            <span class="m-menu-main"><div class="m-menu-title">Gig Work &amp; Presets</div><div class="m-menu-sub">${getMobileGigPlatforms().filter((p) => p.enabled).length} platform(s) • Spark, DoorDash, Instacart &amp; schedules</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="bank_sync">
-            <span class="m-menu-ico">🏦</span>
-            <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Free • Plaid)</div><div class="m-menu-sub">$0/mo Plaid Trial Plan • Replaces deprecated Teller.io</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          ${sAdv ? `<button type="button" class="m-menu-row" data-more-sub="adv_prefs">
-            <span class="m-menu-ico">🎛</span>
-            <span class="m-menu-main"><div class="m-menu-title">Advanced Preferences</div><div class="m-menu-sub">Startup tab, currency, privacy mask, sync behavior &amp; reset</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
-          <button type="button" class="m-menu-row" data-more-sub="help">
-            <span class="m-menu-ico">❓</span>
-            <span class="m-menu-main"><div class="m-menu-title">Help &amp; Import Guides</div><div class="m-menu-sub">How to export CSVs, app passwords, push alerts &amp; FAQ</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Notifications</div><div class="m-menu-sub">Focus Lv ${getFocusLevel()} (${esc(getFocusLevelCfg().label)}) • Schedule &amp; alarms</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
+
+        <div class="m-an-subhdr" style="margin:10px 4px 4px">Account, Data &amp; Sharing</div>
         <div class="m-menu-group">
-          <button type="button" class="m-menu-row" id="btn-more-people">
-            <span class="m-menu-ico">👥</span>
-            <span class="m-menu-main"><div class="m-menu-title">People &amp; Teammates</div><div class="m-menu-sub">${tbl("saved_people").length} saved for Disc Golf &amp; Running</div></span>
+          <button type="button" class="m-menu-row" data-more-sub="account">
+            <span class="m-menu-ico">🔒</span>
+            <span class="m-menu-main"><div class="m-menu-title">Account, Sync &amp; Security</div><div class="m-menu-sub">Sign-in, Face ID, 2FA, recovery &amp; backup</div></span>
             <span class="m-menu-chev">›</span>
           </button>
-          <button type="button" class="m-menu-row" id="btn-more-courses">
-            <span class="m-menu-ico">📍</span>
-            <span class="m-menu-main"><div class="m-menu-title">Disc Golf Courses</div><div class="m-menu-sub">${tbl("disc_golf_courses").length} saved course preset(s)</div></span>
+          <button type="button" class="m-menu-row" id="btn-open-mydata">
+            <span class="m-menu-ico">💽</span>
+            <span class="m-menu-main"><div class="m-menu-title">My Data &amp; Storage</div><div class="m-menu-sub">Breakdown, cache locations, backups &amp; quota</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" id="btn-more-joint">
+            <span class="m-menu-ico">👥</span>
+            <span class="m-menu-main"><div class="m-menu-title">Household &amp; Shared</div><div class="m-menu-sub">${esc(curHh)} • Local members or linked online accounts</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+        </div>
+
+        <div class="m-an-subhdr" style="margin:10px 4px 4px">More &amp; Help</div>
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="more_settings">
+            <span class="m-menu-ico">⚙</span>
+            <span class="m-menu-main"><div class="m-menu-title">Advanced &amp; More Settings</div><div class="m-menu-sub">Behavior, Plaid bank sync, Gig presets, Courses &amp; Admin</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="help">
+            <span class="m-menu-ico">❓</span>
+            <span class="m-menu-main"><div class="m-menu-title">Help &amp; Import Guides</div><div class="m-menu-sub">CSVs, app passwords, push alerts &amp; FAQ</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
@@ -11883,6 +12021,16 @@
         return;
       }
       if (target.closest("#btn-more-wizard")) { openFirstRunWizard(); return; }
+      if (target.closest("#btn-redo-iface-setup")) { openInterfaceSetupWizard(); return; }
+      if (target.closest("#btn-settings-quick-mode")) {
+        const nextTm = (state.themeMode || "dark") === "dark" ? "light" : "dark";
+        savePref("theme_mode", nextTm);
+        state.themeMode = nextTm;
+        state.theme = applyTheme(state.theme, nextTm);
+        toast(`${getMobileThemeLabel(state.theme)} — ${nextTm === "light" ? "Light" : "Dark"} mode`);
+        render();
+        return;
+      }
       if (target.closest("#btn-more-sample")) {
         (async () => {
           if (!Starter) return;
