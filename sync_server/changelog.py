@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.7.1",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.7.1 — Auto-Load .env on Windows/Linux & Safe Teller Proxy Diagnostics",
+        "highlights": [
+            "Added pure-stdlib _load_dotenv_file() on server startup so Windows (run-server.bat), systemd, and direct python -m launches load TELLER_*, SMTP_*, MAIL_PROXY_*, and SYNC_* from .env automatically.",
+            "Added safe boolean diagnostics & human-readable reason message to GET /api/teller-proxy/config (never leaks cert/key file paths or secrets) when Teller proxy is not enabled yet.",
+            "Bundled Mobile PWA v5.8.1.",
+        ],
+    },
+    {
         "version": "3.7.0",
         "date": "2026-12-23",
         "channel": "release",

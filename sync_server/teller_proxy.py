@@ -88,6 +88,25 @@ def _record_proxy_stat(ok: bool) -> None:
 def get_public_proxy_info() -> dict[str, Any]:
     """Safe metadata exposed to clients (never exposes cert/key paths, tokens, IPs, or payloads)."""
     cfg = get_proxy_env_config()
+    app_id_raw = bool(os.environ.get("TELLER_APP_ID", "").strip())
+    cert_raw = os.environ.get("TELLER_CERT_PATH", "").strip()
+    key_raw = os.environ.get("TELLER_KEY_PATH", "").strip()
+    cert_ok = bool(cert_raw and Path(cert_raw).is_file())
+    key_ok = bool(key_raw and Path(key_raw).is_file())
+    reason = ""
+    if not cfg["enabled"]:
+        missing = []
+        if not app_id_raw:
+            missing.append("TELLER_APP_ID")
+        if not cert_raw:
+            missing.append("TELLER_CERT_PATH")
+        elif not cert_ok:
+            missing.append("TELLER_CERT_PATH (file not found on server)")
+        if not key_raw:
+            missing.append("TELLER_KEY_PATH")
+        elif not key_ok:
+            missing.append("TELLER_KEY_PATH (file not found on server)")
+        reason = "Teller proxy disabled on server — missing: " + ", ".join(missing) + ". Set in server .env and restart."
     with _STATS_LOCK:
         stats_copy = dict(_PROXY_STATS)
     return {
@@ -97,6 +116,10 @@ def get_public_proxy_info() -> dict[str, Any]:
         "require_auth": cfg["require_auth"],
         "mode": "proxy",
         "zero_storage": True,
+        "has_app_id": app_id_raw,
+        "cert_found": cert_ok,
+        "key_found": key_ok,
+        "reason": reason,
         "stats": stats_copy,
     }
 

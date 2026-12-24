@@ -3176,7 +3176,46 @@ def _env_flag(name: str, default: bool = False) -> bool:
     return val in ("1", "true", "yes", "on")
 
 
+def _load_dotenv_file(env_path: Path | None = None) -> int:
+    """Load key=value pairs from .env into os.environ (never overrides existing env vars).
+
+    Ensures Windows (run-server.bat), systemd, and direct python -m launches all load
+    TELLER_*, SMTP_*, MAIL_PROXY_*, and SYNC_* settings identically to run-server.sh.
+    """
+    candidates = [env_path] if env_path else [Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".env"]
+    loaded = 0
+    seen: set[Path] = set()
+    for p in candidates:
+        if not p:
+            continue
+        rp = p.resolve()
+        if rp in seen or not rp.is_file():
+            continue
+        seen.add(rp)
+        try:
+            for raw_line in rp.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                if line.startswith("export "):
+                    line = line[7:].strip()
+                k, v = line.split("=", 1)
+                key = k.strip()
+                val = v.strip()
+                if not key:
+                    continue
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                    val = val[1:-1]
+                if key not in os.environ:
+                    os.environ[key] = val
+                    loaded += 1
+        except Exception:
+            pass
+    return loaded
+
+
 def main() -> None:
+    _load_dotenv_file()
     env_cors = [o.strip() for o in os.environ.get("SYNC_CORS_ORIGINS", "").split(",") if o.strip()]
     parser = argparse.ArgumentParser(description="LifeLedger Zero-Knowledge E2EE Sync Server")
     parser.add_argument("--host", default=os.environ.get("SYNC_HOST", "127.0.0.1"), help="Bind address (default: 127.0.0.1)")
