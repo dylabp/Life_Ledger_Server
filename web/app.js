@@ -460,7 +460,7 @@
     if (!state.token || !state.me || state.me.role !== "admin") return;
     loadUpdaterStatus(false);
     loadAdminNotifications();
-    const [ovRes, uRes, aRes, sRes, mbRes, ipRes, mailAdmRes] = await Promise.all([
+    const [ovRes, uRes, aRes, sRes, mbRes, ipRes, mailAdmRes, tellerAdmRes] = await Promise.all([
       api("GET", "/sync/v1/admin/overview"),
       api("GET", "/sync/v1/admin/users"),
       api("GET", "/sync/v1/admin/audit"),
@@ -468,7 +468,37 @@
       api("GET", "/sync/v1/admin/mobile-access"),
       api("GET", "/sync/v1/admin/ip-bans"),
       api("GET", "/sync/v1/admin/mail-proxy"),
+      api("GET", "/sync/v1/admin/teller-proxy"),
     ]);
+    if (tellerAdmRes && tellerAdmRes.ok) {
+      const t = tellerAdmRes.data || {};
+      const tOn = Boolean(t.enabled);
+      const tBadge = el("adm-teller-badge");
+      const tBtn = el("btn-adm-teller-toggle");
+      const tStatus = el("adm-teller-status");
+      if (tBadge) {
+        tBadge.textContent = tOn ? "ENABLED" : (t.wanted_on && !t.configured ? "MISSING CONFIG" : "OFF");
+        tBadge.className = "badge " + (tOn ? "badge-green" : (t.wanted_on && !t.configured ? "badge-amber" : "badge-neutral"));
+      }
+      if (tBtn) {
+        tBtn.textContent = tOn ? "Disable Bank Sync" : "Enable Bank Sync";
+        tBtn.className = "btn btn-sm " + (tOn ? "btn-danger" : "btn-primary");
+        tBtn.dataset.nextEnabled = tOn ? "0" : "1";
+      }
+      if (tStatus) {
+        const srcLbl = t.source === "dashboard" ? "Dashboard override" : ".env default";
+        const st = t.stats || {};
+        const cntTxt = Number(st.requests_total || 0) ? " • " + st.requests_total + " proxied (" + (st.requests_ok || 0) + " ok)" : "";
+        tStatus.textContent = tOn
+          ? "Source: " + srcLbl + " • Env: " + t.env + " • Cert & key verified on server" + cntTxt + "."
+          : (t.reason || "Not enabled yet. Enter your Teller.io App ID & cert/key paths below, then click Save & Enable.");
+      }
+      if (el("adm-teller-app-id")) el("adm-teller-app-id").value = t.raw_app_id || "";
+      if (el("adm-teller-env")) el("adm-teller-env").value = t.env || "development";
+      if (el("adm-teller-cert-path")) el("adm-teller-cert-path").value = t.cert_path || "";
+      if (el("adm-teller-key-path")) el("adm-teller-key-path").value = t.key_path || "";
+      if (el("adm-teller-req-auth")) el("adm-teller-req-auth").checked = t.require_auth !== false;
+    }
     if (mailAdmRes && mailAdmRes.ok) {
       const mOn = Boolean(mailAdmRes.data.enabled);
       const mBadge = el("adm-mail-badge");
@@ -916,6 +946,45 @@
       const r = await api("PUT", "/sync/v1/admin/mail-proxy", { enabled: nextEnabled });
       if (!r.ok) return showAlert(r.data.error || "Could not update Mobile Mail Relay.", "danger");
       showAlert("Mobile Mail Relay is now " + (r.data.enabled ? "ENABLED." : "DISABLED."), "secure");
+      loadAdmin();
+    });
+  }
+  if (el("btn-adm-teller-toggle")) {
+    el("btn-adm-teller-toggle").addEventListener("click", async () => {
+      const nextEnabled = el("btn-adm-teller-toggle").dataset.nextEnabled === "1";
+      const payload = {
+        enabled: nextEnabled,
+        app_id: el("adm-teller-app-id") ? el("adm-teller-app-id").value.trim() : undefined,
+        env: el("adm-teller-env") ? el("adm-teller-env").value : undefined,
+        cert_path: el("adm-teller-cert-path") ? el("adm-teller-cert-path").value.trim() : undefined,
+        key_path: el("adm-teller-key-path") ? el("adm-teller-key-path").value.trim() : undefined,
+        require_auth: el("adm-teller-req-auth") ? el("adm-teller-req-auth").checked : true,
+      };
+      const r = await api("PUT", "/sync/v1/admin/teller-proxy", payload);
+      if (!r.ok) return showAlert(r.data.error || "Could not update Bank Sync proxy.", "danger");
+      if (nextEnabled && !r.data.enabled) {
+        showAlert(r.data.reason || "Saved, but Teller cert/key/App ID is still incomplete.", "warn");
+      } else {
+        showAlert("Bank Sync (Teller.io proxy) is now " + (r.data.enabled ? "ENABLED." : "DISABLED."), "secure");
+      }
+      loadAdmin();
+    });
+  }
+  if (el("adm-teller-form")) {
+    el("adm-teller-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payload = {
+        enabled: true,
+        app_id: el("adm-teller-app-id").value.trim(),
+        env: el("adm-teller-env").value,
+        cert_path: el("adm-teller-cert-path").value.trim(),
+        key_path: el("adm-teller-key-path").value.trim(),
+        require_auth: el("adm-teller-req-auth").checked,
+      };
+      const r = await api("PUT", "/sync/v1/admin/teller-proxy", payload);
+      if (!r.ok) return showAlert(r.data.error || "Could not save Teller settings.", "danger");
+      if (r.data.enabled) showAlert("Teller.io proxy saved & ENABLED live (no restart needed)!", "secure");
+      else showAlert(r.data.reason || "Saved, but Teller files/ID are incomplete.", "warn");
       loadAdmin();
     });
   }

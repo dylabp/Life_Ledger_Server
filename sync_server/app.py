@@ -797,10 +797,11 @@ def make_handler(
 
         def _handle_teller_proxy(self, conn, parsed, method: str) -> None:
             path = parsed.path
+            db_ov = store.get_teller_proxy_override(conn)
             if path == "/api/teller-proxy/config" and method == "GET":
-                self._send_json(get_public_proxy_info())
+                self._send_json(get_public_proxy_info(db_override=db_ov))
                 return
-            pcfg = get_proxy_env_config()
+            pcfg = get_proxy_env_config(db_override=db_ov)
             if pcfg["require_auth"]:
                 sess = self._require_user(conn)
                 if not sess:
@@ -812,6 +813,7 @@ def make_handler(
                 sub_path,
                 token,
                 parse_qs(parsed.query),
+                db_override=db_ov,
             )
             self.send_response(status)
             self.send_header("Content-Type", ctype if "json" in ctype.lower() else "application/json; charset=utf-8")
@@ -992,7 +994,7 @@ def make_handler(
                         "approval_required": not pub_su,
                         "smtp_enabled": mailer.is_smtp_configured(),
                         "mail_proxy": mail_proxy.get_mail_proxy_info(db_override=store.get_mail_proxy_override(conn)),
-                        "teller_proxy": get_public_proxy_info(),
+                        "teller_proxy": get_public_proxy_info(db_override=store.get_teller_proxy_override(conn)),
                     })
                     return
 
@@ -1336,6 +1338,14 @@ def make_handler(
                         return
                     db_ov = store.get_mail_proxy_override(conn)
                     self._send_json(mail_proxy.get_mail_proxy_info(db_override=db_ov))
+                    return
+
+                if path == "/sync/v1/admin/teller-proxy":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    t_ov = store.get_teller_proxy_override(conn)
+                    self._send_json(get_public_proxy_info(db_override=t_ov, include_admin_fields=True))
                     return
 
                 if path == "/sync/v1/notifications":
@@ -2878,7 +2888,8 @@ def make_handler(
                     adm = self._require_admin(conn)
                     if not adm:
                         return
-                    blocked = body.get("blocked") in (True, 1, "1", "true", "on")
+                    raw_blk = body.get("blocked") if "blocked" in body else body.get("mobile_blocked")
+                    blocked = raw_blk in (True, 1, "1", "true", "on")
                     store.set_mobile_blocked(blocked, conn=conn)
                     self._send_json({"ok": True, "mobile_blocked": blocked})
                     return
@@ -2890,6 +2901,22 @@ def make_handler(
                     enabled = body.get("enabled") in (True, 1, "1", "true", "on")
                     store.set_mail_proxy_enabled(enabled, conn=conn, actor_id=adm["user_id"])
                     self._send_json({"ok": True, **mail_proxy.get_mail_proxy_info(db_override=enabled)})
+                    return
+
+                if path == "/sync/v1/admin/teller-proxy":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    patch: dict[str, Any] = {}
+                    if "enabled" in body:
+                        patch["enabled"] = body.get("enabled") in (True, 1, "1", "true", "on")
+                    if "require_auth" in body:
+                        patch["require_auth"] = body.get("require_auth") in (True, 1, "1", "true", "on")
+                    for k in ("app_id", "env", "cert_path", "key_path"):
+                        if k in body:
+                            patch[k] = str(body.get(k) or "")
+                    saved = store.set_teller_proxy_config(patch, conn=conn, actor_id=adm["user_id"])
+                    self._send_json({"ok": True, **get_public_proxy_info(db_override=saved, include_admin_fields=True)})
                     return
 
                 m_perms = re.fullmatch(r"/sync/v1/admin/users/(\d+)/permissions", path)

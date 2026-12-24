@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.8.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.8.0 — Live Admin Dashboard Control for Bank Sync (Teller.io Proxy)",
+        "highlights": [
+            "Added Bank Sync (Teller.io Proxy) Control card directly in the Admin Dashboard (GET/PUT /sync/v1/admin/teller-proxy) — toggle Bank Sync ON/OFF live and configure TELLER_APP_ID, TELLER_ENV, certificate.pem, and private_key.pem paths without editing .env or restarting the server.",
+            "Fixed PUT /sync/v1/admin/mobile-access to accept both blocked and mobile_blocked payload keys.",
+            "Strictly preserves zero-inline-style CSP on the Admin Console and never exposes cert/key paths to non-admin clients.",
+        ],
+    },
+    {
         "version": "3.7.1",
         "date": "2026-12-23",
         "channel": "release",

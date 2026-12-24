@@ -45,23 +45,50 @@ _ALLOWED_QUERY_KEYS = {"count", "from_id"}
 _SAFE_TOKEN_RE = re.compile(r"^[a-zA-Z0-9._-]{8,256}$")
 
 
-def get_proxy_env_config() -> dict[str, Any]:
-    """Read host Teller proxy configuration from environment variables."""
-    app_id = os.environ.get("TELLER_APP_ID", "").strip()
-    env = os.environ.get("TELLER_ENV", "development").strip().lower()
+def get_proxy_env_config(db_override: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Read host Teller proxy configuration (live admin dashboard override takes precedence over .env)."""
+    env_app_id = os.environ.get("TELLER_APP_ID", "").strip()
+    env_env = os.environ.get("TELLER_ENV", "development").strip().lower()
+    env_cert = os.environ.get("TELLER_CERT_PATH", "").strip().strip('"').strip("'")
+    env_key = os.environ.get("TELLER_KEY_PATH", "").strip().strip('"').strip("'")
+    req_auth_raw = os.environ.get("TELLER_PROXY_REQUIRE_AUTH", "1").strip().lower()
+    env_req_auth = req_auth_raw not in ("0", "false", "no", "off")
+
+    source = "env"
+    if isinstance(db_override, dict):
+        source = "dashboard"
+        app_id = str(db_override.get("app_id") or env_app_id).strip()
+        env = str(db_override.get("env") or env_env).strip().lower()
+        cert_path = str(db_override.get("cert_path") or env_cert).strip().strip('"').strip("'")
+        key_path = str(db_override.get("key_path") or env_key).strip().strip('"').strip("'")
+        require_auth = bool(db_override.get("require_auth", env_req_auth))
+        wanted_on = bool(db_override.get("enabled", False))
+    else:
+        app_id = env_app_id
+        env = env_env
+        cert_path = env_cert
+        key_path = env_key
+        require_auth = env_req_auth
+        wanted_on = True
+
     if env not in ("sandbox", "development", "production"):
         env = "development"
-    cert_path = os.environ.get("TELLER_CERT_PATH", "").strip()
-    key_path = os.environ.get("TELLER_KEY_PATH", "").strip()
-    req_auth_raw = os.environ.get("TELLER_PROXY_REQUIRE_AUTH", "1").strip().lower()
-    require_auth = req_auth_raw not in ("0", "false", "no", "off")
-    enabled = bool(app_id and cert_path and key_path and Path(cert_path).is_file() and Path(key_path).is_file())
+    cert_ok = bool(cert_path and Path(cert_path).is_file())
+    key_ok = bool(key_path and Path(key_path).is_file())
+    configured = bool(app_id and cert_ok and key_ok)
+    enabled = bool(wanted_on and configured)
     return {
         "enabled": enabled,
+        "wanted_on": wanted_on,
+        "configured": configured,
+        "source": source,
         "app_id": app_id if enabled else "",
+        "raw_app_id": app_id,
         "env": env,
         "cert_path": cert_path,
         "key_path": key_path,
+        "cert_found": cert_ok,
+        "key_found": key_ok,
         "require_auth": require_auth,
     }
 
@@ -85,43 +112,49 @@ def _record_proxy_stat(ok: bool) -> None:
         _PROXY_STATS["last_request_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
-def get_public_proxy_info() -> dict[str, Any]:
-    """Safe metadata exposed to clients (never exposes cert/key paths, tokens, IPs, or payloads)."""
-    cfg = get_proxy_env_config()
-    app_id_raw = bool(os.environ.get("TELLER_APP_ID", "").strip())
-    cert_raw = os.environ.get("TELLER_CERT_PATH", "").strip()
-    key_raw = os.environ.get("TELLER_KEY_PATH", "").strip()
-    cert_ok = bool(cert_raw and Path(cert_raw).is_file())
-    key_ok = bool(key_raw and Path(key_raw).is_file())
+def get_public_proxy_info(db_override: dict[str, Any] | None = None, *, include_admin_fields: bool = False) -> dict[str, Any]:
+    """Safe metadata exposed to clients (cert/key paths only returned when include_admin_fields=True)."""
+    cfg = get_proxy_env_config(db_override=db_override)
     reason = ""
     if not cfg["enabled"]:
-        missing = []
-        if not app_id_raw:
-            missing.append("TELLER_APP_ID")
-        if not cert_raw:
-            missing.append("TELLER_CERT_PATH")
-        elif not cert_ok:
-            missing.append("TELLER_CERT_PATH (file not found on server)")
-        if not key_raw:
-            missing.append("TELLER_KEY_PATH")
-        elif not key_ok:
-            missing.append("TELLER_KEY_PATH (file not found on server)")
-        reason = "Teller proxy disabled on server — missing: " + ", ".join(missing) + ". Set in server .env and restart."
+        if not cfg["wanted_on"] and cfg["source"] == "dashboard":
+            reason = "Bank Sync (Teller.io proxy) is turned OFF in Admin Dashboard."
+        else:
+            missing = []
+            if not cfg["raw_app_id"]:
+                missing.append("TELLER_APP_ID")
+            if not cfg["cert_path"]:
+                missing.append("TELLER_CERT_PATH")
+            elif not cfg["cert_found"]:
+                missing.append("TELLER_CERT_PATH (file not found on server)")
+            if not cfg["key_path"]:
+                missing.append("TELLER_KEY_PATH")
+            elif not cfg["key_found"]:
+                missing.append("TELLER_KEY_PATH (file not found on server)")
+            reason = "Teller proxy disabled on server — missing: " + ", ".join(missing) + ". Configure in Admin Dashboard or .env."
     with _STATS_LOCK:
         stats_copy = dict(_PROXY_STATS)
-    return {
+    out: dict[str, Any] = {
         "enabled": cfg["enabled"],
+        "configured": cfg["configured"],
+        "source": cfg["source"],
         "app_id": cfg["app_id"],
         "env": cfg["env"],
         "require_auth": cfg["require_auth"],
         "mode": "proxy",
         "zero_storage": True,
-        "has_app_id": app_id_raw,
-        "cert_found": cert_ok,
-        "key_found": key_ok,
+        "has_app_id": bool(cfg["raw_app_id"]),
+        "cert_found": cfg["cert_found"],
+        "key_found": cfg["key_found"],
         "reason": reason,
         "stats": stats_copy,
     }
+    if include_admin_fields:
+        out["wanted_on"] = cfg["wanted_on"]
+        out["raw_app_id"] = cfg["raw_app_id"]
+        out["cert_path"] = cfg["cert_path"]
+        out["key_path"] = cfg["key_path"]
+    return out
 
 
 def _build_mtls_context(cert_path: str, key_path: str) -> ssl.SSLContext:
@@ -163,6 +196,7 @@ def forward_teller_request(
     query_params: dict[str, list[str]] | None = None,
     *,
     timeout: int = 25,
+    db_override: dict[str, Any] | None = None,
     _override_host: str | None = None,
     _override_port: int | None = None,
     _ssl_ctx: ssl.SSLContext | None = None,
@@ -171,7 +205,7 @@ def forward_teller_request(
 
     Returns (http_status, raw_response_bytes, content_type).
     """
-    cfg = get_proxy_env_config()
+    cfg = get_proxy_env_config(db_override=db_override)
     if _override_host is None and not cfg["enabled"]:
         return 503, json.dumps({"error": "Teller proxy is not configured on this server."}).encode("utf-8"), "application/json"
 
