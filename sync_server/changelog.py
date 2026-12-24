@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.1.1",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.1.1 — Clear Per-User Relay Status Badge & Direct Plaid /trial-plan Guide",
+        "highlights": [
+            "Admin Dashboard Bank Sync badge now accurately shows green PER-USER RELAY ON out of the box (instead of misleading OFF) even when no optional host key is configured, and distinguishes RELAY + HOST KEY ON / HOST KEY ONLY / OFF.",
+            "Updated built-in Plaid setup guide & README with exact Sandbox-to-Trial step (https://dashboard.plaid.com/trial-plan), production vs. sandbox secret warning, and /item/remove 10-Item cap notice.",
+            "Bundled Mobile PWA v6.1.1 with matching updated setup guide.",
+        ],
+    },
+    {
         "version": "4.1.0",
         "date": "2026-12-23",
         "channel": "release",

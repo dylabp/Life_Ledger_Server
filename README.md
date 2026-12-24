@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v4.1.0`)
+# LifeLedger Sync Server (`v4.1.1`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v4.1.0` *(bundles Mobile PWA `v6.1.0` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v6.1.0`)
+**Current Version:** `v4.1.1` *(bundles Mobile PWA `v6.1.1` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v6.1.1`)
 
 ---
 
@@ -66,7 +66,7 @@
 
 ### Optional Zero-Storage Stateless Relays
 - **Mobile Mail Relay (`/api/mail-proxy/*`, OFF by default):** Toggle live in Admin Dashboard or set `MAIL_PROXY_ENABLED=1` in `.env`. Enables Mobile PWA to read, search, flag, and send mail over TLS-only IMAP/SMTP (`993/143`, `465/587`) with strict SSRF blocking (blocks private/loopback/link-local/reserved IPs across all A/AAAA records), Bearer auth, `Cache-Control: no-store`, and zero storage/logging.
-- **Plaid Free Tier Per-User Relay (`/api/plaid-proxy/*`, replaces deprecated Teller.io):** Plaid's Free Trial Plan grants **10 live US/Canada banks per developer account ($0/mo, no credit card, no cert files)** — so each person uses their own free keys (6 friends = 60 free banks!). Per-user key relay (`PLAID_ALLOW_USER_KEYS=1`, default ON) forwards `X-Plaid-Client-Id` / `X-Plaid-Secret` / `X-Plaid-Env` statelessly through RAM without storing or logging anything. Optional host key sharing stays OFF by default unless you enable `PLAID_SHARE_HOST_GLOBALLY=1` or grant individual users **`Shared Plaid Key`** (`can_shared_plaid`) in **Admin → Users → Permissions**.
+- **Plaid Free Tier Per-User Relay (`/api/plaid-proxy/*`, ON by default for per-user keys):** Plaid's Free Trial Plan grants **10 live US/Canada banks per developer account ($0/mo, no credit card, no cert files)** — so each person uses their own free keys (6 friends = 60 free banks!). Sign up at `https://dashboard.plaid.com/signup` *(starts in Sandbox)* → visit **`https://dashboard.plaid.com/trial-plan`** to unlock real banks → copy `client_id` + **`production`** `secret` *(warning: `/item/remove` does not reset the 10-Item cap)*. Per-user key relay (`PLAID_ALLOW_USER_KEYS=1`, **ON by default**) requires zero host setup and forwards headers statelessly through RAM without storing or logging anything. Optional host key sharing stays OFF by default unless you enable `PLAID_SHARE_HOST_GLOBALLY=1` or grant individual users **`Shared Plaid Key`** (`can_shared_plaid`) in **Admin → Users → Permissions**.
 - **Teller.io Proxy (`/api/teller-proxy/*`, Deprecated/Legacy):** Kept tucked under Legacy/Deprecated only for existing pre-shutdown certificates.
 
 ### Hardening & Cloudflare DDoS Tips

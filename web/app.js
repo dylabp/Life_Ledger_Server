@@ -477,12 +477,27 @@
       const pBadge = el("adm-plaid-badge");
       const pBtn = el("btn-adm-plaid-toggle");
       const pStatus = el("adm-plaid-status");
+      const allowOwn = p.allow_user_keys !== false;
       if (pBadge) {
-        pBadge.textContent = pOn ? "ENABLED" : (p.wanted_on && !p.configured ? "MISSING KEYS" : "OFF");
-        pBadge.className = "badge " + (pOn ? "badge-green" : (p.wanted_on && !p.configured ? "badge-amber" : "badge-neutral"));
+        if (pOn && allowOwn) {
+          pBadge.textContent = "RELAY + HOST KEY ON";
+          pBadge.className = "badge badge-green";
+        } else if (!pOn && allowOwn) {
+          pBadge.textContent = "PER-USER RELAY ON";
+          pBadge.className = "badge badge-green";
+        } else if (pOn && !allowOwn) {
+          pBadge.textContent = "HOST KEY ONLY";
+          pBadge.className = "badge badge-blue";
+        } else if (p.wanted_on && !p.configured) {
+          pBadge.textContent = "MISSING KEYS";
+          pBadge.className = "badge badge-amber";
+        } else {
+          pBadge.textContent = "OFF";
+          pBadge.className = "badge badge-neutral";
+        }
       }
       if (pBtn) {
-        pBtn.textContent = pOn ? "Disable Bank Sync" : "Enable Bank Sync";
+        pBtn.textContent = pOn ? "Disable Host Key" : "Enable Host Key";
         pBtn.className = "btn btn-sm " + (pOn ? "btn-danger" : "btn-primary");
         pBtn.dataset.nextEnabled = pOn ? "0" : "1";
       }
@@ -491,8 +506,10 @@
         const st = p.stats || {};
         const cntTxt = Number(st.requests_total || 0) ? " • " + st.requests_total + " proxied (" + (st.requests_ok || 0) + " ok)" : "";
         pStatus.textContent = pOn
-          ? "Source: " + srcLbl + " • Env: " + p.env + " • Secret saved securely (masked)" + cntTxt + "."
-          : (p.reason || "Not enabled yet. Paste your free Plaid Client ID & Secret below.");
+          ? "Host Key: ON (" + srcLbl + " • Env: " + p.env + " • masked) • Per-user relay: " + (allowOwn ? "ON" : "OFF") + cntTxt + "."
+          : (allowOwn
+            ? "Per-user relay is READY out of the box (0 host quota, zero storage)" + cntTxt + ". Optional host key below is OFF."
+            : (p.reason || "Both per-user relay and host key sharing are OFF."));
       }
       if (el("adm-plaid-client-id")) el("adm-plaid-client-id").value = p.client_id || "";
       if (el("adm-plaid-secret")) {

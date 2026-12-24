@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.1.0";
+  const PWA_VERSION = "6.1.1";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -8454,11 +8454,12 @@
           </div>`;
         }).join("") : `<div class="m-card"><div class="m-muted" style="font-size:12.5px">No Plaid banks added directly on this phone yet. Transactions synced on Desktop also appear here automatically via E2EE!</div></div>`}
         <details class="m-card" ${!plEnrs.length && !hasOwnKeys && !canShared ? "open" : ""}>
-          <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">📖 3-Step Free Setup Guide (10 Free Banks Each)</summary>
+          <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">📖 4-Step Free Setup Guide (Personal Use → Trial Plan)</summary>
           <div class="m-row-sub" style="margin-top:8px;line-height:1.5">
-            <strong>1. Why your own key?</strong> Plaid's free Trial Plan allows <strong>10 live bank logins per account</strong>. If 5 friends each link 2+ banks, one shared key fills up fast — so each person grabs their own free key (<strong>6 friends = 60 free banks!</strong>).<br/>
-            <strong>2. Get Free Keys (2 min):</strong> Sign up free at <code>dashboard.plaid.com/signup</code> (no credit card) → <strong>Developers → Keys</strong> → copy <code>client_id</code> &amp; <code>production</code> secret.<br/>
-            <strong>3. Paste above &amp; tap Save Keys Locally</strong> → tap <strong>＋ Add a Bank</strong>! Optional: if you only link 1 bank and the server admin granted you <em>Shared Plaid Key</em> permission, you can skip step 2. <strong>100% Free Unlimited Fallback:</strong> CSV / OFX / QFX import works anytime.
+            <strong>1. Why your own key?</strong> Plaid's free Trial Plan allows <strong>10 live bank logins per account</strong> (6 friends = 60 free banks!). Server per-user relay is <strong>ON by default</strong> — zero server setup needed.<br/>
+            <strong>2. Sign Up Free (Starts in Sandbox):</strong> Go to <code>dashboard.plaid.com/signup</code> (no credit card). Choosing <em>Personal use</em> drops you into <strong>Sandbox</strong> (fake data) first — that's normal.<br/>
+            <strong>3. Unlock Real Banks:</strong> While signed in, visit <strong><code>dashboard.plaid.com/trial-plan</code></strong> (approval is usually automated in under a minute for US/Canada).<br/>
+            <strong>4. Copy the <code>production</code> secret</strong> (<em>NOT</em> <code>sandbox</code>!) from <strong>Developers → Keys</strong>, paste above, tap <strong>Save Keys Locally</strong> → <strong>＋ Add a Bank</strong>! <em>(⚠ <code>/item/remove</code> does <strong>not</strong> reset the 10-Item Trial cap — use <code>sandbox</code> if just testing. CSV / OFX / QFX import is always free &amp; unlimited.)</em>
           </div>
         </details>
         <details class="m-card">
