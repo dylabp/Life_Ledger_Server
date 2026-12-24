@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.13.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.13.0 — Bundle Mobile PWA v4.13.0 (Deep Search & 5-Level Focus System)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v4.13.0 (/m/) featuring live deep Settings Search across all toggles/guides and the 5-Level Focus / Interactivity system (Silent → Calm → Balanced → Active → High Focus) with configurable reminder cooldowns, Today Focus Banner, and quick-switcher pill.",
+        ],
+    },
+    {
         "version": "2.12.0",
         "date": "2026-12-23",
         "channel": "release",

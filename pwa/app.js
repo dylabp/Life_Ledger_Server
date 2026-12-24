@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.12.0";
+  const PWA_VERSION = "4.13.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -584,6 +584,7 @@
     srvNotifications: [],
     srvNotifBanner: null,
     helpSearch: "",
+    settingsSearch: "",
     calMonth: todayISO().slice(0, 7),
     calSelected: todayISO(),
     dataSearch: "",
@@ -1963,27 +1964,87 @@
     }
   }
 
+  // 5-Level Focus / Interactivity System (controls reminder cooldowns & Today nudges)
+  const FOCUS_LEVELS = [
+    { level: 1, icon: "🔕", label: "Silent", short: "Silent", repeatMins: 0, essentialsOnly: true, showNudges: false, focusBanner: false, desc: "Badges only. No pop-up reminders or non-critical nudges." },
+    { level: 2, icon: "🌙", label: "Calm", short: "Calm", repeatMins: 240, essentialsOnly: true, showNudges: true, focusBanner: false, desc: "Essentials only (due meds & security alerts). 4-hour cooldown." },
+    { level: 3, icon: "⚖️", label: "Balanced", short: "Balanced", repeatMins: 90, essentialsOnly: false, showNudges: true, focusBanner: false, desc: "Normal check-in, meds & bill reminders. 90-min cooldown." },
+    { level: 4, icon: "⚡", label: "Active", short: "Active", repeatMins: 30, essentialsOnly: false, showNudges: true, focusBanner: true, desc: "Frequent check-in, med & overdue nudges every 30 min." },
+    { level: 5, icon: "🔥", label: "High Focus", short: "Max", repeatMins: 15, essentialsOnly: false, showNudges: true, focusBanner: true, desc: "Most interactive — 15-min follow-ups & Focus Banner for unfinished items." },
+  ];
+
+  function getFocusLevel() {
+    const raw = parseInt(readPref("focus_level", "3"), 10);
+    return (raw >= 1 && raw <= 5) ? raw : 3;
+  }
+
+  function getFocusLevelCfg(lvl) {
+    const n = lvl != null ? Number(lvl) : getFocusLevel();
+    return FOCUS_LEVELS.find((x) => x.level === n) || FOCUS_LEVELS[2];
+  }
+
+  function setFocusLevel(lvl) {
+    const n = Math.max(1, Math.min(5, parseInt(lvl, 10) || 3));
+    savePref("focus_level", String(n));
+    const cfg = getFocusLevelCfg(n);
+    toast(`${cfg.icon} Focus Level ${n}: ${cfg.label}`);
+    return cfg;
+  }
+
+  function openFocusLevelSheet() {
+    const cur = getFocusLevel();
+    const curCfg = getFocusLevelCfg(cur);
+    openSheet(`
+      <h3>🎯 Focus Level</h3>
+      <div class="m-row-sub">Controls how proactive and interactive LifeLedger is — higher levels notify you more frequently about unfinished daily items. (Quiet Hours still apply.)</div>
+      <div class="m-focus-grid" style="margin:6px 0">
+        ${FOCUS_LEVELS.map((f) => `
+          <button type="button" class="m-focus-btn ${f.level === cur ? "active" : ""}" data-focus-lvl="${f.level}" data-focus-close="1">
+            <span class="ico">${f.icon}</span>
+            <span>${esc(f.short)}</span>
+            <span class="lvl">Lv ${f.level}</span>
+          </button>`).join("")}
+      </div>
+      <div class="m-card" style="padding:10px 12px;gap:4px">
+        <div style="font-size:13px;font-weight:700">${curCfg.icon} Level ${curCfg.level} — ${esc(curCfg.label)}</div>
+        <div class="m-row-sub">${esc(curCfg.desc)}</div>
+        <div class="m-muted" style="font-size:11px">Repeat cadence: <strong>${curCfg.repeatMins ? `Every ${curCfg.repeatMins} min` : "Off (Silent)"}</strong></div>
+      </div>
+      <button type="button" class="m-btn sm" data-more-sub="checkin_notif">⚙ Open Full Alert Settings</button>
+    `);
+  }
+
   function checkScheduledMobileReminders() {
     if (readPref("notif_enabled", "0") !== "1") return;
+    const fCfg = getFocusLevelCfg();
+    if (fCfg.level === 1) return; // Silent / Minimal — never fire proactive notifications
     if (!("Notification" in window) || Notification.permission !== "granted") return;
     const now = new Date();
     const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     const td = todayISO();
     const sched = getCiSetting("checkin_schedule", "evening");
     const ciDone = tbl("daily_checkins").some((c) => c.date === td && c.completed_at);
-    const maybeFire = (slot, targetTime, title, body) => {
-      if (!targetTime || hhmm < targetTime) return;
+    const repeatMs = Math.max(15, fCfg.repeatMins || 90) * 60000;
+    const maybeFire = (slot, targetTime, title, body, allowRepeat = false) => {
+      if (targetTime && hhmm < targetTime) return;
       const key = `ll_m_nf_${td}_${slot}`;
       try {
-        if (localStorage.getItem(key)) return;
-        localStorage.setItem(key, "1");
+        const prevRaw = localStorage.getItem(key);
+        if (prevRaw) {
+          if (!allowRepeat || fCfg.level < 4) return;
+          const prevTs = Number(prevRaw);
+          if (Number.isFinite(prevTs) && prevTs > 1000 && (Date.now() - prevTs) < repeatMs) return;
+          if (!Number.isFinite(prevTs) || prevTs <= 1000) return;
+        }
+        localStorage.setItem(key, String(Date.now()));
       } catch { return; }
       sendMobileNotification(title, body);
     };
-    if (readPref("notif_checkin", "1") === "1" && !ciDone) {
-      if (sched === "morning" || sched === "split") maybeFire("ci_m", getCiSetting("checkin_morning_time", "08:30"), "Morning Check-In", "Log last night's sleep & set your day.");
-      if (sched === "midday") maybeFire("ci_l", getCiSetting("checkin_midday_time", "12:30"), "Lunch Check-In", "Quick midday check-in (and last night's sleep if missed).");
-      if (sched === "evening" || sched === "split" || sched === "custom") maybeFire("ci_e", getCiSetting("checkin_reminder_time", "20:00"), "Evening Check-In", "Wrap up water, steps, shift hours & notes.");
+    const canRepeat = fCfg.level >= 4;
+    if (!fCfg.essentialsOnly && readPref("notif_checkin", "1") === "1" && !ciDone) {
+      if (sched === "morning" || sched === "split") maybeFire("ci_m", getCiSetting("checkin_morning_time", "08:30"), "Morning Check-In", "Log last night's sleep & set your day.", canRepeat);
+      if (sched === "midday") maybeFire("ci_l", getCiSetting("checkin_midday_time", "12:30"), "Lunch Check-In", "Quick midday check-in (and last night's sleep if missed).", canRepeat);
+      if (sched === "evening" || sched === "split" || sched === "custom") maybeFire("ci_e", getCiSetting("checkin_reminder_time", "20:00"), "Evening Check-In", "Wrap up water, steps, shift hours & notes.", canRepeat);
     }
     // Auto medication-time check-ins: fire even if a med is the ONLY thing due at that time
     if (readPref("checkin_auto_meds", "1") === "1" && readPref("notif_meds", "1") === "1") {
@@ -1994,9 +2055,22 @@
         const times = String(m.times_of_day || "").split(",").map((s) => s.trim()).filter((s) => /^\d{1,2}:\d{2}$/.test(s));
         times.forEach((tm) => {
           const padTm = tm.length === 4 ? "0" + tm : tm;
-          maybeFire(`med_${m.id}_${padTm}`, padTm, `💊 Med Check-In: ${m.name}`, `${m.dosage_display || m.dosage || "Scheduled dose"} due at ${padTm}`);
+          maybeFire(`med_${m.id}_${padTm}`, padTm, `💊 Med Check-In: ${m.name}`, `${m.dosage_display || m.dosage || "Scheduled dose"} due at ${padTm}`, canRepeat);
         });
       });
+    }
+    // Levels 4 & 5: proactive unfinished daily item follow-ups
+    if (fCfg.level >= 4) {
+      const remCnt = tbl("reminders").filter((r) => !Number(r.is_completed) && r.due_date && r.due_date <= td).length;
+      const billCnt = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.active !== 0 && s.next_due_date && s.next_due_date <= td).length;
+      const asgCnt = tbl("assignments").filter((a) => a.status !== "completed" && a.due_date && String(a.due_date).slice(0, 10) <= td).length;
+      const parts = [];
+      if (readPref("notif_reminders", "1") === "1" && remCnt) parts.push(`${remCnt} reminder${remCnt > 1 ? "s" : ""}`);
+      if (readPref("notif_bills", "1") === "1" && billCnt) parts.push(`${billCnt} bill${billCnt > 1 ? "s" : ""}`);
+      if (asgCnt) parts.push(`${asgCnt} assignment${asgCnt > 1 ? "s" : ""}`);
+      if (parts.length && (fCfg.level === 5 || hhmm >= "10:00")) {
+        maybeFire(`focus_unfinished_${fCfg.level}`, fCfg.level === 5 ? "08:00" : "10:00", `${fCfg.icon} Focus Check-In (${fCfg.label})`, `Still open today: ${parts.join(" • ")}. Tap Check-In to finish!`, true);
+      }
     }
   }
 
@@ -4251,14 +4325,33 @@
     const wkStartIso = (() => { const d = new Date(); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return d.toISOString().slice(0, 10); })();
     const sparkLoggedWk = tbl("spark_entries").some((e) => (e.week_end && e.week_end >= wkStartIso) || (e.week_start && e.week_start >= wkStartIso));
 
+    const fCfg = getFocusLevelCfg();
+    const openRemsTd = remsDue.filter((r) => !r.due_date || r.due_date <= td).length;
+    const focusUnfin = [];
+    if (!ciDone) focusUnfin.push("Check-In");
+    if (medsAct.length > medTakenSet.size) focusUnfin.push(`${medsAct.length - medTakenSet.size} med${medsAct.length - medTakenSet.size === 1 ? "" : "s"}`);
+    if (routines.length > rDoneCnt) focusUnfin.push(`${routines.length - rDoneCnt} routine${routines.length - rDoneCnt === 1 ? "" : "s"}`);
+    if (openRemsTd) focusUnfin.push(`${openRemsTd} reminder${openRemsTd === 1 ? "" : "s"}`);
+
     return `
       ${state.syncState === "conflict" ? `<div class="m-banner err" id="btn-open-conflict" style="cursor:pointer">⚠ <strong>Sync conflict detected.</strong> Tap to resolve.</div>` : ""}
       ${state.updateAvailable ? `<div class="m-banner ok" id="btn-apply-pwa-upd" style="cursor:pointer">✨ <strong>New app version ready.</strong> Tap to reload.</div>` : ""}
 
+      ${fCfg.focusBanner && focusUnfin.length ? `
+        <div class="m-card" style="border-left:4px solid var(--amber);padding:11px 14px;gap:6px;background:rgba(245,185,66,0.08)">
+          <div class="m-card-title"><span>${fCfg.icon} Focus Level ${fCfg.level} — ${esc(fCfg.label)}</span><button type="button" class="m-focus-pill lvl-${fCfg.level}" data-open-focus-lvl="1">Lv ${fCfg.level} ▾</button></div>
+          <div class="m-row-sub">Left today: <strong>${esc(focusUnfin.join(" • "))}</strong>. Checking in every ${fCfg.repeatMins} min until done.</div>
+          <button type="button" class="m-btn primary sm" data-m-tab="checkin">Open Check-In →</button>
+        </div>
+      ` : ""}
+
       <div class="m-card m-card-hero" style="border-color:${ciDone ? "rgba(0,200,5,0.45)" : "rgba(245,185,66,0.55)"}">
         <div class="m-card-title">
           <span style="font-size:15px">✓ Daily Check-In</span>
-          <span class="m-pill ${ciDone ? "green" : "amber"}">${ciDone ? "Done Today ✓" : "Pending"}</span>
+          <span style="display:flex;align-items:center;gap:6px">
+            <button type="button" class="m-focus-pill lvl-${fCfg.level}" data-open-focus-lvl="1" title="Change Focus Level">${fCfg.icon} Lv ${fCfg.level}</button>
+            <span class="m-pill ${ciDone ? "green" : "amber"}">${ciDone ? "Done Today ✓" : "Pending"}</span>
+          </span>
         </div>
         <div class="m-row-sub" style="font-size:13px">${ciDone ? "You checked in today! Tap below to update mood, sleep, or actual shift hours." : "Take 30 seconds to log sleep, steps, water, mood &amp; today's shift hours."}</div>
         <div class="m-kpi-grid-3">
@@ -4270,6 +4363,7 @@
       </div>
 
       ${(() => {
+        if (!fCfg.showNudges) return "";
         const bak = getBackupStatus();
         if (!bak.showCard) return "";
         const ageTxt = bak.daysAgo === null ? "No offline backup exported yet." : `Last offline backup was ${bak.daysAgo} day${bak.daysAgo === 1 ? "" : "s"} ago.`;
@@ -4288,7 +4382,7 @@
         </div>`;
       })()}
 
-      ${sparkRemOn && !sparkLoggedWk ? `
+      ${fCfg.showNudges && sparkRemOn && !sparkLoggedWk ? `
         <div class="m-card" style="border-left:4px solid var(--amber);padding:12px 14px">
           <div class="m-card-title"><span>⚡ Spark Weekly Log Reminder</span><span class="m-pill amber">This Week</span></div>
           <div class="m-row-sub">Remember to record this week's Walmart Spark mileage &amp; earnings (configure in Settings).</div>
@@ -4823,11 +4917,15 @@
       curW.water_oz ? `${curW.water_oz}oz` : "",
     ].filter(Boolean).join(" • ");
 
+    const fCfgCi = getFocusLevelCfg();
     return `
       <div class="m-card m-card-hero" style="border-color:${ciDone ? "rgba(0,200,5,0.45)" : "var(--border)"}">
         <div class="m-card-title">
           <span>✓ ${esc(periodBadge)} Check-In</span>
-          <span class="m-pill ${ciDone && (!medTot || medDone >= medTot) ? "green" : "amber"}">${esc(td)}</span>
+          <span style="display:flex;align-items:center;gap:6px">
+            <button type="button" class="m-focus-pill lvl-${fCfgCi.level}" data-open-focus-lvl="1" title="Focus Level">${fCfgCi.icon} Lv ${fCfgCi.level}</button>
+            <span class="m-pill ${ciDone && (!medTot || medDone >= medTot) ? "green" : "amber"}">${esc(td)}</span>
+          </span>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
           <div class="m-hero-val" style="font-size:26px">${doneItems} / ${totItems} done</div>
@@ -6094,8 +6192,48 @@
         </div>
       </div>`;
 
+    const MOBILE_SETTINGS_SEARCH_ITEMS = [
+      { id: "focus", attr: 'data-more-sub="focus"', ico: "🧭", title: "Layouts & Tabs", sub: `${curPreset.label} • Bottom bar & hide tabs`, kws: "preset focus layout tabs bottom bar reorder hide finance disc golf running health workout everyday essentials all-around fitness mode" },
+      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance", sub: sAdv ? "22 themes, colors, layouts & CSS" : "Themes, layout & text size", kws: "theme color palette dark light obsidian robinhood catppuccin apple vista sepia dracula gruvbox tokyo midnight text size font radius corners gap pad gradient wallpaper custom css layout studio save theme" },
+      { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
+      { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account & Security", sub: sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup developer mode sample packs sql" },
+      { id: "adv_prefs", attr: 'data-more-sub="adv_prefs"', ico: "🎛", title: "Advanced Preferences", sub: "Startup tab, currency, privacy mask & reset", kws: "startup default tab currency privacy mask hide balances auto push auto sync resume fab header nav labels spark reminder reset" },
+      { id: "help", attr: 'data-more-sub="help"', ico: "❓", title: "Help & Import Guides", sub: "CSVs, email app passwords, privacy & FAQ", kws: "help guide faq csv import chase bank apple card amex udisc stride garmin email app password gmail icloud yahoo outlook microsoft 365 proton bridge fastmail zoho push closed app privacy offline backup safari" },
+      { id: "people", attr: 'data-m-open-sheet="people"', ico: "👥", title: "People & Teammates", sub: `${tbl("saved_people").length} saved for Disc Golf & Running`, kws: "people teammates friends disc golf running household joint" },
+      { id: "courses", attr: 'data-m-open-sheet="courses"', ico: "📍", title: "Disc Golf Courses", sub: `${tbl("disc_golf_courses").length} saved course preset(s)`, kws: "disc golf courses preset holes par rotating jackson park" },
+    ];
+    window.__llSettingsSearchItems = MOBILE_SETTINGS_SEARCH_ITEMS;
+
     if (sub === "settings") {
-      return `${backToMore}${depthBar}
+      const sq = (state.settingsSearch || "").trim().toLowerCase();
+      const sTerms = sq ? sq.split(/\s+/).filter(Boolean) : [];
+      const renderSearchRes = () => {
+        if (!sq) return "";
+        const hits = MOBILE_SETTINGS_SEARCH_ITEMS.filter((it) => {
+          const hay = (it.title + " " + it.sub + " " + it.kws).toLowerCase();
+          return sTerms.every((t) => hay.includes(t));
+        });
+        if (!hits.length) return `<div class="m-card"><div class="m-search-empty">No settings matched "${esc(state.settingsSearch.trim())}".</div></div>`;
+        return `<div class="m-menu-group">${hits.map((it) => {
+          const kwHit = it.kws.split(/\s+/).filter((w) => sTerms.some((t) => w.includes(t))).slice(0, 3);
+          return `<button type="button" class="m-menu-row" ${it.attr}>
+            <span class="m-menu-ico">${it.ico}</span>
+            <span class="m-menu-main">
+              <div class="m-menu-title">${esc(it.title)}</div>
+              <div class="m-menu-sub">${esc(it.sub)}</div>
+              ${kwHit.length ? `<div class="m-search-match">Matches: ${esc(kwHit.join(", "))}</div>` : ""}
+            </span>
+            <span class="m-menu-chev">›</span>
+          </button>`;
+        }).join("")}</div>`;
+      };
+      return `${backToMore}
+        <div class="m-card" style="padding:10px 12px;gap:6px">
+          <input class="m-input" type="search" id="m-settings-search" placeholder="Search settings (focus, backup, gmail, quiet…)" value="${esc(state.settingsSearch || "")}" style="min-height:40px" autocomplete="off" />
+        </div>
+        <div id="m-settings-search-results">${renderSearchRes()}</div>
+        <div id="m-settings-default-lists" style="${sq ? "display:none" : ""}">
+        ${depthBar}
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="focus">
             <span class="m-menu-ico">🧭</span>
@@ -6109,7 +6247,7 @@
           </button>
           <button type="button" class="m-menu-row" data-more-sub="checkin_notif">
             <span class="m-menu-ico">🔔</span>
-            <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Notifications</div><div class="m-menu-sub">Morning/lunch/evening schedule, fields &amp; iOS alarms</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Notifications</div><div class="m-menu-sub">Focus Lv ${getFocusLevel()} (${esc(getFocusLevelCfg().label)}) • Schedule &amp; iOS alarms</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="account">
@@ -6124,7 +6262,7 @@
           </button>` : ""}
           <button type="button" class="m-menu-row" data-more-sub="help">
             <span class="m-menu-ico">❓</span>
-            <span class="m-menu-main"><div class="m-menu-title">Help &amp; Import Guides</div><div class="m-menu-sub">How to export CSVs, privacy, push alerts &amp; FAQ</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Help &amp; Import Guides</div><div class="m-menu-sub">How to export CSVs, app passwords, push alerts &amp; FAQ</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
@@ -6139,6 +6277,7 @@
             <span class="m-menu-main"><div class="m-menu-title">Disc Golf Courses</div><div class="m-menu-sub">${tbl("disc_golf_courses").length} saved course preset(s)</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+        </div>
         </div>
         ${(() => {
           const risks = [];
@@ -6357,7 +6496,24 @@
         ["sleep", "Sleep (last night)"], ["water", "Water (oz)"], ["steps", "Steps"],
         ["weight", "Weight"], ["mood", "Mood (1–5)"], ["shift", "Actual Shift Hrs"], ["reflection", "Notes / Reflection"],
       ];
+      const fCfgN = getFocusLevelCfg();
       return `${backToSettings}
+        <div class="m-card" style="border-color:rgba(245,185,66,0.4)">
+          <div class="m-card-title"><span>🎯 Focus Level (Interactivity)</span><span class="m-pill ${fCfgN.level >= 4 ? "amber" : fCfgN.level === 1 ? "neutral" : "green"}">Lv ${fCfgN.level} • ${esc(fCfgN.label)}</span></div>
+          <div class="m-row-sub">Controls how often LifeLedger nudges you. Higher levels notify more frequently about unfinished check-ins, meds, and daily tasks.</div>
+          <div class="m-focus-grid">
+            ${FOCUS_LEVELS.map((f) => `
+              <button type="button" class="m-focus-btn ${f.level === fCfgN.level ? "active" : ""}" data-focus-lvl="${f.level}">
+                <span class="ico">${f.icon}</span>
+                <span>${esc(f.short)}</span>
+                <span class="lvl">Lv ${f.level}</span>
+              </button>`).join("")}
+          </div>
+          <div class="m-muted" style="font-size:11.5px;line-height:1.4">
+            ${fCfgN.icon} <strong>${esc(fCfgN.label)}:</strong> ${esc(fCfgN.desc)}
+            <br/>Cooldown: <strong>${fCfgN.repeatMins ? `Every ${fCfgN.repeatMins} min` : "Off (Silent)"}</strong>
+          </div>
+        </div>
         <div class="m-card">
           <div class="m-card-title"><span>✓ Daily Check-In Timing</span><span class="m-pill blue">${esc(sched)}</span></div>
           <div class="m-row-sub">Pick when you prefer to check in. If you check in during the afternoon/evening without logging sleep earlier, it clearly asks for <strong>last night's sleep</strong>.</div>
@@ -7390,7 +7546,19 @@
         const el = target.closest(sel);
         return (el && el !== document.documentElement && el !== document.body) ? el : null;
       };
-      const moreSub = target.closest("[data-more-sub]");
+      const focusLvlBtn = inRoot("button[data-focus-lvl]");
+      if (focusLvlBtn) {
+        setFocusLevel(focusLvlBtn.dataset.focusLvl);
+        if (focusLvlBtn.dataset.focusClose === "1") closeSheet();
+        render();
+        return;
+      }
+      const openFocusBtn = inRoot("[data-open-focus-lvl]");
+      if (openFocusBtn) {
+        openFocusLevelSheet();
+        return;
+      }
+      const moreSub = inRoot("[data-more-sub]");
       if (moreSub) {
         state.tab = "more";
         state.moreSub = moreSub.dataset.moreSub || "";
@@ -7557,7 +7725,7 @@
       }
       if (target.closest("#btn-m-notif-test")) { sendMobileNotification("LifeLedger Test Alert", "Notifications are working on this device! 🎉", { force: true }); return; }
       if (target.closest("#btn-m-notif-reset")) {
-        const defs = { notif_delivery: "both", notif_min_sev: "info", notif_admin: "1", notif_security: "1", notif_checkin: "1", notif_meds: "1", notif_reminders: "1", notif_bills: "1", notif_sync: "0", notif_updates: "1", notif_quiet_enabled: "0", notif_quiet_start: "22:00", notif_quiet_end: "07:30", notif_quiet_bypass_crit: "1", notif_vibrate: "1" };
+        const defs = { focus_level: "3", notif_delivery: "both", notif_min_sev: "info", notif_admin: "1", notif_security: "1", notif_checkin: "1", notif_meds: "1", notif_reminders: "1", notif_bills: "1", notif_sync: "0", notif_updates: "1", notif_quiet_enabled: "0", notif_quiet_start: "22:00", notif_quiet_end: "07:30", notif_quiet_bypass_crit: "1", notif_vibrate: "1" };
         Object.entries(defs).forEach(([k, v]) => savePref(k, v));
         toast("Notification defaults restored ✓"); render(); return;
       }
@@ -7679,6 +7847,12 @@
         })();
         return;
       }
+      const openSheetBtn = inRoot("[data-m-open-sheet]");
+      if (openSheetBtn) {
+        if (openSheetBtn.dataset.mOpenSheet === "people") openPeopleManagerSheet("disc_golf");
+        else if (openSheetBtn.dataset.mOpenSheet === "courses") openCourseManagerSheet();
+        return;
+      }
       if (target.closest("#btn-more-clear-sample")) {
         (async () => {
           if (!Starter || !confirm("Remove all sample demo items? Your own real items will stay untouched.")) return;
@@ -7687,6 +7861,39 @@
         })();
         return;
       }
+    });
+    document.addEventListener("input", (e) => {
+      const t = e.target;
+      if (!t || t.id !== "m-settings-search") return;
+      state.settingsSearch = t.value;
+      const sq = t.value.trim().toLowerCase();
+      const sTerms = sq ? sq.split(/\s+/).filter(Boolean) : [];
+      const resEl = document.getElementById("m-settings-search-results");
+      const defEl = document.getElementById("m-settings-default-lists");
+      if (defEl) defEl.style.display = sq ? "none" : "";
+      if (!resEl) return;
+      if (!sq) { resEl.innerHTML = ""; return; }
+      const items = window.__llSettingsSearchItems || [];
+      const hits = items.filter((it) => {
+        const hay = (it.title + " " + it.sub + " " + it.kws).toLowerCase();
+        return sTerms.every((tok) => hay.includes(tok));
+      });
+      if (!hits.length) {
+        resEl.innerHTML = `<div class="m-card"><div class="m-search-empty">No settings matched "${esc(t.value.trim())}".</div></div>`;
+        return;
+      }
+      resEl.innerHTML = `<div class="m-menu-group">${hits.map((it) => {
+        const kwHit = it.kws.split(/\s+/).filter((w) => sTerms.some((tok) => w.includes(tok))).slice(0, 3);
+        return `<button type="button" class="m-menu-row" ${it.attr}>
+          <span class="m-menu-ico">${it.ico}</span>
+          <span class="m-menu-main">
+            <div class="m-menu-title">${esc(it.title)}</div>
+            <div class="m-menu-sub">${esc(it.sub)}</div>
+            ${kwHit.length ? `<div class="m-search-match">Matches: ${esc(kwHit.join(", "))}</div>` : ""}
+          </span>
+          <span class="m-menu-chev">›</span>
+        </button>`;
+      }).join("")}</div>`;
     });
     document.addEventListener("change", (e) => {
       const t = e.target;
@@ -8498,6 +8705,7 @@
     if (!window.__llHbTimer) {
       window.__llHbTimer = setInterval(async () => {
         if (document.visibilityState === "visible" && state.screen === "app") {
+          checkScheduledMobileReminders();
           const prev = state.connState;
           await fetchHealth();
           if (state.connState !== prev) safeBgRender();
