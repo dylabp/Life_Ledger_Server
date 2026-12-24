@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.10.2",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.10.2 — Bundle Mobile PWA v4.10.2 (Fixes Login/Checkbox/Settings Click Bug)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v4.10.2 (/m/) fixing the root cause where target.closest('[data-app-layout]') matched <html data-app-layout>, triggering render() on every click across Login, Unlock, Settings, Notifications, and checkboxes.",
+        ],
+    },
+    {
         "version": "2.10.1",
         "date": "2026-12-23",
         "channel": "release",

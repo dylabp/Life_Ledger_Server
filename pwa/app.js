@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.10.1";
+  const PWA_VERSION = "4.10.2";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -7170,7 +7170,11 @@
     window.__llDelegated = true;
     document.addEventListener("click", (e) => {
       const target = e.target && e.target.closest ? e.target : null;
-      if (!target) return;
+      if (!target || target === document.documentElement || target === document.body) return;
+      const inRoot = (sel) => {
+        const el = target.closest(sel);
+        return (el && el !== document.documentElement && el !== document.body) ? el : null;
+      };
       const moreSub = target.closest("[data-more-sub]");
       if (moreSub) {
         state.tab = "more";
@@ -7294,7 +7298,7 @@
         document.getElementById("mveh-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("vehicles"); arr.push({ id: nextId(arr), name: f.name.value.trim(), mileage: Number(f.mileage.value || 0) }); closeSheet(); await commitLocalEdit("Vehicle saved 🚗"); };
         return;
       }
-      const thBtn = target.closest("[data-more-theme]");
+      const thBtn = inRoot("button[data-more-theme]");
       if (thBtn) {
         try { localStorage.removeItem("ll_m_colors"); } catch {}
         state.theme = applyTheme(thBtn.dataset.moreTheme);
@@ -7302,17 +7306,17 @@
         render();
         return;
       }
-      const radBtn = target.closest("[data-pref-radius]");
+      const radBtn = inRoot("button[data-pref-radius]");
       if (radBtn) { savePref("radius", radBtn.dataset.prefRadius); applyAppearancePrefs(); render(); return; }
-      const denBtn = target.closest("[data-pref-density]");
+      const denBtn = inRoot("button[data-pref-density]");
       if (denBtn) { savePref("density", denBtn.dataset.prefDensity); applyAppearancePrefs(); render(); return; }
-      const sclBtn = target.closest("[data-pref-scale]");
+      const sclBtn = inRoot("button[data-pref-scale]");
       if (sclBtn) { savePref("font_scale", sclBtn.dataset.prefScale); applyAppearancePrefs(); render(); return; }
-      const fntBtn = target.closest("[data-pref-font]");
+      const fntBtn = inRoot("button[data-pref-font]");
       if (fntBtn) { savePref("font_family", fntBtn.dataset.prefFont); applyAppearancePrefs(); render(); return; }
-      const layBtn = target.closest("[data-app-layout]");
+      const layBtn = inRoot("button[data-app-layout]");
       if (layBtn) { savePref("app_layout", layBtn.dataset.appLayout); applyAppearancePrefs(); render(); return; }
-      const clutterBtn = target.closest("[data-m-clutter]");
+      const clutterBtn = inRoot("button[data-m-clutter]");
       if (clutterBtn) {
         const p = clutterBtn.dataset.mClutter;
         if (p === "accessible") { state.mode = "simple"; savePref("mode", "simple"); savePref("font_scale", "110"); savePref("density", "cozy"); savePref("hide_fab", "0"); savePref("hide_nav_lbl", "0"); }
