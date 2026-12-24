@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.1.1";
+  const PWA_VERSION = "6.2.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2042,6 +2042,60 @@
       closeSheet(); toast("Bank updated!"); render();
     };
   }
+  // Developer toggles: smart context-aware form fields & sync-overwrite protection
+  function _readDevFlag(key, fallback = false) {
+    try {
+      const local = localStorage.getItem("ll_m_" + key);
+      if (local === "true" || local === "1") return true;
+      if (local === "false" || local === "0") return false;
+    } catch {}
+    const row = tbl("settings").find((r) => r.key === key);
+    if (row && row.value != null && row.value !== "") {
+      return ["true", "1", "yes", "on"].includes(String(row.value).toLowerCase());
+    }
+    return fallback;
+  }
+  function isDevShowAllFormFields() { return _readDevFlag("dev_show_all_form_fields", false); }
+  function isDevSyncOverwriteManual() { return _readDevFlag("dev_sync_allow_overwrite_manual", false); }
+  async function setDevFlag(key, val) {
+    const str = val ? "true" : "false";
+    try { localStorage.setItem("ll_m_" + key, str); } catch {}
+    if (state.snapshot) {
+      const s = ensureTable("settings");
+      const hit = s.find((r) => r.key === key);
+      if (hit) hit.value = str;
+      else s.push({ key, value: str });
+      await commitLocalEdit(`${key === "dev_show_all_form_fields" ? (val ? "Show all form fields: ON" : "Smart form fields restored") : (val ? "Warning: sync can overwrite manual edits" : "Manual edits protected from sync 🔒")}`);
+    } else {
+      toast(val ? "Enabled locally." : "Disabled locally.");
+    }
+  }
+  function isMobileAccountSyncLinked(accId) {
+    const target = String(accId);
+    const check = (enrs) => enrs.some((e) => (e.accounts || []).some((a) => String(a.local_account_id) === target));
+    return check(getMobilePlaidEnrs()) || check(getMobileTellerEnrs());
+  }
+  function _isSyncedTxObj(tx) {
+    if (!tx) return false;
+    return ["plaid", "teller", "csv", "ofx", "qfx"].includes(String(tx.source || "").toLowerCase()) || Boolean(tx.external_id) || Number(tx.manual_override) === 1;
+  }
+  const MOBILE_ACCOUNT_TYPES = [
+    ["checking", "Checking"],
+    ["savings", "Savings"],
+    ["deposit", "Deposit / Pending"],
+    ["cash", "Cash Wallet"],
+    ["roth_ira", "Roth IRA"],
+    ["traditional_ira", "Traditional IRA"],
+    ["brokerage", "Stock Brokerage"],
+    ["401k", "401(k)"],
+    ["crypto", "Crypto"],
+    ["credit_card", "Credit Card"],
+    ["pay_in_4", "Pay in 4 (BNPL)"],
+    ["student_loan", "Student Loan"],
+    ["car_loan", "Car Loan"],
+    ["loan", "Personal / Other Loan"],
+  ];
+
   async function syncMobilePlaidAll() {
     if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
     const enrs = getMobilePlaidEnrs();
@@ -2049,7 +2103,9 @@
     const txs = ensureTable("transactions");
     const accsTbl = tbl("accounts");
     const rules = tbl("category_rules");
-    let imported = 0, updated = 0, removed = 0;
+    const allowOverwrite = isDevSyncOverwriteManual();
+    let imported = 0, updated = 0, removed = 0, skippedProtected = 0;
+    const balLockedSeen = new Set();
     const touched = [];
     const errs = [];
     for (const enr of enrs) {
@@ -2078,6 +2134,7 @@
             const extId = `plaid:${rawExt}`;
             const localId = Number(ma.local_account_id);
             const localAcc = accsTbl.find((x) => Number(x.id) === localId);
+            const isBalLocked = !allowOverwrite && Boolean(localAcc && Number(localAcc.balance_locked || 0) === 1);
             const isLiab = LIABILITY_TYPES.has(String((localAcc && localAcc.type) || ma.type || "").toLowerCase());
             // Plaid sign convention: positive = outflow/charge, negative = inflow/payment/refund
             const ty = rawAmt > 0 ? "expense" : (isLiab ? "payment" : "income");
@@ -2088,9 +2145,14 @@
             const st = rt.pending ? "pending" : "posted";
             const ex = txs.find((x) => Number(x.account_id) === localId && x.external_id === extId);
             if (ex) {
-              adjustAccountBal(localId, ex.type, -Number(ex.amount || 0));
+              if (!allowOverwrite && Number(ex.manual_override || 0) === 1) {
+                skippedProtected += 1;
+                continue;
+              }
+              if (isBalLocked) balLockedSeen.add(localId);
+              else adjustAccountBal(localId, ex.type, -Number(ex.amount || 0));
               ex.date = dt; ex.description = desc; ex.merchant = merchant; ex.type = ty; ex.amount = amt; ex.status = st;
-              adjustAccountBal(localId, ty, amt);
+              if (!isBalLocked) adjustAccountBal(localId, ty, amt);
               touched.push(ex.id);
               updated += 1;
             } else {
@@ -2099,9 +2161,10 @@
                 id: nid, date: dt, account_id: localId, description: desc, merchant,
                 category: _matchMobilePlaidCategory(desc, merchant, ty, rules),
                 type: ty, amount: amt, source: "plaid", status: st, external_id: extId,
-                is_transfer: 0, linked_transaction_id: null, notes: "", is_demo: 0,
+                is_transfer: 0, linked_transaction_id: null, notes: "", manual_override: 0, is_demo: 0,
               });
-              adjustAccountBal(localId, ty, amt);
+              if (isBalLocked) balLockedSeen.add(localId);
+              else adjustAccountBal(localId, ty, amt);
               touched.push(nid);
               imported += 1;
             }
@@ -2111,7 +2174,13 @@
             const idx = txs.findIndex((x) => x.external_id === rid);
             if (idx >= 0) {
               const ex = txs[idx];
-              adjustAccountBal(ex.account_id, ex.type, -Number(ex.amount || 0));
+              if (!allowOverwrite && Number(ex.manual_override || 0) === 1) {
+                skippedProtected += 1;
+                continue;
+              }
+              const remAcc = accsTbl.find((x) => Number(x.id) === Number(ex.account_id));
+              if (!allowOverwrite && remAcc && Number(remAcc.balance_locked || 0) === 1) balLockedSeen.add(Number(ex.account_id));
+              else adjustAccountBal(ex.account_id, ex.type, -Number(ex.amount || 0));
               txs.splice(idx, 1);
               removed += 1;
             }
@@ -2132,13 +2201,14 @@
     }
     saveMobilePlaidEnrs(enrs);
     const matched = touched.length ? matchMobileTransfers(touched) : 0;
+    const protNote = [skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
     if (imported || updated || removed || matched) {
-      await commitLocalEdit(`Plaid Sync: +${imported} new, ${updated} updated, ${removed} removed, ${matched} transfer pair(s)`);
+      await commitLocalEdit(`Plaid Sync: +${imported} new, ${updated} updated, ${removed} removed, ${matched} transfer pair(s)${protNote ? ` • ${protNote}` : ""}`);
     } else if (errs.length) {
       toast(errs[0], true);
       render();
     } else {
-      toast("Plaid Sync complete — already up to date!");
+      toast(protNote ? `Plaid Sync complete — ${protNote}` : "Plaid Sync complete — already up to date!");
       render();
     }
   }
@@ -2284,11 +2354,15 @@
     const enrs = getMobileTellerEnrs();
     if (!enrs.length) { toast("No banks connected on this phone yet.", true); return; }
     const txs = ensureTable("transactions");
+    const accsTbl = tbl("accounts");
+    const allowOverwrite = isDevSyncOverwriteManual();
     let imported = 0, updated = 0, touched = [];
     const errs = [];
     for (const enr of enrs) {
       for (const acc of (enr.accounts || [])) {
         if (!acc.sync_enabled || !acc.local_account_id) continue;
+        const localAcc = accsTbl.find((x) => String(x.id) === String(acc.local_account_id));
+        const isBalLocked = !allowOverwrite && Boolean(localAcc && Number(localAcc.balance_locked || 0) === 1);
         try {
           const rows = await mobileTellerReq(`/accounts/${encodeURIComponent(acc.id)}/transactions?count=150`, enr.access_token);
           if (!Array.isArray(rows)) continue;
@@ -2304,10 +2378,11 @@
             const ty = isCredit ? (signedRaw < 0 ? (desc.toLowerCase().includes("pay") ? "payment" : "refund") : "expense") : (signedRaw > 0 ? "income" : "expense");
             const existing = txs.find((x) => String(x.account_id) === String(acc.local_account_id) && x.external_id === extId);
             if (existing) {
+              if (!allowOverwrite && Number(existing.manual_override || 0) === 1) continue;
               if (String(existing.status || "").toLowerCase() === "pending" && st === "posted") {
-                adjustAccountBal(acc.local_account_id, existing.type, -Number(existing.amount || 0));
+                if (!isBalLocked) adjustAccountBal(acc.local_account_id, existing.type, -Number(existing.amount || 0));
                 existing.status = "posted"; existing.date = dt; existing.amount = amt; existing.description = desc; existing.type = ty;
-                adjustAccountBal(acc.local_account_id, ty, amt);
+                if (!isBalLocked) adjustAccountBal(acc.local_account_id, ty, amt);
                 touched.push(existing.id); updated += 1;
               }
             } else {
@@ -2317,9 +2392,9 @@
                 merchant: (rt.details && rt.details.counterparty && rt.details.counterparty.name) || desc,
                 category: (rt.details && rt.details.category ? String(rt.details.category).replace(/_/g, " ") : "Other"),
                 type: ty, amount: amt, source: "teller", status: st, external_id: extId,
-                is_transfer: 0, linked_transaction_id: null, notes: "",
+                is_transfer: 0, linked_transaction_id: null, notes: "", manual_override: 0,
               });
-              adjustAccountBal(acc.local_account_id, ty, amt);
+              if (!isBalLocked) adjustAccountBal(acc.local_account_id, ty, amt);
               touched.push(nid); imported += 1;
             }
           }
@@ -2728,6 +2803,8 @@
   function openTxSheet() {
     const accs = tbl("accounts");
     const cats = catNames();
+    const devAll = isDevShowAllFormFields();
+    const adv = isAdv();
     openSheet(`
       <h3>Log Transaction / Transfer</h3>
       <form id="m-tx-form" style="display:flex;flex-direction:column;gap:10px">
@@ -2736,8 +2813,10 @@
             <select class="m-select" name="type" id="mtx-type">
               <option value="expense">Expense</option>
               <option value="income">Income</option>
-              <option value="transfer">Transfer</option>
               <option value="payment">Payment</option>
+              <option value="transfer">Transfer</option>
+              <option value="investment">Investment</option>
+              <option value="deposit">Deposit</option>
               <option value="refund">Refund</option>
             </select>
           </div>
@@ -2745,7 +2824,7 @@
         </div>
         <div class="m-grid-2">
           <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${todayISO()}" required /></div>
-          <div class="m-field"><label>Category</label><select class="m-select" name="category">${cats.map((c) => `<option>${esc(c)}</option>`).join("")}</select></div>
+          <div class="m-field" id="mtx-cat-wrap"><label>Category</label><select class="m-select" name="category">${cats.map((c) => `<option>${esc(c)}</option>`).join("")}</select></div>
         </div>
         <div class="m-field"><label id="mtx-acc-lbl">Account</label>
           <select class="m-select" name="account_id">
@@ -2760,7 +2839,9 @@
           </select>
         </div>
         <div class="m-field"><label>Merchant / Description</label><input class="m-input" name="description" required placeholder="e.g. Groceries, Gas, Paycheck" /></div>
-        ${isAdv() ? `<div class="m-field"><label>Notes</label><input class="m-input" name="notes" placeholder="Optional details" /></div>` : ""}
+        <div class="m-field" id="mtx-status-wrap"><label>Status</label><select class="m-select" name="status"><option value="cleared">Cleared</option><option value="pending">Pending</option><option value="posted">Posted</option></select></div>
+        <div class="m-field" id="mtx-notes-wrap"><label>Notes</label><input class="m-input" name="notes" placeholder="Optional details" /></div>
+        <label class="m-toggle-row" id="mtx-ded-wrap" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="is_tax_deductible" /><span>Tax deductible (1099 / business)</span></label>
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="mtx-cancel">Cancel</button>
           <button type="submit" class="m-btn primary">Save</button>
@@ -2768,11 +2849,18 @@
       </form>
     `);
     const tSel = document.getElementById("mtx-type");
-    tSel.onchange = () => {
-      const isTr = tSel.value === "transfer";
-      document.getElementById("mtx-to-wrap").classList.toggle("hidden", !isTr);
-      document.getElementById("mtx-acc-lbl").textContent = isTr ? "From Account" : "Account";
+    const applyMTxVis = () => {
+      const ty = tSel.value;
+      const isTr = ty === "transfer";
+      document.getElementById("mtx-to-wrap").classList.toggle("hidden", !(isTr || devAll));
+      document.getElementById("mtx-cat-wrap").classList.toggle("hidden", !(!isTr || devAll));
+      document.getElementById("mtx-status-wrap").classList.toggle("hidden", !(adv || devAll));
+      document.getElementById("mtx-notes-wrap").classList.toggle("hidden", !(adv || devAll));
+      document.getElementById("mtx-ded-wrap").classList.toggle("hidden", !(devAll || (adv && ["expense", "refund"].includes(ty))));
+      document.getElementById("mtx-acc-lbl").textContent = isTr ? "From Account" : (ty === "income" || ty === "deposit" ? "Deposit To" : (ty === "payment" ? "Payment Account" : (ty === "investment" ? "Investment / Source Account" : "Account")));
     };
+    tSel.onchange = applyMTxVis;
+    applyMTxVis();
     document.getElementById("mtx-cancel").onclick = closeSheet;
     document.getElementById("m-tx-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -2796,8 +2884,10 @@
         category: ty === "transfer" ? "Transfer" : f.category.value,
         merchant: f.description.value.trim(),
         description: f.description.value.trim(),
-        status: "cleared",
-        notes: f.notes ? f.notes.value.trim() : "",
+        status: (adv || devAll) && f.status ? f.status.value : "cleared",
+        notes: (adv || devAll) && f.notes ? f.notes.value.trim() : "",
+        is_tax_deductible: (devAll || (adv && ["expense", "refund"].includes(ty))) && f.is_tax_deductible && f.is_tax_deductible.checked ? 1 : 0,
+        manual_override: 0,
       });
       if (ty === "transfer") {
         adjustAccountBal(accId, "expense", amt);
@@ -6119,7 +6209,7 @@
       ${groups.filter(([, arr]) => arr.length).map(([lbl, arr]) => `
         <div class="m-card">
           <div class="m-card-title"><span>${esc(lbl)}</span><span class="m-pill neutral">${arr.length}</span></div>
-          ${arr.map((a) => `<div class="m-row" ${adv ? `data-m-edit-acc="${a.id}" style="cursor:pointer"` : ""}><div class="m-row-main"><div class="m-row-title">${esc(a.name)}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))}${adv ? " • Tap to update balance" : ""}</div></div><strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`).join("")}
+          ${arr.map((a) => `<div class="m-row" data-m-edit-acc="${a.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}${Number(a.balance_locked) === 1 ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">🔒 Locked</span>` : ""}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))} • Tap to edit</div></div><strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`).join("")}
         </div>
       `).join("")}
       <div class="m-card">
@@ -6134,7 +6224,7 @@
           const isIn = ["income", "deposit", "refund"].includes(String(t.type || "").toLowerCase());
           const isXfer = Number(t.is_transfer) === 1;
           const isPend = String(t.status || "").toLowerCase() === "pending";
-          return `<div class="m-row" data-m-tx-open="${t.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(t.merchant || t.description || "Transaction")}${isPend ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">Pending</span>` : ""}${isXfer ? ` <span class="m-pill neutral" style="font-size:9px;padding:1px 5px">⇄ Transfer</span>` : ""}</div><div class="m-row-sub">${esc(t.date || "")} • ${esc(t.category || "Other")}${adv && t.notes ? ` • ${esc(t.notes)}` : ""}</div></div><strong class="m-num ${isIn ? "m-pos" : "m-neg"}" style="${isXfer ? "opacity:.68" : ""}">${isIn ? "+" : "-"}${money(t.amount)}</strong></div>`;
+          return `<div class="m-row" data-m-tx-open="${t.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(t.merchant || t.description || "Transaction")}${isPend ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">Pending</span>` : ""}${isXfer ? ` <span class="m-pill neutral" style="font-size:9px;padding:1px 5px">⇄ Transfer</span>` : ""}${Number(t.manual_override) === 1 ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">🔒</span>` : ""}</div><div class="m-row-sub">${esc(t.date || "")} • ${esc(t.category || "Other")}${adv && t.notes ? ` • ${esc(t.notes)}` : ""}</div></div><strong class="m-num ${isIn ? "m-pos" : "m-neg"}" style="${isXfer ? "opacity:.68" : ""}">${isIn ? "+" : "-"}${money(t.amount)}</strong></div>`;
         }).join("") : `<div class="m-muted" style="font-size:13px">No matching transactions. Tap + Transaction to log one!</div>`}
       </div>
     `;
@@ -7475,6 +7565,14 @@
         <button type="button" class="m-btn danger sm" id="dev-reset-ui">↺ Reset Experimental &amp; UI</button>
       </div>
       <div class="m-card" style="padding:10px;gap:8px">
+        <div class="m-card-title" style="font-size:13px"><span>🧩 Smart Forms &amp; Sync Protection</span><span class="m-pill neutral">Overrides</span></div>
+        <div class="m-row-sub">Default: forms hide irrelevant fields (installments only show on Pay in 4) and manual edits to synced balances/transactions are protected from overwrite.</div>
+        <div class="m-grid-2">
+          <button type="button" class="m-btn sm ${isDevShowAllFormFields() ? "primary" : ""}" id="dev-toggle-all-fields">All Fields: ${isDevShowAllFormFields() ? "ON" : "OFF (Smart)"}</button>
+          <button type="button" class="m-btn sm ${isDevSyncOverwriteManual() ? "danger" : ""}" id="dev-toggle-sync-ow">Overwrite: ${isDevSyncOverwriteManual() ? "ON ⚠" : "OFF 🔒"}</button>
+        </div>
+      </div>
+      <div class="m-card" style="padding:10px;gap:8px">
         <div class="m-card-title" style="font-size:13px"><span>🎭 Sample Data Packs (GitHub)</span><span class="m-pill blue">On-Demand</span></div>
         <div class="m-row-sub">Not auto-downloaded. Browse niche setups (Student, Disc Golf, Runner, Gig Driver, Household, Minimal) from GitHub to preview each layout.</div>
         <button type="button" class="m-btn primary sm" id="dev-open-packs">⬇ Browse GitHub Sample Packs</button>
@@ -7506,6 +7604,10 @@
     document.getElementById("dev-hb-now").onclick = async () => { await fetchHealth(); toast(`Heartbeat: ${state.connState} (${state.heartbeatMs}ms)`); openDevModeSheet(); };
     const devPacksBtn = document.getElementById("dev-open-packs");
     if (devPacksBtn) devPacksBtn.onclick = openSamplePacksSheet;
+    const devAllFBtn = document.getElementById("dev-toggle-all-fields");
+    if (devAllFBtn) devAllFBtn.onclick = async () => { await setDevFlag("dev_show_all_form_fields", !isDevShowAllFormFields()); openDevModeSheet(); };
+    const devOwBtn = document.getElementById("dev-toggle-sync-ow");
+    if (devOwBtn) devOwBtn.onclick = async () => { await setDevFlag("dev_sync_allow_overwrite_manual", !isDevSyncOverwriteManual()); openDevModeSheet(); };
     document.getElementById("dev-toggle-anger").onclick = () => {
       const next = readPref("anger_mgmt_enabled", "false") === "true" ? "false" : "true";
       savePref("anger_mgmt_enabled", next);
@@ -9692,37 +9794,105 @@
     });
   }
 
-  function openAddAccountSheet() {
+  function openAddAccountSheet(existing = null) {
+    const devAll = isDevShowAllFormFields();
+    const adv = isAdv();
+    const a = existing || { type: "checking", balance: 0, installments_total: null, installments_paid: null, balance_locked: 0 };
+    const isSyncLinked = existing ? isMobileAccountSyncLinked(existing.id) : false;
     openSheet(`
-      <h3>+ Add Account</h3>
+      <h3>${existing ? "Edit Account" : "+ Add Account"}</h3>
       <form id="m-acc-form" style="display:flex;flex-direction:column;gap:9px">
-        <div class="m-field"><label>Account Name</label><input class="m-input" name="name" required placeholder="e.g. Main Checking" /></div>
-        <div class="m-grid-2">
-          <div class="m-field"><label>Type</label>
-            <select class="m-select" name="type">
-              <option value="checking">Checking</option>
-              <option value="savings">Savings</option>
-              <option value="cash">Cash</option>
-              <option value="credit_card">Credit Card</option>
-              <option value="roth_ira">Roth IRA</option>
-              <option value="brokerage">Brokerage</option>
-              <option value="401k">401(k)</option>
-              <option value="loan">Loan / Debt</option>
-            </select>
-          </div>
-          <div class="m-field"><label>Starting Balance</label><input class="m-input" type="number" step="0.01" name="balance" value="0" /></div>
+        <div class="m-field"><label>Account Type</label>
+          <select class="m-select" name="type" id="m-acc-type">
+            ${MOBILE_ACCOUNT_TYPES.map(([k, lbl]) => `<option value="${k}" ${a.type === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+          </select>
         </div>
-        <div class="m-btn-row"><button type="button" class="m-btn" id="m-acc-cancel">Cancel</button><button type="submit" class="m-btn primary">Save Account</button></div>
+        <div class="m-field"><label>Account Name</label><input class="m-input" name="name" value="${esc(a.name || "")}" required placeholder="e.g. Main Checking" /></div>
+        <div class="m-field" id="m-acc-inst-wrap"><label id="m-acc-inst-lbl">Institution</label><input class="m-input" name="institution" value="${esc(a.institution || "")}" placeholder="Chase, SoFi, Klarna…" /></div>
+        <div class="m-field"><label id="m-acc-bal-lbl">Current Balance ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="balance" value="${esc(a.balance ?? 0)}" required /></div>
+        <div class="m-field" id="m-acc-limit-wrap"><label>Credit Limit ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="credit_limit" value="${esc(a.credit_limit ?? "")}" /></div>
+        <div class="m-field" id="m-acc-orig-wrap"><label id="m-acc-orig-lbl">Original Loan ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="original_amount" value="${esc(a.original_amount ?? "")}" /></div>
+        <div class="m-field" id="m-acc-apr-wrap"><label>APR %</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="apr" value="${esc(a.apr ?? "")}" /></div>
+        <div class="m-field" id="m-acc-pmt-wrap"><label id="m-acc-pmt-lbl">Monthly Payment ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="monthly_payment" value="${esc(a.monthly_payment ?? "")}" /></div>
+        <div class="m-field" id="m-acc-due-wrap"><label>Due Day (1–31)</label><input class="m-input" type="number" min="1" max="31" name="due_day" value="${esc(a.due_day ?? "")}" /></div>
+        <div class="m-field" id="m-acc-ndue-wrap"><label>Next Due Date (Pay in 4)</label><input class="m-input" type="date" name="next_due_date" value="${esc(a.next_due_date || "")}" /></div>
+        <div class="m-grid-2" id="m-acc-instm-wrap">
+          <div class="m-field"><label>Installments Paid</label><input class="m-input" type="number" name="installments_paid" value="${esc(a.installments_paid ?? "")}" placeholder="0" /></div>
+          <div class="m-field"><label>Total Installments</label><input class="m-input" type="number" name="installments_total" value="${esc(a.installments_total ?? (a.type === "pay_in_4" ? 4 : ""))}" placeholder="4" /></div>
+        </div>
+        <div class="m-field" id="m-acc-tgt-wrap"><label>Savings Goal Target ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="target_amount" value="${esc(a.target_amount ?? "")}" /></div>
+        <div class="m-field" id="m-acc-notes-wrap"><label>Notes / Last 4</label><input class="m-input" name="notes" value="${esc(a.notes || "")}" /></div>
+        ${existing ? `<label class="m-toggle-row" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="balance_locked" id="m-acc-bal-lock" ${Number(a.balance_locked) === 1 ? "checked" : ""} /><span>🔒 Lock balance from bank sync overwrites</span></label>` : ""}
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="m-acc-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">${existing ? "Save Changes" : "Save Account"}</button>
+        </div>
       </form>
     `);
+    const tySel = document.getElementById("m-acc-type");
+    const applyMAccVis = () => {
+      const ty = tySel.value;
+      const isDebt = LIABILITY_TYPES.has(ty);
+      const isInv = ["roth_ira", "traditional_ira", "brokerage", "401k", "crypto"].includes(ty);
+      const isLoan = ["student_loan", "car_loan", "loan"].includes(ty);
+      const isP4 = ty === "pay_in_4";
+      const isCC = ty === "credit_card";
+      const isSav = ty === "savings";
+      const isCash = ty === "cash";
+      document.getElementById("m-acc-bal-lbl").textContent = isDebt ? "Amount Owed ($)" : (isInv ? "Current Value ($)" : "Current Balance ($)");
+      document.getElementById("m-acc-inst-lbl").textContent = isP4 ? "Provider (Klarna, Afterpay…)" : (isLoan ? "Lender / Institution" : (isInv ? "Broker / Platform" : "Institution / Bank"));
+      document.getElementById("m-acc-orig-lbl").textContent = isP4 ? "Total Purchase Amount ($)" : "Original Loan ($)";
+      document.getElementById("m-acc-pmt-lbl").textContent = isP4 ? "Installment Payment ($)" : (isCC ? "Minimum / Monthly Payment ($)" : "Monthly Payment ($)");
+      const tog = (id, show) => { const n = document.getElementById(id); if (n) n.classList.toggle("hidden", !show); };
+      tog("m-acc-inst-wrap", devAll || !isCash);
+      tog("m-acc-limit-wrap", devAll || isCC);
+      tog("m-acc-orig-wrap", devAll || isP4 || (isLoan && adv));
+      tog("m-acc-apr-wrap", devAll || ((isCC || isLoan) && adv));
+      tog("m-acc-pmt-wrap", devAll || isP4 || isLoan || (isCC && adv));
+      tog("m-acc-due-wrap", devAll || isCC || isLoan);
+      tog("m-acc-ndue-wrap", devAll || isP4);
+      tog("m-acc-instm-wrap", devAll || isP4);
+      tog("m-acc-tgt-wrap", devAll || isSav);
+      tog("m-acc-notes-wrap", devAll || adv || isCash || Boolean(existing && a.notes));
+    };
+    tySel.onchange = applyMAccVis;
+    applyMAccVis();
+    const mBalInp = document.querySelector("#m-acc-form input[name='balance']");
+    const mLockChk = document.getElementById("m-acc-bal-lock");
+    if (existing && isSyncLinked && mBalInp && mLockChk) {
+      mBalInp.addEventListener("input", () => {
+        if (Math.abs(Number(mBalInp.value || 0) - Number(a.balance || 0)) >= 0.005) mLockChk.checked = true;
+      });
+    }
     document.getElementById("m-acc-cancel").onclick = closeSheet;
     document.getElementById("m-acc-form").onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
-      const arr = ensureTable("accounts");
-      arr.push({ id: nextId(arr), name: f.name.value.trim(), type: f.type.value, balance: Math.round(Number(f.balance.value || 0) * 100) / 100, is_demo: 0 });
+      const vis = (id) => { const n = document.getElementById(id); return n && !n.classList.contains("hidden"); };
+      const numOrNull = (inp) => (inp && inp.value !== "" ? Math.round(Number(inp.value) * 100) / 100 : null);
+      const intOrNull = (inp) => (inp && inp.value !== "" ? parseInt(inp.value, 10) : null);
+      const nextBal = Math.round(Number(f.balance.value || 0) * 100) / 100;
+      const obj = existing ? existing : { id: nextId(ensureTable("accounts")), is_demo: 0, balance_locked: 0 };
+      obj.type = f.type.value;
+      obj.name = f.name.value.trim();
+      obj.balance = nextBal;
+      if (devAll || vis("m-acc-inst-wrap")) obj.institution = f.institution.value.trim();
+      if (devAll || vis("m-acc-limit-wrap")) obj.credit_limit = numOrNull(f.credit_limit);
+      if (devAll || vis("m-acc-orig-wrap")) obj.original_amount = numOrNull(f.original_amount);
+      if (devAll || vis("m-acc-apr-wrap")) obj.apr = numOrNull(f.apr);
+      if (devAll || vis("m-acc-pmt-wrap")) obj.monthly_payment = numOrNull(f.monthly_payment);
+      if (devAll || vis("m-acc-due-wrap")) obj.due_day = intOrNull(f.due_day);
+      if (devAll || vis("m-acc-ndue-wrap")) obj.next_due_date = f.next_due_date.value || null;
+      if (devAll || vis("m-acc-instm-wrap")) {
+        obj.installments_paid = intOrNull(f.installments_paid);
+        obj.installments_total = intOrNull(f.installments_total);
+      }
+      if (devAll || vis("m-acc-tgt-wrap")) obj.target_amount = numOrNull(f.target_amount);
+      if (devAll || vis("m-acc-notes-wrap")) obj.notes = f.notes.value.trim();
+      if (existing && f.balance_locked) obj.balance_locked = f.balance_locked.checked ? 1 : 0;
+      if (!existing) ensureTable("accounts").push(obj);
       closeSheet();
-      await commitLocalEdit("Account added 🏦");
+      await commitLocalEdit(existing ? (obj.balance_locked ? `Updated ${obj.name} (balance locked 🔒)` : `Updated ${obj.name} 🏦`) : "Account added 🏦");
     };
   }
 
@@ -11241,7 +11411,7 @@
       await commitLocalEdit(`Removed ${cnt} sample item(s) ✓`);
     };
     const mAddAcc = document.getElementById("btn-money-add-acc");
-    if (mAddAcc) mAddAcc.onclick = openAddAccountSheet;
+    if (mAddAcc) mAddAcc.onclick = () => openAddAccountSheet();
     const mAddGoal = document.getElementById("btn-goal-add");
     if (mAddGoal) mAddGoal.onclick = openAddGoalSheet;
     const mAddSub = document.getElementById("btn-sub-add");
@@ -11399,12 +11569,7 @@
       el.onclick = () => {
         const acc = tbl("accounts").find((a) => String(a.id) === el.dataset.mEditAcc);
         if (!acc) return;
-        const val = prompt(`Update balance for "${acc.name}":`, String(acc.balance ?? 0));
-        if (val === null) return;
-        const num = Number(val);
-        if (Number.isNaN(num)) { toast("Enter a valid number.", true); return; }
-        acc.balance = Math.round(num * 100) / 100;
-        commitLocalEdit(`Updated ${acc.name} balance 🏦`);
+        openAddAccountSheet(acc);
       };
     });
     document.querySelectorAll("[data-m-tx-open]").forEach((el) => {
@@ -11412,17 +11577,27 @@
         const tx = tbl("transactions").find((t) => String(t.id) === el.dataset.mTxOpen);
         if (!tx) return;
         const cats = catNames();
+        const isSyncedTx = _isSyncedTxObj(tx);
+        const devAll = isDevShowAllFormFields();
+        const adv = isAdv();
         openSheet(`
           <h3>${esc(tx.merchant || tx.description || "Transaction")}</h3>
           <div class="m-muted" style="font-size:12px">${esc(tx.date || "")} • ${esc(tx.type || "expense")} • <strong class="${["income","deposit","refund"].includes(String(tx.type||"").toLowerCase()) ? "m-pos" : "m-neg"}">${money(tx.amount)}</strong></div>
           <form id="m-tx-edit-form" style="display:flex;flex-direction:column;gap:9px">
+            <div class="m-field"><label>Type</label>
+              <select class="m-select" name="type" id="mtx-ed-type">
+                ${["expense", "income", "payment", "transfer", "investment", "deposit", "refund"].map((tp) => `<option value="${tp}" ${tx.type === tp ? "selected" : ""}>${tp}</option>`).join("")}
+              </select>
+            </div>
             <div class="m-field"><label>Merchant / Description</label><input class="m-input" name="description" value="${esc(tx.description || tx.merchant || "")}" required /></div>
             <div class="m-grid-2">
               <div class="m-field"><label>Amount ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="amount" value="${esc(tx.amount ?? 0)}" required /></div>
               <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${esc(tx.date || todayISO())}" /></div>
             </div>
-            <div class="m-field"><label>Category</label><select class="m-select" name="category">${cats.map((c) => `<option ${tx.category === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
-            <div class="m-field"><label>Notes</label><input class="m-input" name="notes" value="${esc(tx.notes || "")}" placeholder="Optional" /></div>
+            <div class="m-field" id="mtx-ed-cat-wrap"><label>Category</label><select class="m-select" name="category">${cats.map((c) => `<option ${tx.category === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
+            <div class="m-field" id="mtx-ed-notes-wrap"><label>Notes</label><input class="m-input" name="notes" value="${esc(tx.notes || "")}" placeholder="Optional" /></div>
+            <label class="m-toggle-row" id="mtx-ed-ded-wrap" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="is_tax_deductible" ${tx.is_tax_deductible ? "checked" : ""} /><span>Tax deductible (1099 / business)</span></label>
+            ${isSyncedTx ? `<label class="m-toggle-row" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="manual_override" checked /><span>🔒 Protect from auto-sync overwrite</span></label>` : ""}
             <div class="m-btn-row">
               ${Number(tx.is_transfer) === 1
                 ? `<button type="button" class="m-btn sm" id="mtx-unlink-xfer">Unlink Transfer</button>`
@@ -11432,6 +11607,15 @@
             </div>
           </form>
         `);
+        const edSel = document.getElementById("mtx-ed-type");
+        const applyEdVis = () => {
+          const ty = edSel.value;
+          document.getElementById("mtx-ed-cat-wrap").classList.toggle("hidden", !(ty !== "transfer" || devAll));
+          document.getElementById("mtx-ed-notes-wrap").classList.toggle("hidden", !(adv || devAll || Boolean(tx.notes)));
+          document.getElementById("mtx-ed-ded-wrap").classList.toggle("hidden", !(devAll || ((adv || Boolean(tx.is_tax_deductible)) && ["expense", "refund"].includes(ty))));
+        };
+        edSel.onchange = applyEdVis;
+        applyEdVis();
         const unlBtn = document.getElementById("mtx-unlink-xfer");
         if (unlBtn) unlBtn.onclick = () => { unlinkMobileTransfer(tx.id); closeSheet(); commitLocalEdit("Transfer unlinked."); };
         const mkBtn = document.getElementById("mtx-mark-xfer");
@@ -11445,14 +11629,18 @@
         document.getElementById("m-tx-edit-form").onsubmit = async (e) => {
           e.preventDefault();
           const f = e.target;
+          tx.type = f.type.value;
           tx.description = f.description.value.trim();
           tx.merchant = tx.description;
           tx.amount = Math.round(Math.max(0, Number(f.amount.value || 0)) * 100) / 100;
           tx.date = f.date.value || tx.date;
-          tx.category = f.category.value;
-          tx.notes = f.notes.value.trim();
+          if (tx.type === "transfer" && !devAll) tx.category = "Transfer";
+          else tx.category = f.category.value;
+          if (f.notes && !document.getElementById("mtx-ed-notes-wrap").classList.contains("hidden")) tx.notes = f.notes.value.trim();
+          if (f.is_tax_deductible && !document.getElementById("mtx-ed-ded-wrap").classList.contains("hidden")) tx.is_tax_deductible = f.is_tax_deductible.checked ? 1 : 0;
+          if (isSyncedTx && f.manual_override) tx.manual_override = f.manual_override.checked ? 1 : 0;
           closeSheet();
-          await commitLocalEdit("Transaction updated ✓");
+          await commitLocalEdit(isSyncedTx && tx.manual_override === 1 ? "Transaction updated & protected 🔒" : "Transaction updated ✓");
         };
       };
     });

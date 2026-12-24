@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.2.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.2.0 — Bundle Mobile PWA v6.2.0 (Smart Forms & Sync-Overwrite Protection)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.2.0 (/m/) featuring smart type-aware Account & Transaction forms (Type first, installments only on Pay in 4, full 14-type Edit Account sheet) and balance/transaction sync-overwrite protection with Developer overrides.",
+            "Paired with Finance_manager v6.2.0 (Schema v27: accounts.balance_locked & transactions.manual_override).",
+        ],
+    },
+    {
         "version": "4.1.1",
         "date": "2026-12-23",
         "channel": "release",
