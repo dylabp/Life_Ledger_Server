@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.13.0",
+        "date": "2026-12-24",
+        "channel": "release",
+        "title": "Server v4.13.0 — Bundle Mobile PWA v6.13.0 (Mail Account Key Linking & Offline Device Keys)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.13.0 (/m/) with Online Account key linking for Mail (zero extra password when signed in), plus non-extractable local key saving for Mail and Safe & Password Vault even with no sync account connected.",
+            "Paired with Finance_manager v6.13.0.",
+        ],
+    },
+    {
         "version": "4.12.1",
         "date": "2026-12-23",
         "channel": "release",

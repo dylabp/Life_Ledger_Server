@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.12.1";
+  const PWA_VERSION = "6.13.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5852,6 +5852,7 @@
           ` : `<input type="hidden" name="key_source" value="passphrase" />`}
           <div class="m-field ${hasAcct ? "hidden" : ""}" id="mv-sec-wrap"><label>Vault Passphrase (10+ rec) or Short PIN (4+ chars)</label><input class="m-input" type="password" name="secret" id="mv-sec-inp" ${hasAcct ? "" : "required"} minlength="4" autocomplete="new-password" placeholder="4+ digit PIN allowed w/ warning" /></div>
           <div class="m-field ${hasAcct ? "hidden" : ""}" id="mv-con-wrap"><label>Confirm Passphrase / PIN</label><input class="m-input" type="password" name="confirm" id="mv-con-inp" ${hasAcct ? "" : "required"} minlength="4" autocomplete="new-password" placeholder="Repeat secret" /></div>
+          <label class="m-toggle-row ${hasAcct ? "hidden" : ""}" id="mv-rem-wrap" style="padding:2px 0;min-height:auto;font-size:12px"><input type="checkbox" class="m-row-check" name="remember_key" id="mv-rem-inp" /><span>Remember key on this phone (non-extractable local key — works without sync)</span></label>
           <div class="m-field"><label>Hint (optional — stored unencrypted)</label><input class="m-input" name="hint" placeholder="Optional memory hint" /></div>
           <div class="m-btn-row">
             <button type="button" class="m-btn" id="mv-close-empty">Cancel</button>
@@ -5865,6 +5866,8 @@
           const useAcct = sForm.querySelector('input[name="key_source"]:checked')?.value === "account_dek";
           document.getElementById("mv-sec-wrap").classList.toggle("hidden", useAcct);
           document.getElementById("mv-con-wrap").classList.toggle("hidden", useAcct);
+          const rw = document.getElementById("mv-rem-wrap");
+          if (rw) rw.classList.toggle("hidden", useAcct);
           document.getElementById("mv-sec-inp").required = !useAcct;
           document.getElementById("mv-con-inp").required = !useAcct;
         };
@@ -5888,6 +5891,12 @@
           const newCfg = useAcct
             ? await VaultCrypto.setupWithAccountKey(acctHandle.dek, { hint, user_id: acctHandle.user_id })
             : await VaultCrypto.setup(e.target.secret.value, { hint });
+          if (!useAcct && Store.setVaultKey) {
+            const remCb = document.getElementById("mv-rem-inp");
+            const kh = VaultCrypto.getKeyHandle && VaultCrypto.getKeyHandle();
+            if (remCb && remCb.checked && kh && kh.key) await Store.setVaultKey(kh.key, newCfg.kdf_salt, newCfg.secret_kind);
+            else if (Store.clearVaultKey) await Store.clearVaultKey();
+          }
           const cfgArr = ensureTable("vault_config");
           cfgArr.splice(0, cfgArr.length, { id: 1, ...newCfg, created_at: new Date().toISOString() });
           await commitLocalEdit(useAcct ? "Vault linked to Online Account key 🔗" : "Safe & Vault created on phone 🔐");
@@ -5919,6 +5928,13 @@
         document.getElementById("mv-unlock-cancel").onclick = closeSheet;
         return;
       }
+      if (cfg.secret_kind !== "account_dek" && Store.getVaultKey && VaultCrypto.restoreWithKey && !errMsg) {
+        Store.getVaultKey().then((saved) => {
+          if (saved && saved.key && (!saved.kdf_salt || !cfg.kdf_salt || saved.kdf_salt === cfg.kdf_salt)) {
+            VaultCrypto.restoreWithKey(saved.key, cfg).then(() => renderVaultList()).catch(() => {});
+          }
+        }).catch(() => {});
+      }
       const isPin = cfg.secret_kind === "pin";
       openSheet(`
         <h3>🔐 Unlock Safe &amp; Vault</h3>
@@ -5928,19 +5944,29 @@
         ${errMsg ? `<div class="m-banner err">${esc(errMsg)}</div>` : ""}
         <form id="mv-unlock-form" style="display:flex;flex-direction:column;gap:10px">
           <input class="m-input" type="password" name="secret" placeholder="Vault ${isPin ? "PIN" : "Master Passphrase"}" required autocomplete="off" />
+          <label class="m-toggle-row" style="padding:2px 0;min-height:auto;font-size:12px"><input type="checkbox" class="m-row-check" name="remember_key" id="mv-unlock-rem" /><span>Remember key on this phone (non-extractable local key)</span></label>
           <div class="m-btn-row">
             <button type="button" class="m-btn" id="mv-unlock-cancel">Cancel</button>
             <button type="submit" class="m-btn primary" id="mv-unlock-btn">Unlock Vault</button>
           </div>
+          <button type="button" class="m-btn sm" id="mv-forget-key">Forget saved local key</button>
         </form>
       `);
       document.getElementById("mv-unlock-cancel").onclick = closeSheet;
+      const fgBtn = document.getElementById("mv-forget-key");
+      if (fgBtn) fgBtn.onclick = async () => { if (Store.clearVaultKey) await Store.clearVaultKey(); toast("Cleared saved Vault key from this phone."); };
       document.getElementById("mv-unlock-form").onsubmit = async (e) => {
         e.preventDefault();
         const btn = document.getElementById("mv-unlock-btn");
         btn.disabled = true; btn.textContent = "Decrypting…";
         try {
           await VaultCrypto.unlock(e.target.secret.value, cfg);
+          if (Store.setVaultKey) {
+            const remCb = document.getElementById("mv-unlock-rem");
+            const kh = VaultCrypto.getKeyHandle && VaultCrypto.getKeyHandle();
+            if (remCb && remCb.checked && kh && kh.key) await Store.setVaultKey(kh.key, cfg.kdf_salt, cfg.secret_kind);
+            else if (Store.clearVaultKey) await Store.clearVaultKey();
+          }
           renderVaultList();
         } catch (err) {
           renderVaultUnlock(err.message || "Incorrect Vault passphrase.");
@@ -10609,9 +10635,26 @@
     if (!acc) throw new Error("No email account selected.");
     let pw = _mailPwCache[acc.id];
     if (!pw) {
-      if (!MailCrypto || !MailCrypto.isUnlocked()) throw new Error("Unlock Mail with your Mail Master Passphrase first.");
-      pw = await MailCrypto.decryptSecret(acc);
-      _mailPwCache[acc.id] = pw;
+      if (acc.cred_enc_mode === "account_dek") {
+        const ah = Crypto && Crypto.getRuntimeKey ? Crypto.getRuntimeKey() : null;
+        if (!ah || !ah.dek || !MailCrypto || !MailCrypto.decryptSecretWithAccountKey) {
+          throw new Error("Unlock your Online Account to access this linked mail account.");
+        }
+        pw = await MailCrypto.decryptSecretWithAccountKey(acc, ah.dek);
+        _mailPwCache[acc.id] = pw;
+      } else if (acc.cred_enc_mode === "passphrase" && acc.cred_salt && Store.getMailKeys && MailCrypto && MailCrypto.decryptSecretWithKey) {
+        const sk = (MailCrypto.getSessionSaltKey && MailCrypto.getSessionSaltKey(acc.cred_salt)) || ((await Store.getMailKeys())[acc.cred_salt] || {}).key;
+        if (sk) {
+          pw = await MailCrypto.decryptSecretWithKey(acc, sk);
+          MailCrypto.setSessionSaltKey(acc.cred_salt, sk);
+          _mailPwCache[acc.id] = pw;
+        }
+      }
+      if (!pw) {
+        if (!MailCrypto || !MailCrypto.isUnlocked()) throw new Error("Unlock Mail with your Mail Master Passphrase first.");
+        pw = await MailCrypto.decryptSecret(acc);
+        _mailPwCache[acc.id] = pw;
+      }
     }
     return {
       imap_host: acc.imap_host,
@@ -10626,11 +10669,41 @@
     };
   }
 
+  async function tryAutoUnlockMobileMail() {
+    if (!MailCrypto) return false;
+    const accs = tbl("email_accounts").filter((a) => a.is_enabled !== 0 && a.is_enabled !== false && a.cred_ciphertext);
+    if (!accs.length) return false;
+    const ah = Crypto && Crypto.getRuntimeKey ? Crypto.getRuntimeKey() : null;
+    const savedKeys = Store.getMailKeys ? await Store.getMailKeys() : {};
+    let count = 0;
+    for (const acc of accs) {
+      if (_mailPwCache[acc.id]) { count++; continue; }
+      try {
+        if (acc.cred_enc_mode === "account_dek" && ah && ah.dek && MailCrypto.decryptSecretWithAccountKey) {
+          _mailPwCache[acc.id] = await MailCrypto.decryptSecretWithAccountKey(acc, ah.dek);
+          count++;
+        } else if (acc.cred_enc_mode === "passphrase" && acc.cred_salt && savedKeys[acc.cred_salt] && savedKeys[acc.cred_salt].key && MailCrypto.decryptSecretWithKey) {
+          _mailPwCache[acc.id] = await MailCrypto.decryptSecretWithKey(acc, savedKeys[acc.cred_salt].key);
+          MailCrypto.setSessionSaltKey(acc.cred_salt, savedKeys[acc.cred_salt].key);
+          count++;
+        }
+      } catch {}
+    }
+    return count > 0;
+  }
+
+  function isMobileMailUnlocked() {
+    return Boolean((MailCrypto && MailCrypto.isUnlocked()) || Object.keys(_mailPwCache).length > 0);
+  }
+
   async function refreshMobileMail() {
     const acc = getActiveMailAccount();
     if (!acc) return;
     if (!state.mailProxyInfo || !state.mailProxyInfo.enabled) return;
-    if (!MailCrypto || !MailCrypto.isUnlocked()) return;
+    if (!isMobileMailUnlocked()) {
+      const ok = await tryAutoUnlockMobileMail();
+      if (!ok) return;
+    }
     state.mailBusy = true;
     state.mailErr = "";
     safeBgRender();
@@ -10659,23 +10732,46 @@
     }
   }
 
-  function openMailUnlockSheet(onUnlocked) {
+  async function openMailUnlockSheet(onUnlocked) {
+    state.mailManuallyLocked = false;
+    const autoOk = await tryAutoUnlockMobileMail();
+    const activeAcc = getActiveMailAccount();
+    if (autoOk && (!activeAcc || _mailPwCache[activeAcc.id])) {
+      toast("Mail unlocked automatically! ✓");
+      if (onUnlocked) onUnlocked();
+      else refreshMobileMail();
+      return;
+    }
+    if (activeAcc && activeAcc.cred_enc_mode === "account_dek") {
+      openSheet(`
+        <h3>🔗 Mail Linked to Online Account</h3>
+        <div class="m-muted" style="font-size:12.5px">This mail account is linked to your Online Account key. Unlock your Online Account and Mail opens automatically with zero extra password.</div>
+        <button type="button" class="m-btn primary" id="m-mu-cancel">OK</button>
+      `);
+      document.getElementById("m-mu-cancel").onclick = closeSheet;
+      return;
+    }
     openSheet(`
       <h3>🔓 Unlock Mobile Mail</h3>
       <div class="m-muted" style="font-size:12px">Enter your <strong>Mail Master Passphrase</strong> (the same one used on Desktop). Decrypted App Passwords stay strictly in volatile RAM and wipe when you lock Mail or LifeLedger.</div>
       <div id="m-mu-err" class="m-banner err hidden"></div>
       <form id="m-mu-form" style="display:flex;flex-direction:column;gap:10px">
         <div class="m-field"><label>Mail Master Passphrase (min 4 chars)</label><input class="m-input" type="password" name="passphrase" required minlength="4" autocomplete="current-password" /></div>
+        <label class="m-toggle-row" style="padding:2px 0;min-height:auto;font-size:12px"><input type="checkbox" class="m-row-check" name="remember_mail_key" id="m-mu-rem" /><span>Remember key on this phone (non-extractable local key)</span></label>
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="m-mu-cancel">Cancel</button>
           <button type="submit" class="m-btn primary">Unlock Mail</button>
         </div>
+        <button type="button" class="m-btn sm" id="m-mu-forget">Forget saved Mail keys</button>
       </form>
     `);
     document.getElementById("m-mu-cancel").onclick = closeSheet;
+    const fgM = document.getElementById("m-mu-forget");
+    if (fgM) fgM.onclick = async () => { if (Store.clearMailKeys) await Store.clearMailKeys(); toast("Cleared saved Mail keys from this phone."); };
     document.getElementById("m-mu-form").onsubmit = async (e) => {
       e.preventDefault();
       const pw = e.target.passphrase.value;
+      const remember = Boolean(e.target.remember_mail_key && e.target.remember_mail_key.checked);
       const errEl = document.getElementById("m-mu-err");
       errEl.classList.add("hidden");
       try {
@@ -10684,6 +10780,11 @@
         if (acc && acc.cred_ciphertext) {
           const dec = await MailCrypto.decryptSecret(acc);
           _mailPwCache[acc.id] = dec;
+          if (remember && Store.setMailKey && MailCrypto.deriveMailKey && acc.cred_salt) {
+            const mk = await MailCrypto.deriveMailKey(pw, acc.cred_salt, acc.cred_iters);
+            await Store.setMailKey(acc.cred_salt, mk, acc.cred_iters);
+            MailCrypto.setSessionSaltKey(acc.cred_salt, mk);
+          }
         }
         closeSheet();
         toast("Mail unlocked in RAM ✓");
@@ -10698,16 +10799,29 @@
   }
 
   function openMailAccountSheet(existingAcc) {
-    if (!MailCrypto || !MailCrypto.isUnlocked()) {
+    const ah = Crypto && Crypto.getRuntimeKey ? Crypto.getRuntimeKey() : null;
+    const hasAcctKey = Boolean(ah && ah.dek);
+    if (!hasAcctKey && !isMobileMailUnlocked()) {
       openMailUnlockSheet(() => openMailAccountSheet(existingAcc));
       return;
     }
-    const a = existingAcc || { provider: "gmail", imap_host: "imap.gmail.com", imap_port: 993, smtp_host: "smtp.gmail.com", smtp_port: 465, label: "", email_address: "", display_name: "", signature: "" };
+    const a = existingAcc || { provider: "gmail", imap_host: "imap.gmail.com", imap_port: 993, smtp_host: "smtp.gmail.com", smtp_port: 465, label: "", email_address: "", display_name: "", signature: "", cred_enc_mode: hasAcctKey ? "account_dek" : "passphrase" };
+    const defMode = a.cred_enc_mode === "account_dek" || (hasAcctKey && !existingAcc) ? "account_dek" : "passphrase";
     openSheet(`
       <h3>${existingAcc ? "✎ Edit Mail Account" : "＋ Add Mail Account"}</h3>
-      <div class="m-muted" style="font-size:11.5px">Your App Password is encrypted client-side (AES-256-GCM) with your Mail Master Passphrase before saving or syncing. Need an App Password? Check <strong>Help → Email App Passwords</strong>.</div>
+      <div class="m-muted" style="font-size:11.5px">Your App Password is encrypted client-side (AES-256-GCM) before saving or syncing. Need an App Password? Check <strong>Help → Email App Passwords</strong>.</div>
       <div id="m-ma-err" class="m-banner err hidden"></div>
       <form id="m-ma-form" style="display:flex;flex-direction:column;gap:9px">
+        ${hasAcctKey ? `
+          <div style="background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.35);border-radius:10px;padding:9px 10px;display:flex;flex-direction:column;gap:6px;font-size:12px">
+            <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px"><input type="radio" name="cred_mode_choice" value="account_dek" ${defMode === "account_dek" ? "checked" : ""} /><span><strong>🔗 Link to Online Account Key</strong> (unlocks automatically when signed in!)</span></label>
+            <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px"><input type="radio" name="cred_mode_choice" value="passphrase" ${defMode === "passphrase" ? "checked" : ""} /><span><strong>🔑 Separate Mail Master Passphrase</strong></span></label>
+          </div>
+        ` : `<input type="hidden" name="cred_mode_choice" value="passphrase" />`}
+        <div id="m-ma-pass-wrap" class="${defMode === "account_dek" ? "hidden" : ""}" style="display:flex;flex-direction:column;gap:6px">
+          ${!(MailCrypto && MailCrypto.isUnlocked()) ? `<div class="m-field"><label>Mail Master Passphrase (min 4 chars)</label><input class="m-input" type="password" name="master_passphrase" placeholder="Set or enter Mail Master Passphrase" autocomplete="off" /></div>` : ""}
+          <label class="m-toggle-row" style="padding:2px 0;min-height:auto;font-size:12px"><input type="checkbox" class="m-row-check" name="remember_mail_key" id="m-ma-rem" /><span>Remember key on this phone (non-extractable local key)</span></label>
+        </div>
         <div class="m-field"><label>Provider</label><select class="m-select" name="provider" id="m-ma-prov">${Object.entries(MAIL_PRESETS).map(([k, p]) => `<option value="${k}" ${a.provider === k ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
         <div class="m-field"><label>Label</label><input class="m-input" name="label" value="${esc(a.label || "")}" placeholder="Personal Gmail" required /></div>
         <div class="m-field"><label>Email Address</label><input class="m-input" type="email" name="email_address" value="${esc(a.email_address || "")}" placeholder="you@gmail.com" required /></div>
@@ -10729,6 +10843,14 @@
       </form>
     `);
     document.getElementById("m-ma-cancel").onclick = closeSheet;
+    const maFormEl = document.getElementById("m-ma-form");
+    maFormEl.querySelectorAll('input[name="cred_mode_choice"]').forEach((r) => {
+      r.onchange = () => {
+        const picked = maFormEl.querySelector('input[name="cred_mode_choice"]:checked')?.value || "passphrase";
+        const pwWrap = document.getElementById("m-ma-pass-wrap");
+        if (pwWrap) pwWrap.classList.toggle("hidden", picked !== "passphrase");
+      };
+    });
     document.getElementById("m-ma-prov").onchange = (ev) => {
       const p = MAIL_PRESETS[ev.target.value];
       if (!p || !p.imap_host) return;
@@ -10758,7 +10880,26 @@
           cred_enc_mode: existingAcc.cred_enc_mode, cred_salt: existingAcc.cred_salt,
           cred_iters: existingAcc.cred_iters, cred_iv: existingAcc.cred_iv, cred_ciphertext: existingAcc.cred_ciphertext,
         } : null;
-        if (appPw) env = await MailCrypto.encryptSecret(appPw);
+        if (appPw) {
+          const pickedMode = e.target.querySelector('input[name="cred_mode_choice"]:checked')?.value || "passphrase";
+          const remember = Boolean(e.target.remember_mail_key && e.target.remember_mail_key.checked);
+          if (pickedMode === "account_dek") {
+            if (!ah || !ah.dek || !MailCrypto.encryptSecretWithAccountKey) throw new Error("Unlock your Online Account first to link this mail account.");
+            env = await MailCrypto.encryptSecretWithAccountKey(appPw, ah.dek, ah.user_id);
+          } else {
+            const mp = String(fd.get("master_passphrase") || "").trim();
+            if (!MailCrypto.isUnlocked()) {
+              if (mp.length < 4) throw new Error("Enter a Mail Master Passphrase (min 4 chars) or link to your Online Account.");
+              MailCrypto.setSessionPassphrase(mp);
+            }
+            env = await MailCrypto.encryptSecret(appPw, mp || undefined);
+            if (remember && mp && Store.setMailKey && MailCrypto.deriveMailKey && env.cred_salt) {
+              const mk = await MailCrypto.deriveMailKey(mp, env.cred_salt, env.cred_iters);
+              await Store.setMailKey(env.cred_salt, mk, env.cred_iters);
+              MailCrypto.setSessionSaltKey(env.cred_salt, mk);
+            }
+          }
+        }
         if (!env || !env.cred_ciphertext) throw new Error("App Password is required.");
         const arr = ensureTable("email_accounts");
         const rec = {
@@ -10837,10 +10978,13 @@
       try {
         const fd = new FormData(e.target);
         const acc = tbl("email_accounts").find((x) => String(x.id) === String(fd.get("acc_id"))) || active;
-        if (!MailCrypto.isUnlocked()) {
-          btn.disabled = false; btn.textContent = "Send Email";
-          openMailUnlockSheet(() => openMailComposeSheet(prefill));
-          return;
+        if (!isMobileMailUnlocked()) {
+          const ok = await tryAutoUnlockMobileMail();
+          if (!ok) {
+            btn.disabled = false; btn.textContent = "Send Email";
+            openMailUnlockSheet(() => openMailComposeSheet(prefill));
+            return;
+          }
         }
         const creds = await getMailCredsForAccount(acc);
         const res = await api("/api/mail-proxy/send", {
@@ -10997,7 +11141,10 @@
     const accs = tbl("email_accounts").filter((a) => a.is_enabled !== 0 && a.is_enabled !== false);
     const active = getActiveMailAccount();
     const relayOn = Boolean(state.mailProxyInfo && state.mailProxyInfo.enabled);
-    const unlocked = Boolean(MailCrypto && MailCrypto.isUnlocked());
+    const unlocked = isMobileMailUnlocked();
+    if (!unlocked && !state.mailManuallyLocked && accs.length && !state.mailBusy) {
+      tryAutoUnlockMobileMail().then((ok) => { if (ok && state.tab === "mail") { safeBgRender(); if (relayOn) refreshMobileMail(); } });
+    }
     const cacheOn = isMailCacheEnabled();
     const autoImgs = isMailAutoImagesEnabled();
     if (cacheOn && accs.length && (!state.mailMessages || !state.mailMessages.length) && !state.mailBusy) {
@@ -12468,7 +12615,7 @@
       if (target.closest("#btn-m-mail-add-acc")) { openMailAccountSheet(null); return; }
       if (target.closest("#btn-m-mail-edit-acc")) { openMailAccountSheet(getActiveMailAccount()); return; }
       if (target.closest("#btn-m-mail-unlock")) { openMailUnlockSheet(() => refreshMobileMail()); return; }
-      if (target.closest("#btn-m-mail-lock")) { lockMailSession(); toast("Mail locked (RAM wiped)."); render(); return; }
+      if (target.closest("#btn-m-mail-lock")) { state.mailManuallyLocked = true; lockMailSession(); toast("Mail locked (RAM wiped)."); render(); return; }
       if (target.closest("#btn-m-mail-clear-cache")) { clearLocalMailCache(); toast("Local mail cache cleared ✓"); render(); return; }
       if (target.closest("#btn-m-mail-refresh")) { refreshMobileMail(); return; }
       if (target.closest("#btn-m-mail-unread")) { state.mailUnreadOnly = !state.mailUnreadOnly; refreshMobileMail(); return; }

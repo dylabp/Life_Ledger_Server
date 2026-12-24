@@ -265,6 +265,26 @@
     return true;
   }
 
+  function getKeyHandle() {
+    if (!_key) return null;
+    return { key: _key, secret_kind: _secretKind, iterations: _iterations };
+  }
+
+  async function restoreWithKey(cryptoKey, config) {
+    if (!isSupported()) throw new Error("Web Crypto API is unavailable in this browser context.");
+    if (!cryptoKey || !config || !config.verifier_iv || !config.verifier_ct) {
+      throw new Error("Saved Vault key or configuration is invalid.");
+    }
+    const plain = await decryptBytesWithKey(cryptoKey, config.verifier_iv, config.verifier_ct);
+    if (new TextDecoder().decode(plain) !== VERIFIER_MAGIC) {
+      throw new Error("Saved Vault key did not match.");
+    }
+    _key = cryptoKey;
+    _secretKind = config.secret_kind || "passphrase";
+    _iterations = Number(config.kdf_iterations || DEFAULT_ITERATIONS);
+    return true;
+  }
+
   function lock() {
     _key = null;
   }
@@ -671,6 +691,8 @@
     setupWithAccountKey,
     unlock,
     unlockWithAccountKey,
+    restoreWithKey,
+    getKeyHandle,
     lock,
     isUnlocked,
     getInfo,

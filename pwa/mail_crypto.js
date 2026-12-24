@@ -14,6 +14,7 @@
   const DEC = new TextDecoder();
 
   let _mailPassphrase = null; // Held strictly in RAM while Mail is unlocked
+  let _mailSaltKeys = {}; // { [salt_b64]: CryptoKey (non-extractable AES-256-GCM) }
 
   function subtle() {
     if (root.crypto && root.crypto.subtle) return root.crypto.subtle;
@@ -93,23 +94,95 @@
     }
   }
 
+  async function deriveMailKey(passphrase, saltB64, iters) {
+    return deriveKey(String(passphrase || ""), saltB64, Number(iters) || ITERATIONS);
+  }
+
+  async function encryptSecretWithAccountKey(plaintext, cryptoKey, userId) {
+    if (!cryptoKey) throw new Error("Online Account key is locked. Unlock your Online Account first.");
+    const iv = randBytes(12);
+    const ct = await subtle().encrypt({ name: "AES-GCM", iv }, cryptoKey, ENC.encode(String(plaintext || "")));
+    const uid = userId != null ? String(userId) : "local";
+    return {
+      cred_enc_mode: "account_dek",
+      cred_salt: `account_dek:${uid}`,
+      cred_iters: 0,
+      cred_iv: toB64(iv),
+      cred_ciphertext: toB64(new Uint8Array(ct)),
+    };
+  }
+
+  async function decryptSecretWithAccountKey(accRow, cryptoKey) {
+    if (!cryptoKey) throw new Error("Online Account key is locked.");
+    if (!accRow || !accRow.cred_ciphertext || !accRow.cred_iv) {
+      throw new Error("No encrypted password saved for this account.");
+    }
+    try {
+      const plain = await subtle().decrypt(
+        { name: "AES-GCM", iv: fromB64(accRow.cred_iv) },
+        cryptoKey,
+        fromB64(accRow.cred_ciphertext)
+      );
+      return DEC.decode(plain);
+    } catch {
+      throw new Error("Online Account key did not match this mail account.");
+    }
+  }
+
+  async function decryptSecretWithKey(accRow, cryptoKey) {
+    if (!cryptoKey) throw new Error("Saved mail key is missing.");
+    if (!accRow || !accRow.cred_ciphertext || !accRow.cred_iv) {
+      throw new Error("No encrypted password saved for this account.");
+    }
+    try {
+      const plain = await subtle().decrypt(
+        { name: "AES-GCM", iv: fromB64(accRow.cred_iv) },
+        cryptoKey,
+        fromB64(accRow.cred_ciphertext)
+      );
+      return DEC.decode(plain);
+    } catch {
+      throw new Error("Saved device key did not match this mail account.");
+    }
+  }
+
+  function setSessionSaltKey(saltB64, cryptoKey) {
+    if (saltB64 && cryptoKey) _mailSaltKeys[String(saltB64)] = cryptoKey;
+  }
+
+  function getSessionSaltKey(saltB64) {
+    return (saltB64 && _mailSaltKeys[String(saltB64)]) || null;
+  }
+
+  function hasSessionSaltKeys() {
+    return Object.keys(_mailSaltKeys).length > 0;
+  }
+
   function setSessionPassphrase(pass) {
     _mailPassphrase = pass ? String(pass) : null;
   }
 
   function isUnlocked() {
-    return Boolean(_mailPassphrase);
+    return Boolean(_mailPassphrase) || hasSessionSaltKeys();
   }
 
   function lock() {
     _mailPassphrase = null;
+    _mailSaltKeys = {};
   }
 
   root.PulseMailCrypto = {
     ITERATIONS,
+    deriveMailKey,
     encryptSecret,
+    encryptSecretWithAccountKey,
     decryptSecret,
+    decryptSecretWithAccountKey,
+    decryptSecretWithKey,
     setSessionPassphrase,
+    setSessionSaltKey,
+    getSessionSaltKey,
+    hasSessionSaltKeys,
     isUnlocked,
     lock,
   };
