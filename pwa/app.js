@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.4.0";
+  const PWA_VERSION = "6.5.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -792,7 +792,7 @@
   }
 
   function ensureValidTab() {
-    if (["data", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
+    if (["data", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -2168,6 +2168,7 @@
   function isDevMobileMailEnabled() { return _readDevFlag("dev_mobile_mail_enabled", false); }
   function isDevCreditHelperEnabled() { return _readDevFlag("dev_credit_sync_helper_enabled", false); }
   function isDevEverythingTabEnabled() { return _readDevFlag("dev_everything_tab_enabled", false); }
+  function isDevDgGpsEnabled() { return _readDevFlag("dev_dg_gps_enabled", false); }
   function isAutoUpdateCheck10mEnabled() { return _readDevFlag("auto_update_check_10m", true); }
   function scheduleMobileAutoUpdate10m() {
     if (window.__llMAutoUpdTimer) {
@@ -2286,7 +2287,9 @@
             ? (val ? "Credit Monitoring Helper enabled (Dev Beta) ★" : "Credit Monitoring Helper hidden.")
             : key === "dev_everything_tab_enabled"
               ? (val ? "Everything Archive tab enabled ∞" : "Everything Archive tab hidden.")
-              : key === "auto_update_check_10m"
+              : key === "dev_dg_gps_enabled"
+                ? (val ? "Disc Golf GPS enabled (Dev Beta) 📍" : "Disc Golf GPS disabled.")
+                : key === "auto_update_check_10m"
                 ? (val ? "Auto-checking for updates every 10m 🔄" : "10m auto update check disabled.")
                 : (val ? "Warning: sync can overwrite manual edits" : "Manual edits protected from sync 🔒");
       await commitLocalEdit(msg);
@@ -6235,7 +6238,9 @@
     if (openRemsTd) focusUnfin.push(`${openRemsTd} reminder${openRemsTd === 1 ? "" : "s"}`);
 
     const relinkBanks = [...getMobilePlaidEnrs(), ...getMobileTellerEnrs()].filter((e) => e.status === "needs_relink");
+    const liveRd = getDgLiveRound();
     return `
+      ${liveRd ? `<div class="m-banner ok" id="btn-resume-dg-live" style="cursor:pointer">🥏 <strong>Live round in progress:</strong> ${esc(liveRd.course_name)} • Hole ${Number(liveRd.hole_idx || 0) + 1}/${liveRd.holes_count} — Tap to resume!</div>` : ""}
       ${state.syncState === "conflict" ? `<div class="m-banner err" id="btn-open-conflict" style="cursor:pointer">⚠ <strong>Sync conflict detected.</strong> Tap to resolve.</div>` : ""}
       ${state.updateAvailable ? `<div class="m-banner ok" id="btn-apply-pwa-upd" style="cursor:pointer">✨ <strong>New app version ready.</strong> Tap to reload.</div>` : ""}
       ${relinkBanks.length ? `<div class="m-banner warn" data-more-sub="bank_sync" style="cursor:pointer">🏦 <strong>Bank needs reconnect:</strong> ${esc(relinkBanks.map((b) => b.institution_name || "Bank").join(", "))}. Tap to edit &amp; relink.</div>` : ""}
@@ -7120,6 +7125,526 @@
         </div>`}`;
   }
 
+  /* ---------- Mobile Disc Golf Live Round Mode (UDisc-style scorecard + optional Dev GPS) ---------- */
+  const DG_LIVE_KEY = "ll_m_dg_live_round";
+  const DG_PINS_KEY = "ll_m_dg_pins";
+  let _dgGpsWatchId = null;
+  let _dgLastPos = null;
+  let _dgThrowStart = null;
+  let _dgViewMode = "play"; // "play" | "scorecard"
+
+  function getDgLiveRound() {
+    try {
+      const o = JSON.parse(localStorage.getItem(DG_LIVE_KEY) || "null");
+      return (o && Array.isArray(o.players) && o.holes_count > 0) ? o : null;
+    } catch { return null; }
+  }
+  function saveDgLiveRound(rd) {
+    try {
+      if (!rd) localStorage.removeItem(DG_LIVE_KEY);
+      else localStorage.setItem(DG_LIVE_KEY, JSON.stringify(rd));
+    } catch {}
+  }
+  function _dgCoursePinKey(name, layout) {
+    return `${String(name || "").trim().toLowerCase()}|${String(layout || "main 18").trim().toLowerCase()}`;
+  }
+  function getAllDgPins() {
+    try { const o = JSON.parse(localStorage.getItem(DG_PINS_KEY) || "{}"); return (o && typeof o === "object") ? o : {}; } catch { return {}; }
+  }
+  function getDgCoursePins(courseName, layout) {
+    return getAllDgPins()[_dgCoursePinKey(courseName, layout)] || {};
+  }
+  function saveDgHolePin(courseName, layout, holeNum, lat, lng) {
+    const all = getAllDgPins();
+    const key = _dgCoursePinKey(courseName, layout);
+    all[key] = all[key] || {};
+    all[key][String(holeNum)] = { lat: Number(lat), lng: Number(lng) };
+    try { localStorage.setItem(DG_PINS_KEY, JSON.stringify(all)); } catch {}
+  }
+  function _haversineFeet(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+    const meters = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return { meters, feet: Math.round(meters * 3.28084) };
+  }
+  function _bearingDeg(lat1, lon1, lat2, lon2) {
+    const p1 = lat1 * Math.PI / 180, p2 = lat2 * Math.PI / 180;
+    const dl = (lon2 - lon1) * Math.PI / 180;
+    const y = Math.sin(dl) * Math.cos(p2);
+    const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+  function stopDgGpsWatch() {
+    if (_dgGpsWatchId !== null && navigator.geolocation) {
+      try { navigator.geolocation.clearWatch(_dgGpsWatchId); } catch {}
+    }
+    _dgGpsWatchId = null;
+  }
+  function ensureDgGpsWatch() {
+    if (!isDevDgGpsEnabled() || !navigator.geolocation || _dgGpsWatchId !== null) return;
+    try {
+      _dgGpsWatchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          _dgLastPos = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accFt: Math.round((pos.coords.accuracy || 0) * 3.28084),
+          };
+          if (state.tab === "dg_live") _updateDgGpsCardDom();
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 3000, timeout: 12000 }
+      );
+    } catch {}
+  }
+  function _updateDgGpsCardDom() {
+    const rd = getDgLiveRound();
+    const box = document.getElementById("dg-gps-live-readout");
+    if (!rd || !box) return;
+    if (!_dgLastPos) { box.innerHTML = `<span class="m-muted" style="font-size:12px">Acquiring GPS signal…</span>`; return; }
+    const pin = getDgCoursePins(rd.course_name, rd.layout)[String(rd.hole_idx + 1)];
+    const throwLine = _dgThrowStart
+      ? `<div class="m-muted" style="font-size:11.5px">Throw dist: <strong>${_haversineFeet(_dgThrowStart.lat, _dgThrowStart.lng, _dgLastPos.lat, _dgLastPos.lng).feet} ft</strong></div>`
+      : "";
+    if (!pin) {
+      box.innerHTML = `<div class="m-muted" style="font-size:12px">GPS ready (±${_dgLastPos.accFt} ft) • No basket pin mapped for Hole ${rd.hole_idx + 1} yet.</div>${throwLine}`;
+      return;
+    }
+    const d = _haversineFeet(_dgLastPos.lat, _dgLastPos.lng, pin.lat, pin.lng);
+    const brg = Math.round(_bearingDeg(_dgLastPos.lat, _dgLastPos.lng, pin.lat, pin.lng));
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+        <div>
+          <div class="dg-gps-dist">${d.feet} <span style="font-size:14px;font-weight:600;color:var(--text-sec)">ft (${Math.round(d.meters)} m)</span></div>
+          <div class="m-muted" style="font-size:11px">Bearing ${brg}° • Accuracy ±${_dgLastPos.accFt} ft</div>
+          ${throwLine}
+        </div>
+        <div class="dg-gps-arrow" style="transform:rotate(${brg}deg)" title="Compass bearing to basket">↑</div>
+      </div>`;
+  }
+  function openDgImportPinsSheet(courseName, layout, onDone) {
+    openSheet(`
+      <h3>⇪ Import Basket GPS Pins</h3>
+      <div class="m-banner warn" style="font-size:11.5px">UDisc has no public API for course coordinates. Walk to each basket and tap <strong>Save Basket GPS</strong> in Live Round Mode, or paste <code>hole,lat,lng</code> lines below (e.g. from UDisc Map Manager support CSV or Google Maps).</div>
+      <form id="m-dg-pins-form" data-no-draft="1" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-grid-2">
+          <div class="m-field"><label>Course</label><input class="m-input" name="course" value="${esc(courseName || "")}" required placeholder="Jackson Park" /></div>
+          <div class="m-field"><label>Layout</label><input class="m-input" name="layout" value="${esc(layout || "Main 18")}" required /></div>
+        </div>
+        <div class="m-field"><label>CSV Lines (<code>hole,lat,lng</code>)</label><textarea class="m-textarea" name="csv" rows="5" placeholder="1,44.0805,-103.2310&#10;2,44.0812,-103.2304"></textarea></div>
+        <div class="m-btn-row"><button type="button" class="m-btn" id="m-dgpin-cancel">Cancel</button><button type="submit" class="m-btn primary">Import Pins</button></div>
+      </form>
+    `);
+    document.getElementById("m-dgpin-cancel").onclick = closeSheet;
+    document.getElementById("m-dg-pins-form").onsubmit = (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const cn = f.course.value.trim();
+      const ly = f.layout.value.trim() || "Main 18";
+      let cnt = 0;
+      String(f.csv.value || "").split(/\r?\n/).forEach((ln) => {
+        const ps = ln.split(",").map((s) => s.trim());
+        const h = parseInt(ps[0], 10);
+        const lat = parseFloat(ps[1]);
+        const lng = parseFloat(ps[2]);
+        if (h >= 1 && h <= 36 && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+          saveDgHolePin(cn, ly, h, lat, lng);
+          cnt += 1;
+        }
+      });
+      if (!cnt) { toast("No valid hole,lat,lng rows found.", true); return; }
+      closeSheet();
+      toast(`Imported ${cnt} basket pin(s) for ${cn} 📍`);
+      if (onDone) onDone();
+    };
+  }
+  function _dgScoreLabel(score, par) {
+    if (score === 1) return { lbl: "ACE!", cls: "eagle", pill: "green" };
+    const d = score - par;
+    if (d <= -2) return { lbl: "EAGLE", cls: "eagle", pill: "green" };
+    if (d === -1) return { lbl: "BIRDIE", cls: "birdie", pill: "green" };
+    if (d === 0) return { lbl: "PAR", cls: "", pill: "neutral" };
+    if (d === 1) return { lbl: "BOGEY", cls: "bogey", pill: "amber" };
+    if (d === 2) return { lbl: "DOUBLE", cls: "double", pill: "red" };
+    return { lbl: `+${d}`, cls: "double", pill: "red" };
+  }
+  function openDgStartLiveSheet() {
+    const courses = getKnownCourses();
+    const knownPpl = getKnownPlayers("disc_golf");
+    let selCourseIdx = courses.length ? 0 : -1;
+    let customName = "";
+    let customHoles = 18;
+    let selectedNames = new Set(["You"]);
+    const renderSetup = () => {
+      const picked = selCourseIdx >= 0 ? courses[selCourseIdx] : null;
+      openSheet(`
+        <h3>▶ Start Live Round</h3>
+        <div class="m-muted" style="font-size:12px">UDisc-style full-focus scorecard — pick a preset course &amp; who's playing with you. Progress auto-saves after every tap.</div>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:6px">
+          ${courses.length ? `
+            <div class="m-field">
+              <label>Preset Courses (${courses.length})</label>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                ${courses.map((c, ci) => `<button type="button" class="m-chip ${selCourseIdx === ci ? "active" : ""}" data-dgl-course="${ci}">${esc(c.name)} (${c.holes_count || 18})</button>`).join("")}
+                <button type="button" class="m-chip ${selCourseIdx === -1 ? "active" : ""}" data-dgl-course="-1">Custom</button>
+              </div>
+            </div>
+          ` : ""}
+          ${selCourseIdx === -1 ? `
+            <div class="m-grid-2">
+              <div class="m-field"><label>Course Name</label><input class="m-input" id="dgl-cname" value="${esc(customName)}" placeholder="e.g. Jackson Park" /></div>
+              <div class="m-field"><label>Holes</label><select class="m-select" id="dgl-choles"><option value="9" ${customHoles === 9 ? "selected" : ""}>9</option><option value="18" ${customHoles === 18 ? "selected" : ""}>18</option><option value="27" ${customHoles === 27 ? "selected" : ""}>27</option></select></div>
+            </div>
+          ` : `<div class="m-card" style="padding:9px 11px;font-size:12px"><strong>${esc(picked.name)}</strong> • ${esc(picked.layout || "Main 18")} • ${picked.holes_count || 18} holes (Par ${picked.course_par || (picked.holes_count || 18) * 3})</div>`}
+          <div class="m-field">
+            <label>Players (${selectedNames.size})</label>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="m-chip ${selectedNames.has("You") ? "active" : ""}" data-dgl-ppl="You">You</button>
+              ${knownPpl.filter((p) => p.name && p.name.toLowerCase() !== "you").map((p) => `<button type="button" class="m-chip ${selectedNames.has(p.name) ? "active" : ""}" data-dgl-ppl="${esc(p.name)}">${esc(p.name)}</button>`).join("")}
+            </div>
+            <div style="display:flex;gap:6px;margin-top:6px">
+              <input class="m-input" id="dgl-guest-inp" placeholder="Add guest player…" style="min-height:36px;font-size:13px" />
+              <button type="button" class="m-btn sm" id="dgl-guest-add">＋</button>
+            </div>
+          </div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn" id="dgl-cancel">Cancel</button>
+            <button type="button" class="m-btn primary" id="dgl-start">▶ Start Round</button>
+          </div>
+        </div>
+      `);
+      document.querySelectorAll("[data-dgl-course]").forEach((b) => {
+        b.onclick = () => {
+          const cn = document.getElementById("dgl-cname");
+          if (cn) customName = cn.value;
+          selCourseIdx = Number(b.dataset.dglCourse);
+          renderSetup();
+        };
+      });
+      const ch = document.getElementById("dgl-choles");
+      if (ch) ch.onchange = () => { customHoles = Number(ch.value || 18); };
+      document.querySelectorAll("[data-dgl-ppl]").forEach((b) => {
+        b.onclick = () => {
+          const nm = b.dataset.dglPpl;
+          if (selectedNames.has(nm)) { if (selectedNames.size > 1) selectedNames.delete(nm); }
+          else selectedNames.add(nm);
+          renderSetup();
+        };
+      });
+      document.getElementById("dgl-guest-add").onclick = () => {
+        const inp = document.getElementById("dgl-guest-inp");
+        const nm = (inp && inp.value || "").trim();
+        if (!nm) return;
+        selectedNames.add(nm);
+        renderSetup();
+      };
+      document.getElementById("dgl-cancel").onclick = closeSheet;
+      document.getElementById("dgl-start").onclick = () => {
+        const cnInp = document.getElementById("dgl-cname");
+        const c = selCourseIdx >= 0 ? courses[selCourseIdx] : null;
+        const cName = c ? c.name : (cnInp ? cnInp.value.trim() : customName.trim());
+        if (!cName) { toast("Pick a course or enter a name.", true); return; }
+        const hCnt = c ? Number(c.holes_count || 18) : customHoles;
+        const ps = c && c.hole_pars ? String(c.hole_pars).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0) : [];
+        const holePars = Array.from({ length: hCnt }, (_, i) => ps[i] || 3);
+        const players = Array.from(selectedNames).map((nm) => ({
+          name: nm,
+          is_me: nm.toLowerCase() === "you",
+          scores: Array(hCnt).fill(null),
+          obs: Array(hCnt).fill(0),
+        }));
+        if (!players.some((p) => p.is_me)) players[0].is_me = true;
+        const live = {
+          started_at: new Date().toISOString(),
+          date: todayISO(),
+          course_name: cName,
+          layout: c ? (c.layout || "Main 18") : `Main ${hCnt}`,
+          holes_count: hCnt,
+          hole_pars: holePars,
+          hole_idx: 0,
+          players,
+        };
+        saveDgLiveRound(live);
+        _dgViewMode = "play";
+        _dgThrowStart = null;
+        closeSheet();
+        state.tab = "dg_live";
+        render();
+        window.scrollTo(0, 0);
+      };
+    };
+    renderSetup();
+  }
+  function renderDgLiveRound() {
+    const rd = getDgLiveRound();
+    if (!rd) { state.tab = "dg_rounds"; return renderDiscGolfTab("dg_rounds"); }
+    ensureDgGpsWatch();
+    const hIdx = Math.max(0, Math.min(rd.holes_count - 1, Number(rd.hole_idx || 0)));
+    const hNum = hIdx + 1;
+    const hPar = Number(rd.hole_pars[hIdx] || 3);
+    const fmtR = (d) => (d === 0 ? "E" : d > 0 ? `+${d}` : String(d));
+    const statsForPlayer = (p) => {
+      let played = 0, total = 0, parThru = 0, aces = 0, birdies = 0, pars = 0, bogeys = 0, obs = 0;
+      for (let i = 0; i < rd.holes_count; i++) {
+        const sc = p.scores[i];
+        const pr = Number(rd.hole_pars[i] || 3);
+        obs += Number((p.obs && p.obs[i]) || 0);
+        if (sc !== null && sc !== undefined) {
+          played += 1; total += sc; parThru += pr;
+          if (sc === 1) aces += 1;
+          else if (sc < pr) birdies += 1;
+          else if (sc === pr) pars += 1;
+          else bogeys += 1;
+        }
+      }
+      return { played, total, rel: total - parThru, aces, birdies, pars, bogeys, obs };
+    };
+    const me = rd.players.find((p) => p.is_me) || rd.players[0];
+    const meSt = statsForPlayer(me);
+    const ranked = [...rd.players].map((p) => ({ name: p.name, is_me: p.is_me, ...statsForPlayer(p) })).sort((a, b) => a.rel - b.rel || a.total - b.total);
+    const gpsOn = isDevDgGpsEnabled();
+    const hasPin = Boolean(getDgCoursePins(rd.course_name, rd.layout)[String(hNum)]);
+    const body = _dgViewMode === "scorecard" ? `
+      <div class="m-card" style="padding:10px">
+        <div class="m-card-title"><span>📋 Live Scorecard</span><button type="button" class="m-btn sm" id="dgl-mode-play">← Hole ${hNum}</button></div>
+        <div class="dg-sc-grid-wrap">
+          <table class="dg-sc-table">
+            <thead>
+              <tr><th class="name">Player</th><th>+/-</th><th>Tot</th>${Array.from({ length: rd.holes_count }, (_, i) => `<th data-dgl-jump="${i}" style="cursor:pointer;${i === hIdx ? "color:var(--green)" : ""}">${i + 1}</th>`).join("")}</tr>
+              <tr><th class="name m-muted">Par</th><th></th><th class="m-muted">${rd.hole_pars.reduce((a, b) => a + Number(b || 3), 0)}</th>${rd.hole_pars.map((pr, i) => `<th class="m-muted" data-dgl-jump="${i}" style="cursor:pointer">${pr}</th>`).join("")}</tr>
+            </thead>
+            <tbody>
+              ${rd.players.map((p) => {
+                const st = statsForPlayer(p);
+                return `<tr><td class="name">${esc(p.name)}</td><td style="font-weight:700;color:${st.rel < 0 ? "#4ade80" : st.rel > 0 ? "#fbbf24" : "inherit"}">${st.played ? fmtR(st.rel) : "—"}</td><td>${st.played ? st.total : "—"}</td>${p.scores.map((sc, i) => {
+                  const pr = Number(rd.hole_pars[i] || 3);
+                  if (sc === null || sc === undefined) return `<td class="m-muted" data-dgl-jump="${i}" style="cursor:pointer">·</td>`;
+                  const lb = _dgScoreLabel(sc, pr);
+                  return `<td data-dgl-jump="${i}" style="cursor:pointer"><span class="dg-mark ${lb.cls}">${sc}</span></td>`;
+                }).join("")}</tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="m-card" style="padding:10px">
+        <div class="m-card-title"><span>🏆 Leaderboard</span></div>
+        ${ranked.map((r, i) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${i + 1}. ${esc(r.name)}${r.is_me ? " (You)" : ""}</div><div class="m-row-sub">Thru ${r.played}/${rd.holes_count} • ${r.birdies}🐦 ${r.pars} Par ${r.bogeys} Bog${r.obs ? ` • ${r.obs} OB` : ""}</div></div><strong class="m-num" style="color:${r.rel < 0 ? "#4ade80" : r.rel > 0 ? "#fbbf24" : "inherit"}">${r.played ? `${fmtR(r.rel)} (${r.total})` : "E"}</strong></div>`).join("")}
+      </div>
+    ` : `
+      <div class="dg-hole-strip" id="dgl-hole-strip">
+        ${Array.from({ length: rd.holes_count }, (_, i) => {
+          const sc = me.scores[i];
+          const pr = Number(rd.hole_pars[i] || 3);
+          const stCls = sc === null || sc === undefined ? "" : (sc < pr ? "bird" : sc === pr ? "" : sc === pr + 1 ? "bog" : "dbl");
+          return `<button type="button" class="dg-hole-pill ${stCls} ${i === hIdx ? "cur" : ""}" data-dgl-jump="${i}">${i + 1}</button>`;
+        }).join("")}
+      </div>
+      <div class="m-card" style="padding:11px 13px;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <button type="button" class="m-btn sm" id="dgl-prev" ${hIdx === 0 ? "disabled" : ""}>← Prev</button>
+          <div style="text-align:center">
+            <div style="font-size:20px;font-weight:800;line-height:1.1">HOLE ${hNum}</div>
+            <button type="button" class="m-pill neutral" id="dgl-par-cycle" style="border:none;cursor:pointer;margin-top:3px">Par ${hPar} (tap to change)</button>
+          </div>
+          <button type="button" class="m-btn sm" id="dgl-next" ${hIdx >= rd.holes_count - 1 ? "disabled" : ""}>Next →</button>
+        </div>
+        <div class="m-hstrip" style="margin-top:2px">
+          <div class="m-hstat"><div class="m-hstat-lbl">Score</div><div class="m-hstat-val" style="color:${meSt.rel < 0 ? "#4ade80" : meSt.rel > 0 ? "#fbbf24" : "inherit"}">${meSt.played ? fmtR(meSt.rel) : "E"}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Thru</div><div class="m-hstat-val">${meSt.played}/${rd.holes_count}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Birdies</div><div class="m-hstat-val">${meSt.birdies + meSt.aces}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Bogeys+</div><div class="m-hstat-val">${meSt.bogeys}</div></div>
+        </div>
+      </div>
+      ${gpsOn ? `
+        <div class="m-card" style="padding:10px 12px;gap:8px;border-left:4px solid var(--blue)">
+          <div class="m-card-title"><span>📍 GPS Distance (Dev Beta)</span><span class="m-pill ${hasPin ? "green" : "neutral"}">${hasPin ? "Pin Mapped ✓" : "No Pin"}</span></div>
+          <div id="dg-gps-live-readout"><span class="m-muted" style="font-size:12px">Acquiring GPS signal…</span></div>
+          <div class="m-btn-row" style="flex-wrap:wrap">
+            <button type="button" class="m-btn sm" id="dgl-save-pin">🎯 Save Basket GPS</button>
+            <button type="button" class="m-btn sm" id="dgl-mark-throw">${_dgThrowStart ? "↺ Reset Throw" : "📍 Mark Tee / Throw"}</button>
+            <button type="button" class="m-btn sm" id="dgl-imp-pins">⇪ Pin CSV</button>
+          </div>
+        </div>
+      ` : ""}
+      ${rd.players.map((p, pi) => {
+        const sc = p.scores[hIdx];
+        const shown = sc === null || sc === undefined ? hPar : sc;
+        const lb = sc === null || sc === undefined ? { lbl: "TAP ± TO SCORE", pill: "neutral" } : _dgScoreLabel(sc, hPar);
+        const st = statsForPlayer(p);
+        const obVal = Number((p.obs && p.obs[hIdx]) || 0);
+        return `<div class="dg-player-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <div>
+              <strong style="font-size:15px">${esc(p.name)}${p.is_me ? " (You)" : ""}</strong>
+              <div class="m-muted" style="font-size:11.5px">${st.played ? `${fmtR(st.rel)} (${st.total} thru ${st.played})` : "Not started"}</div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button type="button" class="m-pill ${obVal ? "red" : "neutral"}" style="border:none;cursor:pointer" data-dgl-ob="${pi}">OB${obVal ? ` ×${obVal}` : ""}</button>
+              <span class="m-pill ${lb.pill}">${lb.lbl}</span>
+            </div>
+          </div>
+          <div class="dg-score-ctl">
+            <button type="button" class="dg-pm-btn" data-dgl-dec="${pi}" aria-label="Minus stroke">−</button>
+            <div class="dg-score-mid">
+              <div class="dg-score-big" style="${sc === null || sc === undefined ? "opacity:0.45" : ""}">${shown}</div>
+              <div class="m-muted" style="font-size:10.5px">Par ${hPar}</div>
+            </div>
+            <button type="button" class="dg-pm-btn plus" data-dgl-inc="${pi}" aria-label="Plus stroke">+</button>
+          </div>
+        </div>`;
+      }).join("")}
+    `;
+    return `
+      <div class="dg-live-shell">
+        <div class="dg-live-top">
+          <button type="button" class="m-btn sm" id="dgl-exit">‹ Exit</button>
+          <div style="text-align:center;min-width:0;flex:1">
+            <div style="font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(rd.course_name)}</div>
+            <div class="m-muted" style="font-size:11px">${esc(rd.layout)} • ${rd.holes_count} holes</div>
+          </div>
+          <button type="button" class="m-btn sm" id="dgl-mode-toggle">${_dgViewMode === "scorecard" ? "Play" : "Card"}</button>
+        </div>
+        ${body}
+        <div class="m-btn-row" style="margin-top:4px">
+          <button type="button" class="m-btn danger sm" id="dgl-discard">Discard</button>
+          <button type="button" class="m-btn primary" id="dgl-finish">✓ Finish &amp; Save Round</button>
+        </div>
+      </div>`;
+  }
+  function bindDgLiveEvents() {
+    const rd = getDgLiveRound();
+    if (!rd) return;
+    if (isDevDgGpsEnabled()) _updateDgGpsCardDom();
+    const vib = () => { try { if (navigator.vibrate) navigator.vibrate(10); } catch {} };
+    const exBtn = document.getElementById("dgl-exit");
+    if (exBtn) exBtn.onclick = () => { stopDgGpsWatch(); state.tab = "dg_rounds"; render(); };
+    const mtBtn = document.getElementById("dgl-mode-toggle");
+    if (mtBtn) mtBtn.onclick = () => { _dgViewMode = _dgViewMode === "scorecard" ? "play" : "scorecard"; render(); };
+    const mpBtn = document.getElementById("dgl-mode-play");
+    if (mpBtn) mpBtn.onclick = () => { _dgViewMode = "play"; render(); };
+    const pv = document.getElementById("dgl-prev");
+    if (pv) pv.onclick = () => { rd.hole_idx = Math.max(0, rd.hole_idx - 1); _dgThrowStart = null; saveDgLiveRound(rd); render(); };
+    const nx = document.getElementById("dgl-next");
+    if (nx) nx.onclick = () => { rd.hole_idx = Math.min(rd.holes_count - 1, rd.hole_idx + 1); _dgThrowStart = null; saveDgLiveRound(rd); render(); };
+    const pc = document.getElementById("dgl-par-cycle");
+    if (pc) pc.onclick = () => { rd.hole_pars[rd.hole_idx] = rd.hole_pars[rd.hole_idx] >= 5 ? 3 : rd.hole_pars[rd.hole_idx] + 1; saveDgLiveRound(rd); render(); };
+    document.querySelectorAll("[data-dgl-jump]").forEach((b) => {
+      b.onclick = () => { rd.hole_idx = Number(b.dataset.dglJump); _dgViewMode = "play"; _dgThrowStart = null; saveDgLiveRound(rd); render(); };
+    });
+    document.querySelectorAll("[data-dgl-dec]").forEach((b) => {
+      b.onclick = () => {
+        const p = rd.players[Number(b.dataset.dglDec)];
+        const pr = Number(rd.hole_pars[rd.hole_idx] || 3);
+        const cur = p.scores[rd.hole_idx];
+        p.scores[rd.hole_idx] = cur === null || cur === undefined ? Math.max(1, pr - 1) : Math.max(1, cur - 1);
+        vib(); saveDgLiveRound(rd); render();
+      };
+    });
+    document.querySelectorAll("[data-dgl-inc]").forEach((b) => {
+      b.onclick = () => {
+        const p = rd.players[Number(b.dataset.dglInc)];
+        const pr = Number(rd.hole_pars[rd.hole_idx] || 3);
+        const cur = p.scores[rd.hole_idx];
+        p.scores[rd.hole_idx] = cur === null || cur === undefined ? pr : Math.min(15, cur + 1);
+        vib(); saveDgLiveRound(rd); render();
+      };
+    });
+    document.querySelectorAll("[data-dgl-ob]").forEach((b) => {
+      b.onclick = () => {
+        const p = rd.players[Number(b.dataset.dglOb)];
+        p.obs = p.obs || Array(rd.holes_count).fill(0);
+        p.obs[rd.hole_idx] = (Number(p.obs[rd.hole_idx] || 0) + 1) % 4;
+        vib(); saveDgLiveRound(rd); render();
+      };
+    });
+    const spBtn = document.getElementById("dgl-save-pin");
+    if (spBtn) spBtn.onclick = () => {
+      if (!_dgLastPos) { toast("Waiting for GPS lock…", true); return; }
+      saveDgHolePin(rd.course_name, rd.layout, rd.hole_idx + 1, _dgLastPos.lat, _dgLastPos.lng);
+      toast(`Saved basket GPS for Hole ${rd.hole_idx + 1} (±${_dgLastPos.accFt} ft) 📍`);
+      render();
+    };
+    const mtThrow = document.getElementById("dgl-mark-throw");
+    if (mtThrow) mtThrow.onclick = () => {
+      if (_dgThrowStart) { _dgThrowStart = null; toast("Throw marker cleared."); }
+      else if (!_dgLastPos) { toast("Waiting for GPS lock…", true); return; }
+      else { _dgThrowStart = { ..._dgLastPos }; toast("Throw start marked — walk to your disc! 🥏"); }
+      render();
+    };
+    const impPin = document.getElementById("dgl-imp-pins");
+    if (impPin) impPin.onclick = () => openDgImportPinsSheet(rd.course_name, rd.layout, () => render());
+    const discBtn = document.getElementById("dgl-discard");
+    if (discBtn) discBtn.onclick = () => {
+      if (!confirm("Discard this live round? Scores will not be saved.")) return;
+      stopDgGpsWatch();
+      saveDgLiveRound(null);
+      state.tab = "dg_rounds";
+      toast("Live round discarded.");
+      render();
+    };
+    const finBtn = document.getElementById("dgl-finish");
+    if (finBtn) finBtn.onclick = async () => {
+      if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
+      const parTot = rd.hole_pars.reduce((a, b) => a + Number(b || 3), 0);
+      const meP = rd.players.find((p) => p.is_me) || rd.players[0];
+      const fillHole = (p, i) => (p.scores[i] === null || p.scores[i] === undefined) ? Number(rd.hole_pars[i] || 3) : Number(p.scores[i]);
+      const meHs = Array.from({ length: rd.holes_count }, (_, i) => fillHole(meP, i));
+      const meTot = meHs.reduce((a, b) => a + b, 0);
+      const roundsArr = ensureTable("disc_golf_rounds");
+      const rid = nextId(roundsArr);
+      roundsArr.push({
+        id: rid,
+        date: rd.date || todayISO(),
+        course_name: rd.course_name,
+        course: rd.course_name,
+        layout: rd.layout || `Main ${rd.holes_count}`,
+        holes_count: rd.holes_count,
+        holes: rd.holes_count,
+        course_par: parTot,
+        par: parTot,
+        hole_pars: rd.hole_pars.join(","),
+        score: meTot,
+        total_score: meTot,
+        weather: "",
+        wind: "",
+        notes: "Logged via Live Round Mode",
+        is_demo: 0,
+      });
+      const scoresArr = ensureTable("disc_golf_scores");
+      rd.players.forEach((p) => {
+        const hs = Array.from({ length: rd.holes_count }, (_, i) => fillHole(p, i));
+        let aces = 0, birdies = 0, pars = 0, bogeys = 0;
+        hs.forEach((sc, i) => {
+          const pr = Number(rd.hole_pars[i] || 3);
+          if (sc === 1) aces += 1;
+          else if (sc < pr) birdies += 1;
+          else if (sc === pr) pars += 1;
+          else bogeys += 1;
+        });
+        const obs = (p.obs || []).reduce((a, b) => a + Number(b || 0), 0);
+        scoresArr.push({
+          id: nextId(scoresArr),
+          round_id: rid,
+          player_name: p.name,
+          is_me: p.is_me ? 1 : 0,
+          total_score: hs.reduce((a, b) => a + b, 0),
+          hole_scores: hs.join(","),
+          aces, birdies, pars, bogeys, ob_strokes: obs,
+          notes: "",
+          is_demo: 0,
+        });
+      });
+      stopDgGpsWatch();
+      saveDgLiveRound(null);
+      state.tab = "dg_rounds";
+      const rel = meTot - parTot;
+      await commitLocalEdit(`Saved ${rd.course_name}: ${rel === 0 ? "E" : rel > 0 ? `+${rel}` : rel} (${meTot}) 🥏`);
+    };
+  }
+
   function renderDiscGolfTab(sub) {
     const dgCfg = getPresetCfg("disc_golf");
     const adv = isPresetAdv("disc_golf");
@@ -7141,7 +7666,8 @@
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <button type="button" class="m-btn primary sm" id="btn-dg-add">+ Round</button>
+          <button type="button" class="m-btn primary sm" id="btn-dg-live-start">${getDgLiveRound() ? "▶ Resume Round" : "▶ Play Round"}</button>
+          <button type="button" class="m-btn sm" id="btn-dg-add">+ Log Past</button>
           <button type="button" class="m-btn sm" id="btn-dg-courses">📍 Courses (${courses.length})</button>
           <button type="button" class="m-btn sm" id="btn-dg-people">👥 People (${people.length})</button>
         </div>
@@ -7821,6 +8347,14 @@
         </div>
       </div>
       <div class="m-card" style="padding:10px;gap:8px">
+        <div class="m-card-title" style="font-size:13px"><span>🥏 Disc Golf GPS (Dev Beta)</span><span class="m-pill ${isDevDgGpsEnabled() ? "green" : "neutral"}">${isDevDgGpsEnabled() ? "GPS ON" : "OFF"}</span></div>
+        <div class="m-row-sub">Adds live phone GPS distance &amp; bearing to the basket inside Live Round Mode. <em>Note: UDisc has no public API — tap Save Basket GPS at each pin once, or import a <code>hole,lat,lng</code> CSV.</em></div>
+        <div class="m-grid-2">
+          <button type="button" class="m-btn sm ${isDevDgGpsEnabled() ? "primary" : ""}" id="dev-toggle-dg-gps">GPS Distance: ${isDevDgGpsEnabled() ? "ON" : "OFF"}</button>
+          <button type="button" class="m-btn sm" id="dev-dg-imp-pins">⇪ Import Pin CSV</button>
+        </div>
+      </div>
+      <div class="m-card" style="padding:10px;gap:8px">
         <div class="m-card-title" style="font-size:13px"><span>∞ Everything Tab &amp; 10m Auto-Update</span><span class="m-pill neutral">Preferences</span></div>
         <div class="m-row-sub">Keep the scrollable <strong>Everything</strong> archive tucked in Dev Mode, and toggle automatic 10-minute background update checks.</div>
         <div class="m-grid-2">
@@ -7887,6 +8421,10 @@
     if (devOpenCred) devOpenCred.onclick = openCreditSyncHelperSheet;
     const devEvBtn = document.getElementById("dev-toggle-ev");
     if (devEvBtn) devEvBtn.onclick = async () => { await setDevFlag("dev_everything_tab_enabled", !isDevEverythingTabEnabled()); render(); openDevModeSheet(); };
+    const devDgGpsBtn = document.getElementById("dev-toggle-dg-gps");
+    if (devDgGpsBtn) devDgGpsBtn.onclick = async () => { const next = !isDevDgGpsEnabled(); if (!next) stopDgGpsWatch(); await setDevFlag("dev_dg_gps_enabled", next); openDevModeSheet(); };
+    const devDgImp = document.getElementById("dev-dg-imp-pins");
+    if (devDgImp) devDgImp.onclick = () => openDgImportPinsSheet("", "Main 18");
     const devOpenEv = document.getElementById("dev-open-ev");
     if (devOpenEv) devOpenEv.onclick = () => { closeSheet(); state.tab = "everything"; state.moreSub = ""; render(); window.scrollTo(0, 0); };
     const devUpd10Btn = document.getElementById("dev-toggle-upd10m");
@@ -10384,6 +10922,11 @@
     if (state.screen === "app") {
       ensureValidTab();
       const t = state.tab;
+      if (t === "dg_live") {
+        root.innerHTML = renderDgLiveRound();
+        bindDgLiveEvents();
+        return;
+      }
       const body = t === "checkin" ? renderCheckinTab()
         : t === "calendar" ? renderCalendarTab()
         : t === "planner" ? renderPlannerTab()
@@ -11895,6 +12438,10 @@
     if (wAdd) wAdd.onclick = openWorkoutSheet;
     const wVit = document.getElementById("btn-w-vitals");
     if (wVit) wVit.onclick = openVitalsSheet;
+    const dgLiveStart = document.getElementById("btn-dg-live-start");
+    if (dgLiveStart) dgLiveStart.onclick = () => { if (getDgLiveRound()) { state.tab = "dg_live"; render(); window.scrollTo(0, 0); } else openDgStartLiveSheet(); };
+    const dgLiveResume = document.getElementById("btn-resume-dg-live");
+    if (dgLiveResume) dgLiveResume.onclick = () => { state.tab = "dg_live"; render(); window.scrollTo(0, 0); };
     const dgAdd = document.getElementById("btn-dg-add");
     if (dgAdd) dgAdd.onclick = () => openDiscRoundSheet();
     const dgCourses = document.getElementById("btn-dg-courses");

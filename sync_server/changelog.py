@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.5.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.5.0 — Bundle Mobile PWA v6.5.0 (Disc Golf Live Round Mode & Dev GPS)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.5.0 (/m/) featuring full-focus UDisc-style Live Disc Golf Round Mode (preset courses, multi-player scorecard, live stats & leaderboard, resume banner) and optional Developer Mode GPS pin mapper / distance tracker.",
+            "Paired with Finance_manager v6.5.0.",
+        ],
+    },
+    {
         "version": "4.4.0",
         "date": "2026-12-23",
         "channel": "release",
