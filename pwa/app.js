@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.3.0";
+  const PWA_VERSION = "6.4.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2167,6 +2167,48 @@
   function isDevSyncOverwriteManual() { return _readDevFlag("dev_sync_allow_overwrite_manual", false); }
   function isDevMobileMailEnabled() { return _readDevFlag("dev_mobile_mail_enabled", false); }
   function isDevCreditHelperEnabled() { return _readDevFlag("dev_credit_sync_helper_enabled", false); }
+  function isDevEverythingTabEnabled() { return _readDevFlag("dev_everything_tab_enabled", false); }
+  function isAutoUpdateCheck10mEnabled() { return _readDevFlag("auto_update_check_10m", true); }
+  function scheduleMobileAutoUpdate10m() {
+    if (window.__llMAutoUpdTimer) {
+      clearInterval(window.__llMAutoUpdTimer);
+      window.__llMAutoUpdTimer = null;
+    }
+    if (!isAutoUpdateCheck10mEnabled()) return;
+    window.__llMAutoUpdTimer = setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
+      await fetchHealth();
+      const remotePwa = state.serverHealth && state.serverHealth.pwa_version;
+      if (remotePwa && remotePwa !== PWA_VERSION && window.__llNotifiedPwaVer !== remotePwa) {
+        window.__llNotifiedPwaVer = remotePwa;
+        state.updateAvailable = true;
+        toast(`New app update v${remotePwa} available! Tap banner to update.`);
+        safeBgRender();
+      }
+    }, 10 * 60 * 1000);
+  }
+  function computeMobileSubDisplay(s) {
+    const baseAmt = Number(s.amount || 0);
+    const isVar = Number(s.is_variable || 0) === 1 || s.is_variable === true;
+    const hist = tbl("subscription_charges").filter((c) => String(c.subscription_id) === String(s.id));
+    if (isVar && hist.length > 0) {
+      const avg = Math.round((hist.reduce((acc, c) => acc + Number(c.amount || 0), 0) / hist.length) * 100) / 100;
+      return { displayAmt: avg, isVar: true, isAvg: true, count: hist.length, baseAmt };
+    }
+    return { displayAmt: baseAmt, isVar, isAvg: false, count: hist.length, baseAmt };
+  }
+  function advanceMobileDueDate(dateIso, freq) {
+    const d = new Date((dateIso || todayISO()).slice(0, 10) + "T12:00:00");
+    if (Number.isNaN(d.getTime())) return todayISO();
+    const f = String(freq || "monthly").toLowerCase();
+    if (f === "weekly") d.setDate(d.getDate() + 7);
+    else if (f === "biweekly") d.setDate(d.getDate() + 14);
+    else if (f === "quarterly") d.setMonth(d.getMonth() + 3);
+    else if (f === "semiannual") d.setMonth(d.getMonth() + 6);
+    else if (f === "annual" || f === "yearly") d.setFullYear(d.getFullYear() + 1);
+    else d.setMonth(d.getMonth() + 1);
+    return d.toISOString().slice(0, 10);
+  }
   function parseMobileCreditAlert(rawText) {
     const txt = String(rawText || "");
     const score = (txt.match(/\b([3-8]\d{2})\b/g) || []).map(Number).find((n) => n >= 300 && n <= 850) || null;
@@ -2242,7 +2284,11 @@
           ? (val ? "Mobile Mail Client enabled (Dev Mode) ✉" : "Mobile Mail Client hidden.")
           : key === "dev_credit_sync_helper_enabled"
             ? (val ? "Credit Monitoring Helper enabled (Dev Beta) ★" : "Credit Monitoring Helper hidden.")
-            : (val ? "Warning: sync can overwrite manual edits" : "Manual edits protected from sync 🔒");
+            : key === "dev_everything_tab_enabled"
+              ? (val ? "Everything Archive tab enabled ∞" : "Everything Archive tab hidden.")
+              : key === "auto_update_check_10m"
+                ? (val ? "Auto-checking for updates every 10m 🔄" : "10m auto update check disabled.")
+                : (val ? "Warning: sync can overwrite manual edits" : "Manual edits protected from sync 🔒");
       await commitLocalEdit(msg);
     } else {
       toast(val ? "Enabled locally." : "Disabled locally.");
@@ -6412,7 +6458,7 @@
     const subs = tbl("subscriptions");
     const active = subs.filter((s) => (s.status || "active") === "active" && s.active !== 0);
     const monthly = active.reduce((sum, s) => {
-      const a = Number(s.amount || 0);
+      const a = computeMobileSubDisplay(s).displayAmt;
       const f = String(s.frequency || s.billing_cycle || "monthly");
       if (f === "weekly") return sum + a * 4.33;
       if (f === "biweekly") return sum + a * 2.17;
@@ -6439,7 +6485,12 @@
       ` : ""}
       <div class="m-card">
         <div class="m-card-title"><span>All Subscriptions &amp; Bills</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-sub-add">+ Sub</button></div>
-        ${subs.length ? subs.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">Due ${esc(s.next_due_date || "—")} • ${esc(s.frequency || s.billing_cycle || "monthly")}</div></div><strong class="m-num m-neg">${money(s.amount)}</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No subscriptions yet — tap + Sub to add one.</div>`}
+        ${subs.length ? subs.map((s) => {
+          const d = computeMobileSubDisplay(s);
+          const badge = d.isAvg ? `<span class="m-pill amber" style="font-size:9px;padding:1px 5px">Avg</span>` : d.isVar ? `<span class="m-pill neutral" style="font-size:9px;padding:1px 5px">Var Est.</span>` : "";
+          const subLbl = d.isAvg ? ` • Avg of ${d.count} bill${d.count === 1 ? "" : "s"}` : (d.isVar ? " • Variable" : "");
+          return `<div class="m-row" data-m-pay-sub="${s.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(s.name)} ${badge}</div><div class="m-row-sub">Due ${esc(s.next_due_date || "—")} • ${esc(s.frequency || s.billing_cycle || "monthly")}${subLbl} • Tap to pay</div></div><strong class="m-num m-neg">${money(d.displayAmt)}</strong></div>`;
+        }).join("") : `<div class="m-muted" style="font-size:13px">No subscriptions yet — tap + Sub to add one.</div>`}
       </div>
     `;
   }
@@ -7393,7 +7444,7 @@
       { key: "Tasks & Life", icon: "☑", grad: "linear-gradient(135deg,#0a84ff,#0051c7)", stat: `${remsOpen} due • ${shopOpen} shop`, meta: "Reminders, shopping, notes & calendar", links: [["tasks", "Reminders & Notes"], ["shopping", "Shopping List"], ["today", "Today Hub"]] },
       { key: "Work & School", icon: "🎓", grad: "linear-gradient(135deg,#6366f1,#4338ca)", stat: `${assignsOpen} homework`, meta: "Paystubs, Spark, shifts & school", links: [["data", "Browse Work & School"], ["__tbl:assignments", "📝 Assignments"], ["__tbl:paystubs", "🧾 Paystubs"], ["__tbl:spark_entries", "⚡ Spark Earnings"]] },
       { key: "Vehicles & Home", icon: "🚗", grad: "linear-gradient(135deg,#ef4444,#b91c1c)", stat: `${vehs} vehicle${vehs === 1 ? "" : "s"}`, meta: "Maintenance, odometer & upkeep", links: [["__tbl:vehicles", "🚙 Vehicles"], ["__tbl:vehicle_maintenance", "🔧 Maintenance"], ["__tbl:upkeep_items", "🏠 Home Upkeep"]] },
-      { key: "Everything & Tools", icon: "∞", grad: "linear-gradient(135deg,#a855f7,#7e22ce)", stat: `${totalAll} total rows`, meta: "Full data scroll, analytics & vault", links: [["everything", "∞ Everything Page"], ["data", "🗂 All Categories"], ["analytics", "📊 Analytics"], ["__vault", "🔐 Safe & Vault"], ["__import", "⇪ Import Files"]] },
+      { key: "Everything & Tools", icon: "∞", grad: "linear-gradient(135deg,#a855f7,#7e22ce)", stat: `${totalAll} total rows`, meta: "Full data scroll, analytics & vault", links: [isDevEverythingTabEnabled() ? ["everything", "∞ Everything Page"] : null, ["data", "🗂 All Categories"], ["analytics", "📊 Analytics"], ["__vault", "🔐 Safe & Vault"], ["__import", "⇪ Import Files"]].filter(Boolean) },
     ];
 
     if (state.activeDivision) {
@@ -7456,6 +7507,17 @@
   /* ---------------- Everything Tab (Full Top-to-Bottom Scrollable Data Dump) ---------------- */
 
   function renderEverythingTab() {
+    if (!isDevEverythingTabEnabled()) {
+      return `
+        <div class="m-card" style="gap:10px">
+          <div class="m-card-title"><span>∞ Everything Archive</span><span class="m-pill amber">Developer Mode</span></div>
+          <div class="m-row-sub">The scrollable <strong>Everything</strong> archive tab is now tucked inside <strong>Developer Mode</strong> to keep the main app clean. Enable it below whenever you want to use it.</div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn primary" id="btn-m-ev-enable-dev">Enable Everything (Dev Mode)</button>
+            <button type="button" class="m-btn" id="btn-m-ev-open-dev">🛠 Developer Mode</button>
+          </div>
+        </div>`;
+    }
     const q = (state.everythingSearch || "").trim().toLowerCase();
     const net = computeNetSummary();
     const fin = computeFinanceStats30d();
@@ -7759,6 +7821,15 @@
         </div>
       </div>
       <div class="m-card" style="padding:10px;gap:8px">
+        <div class="m-card-title" style="font-size:13px"><span>∞ Everything Tab &amp; 10m Auto-Update</span><span class="m-pill neutral">Preferences</span></div>
+        <div class="m-row-sub">Keep the scrollable <strong>Everything</strong> archive tucked in Dev Mode, and toggle automatic 10-minute background update checks.</div>
+        <div class="m-grid-2">
+          <button type="button" class="m-btn sm ${isDevEverythingTabEnabled() ? "primary" : ""}" id="dev-toggle-ev">Everything: ${isDevEverythingTabEnabled() ? "ON" : "OFF"}</button>
+          <button type="button" class="m-btn sm ${isAutoUpdateCheck10mEnabled() ? "primary" : ""}" id="dev-toggle-upd10m">10m Check: ${isAutoUpdateCheck10mEnabled() ? "ON" : "OFF"}</button>
+        </div>
+        ${isDevEverythingTabEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-ev">∞ Open Everything Archive →</button>` : ""}
+      </div>
+      <div class="m-card" style="padding:10px;gap:8px">
         <div class="m-card-title" style="font-size:13px"><span>🧩 Smart Forms &amp; Sync Protection</span><span class="m-pill neutral">Overrides</span></div>
         <div class="m-row-sub">Default: forms hide irrelevant fields (installments only show on Pay in 4) and manual edits to synced balances/transactions are protected from overwrite.</div>
         <div class="m-grid-2">
@@ -7814,6 +7885,12 @@
     if (devCredBtn) devCredBtn.onclick = async () => { await setDevFlag("dev_credit_sync_helper_enabled", !isDevCreditHelperEnabled()); openDevModeSheet(); };
     const devOpenCred = document.getElementById("dev-open-credit") || document.getElementById("dev-open-credit-quick");
     if (devOpenCred) devOpenCred.onclick = openCreditSyncHelperSheet;
+    const devEvBtn = document.getElementById("dev-toggle-ev");
+    if (devEvBtn) devEvBtn.onclick = async () => { await setDevFlag("dev_everything_tab_enabled", !isDevEverythingTabEnabled()); render(); openDevModeSheet(); };
+    const devOpenEv = document.getElementById("dev-open-ev");
+    if (devOpenEv) devOpenEv.onclick = () => { closeSheet(); state.tab = "everything"; state.moreSub = ""; render(); window.scrollTo(0, 0); };
+    const devUpd10Btn = document.getElementById("dev-toggle-upd10m");
+    if (devUpd10Btn) devUpd10Btn.onclick = async () => { await setDevFlag("auto_update_check_10m", !isAutoUpdateCheck10mEnabled()); scheduleMobileAutoUpdate10m(); openDevModeSheet(); };
     const devOwBtn = document.getElementById("dev-toggle-sync-ow");
     if (devOwBtn) devOwBtn.onclick = async () => { await setDevFlag("dev_sync_allow_overwrite_manual", !isDevSyncOverwriteManual()); openDevModeSheet(); };
     document.getElementById("dev-toggle-anger").onclick = () => {
@@ -8297,7 +8374,7 @@
             <span class="m-menu-main"><div class="m-menu-title">Analytics &amp; Trends</div><div class="m-menu-sub">Cash flow, spending, running &amp; storage usage</div></span>
             <span class="m-menu-chev">›</span>
           </button>` : ""}
-          ${!isTabDisabled("everything") ? `<button type="button" class="m-menu-row" data-m-tab="everything">
+          ${isDevEverythingTabEnabled() && !isTabDisabled("everything") ? `<button type="button" class="m-menu-row" data-m-tab="everything">
             <span class="m-menu-ico">∞</span>
             <span class="m-menu-main"><div class="m-menu-title">Everything (Full Page)</div><div class="m-menu-sub">Scroll top-to-bottom through every saved record</div></span>
             <span class="m-menu-chev">›</span>
@@ -9252,7 +9329,7 @@
           { ico: "🔑", title: "Passwords", sub: "Encrypted login manager", attr: 'data-more-open-vault="password"', kws: "passwords logins vault keychain" },
           !isTabDisabled("analytics") && { ico: "📊", title: "Analytics & Insights", sub: "Charts, trends & storage usage", attr: 'data-m-tab="analytics"', kws: "analytics charts reports trends storage" },
           { ico: "🗂", title: "Data & CSV Imports", sub: "Browse tables & import files", attr: 'data-more-sub="data"', kws: "data import csv json backup udisc stride" },
-          !isTabDisabled("everything") && { ico: "∞", title: "Everything Archive", sub: "Search across all records", attr: 'data-m-tab="everything"', kws: "everything all records search archive" },
+          isDevEverythingTabEnabled() && !isTabDisabled("everything") && { ico: "∞", title: "Everything Archive", sub: "Search across all records", attr: 'data-m-tab="everything"', kws: "everything all records search archive" },
         ].filter(Boolean),
       },
       {
@@ -10153,36 +10230,102 @@
     };
   }
 
-  function openAddSubSheet() {
+  function openAddSubSheet(existing = null) {
+    const s = existing || { name: "", amount: "", frequency: "monthly", next_due_date: todayISO(), is_variable: 0 };
+    const isVar0 = Number(s.is_variable || 0) === 1 || s.is_variable === true;
     openSheet(`
-      <h3>+ Add Subscription / Bill</h3>
+      <h3>${existing ? `Edit ${esc(s.name)}` : "+ Add Subscription / Bill"}</h3>
       <form id="m-sub-form" style="display:flex;flex-direction:column;gap:9px">
-        <div class="m-field"><label>Name</label><input class="m-input" name="name" required placeholder="e.g. Spotify, Internet" /></div>
+        <div class="m-field"><label>Name</label><input class="m-input" name="name" value="${esc(s.name || "")}" required placeholder="e.g. Electric Bill, Spotify, Internet" /></div>
+        <label class="m-toggle-row" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="is_variable" id="m-sub-var-chk" ${isVar0 ? "checked" : ""} /><span><strong>Variable bill</strong> (amount changes each due date — shows avg of past bills)</span></label>
         <div class="m-grid-2">
-          <div class="m-field"><label>Amount ($)</label><input class="m-input" type="number" step="0.01" min="0" name="amount" required placeholder="14.99" /></div>
+          <div class="m-field"><label id="m-sub-amt-lbl">${isVar0 ? "Est. Amount (optional)" : "Amount ($)"}</label><input class="m-input" type="number" step="0.01" min="0" inputmode="decimal" name="amount" id="m-sub-amt-inp" value="${esc(s.amount ?? "")}" placeholder="${isVar0 ? "Auto-avg" : "14.99"}" ${isVar0 ? "" : "required"} /></div>
           <div class="m-field"><label>Cycle</label>
             <select class="m-select" name="frequency">
-              <option value="monthly">Monthly</option>
-              <option value="weekly">Weekly</option>
-              <option value="biweekly">Biweekly</option>
-              <option value="quarterly">Quarterly</option>
-              <option value="annual">Yearly</option>
+              <option value="monthly" ${s.frequency === "monthly" ? "selected" : ""}>Monthly</option>
+              <option value="weekly" ${s.frequency === "weekly" ? "selected" : ""}>Weekly</option>
+              <option value="biweekly" ${s.frequency === "biweekly" ? "selected" : ""}>Biweekly</option>
+              <option value="quarterly" ${s.frequency === "quarterly" ? "selected" : ""}>Quarterly</option>
+              <option value="annual" ${(s.frequency === "annual" || s.frequency === "yearly") ? "selected" : ""}>Yearly</option>
             </select>
           </div>
         </div>
-        <div class="m-field"><label>Next Due Date</label><input class="m-input" type="date" name="next_due_date" value="${todayISO()}" /></div>
-        <div class="m-btn-row"><button type="button" class="m-btn" id="m-sub-cancel">Cancel</button><button type="submit" class="m-btn primary">Save Sub</button></div>
+        <div class="m-field"><label>Next Due Date</label><input class="m-input" type="date" name="next_due_date" value="${esc(s.next_due_date || todayISO())}" /></div>
+        <div class="m-btn-row"><button type="button" class="m-btn" id="m-sub-cancel">Cancel</button><button type="submit" class="m-btn primary">${existing ? "Save Changes" : "Save Sub"}</button></div>
       </form>
     `);
+    const vChk = document.getElementById("m-sub-var-chk");
+    const aLbl = document.getElementById("m-sub-amt-lbl");
+    const aInp = document.getElementById("m-sub-amt-inp");
+    if (vChk && aLbl && aInp) {
+      vChk.onchange = () => {
+        aLbl.textContent = vChk.checked ? "Est. Amount (optional)" : "Amount ($)";
+        aInp.placeholder = vChk.checked ? "Auto-avg" : "14.99";
+        aInp.required = !vChk.checked;
+      };
+    }
     document.getElementById("m-sub-cancel").onclick = closeSheet;
     document.getElementById("m-sub-form").onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
       const arr = ensureTable("subscriptions");
       const freq = f.frequency.value;
-      arr.push({ id: nextId(arr), name: f.name.value.trim(), amount: Math.max(0, Number(f.amount.value || 0)), frequency: freq, billing_cycle: freq, next_due_date: f.next_due_date.value || todayISO(), status: "active", active: 1, is_demo: 0 });
+      const isV = f.is_variable && f.is_variable.checked ? 1 : 0;
+      const amt = f.amount.value !== "" ? Math.max(0, Number(f.amount.value)) : 0;
+      if (existing) {
+        existing.name = f.name.value.trim();
+        existing.amount = amt;
+        existing.frequency = freq;
+        existing.billing_cycle = freq;
+        existing.next_due_date = f.next_due_date.value || existing.next_due_date;
+        existing.is_variable = isV;
+      } else {
+        arr.push({ id: nextId(arr), name: f.name.value.trim(), amount: amt, frequency: freq, billing_cycle: freq, next_due_date: f.next_due_date.value || todayISO(), is_variable: isV, status: "active", active: 1, is_demo: 0 });
+      }
       closeSheet();
-      await commitLocalEdit("Subscription added ↻");
+      await commitLocalEdit(existing ? "Bill updated ✓" : "Subscription / bill added ↻");
+    };
+  }
+
+  function openPaySubSheet(s) {
+    if (!s) return;
+    const d = computeMobileSubDisplay(s);
+    openSheet(`
+      <h3>${d.isVar ? "⚡ Pay Variable Bill" : "Pay / Log Bill"}: ${esc(s.name)}</h3>
+      ${d.isVar ? `<div class="m-banner warn" style="font-size:11.5px">${d.isAvg ? `Previous average: <strong>${money(d.displayAmt)}</strong> (${d.count} bill${d.count === 1 ? "" : "s"}). Enter what this bill actually was!` : "First payment — future average will update automatically after saving."}</div>` : ""}
+      <form id="m-pay-sub-form" data-no-draft="1" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-grid-2">
+          <div class="m-field"><label>${d.isVar ? "Actual Amount ($)" : "Amount ($)"}</label><input class="m-input" type="number" step="0.01" min="0" inputmode="decimal" name="amount" value="${d.displayAmt || ""}" required /></div>
+          <div class="m-field"><label>Date Paid</label><input class="m-input" type="date" name="charge_date" value="${todayISO()}" required /></div>
+        </div>
+        <div class="m-field"><label>Notes (optional)</label><input class="m-input" name="notes" placeholder="e.g. Meter reading, utility bill" /></div>
+        <label class="m-toggle-row" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="advance_due" checked /><span>Advance next due date (${esc(s.frequency || s.billing_cycle || "monthly")})</span></label>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn sm" id="m-ps-edit">✎ Edit</button>
+          <button type="submit" class="m-btn primary">Log Payment</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("m-ps-edit").onclick = () => openAddSubSheet(s);
+    document.getElementById("m-pay-sub-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const amt = Math.round(Math.max(0, Number(f.amount.value || 0)) * 100) / 100;
+      const chDate = f.charge_date.value || todayISO();
+      const charges = ensureTable("subscription_charges");
+      charges.push({
+        id: nextId(charges),
+        subscription_id: s.id,
+        account_id: s.account_id || null,
+        charge_date: chDate,
+        amount: amt,
+        notes: f.notes ? f.notes.value.trim() : "",
+      });
+      if (f.advance_due && f.advance_due.checked) {
+        s.next_due_date = advanceMobileDueDate(s.next_due_date || chDate, s.frequency || s.billing_cycle || "monthly");
+      }
+      closeSheet();
+      await commitLocalEdit(`Logged ${money(amt)} for ${s.name} ✓`);
     };
   }
 
@@ -11059,6 +11202,8 @@
       if (inRoot("[data-more-open-hunter]")) { openHunterSheet(); return; }
       const moreTblBtn = inRoot("[data-more-open-tbl]");
       if (moreTblBtn) { openTableInspectorSheet(moreTblBtn.dataset.moreOpenTbl, moreTblBtn.dataset.moreOpenTblLbl || moreTblBtn.dataset.moreOpenTbl); return; }
+      if (target.closest("#btn-m-ev-enable-dev")) { setDevFlag("dev_everything_tab_enabled", true).then(() => render()); return; }
+      if (target.closest("#btn-m-ev-open-dev")) { openDevModeSheet(); return; }
       if (target.closest("#btn-m-mail-enable-dev")) { setDevFlag("dev_mobile_mail_enabled", true).then(() => render()); return; }
       if (target.closest("#btn-m-mail-open-dev")) { openDevModeSheet(); return; }
       if (target.closest("#btn-m-mail-compose")) { openMailComposeSheet(); return; }
@@ -11650,7 +11795,13 @@
     const mAddGoal = document.getElementById("btn-goal-add");
     if (mAddGoal) mAddGoal.onclick = openAddGoalSheet;
     const mAddSub = document.getElementById("btn-sub-add");
-    if (mAddSub) mAddSub.onclick = openAddSubSheet;
+    if (mAddSub) mAddSub.onclick = () => openAddSubSheet();
+    document.querySelectorAll("[data-m-pay-sub]").forEach((row) => {
+      row.onclick = () => {
+        const sub = tbl("subscriptions").find((x) => String(x.id) === row.dataset.mPaySub);
+        if (sub) openPaySubSheet(sub);
+      };
+    });
     // Mobile Shopping List bindings
     document.querySelectorAll("[data-ms-list]").forEach((b) => {
       b.onclick = () => { state.shopListId = Number(b.dataset.msList); render(); };
@@ -12158,6 +12309,7 @@
     registerSW();
     await checkOfflineReadiness();
     await fetchHealth();
+    scheduleMobileAutoUpdate10m();
     if (!window.__llHbTimer) {
       window.__llHbTimer = setInterval(async () => {
         if (document.visibilityState === "visible" && state.screen === "app") {
