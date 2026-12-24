@@ -1630,6 +1630,139 @@ def make_handler(
                     self._send_json({"ok": bool(bname), "backup_file": bname})
                     return
 
+                if path == "/sync/v1/keystore/reset-archive":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    confirm_txt = str(body.get("confirm_text") or "").strip().upper()
+                    if confirm_txt != "RESET KEY":
+                        self._send_error('Type "RESET KEY" exactly to archive old encrypted data and reset your encryption key.', 400)
+                        return
+                    reason = str(body.get("reason") or "forgotten_passphrase").strip()[:80]
+                    receipt = store.archive_and_reset_user_vault(conn, sess["user_id"], sess["username"], reason=reason)
+                    try:
+                        store.record_security_event(
+                            conn,
+                            "keystore_reset_archived",
+                            severity="warn",
+                            ip_address=self._client_ip(),
+                            path=path,
+                            method="POST",
+                            status_code=200,
+                            detail=f"user={sess['username']} folder={receipt['archive_folder']} blobs={receipt['archived_blobs']}",
+                        )
+                        if store.get_notif_settings(conn).get("notif_on_admin_action", True):
+                            store.create_notification(
+                                conn,
+                                "Encryption Key Reset (Old Vault Archived)",
+                                f"Account '{sess['username']}' archived {receipt['archived_blobs']} encrypted rev(s) into forgotten_vaults/ and started a fresh encryption key.",
+                                severity="warn",
+                                category="security",
+                                audience="admins",
+                                expires_hours=168,
+                            )
+                    except Exception:
+                        pass
+                    self._send_json(receipt)
+                    return
+
+                if path == "/sync/v1/me/delete":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    pw = str(body.get("password") or "")
+                    confirm_user = str(body.get("confirm_username") or "").strip()
+                    confirm_txt = str(body.get("confirm_text") or "").strip().upper()
+                    include_archives = bool(body.get("include_archives", True))
+                    urow = conn.execute("SELECT password_salt, password_hash, password_iters, username FROM users WHERE id = ?", (sess["user_id"],)).fetchone()
+                    if not urow or not pw or not verify_password(pw, urow["password_salt"], urow["password_hash"], int(urow["password_iters"])):
+                        self._send_error("Account password is incorrect.", 403)
+                        return
+                    if confirm_user.lower() != str(urow["username"]).lower():
+                        self._send_error(f'Username confirmation must match "{urow["username"]}".', 400)
+                        return
+                    if confirm_txt != "DELETE MY ACCOUNT":
+                        self._send_error('Type "DELETE MY ACCOUNT" exactly to confirm permanent deletion.', 400)
+                        return
+                    try:
+                        receipt = store.permanently_delete_user(conn, sess["user_id"], actor_user_id=sess["user_id"], include_archives=include_archives)
+                    except ValueError as ve:
+                        self._send_error(str(ve), 400)
+                        return
+                    try:
+                        store.record_security_event(
+                            conn,
+                            "account_self_deleted",
+                            severity="warn",
+                            ip_address=self._client_ip(),
+                            path=path,
+                            method="POST",
+                            status_code=200,
+                            detail=f"user={receipt['deleted_username']} rem={receipt['remaining_rows']}",
+                        )
+                    except Exception:
+                        pass
+                    self._send_json(receipt)
+                    return
+
+                m_udel = re.fullmatch(r"/sync/v1/admin/users/(\d+)/delete", path)
+                if m_udel:
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    target_uid = int(m_udel.group(1))
+                    adm_pw = str(body.get("admin_password") or "")
+                    confirm_user = str(body.get("confirm_username") or "").strip()
+                    confirm_txt = str(body.get("confirm_text") or "").strip().upper()
+                    include_archives = bool(body.get("include_archives", True))
+                    arow = conn.execute("SELECT password_salt, password_hash, password_iters FROM users WHERE id = ?", (adm["user_id"],)).fetchone()
+                    if not arow or not adm_pw or not verify_password(adm_pw, arow["password_salt"], arow["password_hash"], int(arow["password_iters"])):
+                        self._send_error("Admin password is incorrect.", 403)
+                        return
+                    trow = conn.execute("SELECT username FROM users WHERE id = ?", (target_uid,)).fetchone()
+                    if not trow:
+                        self._send_error("Target user not found.", 404)
+                        return
+                    if confirm_user.lower() != str(trow["username"]).lower():
+                        self._send_error(f'Type the exact target username "{trow["username"]}" to confirm.', 400)
+                        return
+                    if confirm_txt != "DELETE USER":
+                        self._send_error('Type "DELETE USER" exactly to confirm permanent deletion.', 400)
+                        return
+                    try:
+                        receipt = store.permanently_delete_user(conn, target_uid, actor_user_id=adm["user_id"], include_archives=include_archives)
+                    except ValueError as ve:
+                        self._send_error(str(ve), 400)
+                        return
+                    try:
+                        store.record_security_event(
+                            conn,
+                            "admin_user_deleted",
+                            severity="security",
+                            ip_address=self._client_ip(),
+                            path=path,
+                            method="POST",
+                            status_code=200,
+                            detail=f"admin={adm['username']} deleted={receipt['deleted_username']} rem={receipt['remaining_rows']}",
+                        )
+                    except Exception:
+                        pass
+                    self._send_json(receipt)
+                    return
+
+                m_arch_del = re.fullmatch(r"/sync/v1/admin/archives/(\d+)/delete", path)
+                if m_arch_del:
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    aid = int(m_arch_del.group(1))
+                    res = store.delete_archived_vault(conn, aid)
+                    if not res:
+                        self._send_error("Archive not found.", 404)
+                        return
+                    self._send_json(res)
+                    return
+
                 if path == "/sync/v1/admin/backups/run":
                     adm = self._require_admin(conn)
                     if not adm:

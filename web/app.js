@@ -647,7 +647,7 @@
         '<td class="right mono">' + esc(u.backup_count) + " / " + esc(d.limits.max_backups_per_user) + '<div class="muted small">' + esc(fmtBytes(u.backup_bytes)) + "</div></td>" +
         '<td class="right mono">' + esc(u.attachment_count) + '<div class="muted small">' + esc(fmtBytes(u.attachment_bytes)) + "</div></td>" +
         '<td class="db-quota-cell"><div class="mono small">' + esc(fmtBytes(u.used_bytes)) + " / " + esc(fmtBytes(u.quota_bytes)) + " (" + esc(u.quota_pct) + '%)</div><div class="progress db-quota-bar"><div class="progress-fill" data-pct="' + pct + '"></div></div></td>' +
-        '<td class="right"><button type="button" class="btn btn-ghost btn-xs" data-db-quota-uid="' + esc(u.id) + '" data-db-quota-cur="' + esc(u.quota_mb) + '" data-db-quota-name="' + esc(u.username) + '">Set Quota</button></td>' +
+        '<td class="right actions-cell"><button type="button" class="btn btn-ghost btn-xs" data-db-quota-uid="' + esc(u.id) + '" data-db-quota-cur="' + esc(u.quota_mb) + '" data-db-quota-name="' + esc(u.username) + '">Quota</button><button type="button" class="btn btn-danger btn-xs" data-db-del-uid="' + esc(u.id) + '" data-db-del-name="' + esc(u.username) + '">Delete</button></td>' +
         "</tr>"
       );
     }).join("") || '<tr><td colspan="7" class="muted">No users yet.</td></tr>';
@@ -664,6 +664,48 @@
         el("db-qe-mb").focus();
       });
     });
+    el("db-users-tbody").querySelectorAll("[data-db-del-uid]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        deletingUserId = btn.dataset.dbDelUid;
+        deletingUserName = btn.dataset.dbDelName;
+        el("db-del-title").textContent = 'Permanently Delete Account "' + deletingUserName + '"';
+        el("db-del-adm-pw").value = "";
+        el("db-del-uname").value = "";
+        el("db-del-confirm").value = "";
+        el("db-del-archives").checked = true;
+        el("db-delete-user-box").classList.remove("hidden");
+        el("db-del-adm-pw").focus();
+      });
+    });
+
+    const archList = d.archived_vaults || [];
+    const archCnt = el("db-arch-count");
+    if (archCnt) archCnt.textContent = String(archList.length);
+    const archTbody = el("db-archives-tbody");
+    if (archTbody) {
+      archTbody.innerHTML = archList.length
+        ? archList.map((a) => (
+            "<tr>" +
+            "<td><strong>" + esc(a.username) + "</strong></td>" +
+            '<td class="mono small">' + esc(a.folder_name) + (a.exists_on_disk ? "" : ' <span class="badge badge-amber">missing</span>') + "</td>" +
+            '<td class="small muted">' + esc(a.reason || "forgotten_passphrase") + "</td>" +
+            '<td class="right mono small">' + esc(a.blob_count) + " rev / " + esc(a.backup_count) + " bak / " + esc(a.attachment_count) + " att</td>" +
+            '<td class="right mono small">' + esc(fmtBytes(a.total_bytes)) + "</td>" +
+            '<td class="mono small muted">' + esc(fmtTime(a.created_at)) + "</td>" +
+            '<td class="right"><button type="button" class="btn btn-danger btn-xs" data-db-arch-del="' + esc(a.id) + '" data-db-arch-name="' + esc(a.folder_name) + '">Delete</button></td>' +
+            "</tr>"
+          )).join("")
+        : '<tr><td colspan="7" class="muted">No archived / forgotten vaults.</td></tr>';
+      archTbody.querySelectorAll("[data-db-arch-del]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          if (!window.confirm('Permanently delete archived vault "' + btn.dataset.dbArchName + '" from disk and SQLite? This cannot be undone.')) return;
+          const r = await api("POST", "/sync/v1/admin/archives/" + encodeURIComponent(btn.dataset.dbArchDel) + "/delete", {});
+          if (!r.ok) return showAlert(r.data.error || "Could not delete archive.", "danger");
+          showAlert("Deleted archived vault from disk and database.", "secure");
+          loadDatabasePage();
+        });
+      });
+    }
 
     el("db-objects-tbody").innerHTML = (d.objects || []).map((o) => {
       const kindCls = o.kind === "backup" ? "badge-blue" : o.kind === "attachment" ? "badge-amber" : "badge-green";
@@ -784,6 +826,58 @@
   el("btn-db-qe-cancel").addEventListener("click", () => {
     editingQuotaUid = "";
     el("db-quota-editor").classList.add("hidden");
+  });
+  let deletingUserId = "";
+  let deletingUserName = "";
+  const _delCancel = el("btn-db-del-cancel");
+  if (_delCancel) _delCancel.addEventListener("click", () => {
+    deletingUserId = "";
+    deletingUserName = "";
+    el("db-delete-user-box").classList.add("hidden");
+  });
+  const _delForm = el("db-del-user-form");
+  if (_delForm) _delForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!deletingUserId) return;
+    const r = await api("POST", "/sync/v1/admin/users/" + encodeURIComponent(deletingUserId) + "/delete", {
+      admin_password: el("db-del-adm-pw").value,
+      confirm_username: el("db-del-uname").value.trim(),
+      confirm_text: el("db-del-confirm").value.trim(),
+      include_archives: el("db-del-archives").checked,
+    });
+    if (!r.ok) return showAlert(r.data.error || "Deletion rejected.", "danger");
+    showAlert("Permanently deleted '" + r.data.deleted_username + "' — verified 0 rows remaining (blobs=" + r.data.wiped.blobs + ", baks=" + r.data.wiped.backups + ", archives=" + r.data.wiped.archives + ").", "secure");
+    deletingUserId = "";
+    deletingUserName = "";
+    el("db-delete-user-box").classList.add("hidden");
+    loadDatabasePage();
+  });
+  const _meResetForm = el("me-reset-key-form");
+  if (_meResetForm) _meResetForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const confirm_text = el("me-rk-confirm").value.trim();
+    const r = await api("POST", "/sync/v1/keystore/reset-archive", { confirm_text, reason: "web_account_reset" });
+    if (!r.ok) return showAlert(r.data.error || "Could not reset key.", "danger");
+    el("me-rk-confirm").value = "";
+    showAlert("Archived " + r.data.archived_blobs + " rev(s) into forgotten_vaults/" + r.data.archive_folder + ". Open the app or Desktop to create your new encryption passphrase.", "warn");
+    loadAccount();
+  });
+  const _meDelForm = el("me-delete-form");
+  if (_meDelForm) _meDelForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = await api("POST", "/sync/v1/me/delete", {
+      password: el("me-del-pw").value,
+      confirm_username: el("me-del-user").value.trim(),
+      confirm_text: el("me-del-confirm").value.trim(),
+      include_archives: el("me-del-archives").checked,
+    });
+    if (!r.ok) return showAlert(r.data.error || "Account deletion rejected.", "danger");
+    state.token = "";
+    state.me = null;
+    clearLocalToken();
+    _meDelForm.reset();
+    showAlert("Account '" + r.data.deleted_username + "' permanently deleted. Verified 0 rows remaining on server.", "secure");
+    loadAccount();
   });
   el("btn-db-qe-save").addEventListener("click", async () => {
     if (!editingQuotaUid) return;

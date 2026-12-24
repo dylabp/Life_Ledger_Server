@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "2.10.2"
+SERVER_VERSION = "2.11.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -258,6 +258,20 @@ class SyncStore:
                     created_at TEXT NOT NULL,
                     UNIQUE(link_id, rev),
                     FOREIGN KEY (link_id) REFERENCES account_links(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS archived_vaults (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER,
+                    username TEXT NOT NULL,
+                    folder_name TEXT NOT NULL,
+                    reason TEXT DEFAULT 'forgotten_passphrase',
+                    blob_count INTEGER NOT NULL DEFAULT 0,
+                    backup_count INTEGER NOT NULL DEFAULT 0,
+                    attachment_count INTEGER NOT NULL DEFAULT 0,
+                    total_bytes INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
                 )"""
             )
         finally:
@@ -794,7 +808,7 @@ class SyncStore:
         page_count = int(conn.execute("PRAGMA page_count").fetchone()[0] or 0)
         freelist = int(conn.execute("PRAGMA freelist_count").fetchone()[0] or 0)
 
-        table_names = ["users", "sessions", "keystores", "sync_blobs", "sync_backups", "sync_attachments", "ip_bans", "server_settings", "audit_log"]
+        table_names = ["users", "sessions", "keystores", "sync_blobs", "sync_backups", "sync_attachments", "archived_vaults", "ip_bans", "server_settings", "audit_log"]
         table_counts = {t: int(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]) for t in table_names}
         limits = self.get_settings(conn)
 
@@ -934,4 +948,244 @@ class SyncStore:
             "table_counts": table_counts,
             "users": per_user,
             "objects": items[:cap],
+            "archived_vaults": self.list_archived_vaults(conn),
+        }
+
+    def forgotten_vaults_dir(self) -> Path:
+        p = self.data_dir / "forgotten_vaults"
+        p.mkdir(parents=True, exist_ok=True)
+        return p.resolve()
+
+    def _safe_slug(self, text: str) -> str:
+        clean = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in str(text or "user"))
+        return (clean.strip("_") or "user")[:32]
+
+    def list_archived_vaults(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            "SELECT id, user_id, username, folder_name, reason, blob_count, backup_count, attachment_count, total_bytes, created_at FROM archived_vaults ORDER BY id DESC"
+        ).fetchall()
+        out: list[dict[str, Any]] = []
+        fdir = self.forgotten_vaults_dir()
+        for r in rows:
+            d = dict(r)
+            fp = (fdir / str(d.get("folder_name") or "")).resolve()
+            d["exists_on_disk"] = str(fp).startswith(str(fdir) + os.sep) and fp.is_dir()
+            out.append(d)
+        return out
+
+    def archive_and_reset_user_vault(
+        self,
+        conn: sqlite3.Connection,
+        user_id: int,
+        username: str,
+        reason: str = "forgotten_passphrase",
+    ) -> dict[str, Any]:
+        """Move all encrypted blobs, backups, attachments & old keystore into data/forgotten_vaults/
+        and reset the user's active encryption keystore so they can start fresh on the same account.
+        Never reads plaintext — only archives opaque AES-256-GCM ciphertext envelopes.
+        """
+        import json as _json
+
+        uid = int(user_id)
+        ts_iso = now_iso()
+        ts_slug = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        rand = secrets.token_hex(3)
+        folder_name = f"{self._safe_slug(username)}__u{uid}__{ts_slug}__{rand}"
+        fdir = self.forgotten_vaults_dir()
+        dest = (fdir / folder_name).resolve()
+        if not str(dest).startswith(str(fdir) + os.sep):
+            raise ValueError("Invalid archive path.")
+        dest.mkdir(parents=True, exist_ok=False)
+
+        ks_row = conn.execute("SELECT * FROM keystores WHERE user_id = ?", (uid,)).fetchone()
+        blob_rows = conn.execute("SELECT * FROM sync_blobs WHERE user_id = ? ORDER BY rev ASC", (uid,)).fetchall()
+        bak_rows = conn.execute("SELECT * FROM sync_backups WHERE user_id = ? ORDER BY id ASC", (uid,)).fetchall()
+        att_rows = conn.execute("SELECT * FROM sync_attachments WHERE user_id = ?", (uid,)).fetchall()
+
+        total_bytes = 0
+        if ks_row:
+            ks_bytes = _json.dumps(dict(ks_row), indent=2).encode("utf-8")
+            (dest / "keystore.json").write_bytes(ks_bytes)
+            total_bytes += len(ks_bytes)
+
+        if blob_rows:
+            bdir = dest / "blobs"
+            bdir.mkdir(exist_ok=True)
+            for r in blob_rows:
+                raw = _json.dumps(dict(r)).encode("utf-8")
+                (bdir / f"rev_{int(r['rev'])}.json").write_bytes(raw)
+                total_bytes += int(r["size_bytes"] or len(raw))
+
+        if bak_rows:
+            kdir = dest / "backups"
+            kdir.mkdir(exist_ok=True)
+            for r in bak_rows:
+                raw = _json.dumps(dict(r)).encode("utf-8")
+                (kdir / f"backup_{int(r['id'])}.json").write_bytes(raw)
+                total_bytes += int(r["size_bytes"] or len(raw))
+
+        if att_rows:
+            adir = dest / "attachments"
+            adir.mkdir(exist_ok=True)
+            for r in att_rows:
+                raw = _json.dumps(dict(r)).encode("utf-8")
+                (adir / f"{self._safe_slug(r['blob_id'])}.json").write_bytes(raw)
+                total_bytes += int(r["size_bytes"] or len(raw))
+
+        manifest = {
+            "username": username,
+            "user_id": uid,
+            "folder_name": folder_name,
+            "reason": str(reason or "forgotten_passphrase")[:80],
+            "archived_at": ts_iso,
+            "had_keystore": bool(ks_row),
+            "blob_count": len(blob_rows),
+            "backup_count": len(bak_rows),
+            "attachment_count": len(att_rows),
+            "total_bytes": total_bytes,
+            "note": "Opaque AES-256-GCM ciphertext only. Zero plaintext stored on server.",
+        }
+        (dest / "manifest.json").write_bytes(_json.dumps(manifest, indent=2).encode("utf-8"))
+
+        # Insert archive record and clear active encrypted records inside transaction
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            cur = conn.execute(
+                """INSERT INTO archived_vaults
+                   (user_id, username, folder_name, reason, blob_count, backup_count, attachment_count, total_bytes, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (uid, username, folder_name, manifest["reason"], len(blob_rows), len(bak_rows), len(att_rows), total_bytes, ts_iso),
+            )
+            archive_id = int(cur.lastrowid)
+            conn.execute("DELETE FROM sync_blobs WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM sync_backups WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM sync_attachments WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM keystores WHERE user_id = ?", (uid,))
+            self.log_event(
+                conn,
+                "keystore_reset_archived",
+                uid,
+                uid,
+                f"folder={folder_name} blobs={len(blob_rows)} baks={len(bak_rows)} atts={len(att_rows)}",
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            shutil.rmtree(dest, ignore_errors=True)
+            raise
+
+        return {
+            "ok": True,
+            "archive_id": archive_id,
+            "archive_folder": folder_name,
+            "archived_blobs": len(blob_rows),
+            "archived_backups": len(bak_rows),
+            "archived_attachments": len(att_rows),
+            "had_keystore": bool(ks_row),
+            "total_bytes": total_bytes,
+            "archived_at": ts_iso,
+        }
+
+    def delete_archived_vault(self, conn: sqlite3.Connection, archive_id: int) -> dict[str, Any] | None:
+        aid = int(archive_id)
+        row = conn.execute("SELECT * FROM archived_vaults WHERE id = ?", (aid,)).fetchone()
+        if not row:
+            return None
+        folder_name = str(row["folder_name"] or "")
+        fdir = self.forgotten_vaults_dir()
+        target = (fdir / folder_name).resolve()
+        removed_disk = False
+        if folder_name and str(target).startswith(str(fdir) + os.sep) and target.is_dir():
+            shutil.rmtree(target)
+            removed_disk = True
+        conn.execute("DELETE FROM archived_vaults WHERE id = ?", (aid,))
+        self.log_event(conn, "archive_deleted", None, row["user_id"], f"folder={folder_name} disk={removed_disk}")
+        return {"ok": True, "deleted_id": aid, "folder_name": folder_name, "removed_from_disk": removed_disk}
+
+    def permanently_delete_user(
+        self,
+        conn: sqlite3.Connection,
+        target_user_id: int,
+        actor_user_id: int | None = None,
+        include_archives: bool = True,
+    ) -> dict[str, Any]:
+        """Permanently delete a user account and verify 0 remaining rows across every user table."""
+        uid = int(target_user_id)
+        urow = conn.execute("SELECT id, username, role, status FROM users WHERE id = ?", (uid,)).fetchone()
+        if not urow:
+            raise ValueError("User not found.")
+        if urow["role"] == "admin" and urow["status"] == "approved":
+            other_admins = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'approved' AND id != ?",
+                    (uid,),
+                ).fetchone()[0]
+            )
+            if other_admins == 0:
+                raise ValueError("Cannot delete the last remaining active admin account.")
+
+        uname = str(urow["username"])
+        archive_rows = conn.execute(
+            "SELECT id, folder_name FROM archived_vaults WHERE user_id = ?",
+            (uid,),
+        ).fetchall() if include_archives else []
+        fdir = self.forgotten_vaults_dir()
+
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            wiped = {
+                "blobs": int(conn.execute("DELETE FROM sync_blobs WHERE user_id = ?", (uid,)).rowcount or 0),
+                "backups": int(conn.execute("DELETE FROM sync_backups WHERE user_id = ?", (uid,)).rowcount or 0),
+                "attachments": int(conn.execute("DELETE FROM sync_attachments WHERE user_id = ?", (uid,)).rowcount or 0),
+                "keystore": int(conn.execute("DELETE FROM keystores WHERE user_id = ?", (uid,)).rowcount or 0),
+                "sessions": int(conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,)).rowcount or 0),
+                "link_blobs": int(conn.execute("DELETE FROM link_shared_blobs WHERE sender_user_id = ?", (uid,)).rowcount or 0),
+                "links": int(conn.execute("DELETE FROM account_links WHERE requester_user_id = ? OR target_user_id = ?", (uid, uid)).rowcount or 0),
+                "notifications": int(conn.execute("DELETE FROM admin_notifications WHERE target_user_id = ?", (uid,)).rowcount or 0),
+                "archives": int(conn.execute("DELETE FROM archived_vaults WHERE user_id = ?", (uid,)).rowcount or 0) if include_archives else 0,
+                "user": int(conn.execute("DELETE FROM users WHERE id = ?", (uid,)).rowcount or 0),
+            }
+            # Verify 0 remaining rows across every user-scoped table
+            remaining = {
+                "users": int(conn.execute("SELECT COUNT(*) FROM users WHERE id = ?", (uid,)).fetchone()[0]),
+                "sync_blobs": int(conn.execute("SELECT COUNT(*) FROM sync_blobs WHERE user_id = ?", (uid,)).fetchone()[0]),
+                "sync_backups": int(conn.execute("SELECT COUNT(*) FROM sync_backups WHERE user_id = ?", (uid,)).fetchone()[0]),
+                "sync_attachments": int(conn.execute("SELECT COUNT(*) FROM sync_attachments WHERE user_id = ?", (uid,)).fetchone()[0]),
+                "keystores": int(conn.execute("SELECT COUNT(*) FROM keystores WHERE user_id = ?", (uid,)).fetchone()[0]),
+                "sessions": int(conn.execute("SELECT COUNT(*) FROM sessions WHERE user_id = ?", (uid,)).fetchone()[0]),
+                "account_links": int(conn.execute("SELECT COUNT(*) FROM account_links WHERE requester_user_id = ? OR target_user_id = ?", (uid, uid)).fetchone()[0]),
+            }
+            if include_archives:
+                remaining["archived_vaults"] = int(conn.execute("SELECT COUNT(*) FROM archived_vaults WHERE user_id = ?", (uid,)).fetchone()[0])
+            rem_total = sum(remaining.values())
+            if rem_total != 0:
+                raise RuntimeError(f"Wipe verification failed; remaining rows: {remaining}")
+            self.log_event(
+                conn,
+                "account_deleted_verified",
+                actor_user_id if actor_user_id != uid else None,
+                None,
+                f"deleted_user={uname} blobs={wiped['blobs']} baks={wiped['backups']} atts={wiped['attachments']} archives={wiped['archives']} rem=0",
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+
+        dirs_removed = 0
+        if include_archives:
+            for ar in archive_rows:
+                fn = str(ar["folder_name"] or "")
+                tp = (fdir / fn).resolve()
+                if fn and str(tp).startswith(str(fdir) + os.sep) and tp.is_dir():
+                    shutil.rmtree(tp, ignore_errors=True)
+                    dirs_removed += 1
+
+        return {
+            "ok": True,
+            "deleted_username": uname,
+            "wiped": wiped,
+            "archives_removed_from_disk": dirs_removed,
+            "remaining_rows": 0,
+            "wipe_verified": True,
         }

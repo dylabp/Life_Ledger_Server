@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.11.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.11.0 — Forgotten Vault Archive & Multi-Hurdle Verified Account Deletion",
+        "highlights": [
+            "Added POST /sync/v1/keystore/reset-archive (requires typed 'RESET KEY'): moves user's opaque encrypted revisions, backups, attachments, and old keystore safely into data/forgotten_vaults/<user>__<ts>/ (never deleted!) and clears active keystore so users can start fresh on the same account.",
+            "Added Forgotten / Archived Vaults table and per-archive Delete button inside the Admin Database tab (zero inline styles, strict CSP).",
+            "Added multi-hurdle permanent account deletion with verified 0-row wipe receipt: self-service POST /sync/v1/me/delete (password + exact username + 'DELETE MY ACCOUNT' + optional forgotten_vaults/ purge) and admin Database tab POST /sync/v1/admin/users/<id>/delete (admin password + target username + 'DELETE USER', protects last active admin).",
+            "Bundled LifeLedger Mobile PWA v4.11.0 (/m/).",
+        ],
+    },
+    {
         "version": "2.10.2",
         "date": "2026-12-23",
         "channel": "release",

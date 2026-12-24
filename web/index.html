@@ -24,7 +24,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v2.10.2</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v2.11.0</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -142,6 +142,35 @@
               </thead>
               <tbody id="devices-tbody"></tbody>
             </table>
+          </div>
+        </div>
+
+        <div class="card mt-16 danger-card">
+          <div class="card-hdr">
+            <div>
+              <h3>Account Recovery &amp; Permanent Deletion</h3>
+              <div class="muted small">Reset a forgotten encryption key (moves old encrypted data into <code>forgotten_vaults/</code>) or permanently delete your account &amp; verify 0 rows remain.</div>
+            </div>
+          </div>
+          <div class="subcard mb-12">
+            <div class="subcard-title">Forgot Passphrase &amp; 24-Word Recovery Key?</div>
+            <div class="muted small">Moves all current encrypted revisions, backups, attachments, and your old keystore safely into <code>data/forgotten_vaults/</code> — nothing is deleted — so you can start a fresh encryption key on this same account.</div>
+            <form id="me-reset-key-form" class="ab-controls mt-8">
+              <input type="text" id="me-rk-confirm" class="db-qe-input ip-input" placeholder='Type RESET KEY' required autocomplete="off" />
+              <button type="submit" class="btn btn-sm">Archive Old Data &amp; Reset Key</button>
+            </form>
+          </div>
+          <div class="subcard danger-subcard">
+            <div class="subcard-title">Permanently Delete My Account &amp; Wipe Sync Data</div>
+            <div class="muted small">Multi-step safety check. Permanently deletes your account, sessions, keystore, encrypted blobs, backups, and attachments, and verifies <strong>0 rows remain</strong> in SQLite.</div>
+            <form id="me-delete-form" class="grid-2 mt-8">
+              <label class="field"><span>Current Account Password</span><input type="password" id="me-del-pw" required autocomplete="current-password" placeholder="Enter your password" /></label>
+              <label class="field"><span>Confirm Exact Username</span><input type="text" id="me-del-user" required autocomplete="off" placeholder="Re-type your username" /></label>
+              <label class="field field-full"><span>Type <code>DELETE MY ACCOUNT</code></span><input type="text" id="me-del-confirm" required autocomplete="off" placeholder="DELETE MY ACCOUNT" /></label>
+              <label class="check-row field-full"><input type="checkbox" id="me-del-archives" class="check-input" checked /> Also permanently delete any <code>forgotten_vaults/</code> archives for my account</label>
+              <label class="check-row field-full"><input type="checkbox" id="me-del-ack" class="check-input" required /> I understand this permanently wipes all synced data and cannot be undone.</label>
+              <div class="field-full"><button type="submit" class="btn btn-danger btn-sm">Delete My Account Permanently</button></div>
+            </form>
           </div>
         </div>
       </div>
@@ -531,6 +560,20 @@
             </div>
           </div>
         </div>
+        <div id="db-delete-user-box" class="subcard danger-subcard db-quota-editor hidden">
+          <div class="subcard-title" id="db-del-title">Delete User Account</div>
+          <p class="risk-inline-note">Multi-step safety hurdle: permanently deletes this account, sessions, keystore, blobs, backups, and attachments, and verifies 0 remaining rows in SQLite.</p>
+          <form id="db-del-user-form" class="grid-2 mt-8">
+            <label class="field"><span>Your Admin Password</span><input type="password" id="db-del-adm-pw" required autocomplete="current-password" placeholder="Verify admin identity" /></label>
+            <label class="field"><span>Type Target Username</span><input type="text" id="db-del-uname" required autocomplete="off" placeholder="Exact username" /></label>
+            <label class="field field-full"><span>Type <code>DELETE USER</code></span><input type="text" id="db-del-confirm" required autocomplete="off" placeholder="DELETE USER" /></label>
+            <label class="check-row field-full"><input type="checkbox" id="db-del-archives" class="check-input" checked /> Also permanently delete any <code>forgotten_vaults/</code> archives for this user</label>
+            <div class="field-full actions-row">
+              <button type="submit" class="btn btn-danger btn-xs">Permanently Delete &amp; Verify Wipe</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-db-del-cancel">Cancel</button>
+            </div>
+          </form>
+        </div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -541,10 +584,35 @@
                 <th class="right">Backups (Max)</th>
                 <th class="right">Attachments</th>
                 <th>Quota Used / Max</th>
-                <th class="right">Quota</th>
+                <th class="right">Actions</th>
               </tr>
             </thead>
             <tbody id="db-users-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Forgotten / Archived Vaults <span class="badge badge-amber" id="db-arch-count">0</span></h3>
+            <div class="muted small">Opaque encrypted vaults safely moved to <code>data/forgotten_vaults/</code> when users reset a forgotten passphrase &amp; recovery key. Server still cannot decrypt them.</div>
+          </div>
+        </div>
+        <div class="table-wrap scroll-y">
+          <table>
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Folder</th>
+                <th>Reason</th>
+                <th class="right">Objects</th>
+                <th class="right">Size</th>
+                <th>Archived (UTC)</th>
+                <th class="right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="db-archives-tbody"></tbody>
           </table>
         </div>
       </div>
@@ -639,7 +707,7 @@
           <h3>Security &amp; DDoS Hardening</h3>
           <ul class="steps">
             <li>Keep the server bound to <code>127.0.0.1</code> and expose it strictly via <strong>Cloudflare Tunnel</strong> or a TLS reverse proxy (Caddy/nginx). Never port-forward <code>8750</code>.</li>
-            <li><strong>Built-in in-process defenses (v2.10.2):</strong> 120 req/min global per-IP rate limit, 15/5m login limit, 3/hr registration limit, 15-min automatic temp flood blocks, 64 concurrent request cap (<code>503</code> under flood), 15s slowloris timeout, 16 KB cap on non-blob JSON bodies, max 25 pending users, strict path/dotfile traversal checks, HSTS + strict CSP + Permissions-Policy headers, and zero leaked tracebacks.</li>
+            <li><strong>Built-in in-process defenses (v2.11.0):</strong> 120 req/min global per-IP rate limit, 15/5m login limit, 3/hr registration limit, 15-min automatic temp flood blocks, 64 concurrent request cap (<code>503</code> under flood), 15s slowloris timeout, 16 KB cap on non-blob JSON bodies, max 25 pending users, strict path/dotfile traversal checks, HSTS + strict CSP + Permissions-Policy headers, and zero leaked tracebacks.</li>
             <li><strong>Edge DDoS protection (recommended):</strong> No home-PC app alone can stop a huge volumetric flood. In <strong>Cloudflare Dashboard → Security</strong>, turn on <strong>Bot Fight Mode</strong>, set <strong>Security Level: Medium/High</strong>, and add a free <strong>WAF Rate Limiting rule</strong> (e.g., block IPs exceeding 60 req/10s on <code>/sync/v1/auth/*</code>).</li>
             <li>After creating your admin account, set <code>SYNC_NO_AUTO_FIRST_ADMIN=1</code> and <code>SYNC_TRUST_PROXY=1</code>.</li>
             <li>Back up <code>data/sync_server.db</code> regularly (it contains only encrypted blobs &amp; metadata).</li>
@@ -785,7 +853,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v2.10.2</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v2.11.0</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -801,7 +869,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v2.10.2 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v2.11.0 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

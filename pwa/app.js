@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.10.2";
+  const PWA_VERSION = "4.11.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1104,6 +1104,135 @@
           area.innerHTML = `<div class="m-banner err" style="font-size:12px">${esc(err.message)}</div>`;
         }
       };
+    };
+  }
+
+  function openResetKeyArchiveSheet() {
+    openSheet(`
+      <h3>♻ Forgot Passphrase &amp; Recovery Key?</h3>
+      <div class="m-banner warn" style="font-size:12px;line-height:1.45">
+        <strong>Your old data is NOT destroyed on the server.</strong> The sync server will move your existing encrypted revisions, backups, attachments, and old keystore safely into <code>data/forgotten_vaults/</code> — so if you ever remember your passphrase or find your 24-word recovery key, it's still preserved.
+      </div>
+      <div class="m-muted" style="font-size:12px">This keeps your exact same username &amp; login password, wipes this phone's locked cache, and lets you create a brand-new encryption passphrase &amp; 24-word recovery key immediately.</div>
+      <form id="m-reset-key-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label for="mrk-confirm">Type <code>RESET KEY</code> to confirm</label><input class="m-input" id="mrk-confirm" name="confirm_text" required autocomplete="off" autocapitalize="characters" placeholder="RESET KEY" /></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mrk-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary" id="mrk-go">Archive &amp; Start Fresh</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("mrk-cancel").onclick = closeSheet;
+    document.getElementById("m-reset-key-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const confirm_text = (e.target.confirm_text.value || "").trim().toUpperCase();
+      if (confirm_text !== "RESET KEY") { toast('Type "RESET KEY" exactly to continue.', true); return; }
+      const goBtn = document.getElementById("mrk-go");
+      goBtn.disabled = true; goBtn.textContent = "Archiving…";
+      try {
+        const res = await api("/sync/v1/keystore/reset-archive", {
+          method: "POST",
+          body: JSON.stringify({ confirm_text: "RESET KEY", reason: "mobile_forgotten_passphrase" }),
+        });
+        Crypto.lock();
+        if (Store.clearEncryptedSnapshot) await Store.clearEncryptedSnapshot().catch(() => {});
+        if (Store.clearDeviceKey) await Store.clearDeviceKey().catch(() => {});
+        if (Store.clearSyncQueue) await Store.clearSyncQueue().catch(() => {});
+        state.snapshot = null;
+        state.pendingQueue = [];
+        state.dirty = false;
+        state.localRev = 0;
+        state.keystoreExists = false;
+        state.keystore = null;
+        state.unlockMode = "pass";
+        state.unlockErr = "";
+        state.screen = "unlock";
+        closeSheet();
+        toast(`Archived ${res.archived_blobs || 0} rev(s) into forgotten_vaults/. Create your new passphrase!`);
+        render();
+      } catch (err) {
+        goBtn.disabled = false; goBtn.textContent = "Archive & Start Fresh";
+        toast(err.message, true);
+      }
+    };
+  }
+
+  function openWipeLocalSheet() {
+    openSheet(`
+      <h3>🗑 Wipe Local Phone Data Only</h3>
+      <div class="m-muted" style="font-size:12.5px">Clears this phone's encrypted snapshot, offline queue, saved keys, and preferences. Your sync server account and synced data stay completely untouched.</div>
+      <form id="m-wipe-local-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label for="mwl-confirm">Type <code>WIPE LOCAL</code> to confirm</label><input class="m-input" id="mwl-confirm" name="confirm_text" required autocomplete="off" autocapitalize="characters" placeholder="WIPE LOCAL" /></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mwl-cancel">Cancel</button>
+          <button type="submit" class="m-btn danger">Wipe This Phone</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("mwl-cancel").onclick = closeSheet;
+    document.getElementById("m-wipe-local-form").onsubmit = async (e) => {
+      e.preventDefault();
+      if ((e.target.confirm_text.value || "").trim().toUpperCase() !== "WIPE LOCAL") { toast('Type "WIPE LOCAL" exactly.', true); return; }
+      Crypto.lock();
+      await Store.wipeAll().catch(() => {});
+      try { Object.keys(localStorage).filter((k) => k.startsWith("ll_m_")).forEach((k) => localStorage.removeItem(k)); } catch {}
+      try { if ("caches" in window) { const ks = await caches.keys(); await Promise.all(ks.filter((k) => k.startsWith("lifeledger-mobile-")).map((k) => caches.delete(k))); } } catch {}
+      state.auth = null; state.snapshot = null; state.dirty = false; state.localRev = 0; state.pendingQueue = []; state.screen = "auth";
+      closeSheet();
+      toast("Local phone data completely wiped ✓");
+      render();
+    };
+  }
+
+  function openDeleteAccountSheet() {
+    const uname = (state.auth && state.auth.username) || "";
+    openSheet(`
+      <h3>⚠ Delete Account &amp; Wipe All Data</h3>
+      <div class="m-banner err" style="font-size:12px;line-height:1.45">
+        <strong>Permanent &amp; Irreversible:</strong> Deletes your account, sessions, keystore, encrypted sync revisions, cloud backups, and attachments on the server, verifies <strong>0 rows remain</strong>, and wipes all local data from this phone.
+      </div>
+      <form id="m-del-acct-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label for="mda-pw">Current Account Password</label><input class="m-input" id="mda-pw" type="password" name="password" required autocomplete="current-password" placeholder="Enter your account password" /></div>
+        <div class="m-field"><label for="mda-user">Confirm Exact Username (<code>${esc(uname)}</code>)</label><input class="m-input" id="mda-user" type="text" name="confirm_username" required autocomplete="off" autocapitalize="none" placeholder="${esc(uname)}" /></div>
+        <div class="m-field"><label for="mda-confirm">Type <code>DELETE MY ACCOUNT</code></label><input class="m-input" id="mda-confirm" type="text" name="confirm_text" required autocomplete="off" autocapitalize="characters" placeholder="DELETE MY ACCOUNT" /></div>
+        <label class="m-toggle-row" for="mda-arch"><input type="checkbox" class="m-row-check" id="mda-arch" name="include_archives" checked /><span>Also permanently delete any <code>forgotten_vaults/</code> archives</span></label>
+        <label class="m-toggle-row" for="mda-ack"><input type="checkbox" class="m-row-check" id="mda-ack" required /><span>I understand my data will be permanently wiped and cannot be recovered.</span></label>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mda-cancel">Cancel</button>
+          <button type="submit" class="m-btn danger" id="mda-go">Permanently Delete</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("mda-cancel").onclick = closeSheet;
+    document.getElementById("m-del-acct-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const goBtn = document.getElementById("mda-go");
+      goBtn.disabled = true; goBtn.textContent = "Wiping…";
+      try {
+        const res = await api("/sync/v1/me/delete", {
+          method: "POST",
+          body: JSON.stringify({
+            password: f.password.value,
+            confirm_username: f.confirm_username.value.trim(),
+            confirm_text: f.confirm_text.value.trim(),
+            include_archives: Boolean(f.include_archives && f.include_archives.checked),
+          }),
+        });
+        Crypto.lock();
+        await Store.wipeAll().catch(() => {});
+        try { Object.keys(localStorage).filter((k) => k.startsWith("ll_m_")).forEach((k) => localStorage.removeItem(k)); } catch {}
+        try { if ("caches" in window) { const ks = await caches.keys(); await Promise.all(ks.filter((k) => k.startsWith("lifeledger-mobile-")).map((k) => caches.delete(k))); } } catch {}
+        state.auth = null; state.snapshot = null; state.dirty = false; state.localRev = 0; state.pendingQueue = [];
+        state.authMsg = `Account "${res.deleted_username}" permanently deleted. Verified 0 rows remaining on server & device wiped.`;
+        state.authErr = "";
+        state.screen = "auth";
+        closeSheet();
+        render();
+      } catch (err) {
+        goBtn.disabled = false; goBtn.textContent = "Permanently Delete";
+        toast(err.message, true);
+      }
     };
   }
 
@@ -3252,6 +3381,7 @@
             <button type="submit" class="m-btn primary" id="m-unlock-btn">${needCreate ? "Create Key & Unlock" : isRecover ? "Recover & Unlock" : "Unlock LifeLedger"}</button>
           </form>
           <button type="button" class="m-btn sm" id="m-unlock-signout">Sign Out / Switch Account</button>
+          ${!needCreate ? `<button type="button" class="m-btn danger sm" id="btn-uk-reset-vault" style="width:100%">Forgot both? Archive Old Data &amp; Start Fresh</button>` : ""}
         </div>
         <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong></div>
       </div>
@@ -6306,7 +6436,10 @@
             <button type="button" class="m-btn sm" id="btn-more-lock">🔒 Lock App</button>
           </div>
           <button type="button" class="m-btn sm" id="btn-more-recgen" style="width:100%">🛟 Generate New Recovery Key (Password)</button>
+          <button type="button" class="m-btn sm" id="btn-more-reset-key" style="width:100%;color:var(--amber);border-color:rgba(245,185,66,0.45)">♻ Reset Key (Archive Old to forgotten_vaults/)</button>
           <button type="button" class="m-btn danger sm" id="btn-more-forget">Sign Out &amp; Forget Device</button>
+          <button type="button" class="m-btn danger sm" id="btn-more-wipe-local">🗑 Wipe Local Phone Data Only</button>
+          <button type="button" class="m-btn danger sm" id="btn-more-del-account">⚠ Delete Account &amp; Wipe Sync Data</button>
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>🛡 Lockdown Ledger</span>${(() => {
@@ -6400,7 +6533,11 @@
             <button type="button" class="m-btn sm" id="btn-adv-clear-q">Clear Sync Queue</button>
             <button type="button" class="m-btn danger sm" id="btn-adv-reset-prefs">Reset Preferences</button>
           </div>
-          <div class="m-muted" style="font-size:11px">Resetting preferences restores UI/display toggles only — your encrypted data &amp; sign-in stay completely untouched.</div>
+          <div class="m-btn-row" style="margin-top:6px">
+            <button type="button" class="m-btn sm" id="btn-adv-reset-key" style="color:var(--amber);border-color:rgba(245,185,66,0.45)">♻ Reset Key &amp; Archive</button>
+            <button type="button" class="m-btn danger sm" id="btn-adv-del-account">⚠ Delete Account</button>
+          </div>
+          <div class="m-muted" style="font-size:11px">Resetting preferences restores UI/display toggles only. <strong>Reset Key</strong> moves old locked sync data into <code>forgotten_vaults/</code> on the server so you can start fresh on this same account.</div>
         </div>`;
     }
 
@@ -7370,6 +7507,9 @@
       if (target.closest("#btn-open-dev-mode")) { openDevModeSheet(); return; }
       if (target.closest("#btn-more-sync")) { syncNow(); return; }
       if (target.closest("#btn-more-recgen")) { openRegenerateRecoverySheet(); return; }
+      if (target.closest("#btn-uk-reset-vault") || target.closest("#btn-more-reset-key") || target.closest("#btn-adv-reset-key")) { openResetKeyArchiveSheet(); return; }
+      if (target.closest("#btn-more-wipe-local")) { openWipeLocalSheet(); return; }
+      if (target.closest("#btn-more-del-account") || target.closest("#btn-adv-del-account")) { openDeleteAccountSheet(); return; }
       if (target.closest("#btn-help-open-imp")) { openImportHubSheet(); return; }
       if (target.closest("#btn-reset-colors")) { try { localStorage.removeItem("ll_m_colors"); } catch {} applyAppearancePrefs(); toast("Colors reset to theme."); render(); return; }
       if (target.closest("#btn-m-save-studio")) {
