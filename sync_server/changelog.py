@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.8.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.8.0 — Bundle Mobile PWA v6.8.0 (My Data & Storage Page) & Windows Git Auto-Install",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.8.0 (/m/) featuring the new 'My Data & Storage' page for ALL users (even non-admins) showing exact IndexedDB / Cache Storage / localStorage / Sync Server locations, category & table breakdowns, backup count + export history, and safe draft/cache cleanup.",
+            "Added Windows Git CLI path detection, CREATE_NO_WINDOW flags, 1-click winget 'Auto-Install Git (Windows)' button (POST /sync/v1/admin/updates/install-git), and step-by-step Windows Git setup guide in the Admin Updater.",
+            "Paired with Finance_manager v6.8.0.",
+        ],
+    },
+    {
         "version": "4.7.0",
         "date": "2026-12-23",
         "channel": "release",

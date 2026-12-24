@@ -281,6 +281,7 @@ from .updater import (
     checkout_commit,
     get_updater_status,
     init_git_repo,
+    install_git_cli,
     pull_latest,
     reset_local_code,
     safe_backup_db,
@@ -2204,6 +2205,8 @@ def make_handler(
                     try:
                         if sub == "git-init":
                             res = init_git_repo(store, branch=str(body.get("branch") or ""))
+                        elif sub == "install-git":
+                            res = install_git_cli()
                         elif sub == "git-pull":
                             res = pull_latest(store, branch=str(body.get("branch") or ""), force_clean=bool(body.get("force_clean")))
                         elif sub == "git-clean":

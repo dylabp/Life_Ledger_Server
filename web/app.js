@@ -348,6 +348,8 @@
     const meta = el("upd-git-meta");
     el("btn-upd-git-pull").classList.toggle("hidden", !u.is_git_repo);
     el("btn-upd-git-init").classList.toggle("hidden", !(u.git_available && !u.is_git_repo));
+    el("btn-upd-install-git").classList.toggle("hidden", Boolean(u.git_available));
+    el("upd-git-guide").classList.toggle("hidden", Boolean(u.git_available));
     el("btn-upd-git-clean").classList.toggle("hidden", !(u.is_git_repo && u.dirty));
 
     if (u.in_docker) {
@@ -1232,6 +1234,17 @@
     const r = await api("POST", "/sync/v1/admin/updates/git-pull", { branch: br, force_clean: isDirty || isSwitch });
     if (!r.ok) return showAlert(r.data.error || "Git update failed.", "danger");
     showAlert(r.data.message || "Updated via Git!", "secure");
+    loadUpdaterStatus(false);
+  });
+  el("btn-upd-install-git").addEventListener("click", async () => {
+    const btn = el("btn-upd-install-git");
+    btn.disabled = true;
+    btn.textContent = "Installing Git…";
+    showAlert("Running winget install Git.Git (may take 30–90 seconds)…", "info");
+    const r = await api("POST", "/sync/v1/admin/updates/install-git", {});
+    btn.disabled = false;
+    btn.textContent = "⬇ Auto-Install Git (Windows)";
+    showAlert((r.data && (r.data.message || r.data.error)) || "Git install finished.", (r.ok && r.data && r.data.ok) ? "secure" : "warn");
     loadUpdaterStatus(false);
   });
   el("btn-upd-git-init").addEventListener("click", async () => {

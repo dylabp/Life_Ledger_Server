@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.7.0";
+  const PWA_VERSION = "6.8.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -817,7 +817,7 @@
   }
 
   function ensureValidTab() {
-    if (["data", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
+    if (["data", "mydata", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -1227,8 +1227,17 @@
           Store.setAuth(state.auth).catch(() => {});
         }
       } catch {}
+      try {
+        const bks = await api("/sync/v1/backups");
+        state.cloudBackupsCount = Array.isArray(bks && bks.backups) ? bks.backups.length : 0;
+        state.cloudMaxBackups = bks && bks.max_backups != null ? Number(bks.max_backups) : 3;
+      } catch {}
+      try {
+        const rvs = await api("/sync/v1/blobs");
+        state.cloudRevsCount = Array.isArray(rvs && rvs.blobs) ? rvs.blobs.length : (rvs && rvs.count != null ? Number(rvs.count) : null);
+      } catch {}
     }
-    if (state.screen === "app" && state.tab === "analytics") render();
+    if (state.screen === "app" && (state.tab === "analytics" || state.tab === "mydata")) render();
   }
 
   async function pullLatestFromServer({ force = false, silent = false } = {}) {
@@ -1382,14 +1391,23 @@
 
   function exportDecryptedBackup() {
     if (!state.snapshot) { toast("No snapshot loaded yet.", true); return; }
-    const blob = new Blob([JSON.stringify(state.snapshot, null, 2)], { type: "application/json" });
+    const jsonStr = JSON.stringify(state.snapshot, null, 2);
+    const blob = new Blob([jsonStr], { type: "application/json" });
+    const fname = `lifeledger-mobile-backup-${todayISO()}.json`;
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `lifeledger-mobile-backup-${todayISO()}.json`;
+    a.download = fname;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-    savePref("last_backup_at", new Date().toISOString());
+    const nowIso = new Date().toISOString();
+    savePref("last_backup_at", nowIso);
     savePref("backup_snooze_until", "0");
+    try {
+      const log = readJsonPref("backup_log", []);
+      const rowCount = Object.values((state.snapshot && state.snapshot.tables) || {}).reduce((s, arr) => s + (Array.isArray(arr) ? arr.length : 0), 0);
+      log.unshift({ at: nowIso, name: fname, bytes: blob.size || jsonStr.length, rows: rowCount });
+      saveJsonPref("backup_log", log.slice(0, 30));
+    } catch {}
     toast("Exported offline JSON backup ✓");
     if (state.screen === "app") safeBgRender();
   }
@@ -6151,7 +6169,7 @@
       wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
       run_shoes: "Shoes", run_pbs: "Run PBs", data: "All Categories",
-      analytics: "Analytics", everything: "Everything",
+      analytics: "Analytics", mydata: "My Data & Storage", everything: "Everything",
     };
     return map[t] || "LifeLedger";
   }
@@ -8973,6 +8991,11 @@
     if (sub === "data") {
       return `${backToMore}
         <div class="m-menu-group">
+          <button type="button" class="m-menu-row" id="btn-open-mydata">
+            <span class="m-menu-ico">💽</span>
+            <span class="m-menu-main"><div class="m-menu-title">My Data &amp; Storage</div><div class="m-menu-sub">Breakdown, cache locations, backups &amp; cloud quota</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
           ${!isTabDisabled("data") ? `<button type="button" class="m-menu-row" id="btn-open-all-data">
             <span class="m-menu-ico">🗂</span>
             <span class="m-menu-main"><div class="m-menu-title">All Categories</div><div class="m-menu-sub">Browse accounts, school, vehicles, work &amp; more</div></span>
@@ -9974,6 +9997,7 @@
         items: [
           { ico: "🔐", title: "Safe & Vault", sub: "Encrypted notes, docs & warranties", attr: 'data-more-open-vault="safe"', kws: "safe vault encrypted documents ids warranties" },
           { ico: "🔑", title: "Passwords", sub: "Encrypted login manager", attr: 'data-more-open-vault="password"', kws: "passwords logins vault keychain" },
+          { ico: "💽", title: "My Data & Storage", sub: "Exact breakdown, cache locations, backups & quota", attr: 'data-m-tab="mydata"', kws: "my data storage cache indexeddb localstorage backups quota space breakdown" },
           !isTabDisabled("analytics") && { ico: "📊", title: "Analytics & Insights", sub: "Charts, trends & storage usage", attr: 'data-m-tab="analytics"', kws: "analytics charts reports trends storage" },
           { ico: "🗂", title: "Data & CSV Imports", sub: "Browse tables & import files", attr: 'data-more-sub="data"', kws: "data import csv json backup udisc stride" },
           isDevEverythingTabEnabled() && !isTabDisabled("everything") && { ico: "∞", title: "Everything Archive", sub: "Search across all records", attr: 'data-m-tab="everything"', kws: "everything all records search archive" },
@@ -10976,6 +11000,32 @@
     };
   }
 
+  function renderMyDataTab() {
+    if (!Analytics || !Analytics.renderDataStoragePage) return `<div class="m-card"><div class="m-muted">Storage module missing — reload app.</div></div>`;
+    return Analytics.renderDataStoragePage({
+      esc,
+      snapshot: state.snapshot,
+      localRev: state.localRev,
+      dirty: state.dirty,
+      pendingQueue: state.pendingQueue,
+      connState: state.connState,
+      heartbeatMs: state.heartbeatMs,
+      offlineCacheReady: state.offlineCacheReady,
+      storageInfo: state.storageInfo,
+      meUsage: state.meUsage,
+      cacheStats: state.cacheStats,
+      backupLog: readJsonPref("backup_log", []),
+      serverUrl: (state.auth && state.auth.server_url) || window.location.origin,
+      authUser: state.auth && state.auth.username,
+      authRole: (state.meUsage && state.meUsage.role) || (state.auth && state.auth.role) || "user",
+      lastSyncAt: state.auth && state.auth.last_sync_at,
+      cloudBackupsCount: state.cloudBackupsCount,
+      cloudMaxBackups: state.cloudMaxBackups,
+      cloudRevsCount: state.cloudRevsCount,
+      showAllTables: Boolean(state.mdShowAllTables),
+    });
+  }
+
   function renderAnalyticsTab() {
     if (!Analytics) return `<div class="m-card"><div class="m-muted">Analytics module missing — reload app.</div></div>`;
     return Analytics.render({
@@ -11048,6 +11098,7 @@
         : t === "divisions" ? renderDivisionsTab()
         : t === "everything" ? renderEverythingTab()
         : t === "data" ? renderAllDataTab()
+        : t === "mydata" ? renderMyDataTab()
         : t === "analytics" ? renderAnalyticsTab()
         : t === "shopping" ? renderShoppingTab()
         : t === "bills" ? renderBillsTab()
@@ -11062,7 +11113,7 @@
         : t.startsWith("run_") ? renderRunningTab(t)
         : t === "more" ? renderMoreTab()
         : renderTodayTab();
-      const hideFab = ["more", "everything", "data", "analytics"].includes(t);
+      const hideFab = ["more", "everything", "data", "mydata", "analytics"].includes(t);
       const inBottomBar = getActiveNavTabs(state.focus).some(([k]) => k === t);
       const needsBackBar = !inBottomBar;
       const backLabel = state.prevTab === "more" ? "‹ More" : state.prevTab === "divisions" ? "‹ Home" : "‹ Back";
@@ -12453,6 +12504,31 @@
     if (bannerRetry) bannerRetry.onclick = async () => { await fetchHealth(); if (state.connState === "online") await syncNow(); render(); };
     const srvNotifDis = document.getElementById("btn-srv-notif-dismiss");
     if (srvNotifDis) srvNotifDis.onclick = () => { if (state.srvNotifBanner) markSrvNotifSeen(state.srvNotifBanner.id); state.srvNotifBanner = null; render(); };
+    const openMyData = document.getElementById("btn-open-mydata");
+    if (openMyData) openMyData.onclick = () => { state.prevTab = state.tab; state.tab = "mydata"; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); };
+    const mdRef = document.getElementById("btn-md-refresh");
+    if (mdRef) mdRef.onclick = async () => { await fetchHealth(); await loadAnalyticsUsage(); toast("Storage stats refreshed ✓"); };
+    const mdBak = document.getElementById("btn-md-backup");
+    if (mdBak) mdBak.onclick = () => requireBioScope("exports", "JSON Export", exportDecryptedBackup);
+    const mdSync = document.getElementById("btn-md-sync");
+    if (mdSync) mdSync.onclick = () => syncNow();
+    const mdToggle = document.getElementById("btn-md-toggle-empty");
+    if (mdToggle) mdToggle.onclick = () => { state.mdShowAllTables = !state.mdShowAllTables; render(); };
+    const mdOpenData = document.getElementById("btn-md-open-data");
+    if (mdOpenData) mdOpenData.onclick = () => { state.prevTab = "mydata"; state.tab = "data"; render(); window.scrollTo(0, 0); };
+    const mdOpenAn = document.getElementById("btn-md-open-analytics");
+    if (mdOpenAn) mdOpenAn.onclick = () => { state.prevTab = "mydata"; state.tab = "analytics"; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); };
+    const mdClearDrafts = document.getElementById("btn-md-clear-drafts");
+    if (mdClearDrafts) mdClearDrafts.onclick = () => {
+      let cleared = 0;
+      try {
+        Object.keys(localStorage).forEach((k) => {
+          if (k.startsWith("ll_m_draft_") || k.startsWith("ll_m_tmp_")) { localStorage.removeItem(k); cleared++; }
+        });
+      } catch {}
+      toast(cleared ? `Cleared ${cleared} temporary draft/cache item(s) ✓` : "No temporary drafts to clear ✓");
+      render();
+    };
     const openAllData = document.getElementById("btn-open-all-data");
     if (openAllData) openAllData.onclick = () => { state.prevTab = state.tab; state.tab = "data"; render(); window.scrollTo(0, 0); };
     const goAnalytics = () => requireBioScope("analytics", "Analytics & Storage", () => { state.prevTab = state.tab; state.tab = "analytics"; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); });

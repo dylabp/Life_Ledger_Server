@@ -55,20 +55,68 @@ SKIP_SUFFIXES = (".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".log", ".p
 EXEC_FILES = {"run-server.sh", "setup-admin.sh"}
 
 
+def _find_git_bin() -> str | None:
+    """Locate git CLI even on Windows when PATH hasn't refreshed after installation."""
+    found = shutil.which("git")
+    if found:
+        return found
+    if os.name == "nt":
+        for c in (
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "cmd" / "git.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "git.exe",
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Git" / "cmd" / "git.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Git" / "cmd" / "git.exe",
+            Path(os.environ.get("USERPROFILE", "")) / "scoop" / "apps" / "git" / "current" / "cmd" / "git.exe",
+        ):
+            if c and c.is_file():
+                return str(c)
+    return None
+
+
 def _git(args: list[str], timeout: int = 25) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [
-            "git",
-            "-c", "safe.directory=*",
-            "-c", "core.fileMode=false",
-            "-c", "core.autocrlf=false",
-            *args,
-        ],
+    git_bin = _find_git_bin() or "git"
+    kw: dict[str, Any] = dict(
         cwd=str(PROJECT_ROOT),
         capture_output=True,
         text=True,
         timeout=timeout,
     )
+    if os.name == "nt":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    return subprocess.run(
+        [
+            git_bin,
+            "-c", "safe.directory=*",
+            "-c", "core.fileMode=false",
+            "-c", "core.autocrlf=false",
+            *args,
+        ],
+        **kw,
+    )
+
+
+def install_git_cli() -> dict[str, Any]:
+    """Best-effort auto-install of Git CLI on Windows (winget)."""
+    existing = _find_git_bin()
+    if existing:
+        return {"ok": True, "already_installed": True, "git_path": existing, "message": f"Git CLI is already installed ({existing})."}
+    if os.name != "nt":
+        return {"ok": False, "message": "Auto-install is for Windows (winget). On Linux run 'sudo pacman -S git' or 'sudo apt install git'."}
+    winget = shutil.which("winget")
+    if not winget:
+        return {"ok": False, "message": "winget not found. Download Git from https://git-scm.com/download/win, install with defaults, and restart the server."}
+    try:
+        res = subprocess.run(
+            [winget, "install", "--id", "Git.Git", "-e", "--source", "winget", "--accept-package-agreements", "--accept-source-agreements", "--silent"],
+            capture_output=True, text=True, timeout=240,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+        )
+    except Exception as exc:
+        return {"ok": False, "message": f"Could not run winget: {exc}"}
+    found = _find_git_bin()
+    if found:
+        return {"ok": True, "git_path": found, "message": f"Git CLI installed at {found}! Click Connect to GitHub to link this server folder."}
+    return {"ok": False, "message": f"winget exited ({res.returncode}) before git.exe appeared. Restart the server or install from https://git-scm.com/download/win."}
 
 
 def _short_git_err(res: subprocess.CompletedProcess[str], fallback: str) -> str:
@@ -246,7 +294,7 @@ def _collect_branch_tips(active_branch: str) -> list[dict[str, Any]]:
 
 
 def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20, target_branch: str = "") -> dict[str, Any]:
-    git_bin = shutil.which("git")
+    git_bin = _find_git_bin()
     in_docker = Path("/.dockerenv").exists()
     req_target = normalize_branch(target_branch)
     if req_target and req_target not in ALLOWED_BRANCHES:
@@ -263,6 +311,9 @@ def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20, t
         "diverged": False,
         "in_docker": in_docker,
         "git_available": bool(git_bin),
+        "git_path": git_bin or "",
+        "is_windows": os.name == "nt",
+        "winget_available": bool(shutil.which("winget")) if os.name == "nt" else False,
         "is_git_repo": False,
         "can_connect_git": bool(git_bin),
         "can_direct_cloud": True,
@@ -386,7 +437,7 @@ def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20, t
 
 
 def reset_local_code(store: SyncStore) -> dict[str, Any]:
-    if not shutil.which("git") or not _is_git_repo():
+    if not _find_git_bin() or not _is_git_repo():
         raise RuntimeError("Git repository is not available in this folder.")
     backup_file = safe_backup_db(store, "pre-code-reset")
     _clear_pycache()
@@ -406,7 +457,7 @@ def init_git_repo(store: SyncStore, branch: str = "") -> dict[str, Any]:
     req_br = normalize_branch(branch)
     if req_br and req_br not in ALLOWED_BRANCHES:
         raise ValueError(f"Unsupported branch '{req_br}'. Allowed: {', '.join(ALLOWED_BRANCHES)}.")
-    if not shutil.which("git"):
+    if not _find_git_bin():
         raise RuntimeError("Git CLI is not installed. Use Direct Cloud Update or ZIP Package instead.")
 
     backup_file = safe_backup_db(store, "pre-git-connect")
@@ -446,7 +497,7 @@ def init_git_repo(store: SyncStore, branch: str = "") -> dict[str, Any]:
 
 
 def pull_latest(store: SyncStore, branch: str = "", force_clean: bool = False) -> dict[str, Any]:
-    if not shutil.which("git") or not _is_git_repo():
+    if not _find_git_bin() or not _is_git_repo():
         raise RuntimeError("Git repository is not available in this folder.")
     req_br = normalize_branch(branch)
     if req_br and req_br not in ALLOWED_BRANCHES:
@@ -505,7 +556,7 @@ def checkout_commit(store: SyncStore, sha: str, force_clean: bool = False) -> di
     s = (sha or "").strip()
     if not SHA_RE.match(s):
         raise ValueError("Invalid commit hash.")
-    if not shutil.which("git") or not _is_git_repo():
+    if not _find_git_bin() or not _is_git_repo():
         raise RuntimeError("Git repository is not available in this folder.")
     backup_file = safe_backup_db(store, "pre-rollback")
     _prepare_clean_worktree(force_clean=force_clean)

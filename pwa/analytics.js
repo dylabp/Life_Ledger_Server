@@ -540,11 +540,223 @@
     `;
   }
 
+  function computeLocalStorageBreakdown() {
+    const groups = {
+      prefs: { label: "App Prefs & Themes", bytes: 0, count: 0 },
+      drafts: { label: "Form Drafts", bytes: 0, count: 0 },
+      backups: { label: "Backup History Log", bytes: 0, count: 0 },
+      mail: { label: "Cached Mail", bytes: 0, count: 0 },
+      other: { label: "Other App Keys", bytes: 0, count: 0 },
+    };
+    let totalBytes = 0;
+    let appBytes = 0;
+    let keyCount = 0;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || "";
+        const v = localStorage.getItem(k) || "";
+        const sz = (k.length + v.length) * 2;
+        totalBytes += sz;
+        if (k.startsWith("ll_m_")) {
+          appBytes += sz;
+          keyCount++;
+          if (k.startsWith("ll_m_draft_")) { groups.drafts.bytes += sz; groups.drafts.count++; }
+          else if (k === "ll_m_backup_log" || k === "ll_m_last_backup_at") { groups.backups.bytes += sz; groups.backups.count++; }
+          else if (k.includes("mail")) { groups.mail.bytes += sz; groups.mail.count++; }
+          else if (["ll_m_theme", "ll_m_theme_mode", "ll_m_focus", "ll_m_mode", "ll_m_density", "ll_m_font_scale", "ll_m_app_layout", "ll_m_mobile_layout", "ll_m_colors"].includes(k)) { groups.prefs.bytes += sz; groups.prefs.count++; }
+          else { groups.other.bytes += sz; groups.other.count++; }
+        }
+      }
+    } catch {}
+    return { totalBytes, appBytes, keyCount, groups };
+  }
+
+  function domainForTable(name) {
+    const n = String(name || "").toLowerCase();
+    if (/account|transaction|budget|goal|subscription|bill|holding|invest|credit|retirement|401k|ira|tax|debt|loan|paystub|spark|gig|shopping/.test(n)) return "finance";
+    if (/checkin|wellness|med|sleep|water|habit|routine|mood|journal|weight/.test(n)) return "wellness";
+    if (/disc|run|workout|shoe|course|gps|garmin/.test(n)) return "fitness";
+    if (/work|shift|school|class|assignment|exam|grade|vehicle|car|maint|mileage|calendar|event|task|note/.test(n)) return "life";
+    if (/vault|password|lockdown|mail|email|security|totp|recovery/.test(n)) return "security";
+    return "other";
+  }
+
+  function renderDataStoragePage(ctx) {
+    const {
+      esc, snapshot, localRev, dirty, pendingQueue, connState, heartbeatMs,
+      offlineCacheReady, storageInfo, meUsage, cacheStats, backupLog,
+      serverUrl, authUser, authRole, lastSyncAt, cloudBackupsCount, cloudMaxBackups,
+      cloudRevsCount, showAllTables,
+    } = ctx;
+    const sizes = computeTableSizes(snapshot);
+    const ls = computeLocalStorageBreakdown();
+    const bLog = Array.isArray(backupLog) ? backupLog : [];
+
+    const domainMeta = {
+      finance: { label: "Finance & Bills", color: "#00c805", bytes: 0, rows: 0 },
+      wellness: { label: "Daily & Wellness", color: "#38bdf8", bytes: 0, rows: 0 },
+      fitness: { label: "Fitness & Disc Golf", color: "#f59e0b", bytes: 0, rows: 0 },
+      life: { label: "Work, School & Life", color: "#a78bfa", bytes: 0, rows: 0 },
+      security: { label: "Vault, Security & Mail", color: "#ec4899", bytes: 0, rows: 0 },
+      other: { label: "Settings & Other", color: "#64748b", bytes: 0, rows: 0 },
+    };
+    sizes.tables.forEach((t) => {
+      const dm = domainMeta[domainForTable(t.name)] || domainMeta.other;
+      dm.bytes += t.bytes;
+      dm.rows += t.rows;
+    });
+    const domains = Object.values(domainMeta).filter((d) => d.bytes > 0 || d.rows > 0);
+    const totalDomBytes = Math.max(1, domains.reduce((s, d) => s + d.bytes, 0));
+
+    const srvUsed = meUsage ? Number(meUsage.storage_bytes || 0) : null;
+    const srvQuota = meUsage ? Number(meUsage.quota_bytes || 0) : null;
+    const srvPct = srvQuota > 0 && srvUsed !== null ? Math.min(100, Math.round((srvUsed / srvQuota) * 1000) / 10) : 0;
+    const srvBarCol = srvPct >= 90 ? "var(--red)" : srvPct >= 75 ? "var(--amber)" : "var(--green)";
+
+    const devUsed = storageInfo && storageInfo.usage != null ? Number(storageInfo.usage) : null;
+    const devQuota = storageInfo && storageInfo.quota != null ? Number(storageInfo.quota) : null;
+    const devPct = devQuota > 0 && devUsed !== null ? Math.min(100, Math.round((devUsed / devQuota) * 1000) / 10) : 0;
+
+    const connPill = connState === "online"
+      ? `<span class="m-pill green">Online${heartbeatMs ? ` ${heartbeatMs}ms` : ""}</span>`
+      : connState === "offline"
+      ? `<span class="m-pill amber">Offline</span>`
+      : connState === "server_down"
+      ? `<span class="m-pill red">Server Down</span>`
+      : `<span class="m-pill neutral">Local Only</span>`;
+
+    const allTbls = showAllTables ? sizes.tables : sizes.tables.filter((t) => t.rows > 0);
+    const maxTblBytes = Math.max(1, ...sizes.tables.map((t) => t.bytes));
+
+    return `
+      <div class="m-card m-card-hero">
+        <div class="m-card-title"><span>💽 My Data &amp; Storage</span>${connPill}</div>
+        <div class="m-muted" style="font-size:12px">Complete breakdown of what is saved, where it lives on this device &amp; server, and your backup history. Available to all users.</div>
+        <div class="m-kpi-grid-3">
+          <div class="m-kpi-mini"><span>Snapshot</span><strong>${fmtBytes(sizes.totalJsonBytes)}</strong></div>
+          <div class="m-kpi-mini"><span>Total Rows</span><strong>${sizes.totalRows.toLocaleString()}</strong></div>
+          <div class="m-kpi-mini"><span>Tables</span><strong>${sizes.activeTables}/${sizes.totalTables}</strong></div>
+          <div class="m-kpi-mini"><span>Local Backups</span><strong>${bLog.length}</strong></div>
+          <div class="m-kpi-mini"><span>Cache Files</span><strong>${cacheStats ? `${cacheStats.entryCount} (${fmtBytes(cacheStats.totalBytes)})` : "—"}</strong></div>
+          <div class="m-kpi-mini"><span>Cloud Rev</span><strong>${authUser ? `r${Number((meUsage && meUsage.latest_rev) || localRev || 0)}` : "Local"}</strong></div>
+        </div>
+        <div class="m-btn-row" style="flex-wrap:wrap">
+          <button type="button" class="m-btn primary sm" id="btn-md-backup">⬇ Save Local Backup</button>
+          <button type="button" class="m-btn sm" id="btn-md-refresh">↻ Refresh Stats</button>
+          ${authUser ? `<button type="button" class="m-btn sm" id="btn-md-sync">☁ Sync Now</button>` : ""}
+        </div>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-title"><span>📍 Where Your Data Is Stored</span></div>
+        <div class="m-row" style="flex-direction:column;align-items:flex-start;gap:3px">
+          <div style="font-weight:700;font-size:13px">1. Encrypted Device Database (IndexedDB)</div>
+          <div class="m-row-sub">Store: <code>lifeledger_pwa</code> • Holds your encrypted snapshot (<strong>${fmtBytes(sizes.estBase64Bytes)}</strong> est. encrypted), keystore, and offline queue (<strong>${(pendingQueue || []).length}</strong> pending${dirty ? " • unsynced edits" : ""}).</div>
+          ${devUsed !== null ? `
+            <div style="width:100%;margin-top:4px">
+              <div class="m-an-meter-top" style="font-size:11.5px"><span>Browser Quota Used</span><span class="m-num">${fmtBytes(devUsed)}${devQuota ? ` / ${fmtBytes(devQuota)}` : ""} (${devPct}%)</span></div>
+              <div class="m-progress"><span style="width:${Math.max(devUsed > 0 ? 1 : 0, devPct)}%;background:var(--blue)"></span></div>
+            </div>
+            <div class="m-row-sub">Persistence: <strong>${storageInfo.persisted ? "Persisted ✓" : "Best-effort (browser may evict if disk is nearly full — keep offline backups!)"}</strong></div>
+          ` : `<div class="m-row-sub">Storage estimate unavailable on this browser.</div>`}
+        </div>
+
+        <div class="m-row" style="flex-direction:column;align-items:flex-start;gap:3px">
+          <div style="font-weight:700;font-size:13px">2. Offline App Shell Cache (Cache Storage)</div>
+          <div class="m-row-sub">Status: <strong>${offlineCacheReady ? "Ready Offline ✓" : "Pending"}</strong> • Cached files: <strong>${cacheStats ? cacheStats.entryCount : 0}</strong> (${cacheStats ? fmtBytes(cacheStats.totalBytes) : "—"})</div>
+          ${cacheStats && cacheStats.cacheNames.length ? `<div class="m-row-sub">Cache name(s): ${cacheStats.cacheNames.map((n) => `<code>${esc(n)}</code>`).join(", ")}</div>` : ""}
+        </div>
+
+        <div class="m-row" style="flex-direction:column;align-items:flex-start;gap:3px">
+          <div style="font-weight:700;font-size:13px">3. Local Browser Storage (localStorage)</div>
+          <div class="m-row-sub"><strong>${ls.keyCount}</strong> LifeLedger keys using <strong>${fmtBytes(ls.appBytes)}</strong> (total origin: ${fmtBytes(ls.totalBytes)})</div>
+          <div style="width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;font-size:11.5px;margin-top:3px">
+            ${Object.values(ls.groups).map((g) => `<div class="m-muted">${esc(g.label)}: <strong style="color:var(--text)">${g.count} (${fmtBytes(g.bytes)})</strong></div>`).join("")}
+          </div>
+          <div class="m-btn-row" style="margin-top:6px">
+            <button type="button" class="m-btn sm" id="btn-md-clear-drafts">🧹 Clear Safe Drafts &amp; Temp Cache</button>
+          </div>
+        </div>
+
+        <div class="m-row" style="flex-direction:column;align-items:flex-start;gap:3px;border-bottom:none">
+          <div style="font-weight:700;font-size:13px">4. Sync Server (E2EE Cloud)</div>
+          ${authUser ? `
+            <div class="m-row-sub">Server: <code>${esc(serverUrl || "Same Origin")}</code> • Account: <strong>${esc(authUser)}</strong> (${esc(authRole || "user")})</div>
+            <div class="m-row-sub">Last sync: <strong>${esc(lastSyncAt ? String(lastSyncAt).slice(0, 16).replace("T", " ") + " UTC" : "Not yet")}</strong> • Revisions: <strong>${cloudRevsCount != null ? cloudRevsCount : "—"}</strong> • Cloud backups: <strong>${cloudBackupsCount != null ? `${cloudBackupsCount}${cloudMaxBackups ? ` / ${cloudMaxBackups}` : ""}` : "—"}</strong></div>
+            ${meUsage && srvQuota !== null ? `
+              <div style="width:100%;margin-top:4px">
+                <div class="m-an-meter-top" style="font-size:11.5px"><span>Account Cloud Quota</span><span class="m-num">${fmtBytes(srvUsed)} / ${srvQuota > 0 ? fmtBytes(srvQuota) : "Unlimited"} (${srvPct}%)</span></div>
+                <div class="m-progress"><span style="width:${Math.max(srvUsed > 0 ? 1 : 0, srvPct)}%;background:${srvBarCol}"></span></div>
+              </div>
+            ` : ""}
+          ` : `<div class="m-row-sub"><em>Not signed in to a Sync Server — 100% of your data lives locally on this device.</em></div>`}
+        </div>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-title"><span>📊 Storage Breakdown by Category</span><span class="m-pill neutral">${fmtBytes(sizes.totalJsonBytes)}</span></div>
+        ${domains.length ? `
+          <div class="m-an-stack" style="margin-bottom:8px">
+            ${domains.map((d) => `<span style="width:${Math.max(1.5, (d.bytes / totalDomBytes) * 100).toFixed(1)}%;background:${d.color}" title="${esc(d.label)}: ${fmtBytes(d.bytes)}"></span>`).join("")}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            ${domains.sort((a, b) => b.bytes - a.bytes).map((d) => `
+              <div class="m-row" style="padding:5px 0">
+                <span style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px"><span style="width:10px;height:10px;border-radius:3px;background:${d.color};display:inline-block"></span><strong>${esc(d.label)}</strong></span>
+                <span class="m-num" style="font-size:12px">${d.rows.toLocaleString()} rows • <strong>${fmtBytes(d.bytes)}</strong></span>
+              </div>
+            `).join("")}
+          </div>
+        ` : `<div class="m-muted" style="font-size:12.5px">No data recorded yet.</div>`}
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-title">
+          <span>🗄 Every Data Table (${sizes.activeTables} active / ${sizes.totalTables})</span>
+          <button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-md-toggle-empty">${showAllTables ? "Hide Empty" : "Show Empty"}</button>
+        </div>
+        ${allTbls.length ? `
+          <div class="m-an-bars">
+            ${allTbls.map((t) => {
+              const pct = t.bytes > 0 ? Math.max(2, Math.round((t.bytes / maxTblBytes) * 100)) : 0;
+              const share = sizes.totalJsonBytes > 0 ? ((t.bytes / sizes.totalJsonBytes) * 100).toFixed(1) : "0.0";
+              return `
+                <div class="m-an-bar-row">
+                  <div class="m-an-bar-lbl"><span><code>${esc(t.name)}</code></span><span class="m-num">${t.rows} rows • ${fmtBytes(t.bytes)} (${share}%)</span></div>
+                  <div class="m-an-bar-track"><span style="width:${pct}%"></span></div>
+                </div>`;
+            }).join("")}
+          </div>
+        ` : `<div class="m-muted" style="font-size:12.5px">No tables to show.</div>`}
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-title"><span>💾 Backup History (${bLog.length} saved from this phone)</span></div>
+        ${bLog.length ? `
+          <div style="display:flex;flex-direction:column;gap:4px">
+            ${bLog.slice(0, 12).map((b) => `
+              <div class="m-row" style="padding:5px 0">
+                <div style="min-width:0"><div style="font-size:12.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(b.name || "backup.json")}</div><div class="m-row-sub">${esc(String(b.at || "").slice(0, 16).replace("T", " "))} • ${Number(b.rows || 0).toLocaleString()} rows</div></div>
+                <strong class="m-num" style="font-size:12px">${fmtBytes(b.bytes || 0)}</strong>
+              </div>
+            `).join("")}
+          </div>
+        ` : `<div class="m-muted" style="font-size:12.5px">No local backups exported from this browser yet. Tap <strong>Save Local Backup</strong> above to create your first offline copy!</div>`}
+        <div class="m-btn-row" style="margin-top:8px">
+          <button type="button" class="m-btn sm" id="btn-md-open-data">🗂 Browse Categories</button>
+          <button type="button" class="m-btn sm" id="btn-md-open-analytics">📊 Charts &amp; Analytics</button>
+        </div>
+      </div>
+    `;
+  }
+
   root.LifeLedgerMobileAnalytics = {
     fmtBytes,
     computeTableSizes,
     computeLocalStorageBytes,
+    computeLocalStorageBreakdown,
     computeCacheStats,
+    renderDataStoragePage,
     render,
   };
 })(typeof window !== "undefined" ? window : globalThis);
