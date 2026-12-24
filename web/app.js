@@ -1626,6 +1626,29 @@
       loadUpdaterStatus(false);
     });
   }
+  document.querySelectorAll("[data-adm-dep-dl]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const fname = btn.dataset.admDepDl;
+      try {
+        const res = await fetch("/sync/v1/admin/dependencies/script/" + encodeURIComponent(fname), {
+          headers: state.token ? { Authorization: "Bearer " + state.token } : {},
+          cache: "no-store",
+        });
+        if (!res.ok) return showAlert("Could not download " + fname + ".", "danger");
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {
+        showAlert("Download failed for " + fname + ".", "danger");
+      }
+    });
+  });
   document.querySelectorAll(".adm-ncfg").forEach((cb) => {
     cb.addEventListener("change", async () => {
       const patch = {};

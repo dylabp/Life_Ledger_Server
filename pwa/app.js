@@ -7904,12 +7904,14 @@
     const runTd = tbl("runs").filter((r) => String(r.date || r.run_date || "").slice(0, 10) === td);
     const fitDone = wkTd.length + runTd.length;
 
-    const totItems = medTot + shiftsTd.length + billsTd.length + asgTd.length + routinesTd.length + remsTd.length + 1;
+    const dueGigsCi = getDueMobileGigReminders();
+    const totItems = medTot + shiftsTd.length + dueGigsCi.length + billsTd.length + asgTd.length + routinesTd.length + remsTd.length + 1;
     const doneItems = medDone + shiftsDone + asgDone + rDone + (ciDone ? 1 : 0);
     const pct = totItems ? Math.round((doneItems / totItems) * 100) : 0;
 
     const chips = [];
     if (medTot) chips.push(["ci-sec-meds", `💊 ${medDone}/${medTot}`, medDone >= medTot]);
+    if (dueGigsCi.length) chips.push(["ci-sec-gigs", `🚗 ${dueGigsCi.length} gig${dueGigsCi.length > 1 ? "s" : ""}`, false]);
     if (shiftsTd.length) chips.push(["ci-sec-shifts", `💼 ${shiftsDone}/${shiftsTd.length}`, shiftsDone >= shiftsTd.length]);
     if (billsTd.length) chips.push(["ci-sec-bills", `↻ ${billsTd.length} bill${billsTd.length > 1 ? "s" : ""}`, false]);
     if (asgTd.length) chips.push(["ci-sec-asg", `🎓 ${asgDone}/${asgTd.length}`, asgDone >= asgTd.length]);
@@ -7953,6 +7955,21 @@
                 </div>
                 ${renderMedSlotRowsHtml(m, mLogsTd, true)}
               </div>`).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      ${dueGigsCi.length ? `
+        <div class="m-card m-ci-sec" id="ci-sec-gigs" style="border-left:4px solid var(--amber)">
+          <div class="m-card-title"><span>🚗 Gig &amp; Earnings Due (${dueGigsCi.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-more-sub="gig_work">Schedule ›</button></div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${dueGigsCi.map((gp) => `<div class="m-row">
+              <div class="m-row-main">
+                <div class="m-row-title">${esc(gp.emoji || "🚗")} ${esc(gp.name)} Earnings &amp; Miles</div>
+                <div class="m-row-sub">${gp.schedule === "daily" ? "Daily log reminder" : gp.schedule === "weekly" ? "Weekly log reminder (e.g. Sundays)" : "Scheduled log reminder"}</div>
+              </div>
+              <button type="button" class="m-btn primary sm" style="min-height:32px;padding:3px 11px;font-size:12px" data-open-gig-log="${esc(gp.id)}">+ Log</button>
+            </div>`).join("")}
           </div>
         </div>
       ` : ""}

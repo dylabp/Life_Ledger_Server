@@ -1389,6 +1389,26 @@ def make_handler(
                     self._send_json(deps_mod.get_dependency_status())
                     return
 
+                m_dscr = re.fullmatch(r"/sync/v1/admin/dependencies/script/(install-server\.sh|install-server\.bat|requirements\.txt)", path)
+                if m_dscr:
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    fname = m_dscr.group(1)
+                    fpath = Path(__file__).resolve().parent.parent / fname
+                    if not fpath.is_file():
+                        self._send_error("Installer script not found.", 404)
+                        return
+                    data = fpath.read_bytes()
+                    self.send_response(200)
+                    self._security_headers()
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+
                 if path == "/sync/v1/admin/updates/status":
                     adm = self._require_admin(conn)
                     if not adm:
