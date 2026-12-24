@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.5.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.5.0 — Bundled Mobile PWA v5.6.0 with Admin Server Updater & Live Switches",
+        "highlights": [
+            "Bundled Mobile PWA v5.6.0 adding an admin-only Server Updates & Admin screen directly inside the phone app (Git pull, branch switching across master / Beta / ALPHA, Direct Cloud Update, .zip package upload, restart with auto health polling, commit rollback, and live Mobile Mail Relay / Mobile Access toggles).",
+            "Works seamlessly alongside the existing admin-only /sync/v1/admin/updates/* endpoints, Admin Web Console (/), and Desktop App Sync Admin updater.",
+        ],
+    },
+    {
         "version": "3.4.0",
         "date": "2026-12-23",
         "channel": "release",

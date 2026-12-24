@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.5.0";
+  const PWA_VERSION = "5.6.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -634,8 +634,155 @@
     devices: [],
     updateAvailable: false,
     swReg: null,
+    srvAdmin: { loading: false, status: null, branch: "", mailProxy: null, mobileBlocked: null, err: "", busy: false, lastMsg: "" },
     rtTimers: {}, // routine_id -> { secs, running }
   };
+
+  function isServerAdmin() {
+    return Boolean(state.auth && state.auth.token && state.auth.role === "admin");
+  }
+
+  function normalizeSrvBranch(br) {
+    const raw = String(br || "").trim();
+    const low = raw.toLowerCase();
+    if (low === "beta") return "Beta";
+    if (low === "alpha") return "ALPHA";
+    if (low === "main" || low === "master") return "master";
+    return raw || "master";
+  }
+
+  function getSelectedSrvBranch() {
+    if (state.srvAdmin && state.srvAdmin.branch) return normalizeSrvBranch(state.srvAdmin.branch);
+    try {
+      const saved = localStorage.getItem("ll_m_srv_upd_branch") || "";
+      if (saved) return normalizeSrvBranch(saved);
+    } catch {}
+    const st = state.srvAdmin && state.srvAdmin.status;
+    if (st && st.branch && !st.detached) return normalizeSrvBranch(st.branch);
+    return "master";
+  }
+
+  async function refreshMobileAuthRole() {
+    if (!state.auth || !state.auth.token || !navigator.onLine) return;
+    try {
+      const me = await api("/sync/v1/me");
+      const u = (me && me.user) ? me.user : me;
+      if (u && u.role && u.role !== state.auth.role) {
+        state.auth.role = u.role;
+        await Store.setAuth(state.auth).catch(() => {});
+        safeBgRender();
+      }
+      if (u) state.meUsage = u;
+    } catch {}
+  }
+
+  async function loadMobileServerAdmin(fetchRemote = false) {
+    if (!isServerAdmin()) return;
+    const sa = state.srvAdmin;
+    sa.loading = true;
+    sa.err = "";
+    safeBgRender();
+    try {
+      const reqBr = getSelectedSrvBranch();
+      const qs = `?branch=${encodeURIComponent(reqBr)}${fetchRemote ? "&fetch=1" : ""}`;
+      const [uRes, mRes, mbRes] = await Promise.all([
+        api(`/sync/v1/admin/updates/status${qs}`),
+        api("/sync/v1/admin/mail-proxy").catch(() => null),
+        api("/sync/v1/admin/mobile-access").catch(() => null),
+      ]);
+      sa.status = uRes || null;
+      if (!sa.branch && uRes && uRes.branch && !uRes.detached) {
+        sa.branch = normalizeSrvBranch(uRes.branch);
+      }
+      if (mRes) sa.mailProxy = mRes;
+      if (mbRes && typeof mbRes.mobile_blocked === "boolean") sa.mobileBlocked = mbRes.mobile_blocked;
+      if (uRes && uRes.fetch_error) sa.err = uRes.fetch_error;
+      else sa.err = "";
+    } catch (err) {
+      sa.err = err.message || "Could not load server admin status.";
+    } finally {
+      sa.loading = false;
+      safeBgRender();
+    }
+  }
+
+  async function runMobileServerAdminAction(sub, payload, fallbackMsg) {
+    if (!isServerAdmin()) return;
+    const sa = state.srvAdmin;
+    sa.busy = true;
+    sa.err = "";
+    sa.lastMsg = "";
+    safeBgRender();
+    try {
+      const res = await api(`/sync/v1/admin/updates/${sub}`, {
+        method: "POST",
+        body: JSON.stringify(payload || {}),
+      });
+      const msg = (res && res.message) || fallbackMsg || "Done!";
+      sa.lastMsg = msg;
+      toast(msg);
+      await loadMobileServerAdmin(false);
+    } catch (err) {
+      sa.err = err.message || "Server update failed.";
+      toast(sa.err, true);
+    } finally {
+      sa.busy = false;
+      safeBgRender();
+    }
+  }
+
+  async function triggerMobileServerRestart() {
+    if (!isServerAdmin()) return;
+    if (!confirm("Restart the LifeLedger Sync Server now? Connected apps reconnect automatically in ~2–5 seconds.")) return;
+    const sa = state.srvAdmin;
+    sa.busy = true;
+    sa.err = "";
+    safeBgRender();
+    try {
+      await api("/sync/v1/admin/updates/restart", { method: "POST", body: "{}" });
+      sa.lastMsg = "Restarting server… checking health shortly.";
+      toast("Restarting server…");
+      let tries = 0;
+      const poll = async () => {
+        tries += 1;
+        const ok = await fetchHealth();
+        if (ok) {
+          sa.busy = false;
+          sa.lastMsg = `Server back online (v${(state.serverHealth && state.serverHealth.version) || "?"})!`;
+          toast(sa.lastMsg);
+          await loadMobileServerAdmin(false);
+          return;
+        }
+        if (tries < 10) setTimeout(poll, 1200);
+        else {
+          sa.busy = false;
+          sa.err = "Server is still restarting or unreachable. Tap Refresh in a moment.";
+          safeBgRender();
+        }
+      };
+      setTimeout(poll, 2200);
+    } catch (err) {
+      sa.busy = false;
+      sa.err = err.message || "Restart failed.";
+      toast(sa.err, true);
+      safeBgRender();
+    }
+  }
+
+  function handleMobileServerZipUpload(file) {
+    if (!file || !isServerAdmin()) return;
+    if (!String(file.name || "").toLowerCase().endsWith(".zip")) {
+      toast("Please choose a .zip server update package.", true);
+      return;
+    }
+    if (!confirm(`Apply server update package "${file.name}"? A SQLite backup runs first; data/, .env, *.db*, and *.log stay safe.`)) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      await runMobileServerAdminAction("upload-zip", { zip_base64: String(reader.result || "") }, `Applied ${file.name}!`);
+    };
+    reader.onerror = () => toast("Could not read selected .zip file.", true);
+    reader.readAsDataURL(file);
+  }
 
   function getFitnessMode() {
     const local = localStorage.getItem("ll_m_fitness_nav_mode");
@@ -940,7 +1087,12 @@
     if (state.auth && state.auth.token && navigator.onLine) {
       try {
         const me = await api("/sync/v1/me");
-        state.meUsage = me && me.user ? me.user : me;
+        const u = me && me.user ? me.user : me;
+        state.meUsage = u;
+        if (u && u.role && state.auth && u.role !== state.auth.role) {
+          state.auth.role = u.role;
+          Store.setAuth(state.auth).catch(() => {});
+        }
       } catch {}
     }
     if (state.screen === "app" && state.tab === "analytics") render();
@@ -4899,6 +5051,7 @@
         appearance: "Appearance",
         checkin_notif: "Check-In & Alerts",
         account: "Account & Security",
+        server_admin: "Server Admin",
         adv_prefs: "Advanced Preferences",
         help: "Help & Import Guides",
         notes: "Notes",
@@ -6951,6 +7104,7 @@
       { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance", sub: sAdv ? "Mobile layout, 22 themes, colors & CSS" : "Mobile layout, themes & text size", kws: "mobile layout phone formatting clutter roomy dense clean theme color palette dark light obsidian robinhood catppuccin apple vista sepia dracula gruvbox tokyo midnight text size font radius corners gap pad gradient wallpaper custom css layout studio save theme" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
       { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account & Security", sub: sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup developer mode sample packs sql" },
+      ...(isServerAdmin() ? [{ id: "server_admin", attr: 'data-more-sub="server_admin"', ico: "🛠", title: "Server Updates & Admin", sub: "Update server, branches, restart & relay", kws: "admin server update updater git pull branch beta alpha master cloud zip package restart rollback mail relay mobile access block" }] : []),
       { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Teller.io)", sub: "Optional stateless proxy bank sync & transfers", kws: "teller teller.io bank sync automatic bank proxy stateless proxy access token connect bank chase credit card pending posted transfer matching unlink" },
       { id: "adv_prefs", attr: 'data-more-sub="adv_prefs"', ico: "🎛", title: "Advanced Preferences", sub: "Startup tab, currency, privacy mask & reset", kws: "startup default tab currency privacy mask hide balances auto push auto sync resume fab header nav labels spark reminder reset" },
       { id: "help", attr: 'data-more-sub="help"', ico: "❓", title: "Help & Import Guides", sub: "CSVs, email app passwords, privacy & FAQ", kws: "help guide faq csv import chase bank apple card amex udisc stride garmin email app password gmail icloud yahoo outlook microsoft 365 proton bridge fastmail zoho push closed app privacy offline backup safari" },
@@ -7010,6 +7164,11 @@
             <span class="m-menu-main"><div class="m-menu-title">Account &amp; Security</div><div class="m-menu-sub">${sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup"}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+          ${isServerAdmin() ? `<button type="button" class="m-menu-row" data-more-sub="server_admin">
+            <span class="m-menu-ico">🛠</span>
+            <span class="m-menu-main"><div class="m-menu-title">Server Updates &amp; Admin</div><div class="m-menu-sub">Git / Cloud / ZIP updater, restart &amp; live toggles</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
           <button type="button" class="m-menu-row" data-more-sub="bank_sync">
             <span class="m-menu-ico">🏦</span>
             <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Teller.io)</div><div class="m-menu-sub">${getMobileTellerEnrs().length ? `${getMobileTellerEnrs().length} bank(s) connected locally` : "Optional stateless proxy (desktop syncs automatically)"}</div></span>
@@ -7547,6 +7706,12 @@
             <button type="button" class="m-btn sm" id="btn-open-dev-mode" style="width:100%">${state.devUnlocked ? "Open Developer Tools →" : "Enter Developer Mode"}</button>
           </div>
         ` : ""}
+        ${isServerAdmin() ? `
+        <div class="m-card">
+          <div class="m-card-title"><span>🛠 Server Admin</span><span class="m-pill green">Admin</span></div>
+          <div class="m-row-sub">Update the sync server (Git, Cloud, ZIP), switch branches, restart, or toggle mobile access &amp; mail relay from your phone.</div>
+          <button type="button" class="m-btn primary sm" data-more-sub="server_admin" style="width:100%">Open Server Updates &amp; Controls →</button>
+        </div>` : ""}
         <details class="m-card m-details-card m-danger-card">
           <summary><span>⚠ Recovery, Sign Out &amp; Danger Zone</span><span class="m-pill red">Expand ▾</span></summary>
           <div class="m-details-body m-stack-btns">
@@ -7556,6 +7721,113 @@
             <button type="button" class="m-btn danger sm" id="btn-more-del-account">⚠ Delete Account &amp; Wipe Sync Data</button>
           </div>
         </details>`;
+    }
+
+    if (sub === "server_admin") {
+      if (!isServerAdmin()) {
+        return `${backToSettings}<div class="m-card"><div class="m-card-title"><span>🔒 Admin Only</span></div><div class="m-row-sub">Server updates and live relay controls are restricted to server administrator accounts.</div></div>`;
+      }
+      const sa = state.srvAdmin || {};
+      const u = sa.status || null;
+      if (!u && !sa.loading && !sa.err && navigator.onLine) {
+        setTimeout(() => loadMobileServerAdmin(false), 0);
+      }
+      const targetBr = getSelectedSrvBranch();
+      const srvVer = (state.serverHealth && state.serverHealth.version) || "—";
+      const mp = sa.mailProxy;
+      const mbBlocked = sa.mobileBlocked;
+      const busyDis = sa.busy ? "disabled" : "";
+      const tips = (u && Array.isArray(u.branch_tips)) ? u.branch_tips : [];
+      const commits = (u && Array.isArray(u.commits)) ? u.commits : [];
+      let bannerCls = "neutral";
+      let bannerTxt = sa.loading ? "Checking server updater status…" : "Tap Check Updates to fetch latest GitHub commits.";
+      if (sa.err) { bannerCls = "red"; bannerTxt = sa.err; }
+      else if (u) {
+        if (u.in_docker) { bannerCls = "amber"; bannerTxt = "Running in Docker — in-place edits work, though rebuilding/pulling the image persists cleanly."; }
+        else if (u.update_available) { bannerCls = "amber"; bannerTxt = `Update ready on ${u.branch}: ${u.behind} commit(s) (${u.head_short} → ${u.tip_short} — ${u.tip_subject})`; }
+        else if (u.is_git_repo && u.dirty) { bannerCls = "amber"; bannerTxt = `Local code edits: ${(u.dirty_files || []).join(", ")}. data/ & .env are safe.`; }
+        else if (u.message) { bannerCls = "blue"; bannerTxt = u.message; }
+        else { bannerCls = "green"; bannerTxt = `Up to date on ${u.branch || u.default_branch || "master"}${u.head_short ? ` (${u.head_short})` : ""}.`; }
+      }
+      return `${backToSettings}
+        <div class="m-card">
+          <div class="m-card-title"><span>🛠 Server Updater</span><span class="m-pill ${sa.busy ? "amber" : "green"}">v${esc(srvVer)}</span></div>
+          <div class="m-row-sub">
+            Host: <code>${esc(window.location.host)}</code>
+            ${u && u.is_git_repo ? ` • Branch: <strong>${esc(u.branch)}</strong> • HEAD: <code>${esc(u.head_short)}</code>` : ""}
+          </div>
+          <div class="m-pill ${bannerCls}" style="white-space:normal;text-align:left;line-height:1.35;padding:8px 10px;border-radius:10px;font-weight:600">${esc(bannerTxt)}</div>
+          ${sa.lastMsg ? `<div class="m-pill green" style="white-space:normal;text-align:left;line-height:1.35;padding:7px 10px;border-radius:10px">${esc(sa.lastMsg)}</div>` : ""}
+          <div class="m-btn-row">
+            <button type="button" class="m-btn primary sm" id="btn-m-srv-check" ${busyDis}>↻ Check Updates</button>
+            <button type="button" class="m-btn sm" id="btn-m-srv-restart" ${busyDis}>⟳ Restart</button>
+          </div>
+          ${tips.length ? `
+          <div class="m-an-subhdr" style="margin-top:4px">Branch Channel</div>
+          <div class="m-branch-grid">
+            ${tips.map((bt) => {
+              const isTgt = normalizeSrvBranch(bt.id) === targetBr;
+              const cls = `m-branch-chip${bt.is_active ? " is-active" : isTgt ? " is-target" : ""}`;
+              const badge = !bt.exists
+                ? `<span class="m-pill neutral">Missing</span>`
+                : bt.is_active
+                ? `<span class="m-pill green">Active</span>`
+                : bt.behind > 0
+                ? `<span class="m-pill amber">+${esc(bt.behind)}</span>`
+                : `<span class="m-pill blue">${esc(bt.short || "OK")}</span>`;
+              const subTxt = bt.exists ? `${bt.short} • ${bt.date} — ${bt.subject}` : "Not pushed on origin yet";
+              return `<button type="button" class="${cls}" data-m-srv-branch="${esc(bt.id)}">
+                <div class="m-branch-chip-top"><span>${esc(bt.label || bt.id)}</span>${badge}</div>
+                <div class="m-branch-chip-sub">${esc(subTxt)}</div>
+              </button>`;
+            }).join("")}
+          </div>` : `
+          <div class="m-field" style="margin-top:4px"><label>Target Branch</label>
+            <div class="m-seg-row">
+              ${[["master", "Release"], ["Beta", "Beta"], ["ALPHA", "Alpha"]].map(([id, lbl]) => `<button type="button" class="${targetBr === id ? "active" : ""}" data-m-srv-branch="${id}">${lbl}</button>`).join("")}
+            </div>
+          </div>`}
+          <div class="m-stack-btns" style="margin-top:4px">
+            ${u && u.is_git_repo ? `<button type="button" class="m-btn primary sm" id="btn-m-srv-git-pull" ${busyDis}>⬇ Pull Latest via Git (${esc(targetBr)})</button>` : ""}
+            ${u && u.git_available && !u.is_git_repo ? `<button type="button" class="m-btn primary sm" id="btn-m-srv-git-init" ${busyDis}>🔗 Connect to GitHub (${esc(targetBr)})</button>` : ""}
+            ${u && u.is_git_repo && u.dirty ? `<button type="button" class="m-btn sm" id="btn-m-srv-git-clean" ${busyDis}>🧹 Reset Local Code Edits</button>` : ""}
+            <button type="button" class="m-btn sm" id="btn-m-srv-cloud" ${busyDis}>☁ Direct Cloud Update (${esc(targetBr)})</button>
+            <button type="button" class="m-btn sm" id="btn-m-srv-zip-pick" ${busyDis}>📦 Upload Update Package (.zip)</button>
+            <input type="file" id="m-srv-zip-input" accept=".zip,application/zip" style="display:none" />
+          </div>
+          <div class="m-muted" style="font-size:11px;line-height:1.35">Your <code>data/</code>, SQLite DB, and <code>.env</code> are never overwritten. A consistent DB backup runs before every update. Restart after applying code updates.</div>
+        </div>
+        ${commits.length ? `
+        <details class="m-card m-details-card">
+          <summary><span>↩ Recent Commits &amp; Rollback (${commits.length})</span><span class="m-pill neutral">Expand ▾</span></summary>
+          <div class="m-details-body">
+            ${commits.slice(0, 12).map((cm) => `<div class="m-row" style="padding:6px 0">
+              <div class="m-row-main">
+                <div class="m-row-title"><code>${esc(cm.short)}</code> ${cm.is_head ? `<span class="m-pill green">HEAD</span>` : ""} ${esc(cm.subject)}</div>
+                <div class="m-row-sub">${esc(cm.date)}${cm.refs ? ` • ${esc(cm.refs)}` : ""}</div>
+              </div>
+              ${cm.is_head ? "" : `<button type="button" class="m-btn sm" data-m-srv-rollback="${esc(cm.sha)}" data-m-srv-short="${esc(cm.short)}" ${busyDis}>↩</button>`}
+            </div>`).join("")}
+          </div>
+        </details>` : ""}
+        <div class="m-card">
+          <div class="m-card-title"><span>⚡ Live Server Switches</span><span class="m-pill neutral">No Restart</span></div>
+          <div class="m-row" style="padding:4px 0">
+            <div class="m-row-main">
+              <div class="m-row-title">Mobile Mail Relay</div>
+              <div class="m-row-sub">${mp ? (mp.enabled ? `ON (${mp.source === "dashboard" ? "dashboard" : ".env"}) • TLS-only, zero storage` : `OFF (${mp.source === "dashboard" ? "dashboard" : ".env"})`) : "Tap Check Updates to inspect"}</div>
+            </div>
+            <button type="button" class="m-btn ${mp && mp.enabled ? "primary" : ""} sm" id="btn-m-srv-toggle-mail" ${busyDis}>${mp && mp.enabled ? "ON" : "OFF"}</button>
+          </div>
+          <div class="m-row" style="padding:4px 0">
+            <div class="m-row-main">
+              <div class="m-row-title">Mobile App Access</div>
+              <div class="m-row-sub">${mbBlocked === true ? "BLOCKED (mobile clients locked out)" : mbBlocked === false ? "ALLOWED" : "Tap Check Updates to inspect"}</div>
+            </div>
+            <button type="button" class="m-btn ${mbBlocked === true ? "danger" : "primary"} sm" id="btn-m-srv-toggle-mobile" ${busyDis}>${mbBlocked === true ? "Blocked" : "Allowed"}</button>
+          </div>
+          <a class="m-btn sm" href="/" target="_blank" rel="noopener noreferrer" style="width:100%;text-align:center;text-decoration:none">Open Full Admin Console (/) ↗</a>
+        </div>`;
     }
 
     if (sub === "adv_prefs") {
@@ -7830,6 +8102,7 @@
           { ico: "🧭", title: "Layouts & 1–8 Bottom Tabs", sub: `${curPreset.label} • Bar style & hidden tabs`, attr: 'data-more-sub="focus"', kws: "layouts bottom bar 8 tabs nav reorder hide" },
           { ico: "🎨", title: "Appearance & Mobile Layout", sub: "Phone density, themes & colors", attr: 'data-more-sub="appearance"', kws: "appearance theme mobile layout roomy dense colors" },
           { ico: "🔒", title: "Account, Sync & 2FA", sub: "Mode A/B, TOTP, recovery & backup", attr: 'data-more-sub="account"', kws: "account sync 2fa totp email otp recovery backup" },
+          ...(isServerAdmin() ? [{ ico: "🛠", title: "Server Updates & Admin", sub: "Update server, restart & toggles", attr: 'data-more-sub="server_admin"', kws: "admin server update git cloud zip restart mail relay mobile access" }] : []),
           { ico: "❓", title: "Help & Guides", sub: "CSVs, app passwords & FAQ", attr: 'data-more-sub="help"', kws: "help guide faq app password csv" },
         ],
       },
@@ -9000,6 +9273,7 @@
         state.moreSub = moreSub.dataset.moreSub || "";
         render();
         window.scrollTo(0, 0);
+        if (state.moreSub === "server_admin" && isServerAdmin()) loadMobileServerAdmin(false);
         return;
       }
       const depthBtn = target.closest("[data-settings-depth]");
@@ -9258,6 +9532,86 @@
         })();
         return;
       }
+      const srvBrBtn = target.closest("[data-m-srv-branch]");
+      if (srvBrBtn && isServerAdmin()) {
+        const pick = normalizeSrvBranch(srvBrBtn.dataset.mSrvBranch);
+        state.srvAdmin.branch = pick;
+        try { localStorage.setItem("ll_m_srv_upd_branch", pick); } catch {}
+        loadMobileServerAdmin(false);
+        return;
+      }
+      if (target.closest("#btn-m-srv-check")) { loadMobileServerAdmin(true); return; }
+      if (target.closest("#btn-m-srv-restart")) { triggerMobileServerRestart(); return; }
+      if (target.closest("#btn-m-srv-git-pull")) {
+        const br = getSelectedSrvBranch();
+        const st = state.srvAdmin.status || {};
+        const isSwitch = Boolean(st.branch && !st.detached && normalizeSrvBranch(st.branch) !== br);
+        const msg = isSwitch ? `Switch server from ${st.branch} to ${br} and pull latest? data/ & .env stay safe.` : `Pull latest ${br} commits onto the server? data/ & .env stay safe.`;
+        if (confirm(msg)) runMobileServerAdminAction("git-pull", { branch: br, force_clean: Boolean(st.dirty || isSwitch) }, `Pulled ${br}! Tap Restart to apply.`);
+        return;
+      }
+      if (target.closest("#btn-m-srv-git-init")) {
+        const br = getSelectedSrvBranch();
+        if (confirm(`Connect this server folder to GitHub on branch ${br}? data/ & .env stay untouched.`)) {
+          runMobileServerAdminAction("git-init", { branch: br }, `Connected to GitHub (${br})!`);
+        }
+        return;
+      }
+      if (target.closest("#btn-m-srv-git-clean")) {
+        if (confirm("Reset local edited server code files to match Git HEAD? data/, DB & .env stay safe.")) {
+          runMobileServerAdminAction("git-clean", {}, "Local code reset to HEAD.");
+        }
+        return;
+      }
+      if (target.closest("#btn-m-srv-cloud")) {
+        const br = getSelectedSrvBranch();
+        if (confirm(`Download & apply latest ${br} directly from GitHub ZIP? A DB backup runs first; data/ & .env stay safe.`)) {
+          runMobileServerAdminAction("cloud-sync", { branch: br }, `Cloud updated (${br})! Tap Restart to apply.`);
+        }
+        return;
+      }
+      if (target.closest("#btn-m-srv-zip-pick")) {
+        const inp = document.getElementById("m-srv-zip-input");
+        if (inp) { inp.value = ""; inp.click(); }
+        return;
+      }
+      const srvRb = target.closest("[data-m-srv-rollback]");
+      if (srvRb && isServerAdmin()) {
+        const sha = srvRb.dataset.mSrvRollback;
+        const sh = srvRb.dataset.mSrvShort;
+        if (confirm(`Roll back server code to ${sh}? A SQLite backup runs first; data/ & .env stay safe.`)) {
+          runMobileServerAdminAction("git-checkout", { sha, force_clean: Boolean(state.srvAdmin.status && state.srvAdmin.status.dirty) }, `Rolled back to ${sh}!`);
+        }
+        return;
+      }
+      if (target.closest("#btn-m-srv-toggle-mail") && isServerAdmin()) {
+        (async () => {
+          const cur = Boolean(state.srvAdmin.mailProxy && state.srvAdmin.mailProxy.enabled);
+          const next = !cur;
+          if (next && !confirm("Enable Mobile Mail Relay? Requests run over TLS-only SSRF-protected ports with zero storage/logging.")) return;
+          try {
+            const res = await api("/sync/v1/admin/mail-proxy", { method: "PUT", body: JSON.stringify({ enabled: next }) });
+            state.srvAdmin.mailProxy = res;
+            toast(`Mobile Mail Relay ${next ? "ENABLED" : "DISABLED"}!`);
+            render();
+          } catch (err) { toast(err.message || "Toggle failed.", true); }
+        })();
+        return;
+      }
+      if (target.closest("#btn-m-srv-toggle-mobile") && isServerAdmin()) {
+        (async () => {
+          const cur = Boolean(state.srvAdmin.mobileBlocked);
+          const nextBlocked = !cur;
+          if (nextBlocked && !confirm("Block ALL mobile app access? This will immediately lock out mobile clients (including THIS phone) until re-enabled from Desktop, Admin Console (/), or server terminal ('allow-mobile').")) return;
+          try {
+            const res = await api("/sync/v1/admin/mobile-access", { method: "PUT", body: JSON.stringify({ mobile_blocked: nextBlocked }) });
+            state.srvAdmin.mobileBlocked = Boolean(res.mobile_blocked);
+            toast(res.mobile_blocked ? "Mobile access BLOCKED." : "Mobile access ALLOWED.");
+            render();
+          } catch (err) { toast(err.message || "Toggle failed.", true); }
+        })();
+        return;
+      }
       if (target.closest("#btn-more-lock")) {
         (async () => { Crypto.lock(); lockMailSession(); state.snapshot = null; await fetchKeystore().catch(() => {}); state.screen = "unlock"; render(); })();
         return;
@@ -9429,6 +9783,7 @@
     document.addEventListener("change", (e) => {
       const t = e.target;
       if (t && t.id === "sel-m-mail-folder") { state.mailFolder = t.value; refreshMobileMail(); return; }
+      if (t && t.id === "m-srv-zip-input" && t.files && t.files[0]) { handleMobileServerZipUpload(t.files[0]); return; }
     });
     document.addEventListener("input", (e) => {
       const t = e.target;
@@ -10430,7 +10785,7 @@
           if (prefDefTab && !isTabDisabled(prefDefTab)) state.tab = prefDefTab;
           state.screen = "app"; render();
           if (navigator.onLine) {
-            pullLatestFromServer({ silent: true }); fetchDevices(); pollServerNotifications();
+            pullLatestFromServer({ silent: true }); fetchDevices(); pollServerNotifications(); refreshMobileAuthRole();
             if (state.serverHealth && state.serverHealth.pwa_version && state.serverHealth.pwa_version !== PWA_VERSION) {
               state.updateAvailable = true;
               render();
