@@ -4,17 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
-        "version": "4.18.0-beta.1",
+        "version": "4.18.0",
         "date": "2026-12-24",
-        "channel": "beta",
-        "title": "Beta v4.18.0-beta.1 — Optional pywebpush (Closed-App iOS Push) & Auto-Installing Setup Scripts",
+        "channel": "release",
+        "title": "Release v4.18.0 — Closed-App iOS Push (pywebpush), Scheduler & Limits, Deps GUI, Electron App & PWA v6.18.0",
         "highlights": [
-            "Added sync_server/webpush.py + requirements.txt (optional pywebpush>=2.0.0) for real zero-knowledge W3C Web Push (VAPID/APNs/FCM) delivery to closed iPhone Home Screen PWAs. Gracefully degrades with zero crashes when pywebpush is not installed.",
-            "Auto-generates EC P-256 VAPID keys safely inside <DATA_DIR>/vapid_keys.json (0600 permissions) and validates push endpoints against HTTPS + private/loopback SSRF rules. Auto-prunes expired 404/410 subscriptions.",
-            "Added push_subscriptions SQLite table (cleaned up on user deletion) + API routes: GET /sync/v1/push/status, POST /sync/v1/push/subscribe, POST /sync/v1/push/unsubscribe, POST /sync/v1/push/test.",
-            "Hooked asynchronous Web Push dispatch into server notifications & automatic admin security alerts (on_notification_created callback) plus added a live Closed-App Push status card in Admin Console -> Notifications & Security Alerts.",
-            "Added install-server.sh (Linux/macOS) and install-server.bat (Windows) to auto-install Python 3, pip/venv, Git CLI, and requirements.txt (pywebpush). Updated run-server.sh/.bat to auto-use .venv and Dockerfile to include requirements.txt and pwa/.",
-            "Bundled Mobile PWA v6.18.0-beta.1 on Beta branch for real iPhone verification before merging to master.",
+            "Added optional pywebpush>=2.0.0 W3C Web Push (VAPID/APNs/FCM) in sync_server/webpush.py with graceful fallback, 0600 VAPID key generation, HTTPS/SSRF endpoint validation, and 404/410 pruning.",
+            "Added opt-in background push reminder scheduler (sync_server/push_scheduler.py), push_schedules + push_usage_daily tables, bandwidth tracking, and enforceable Admin limits (schedules/user, pushes/user/day, global/day, payload bytes).",
+            "Added System Dependencies & Environment card in Admin Console (Python, pip, Git CLI, pywebpush) with 1-click install + allowlisted fallback script downloads (.sh/.bat/requirements.txt).",
+            "Added zero-dependency Electron desktop app wrapper (electron/main.js, run-server-desktop.sh/.bat, install-server-desktop.sh) supporting both Local Server and Live Website URL modes.",
+            "Added auto-installing install-server.sh / install-server.bat scripts, updated Dockerfile (requirements.txt + pwa/), and bundled Mobile PWA v6.18.0.",
         ],
     },
     {
