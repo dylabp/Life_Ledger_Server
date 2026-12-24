@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.21.0";
+  const PWA_VERSION = "6.22.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2625,6 +2625,18 @@
       if (remotePwa && remotePwa !== PWA_VERSION && window.__llNotifiedPwaVer !== remotePwa) {
         window.__llNotifiedPwaVer = remotePwa;
         state.updateAvailable = true;
+        const isBetaV = /beta/i.test(remotePwa);
+        const isAlphaV = /alpha/i.test(remotePwa);
+        const autoOn = isAlphaV
+          ? readPref("dev_auto_update_alpha_enabled", "0") === "1"
+          : isBetaV
+            ? readPref("dev_auto_update_beta_enabled", "0") === "1"
+            : readPref("auto_update_main_enabled", "0") === "1";
+        if (autoOn) {
+          toast(`Auto-updating mobile app to v${remotePwa}…`);
+          setTimeout(() => refreshMobileAppShell(), 1200);
+          return;
+        }
         toast(`New app update v${remotePwa} available! Tap banner to update.`);
         safeBgRender();
       }
@@ -5606,6 +5618,9 @@
       closeSheet();
       await commitLocalEdit(`Deleted ${m.name}`);
     };
+    if (window.LifeLedgerMedCatalog && window.LifeLedgerMedCatalog.attachAutocomplete) {
+      window.LifeLedgerMedCatalog.attachAutocomplete(document.getElementById("m-med-form"));
+    }
     document.getElementById("m-med-form").onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
@@ -10967,7 +10982,12 @@
         <div class="m-card">
           <div class="m-card-title"><span>🛠 Server Admin</span><span class="m-pill green">Admin</span></div>
           <div class="m-row-sub">Update the sync server (Git, Cloud, ZIP), switch branches, restart, or toggle mobile access &amp; mail relay from your phone.</div>
-          <button type="button" class="m-btn primary sm" data-more-sub="server_admin" style="width:100%">Open Server Updates &amp; Controls →</button>
+          <div class="m-btn-row" style="margin-top:8px;flex-wrap:wrap">
+            <button type="button" class="m-btn ${readPref("auto_update_main_enabled", "0") === "1" ? "primary" : ""} sm" id="btn-m-auto-upd-main">${readPref("auto_update_main_enabled", "0") === "1" ? "✓ Auto-Update (main): ON" : "Auto-Update (main): OFF"}</button>
+            <button type="button" class="m-btn ${readPref("dev_auto_update_beta_enabled", "0") === "1" ? "primary" : ""} sm" id="btn-m-auto-upd-beta">${readPref("dev_auto_update_beta_enabled", "0") === "1" ? "⚠ Dev Auto Beta: ON" : "Dev Auto Beta: OFF"}</button>
+            <button type="button" class="m-btn ${readPref("dev_auto_update_alpha_enabled", "0") === "1" ? "danger" : ""} sm" id="btn-m-auto-upd-alpha">${readPref("dev_auto_update_alpha_enabled", "0") === "1" ? "🔥 Dev Auto ALPHA: ON" : "Dev Auto ALPHA: OFF"}</button>
+          </div>
+          <button type="button" class="m-btn primary sm" data-more-sub="server_admin" style="width:100%;margin-top:8px">Open Server Updates &amp; Controls →</button>
         </div>` : ""}
         <details class="m-card m-details-card m-danger-card">
           <summary><span>⚠ Recovery, Sign Out &amp; Danger Zone</span><span class="m-pill red">Expand ▾</span></summary>
@@ -13830,6 +13850,26 @@
         if (n > 0) commitLocalEdit(`Matched ${n} loan payment(s)!`);
         else toast("No unambiguous loan payment matches found.");
         return;
+      }
+      if (target.closest("#btn-m-auto-upd-main")) {
+        const nv = readPref("auto_update_main_enabled", "0") === "1" ? "0" : "1";
+        savePref("auto_update_main_enabled", nv);
+        toast(`Mobile Auto-Update (main): ${nv === "1" ? "ON" : "OFF"}`);
+        render(); return;
+      }
+      if (target.closest("#btn-m-auto-upd-beta")) {
+        const nv = readPref("dev_auto_update_beta_enabled", "0") === "1" ? "0" : "1";
+        if (nv === "1" && !confirm("Enable automatic Beta updates on Mobile PWA?")) return;
+        savePref("dev_auto_update_beta_enabled", nv);
+        toast(`Dev Auto Beta Updates: ${nv === "1" ? "ON" : "OFF"}`);
+        render(); return;
+      }
+      if (target.closest("#btn-m-auto-upd-alpha")) {
+        const nv = readPref("dev_auto_update_alpha_enabled", "0") === "1" ? "0" : "1";
+        if (nv === "1" && !confirm("Enable automatic ALPHA updates on Mobile PWA?")) return;
+        savePref("dev_auto_update_alpha_enabled", nv);
+        toast(`Dev Auto ALPHA Updates: ${nv === "1" ? "ON" : "OFF"}`);
+        render(); return;
       }
       if (target.closest("#btn-m-srv-check")) { loadMobileServerAdmin(true); return; }
       if (target.closest("#btn-m-srv-restart")) { triggerMobileServerRestart(); return; }

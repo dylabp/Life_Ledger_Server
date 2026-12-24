@@ -298,6 +298,7 @@ from . import mailer
 from . import mail_proxy
 from . import plaid_proxy
 from . import totp as totp_mod
+from . import auto_updater as auto_updater_mod
 from . import deps as deps_mod
 from . import push_scheduler as push_sched_mod
 from . import webpush as webpush_mod
@@ -1497,7 +1498,9 @@ def make_handler(
                     qs = parse_qs(parsed.query)
                     do_fetch = (qs.get("fetch", ["0"])[0] in ("1", "true", "yes"))
                     req_br = str(qs.get("branch", [""])[0] or "").strip()
-                    self._send_json(get_updater_status(store, fetch=do_fetch, target_branch=req_br))
+                    res_u = get_updater_status(store, fetch=do_fetch, target_branch=req_br)
+                    res_u["auto_updater"] = auto_updater_mod.get_meta()
+                    self._send_json(res_u)
                     return
 
                 if path == "/sync/v1/admin/users":
@@ -3855,6 +3858,7 @@ def main() -> None:
     print(f"Mobile PWA access: {'BLOCKED' if st.is_mobile_blocked() else 'ALLOWED'} (type 'block-mobile' or 'allow-mobile' anytime)")
     _start_terminal_commands(st)
     push_sched_mod.start_scheduler(st)
+    auto_updater_mod.start_auto_updater(st)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
