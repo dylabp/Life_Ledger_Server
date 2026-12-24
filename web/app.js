@@ -100,6 +100,8 @@
     el("panel-setup").classList.toggle("hidden", name !== "setup");
     const pcl = el("panel-changelog");
     if (pcl) pcl.classList.toggle("hidden", name !== "changelog");
+    const pab = el("panel-about");
+    if (pab) pab.classList.toggle("hidden", name !== "about");
     if (name === "admin" && state.me && state.me.role === "admin") {
       loadAdmin();
     } else if (name === "database" && state.me && state.me.role === "admin") {
@@ -108,6 +110,8 @@
       loadSecurityPage();
     } else if (name === "changelog") {
       loadChangelog();
+    } else if (name === "about") {
+      renderServerAbout();
     }
   }
 
@@ -1451,6 +1455,33 @@
       '</div>';
     }).join("");
   }
+  function renderServerAbout() {
+    const root = el("srv-about-root");
+    if (!root) return;
+    const AC = window.LifeLedgerAboutCatalog;
+    if (!AC) {
+      root.innerHTML = '<div class="card"><div class="muted small">About catalog failed to load. Refresh the page.</div></div>';
+      return;
+    }
+    const h = state.health || {};
+    root.innerHTML = AC.renderAboutHtml({
+      variant: "server",
+      serverVersion: h.version || "4.14.0",
+      pwaVersion: h.pwa_version || "6.14.0",
+      search: state.aboutSearch || "",
+    });
+    const inp = el("srv-about-search");
+    if (inp) {
+      inp.addEventListener("input", () => {
+        const pos = inp.selectionStart || inp.value.length;
+        state.aboutSearch = inp.value;
+        renderServerAbout();
+        const next = el("srv-about-search");
+        if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
+      });
+    }
+  }
+
   async function loadChangelog() {
     if (!_clEntries.length) {
       const res = await api("GET", "/sync/v1/changelog");

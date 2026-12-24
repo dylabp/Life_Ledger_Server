@@ -37,6 +37,7 @@ STATIC_FILES: dict[str, tuple[str, str]] = {
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+    "/about_catalog.js": ("about_catalog.js", "application/javascript; charset=utf-8"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8"),
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
     "/favicon.ico": ("apple-touch-icon.png", "image/png"),

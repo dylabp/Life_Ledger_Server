@@ -483,3 +483,17 @@ code {
   .ip-input, .reason-input { width: 100%; min-width: 0; }
   .actions-cell { width: 100%; }
 }
+
+.about-hub { display: flex; flex-direction: column; gap: 14px; }
+.about-hero { display: flex; flex-direction: column; gap: 10px; }
+.about-meta-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.about-meta-item { background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 9px 11px; display: flex; flex-direction: column; gap: 2px; }
+.about-links-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.about-search { width: 100%; }
+.about-sec h4 { margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+.about-feat-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.about-feat-row { background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: 9px; padding: 9px 11px; display: flex; flex-direction: column; gap: 3px; }
+@media (max-width: 640px) {
+  .about-meta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .about-feat-list { grid-template-columns: 1fr; }
+}

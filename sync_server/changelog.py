@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.14.0",
+        "date": "2026-12-24",
+        "channel": "release",
+        "title": "Server v4.14.0 — Full About & Feature Hub Tab + Bundle Mobile PWA v6.14.0",
+        "highlights": [
+            "Added a full-fledged, searchable About tab at the end of the Server Admin Console navigation powered by shared about_catalog.js (zero inline styles, strict CSP), documenting every server, desktop, and mobile feature plus live version/PWA metadata and disclaimers.",
+            "Added /about_catalog.js to STATIC_FILES in sync_server/app.py.",
+            "Bundled LifeLedger Mobile PWA v6.14.0 (/m/) with Guided Feature Setup Wizards for every major feature and the full About & Features tab.",
+            "Paired with Finance_manager v6.14.0.",
+        ],
+    },
+    {
         "version": "4.13.0",
         "date": "2026-12-24",
         "channel": "release",

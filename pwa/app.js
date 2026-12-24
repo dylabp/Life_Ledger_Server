@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.13.0";
+  const PWA_VERSION = "6.14.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -6438,6 +6438,7 @@
       const mMap = {
         settings: "Settings",
         more_settings: "Advanced & More",
+        about: "About & Features",
         focus: "Layouts & Tabs",
         data: "Data & Reports",
         appearance: "Appearance",
@@ -9377,6 +9378,11 @@
             <span class="m-menu-main"><div class="m-menu-title">Help &amp; Import Guides</div><div class="m-menu-sub">CSVs, app passwords, push alerts &amp; FAQ</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+          <button type="button" class="m-menu-row" data-more-sub="about">
+            <span class="m-menu-ico">ℹ</span>
+            <span class="m-menu-main"><div class="m-menu-title">About &amp; Full Feature List</div><div class="m-menu-sub">Version, architecture, security &amp; all features</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
         </div>
         </div>
         ${(() => {
@@ -10256,6 +10262,20 @@
           </div>
           <div class="m-muted" style="font-size:11px">Resetting preferences restores UI/display toggles only. <strong>Reset Key</strong> moves old locked sync data into <code>forgotten_vaults/</code> on the server so you can start fresh on this same account.</div>
         </div>`;
+    }
+
+    if (sub === "about") {
+      const AC = window.LifeLedgerAboutCatalog;
+      if (!AC) return `<div class="m-card"><div class="m-muted">About catalog module missing — reload app.</div></div>`;
+      return AC.renderAboutHtml({
+        variant: "mobile",
+        appVersion: PWA_VERSION,
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "4.14.0",
+        schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
+        tableCount: "73",
+        search: state.aboutSearch || "",
+        getWizardDone: (id) => getMobileSetting(`setup_done_${id}`) === "1",
+      });
     }
 
     if (sub === "help") {
@@ -11713,6 +11733,79 @@
     `;
   }
 
+  const MOBILE_TAB_TO_WIZARD = {
+    mail: "mail",
+    money: "finance",
+    bills: "finance",
+    goals: "finance",
+    checkin: "checkin",
+    meds: "medications",
+    work: "gig",
+    workouts: "workouts",
+    shopping: "shopping",
+    school: "school",
+  };
+
+  function getMobileSetting(key, fallback = "") {
+    const row = tbl("settings").find((r) => r && r.key === key);
+    if (row && row.value != null && row.value !== "") return String(row.value);
+    const pref = readPref(key, "");
+    return pref !== "" ? pref : fallback;
+  }
+
+  function setMobileSetting(key, value) {
+    const arr = ensureTable("settings");
+    const idx = arr.findIndex((r) => r && r.key === key);
+    const valStr = String(value == null ? "" : value);
+    if (idx >= 0) arr[idx].value = valStr;
+    else arr.push({ key, value: valStr });
+    savePref(key, valStr);
+  }
+
+  function getActiveMobileWizardId(t) {
+    if (t && t.startsWith("dg_")) return "disc_golf";
+    if (t && t.startsWith("run_")) return "workouts";
+    if (t === "more" && state.moreSub === "bank_sync") return "bank_sync";
+    if (t === "more" && state.moreSub === "gig_work") return "gig";
+    if (t === "more" && state.moreSub === "notifications") return "checkin";
+    return MOBILE_TAB_TO_WIZARD[t] || null;
+  }
+
+  async function skipMobileFeatureWizard(featureId) {
+    const FW = window.LifeLedgerFeatureWizards;
+    const w = FW && FW.getWizard(featureId);
+    if (!w) return;
+    setMobileSetting(w.flag, "1");
+    await commitLocalEdit(`${w.title} skipped — defaults kept ✓`);
+  }
+
+  function openMobileFeatureWizardSheet(featureId) {
+    const FW = window.LifeLedgerFeatureWizards;
+    const w = FW && FW.getWizard(featureId);
+    if (!w) return;
+    openSheet(`
+      <h3>${esc(w.icon)} ${esc(w.title)}</h3>
+      <div class="m-muted" style="font-size:12px">${esc(w.subtitle)}</div>
+      <form id="m-fw-form" style="display:flex;flex-direction:column;gap:10px">
+        ${FW.renderFormFieldsHtml(featureId, { isMobile: true, getVal: (k, def) => getMobileSetting(k, def) })}
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="m-fw-skip">Use Defaults</button>
+          <button type="submit" class="m-btn primary">Save Setup</button>
+        </div>
+        <button type="button" class="m-btn sm" id="m-fw-cancel">Cancel</button>
+      </form>
+    `);
+    document.getElementById("m-fw-cancel").onclick = closeSheet;
+    document.getElementById("m-fw-skip").onclick = async () => { closeSheet(); await skipMobileFeatureWizard(featureId); };
+    document.getElementById("m-fw-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const vals = FW.extractFormValues(featureId, e.target, { isMobile: true });
+      Object.entries(vals).forEach(([k, v]) => setMobileSetting(k, v));
+      closeSheet();
+      await commitLocalEdit(`${w.title} saved! ✓`);
+    };
+  }
+
   function render() {
     const root = document.getElementById("app");
     if (!root) return;
@@ -11771,7 +11864,10 @@
       const needsBackBar = !inBottomBar;
       const backLabel = state.prevTab === "more" ? "‹ More" : state.prevTab === "divisions" ? "‹ Home" : "‹ Back";
       const backBar = needsBackBar ? `<button type="button" class="m-sub-back" id="btn-page-back">${backLabel}</button>` : "";
-      root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main">${backBar}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
+      const fwId = getActiveMobileWizardId(t);
+      const FW = window.LifeLedgerFeatureWizards;
+      const fwBanner = (fwId && FW && !FW.isDone(fwId, getMobileSetting)) ? FW.renderBannerHtml(fwId, { isMobile: true }) : "";
+      root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main">${backBar}${fwBanner}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       bindAppEvents();
     }
   }
@@ -12615,6 +12711,10 @@
       if (target.closest("#btn-m-mail-add-acc")) { openMailAccountSheet(null); return; }
       if (target.closest("#btn-m-mail-edit-acc")) { openMailAccountSheet(getActiveMailAccount()); return; }
       if (target.closest("#btn-m-mail-unlock")) { openMailUnlockSheet(() => refreshMobileMail()); return; }
+      const fwOpen = target.closest("[data-fw-open]");
+      if (fwOpen) { openMobileFeatureWizardSheet(fwOpen.dataset.fwOpen); return; }
+      const fwSkip = target.closest("[data-fw-skip]");
+      if (fwSkip) { skipMobileFeatureWizard(fwSkip.dataset.fwSkip); return; }
       if (target.closest("#btn-m-mail-lock")) { state.mailManuallyLocked = true; lockMailSession(); toast("Mail locked (RAM wiped)."); render(); return; }
       if (target.closest("#btn-m-mail-clear-cache")) { clearLocalMailCache(); toast("Local mail cache cleared ✓"); render(); return; }
       if (target.closest("#btn-m-mail-refresh")) { refreshMobileMail(); return; }
@@ -13296,6 +13396,14 @@
       const pos = dataSearch.selectionStart || dataSearch.value.length;
       render();
       const next = document.getElementById("m-data-search");
+      if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
+    };
+    const mAboutSearch = document.getElementById("m-about-search");
+    if (mAboutSearch) mAboutSearch.oninput = () => {
+      state.aboutSearch = mAboutSearch.value;
+      const pos = mAboutSearch.selectionStart || mAboutSearch.value.length;
+      render();
+      const next = document.getElementById("m-about-search");
       if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
     };
     document.querySelectorAll("[data-open-tbl]").forEach((b) => {

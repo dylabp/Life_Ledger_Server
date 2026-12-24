@@ -24,7 +24,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v4.13.0</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v4.14.0</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -54,6 +54,7 @@
       <button type="button" class="tab-btn hidden" data-tab="security" id="tab-btn-security">Security</button>
       <button type="button" class="tab-btn" data-tab="setup" id="tab-btn-setup">Connect &amp; Info</button>
       <button type="button" class="tab-btn" data-tab="changelog" id="tab-btn-changelog">Changelog</button>
+      <button type="button" class="tab-btn" data-tab="about" id="tab-btn-about">About</button>
     </nav>
 
     <!-- Tab: Account & Devices -->
@@ -1002,7 +1003,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v4.13.0</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v4.14.0</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1017,11 +1018,17 @@
       </div>
     </section>
 
+    <!-- Tab: About -->
+    <section id="panel-about" class="panel hidden">
+      <div id="srv-about-root"></div>
+    </section>
+
     <footer class="footer">
-      LifeLedger Sync Server v4.13.0 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v4.14.0 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 
+  <script src="/about_catalog.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
