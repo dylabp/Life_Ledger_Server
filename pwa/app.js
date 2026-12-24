@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.8.0";
+  const PWA_VERSION = "4.9.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -336,6 +336,7 @@
   const ALL_MOBILE_TABS = [
     ["today", "☀", "Today"],
     ["calendar", "📅", "Calendar"],
+    ["planner", "🗓", "Planner"],
     ["divisions", "⊞", "Home"],
     ["money", "◈", "Money"],
     ["bills", "↻", "Bills"],
@@ -351,6 +352,10 @@
     ["run_log", "🏃", "Runs"],
     ["run_shoes", "👟", "Shoes"],
     ["run_pbs", "🏆", "Run PBs"],
+    ["work", "💼", "Work"],
+    ["school", "🎓", "School"],
+    ["vehicles", "🚗", "Vehicles"],
+    ["invest", "📈", "Invest"],
     ["data", "🗂", "Data"],
     ["analytics", "📊", "Analytics"],
     ["everything", "∞", "Everything"],
@@ -606,7 +611,7 @@
   }
 
   function ensureValidTab() {
-    if (["data", "calendar", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
+    if (["data", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -3531,7 +3536,7 @@
       return mMap[state.moreSub] || "More";
     }
     const map = {
-      today: "Today", calendar: "Calendar", money: "Money", bills: "Bills", goals: "Goals",
+      today: "Today", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Credit", money: "Money", bills: "Bills", goals: "Goals",
       shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
       wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
@@ -4829,6 +4834,11 @@
         <button type="button" class="m-btn danger sm" id="dev-reset-ui">↺ Reset Experimental &amp; UI</button>
       </div>
       <div class="m-card" style="padding:10px;gap:8px">
+        <div class="m-card-title" style="font-size:13px"><span>🎭 Sample Data Packs (GitHub)</span><span class="m-pill blue">On-Demand</span></div>
+        <div class="m-row-sub">Not auto-downloaded. Browse niche setups (Student, Disc Golf, Runner, Gig Driver, Household, Minimal) from GitHub to preview each layout.</div>
+        <button type="button" class="m-btn primary sm" id="dev-open-packs">⬇ Browse GitHub Sample Packs</button>
+      </div>
+      <div class="m-card" style="padding:10px;gap:8px">
         <div class="m-card-title" style="font-size:13px"><span>🧪 Hidden &amp; Joke Tabs</span><span class="m-pill neutral">Off by default</span></div>
         <div class="m-grid-2">
           <button type="button" class="m-btn sm ${readPref("anger_mgmt_enabled", "false") === "true" ? "primary" : ""}" id="dev-toggle-anger">🧘 Anger Mgmt: ${readPref("anger_mgmt_enabled", "false") === "true" ? "ON" : "OFF"}</button>
@@ -4853,6 +4863,8 @@
     document.getElementById("dev-sim-down").onclick = () => { state.connState = "server_down"; state.connErr = "Simulated server down"; closeSheet(); render(); };
     document.getElementById("dev-sim-upd").onclick = () => { state.updateAvailable = true; closeSheet(); render(); };
     document.getElementById("dev-hb-now").onclick = async () => { await fetchHealth(); toast(`Heartbeat: ${state.connState} (${state.heartbeatMs}ms)`); openDevModeSheet(); };
+    const devPacksBtn = document.getElementById("dev-open-packs");
+    if (devPacksBtn) devPacksBtn.onclick = openSamplePacksSheet;
     document.getElementById("dev-toggle-anger").onclick = () => {
       const next = readPref("anger_mgmt_enabled", "false") === "true" ? "false" : "true";
       savePref("anger_mgmt_enabled", next);
@@ -5777,6 +5789,34 @@
       })()}
 
       <div class="m-menu-group">
+        ${!isTabDisabled("planner") ? `<button type="button" class="m-menu-row" data-m-tab="planner">
+          <span class="m-menu-ico">🗓</span>
+          <span class="m-menu-main"><div class="m-menu-title">7-Day Planner</div><div class="m-menu-sub">Rolling agenda across bills, shifts, tasks &amp; school</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>` : ""}
+        ${!isTabDisabled("work") ? `<button type="button" class="m-menu-row" data-m-tab="work">
+          <span class="m-menu-ico">💼</span>
+          <span class="m-menu-main"><div class="m-menu-title">Work &amp; Spark</div><div class="m-menu-sub">Shifts, time off, paystubs &amp; gig earnings</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>` : ""}
+        ${!isTabDisabled("school") ? `<button type="button" class="m-menu-row" data-m-tab="school">
+          <span class="m-menu-ico">🎓</span>
+          <span class="m-menu-main"><div class="m-menu-title">School &amp; Assignments</div><div class="m-menu-sub">Classes, due dates &amp; 1-tap completion</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>` : ""}
+        ${!isTabDisabled("vehicles") ? `<button type="button" class="m-menu-row" data-m-tab="vehicles">
+          <span class="m-menu-ico">🚗</span>
+          <span class="m-menu-main"><div class="m-menu-title">Vehicles</div><div class="m-menu-sub">Mileage &amp; car records</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>` : ""}
+        ${!isTabDisabled("invest") ? `<button type="button" class="m-menu-row" data-m-tab="invest">
+          <span class="m-menu-ico">📈</span>
+          <span class="m-menu-main"><div class="m-menu-title">Investments, 401(k) &amp; Credit</div><div class="m-menu-sub">Portfolio accounts, retirement &amp; score</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>` : ""}
+      </div>
+
+      <div class="m-menu-group">
         <button type="button" class="m-menu-row" data-more-sub="notes">
           <span class="m-menu-ico">✎</span>
           <span class="m-menu-main"><div class="m-menu-title">Notes</div><div class="m-menu-sub">${tbl("notes").length} saved note(s)</div></span>
@@ -6090,6 +6130,11 @@
       ensureValidTab();
       const t = state.tab;
       const body = t === "calendar" ? renderCalendarTab()
+        : t === "planner" ? renderPlannerTab()
+        : t === "work" ? renderWorkTab()
+        : t === "school" ? renderSchoolTab()
+        : t === "vehicles" ? renderVehiclesTab()
+        : t === "invest" ? renderInvestTab()
         : t === "money" ? renderMoneyTab()
         : t === "divisions" ? renderDivisionsTab()
         : t === "everything" ? renderEverythingTab()
@@ -6116,6 +6161,130 @@
       root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main">${backBar}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       bindAppEvents();
     }
+  }
+
+  async function openSamplePacksSheet() {
+    openSheet(`<h3>🎭 Sample Data Packs</h3><div class="m-muted" style="font-size:12px">Fetching pack list from GitHub… (not cached or auto-downloaded)</div>`);
+    const base = "https://raw.githubusercontent.com/dylabp/Finance_manager/main/sample_packs/";
+    try {
+      const r = await fetch(base + "manifest.json", { cache: "no-store" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const m = await r.json();
+      const packs = m.packs || [];
+      openSheet(`
+        <h3>🎭 Sample Data Packs (GitHub)</h3>
+        <div class="m-muted" style="font-size:12px">Preview different niches, layouts &amp; themes. <strong>Export a backup first</strong> if you have real data loaded.</div>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${packs.map((p) => `<div class="m-card" style="padding:10px;gap:4px">
+            <div style="display:flex;justify-content:space-between;align-items:center"><strong>${esc(p.icon)} ${esc(p.name)}</strong><span class="m-pill neutral">${esc(p.recommended_mode)}</span></div>
+            <div class="m-muted" style="font-size:11.5px">${esc(p.description)}</div>
+            <button type="button" class="m-btn primary sm" data-m-load-pack="${esc(p.file)}" data-m-pack-preset="${esc(p.recommended_preset)}" data-m-pack-mode="${esc(p.recommended_mode)}" data-m-pack-theme="${esc(p.recommended_theme)}" data-m-pack-name="${esc(p.name)}">Load "${esc(p.name)}"</button>
+          </div>`).join("")}
+        </div>
+        <button type="button" class="m-btn sm" id="mpk-export">⬇ Export Current Backup First</button>
+      `);
+      document.getElementById("mpk-export").onclick = exportDecryptedBackup;
+      document.querySelectorAll("[data-m-load-pack]").forEach((btn) => {
+        btn.onclick = async () => {
+          if (!confirm(`Replace current snapshot with "${btn.dataset.mPackName}" sample pack? (Recommended: export backup first.)`)) return;
+          btn.disabled = true; btn.textContent = "Downloading…";
+          try {
+            const pr = await fetch(base + btn.dataset.mLoadPack, { cache: "no-store" });
+            if (!pr.ok) throw new Error(`HTTP ${pr.status}`);
+            const snap = await pr.json();
+            state.snapshot = snap;
+            if (btn.dataset.mPackPreset && FOCUS_PRESETS[btn.dataset.mPackPreset]) { state.focus = btn.dataset.mPackPreset; savePref("focus", state.focus); }
+            if (btn.dataset.mPackMode && MODE_LIST.includes(btn.dataset.mPackMode)) { state.mode = btn.dataset.mPackMode; savePref("mode", state.mode); }
+            if (btn.dataset.mPackTheme) { state.theme = applyTheme(btn.dataset.mPackTheme); savePref("theme", state.theme); }
+            closeSheet();
+            await commitLocalEdit(`Loaded "${btn.dataset.mPackName}" pack! 🎭`);
+          } catch (err) { toast("Could not load pack: " + err.message, true); btn.disabled = false; btn.textContent = "Retry"; }
+        };
+      });
+    } catch (err) {
+      openSheet(`<h3>🎭 Sample Data Packs</h3><div class="m-banner err">Could not fetch sample packs from GitHub: ${esc(err.message)}. Make sure you're online and the packs are pushed to GitHub.</div>`);
+    }
+  }
+
+  function renderPlannerTab() {
+    const base = new Date();
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const lbl = i === 0 ? "Today" : i === 1 ? "Tomorrow" : d.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric" });
+      const items = [];
+      tbl("subscriptions").filter((s) => String(s.next_due_date || "").slice(0, 10) === iso && s.is_active !== 0).forEach((s) => items.push(`↻ Bill: ${s.name} (${money(s.amount)})`));
+      tbl("reminders").filter((r) => String(r.due_date || "").slice(0, 10) === iso && !r.is_completed).forEach((r) => items.push(`☑ ${r.title}`));
+      tbl("assignments").filter((a) => String(a.due_date || "").slice(0, 10) === iso && a.status !== "completed").forEach((a) => items.push(`🎓 ${a.title}`));
+      tbl("work_shifts").filter((w) => String(w.shift_date || w.date || "").slice(0, 10) === iso).forEach((w) => items.push(`💼 Shift: ${w.role || "Work"} (${w.hours || "?"}h)`));
+      tbl("workouts").filter((w) => String(w.date || "").slice(0, 10) === iso).forEach((w) => items.push(`💪 ${w.title || w.type || "Workout"}`));
+      tbl("runs").filter((r) => String(r.date || "").slice(0, 10) === iso).forEach((r) => items.push(`🏃 ${r.title || "Run"} (${r.distance_mi || 0} mi)`));
+      days.push({ iso, lbl, items });
+    }
+    return days.map((d) => `<div class="m-card" style="padding:12px 14px">
+      <div class="m-card-title"><span>${esc(d.lbl)}</span><span class="m-muted" style="font-size:11px">${esc(d.iso)}</span></div>
+      ${d.items.length ? d.items.map((x) => `<div style="font-size:12.5px;padding:2px 0">${esc(x)}</div>`).join("") : `<div class="m-muted" style="font-size:12px">Open day</div>`}
+    </div>`).join("");
+  }
+
+  function renderWorkTab() {
+    const shifts = tbl("work_shifts").slice().sort((a, b) => String(b.shift_date || b.date || "").localeCompare(String(a.shift_date || a.date || "")));
+    const spark = tbl("spark_entries").slice().sort((a, b) => String(b.week_start || "").localeCompare(String(a.week_start || "")));
+    const to = tbl("work_time_off");
+    return `
+      <div class="m-card">
+        <div class="m-card-title"><span>💼 Work Shifts (${shifts.length})</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-mw-add-shift">+ Shift</button></div>
+        ${shifts.slice(0, 8).map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.role || s.title || "Shift")}</div><div class="m-row-sub">${esc(s.shift_date || s.date || "")} • ${esc(s.hours || 0)}h</div></div><strong>${s.hourly_rate ? money(Number(s.hours || 0) * Number(s.hourly_rate)) : ""}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shifts logged yet.</div>`}
+      </div>
+      <div class="m-card">
+        <div class="m-card-title"><span>⚡ Spark Driver (${spark.length})</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-mw-add-spark">+ Week</button></div>
+        ${spark.slice(0, 6).map((e) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">Week of ${esc(e.week_start || "")}</div><div class="m-row-sub">${esc(e.mileage || 0)} mi • ${esc(e.hours || 0)}h</div></div><strong class="m-pos">${money(Number(e.earnings || 0) + Number(e.tips || 0))}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No Spark entries yet.</div>`}
+      </div>
+      ${to.length ? `<div class="m-card"><div class="m-card-title"><span>🏖 Time Off</span></div>${to.slice(0, 6).map((o) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(o.reason || "Time off")}</div><div class="m-row-sub">${esc(o.start_date || "")} → ${esc(o.end_date || o.start_date || "")}</div></div><span class="m-pill ${o.status === "approved" ? "green" : o.status === "declined" ? "red" : "amber"}">${esc(o.status || "pending")}</span></div>`).join("")}</div>` : ""}`;
+  }
+
+  function renderSchoolTab() {
+    const classes = tbl("school_courses");
+    const assigns = tbl("assignments").slice().sort((a, b) => String(a.due_date || "9999").localeCompare(String(b.due_date || "9999")));
+    return `
+      <div class="m-card">
+        <div class="m-card-title"><span>🎓 Assignments (${assigns.filter((a) => a.status !== "completed").length} open)</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-msch-add-asg">+ Add</button></div>
+        ${assigns.slice(0, 15).map((a) => `<label class="m-row" style="cursor:pointer"><input type="checkbox" class="m-row-check" data-asg-tog="${esc(a.id)}" ${a.status === "completed" ? "checked" : ""} /><div class="m-row-main"><div class="m-row-title" style="${a.status === "completed" ? "text-decoration:line-through;opacity:.6" : ""}">${esc(a.title || "Assignment")}</div><div class="m-row-sub">${esc(a.course || "")} • Due ${esc(a.due_date || "—")}</div></div></label>`).join("") || `<div class="m-muted" style="font-size:12px">No assignments yet.</div>`}
+      </div>
+      <div class="m-card">
+        <div class="m-card-title"><span>📚 Classes (${classes.length})</span></div>
+        ${classes.map((c) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(c.name || c.code || "Class")}</div><div class="m-row-sub">${esc(c.instructor || "")} ${c.credits ? `• ${c.credits} cr` : ""}</div></div></div>`).join("") || `<div class="m-muted" style="font-size:12px">No classes added yet (add on Desktop or via Sample Pack).</div>`}
+      </div>`;
+  }
+
+  function renderVehiclesTab() {
+    const vs = tbl("vehicles");
+    return `<div class="m-card">
+      <div class="m-card-title"><span>🚗 Vehicles (${vs.length})</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-mveh-add">+ Vehicle</button></div>
+      ${vs.map((v) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(v.name || `${v.year || ""} ${v.make || ""} ${v.model || ""}`.trim() || "Vehicle")}</div><div class="m-row-sub">${esc(v.year || "")} ${esc(v.make || "")} ${esc(v.model || "")}</div></div><strong>${v.mileage ? `${Number(v.mileage).toLocaleString()} mi` : "—"}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No vehicles added yet.</div>`}
+    </div>`;
+  }
+
+  function renderInvestTab() {
+    const accs = tbl("accounts").filter((a) => !CASH_TYPES.has(String(a.type || "").toLowerCase()) && !LIABILITY_TYPES.has(String(a.type || "").toLowerCase()));
+    const k401 = tbl("k401_contributions");
+    const cred = tbl("credit_scores").slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const totalInv = accs.reduce((s, a) => s + Number(a.balance || 0), 0);
+    return `
+      <div class="m-card m-card-hero">
+        <div class="m-muted" style="font-size:11.5px;font-weight:700;text-transform:uppercase">Total Invested / Retirement</div>
+        <div class="m-hero-val">${money(totalInv)}</div>
+        <div class="m-muted" style="font-size:12px">${accs.length} account(s) • ${k401.length} 401(k) contribution row(s)</div>
+      </div>
+      <div class="m-card">
+        <div class="m-card-title"><span>📈 Investment &amp; 401(k) Accounts</span></div>
+        ${accs.map((a) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}</div><div class="m-row-sub">${esc(a.type || "investment")}</div></div><strong class="m-pos">${money(a.balance)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No investment/401(k) accounts yet.</div>`}
+      </div>
+      <div class="m-card">
+        <div class="m-card-title"><span>💳 Credit Score</span></div>
+        ${cred.length ? `<div class="m-row"><div class="m-row-main"><div class="m-row-title">Latest Score</div><div class="m-row-sub">${esc(cred[0].date || "")} • ${esc(cred[0].source || cred[0].bureau || "")}</div></div><strong class="m-pos" style="font-size:20px">${esc(cred[0].score || "—")}</strong></div>` : `<div class="m-muted" style="font-size:12px">No credit scores logged yet.</div>`}
+      </div>`;
   }
 
   function renderCalendarTab() {
@@ -6281,6 +6450,26 @@
       }
       if (target.closest("#btn-cal-add-rem")) { openReminderSheet(); return; }
       if (target.closest("#btn-cal-add-tx")) { openTxSheet(); return; }
+      if (target.closest("#btn-mw-add-shift")) {
+        openSheet(`<h3>+ Work Shift</h3><form id="mw-sh-f" style="display:flex;flex-direction:column;gap:9px"><input class="m-input" name="role" required placeholder="Role / Job" /><input class="m-input" type="date" name="shift_date" value="${todayISO()}" /><div class="m-grid-2"><input class="m-input" type="number" step="0.25" name="hours" required placeholder="Hours" /><input class="m-input" type="number" step="0.01" name="hourly_rate" placeholder="$/hr" /></div><button type="submit" class="m-btn primary">Save Shift</button></form>`);
+        document.getElementById("mw-sh-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("work_shifts"); arr.push({ id: nextId(arr), role: f.role.value.trim(), shift_date: f.shift_date.value, hours: Number(f.hours.value || 0), hourly_rate: Number(f.hourly_rate.value || 0) }); closeSheet(); await commitLocalEdit("Shift saved 💼"); };
+        return;
+      }
+      if (target.closest("#btn-mw-add-spark")) {
+        openSheet(`<h3>+ Spark Week</h3><form id="mw-sp-f" style="display:flex;flex-direction:column;gap:9px"><input class="m-input" type="date" name="week_start" value="${todayISO()}" /><div class="m-grid-2"><input class="m-input" type="number" step="0.01" name="earnings" required placeholder="Base $" /><input class="m-input" type="number" step="0.01" name="tips" placeholder="Tips $" /></div><div class="m-grid-2"><input class="m-input" type="number" step="0.1" name="mileage" placeholder="Miles" /><input class="m-input" type="number" step="0.25" name="hours" placeholder="Hours" /></div><button type="submit" class="m-btn primary">Save Week</button></form>`);
+        document.getElementById("mw-sp-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("spark_entries"); arr.push({ id: nextId(arr), week_start: f.week_start.value, earnings: Number(f.earnings.value || 0), tips: Number(f.tips.value || 0), mileage: Number(f.mileage.value || 0), hours: Number(f.hours.value || 0) }); closeSheet(); await commitLocalEdit("Spark week saved ⚡"); };
+        return;
+      }
+      if (target.closest("#btn-msch-add-asg")) {
+        openSheet(`<h3>+ Assignment</h3><form id="msch-f" style="display:flex;flex-direction:column;gap:9px"><input class="m-input" name="title" required placeholder="Assignment title" /><input class="m-input" name="course" placeholder="Class (e.g. CSC-300)" /><input class="m-input" type="date" name="due_date" value="${todayISO()}" /><button type="submit" class="m-btn primary">Save Assignment</button></form>`);
+        document.getElementById("msch-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("assignments"); arr.push({ id: nextId(arr), title: f.title.value.trim(), course: f.course.value.trim(), due_date: f.due_date.value, status: "pending" }); closeSheet(); await commitLocalEdit("Assignment added 🎓"); };
+        return;
+      }
+      if (target.closest("#btn-mveh-add")) {
+        openSheet(`<h3>+ Vehicle</h3><form id="mveh-f" style="display:flex;flex-direction:column;gap:9px"><input class="m-input" name="name" required placeholder="e.g. 2019 Toyota Corolla" /><input class="m-input" type="number" name="mileage" placeholder="Current mileage" /><button type="submit" class="m-btn primary">Save Vehicle</button></form>`);
+        document.getElementById("mveh-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("vehicles"); arr.push({ id: nextId(arr), name: f.name.value.trim(), mileage: Number(f.mileage.value || 0) }); closeSheet(); await commitLocalEdit("Vehicle saved 🚗"); };
+        return;
+      }
       const thBtn = target.closest("[data-more-theme]");
       if (thBtn) {
         try { localStorage.removeItem("ll_m_colors"); } catch {}
@@ -6301,6 +6490,12 @@
       if (layBtn) { savePref("app_layout", layBtn.dataset.appLayout); applyAppearancePrefs(); render(); return; }
     });
     document.addEventListener("change", (e) => {
+      const asg = e.target && e.target.closest ? e.target.closest("[data-asg-tog]") : null;
+      if (asg) {
+        const hit = tbl("assignments").find((a) => String(a.id) === asg.dataset.asgTog);
+        if (hit) { hit.status = asg.checked ? "completed" : "pending"; commitLocalEdit(asg.checked ? "Assignment done ✓" : "Assignment reopened"); }
+        return;
+      }
       const cb = e.target && e.target.closest ? e.target.closest("[data-pref-tog]") : null;
       if (!cb) return;
       const k = cb.dataset.prefTog;

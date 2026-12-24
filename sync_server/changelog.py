@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.9.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.9.0 — Bundle Mobile PWA v4.9.0 (Full Parity & On-Demand Sample Packs)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v4.9.0 (/m/) featuring 7-Day Planner, Work & Spark, School & Assignments, Vehicles, Investments/401(k)/Credit, and on-demand GitHub Sample Data Packs inside Developer Mode (packs stay strictly on GitHub — zero extra PWA bundle size).",
+        ],
+    },
+    {
         "version": "2.8.0",
         "date": "2026-12-23",
         "channel": "release",
