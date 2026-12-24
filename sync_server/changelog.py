@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.0.0-alpha.1",
+        "date": "2026-12-23",
+        "channel": "alpha",
+        "title": "Server v3.0.0-alpha.1 — Optional Stateless Teller.io Proxy (Phase 1)",
+        "highlights": [
+            "Added optional zero-storage, zero-logging stateless Teller.io mTLS proxy at /api/teller-proxy/* (configured via TELLER_APP_ID, TELLER_ENV, TELLER_CERT_PATH, TELLER_KEY_PATH, and TELLER_PROXY_REQUIRE_AUTH=1 in server .env).",
+            "Strictly whitelists Teller read/disconnect endpoints (zero SSRF risk), forwards user's X-Teller-Access-Token per request without logging/caching tokens or transaction payloads, scrubs proxy sub-paths from RAM request logs, and returns Cache-Control: no-store.",
+            "Exposed safe teller_proxy capability metadata (enabled, app_id, env, require_auth — never cert/key paths) on /sync/v1/health and /api/teller-proxy/config.",
+            "Added X-Teller-Access-Token to CORS allowed headers in preparation for future mobile PWA support.",
+        ],
+    },
+    {
         "version": "2.13.0",
         "date": "2026-12-23",
         "channel": "release",
