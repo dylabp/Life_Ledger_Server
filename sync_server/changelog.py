@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.3.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.3.0 — Opt-In Stateless Mobile Mail Relay & Mobile PWA v5.4.0",
+        "highlights": [
+            "Added opt-in, zero-storage stateless IMAP/SMTP relay (sync_server/mail_proxy.py, /api/mail-proxy/*, MAIL_PROXY_ENABLED=1) so the Mobile PWA can read, search, manage, and send email using TLS-only ports (993/143 IMAP, 465/587 SMTP).",
+            "Enforces strict SSRF protection (blocks loopback, RFC1918 private, link-local/metadata, multicast, and reserved IPs across all resolved A/AAAA records), Bearer auth, Cache-Control: no-store, path redaction in request logs, and metadata-only counters.",
+            "Bundled Mobile PWA v5.4.0 with 1–8 customizable bottom bar tabs, new bar layout styles, Desktop-parity categorized More hub, and full Mobile Mail reader/composer.",
+        ],
+    },
+    {
         "version": "3.2.0",
         "date": "2026-12-23",
         "channel": "release",

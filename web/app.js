@@ -330,6 +330,20 @@
           : "Teller.io Stateless Proxy: Disabled (set TELLER_APP_ID, TELLER_CERT_PATH & TELLER_KEY_PATH in .env to enable Mode B for friends).";
       }).catch(() => {});
     }
+    const mMeta = el("upd-mail-meta");
+    if (mMeta) {
+      api("GET", "/api/mail-proxy/config").then((mr) => {
+        if (!mr || !mr.ok) return;
+        const p = mr.data || {};
+        const st = p.stats || {};
+        const statTxt = Number(st.requests_total || 0)
+          ? " • " + st.requests_total + " req (" + (st.sends_ok || 0) + " sent)"
+          : "";
+        mMeta.textContent = p.enabled
+          ? "Mobile Mail Relay: Enabled (TLS-only, SSRF-protected, zero storage / zero logging)" + statTxt + "."
+          : "Mobile Mail Relay: Disabled (set MAIL_PROXY_ENABLED=1 in .env to let Mobile PWA read & send mail).";
+      }).catch(() => {});
+    }
     const box = el("upd-status-box");
     const meta = el("upd-git-meta");
     el("btn-upd-git-pull").classList.toggle("hidden", !u.is_git_repo);

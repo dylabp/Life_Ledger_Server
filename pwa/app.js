@@ -9,11 +9,12 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.3.0";
+  const PWA_VERSION = "5.4.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
+  const MailCrypto = window.PulseMailCrypto;
   const Importers = window.LifeLedgerMobileImporters;
   const Starter = window.LifeLedgerMobileStarter;
   const Analytics = window.LifeLedgerMobileAnalytics;
@@ -47,9 +48,12 @@
 
   const APP_LAYOUTS = [
     ["airy_cards", "Airy Spacious", "Calm & Open (Default)"],
-    ["bottom_bar", "Bottom Bar", "Classic iOS"],
-    ["floating_dock", "Floating Dock", "Rounded Pill"],
-    ["pill_nav", "Pill Nav", "Soft Capsule Tabs"],
+    ["bottom_bar", "Bottom Bar", "Classic iOS (1–5 Tabs)"],
+    ["power_8", "8-Tab Power Bar", "Max Desktop-Like Bar"],
+    ["scroll_rail", "Scrollable Rail", "Swipe Up to 8 Tabs"],
+    ["floating_dock", "Floating Dock", "Rounded Capsule"],
+    ["pill_nav", "Pill Nav", "Soft Active Pill"],
+    ["icon_only", "Icon-Only Bar", "Minimal Compact Bar"],
     ["editorial", "Editorial Feed", "Wide & Readable"],
     ["top_tabs", "Top Tabs", "Ribbon Nav"],
     ["two_col", "2-Col Grid", "Side-by-Side"],
@@ -362,6 +366,7 @@
     ["school", "🎓", "School"],
     ["vehicles", "🚗", "Vehicles"],
     ["invest", "📈", "Invest"],
+    ["mail", "✉", "Mail"],
     ["data", "🗂", "Data"],
     ["analytics", "📊", "Analytics"],
     ["everything", "∞", "Everything"],
@@ -442,9 +447,17 @@
     const fk = focusKey || state.focus || "all";
     const savedMap = readJsonPref("custom_nav_map", {}) || {};
     if (!keys || !keys.length) delete savedMap[fk];
-    else savedMap[fk] = keys.slice(0, 6);
+    else savedMap[fk] = keys.slice(0, 8);
     saveJsonPref("custom_nav_map", savedMap);
   }
+
+  const NAV_BAR_SIZE_PRESETS = {
+    "1": { label: "1 Tab (Minimal)", tabs: ["today"] },
+    "3": { label: "3 Tabs (Simple)", tabs: ["today", "money", "more"] },
+    "5": { label: "5 Tabs (Classic)", tabs: ["today", "checkin", "shopping", "meds", "more"] },
+    "6": { label: "6 Tabs (+ Mail)", tabs: ["today", "checkin", "money", "shopping", "mail", "more"] },
+    "8": { label: "8 Tabs (Max Bar)", tabs: ["today", "checkin", "money", "shopping", "mail", "tasks", "wellness", "more"] },
+  };
 
   function openNavEditorSheet() {
     const fk = state.focus || "all";
@@ -455,10 +468,14 @@
       ALL_MOBILE_TABS.forEach((t) => { lookup[t[0]] = t; });
       const available = ALL_MOBILE_TABS.filter(([k]) => !selected.includes(k));
       openSheet(`
-        <h3>🧭 Customize Bottom Bar</h3>
-        <div class="m-muted" style="font-size:12px">Pick 3–5 tabs for <strong>${esc(pLabel)}</strong>. Keep "More" enabled so Settings stays one tap away.</div>
-        <div class="m-an-subhdr">Active Bottom Tabs (${selected.length}/6)</div>
-        <div style="display:flex;flex-direction:column;gap:6px;max-height:30dvh;overflow-y:auto">
+        <h3>🧭 Customize Bottom Bar (1–8 Tabs)</h3>
+        <div class="m-muted" style="font-size:12px">Pick <strong>1 to 8 tabs</strong> for <strong>${esc(pLabel)}</strong>. If you remove "More", a quick <code>⋯</code> button stays in the top header so Settings is always reachable.</div>
+        <div class="m-an-subhdr">Quick Size Presets</div>
+        <div class="m-chip-bar" style="flex-wrap:wrap;overflow:visible">
+          ${Object.entries(NAV_BAR_SIZE_PRESETS).map(([cnt, p]) => `<button type="button" class="m-chip" data-nav-size-preset="${cnt}">${esc(p.label)}</button>`).join("")}
+        </div>
+        <div class="m-an-subhdr">Active Bottom Tabs (${selected.length}/8)</div>
+        <div style="display:flex;flex-direction:column;gap:6px;max-height:28dvh;overflow-y:auto">
           ${selected.map((k, idx) => {
             const t = lookup[k] || [k, "•", k];
             return `<div class="m-row" style="background:var(--surface-2);border-radius:10px;padding:7px 10px;border:none">
@@ -466,20 +483,29 @@
               <div style="display:flex;gap:4px">
                 ${idx > 0 ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" data-nav-up="${idx}">↑</button>` : ""}
                 ${idx < selected.length - 1 ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" data-nav-dn="${idx}">↓</button>` : ""}
-                ${selected.length > 2 ? `<button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 8px" data-nav-rm="${esc(k)}">✕</button>` : ""}
+                ${selected.length > 1 ? `<button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 8px" data-nav-rm="${esc(k)}">✕</button>` : ""}
               </div>
             </div>`;
           }).join("")}
         </div>
-        <div class="m-an-subhdr">Add a Tab</div>
+        <div class="m-an-subhdr">Add a Tab (${Math.max(0, 8 - selected.length)} slot${8 - selected.length === 1 ? "" : "s"} left)</div>
         <div class="m-chip-bar" style="flex-wrap:wrap;overflow:visible">
           ${available.map(([k, ico, lbl]) => `<button type="button" class="m-chip" data-nav-add="${esc(k)}">+ ${ico} ${esc(lbl)}</button>`).join("")}
         </div>
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="btn-nav-reset">Reset Default</button>
-          <button type="button" class="m-btn primary" id="btn-nav-save">Save Bar</button>
+          <button type="submit" class="m-btn primary" id="btn-nav-save">Save Bar</button>
         </div>
       `);
+      document.querySelectorAll("[data-nav-size-preset]").forEach((b) => {
+        b.onclick = () => {
+          const p = NAV_BAR_SIZE_PRESETS[b.dataset.navSizePreset];
+          if (!p) return;
+          selected = p.tabs.filter((k) => k === "more" || !isTabDisabled(k));
+          if (!selected.length) selected = ["more"];
+          renderEditor();
+        };
+      });
       document.querySelectorAll("[data-nav-up]").forEach((b) => {
         b.onclick = () => { const i = Number(b.dataset.navUp); [selected[i - 1], selected[i]] = [selected[i], selected[i - 1]]; renderEditor(); };
       });
@@ -490,10 +516,10 @@
         b.onclick = () => { selected = selected.filter((x) => x !== b.dataset.navRm); renderEditor(); };
       });
       document.querySelectorAll("[data-nav-add]").forEach((b) => {
-        b.onclick = () => { if (selected.length >= 6) { toast("Max 6 bottom tabs — remove one first.", true); return; } selected.push(b.dataset.navAdd); renderEditor(); };
+        b.onclick = () => { if (selected.length >= 8) { toast("Max 8 bottom tabs — remove one first.", true); return; } selected.push(b.dataset.navAdd); renderEditor(); };
       });
       document.getElementById("btn-nav-reset").onclick = () => { saveCustomNavTabs(fk, null); toast("Bottom bar reset to default."); closeSheet(); render(); };
-      document.getElementById("btn-nav-save").onclick = () => { saveCustomNavTabs(fk, selected); toast("Bottom bar updated ✓"); closeSheet(); render(); };
+      document.getElementById("btn-nav-save").onclick = () => { saveCustomNavTabs(fk, selected); toast(`Bottom bar saved (${selected.length} tab${selected.length === 1 ? "" : "s"}) ✓`); closeSheet(); render(); };
     };
     renderEditor();
   }
@@ -4880,7 +4906,7 @@
       return mMap[state.moreSub] || "More";
     }
     const map = {
-      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Credit", money: "Money", bills: "Bills", goals: "Goals",
+      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Credit", mail: "Mail", money: "Money", bills: "Bills", goals: "Goals",
       shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
       wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
@@ -4916,6 +4942,7 @@
           </div>
         </div>
         <div class="m-header-actions">
+          ${!getActiveNavTabs(state.focus).some(([k]) => k === "more") ? `<button type="button" class="m-hdr-more" id="btn-hdr-jump-more" aria-label="Open More &amp; Settings">≡</button>` : ""}
           <button type="button" class="m-sync-chip" id="btn-top-sync"><span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span></button>
           <button type="button" class="m-hdr-more" id="btn-hdr-opts" aria-label="Section options &amp; advanced">⋯</button>
         </div>
@@ -7039,8 +7066,8 @@
     if (sub === "focus") {
       return `${backToSettings}${depthBar}
         <div class="m-card">
-          <div class="m-card-title"><span>🧭 Bottom Bar &amp; Hidden Tabs</span></div>
-          <div class="m-row-sub">Active tabs: <strong>${esc(navLabels)}</strong></div>
+          <div class="m-card-title"><span>🧭 Bottom Bar (1–8 Tabs) &amp; Hidden Tabs</span></div>
+          <div class="m-row-sub">Active (${getActiveNavTabs(state.focus).length}/8): <strong>${esc(navLabels)}</strong></div>
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" id="btn-more-nav-edit">Customize Bottom Bar</button>
             <button type="button" class="m-btn sm" id="btn-more-dis-tabs">Show / Hide Tabs (${getDisabledTabs().size} off)</button>
@@ -7677,7 +7704,7 @@
               <li><strong>Automatic Transfer Matching:</strong> Checking outflows &amp; credit card payments (±4 days, opposite sign) link as <strong>⇄ Transfer</strong> so they never double-count in 30d income, spending, or categories.</li>
             </ul>
           </div>`],
-        ["email_app_passwords", "📧 Email App Passwords (Gmail, iCloud, Outlook…)", "Step-by-step setup to connect email services safely (Desktop Mail Client)", `
+        ["email_app_passwords", "📧 Email App Passwords (Gmail, iCloud, Outlook…)", "Step-by-step setup to connect email services safely (Desktop &amp; Mobile Mail)", `
           <div style="font-size:12.5px;line-height:1.55;margin-top:6px">
             <p style="margin:0 0 6px">Most email providers block your regular login password for IMAP/SMTP apps. Create a dedicated <strong>App Password</strong> instead (requires 2-Step Verification / 2FA):</p>
             <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px">
@@ -7689,7 +7716,7 @@
               <li><strong>Fastmail:</strong> <em>Settings → Privacy &amp; Security → App Passwords → New App Password</em> (enable IMAP &amp; SMTP).</li>
               <li><strong>Zoho Mail:</strong> <em>My Account → Security → App Passwords</em> (enable IMAP Access in Zoho Mail settings).</li>
             </ul>
-            <p style="margin:8px 0 0" class="m-muted">Note: App Passwords are used only by the LifeLedger Desktop Mail Client (zero-storage live IMAP/SMTP) and can be revoked anytime from your provider's security page.</p>
+            <p style="margin:8px 0 0" class="m-muted">Note: App Passwords work in both Desktop Mail and Mobile Mail (when the sync server enables <code>MAIL_PROXY_ENABLED=1</code>). Credentials stay client-encrypted with AES-256-GCM and are never stored on the server.</p>
           </div>`],
         ["faq", "🛠 Troubleshooting & Recovery FAQ", "Sync conflicts, recovery key, offline queue & cache fixes", `
           <ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.55">
@@ -7719,143 +7746,598 @@
         <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong> • Zero-Knowledge E2EE</div>`;
     }
 
-    // Root More tab — Everything else cleanly organized, with Settings pinned at the bottom!
+    // Root More tab — Desktop-parity categorized hub with instant search, List/Grid toggle & collapsible zones
+    const moreView = readPref("more_view", "list") === "grid" ? "grid" : "list";
+    const openZones = new Set(readJsonPref("more_open_zones", ["daily", "money", "tools"]) || []);
+    const sArrM = tbl("settings");
+    const sFlag = (k) => {
+      const hit = sArrM.find((r) => r.key === k);
+      return hit ? String(hit.value) : "true";
+    };
+    const showJoint = sFlag("feature_joint_enabled") !== "false";
+    const angerOn = readPref("anger_enabled", "0") === "1" || sFlag("feature_anger_enabled") === "true";
+    const hunterOn = readPref("hunter_enabled", "0") === "1" || sFlag("feature_hunter_enabled") === "true";
+    const fm = getFitnessMode();
+    const noWork = state.focus === "no_workout";
+    const moreZones = [
+      {
+        id: "daily", ico: "☀", label: "Daily Hub",
+        items: [
+          !isTabDisabled("today") && { ico: "☀", title: "Today / My Day", sub: "Daily snapshot & priorities", attr: 'data-m-tab="today"', kws: "today overview home my day dashboard" },
+          !isTabDisabled("checkin") && { ico: "✓", title: "Daily Check-In", sub: "Meds, shifts, bills, vitals & mood", attr: 'data-m-tab="checkin"', kws: "daily check in checkin sleep meds mood" },
+          !isTabDisabled("calendar") && { ico: "📅", title: "Calendar", sub: "Monthly bills, shifts & reminders", attr: 'data-m-tab="calendar"', kws: "calendar month schedule events dates" },
+          !isTabDisabled("planner") && { ico: "🗓", title: "7-Day Planner", sub: "Rolling agenda across life", attr: 'data-m-tab="planner"', kws: "planner week agenda upcoming" },
+          !isTabDisabled("tasks") && { ico: "☑", title: "Reminders & Tasks", sub: "To-dos, due dates & quick checks", attr: 'data-m-tab="tasks"', kws: "tasks reminders todo checklist" },
+          !isTabDisabled("routines") && { ico: "🔁", title: "Routines", sub: "Chores, habits & timers", attr: 'data-m-tab="routines"', kws: "routines habits chores timers" },
+          !isTabDisabled("shopping") && { ico: "🛒", title: "Shopping List", sub: "Aisles, checklist & checkout", attr: 'data-m-tab="shopping"', kws: "shopping grocery list buy" },
+          { ico: "✎", title: "Notes", sub: `${tbl("notes").length} saved note(s)`, attr: 'data-more-sub="notes"', kws: "notes scratchpad journal memos" },
+          !isTabDisabled("mail") && { ico: "✉", title: "Mail (Read & Send)", sub: `${tbl("email_accounts").length} account(s) • Stateless relay`, attr: 'data-m-tab="mail"', kws: "mail email inbox send compose reply imap smtp gmail icloud" },
+        ].filter(Boolean),
+      },
+      {
+        id: "money", ico: "◈", label: "Money & Wealth",
+        items: [
+          !isTabDisabled("money") && { ico: "◈", title: "Money & Accounts", sub: "Balances, transactions & transfers", attr: 'data-m-tab="money"', kws: "money finance accounts transactions debts checking credit card" },
+          !isTabDisabled("bills") && { ico: "↻", title: "Bills & Subscriptions", sub: "Upcoming recurring charges", attr: 'data-m-tab="bills"', kws: "bills subscriptions recurring autopay" },
+          !isTabDisabled("goals") && { ico: "◎", title: "Savings Goals", sub: "Targets, progress & top-ups", attr: 'data-m-tab="goals"', kws: "goals savings emergency fund" },
+          !isTabDisabled("invest") && { ico: "📈", title: "IRAs, Stocks & 401(k)", sub: "Portfolio, retirement & credit", attr: 'data-m-tab="invest"', kws: "invest ira stocks 401k retirement portfolio" },
+          { ico: "★", title: "Credit Monitoring", sub: `${tbl("credit_scores").length} score snapshot(s)`, attr: 'data-more-open-tbl="credit_scores" data-more-open-tbl-lbl="Credit Monitoring"', kws: "credit score monitoring fico utilization" },
+          { ico: "🏦", title: "Bank Sync (Teller.io)", sub: `${getMobileTellerEnrs().length} bank(s) connected`, attr: 'data-more-sub="bank_sync"', kws: "bank sync teller automatic connect chase" },
+        ].filter(Boolean),
+      },
+      {
+        id: "work", ico: "💼", label: "Work & Taxes",
+        items: [
+          !isTabDisabled("work") && { ico: "💼", title: "Jobs, Shifts & Spark", sub: "Paystubs, schedule, PTO & gig pay", attr: 'data-m-tab="work"', kws: "work jobs paystubs shifts pto time off spark walmart gig" },
+          { ico: "§", title: "Tax Center & Summary", sub: "Live YTD gross, withheld & rate", attr: 'data-more-open-tax="1"', kws: "taxes tax center estimator withheld w2 1099 spark" },
+        ].filter(Boolean),
+      },
+      {
+        id: "life", ico: "🎓", label: "Life & School",
+        items: [
+          !isTabDisabled("school") && { ico: "🎓", title: "School & Assignments", sub: "Semesters, classes & due dates", attr: 'data-m-tab="school"', kws: "school college classes semesters assignments homework" },
+          !isTabDisabled("vehicles") && { ico: "🚗", title: "Vehicles & Upkeep", sub: "Odometer, gas & maintenance", attr: 'data-m-tab="vehicles"', kws: "vehicles cars odometer maintenance oil gas" },
+          { ico: "◷", title: "Home & Appointments", sub: `${tbl("appointments").length} scheduled item(s)`, attr: 'data-more-open-tbl="appointments" data-more-open-tbl-lbl="Upkeep & Appointments"', kws: "appointments upkeep home dentist doctor" },
+          showJoint && { ico: "👥", title: "Household & Joint", sub: `${tbl("household_members").length} member(s) • Shared items`, attr: 'id="btn-more-joint"', kws: "household joint family shared linked accounts" },
+        ].filter(Boolean),
+      },
+      {
+        id: "health", ico: "♥", label: "Health & Hobbies",
+        items: [
+          !isTabDisabled("wellness") && { ico: "♥", title: "Health & Wellness", sub: "Sleep, vitals, water, steps & mood", attr: 'data-m-tab="wellness"', kws: "health wellness sleep water steps weight mood" },
+          !isTabDisabled("meds") && { ico: "💊", title: "Medications", sub: "Due today, AM/PM & refill logs", attr: 'data-m-tab="meds"', kws: "meds medications pills prescriptions refill" },
+          !noWork && fm !== "running_only" && { ico: "💪", title: fm === "combined" ? "Workouts & Running" : "Workouts", sub: fm === "combined" ? "Strength, cardio, runs, shoes & PBs" : "Strength & cardio logs", attr: 'data-m-tab="workouts"', kws: "workouts gym lifting cardio exercise" },
+          !noWork && !isTabDisabled("run_log") && fm !== "workouts_only" && fm !== "combined" && { ico: "🏃", title: "Running Log", sub: "Runs, shoes, buddies & PBs", attr: 'data-m-tab="run_log"', kws: "running run log pace miles strava garmin shoes" },
+          !noWork && !isTabDisabled("dg_rounds") && { ico: "🥏", title: "Disc Golf", sub: "Rounds, courses, bag & stats", attr: 'data-m-tab="dg_rounds"', kws: "disc golf rounds udisc courses bag scorecards" },
+          angerOn && { ico: "🧘", title: "Anger Management", sub: "Pause timer, reframe & logs", attr: 'data-more-open-anger="1"', kws: "anger management breathing calm log" },
+          hunterOn && { ico: "🕵️", title: "Hunter Tracker", sub: "Lore, ETA translator & chaos log", attr: 'data-more-open-hunter="1"', kws: "hunter tracker lore chaos spark electrician" },
+        ].filter(Boolean),
+      },
+      {
+        id: "tools", ico: "🔐", label: "Tools & Security",
+        items: [
+          { ico: "🔐", title: "Safe & Vault", sub: "Encrypted notes, docs & warranties", attr: 'data-more-open-vault="safe"', kws: "safe vault encrypted documents ids warranties" },
+          { ico: "🔑", title: "Passwords", sub: "Encrypted login manager", attr: 'data-more-open-vault="password"', kws: "passwords logins vault keychain" },
+          !isTabDisabled("analytics") && { ico: "📊", title: "Analytics & Insights", sub: "Charts, trends & storage usage", attr: 'data-m-tab="analytics"', kws: "analytics charts reports trends storage" },
+          { ico: "🗂", title: "Data & CSV Imports", sub: "Browse tables & import files", attr: 'data-more-sub="data"', kws: "data import csv json backup udisc stride" },
+          !isTabDisabled("everything") && { ico: "∞", title: "Everything Archive", sub: "Search across all records", attr: 'data-m-tab="everything"', kws: "everything all records search archive" },
+        ].filter(Boolean),
+      },
+      {
+        id: "system", ico: "⚙", label: "System & Settings",
+        items: [
+          { ico: "⚙", title: "All Settings", sub: `Themes, alerts, sync & v${PWA_VERSION}`, attr: 'data-more-sub="settings"', kws: "settings preferences rules options" },
+          { ico: "🧭", title: "Layouts & 1–8 Bottom Tabs", sub: `${curPreset.label} • Bar style & hidden tabs`, attr: 'data-more-sub="focus"', kws: "layouts bottom bar 8 tabs nav reorder hide" },
+          { ico: "🎨", title: "Appearance & Mobile Layout", sub: "Phone density, themes & colors", attr: 'data-more-sub="appearance"', kws: "appearance theme mobile layout roomy dense colors" },
+          { ico: "🔒", title: "Account, Sync & 2FA", sub: "Mode A/B, TOTP, recovery & backup", attr: 'data-more-sub="account"', kws: "account sync 2fa totp email otp recovery backup" },
+          { ico: "❓", title: "Help & Guides", sub: "CSVs, app passwords & FAQ", attr: 'data-more-sub="help"', kws: "help guide faq app password csv" },
+        ],
+      },
+    ];
+    window.__llMoreSearchItems = moreZones.flatMap((z) => z.items.map((it) => ({ ...it, zone: z.label })));
+    const mq = (state.moreSearch || "").trim().toLowerCase();
+    const renderItem = (it) => moreView === "grid"
+      ? `<button type="button" class="m-more-tile" ${it.attr}><span class="ico">${it.ico}</span><span class="lbl">${esc(it.title)}</span><span class="sub">${esc(it.sub)}</span></button>`
+      : `<button type="button" class="m-menu-row" ${it.attr}><span class="m-menu-ico">${it.ico}</span><span class="m-menu-main"><div class="m-menu-title">${esc(it.title)}</div><div class="m-menu-sub">${esc(it.sub)}</div></span><span class="m-menu-chev">›</span></button>`;
+    const renderSearchMatches = () => {
+      if (!mq) return "";
+      const terms = mq.split(/\s+/).filter(Boolean);
+      const hits = window.__llMoreSearchItems.filter((it) => terms.every((t) => (it.title + " " + it.sub + " " + it.kws + " " + it.zone).toLowerCase().includes(t)));
+      if (!hits.length) return `<div class="m-card"><div class="m-search-empty">No sections matched "${esc(state.moreSearch.trim())}".</div></div>`;
+      return moreView === "grid"
+        ? `<div class="m-card" style="padding:6px"><div class="m-more-grid">${hits.map(renderItem).join("")}</div></div>`
+        : `<div class="m-menu-group">${hits.map(renderItem).join("")}</div>`;
+    };
     return `
-      <div class="m-menu-group">
-        ${!isTabDisabled("checkin") ? `<button type="button" class="m-menu-row" data-m-tab="checkin">
-          <span class="m-menu-ico">✓</span>
-          <span class="m-menu-main"><div class="m-menu-title">Daily Check-In</div><div class="m-menu-sub">One-stop hub: meds, shifts, bills, assignments, workouts &amp; vitals</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-        ${!isTabDisabled("calendar") ? `<button type="button" class="m-menu-row" data-m-tab="calendar">
-          <span class="m-menu-ico">📅</span>
-          <span class="m-menu-main"><div class="m-menu-title">Calendar</div><div class="m-menu-sub">Monthly schedule, bills, reminders, shifts &amp; activity</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-        ${!isTabDisabled("money") ? `<button type="button" class="m-menu-row" data-m-tab="money">
-          <span class="m-menu-ico">◈</span>
-          <span class="m-menu-main"><div class="m-menu-title">Money &amp; Accounts</div><div class="m-menu-sub">Full balances, transactions, bills &amp; goals</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-        ${!isTabDisabled("bills") ? `<button type="button" class="m-menu-row" data-m-tab="bills">
-          <span class="m-menu-ico">↻</span>
-          <span class="m-menu-main"><div class="m-menu-title">Bills &amp; Subscriptions</div><div class="m-menu-sub">Upcoming recurring charges</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-        ${!isTabDisabled("goals") ? `<button type="button" class="m-menu-row" data-m-tab="goals">
-          <span class="m-menu-ico">◎</span>
-          <span class="m-menu-main"><div class="m-menu-title">Savings Goals</div><div class="m-menu-sub">Track progress &amp; top ups</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
+      <div class="m-more-toolbar">
+        <input class="m-input" type="search" id="m-more-search" placeholder="Search all features (mail, tax, vault, meds…)" value="${esc(state.moreSearch || "")}" autocomplete="off" />
+        <div class="m-more-view-tog" role="group" aria-label="More section view">
+          <button type="button" class="${moreView === "list" ? "active" : ""}" data-more-view="list" title="List view">≡</button>
+          <button type="button" class="${moreView === "grid" ? "active" : ""}" data-more-view="grid" title="Tile grid view">⊞</button>
+        </div>
       </div>
-
-      ${(() => {
-        const fm = getFitnessMode();
-        const noWork = state.focus === "no_workout";
-        return `
-      <div class="m-menu-group">
-        ${!isTabDisabled("wellness") ? `<button type="button" class="m-menu-row" data-m-tab="wellness">
-          <span class="m-menu-ico">♥</span>
-          <span class="m-menu-main"><div class="m-menu-title">Health &amp; Wellness</div><div class="m-menu-sub">Sleep, meds due today, steps, water, body &amp; mood</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-        ${noWork ? "" : (fm === "combined" ? `
-          <button type="button" class="m-menu-row" data-m-tab="workouts">
-            <span class="m-menu-ico">💪</span>
-            <span class="m-menu-main"><div class="m-menu-title">Workouts &amp; Running</div><div class="m-menu-sub">Strength/cardio logs, GPS runs, shoes &amp; PBs</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : `
-          ${fm !== "running_only" ? `<button type="button" class="m-menu-row" data-m-tab="workouts">
-            <span class="m-menu-ico">💪</span>
-            <span class="m-menu-main"><div class="m-menu-title">Workouts</div><div class="m-menu-sub">Strength, cardio &amp; activity logs</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
-          ${!isTabDisabled("run_log") && fm !== "workouts_only" ? `<button type="button" class="m-menu-row" data-m-tab="run_log">
-            <span class="m-menu-ico">🏃</span>
-            <span class="m-menu-main"><div class="m-menu-title">Running</div><div class="m-menu-sub">Runs, shoes, buddies &amp; PBs</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}`)}
-        ${!noWork && !isTabDisabled("dg_rounds") ? `<button type="button" class="m-menu-row" data-m-tab="dg_rounds">
-          <span class="m-menu-ico">🥏</span>
-          <span class="m-menu-main"><div class="m-menu-title">Disc Golf</div><div class="m-menu-sub">Rounds, courses, teammates &amp; bag</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-        ${!isTabDisabled("routines") ? `<button type="button" class="m-menu-row" data-m-tab="routines">
-          <span class="m-menu-ico">🔁</span>
-          <span class="m-menu-main"><div class="m-menu-title">Routines</div><div class="m-menu-sub">Daily checklists &amp; timers</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-      </div>`;
-      })()}
-
-      <div class="m-menu-group">
-        ${!isTabDisabled("planner") ? `<button type="button" class="m-menu-row" data-m-tab="planner">
-          <span class="m-menu-ico">🗓</span>
-          <span class="m-menu-main"><div class="m-menu-title">7-Day Planner</div><div class="m-menu-sub">Rolling agenda across bills, shifts, tasks &amp; school</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-        ${!isTabDisabled("work") ? `<button type="button" class="m-menu-row" data-m-tab="work">
-          <span class="m-menu-ico">💼</span>
-          <span class="m-menu-main"><div class="m-menu-title">Work &amp; Spark</div><div class="m-menu-sub">Shifts, time off, paystubs &amp; gig earnings</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-        ${!isTabDisabled("school") ? `<button type="button" class="m-menu-row" data-m-tab="school">
-          <span class="m-menu-ico">🎓</span>
-          <span class="m-menu-main"><div class="m-menu-title">School &amp; Assignments</div><div class="m-menu-sub">Classes, due dates &amp; 1-tap completion</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-        ${!isTabDisabled("vehicles") ? `<button type="button" class="m-menu-row" data-m-tab="vehicles">
-          <span class="m-menu-ico">🚗</span>
-          <span class="m-menu-main"><div class="m-menu-title">Vehicles</div><div class="m-menu-sub">Mileage &amp; car records</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
-        ${!isTabDisabled("invest") ? `<button type="button" class="m-menu-row" data-m-tab="invest">
-          <span class="m-menu-ico">📈</span>
-          <span class="m-menu-main"><div class="m-menu-title">Investments, 401(k) &amp; Credit</div><div class="m-menu-sub">Portfolio accounts, retirement &amp; score</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>` : ""}
+      <div class="m-more-jump-bar">
+        ${moreZones.map((z) => `<button type="button" class="m-chip" data-more-jump-zone="${z.id}">${z.ico} ${esc(z.label.split(" ")[0])}</button>`).join("")}
       </div>
-
-      <div class="m-menu-group">
-        <button type="button" class="m-menu-row" data-more-sub="notes">
-          <span class="m-menu-ico">✎</span>
-          <span class="m-menu-main"><div class="m-menu-title">Notes</div><div class="m-menu-sub">${tbl("notes").length} saved note(s)</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>
-        <button type="button" class="m-menu-row" data-more-sub="data">
-          <span class="m-menu-ico">🗂</span>
-          <span class="m-menu-main"><div class="m-menu-title">Data, Reports &amp; Everything</div><div class="m-menu-sub">All categories, charts, vault &amp; import</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>
+      <div id="m-more-search-results">${renderSearchMatches()}</div>
+      <div id="m-more-zones-wrap" style="display:${mq ? "none" : "flex"};flex-direction:column;gap:10px">
+        ${moreZones.map((z) => `
+          <details class="m-more-zone" id="m-zone-${z.id}" data-more-zone-det="${z.id}" ${openZones.has(z.id) ? "open" : ""}>
+            <summary>
+              <span class="m-more-zone-left"><span>${z.ico}</span><span>${esc(z.label)}</span></span>
+              <span class="m-more-zone-cnt">${z.items.length} ▾</span>
+            </summary>
+            <div class="m-more-zone-body">
+              ${moreView === "grid" ? `<div class="m-more-grid">${z.items.map(renderItem).join("")}</div>` : `<div class="m-menu-group">${z.items.map(renderItem).join("")}</div>`}
+            </div>
+          </details>
+        `).join("")}
       </div>
-
-      <div class="m-menu-group">
-        <button type="button" class="m-menu-row" data-more-sub="settings">
-          <span class="m-menu-ico">⚙</span>
-          <span class="m-menu-main"><div class="m-menu-title">Settings</div><div class="m-menu-sub">Layouts, tabs, themes, security &amp; v${PWA_VERSION}</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>
-      </div>
-
-      ${(() => {
-        const sArr = tbl("settings");
-        const sVal = (k) => {
-          const hit = sArr.find((r) => r.key === k);
-          return hit ? String(hit.value) : "true";
-        };
-        const showJoint = sVal("feature_joint_enabled") !== "false";
-        if (!showJoint) return "";
-        return `
-      <div class="m-menu-group">
-        <button type="button" class="m-menu-row" id="btn-more-joint">
-          <span class="m-menu-ico">👥</span>
-          <span class="m-menu-main"><div class="m-menu-title">Household &amp; Joint Accounts</div><div class="m-menu-sub">${tbl("household_members").length} member(s) • ${tbl("joint_scopes").filter((s) => s.scope === "joint").length} shared • Linked accounts</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>
-      </div>`;
-      })()}
       ${state.versionWarning ? `<div class="m-banner warn" style="margin-top:8px;font-size:12px">ℹ️ ${esc(state.versionWarning)}</div>` : ""}
-      <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong></div>
+      <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong> • Full Desktop Parity</div>
+    `;
+  }
+
+  function openMobileTaxSummarySheet() {
+    const yr = new Date().getFullYear();
+    const yrStr = String(yr);
+    const paystubs = tbl("paystubs").filter((p) => String(p.pay_date || p.date || "").startsWith(yrStr));
+    const spark = tbl("spark_shifts").filter((s) => String(s.date || "").startsWith(yrStr));
+    const grossPay = paystubs.reduce((s, p) => s + Number(p.gross_pay || 0), 0);
+    const fedTax = paystubs.reduce((s, p) => s + Number(p.federal_tax || 0), 0);
+    const stateTax = paystubs.reduce((s, p) => s + Number(p.state_tax || 0), 0);
+    const ficaTax = paystubs.reduce((s, p) => s + Number(p.social_security || 0) + Number(p.medicare || 0), 0);
+    const netPay = paystubs.reduce((s, p) => s + Number(p.net_pay || 0), 0);
+    const gigGross = spark.reduce((s, r) => s + Number(r.earnings || r.total_pay || r.amount || 0), 0);
+    const totWithheld = fedTax + stateTax + ficaTax;
+    const effRate = grossPay > 0 ? ((totWithheld / grossPay) * 100).toFixed(1) : "0.0";
+    openSheet(`
+      <h3>§ Tax Summary (${yr})</h3>
+      <div class="m-muted" style="font-size:12px">Computed live from your local synced paystubs &amp; Spark/gig shifts. For full federal bracket projections, open Desktop → Taxes.</div>
+      <div class="m-card" style="padding:12px;gap:6px">
+        <div class="m-row"><span class="m-sec">W-2 Gross Pay (${paystubs.length} stub${paystubs.length === 1 ? "" : "s"})</span><strong class="m-num">${money(grossPay)}</strong></div>
+        <div class="m-row"><span class="m-sec">Federal / State / FICA Withheld</span><strong class="m-num m-neg">${money(totWithheld)}</strong></div>
+        <div class="m-row"><span class="m-sec">Effective Withholding Rate</span><strong class="m-num">${effRate}%</strong></div>
+        <div class="m-row"><span class="m-sec">W-2 Net Take-Home</span><strong class="m-num m-pos">${money(netPay)}</strong></div>
+        <div class="m-row"><span class="m-sec">Gig / Spark Gross (${spark.length} shift${spark.length === 1 ? "" : "s"})</span><strong class="m-num">${money(gigGross)}</strong></div>
+        <div class="m-row"><span class="m-sec">Est. 15–22% Set-Aside for Gig</span><strong class="m-num">${money(gigGross * 0.2)}</strong></div>
+      </div>
+      <button type="button" class="m-btn primary" id="m-tax-close">Done</button>
+    `);
+    document.getElementById("m-tax-close").onclick = closeSheet;
+  }
+
+  /* ---------------- Mobile Mail (Zero-Storage Stateless Relay + mailto Fallback) ---------------- */
+
+  const MAIL_PRESETS = {
+    gmail: { label: "Gmail", imap_host: "imap.gmail.com", imap_port: 993, smtp_host: "smtp.gmail.com", smtp_port: 465 },
+    icloud: { label: "iCloud Mail", imap_host: "imap.mail.me.com", imap_port: 993, smtp_host: "smtp.mail.me.com", smtp_port: 587 },
+    outlook: { label: "Outlook / 365", imap_host: "outlook.office365.com", imap_port: 993, smtp_host: "smtp.office365.com", smtp_port: 587 },
+    yahoo: { label: "Yahoo Mail", imap_host: "imap.mail.yahoo.com", imap_port: 993, smtp_host: "smtp.mail.yahoo.com", smtp_port: 465 },
+    fastmail: { label: "Fastmail", imap_host: "imap.fastmail.com", imap_port: 993, smtp_host: "smtp.fastmail.com", smtp_port: 465 },
+    zoho: { label: "Zoho Mail", imap_host: "imap.zoho.com", imap_port: 993, smtp_host: "smtp.zoho.com", smtp_port: 465 },
+    gmx: { label: "GMX Mail", imap_host: "imap.gmx.com", imap_port: 993, smtp_host: "mail.gmx.com", smtp_port: 465 },
+    custom: { label: "Custom TLS", imap_host: "", imap_port: 993, smtp_host: "", smtp_port: 465 },
+  };
+  let _mailPwCache = {}; // RAM ONLY: accountId -> decrypted App Password
+
+  function lockMailSession() {
+    _mailPwCache = {};
+    if (MailCrypto) MailCrypto.lock();
+    state.mailMessages = [];
+    state.mailFolders = [];
+    state.mailErr = "";
+  }
+
+  async function fetchMailProxyConfig() {
+    try {
+      const r = await api("/api/mail-proxy/config");
+      state.mailProxyInfo = r || { enabled: false };
+    } catch {
+      state.mailProxyInfo = { enabled: false };
+    }
+    return state.mailProxyInfo;
+  }
+
+  function getActiveMailAccount() {
+    const accs = tbl("email_accounts").filter((a) => a.is_enabled !== 0 && a.is_enabled !== false);
+    if (!accs.length) return null;
+    const hit = accs.find((a) => String(a.id) === String(state.mailAccId));
+    return hit || accs[0];
+  }
+
+  async function getMailCredsForAccount(acc) {
+    if (!acc) throw new Error("No email account selected.");
+    let pw = _mailPwCache[acc.id];
+    if (!pw) {
+      if (!MailCrypto || !MailCrypto.isUnlocked()) throw new Error("Unlock Mail with your Mail Master Passphrase first.");
+      pw = await MailCrypto.decryptSecret(acc);
+      _mailPwCache[acc.id] = pw;
+    }
+    return {
+      imap_host: acc.imap_host,
+      imap_port: Number(acc.imap_port || 993),
+      smtp_host: acc.smtp_host,
+      smtp_port: Number(acc.smtp_port || 465),
+      username: acc.username || acc.email_address,
+      password: pw,
+      from_address: acc.email_address,
+      display_name: acc.display_name || "",
+      signature: acc.signature || "",
+    };
+  }
+
+  async function refreshMobileMail() {
+    const acc = getActiveMailAccount();
+    if (!acc) return;
+    if (!state.mailProxyInfo || !state.mailProxyInfo.enabled) return;
+    if (!MailCrypto || !MailCrypto.isUnlocked()) return;
+    state.mailBusy = true;
+    state.mailErr = "";
+    safeBgRender();
+    try {
+      const creds = await getMailCredsForAccount(acc);
+      const [fRes, mRes] = await Promise.all([
+        api("/api/mail-proxy/folders", { method: "POST", body: JSON.stringify(creds) }).catch(() => null),
+        api("/api/mail-proxy/messages", { method: "POST", body: JSON.stringify({ ...creds, folder: state.mailFolder || "INBOX", limit: 25, search: state.mailSearch || "", unread_only: Boolean(state.mailUnreadOnly) }) }),
+      ]);
+      if (fRes && Array.isArray(fRes.folders)) state.mailFolders = fRes.folders;
+      state.mailMessages = (mRes && mRes.messages) || [];
+      state.mailTotal = Number((mRes && mRes.total) || state.mailMessages.length);
+    } catch (err) {
+      state.mailErr = err.message || "Could not load emails.";
+    } finally {
+      state.mailBusy = false;
+      if (state.tab === "mail") safeBgRender();
+    }
+  }
+
+  function openMailUnlockSheet(onUnlocked) {
+    openSheet(`
+      <h3>🔓 Unlock Mobile Mail</h3>
+      <div class="m-muted" style="font-size:12px">Enter your <strong>Mail Master Passphrase</strong> (the same one used on Desktop). Decrypted App Passwords stay strictly in volatile RAM and wipe when you lock Mail or LifeLedger.</div>
+      <div id="m-mu-err" class="m-banner err hidden"></div>
+      <form id="m-mu-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Mail Master Passphrase (min 4 chars)</label><input class="m-input" type="password" name="passphrase" required minlength="4" autocomplete="current-password" /></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="m-mu-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">Unlock Mail</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("m-mu-cancel").onclick = closeSheet;
+    document.getElementById("m-mu-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const pw = e.target.passphrase.value;
+      const errEl = document.getElementById("m-mu-err");
+      errEl.classList.add("hidden");
+      try {
+        MailCrypto.setSessionPassphrase(pw);
+        const acc = getActiveMailAccount();
+        if (acc && acc.cred_ciphertext) {
+          const dec = await MailCrypto.decryptSecret(acc);
+          _mailPwCache[acc.id] = dec;
+        }
+        closeSheet();
+        toast("Mail unlocked in RAM ✓");
+        if (onUnlocked) onUnlocked();
+        else refreshMobileMail();
+      } catch (err) {
+        MailCrypto.lock();
+        errEl.textContent = err.message || "Incorrect Mail Master Passphrase.";
+        errEl.classList.remove("hidden");
+      }
+    };
+  }
+
+  function openMailAccountSheet(existingAcc) {
+    if (!MailCrypto || !MailCrypto.isUnlocked()) {
+      openMailUnlockSheet(() => openMailAccountSheet(existingAcc));
+      return;
+    }
+    const a = existingAcc || { provider: "gmail", imap_host: "imap.gmail.com", imap_port: 993, smtp_host: "smtp.gmail.com", smtp_port: 465, label: "", email_address: "", display_name: "", signature: "" };
+    openSheet(`
+      <h3>${existingAcc ? "✎ Edit Mail Account" : "＋ Add Mail Account"}</h3>
+      <div class="m-muted" style="font-size:11.5px">Your App Password is encrypted client-side (AES-256-GCM) with your Mail Master Passphrase before saving or syncing. Need an App Password? Check <strong>Help → Email App Passwords</strong>.</div>
+      <div id="m-ma-err" class="m-banner err hidden"></div>
+      <form id="m-ma-form" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-field"><label>Provider</label><select class="m-select" name="provider" id="m-ma-prov">${Object.entries(MAIL_PRESETS).map(([k, p]) => `<option value="${k}" ${a.provider === k ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
+        <div class="m-field"><label>Label</label><input class="m-input" name="label" value="${esc(a.label || "")}" placeholder="Personal Gmail" required /></div>
+        <div class="m-field"><label>Email Address</label><input class="m-input" type="email" name="email_address" value="${esc(a.email_address || "")}" placeholder="you@gmail.com" required /></div>
+        <div class="m-field"><label>${existingAcc ? "App Password (leave blank to keep)" : "App Password"}</label><input class="m-input" type="password" name="app_password" ${existingAcc ? "" : "required"} autocomplete="off" placeholder="16-char App Password" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>IMAP Host</label><input class="m-input" name="imap_host" id="m-ma-ih" value="${esc(a.imap_host || "")}" required /></div>
+          <div class="m-field"><label>IMAP Port</label><select class="m-select" name="imap_port" id="m-ma-ip"><option value="993" ${Number(a.imap_port) === 993 ? "selected" : ""}>993 (SSL)</option><option value="143" ${Number(a.imap_port) === 143 ? "selected" : ""}>143 (STARTTLS)</option></select></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>SMTP Host</label><input class="m-input" name="smtp_host" id="m-ma-sh" value="${esc(a.smtp_host || "")}" required /></div>
+          <div class="m-field"><label>SMTP Port</label><select class="m-select" name="smtp_port" id="m-ma-sp"><option value="465" ${Number(a.smtp_port) === 465 ? "selected" : ""}>465 (SSL)</option><option value="587" ${Number(a.smtp_port) === 587 ? "selected" : ""}>587 (STARTTLS)</option></select></div>
+        </div>
+        <div class="m-field"><label>Signature (optional)</label><input class="m-input" name="signature" value="${esc(a.signature || "")}" placeholder="Sent from LifeLedger" /></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="m-ma-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">${existingAcc ? "Save Changes" : "Add Account"}</button>
+        </div>
+        ${existingAcc ? `<button type="button" class="m-btn danger sm" id="m-ma-del" style="width:100%">Delete This Account</button>` : ""}
+      </form>
+    `);
+    document.getElementById("m-ma-cancel").onclick = closeSheet;
+    document.getElementById("m-ma-prov").onchange = (ev) => {
+      const p = MAIL_PRESETS[ev.target.value];
+      if (!p || !p.imap_host) return;
+      document.getElementById("m-ma-ih").value = p.imap_host;
+      document.getElementById("m-ma-ip").value = String(p.imap_port);
+      document.getElementById("m-ma-sh").value = p.smtp_host;
+      document.getElementById("m-ma-sp").value = String(p.smtp_port);
+    };
+    const delBtn = document.getElementById("m-ma-del");
+    if (delBtn) delBtn.onclick = async () => {
+      if (!confirm(`Remove "${existingAcc.label}" from LifeLedger?`)) return;
+      const arr = ensureTable("email_accounts");
+      const idx = arr.findIndex((r) => String(r.id) === String(existingAcc.id));
+      if (idx >= 0) arr.splice(idx, 1);
+      delete _mailPwCache[existingAcc.id];
+      closeSheet();
+      await commitLocalEdit("Mail account removed.");
+    };
+    document.getElementById("m-ma-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("m-ma-err");
+      errEl.classList.add("hidden");
+      try {
+        const fd = new FormData(e.target);
+        const appPw = String(fd.get("app_password") || "").trim();
+        let env = existingAcc ? {
+          cred_enc_mode: existingAcc.cred_enc_mode, cred_salt: existingAcc.cred_salt,
+          cred_iters: existingAcc.cred_iters, cred_iv: existingAcc.cred_iv, cred_ciphertext: existingAcc.cred_ciphertext,
+        } : null;
+        if (appPw) env = await MailCrypto.encryptSecret(appPw);
+        if (!env || !env.cred_ciphertext) throw new Error("App Password is required.");
+        const arr = ensureTable("email_accounts");
+        const rec = {
+          id: existingAcc ? existingAcc.id : nextId(arr),
+          label: String(fd.get("label") || "").trim(),
+          email_address: String(fd.get("email_address") || "").trim(),
+          display_name: existingAcc ? (existingAcc.display_name || "") : "",
+          provider: String(fd.get("provider") || "custom"),
+          imap_host: String(fd.get("imap_host") || "").trim(),
+          imap_port: Number(fd.get("imap_port") || 993),
+          imap_tls: Number(fd.get("imap_port") || 993) === 143 ? "starttls" : "ssl",
+          smtp_host: String(fd.get("smtp_host") || "").trim(),
+          smtp_port: Number(fd.get("smtp_port") || 465),
+          smtp_tls: Number(fd.get("smtp_port") || 465) === 587 ? "starttls" : "ssl",
+          username: String(fd.get("email_address") || "").trim(),
+          signature: String(fd.get("signature") || "").trim(),
+          color_hex: "#3b82f6",
+          is_default: existingAcc ? existingAcc.is_default : (arr.length === 0 ? 1 : 0),
+          is_enabled: 1,
+          ...env,
+          sort_order: existingAcc ? (existingAcc.sort_order || 0) : arr.length,
+          updated_at: new Date().toISOString(),
+        };
+        if (existingAcc) {
+          const i = arr.findIndex((r) => String(r.id) === String(existingAcc.id));
+          if (i >= 0) arr[i] = { ...arr[i], ...rec };
+        } else {
+          rec.created_at = rec.updated_at;
+          arr.push(rec);
+        }
+        if (appPw) _mailPwCache[rec.id] = appPw;
+        state.mailAccId = rec.id;
+        closeSheet();
+        await commitLocalEdit(existingAcc ? "Mail account updated ✓" : "Mail account added ✓");
+        refreshMobileMail();
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    };
+  }
+
+  function openMailComposeSheet(prefill = {}) {
+    const accs = tbl("email_accounts").filter((a) => a.is_enabled !== 0 && a.is_enabled !== false);
+    const active = getActiveMailAccount();
+    const relayOn = Boolean(state.mailProxyInfo && state.mailProxyInfo.enabled);
+    openSheet(`
+      <h3>✉ ${prefill.in_reply_to ? "Reply" : "Compose Email"}</h3>
+      <div id="m-mc-err" class="m-banner err hidden"></div>
+      <form id="m-mc-form" style="display:flex;flex-direction:column;gap:9px">
+        ${accs.length ? `<div class="m-field"><label>From</label><select class="m-select" name="acc_id">${accs.map((a) => `<option value="${esc(a.id)}" ${active && String(a.id) === String(active.id) ? "selected" : ""}>${esc(a.label)} (${esc(a.email_address)})</option>`).join("")}</select></div>` : ""}
+        <div class="m-field"><label>To</label><input class="m-input" name="to" required value="${esc(prefill.to || "")}" placeholder="recipient@example.com" /></div>
+        <div class="m-field"><label>Cc (optional)</label><input class="m-input" name="cc" value="${esc(prefill.cc || "")}" placeholder="cc@example.com" /></div>
+        <div class="m-field"><label>Subject</label><input class="m-input" name="subject" value="${esc(prefill.subject || "")}" placeholder="Subject" /></div>
+        <div class="m-field"><label>Message</label><textarea class="m-textarea" name="body" rows="6" placeholder="Write your message…">${esc(prefill.body || "")}</textarea></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="m-mc-mailto">Open in Mail App</button>
+          <button type="submit" class="m-btn primary" id="m-mc-send" ${relayOn && accs.length ? "" : "disabled"}>${relayOn ? "Send Email" : "Relay Off"}</button>
+        </div>
+        ${!relayOn ? `<div class="m-muted" style="font-size:11px">Server Mail Relay is OFF (<code>MAIL_PROXY_ENABLED=1</code>). Tap <strong>Open in Mail App</strong> to send immediately via iPhone Mail.</div>` : ""}
+      </form>
+    `);
+    document.getElementById("m-mc-mailto").onclick = () => {
+      const f = document.getElementById("m-mc-form");
+      const to = encodeURIComponent(f.to.value.trim());
+      const subj = encodeURIComponent(f.subject.value.trim());
+      const body = encodeURIComponent(f.body.value);
+      window.location.href = `mailto:${to}?subject=${subj}&body=${body}`;
+    };
+    document.getElementById("m-mc-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("m-mc-err");
+      const btn = document.getElementById("m-mc-send");
+      errEl.classList.add("hidden");
+      btn.disabled = true; btn.textContent = "Sending…";
+      try {
+        const fd = new FormData(e.target);
+        const acc = tbl("email_accounts").find((x) => String(x.id) === String(fd.get("acc_id"))) || active;
+        if (!MailCrypto.isUnlocked()) {
+          btn.disabled = false; btn.textContent = "Send Email";
+          openMailUnlockSheet(() => openMailComposeSheet(prefill));
+          return;
+        }
+        const creds = await getMailCredsForAccount(acc);
+        const res = await api("/api/mail-proxy/send", {
+          method: "POST",
+          body: JSON.stringify({
+            ...creds,
+            to: String(fd.get("to") || "").trim(),
+            cc: String(fd.get("cc") || "").trim(),
+            subject: String(fd.get("subject") || "").trim(),
+            body: String(fd.get("body") || ""),
+            in_reply_to: prefill.in_reply_to || "",
+          }),
+        });
+        closeSheet();
+        toast(res.message || "Email sent ✓");
+      } catch (err) {
+        errEl.textContent = err.message || "Send failed.";
+        errEl.classList.remove("hidden");
+        btn.disabled = false; btn.textContent = "Send Email";
+      }
+    };
+  }
+
+  async function openMailMessageSheet(uid) {
+    const acc = getActiveMailAccount();
+    if (!acc) return;
+    openSheet(`<h3>✉ Loading message…</h3><div class="m-muted">Fetching via stateless TLS relay…</div>`);
+    try {
+      const creds = await getMailCredsForAccount(acc);
+      const res = await api("/api/mail-proxy/message", {
+        method: "POST",
+        body: JSON.stringify({ ...creds, folder: state.mailFolder || "INBOX", uid: String(uid) }),
+      });
+      const msg = res.message || {};
+      let viewHtml = Boolean(msg.html);
+      const renderMsgSheet = () => {
+        openSheet(`
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+            <h3 style="margin:0;font-size:15.5px;line-height:1.3">${esc(msg.subject || "(No subject)")}</h3>
+            ${msg.html ? `<button type="button" class="m-pill neutral" style="border:none;cursor:pointer;flex-shrink:0" id="m-mr-tog">${viewHtml ? "Text" : "HTML"}</button>` : ""}
+          </div>
+          <div class="m-muted" style="font-size:11.5px;line-height:1.4">
+            <strong>From:</strong> ${esc(msg.from || "")}<br/>
+            <strong>Date:</strong> ${esc(msg.date || "")}
+            ${msg.attachments && msg.attachments.length ? `<br/><strong>Attachments:</strong> ${msg.attachments.map((at) => esc(at.filename)).join(", ")}` : ""}
+          </div>
+          ${viewHtml && msg.html
+            ? `<iframe class="m-mail-frame" sandbox="" srcdoc="${esc(msg.html)}" title="Email body"></iframe>`
+            : `<div class="m-mail-plain">${esc(msg.text || "(Empty message)")}</div>`}
+          <div class="m-btn-row">
+            <button type="button" class="m-btn primary sm" id="m-mr-reply">↩ Reply</button>
+            <button type="button" class="m-btn sm" id="m-mr-read">${msg.seen ? "Mark Unread" : "Mark Read"}</button>
+          </div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn sm" id="m-mr-star">${msg.flagged ? "☆ Unstar" : "★ Star"}</button>
+            <button type="button" class="m-btn danger sm" id="m-mr-del">🗑 Delete</button>
+          </div>
+        `);
+        const tog = document.getElementById("m-mr-tog");
+        if (tog) tog.onclick = () => { viewHtml = !viewHtml; renderMsgSheet(); };
+        document.getElementById("m-mr-reply").onclick = () => {
+          openMailComposeSheet({
+            to: msg.from || "",
+            subject: (msg.subject || "").toLowerCase().startsWith("re:") ? msg.subject : `Re: ${msg.subject || ""}`,
+            in_reply_to: msg.message_id || "",
+            body: `\n\n--- On ${msg.date || ""}, ${msg.from || ""} wrote:\n`,
+          });
+        };
+        document.getElementById("m-mr-read").onclick = async () => {
+          const act = msg.seen ? "mark_unread" : "mark_read";
+          await api("/api/mail-proxy/flag", { method: "POST", body: JSON.stringify({ ...creds, folder: state.mailFolder || "INBOX", uid: String(uid), action: act }) });
+          msg.seen = !msg.seen; toast(msg.seen ? "Marked read." : "Marked unread."); renderMsgSheet(); refreshMobileMail();
+        };
+        document.getElementById("m-mr-star").onclick = async () => {
+          const act = msg.flagged ? "unstar" : "star";
+          await api("/api/mail-proxy/flag", { method: "POST", body: JSON.stringify({ ...creds, folder: state.mailFolder || "INBOX", uid: String(uid), action: act }) });
+          msg.flagged = !msg.flagged; toast(msg.flagged ? "Starred ★" : "Unstarred."); renderMsgSheet(); refreshMobileMail();
+        };
+        document.getElementById("m-mr-del").onclick = async () => {
+          if (!confirm("Delete this email from the server?")) return;
+          await api("/api/mail-proxy/flag", { method: "POST", body: JSON.stringify({ ...creds, folder: state.mailFolder || "INBOX", uid: String(uid), action: "delete" }) });
+          closeSheet(); toast("Email deleted."); refreshMobileMail();
+        };
+      };
+      renderMsgSheet();
+    } catch (err) {
+      openSheet(`<h3>✉ Error</h3><div class="m-banner err">${esc(err.message || "Failed to load message.")}</div><button type="button" class="m-btn" id="m-mr-close">Close</button>`);
+      document.getElementById("m-mr-close").onclick = closeSheet;
+    }
+  }
+
+  function renderMailTab() {
+    if (state.mailProxyInfo === undefined) {
+      state.mailProxyInfo = null;
+      fetchMailProxyConfig().then(() => { if (state.tab === "mail") safeBgRender(); });
+    }
+    const accs = tbl("email_accounts").filter((a) => a.is_enabled !== 0 && a.is_enabled !== false);
+    const active = getActiveMailAccount();
+    const relayOn = Boolean(state.mailProxyInfo && state.mailProxyInfo.enabled);
+    const unlocked = Boolean(MailCrypto && MailCrypto.isUnlocked());
+    const folders = state.mailFolders && state.mailFolders.length ? state.mailFolders : [{ name: "INBOX" }];
+    const msgs = state.mailMessages || [];
+    return `
+      <details class="m-notice-details">
+        <summary><span>✉ Zero-Storage Mail Relay Notice</span><span>▾</span></summary>
+        Mobile browsers can't open raw IMAP/SMTP sockets directly. When enabled by your server host (<code>MAIL_PROXY_ENABLED=1</code>), mail requests pass through server RAM over TLS-only ports (SSRF-protected) with <strong>zero disk storage or logging</strong>. App Passwords stay encrypted in your E2EE vault.
+      </details>
+      <div class="m-card">
+        <div class="m-card-title">
+          <span>✉ Mail</span>
+          <span class="m-pill ${relayOn ? "green" : "amber"}">${state.mailProxyInfo === null ? "Checking…" : relayOn ? "Relay Ready" : "Relay Off"}</span>
+        </div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn primary sm" id="btn-m-mail-compose">✎ Compose</button>
+          <button type="button" class="m-btn sm" id="btn-m-mail-add-acc">＋ Account</button>
+          ${unlocked ? `<button type="button" class="m-btn sm" id="btn-m-mail-lock">🔒 Lock</button>` : ""}
+        </div>
+        ${accs.length ? `
+          <div class="m-mail-acc-bar">
+            ${accs.map((a) => `<button type="button" class="m-chip ${active && String(a.id) === String(active.id) ? "active" : ""}" data-m-mail-acc="${esc(a.id)}">${esc(a.label || a.email_address)}</button>`).join("")}
+            ${active ? `<button type="button" class="m-chip" id="btn-m-mail-edit-acc">✎ Edit</button>` : ""}
+          </div>
+        ` : `<div class="m-muted" style="font-size:12.5px">No mail accounts added yet. Add one here or sync your Desktop mail accounts via E2EE!</div>`}
+      </div>
+      ${!relayOn && state.mailProxyInfo !== null ? `
+        <div class="m-card">
+          <div class="m-card-title"><span>ℹ Live Inbox Disabled on Server</span></div>
+          <div class="m-row-sub">To read &amp; send mail directly inside this mobile app, add <code>MAIL_PROXY_ENABLED=1</code> to your server's <code>.env</code> and restart. Meanwhile, tap <strong>Compose → Open in Mail App</strong> to send mail via iPhone Mail, or view <strong>Help → Email App Passwords</strong>.</div>
+        </div>
+      ` : accs.length && !unlocked ? `
+        <div class="m-card">
+          <div class="m-card-title"><span>🔒 Mail Locked</span></div>
+          <div class="m-row-sub">Enter your Mail Master Passphrase to decrypt App Passwords in volatile RAM and load your inbox.</div>
+          <button type="button" class="m-btn primary" id="btn-m-mail-unlock">🔓 Unlock Mail</button>
+        </div>
+      ` : accs.length ? `
+        <div class="m-card" style="padding:10px 12px;gap:8px">
+          <div class="m-mail-toolbar">
+            <select class="m-select" id="sel-m-mail-folder" style="flex:1;min-height:38px">
+              ${folders.map((f) => `<option value="${esc(f.name)}" ${(state.mailFolder || "INBOX") === f.name ? "selected" : ""}>${esc(f.name)}</option>`).join("")}
+            </select>
+            <button type="button" class="m-btn sm ${state.mailUnreadOnly ? "primary" : ""}" id="btn-m-mail-unread">Unread</button>
+            <button type="button" class="m-btn sm" id="btn-m-mail-refresh">${state.mailBusy ? "…" : "↻"}</button>
+          </div>
+          <form id="m-mail-search-form" style="display:flex;gap:6px">
+            <input class="m-input" type="search" id="inp-m-mail-search" value="${esc(state.mailSearch || "")}" placeholder="Search subject or sender…" style="min-height:38px" />
+            <button type="submit" class="m-btn sm">Go</button>
+          </form>
+        </div>
+        ${state.mailErr ? `<div class="m-banner err">${esc(state.mailErr)}</div>` : ""}
+        <div class="m-card" style="padding:0;overflow:hidden">
+          ${msgs.length ? msgs.map((m) => `
+            <button type="button" class="m-mail-row ${m.seen ? "" : "unread"}" data-m-mail-uid="${esc(m.uid)}">
+              <span class="m-mail-dot"></span>
+              <span class="m-mail-main">
+                <div class="m-mail-top">
+                  <span class="m-mail-from">${m.flagged ? "★ " : ""}${esc(m.from || "Unknown")}</span>
+                  <span class="m-mail-date">${esc((m.date || "").slice(0, 16))}</span>
+                </div>
+                <div class="m-mail-subj">${esc(m.subject || "(No subject)")}</div>
+              </span>
+            </button>`).join("") : `<div class="m-muted" style="padding:18px;text-align:center;font-size:12.5px">${state.mailBusy ? "Loading messages…" : "Tap ↻ to fetch messages from this folder."}</div>`}
+        </div>
+      ` : ""}
     `;
   }
 
@@ -8101,8 +8583,8 @@
     const navTabs = getActiveNavTabs(state.focus);
     const cols = navTabs.length;
     return `
-      <nav class="m-nav">
-        <div class="m-nav-inner" style="grid-template-columns:repeat(${cols},1fr)">
+      <nav class="m-nav" data-nav-count="${cols}">
+        <div class="m-nav-inner" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">
           ${navTabs.map(([k, ico, lbl]) => `<button type="button" class="m-nav-btn ${state.tab === k ? "active" : ""}" data-m-tab="${k}"><span class="ico">${ico}</span><span>${lbl}</span></button>`).join("")}
         </div>
       </nav>
@@ -8137,6 +8619,7 @@
         : t === "school" ? renderSchoolTab()
         : t === "vehicles" ? renderVehiclesTab()
         : t === "invest" ? renderInvestTab()
+        : t === "mail" ? renderMailTab()
         : t === "money" ? renderMoneyTab()
         : t === "divisions" ? renderDivisionsTab()
         : t === "everything" ? renderEverythingTab()
@@ -8551,7 +9034,16 @@
       const fntBtn = inRoot("button[data-pref-font]");
       if (fntBtn) { savePref("font_family", fntBtn.dataset.prefFont); applyAppearancePrefs(); render(); return; }
       const layBtn = inRoot("button[data-app-layout]");
-      if (layBtn) { savePref("app_layout", layBtn.dataset.appLayout); applyAppearancePrefs(); render(); return; }
+      if (layBtn) {
+        const pickedLay = layBtn.dataset.appLayout;
+        savePref("app_layout", pickedLay);
+        if (pickedLay === "power_8") {
+          const p8 = NAV_BAR_SIZE_PRESETS["8"].tabs.filter((k) => k === "more" || !isTabDisabled(k));
+          saveCustomNavTabs(state.focus, p8);
+          toast("Applied 8-Tab Power Bar!");
+        }
+        applyAppearancePrefs(); render(); return;
+      }
       const mLayBtn = inRoot("button[data-mobile-layout-opt]");
       if (mLayBtn) {
         try { localStorage.removeItem("ll_m_card_gap"); localStorage.removeItem("ll_m_card_pad"); } catch {}
@@ -8664,14 +9156,14 @@
         return;
       }
       if (target.closest("#btn-more-lock")) {
-        (async () => { Crypto.lock(); state.snapshot = null; await fetchKeystore().catch(() => {}); state.screen = "unlock"; render(); })();
+        (async () => { Crypto.lock(); lockMailSession(); state.snapshot = null; await fetchKeystore().catch(() => {}); state.screen = "unlock"; render(); })();
         return;
       }
       if (target.closest("#btn-more-forget")) {
         requireBioScope("security", "Forget Device", async () => {
           if (!confirm("Sign out and wipe local keys & cached snapshots from this iPhone?")) return;
           try { await api("/sync/v1/auth/logout", { method: "POST", body: "{}" }); } catch {}
-          Crypto.lock(); await Store.wipeAll(); state.auth = null; state.snapshot = null; state.dirty = false; state.localRev = 0; state.screen = "auth"; render();
+          Crypto.lock(); lockMailSession(); await Store.wipeAll(); state.auth = null; state.snapshot = null; state.dirty = false; state.localRev = 0; state.screen = "auth"; render();
         });
         return;
       }
@@ -8770,6 +9262,34 @@
         const enrs = getMobileTellerEnrs().filter((_, i) => i !== idx);
         saveMobileTellerEnrs(enrs); toast("Bank removed."); render(); return;
       }
+      if (target.closest("#btn-hdr-jump-more")) { state.prevTab = state.tab; state.tab = "more"; state.moreSub = ""; render(); window.scrollTo(0, 0); return; }
+      const moreViewBtn = inRoot("button[data-more-view]");
+      if (moreViewBtn) { savePref("more_view", moreViewBtn.dataset.moreView); render(); return; }
+      const moreJumpBtn = inRoot("button[data-more-jump-zone]");
+      if (moreJumpBtn) {
+        const zId = moreJumpBtn.dataset.moreJumpZone;
+        const det = document.getElementById("m-zone-" + zId);
+        if (det) { det.open = true; det.scrollIntoView({ behavior: "smooth", block: "start" }); }
+        return;
+      }
+      const moreVaultBtn = inRoot("[data-more-open-vault]");
+      if (moreVaultBtn) { openVaultSheet(moreVaultBtn.dataset.moreOpenVault); return; }
+      if (inRoot("[data-more-open-tax]")) { openMobileTaxSummarySheet(); return; }
+      if (inRoot("[data-more-open-anger]")) { openAngerSheet(); return; }
+      if (inRoot("[data-more-open-hunter]")) { openHunterSheet(); return; }
+      const moreTblBtn = inRoot("[data-more-open-tbl]");
+      if (moreTblBtn) { openTableInspectorSheet(moreTblBtn.dataset.moreOpenTbl, moreTblBtn.dataset.moreOpenTblLbl || moreTblBtn.dataset.moreOpenTbl); return; }
+      if (target.closest("#btn-m-mail-compose")) { openMailComposeSheet(); return; }
+      if (target.closest("#btn-m-mail-add-acc")) { openMailAccountSheet(null); return; }
+      if (target.closest("#btn-m-mail-edit-acc")) { openMailAccountSheet(getActiveMailAccount()); return; }
+      if (target.closest("#btn-m-mail-unlock")) { openMailUnlockSheet(() => refreshMobileMail()); return; }
+      if (target.closest("#btn-m-mail-lock")) { lockMailSession(); toast("Mail locked (RAM wiped)."); render(); return; }
+      if (target.closest("#btn-m-mail-refresh")) { refreshMobileMail(); return; }
+      if (target.closest("#btn-m-mail-unread")) { state.mailUnreadOnly = !state.mailUnreadOnly; refreshMobileMail(); return; }
+      const mailAccBtn = inRoot("button[data-m-mail-acc]");
+      if (mailAccBtn) { state.mailAccId = mailAccBtn.dataset.mMailAcc; state.mailFolder = "INBOX"; state.mailMessages = []; refreshMobileMail(); return; }
+      const mailUidBtn = inRoot("button[data-m-mail-uid]");
+      if (mailUidBtn) { openMailMessageSheet(mailUidBtn.dataset.mMailUid); return; }
       const openSheetBtn = inRoot("[data-m-open-sheet]");
       if (openSheetBtn) {
         if (openSheetBtn.dataset.mOpenSheet === "people") openPeopleManagerSheet("disc_golf");
@@ -8785,8 +9305,48 @@
         return;
       }
     });
+    document.addEventListener("toggle", (e) => {
+      const det = e.target;
+      if (det && det.dataset && det.dataset.moreZoneDet) {
+        const cur = new Set(readJsonPref("more_open_zones", ["daily", "money", "tools"]) || []);
+        if (det.open) cur.add(det.dataset.moreZoneDet);
+        else cur.delete(det.dataset.moreZoneDet);
+        saveJsonPref("more_open_zones", [...cur]);
+      }
+    }, true);
+    document.addEventListener("submit", (e) => {
+      if (e.target && e.target.id === "m-mail-search-form") {
+        e.preventDefault();
+        const inp = document.getElementById("inp-m-mail-search");
+        state.mailSearch = inp ? inp.value.trim() : "";
+        refreshMobileMail();
+      }
+    });
+    document.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t && t.id === "sel-m-mail-folder") { state.mailFolder = t.value; refreshMobileMail(); return; }
+    });
     document.addEventListener("input", (e) => {
       const t = e.target;
+      if (t && t.id === "m-more-search") {
+        state.moreSearch = t.value;
+        const mq = t.value.trim().toLowerCase();
+        const resEl = document.getElementById("m-more-search-results");
+        const zwEl = document.getElementById("m-more-zones-wrap");
+        if (zwEl) zwEl.style.display = mq ? "none" : "flex";
+        if (!resEl) return;
+        if (!mq) { resEl.innerHTML = ""; return; }
+        const terms = mq.split(/\s+/).filter(Boolean);
+        const items = window.__llMoreSearchItems || [];
+        const mv = readPref("more_view", "list") === "grid" ? "grid" : "list";
+        const hits = items.filter((it) => terms.every((tok) => (it.title + " " + it.sub + " " + it.kws + " " + it.zone).toLowerCase().includes(tok)));
+        if (!hits.length) { resEl.innerHTML = `<div class="m-card"><div class="m-search-empty">No sections matched "${esc(t.value.trim())}".</div></div>`; return; }
+        const rIt = (it) => mv === "grid"
+          ? `<button type="button" class="m-more-tile" ${it.attr}><span class="ico">${it.ico}</span><span class="lbl">${esc(it.title)}</span><span class="sub">${esc(it.sub)}</span></button>`
+          : `<button type="button" class="m-menu-row" ${it.attr}><span class="m-menu-ico">${it.ico}</span><span class="m-menu-main"><div class="m-menu-title">${esc(it.title)}</div><div class="m-menu-sub">${esc(it.sub)}</div></span><span class="m-menu-chev">›</span></button>`;
+        resEl.innerHTML = mv === "grid" ? `<div class="m-card" style="padding:6px"><div class="m-more-grid">${hits.map(rIt).join("")}</div></div>` : `<div class="m-menu-group">${hits.map(rIt).join("")}</div>`;
+        return;
+      }
       if (!t || t.id !== "m-settings-search") return;
       state.settingsSearch = t.value;
       const sq = t.value.trim().toLowerCase();

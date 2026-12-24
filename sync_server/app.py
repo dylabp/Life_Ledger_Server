@@ -258,6 +258,7 @@ def _read_pwa_version() -> str:
 
 from .changelog import SERVER_CHANGELOG
 from . import mailer
+from . import mail_proxy
 from . import totp as totp_mod
 from .teller_proxy import forward_teller_request, get_proxy_env_config, get_public_proxy_info
 from .db import (
@@ -752,6 +753,8 @@ def make_handler(
                     # Never log Teller account IDs or any proxy sub-path details
                     if raw_path.startswith("/api/teller-proxy/"):
                         raw_path = "/api/teller-proxy/[redacted]"
+                    elif raw_path.startswith("/api/mail-proxy/"):
+                        raw_path = "/api/mail-proxy/[redacted]"
                     code = int(getattr(self, "_last_status", 0) or 0)
                     # Don't self-spam the security feed with its own polling endpoint
                     if raw_path != "/sync/v1/admin/security" or code >= 400:
@@ -819,6 +822,59 @@ def make_handler(
             self.end_headers()
             self.wfile.write(raw)
 
+        def _handle_mail_proxy(self, conn, parsed, method: str) -> None:
+            path = parsed.path
+            if path == "/api/mail-proxy/config" and method == "GET":
+                self._send_json(mail_proxy.get_mail_proxy_info())
+                return
+            mcfg = mail_proxy.get_mail_proxy_env()
+            if not mcfg["enabled"]:
+                self._send_error("Mobile Mail Relay is disabled on this server (set MAIL_PROXY_ENABLED=1 in .env).", 503)
+                return
+            sess = None
+            if mcfg["require_auth"]:
+                sess = self._require_user(conn)
+                if not sess:
+                    return
+            ip = self._client_ip()
+            uid_key = f"u:{sess['user_id']}" if sess else f"ip:{ip}"
+            is_send = path == "/api/mail-proxy/send"
+            if is_send:
+                allowed_m, _ = limiter.allow(f"mail_send:{uid_key}", auto_block_strikes=10, block_seconds=300)
+            else:
+                allowed_m, _ = general_limiter.allow(f"mail_read:{uid_key}")
+            if not allowed_m:
+                self._send_error("Too many mail relay requests. Try again shortly.", 429)
+                return
+            body = self._read_json(max_bytes=256 * 1024 if is_send else 32 * 1024, path=path)
+            try:
+                if path == "/api/mail-proxy/folders":
+                    out = mail_proxy.list_folders(body)
+                elif path == "/api/mail-proxy/messages":
+                    out = mail_proxy.list_messages(body)
+                elif path == "/api/mail-proxy/message":
+                    out = mail_proxy.read_message(body)
+                elif path == "/api/mail-proxy/flag":
+                    out = mail_proxy.update_flags(body)
+                elif path == "/api/mail-proxy/send":
+                    out = mail_proxy.send_message(body)
+                else:
+                    self._send_error("Unknown mail proxy endpoint.", 404)
+                    return
+            except Exception as exc:
+                self._send_error(str(exc), 400)
+                return
+            raw = json.dumps(out).encode("utf-8")
+            self._last_status = 200
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self._security_headers()
+            self._cors_headers()
+            self.end_headers()
+            self.wfile.write(raw)
+
         def _handle_GET(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
@@ -832,6 +888,9 @@ def make_handler(
             try:
                 if path.startswith("/api/teller-proxy/"):
                     self._handle_teller_proxy(conn, parsed, "GET")
+                    return
+                if path.startswith("/api/mail-proxy/"):
+                    self._handle_mail_proxy(conn, parsed, "GET")
                     return
                 if path == "/sync/v1/auth/capabilities":
                     smtp_on = mailer.is_smtp_configured()
@@ -931,6 +990,7 @@ def make_handler(
                         "pwa_version": _read_pwa_version(),
                         "approval_required": not pub_su,
                         "smtp_enabled": mailer.is_smtp_configured(),
+                        "mail_proxy": mail_proxy.get_mail_proxy_info(),
                         "teller_proxy": get_public_proxy_info(),
                     })
                     return
@@ -1413,6 +1473,9 @@ def make_handler(
             try:
                 if path.startswith("/api/teller-proxy/"):
                     self._handle_teller_proxy(conn, parsed, "DELETE")
+                    return
+                if path.startswith("/api/mail-proxy/"):
+                    self._handle_mail_proxy(conn, parsed, "POST")
                     return
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
@@ -2743,6 +2806,9 @@ def make_handler(
                 if path.startswith("/api/teller-proxy/"):
                     self._handle_teller_proxy(conn, parsed, "DELETE")
                     return
+                if path.startswith("/api/mail-proxy/"):
+                    self._handle_mail_proxy(conn, parsed, "POST")
+                    return
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
                     return
@@ -2902,6 +2968,9 @@ def make_handler(
             try:
                 if path.startswith("/api/teller-proxy/"):
                     self._handle_teller_proxy(conn, parsed, "DELETE")
+                    return
+                if path.startswith("/api/mail-proxy/"):
+                    self._handle_mail_proxy(conn, parsed, "POST")
                     return
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)

@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v3.2.0`)
+# LifeLedger Sync Server (`v3.3.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v3.2.0` *(bundles Mobile PWA `v5.3.0` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v5.3.0`)
+**Current Version:** `v3.3.0` *(bundles Mobile PWA `v5.4.0` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v5.4.0`)
 
 ---
 
@@ -54,6 +54,7 @@
 - **Mobile Access Kill Switch:** Block/re-enable `/m/` and mobile API access straight from Admin UI or the server terminal.
 - **Built-in Changelog Tab (`v2.0.0`):** Public read-only release history filterable by **All / Releases / Updates**.
 - **Two-Mode E2EE Auth, 2FA & Email Reset (`v3.2.0`):** Supports Mode B (separate login & Master Passkey) and Mode A (Single-Password HKDF-derived `auth_hash` double-hashed at rest), optional pure-stdlib SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_USE_SSL`, `SYNC_PUBLIC_BASE_URL`), RFC 6238 TOTP with built-in QR SVG data URI, Email OTP (6-digit, 10m expiry, 5-attempt cap, 60s cooldown), 8 single-use backup codes, and single-use 15m Email Password Reset (revokes all sessions; never touches encrypted vault blobs).
+- **Optional Stateless Mobile Mail Relay (`v3.3.0`, `/api/mail-proxy/*`):** Set `MAIL_PROXY_ENABLED=1` in `.env` (OFF by default) to let the Mobile PWA read, search, flag, and send email via TLS-only IMAP/SMTP (`993/143`, `465/587`). Enforces strict SSRF blocking (no loopback/private/metadata IPs), Bearer auth, `Cache-Control: no-store`, and zero storage/logging of passwords or message content.
 - **Admin Auto-Updater (`v3.2.0`):** Switch cleanly between **Stable (`master`)**, **Beta (`testing`)**, and **Alpha (`unstable`)** channels (even on single-branch clones) via Git, Direct Cloud ZIP, or uploaded `.zip` with live all-3-branch status chips and automatic SQLite backup before updating.
 - **Optional Stateless Teller.io Proxy (`v3.0.0`, `/api/teller-proxy/*`):** Let friends use **Mode B — Easy Setup / Stateless Proxy** without registering their own Teller developer account. Add `TELLER_APP_ID`, `TELLER_ENV`, `TELLER_CERT_PATH`, `TELLER_KEY_PATH`, and `TELLER_PROXY_REQUIRE_AUTH=1` to `.env`. The server forwards strictly whitelisted Teller endpoints over mTLS using the client's `X-Teller-Access-Token` header, returns `Cache-Control: no-store`, scrubs sub-paths from RAM request logs, and **never logs, caches, or stores** tokens, bank credentials, or transaction JSON.
 - **Linked Accounts Relay:** Let two separate logins share an opaque client-encrypted space without revealing plaintext to the server.
@@ -86,6 +87,7 @@ sync_server/
   db.py          # Isolated SQLite WAL store, SERVER_VERSION, password/token hashing, analytics
   updater.py     # Safe Git / Cloud ZIP / local ZIP updater with pre-update DB backup
   mailer.py      # Optional pure-stdlib SMTP sender (gracefully disabled when unset)
+  mail_proxy.py  # Optional stateless TLS-only SSRF-protected IMAP/SMTP relay for /m/
   totp.py        # Pure-stdlib RFC 6238 TOTP, Encrypt-then-MAC sealing & QR SVG generator
   changelog.py   # Structured release history served via GET /sync/v1/changelog
 web/

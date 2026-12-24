@@ -1,6 +1,6 @@
 {
-  "pwa_version": "5.3.0",
-  "bundled_at": "2026-12-24T02:20:34+00:00",
+  "pwa_version": "5.4.0",
+  "bundled_at": "2026-12-24T02:31:47+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "analytics.js",
@@ -8,6 +8,7 @@
     "apple-touch-icon.png",
     "importers.js",
     "index.html",
+    "mail_crypto.js",
     "manifest.webmanifest",
     "pwa_store.js",
     "starter.js",
