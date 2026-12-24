@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.20.0";
+  const PWA_VERSION = "6.21.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2765,6 +2765,65 @@
     ["loan", "Personal / Other Loan"],
   ];
 
+  function matchMobileLoanPayments(requireEnabled = true) {
+    if (requireEnabled && readPref("exp_auto_loan_payment_enabled", "0") !== "1") return 0;
+    const liabTypes = new Set(["credit_card", "pay_in_4", "student_loan", "car_loan", "auto_loan", "loan", "mortgage", "debt", "personal_loan"]);
+    const kwList = ["LOAN", "AUTO", "CAR ", "VEHICLE", "FINANCE", "PAYMENT", "AUTOPAY", "ONLINE PMT", "PMT", "MORTGAGE", "STUDENT", "AFFIRM", "KLARNA", "AFTERPAY"];
+    const accs = tbl("accounts");
+    const accTypeById = {};
+    for (const a of accs) accTypeById[Number(a.id)] = String(a.type || "").toLowerCase();
+    const loans = accs.filter((a) => liabTypes.has(String(a.type || "").toLowerCase()) && Number(a.is_active ?? 1) !== 0 && Number(a.monthly_payment || 0) > 0);
+    if (!loans.length) return 0;
+    const txs = tbl("transactions");
+    const genericCats = new Set(["", "other", "uncategorized", "transfer", "general"]);
+    let count = 0;
+    for (const tx of txs) {
+      if (Number(tx.is_transfer || 0) === 1 || tx.linked_transaction_id || tx.to_account_id) continue;
+      if (Number(tx.manual_override || 0) === 1) continue;
+      const tp = String(tx.type || "").toLowerCase();
+      if (tp !== "expense" && tp !== "payment") continue;
+      const amt = Math.abs(Number(tx.amount || 0));
+      if (amt < 0.01) continue;
+      const aid = Number(tx.account_id || 0);
+      const hay = `${tx.description || ""} ${tx.merchant || ""} ${tx.category || ""}`.toUpperCase();
+      const cands = [];
+      for (const ln of loans) {
+        if (Number(ln.id) === aid) continue;
+        const mp = Number(ln.monthly_payment || 0);
+        if (Math.abs(amt - mp) > Math.max(0.05, mp * 0.005)) continue;
+        let score = 0;
+        for (const kw of kwList) if (hay.includes(kw)) score += 1;
+        for (const src of [ln.name || "", ln.institution || ""]) {
+          for (const w of String(src).toUpperCase().split(/[\s_-]+/)) {
+            if (w.length >= 3 && !["THE", "AND", "FOR", "LOAN", "BANK", "CARD", "AUTO"].includes(w) && hay.includes(w)) score += 3;
+          }
+        }
+        cands.push({ loan: ln, score });
+      }
+      if (!cands.length) continue;
+      let chosen = null;
+      if (cands.length === 1) {
+        const lType = String(cands[0].loan.type || "").toLowerCase();
+        if (lType === "credit_card") {
+          if (cands[0].score > 0) chosen = cands[0].loan;
+        } else if (cands[0].score > 0) {
+          chosen = cands[0].loan;
+        }
+      } else {
+        cands.sort((a, b) => b.score - a.score);
+        if (cands[0].score > 0 && cands[0].score > cands[1].score) chosen = cands[0].loan;
+      }
+      if (!chosen) continue;
+      tx.type = "payment";
+      tx.to_account_id = Number(chosen.id);
+      if (genericCats.has(String(tx.category || "").trim().toLowerCase())) tx.category = "Debt & Loan Payment";
+      const tag = `[Auto-matched payment → ${chosen.name}]`;
+      if (!String(tx.notes || "").includes(tag)) tx.notes = `${String(tx.notes || "").trim()} ${tag}`.trim();
+      count++;
+    }
+    return count;
+  }
+
   async function syncMobilePlaidAll() {
     if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
     const enrs = getMobilePlaidEnrs();
@@ -2893,8 +2952,9 @@
     }
     saveMobilePlaidEnrs(enrs);
     const matched = touched.length ? matchMobileTransfers(touched) : 0;
-    const protNote = [balancesUpdated ? `${balancesUpdated} live bal` : "", skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
-    if (imported || updated || removed || matched || balancesUpdated) {
+    const matchedLoans = matchMobileLoanPayments(true);
+    const protNote = [balancesUpdated ? `${balancesUpdated} live bal` : "", matchedLoans ? `${matchedLoans} loan pmt` : "", skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
+    if (imported || updated || removed || matched || matchedLoans || balancesUpdated) {
       await commitLocalEdit(`Plaid Sync: +${imported} new, ${updated} updated, ${removed} removed, ${matched} transfer pair(s)${protNote ? ` • ${protNote}` : ""}`);
     } else if (errs.length) {
       toast(errs[0], true);
@@ -10703,6 +10763,14 @@
             <button type="button" class="${bsAdv ? "active" : ""}" data-bs-depth="advanced">Advanced</button>
           </div>
         </div>
+        <div class="m-card" style="padding:12px 14px">
+          <div class="m-card-title"><span>🧪 Auto-Recognize Loan Payments</span><span class="m-pill amber">Experimental</span></div>
+          <div class="m-row-sub">When OFF (default), nothing is auto-retagged. When ON, synced outflows matching a loan's <strong>Monthly Payment</strong> (e.g. $260 car loan) are tagged as a Loan Payment without altering synced loan balances.</div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn ${readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "primary" : ""} sm" id="btn-m-exp-loan-toggle">${readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "Auto Loan Payments: ON" : "Auto Loan Payments: OFF"}</button>
+            <button type="button" class="m-btn sm" id="btn-m-exp-loan-scan">⚡ Scan Now</button>
+          </div>
+        </div>
         <div class="m-card" style="border-left:4px solid var(--green)">
           <div class="m-card-title"><span>🏦 Free Bank Sync (Plaid)</span><span class="m-pill ${badgeCls}">${badgeTxt}</span></div>
           <div class="m-row-sub">
@@ -13750,6 +13818,19 @@
         rerender: safeBgRender,
       })) return;
       if (window.MobileServerAdmin && window.MobileServerAdmin.handleClick(target, { state, api, toast, rerender: safeBgRender })) return;
+      if (target.closest("#btn-m-exp-loan-toggle")) {
+        const next = readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "0" : "1";
+        savePref("exp_auto_loan_payment_enabled", next);
+        toast(next === "1" ? "Experimental Auto Loan Payments: ON" : "Auto Loan Payments: OFF");
+        render();
+        return;
+      }
+      if (target.closest("#btn-m-exp-loan-scan")) {
+        const n = matchMobileLoanPayments(false);
+        if (n > 0) commitLocalEdit(`Matched ${n} loan payment(s)!`);
+        else toast("No unambiguous loan payment matches found.");
+        return;
+      }
       if (target.closest("#btn-m-srv-check")) { loadMobileServerAdmin(true); return; }
       if (target.closest("#btn-m-srv-restart")) { triggerMobileServerRestart(); return; }
       if (target.closest("#btn-m-srv-git-pull")) {
