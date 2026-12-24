@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.1.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.1.0 — Per-User Plaid Keys Relay & Per-User Shared Key Permissions",
+        "highlights": [
+            "Upgraded Plaid proxy (/api/plaid-proxy/*) so each user can send their OWN free Plaid keys (X-Plaid-Client-Id / X-Plaid-Secret) per request over HTTPS — zero server storage, zero logging, and 0 of the host's 10-bank quota used (6 friends = 60 free live banks!).",
+            "Added global Admin toggles: Allow Per-User Key Relay (default ON) and Share Host Key Globally (default OFF — allowlist only).",
+            "Added can_shared_plaid column & Shared Plaid Key checkbox in Admin → Edit User Permissions so you decide exactly which users can borrow the host's 10-bank key.",
+            "Bundled Mobile PWA v6.1.0 with full per-user Plaid keys, Plaid Link popup, local bank mapping, and incremental /transactions/sync right on phone.",
+        ],
+    },
+    {
         "version": "4.0.0",
         "date": "2026-12-23",
         "channel": "release",

@@ -66,6 +66,10 @@ def get_plaid_env_config(db_override: dict[str, Any] | None = None) -> dict[str,
     env_env = os.environ.get("PLAID_ENV", "production").strip().lower()
     req_raw = os.environ.get("PLAID_PROXY_REQUIRE_AUTH", "1").strip().lower()
     env_req_auth = req_raw not in ("0", "false", "no", "off")
+    user_keys_raw = os.environ.get("PLAID_ALLOW_USER_KEYS", "1").strip().lower()
+    env_allow_user_keys = user_keys_raw not in ("0", "false", "no", "off")
+    share_raw = os.environ.get("PLAID_SHARE_HOST_GLOBALLY", "0").strip().lower()
+    env_share_globally = share_raw in ("1", "true", "yes", "on")
 
     source = "env"
     if isinstance(db_override, dict):
@@ -74,12 +78,16 @@ def get_plaid_env_config(db_override: dict[str, Any] | None = None) -> dict[str,
         secret = str(db_override.get("secret") or env_sec).strip()
         env = str(db_override.get("env") or env_env).strip().lower()
         require_auth = bool(db_override.get("require_auth", env_req_auth))
+        allow_user_keys = bool(db_override.get("allow_user_keys", env_allow_user_keys))
+        share_host_globally = bool(db_override.get("share_host_globally", env_share_globally))
         wanted_on = bool(db_override.get("enabled", False))
     else:
         client_id = env_cid
         secret = env_sec
         env = env_env
         require_auth = env_req_auth
+        allow_user_keys = env_allow_user_keys
+        share_host_globally = env_share_globally
         wanted_on = True
 
     if env not in PLAID_HOSTS:
@@ -95,27 +103,29 @@ def get_plaid_env_config(db_override: dict[str, Any] | None = None) -> dict[str,
         "secret": secret,
         "env": env,
         "require_auth": require_auth,
+        "allow_user_keys": allow_user_keys,
+        "share_host_globally": share_host_globally,
     }
 
 
-def get_public_plaid_info(db_override: dict[str, Any] | None = None, *, include_admin_fields: bool = False) -> dict[str, Any]:
+def get_public_plaid_info(db_override: dict[str, Any] | None = None, *, include_admin_fields: bool = False, can_use_shared: bool = False) -> dict[str, Any]:
     """Safe metadata exposed to clients (NEVER returns secret to anyone; client_id only to admin)."""
     cfg = get_plaid_env_config(db_override=db_override)
     reason = ""
-    if not cfg["enabled"]:
-        if not cfg["wanted_on"] and cfg["source"] == "dashboard":
-            reason = "Plaid Bank Sync proxy is turned OFF in Admin Dashboard."
-        else:
-            missing = []
-            if not cfg["client_id"]:
-                missing.append("PLAID_CLIENT_ID")
-            if not cfg["secret"]:
-                missing.append("PLAID_SECRET")
-            reason = "Plaid proxy disabled on server — missing: " + ", ".join(missing) + ". Configure in Admin Dashboard or .env."
+    if not cfg["enabled"] and not cfg["allow_user_keys"]:
+        reason = "Plaid Bank Sync relay is disabled on this server."
+    elif not cfg["enabled"]:
+        reason = "Use your own free Plaid keys (10 free banks per person at dashboard.plaid.com/signup) — stateless relay is ready!"
+    elif not can_use_shared and not cfg["share_host_globally"]:
+        reason = "Bring your own free Plaid keys (10 free banks/person at dashboard.plaid.com/signup), or ask the admin to grant Shared Host Key access."
     with _STATS_LOCK:
         stats_copy = dict(_PROXY_STATS)
     out: dict[str, Any] = {
         "enabled": cfg["enabled"],
+        "shared_host_enabled": cfg["enabled"],
+        "allow_user_keys": cfg["allow_user_keys"],
+        "share_host_globally": cfg["share_host_globally"],
+        "can_use_shared": bool(cfg["enabled"] and (can_use_shared or cfg["share_host_globally"])),
         "configured": cfg["configured"],
         "source": cfg["source"],
         "env": cfg["env"],
@@ -131,7 +141,6 @@ def get_public_plaid_info(db_override: dict[str, Any] | None = None, *, include_
     if include_admin_fields:
         out["wanted_on"] = cfg["wanted_on"]
         out["client_id"] = cfg["client_id"]
-        # Never send plaintext secret back; expose masked indicator only
         out["secret_set"] = bool(cfg["secret"])
     return out
 
@@ -144,22 +153,43 @@ def forward_plaid_request(
     user_id: int | str = "anon",
     timeout: int = 30,
     db_override: dict[str, Any] | None = None,
+    override_client_id: str = "",
+    override_secret: str = "",
+    override_env: str = "",
     _override_host: str | None = None,
     _override_port: int | None = None,
     _use_http: bool = False,
 ) -> tuple[int, bytes, str]:
-    """Forward a whitelisted Plaid API POST request without logging or storing data."""
+    """Forward a whitelisted Plaid API POST request without logging or storing data.
+
+    When override_client_id and override_secret are provided (per-user keys sent per
+    request over HTTPS), the server acts purely as a stateless CORS relay and never
+    touches the host's shared 10-Item Plaid keys.
+    """
     cfg = get_plaid_env_config(db_override=db_override)
-    if _override_host is None and not cfg["enabled"]:
-        return 503, json.dumps({"error": "Plaid proxy is not enabled on this server."}).encode("utf-8"), "application/json"
+    using_user_keys = bool(override_client_id and override_secret)
+    if using_user_keys:
+        if not cfg["allow_user_keys"]:
+            return 403, json.dumps({"error": "Per-user Plaid key relay is disabled on this server."}).encode("utf-8"), "application/json"
+        active_cid = override_client_id.strip()
+        active_sec = override_secret.strip()
+        active_env = (override_env or "production").strip().lower()
+        if active_env not in PLAID_HOSTS:
+            active_env = "production"
+    else:
+        if _override_host is None and not cfg["enabled"]:
+            return 503, json.dumps({"error": "Host shared Plaid key is disabled. Paste your own free Plaid keys (10 free banks/person at dashboard.plaid.com/signup)."}).encode("utf-8"), "application/json"
+        active_cid = cfg["client_id"]
+        active_sec = cfg["secret"]
+        active_env = cfg["env"]
 
     if sub_path not in _ALLOWED_PATHS:
         return 403, json.dumps({"error": "Plaid proxy endpoint not permitted."}).encode("utf-8"), "application/json"
 
     in_body = body if isinstance(body, dict) else {}
     out_body: dict[str, Any] = {
-        "client_id": cfg["client_id"],
-        "secret": cfg["secret"],
+        "client_id": active_cid,
+        "secret": active_sec,
     }
 
     if sub_path == "/link/token/create":
@@ -197,7 +227,7 @@ def forward_plaid_request(
                 out_body["count"] = cnt
 
     raw_req = json.dumps(out_body).encode("utf-8")
-    host = _override_host or PLAID_HOSTS[cfg["env"]]
+    host = _override_host or PLAID_HOSTS[active_env]
     port = _override_port or (80 if _use_http else 443)
     conn: http.client.HTTPConnection
     if _use_http:

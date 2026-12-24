@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v4.0.0`)
+# LifeLedger Sync Server (`v4.1.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v4.0.0` *(bundles Mobile PWA `v6.0.0` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v6.0.0`)
+**Current Version:** `v4.1.0` *(bundles Mobile PWA `v6.1.0` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v6.1.0`)
 
 ---
 
@@ -42,7 +42,7 @@
 - **Metadata Visibility:** Even with AES-256-GCM zero-knowledge encryption, the server sees metadata (username, IP, login/sync timestamps, device names, encrypted blob sizes).
 - **Web-App Trust:** Whoever controls the server serves the `/m/` HTML/JS files to browsers. Only use servers you trust (ideally your own).
 - **Volumetric DDoS:** In-process defenses stop bots/scrapers and crashes, but large network-layer DDoS attacks require **Cloudflare Tunnel + Bot Fight Mode + WAF Rate Limiting** in front of the server.
-- **Stateless Proxies (Teller / Mobile Mail):** Zero tokens, passwords, or payloads are stored or logged on the server, though active response JSON / mail content streams pass through server RAM. Both relays are **OFF by default** until you explicitly enable them.
+- **Stateless Proxies (Plaid / Mobile Mail / Legacy Teller):** Zero keys, tokens, passwords, or payloads are stored or logged on the server, though active response JSON / mail content streams pass through server RAM. Host-shared Plaid key & Mobile Mail relay are **OFF by default**; per-user Plaid key relay (`PLAID_ALLOW_USER_KEYS`) is ON so each friend brings their own 10-bank free key with zero host quota used.
 - **90-Day Sessions (`Keep me signed in`):** Anyone holding your unlocked device stays signed in until you sign out or revoke the session.
 - **Public Sign-Up (OFF by default):** Turning it ON allows anyone who finds your URL to auto-activate up to `max_users`. Leave OFF for private servers.
 - **Closed-App Mobile Push:** JS timers/WebSockets stop when iOS closes a PWA; use the built-in **`.ics` iPhone Alarms** export for reliable offline Lock Screen & Apple Watch reminders until W3C Web Push (VAPID) is added.
@@ -66,7 +66,7 @@
 
 ### Optional Zero-Storage Stateless Relays
 - **Mobile Mail Relay (`/api/mail-proxy/*`, OFF by default):** Toggle live in Admin Dashboard or set `MAIL_PROXY_ENABLED=1` in `.env`. Enables Mobile PWA to read, search, flag, and send mail over TLS-only IMAP/SMTP (`993/143`, `465/587`) with strict SSRF blocking (blocks private/loopback/link-local/reserved IPs across all A/AAAA records), Bearer auth, `Cache-Control: no-store`, and zero storage/logging.
-- **Plaid Free Tier Proxy (`/api/plaid-proxy/*`, OFF by default):** Replaces deprecated Teller.io ($0/mo, up to 10 live US/Canada banks on Plaid Trial Plan, **no cert files required**). Configure `PLAID_CLIENT_ID` & `PLAID_SECRET` live in **Admin Dashboard** (no restart needed) or `.env`. Host secret stays server-side; user tokens/passwords/transactions are never stored or logged.
+- **Plaid Free Tier Per-User Relay (`/api/plaid-proxy/*`, replaces deprecated Teller.io):** Plaid's Free Trial Plan grants **10 live US/Canada banks per developer account ($0/mo, no credit card, no cert files)** — so each person uses their own free keys (6 friends = 60 free banks!). Per-user key relay (`PLAID_ALLOW_USER_KEYS=1`, default ON) forwards `X-Plaid-Client-Id` / `X-Plaid-Secret` / `X-Plaid-Env` statelessly through RAM without storing or logging anything. Optional host key sharing stays OFF by default unless you enable `PLAID_SHARE_HOST_GLOBALLY=1` or grant individual users **`Shared Plaid Key`** (`can_shared_plaid`) in **Admin → Users → Permissions**.
 - **Teller.io Proxy (`/api/teller-proxy/*`, Deprecated/Legacy):** Kept tucked under Legacy/Deprecated only for existing pre-shutdown certificates.
 
 ### Hardening & Cloudflare DDoS Tips
@@ -147,14 +147,16 @@ package_clean.py # Builds lifeledger-server-portable.zip (excludes data/, *.db, 
 | `GET` | `/sync/v1/notifications` | User | Server broadcasts & security alerts for user |
 | `GET`/`POST`/`PUT`/`DELETE` | `/sync/v1/admin/*` | Admin | Overview, users, bans, IP bans, quotas, DB stats, backups, notifications, security logs, `mail-proxy`, `mobile-access`, `updates/*` |
 | `*` | `/api/mail-proxy/*` | User (opt-in) | Stateless TLS-only SSRF-protected IMAP/SMTP relay |
-| `*` | `/api/teller-proxy/*` | User (opt-in) | Stateless mTLS Teller.io relay |
+| `*` | `/api/plaid-proxy/*` | User (opt-in) | Stateless Plaid Free Tier relay (per-user keys or permitted shared host key) |
+| `*` | `/api/teller-proxy/*` | User (legacy) | Deprecated stateless mTLS Teller.io relay |
 
 ## Environment Variables (`config.example.env`)
 
 - **Core:** `SYNC_HOST`, `SYNC_PORT`, `SYNC_SERVER_DATA_DIR`, `SYNC_QUOTA_MB`, `SYNC_MAX_REVISIONS`, `SYNC_NO_AUTO_FIRST_ADMIN`, `SYNC_TRUST_PROXY`, `SYNC_CORS_ORIGINS`.
 - **SMTP (optional):** `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_USE_SSL`, `SYNC_PUBLIC_BASE_URL`.
 - **Mobile Mail Relay (optional):** `MAIL_PROXY_ENABLED`, `MAIL_PROXY_REQUIRE_AUTH` *(overridable live via Admin Dashboard)*.
-- **Teller.io Proxy (optional):** `TELLER_APP_ID`, `TELLER_ENV`, `TELLER_CERT_PATH`, `TELLER_KEY_PATH`, `TELLER_PROXY_REQUIRE_AUTH`.
+- **Plaid Free Tier Relay (optional):** `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV`, `PLAID_REQUIRE_AUTH`, `PLAID_ALLOW_USER_KEYS` *(default `1`)*, `PLAID_SHARE_HOST_GLOBALLY` *(default `0`)* — all overridable live via Admin Dashboard + per-user `can_shared_plaid` permission.
+- **Teller.io Proxy (deprecated/legacy):** `TELLER_APP_ID`, `TELLER_ENV`, `TELLER_CERT_PATH`, `TELLER_KEY_PATH`, `TELLER_PROXY_REQUIRE_AUTH`.
 
 ## Local Development, Testing & Packaging
 

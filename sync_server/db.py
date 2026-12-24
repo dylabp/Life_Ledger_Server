@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "4.0.0"
+SERVER_VERSION = "4.1.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -224,6 +224,7 @@ class SyncStore:
                 ("can_sync", "INTEGER NOT NULL DEFAULT 1"),
                 ("can_mobile", "INTEGER NOT NULL DEFAULT 1"),
                 ("can_backup", "INTEGER NOT NULL DEFAULT 1"),
+                ("can_shared_plaid", "INTEGER NOT NULL DEFAULT 0"),
                 ("is_banned", "INTEGER NOT NULL DEFAULT 0"),
                 ("ban_reason", "TEXT DEFAULT ''"),
                 ("banned_at", "TEXT DEFAULT ''"),
@@ -539,13 +540,13 @@ class SyncStore:
 
     def get_user_permissions(self, conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         row = conn.execute(
-            "SELECT id, username, role, status, can_sync, can_mobile, can_backup, is_banned, ban_reason, banned_at, last_ip FROM users WHERE id = ?",
+            "SELECT id, username, role, status, can_sync, can_mobile, can_backup, can_shared_plaid, is_banned, ban_reason, banned_at, last_ip FROM users WHERE id = ?",
             (int(user_id),),
         ).fetchone()
         if not row:
             return {}
         d = dict(row)
-        for k in ("can_sync", "can_mobile", "can_backup", "is_banned"):
+        for k in ("can_sync", "can_mobile", "can_backup", "can_shared_plaid", "is_banned"):
             d[k] = bool(d.get(k))
         return d
 
@@ -558,16 +559,17 @@ class SyncStore:
             raise ValueError("Role must be 'user' or 'admin'.")
         if int(user_id) == actor_id and role != "admin":
             raise ValueError("You cannot remove your own admin role.")
-        def _bf(key: str) -> int:
+        def _bf(key: str, default_val: int = 1) -> int:
             if key not in updates:
-                return int(cur[key] if cur[key] is not None else 1)
+                val = cur[key] if key in cur.keys() else None
+                return int(val if val is not None else default_val)
             return 1 if updates[key] in (True, 1, "1", "true", "on") else 0
-        cs, cm, cb = _bf("can_sync"), _bf("can_mobile"), _bf("can_backup")
+        cs, cm, cb, cp = _bf("can_sync", 1), _bf("can_mobile", 1), _bf("can_backup", 1), _bf("can_shared_plaid", 0)
         conn.execute(
-            "UPDATE users SET role = ?, can_sync = ?, can_mobile = ?, can_backup = ? WHERE id = ?",
-            (role, cs, cm, cb, int(user_id)),
+            "UPDATE users SET role = ?, can_sync = ?, can_mobile = ?, can_backup = ?, can_shared_plaid = ? WHERE id = ?",
+            (role, cs, cm, cb, cp, int(user_id)),
         )
-        self.log_event(conn, "admin_user_perms", actor_id, int(user_id), f"role={role} sync={cs} mobile={cm} backup={cb}")
+        self.log_event(conn, "admin_user_perms", actor_id, int(user_id), f"role={role} sync={cs} mobile={cm} backup={cb} shared_plaid={cp}")
         return self.get_user_permissions(conn, int(user_id))
 
     def log_event(self, conn: sqlite3.Connection, event: str, actor_user_id: int | None = None, target_user_id: int | None = None, detail: str = "") -> None:
@@ -778,6 +780,8 @@ class SyncStore:
                 "secret": new_secret if new_secret else str(cur.get("secret") or "").strip(),
                 "env": env,
                 "require_auth": bool(cfg["require_auth"]) if "require_auth" in cfg else bool(cur.get("require_auth", True)),
+                "allow_user_keys": bool(cfg["allow_user_keys"]) if "allow_user_keys" in cfg else bool(cur.get("allow_user_keys", True)),
+                "share_host_globally": bool(cfg["share_host_globally"]) if "share_host_globally" in cfg else bool(cur.get("share_host_globally", False)),
             }
             c.execute(
                 "INSERT INTO server_settings (key, value) VALUES ('plaid_proxy_config_json', ?) "

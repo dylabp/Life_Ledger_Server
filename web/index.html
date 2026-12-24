@@ -24,7 +24,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v4.0.0</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v4.1.0</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -243,6 +243,7 @@
               <label class="ab-toggle"><input type="checkbox" id="adm-pe-sync" /><span>Sync</span></label>
               <label class="ab-toggle"><input type="checkbox" id="adm-pe-mobile" /><span>Mobile</span></label>
               <label class="ab-toggle"><input type="checkbox" id="adm-pe-backup" /><span>Backup</span></label>
+              <label class="ab-toggle"><input type="checkbox" id="adm-pe-shared-plaid" /><span>Shared Plaid Key</span></label>
               <button type="button" class="btn btn-primary btn-xs" id="btn-adm-pe-save">Save Perms</button>
               <button type="button" class="btn btn-ghost btn-xs" id="btn-adm-pe-cancel">Cancel</button>
             </div>
@@ -314,8 +315,8 @@
       <div class="card mt-16">
         <div class="card-hdr">
           <div>
-            <h3>Bank Sync (Plaid Free Tier) Control <span class="badge badge-neutral" id="adm-plaid-badge">OFF</span></h3>
-            <div class="muted small">Free automatic bank syncing (<strong>$0/mo, up to 10 live US/Canada banks</strong> on Plaid Trial Plan, <strong>no cert files required</strong>). Approved users link banks in <strong>Mode B (Easy Proxy)</strong> using your server's keys — your <code>PLAID_SECRET</code> stays strictly on this server, and bank passwords/tokens/transactions are never stored or logged.</div>
+            <h3>Bank Sync (Plaid Free Tier) — Per-User Keys &amp; Relay <span class="badge badge-neutral" id="adm-plaid-badge">OFF</span></h3>
+            <div class="muted small">Plaid's Free Trial Plan caps each key at <strong>10 live bank logins</strong> — so <strong>each person should use their own free Plaid keys</strong> (6 friends = 60 free banks!). Keep <strong>Per-User Key Relay ON</strong> so Mobile PWA users can route their own keys securely through this server (zero storage, zero host quota used). Optional host key below is shared only with admins, users checked <em>Shared Plaid Key</em>, or everyone if enabled globally.</div>
             <div class="muted small mt-8" id="adm-plaid-status">Checking Plaid configuration…</div>
           </div>
           <div class="actions-cell">
@@ -338,6 +339,14 @@
               <option value="sandbox">sandbox (fake test banks)</option>
               <option value="development">development (legacy accounts only)</option>
             </select>
+          </label>
+          <label class="checkbox-line">
+            <input type="checkbox" id="adm-plaid-allow-user-keys" checked />
+            <span>Allow Per-User Key Relay (recommended — lets friends use their own 10 free banks on Mobile)</span>
+          </label>
+          <label class="checkbox-line">
+            <input type="checkbox" id="adm-plaid-share-globally" />
+            <span>Share Host Key with ALL approved users (OFF = per-user allowlist only)</span>
           </label>
           <label class="checkbox-line">
             <input type="checkbox" id="adm-plaid-req-auth" checked />
@@ -828,7 +837,7 @@
         <div class="card">
           <h3>Connect LifeLedger Desktop</h3>
           <ol class="steps">
-            <li>Open <strong>LifeLedger Desktop</strong> (<code>v4.0.0</code> or newer — portable ZIP recommended).</li>
+            <li>Open <strong>LifeLedger Desktop</strong> (<code>v4.1.0</code> or newer — portable ZIP recommended).</li>
             <li>Go to <strong>Settings → Security &amp; Data → Sync &amp; Cloud (E2EE)</strong>.</li>
             <li>Paste this server URL: <code id="connect-url">—</code> <button type="button" class="btn btn-ghost btn-xs" id="btn-copy-url">Copy</button></li>
             <li>Click <strong>Save Server</strong> → <strong>Test Connection</strong>.</li>
@@ -840,7 +849,7 @@
           <h3>Security &amp; DDoS Hardening</h3>
           <ul class="steps">
             <li>Keep the server bound to <code>127.0.0.1</code> and expose it strictly via <strong>Cloudflare Tunnel</strong> or a TLS reverse proxy (Caddy/nginx). Never port-forward <code>8750</code>.</li>
-            <li><strong>Built-in in-process defenses (v4.0.0):</strong> 120 req/min global per-IP rate limit, 15/5m login limit, 3/hr registration limit, 15-min automatic temp flood blocks, 64 concurrent request cap (<code>503</code> under flood), 15s slowloris timeout, 16 KB cap on non-blob JSON bodies, max 25 pending users, strict path/dotfile traversal checks, HSTS + strict CSP + Permissions-Policy headers, and zero leaked tracebacks.</li>
+            <li><strong>Built-in in-process defenses (v4.1.0):</strong> 120 req/min global per-IP rate limit, 15/5m login limit, 3/hr registration limit, 15-min automatic temp flood blocks, 64 concurrent request cap (<code>503</code> under flood), 15s slowloris timeout, 16 KB cap on non-blob JSON bodies, max 25 pending users, strict path/dotfile traversal checks, HSTS + strict CSP + Permissions-Policy headers, and zero leaked tracebacks.</li>
             <li><strong>Edge DDoS protection (recommended):</strong> No home-PC app alone can stop a huge volumetric flood. In <strong>Cloudflare Dashboard → Security</strong>, turn on <strong>Bot Fight Mode</strong>, set <strong>Security Level: Medium/High</strong>, and add a free <strong>WAF Rate Limiting rule</strong> (e.g., block IPs exceeding 60 req/10s on <code>/sync/v1/auth/*</code>).</li>
             <li>After creating your admin account, set <code>SYNC_NO_AUTO_FIRST_ADMIN=1</code> and <code>SYNC_TRUST_PROXY=1</code>.</li>
             <li>Back up <code>data/sync_server.db</code> regularly (it contains only encrypted blobs &amp; metadata).</li>
@@ -986,7 +995,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v4.0.0</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v4.1.0</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1002,7 +1011,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v4.0.0 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v4.1.0 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

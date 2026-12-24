@@ -801,21 +801,49 @@ def make_handler(
         def _handle_plaid_proxy(self, conn, parsed, method: str) -> None:
             path = parsed.path
             db_ov = store.get_plaid_proxy_override(conn)
+            pcfg = plaid_proxy.get_plaid_env_config(db_override=db_ov)
             if path == "/api/plaid-proxy/config" and method == "GET":
-                self._send_json(plaid_proxy.get_public_plaid_info(db_override=db_ov))
+                can_shared = False
+                auth_hdr = self.headers.get("Authorization") or ""
+                if auth_hdr.lower().startswith("bearer "):
+                    tok_h = auth_hdr[7:].strip()
+                    if tok_h:
+                        srow = conn.execute(
+                            "SELECT u.role, u.can_shared_plaid FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.revoked_at = '' AND s.expires_at >= ?",
+                            (hash_token(tok_h), now_iso()),
+                        ).fetchone()
+                        if srow:
+                            can_shared = srow["role"] == "admin" or bool(srow["can_shared_plaid"]) or pcfg["share_host_globally"]
+                self._send_json(plaid_proxy.get_public_plaid_info(db_override=db_ov, can_use_shared=can_shared))
                 return
             if method != "POST":
                 self._send_error("Method not allowed.", 405)
-                return
-            pcfg = plaid_proxy.get_plaid_env_config(db_override=db_ov)
-            if not pcfg["enabled"]:
-                self._send_error("Plaid Bank Sync proxy is not enabled on this server (configure it in Admin Dashboard or .env).", 503)
                 return
             sess = None
             if pcfg["require_auth"]:
                 sess = self._require_user(conn)
                 if not sess:
                     return
+            user_cid = (self.headers.get("X-Plaid-Client-Id") or "").strip()
+            user_sec = (self.headers.get("X-Plaid-Secret") or "").strip()
+            user_env = (self.headers.get("X-Plaid-Env") or "production").strip().lower()
+            using_user_keys = bool(user_cid and user_sec)
+            if using_user_keys:
+                if not pcfg["allow_user_keys"]:
+                    self._send_error("Per-user Plaid key relay is disabled by the server admin.", 403)
+                    return
+            else:
+                if not pcfg["enabled"]:
+                    self._send_error("Use your own free Plaid keys (10 free banks per person at dashboard.plaid.com/signup) — enter them in Settings → Bank Sync.", 403)
+                    return
+                if not pcfg["share_host_globally"]:
+                    if not sess:
+                        self._send_error("Sign in first or provide your own free Plaid keys.", 401)
+                        return
+                    perms = store.get_user_permissions(conn, int(sess["user_id"]))
+                    if sess.get("role") != "admin" and not perms.get("can_shared_plaid"):
+                        self._send_error("This server shares its 10-bank Plaid key by permission only. Paste your own free Plaid keys (10 free banks at dashboard.plaid.com/signup) in Settings → Bank Sync!", 403)
+                        return
             sub_path = path[len("/api/plaid-proxy"):]
             body = self._read_json(path=path)
             token = (self.headers.get("X-Plaid-Access-Token") or "").strip()
@@ -826,6 +854,9 @@ def make_handler(
                 token,
                 user_id=uid,
                 db_override=db_ov,
+                override_client_id=user_cid if using_user_keys else "",
+                override_secret=user_sec if using_user_keys else "",
+                override_env=user_env if using_user_keys else "",
             )
             self.send_response(status)
             self.send_header("Content-Type", ctype if "json" in ctype.lower() else "application/json; charset=utf-8")
@@ -1347,7 +1378,7 @@ def make_handler(
                     # Explicitly select metadata columns only — NEVER touch ciphertext, keys, or hashes.
                     rows = conn.execute(
                         """SELECT u.id, u.username, u.role, u.status, u.quota_bytes,
-                                  u.can_sync, u.can_mobile, u.can_backup, u.is_banned, u.ban_reason, u.banned_at, u.last_ip,
+                                  u.can_sync, u.can_mobile, u.can_backup, u.can_shared_plaid, u.is_banned, u.ban_reason, u.banned_at, u.last_ip,
                                   u.created_at, u.approved_at, u.last_login_at, u.last_sync_at,
                                   (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.revoked_at = '' AND s.expires_at >= ?) AS active_devices,
                                   (SELECT COALESCE(MAX(b.rev), 0) FROM sync_blobs b WHERE b.user_id = u.id) AS latest_rev,
@@ -2971,6 +3002,10 @@ def make_handler(
                         patch["enabled"] = body.get("enabled") in (True, 1, "1", "true", "on")
                     if "require_auth" in body:
                         patch["require_auth"] = body.get("require_auth") in (True, 1, "1", "true", "on")
+                    if "allow_user_keys" in body:
+                        patch["allow_user_keys"] = body.get("allow_user_keys") in (True, 1, "1", "true", "on")
+                    if "share_host_globally" in body:
+                        patch["share_host_globally"] = body.get("share_host_globally") in (True, 1, "1", "true", "on")
                     for k in ("client_id", "secret", "env"):
                         if k in body:
                             patch[k] = str(body.get(k) or "")

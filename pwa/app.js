@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.0.0";
+  const PWA_VERSION = "6.1.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1720,21 +1720,435 @@
     return true;
   }
 
-  // Optional Mobile Mode B Bank Sync (Stateless Proxy ONLY — tokens stay strictly in localStorage, NEVER in snapshot!)
-  function getMobileTellerEnrs() {
-    try { const arr = JSON.parse(localStorage.getItem("ll_m_teller_enrollments") || "[]"); return Array.isArray(arr) ? arr : []; } catch { return []; }
+  // Per-User Free Plaid Bank Sync (Local keys & tokens stay strictly in localStorage — NEVER stored on server or in snapshot!)
+  function getMobilePlaidCfg() {
+    try {
+      const o = JSON.parse(localStorage.getItem("ll_m_plaid_cfg") || "{}");
+      const env = ["production", "sandbox", "development"].includes(o.env) ? o.env : "production";
+      return {
+        client_id: String(o.client_id || "").trim(),
+        secret: String(o.secret || "").trim(),
+        env,
+      };
+    } catch { return { client_id: "", secret: "", env: "production" }; }
   }
-  function saveMobileTellerEnrs(list) {
-    try { localStorage.setItem("ll_m_teller_enrollments", JSON.stringify(list || [])); } catch {}
+  function saveMobilePlaidCfg(cfg) {
+    try {
+      const clean = {
+        client_id: String((cfg && cfg.client_id) || "").trim(),
+        secret: String((cfg && cfg.secret) || "").trim(),
+        env: ["production", "sandbox", "development"].includes(cfg && cfg.env) ? cfg.env : "production",
+      };
+      localStorage.setItem("ll_m_plaid_cfg", JSON.stringify(clean));
+    } catch {}
+  }
+  function getMobilePlaidEnrs() {
+    try { const arr = JSON.parse(localStorage.getItem("ll_m_plaid_enrs") || "[]"); return Array.isArray(arr) ? arr : []; } catch { return []; }
+  }
+  function saveMobilePlaidEnrs(list) {
+    try { localStorage.setItem("ll_m_plaid_enrs", JSON.stringify(list || [])); } catch {}
   }
   async function fetchMobilePlaidProxyConfig() {
     try {
-      const r = await fetch("/api/plaid-proxy/config", { cache: "no-store" });
+      const headers = { "Accept": "application/json" };
+      if (state.auth && state.auth.token) headers["Authorization"] = `Bearer ${state.auth.token}`;
+      const r = await fetch("/api/plaid-proxy/config", { headers, cache: "no-store" });
       if (!r.ok) return { enabled: false, error: `HTTP ${r.status}` };
       return await r.json();
     } catch (err) {
       return { enabled: false, error: err.message || "Unreachable" };
     }
+  }
+  async function mobilePlaidReq(path, body = {}, accessToken = "") {
+    const cfg = getMobilePlaidCfg();
+    const headers = { "Content-Type": "application/json", "Accept": "application/json" };
+    if (state.auth && state.auth.token) headers["Authorization"] = `Bearer ${state.auth.token}`;
+    if (accessToken) headers["X-Plaid-Access-Token"] = accessToken;
+    // Always send user's own free Plaid keys when saved locally (0 host quota used, never stored on server!)
+    if (cfg.client_id && cfg.secret) {
+      headers["X-Plaid-Client-Id"] = cfg.client_id;
+      headers["X-Plaid-Secret"] = cfg.secret;
+      headers["X-Plaid-Env"] = cfg.env || "production";
+    }
+    const r = await fetch(`/api/plaid-proxy${path}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body || {}),
+      cache: "no-store",
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const code = String((data && data.error_code) || "");
+      const msg = (data && (data.error_message || data.display_message || (typeof data.error === "string" ? data.error : data.error && data.error.message))) || `HTTP ${r.status}`;
+      const e = new Error(msg);
+      e.status = r.status;
+      e.code = code;
+      e.needs_relink = ["ITEM_LOGIN_REQUIRED", "INVALID_ACCESS_TOKEN", "ITEM_NOT_FOUND"].includes(code);
+      throw e;
+    }
+    return data;
+  }
+  function loadPlaidLinkWidget() {
+    if (window.Plaid) return Promise.resolve(window.Plaid);
+    return new Promise((resolve, reject) => {
+      const ex = document.getElementById("ll-m-plaid-js");
+      if (ex) {
+        ex.addEventListener("load", () => window.Plaid ? resolve(window.Plaid) : reject(new Error("Plaid Link failed to initialize.")));
+        ex.addEventListener("error", () => reject(new Error("Could not load Plaid Link widget.")));
+        return;
+      }
+      const s = document.createElement("script");
+      s.id = "ll-m-plaid-js";
+      s.src = "https://cdn.plaid.com/link/v2/stable/link-initialize.js";
+      s.async = true;
+      s.onload = () => window.Plaid ? resolve(window.Plaid) : reject(new Error("Plaid Link failed to initialize."));
+      s.onerror = () => reject(new Error("Could not load Plaid Link widget (use Paste Token instead)."));
+      document.head.appendChild(s);
+    });
+  }
+  function _mapMobilePlaidType(pType, pSubtype) {
+    const t = String(pType || "").toLowerCase();
+    const st = String(pSubtype || "").toLowerCase();
+    if (t === "credit" || st.includes("credit")) return "credit_card";
+    if (t === "loan") {
+      if (st.includes("student")) return "student_loan";
+      if (st.includes("auto")) return "car_loan";
+      if (st.includes("mortgage")) return "mortgage";
+      return "loan";
+    }
+    if (t === "investment") return "brokerage";
+    if (st.includes("saving") || st.includes("money market") || st.includes("cd")) return "savings";
+    return "checking";
+  }
+  function _matchMobilePlaidCategory(desc, merchant, txType, rules) {
+    if (txType === "income") return "Income";
+    if (txType === "payment") return "Credit Card Payment";
+    const hay = `${desc || ""} ${merchant || ""}`.toLowerCase();
+    for (const rl of (rules || [])) {
+      const pat = String(rl.pattern || rl.keyword || rl.match_text || "").trim().toLowerCase();
+      const cat = String(rl.category || rl.target_category || "").trim();
+      if (pat && cat && hay.includes(pat)) return cat;
+    }
+    return "Other";
+  }
+  async function createMissingMobilePlaidAccounts(ei) {
+    if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
+    const list = getMobilePlaidEnrs();
+    const enr = list[ei];
+    if (!enr) return;
+    const accs = ensureTable("accounts");
+    let created = 0;
+    for (const a of (enr.accounts || [])) {
+      if (a.local_account_id) continue;
+      const nid = nextId(accs);
+      const ltype = _mapMobilePlaidType(a.type, a.subtype);
+      const name = a.last_four ? `${a.name} (••${a.last_four})` : a.name;
+      accs.push({ id: nid, name, institution: enr.institution_name || "", type: ltype, balance: 0, last_four: a.last_four || "", mask: a.last_four || "", is_active: 1, is_demo: 0 });
+      a.local_account_id = String(nid);
+      a.sync_enabled = true;
+      created += 1;
+    }
+    if (created) {
+      saveMobilePlaidEnrs(list);
+      await commitLocalEdit(`Added ${created} Plaid account(s) from ${enr.institution_name} ✓`);
+    } else {
+      toast("All accounts are already linked!");
+    }
+  }
+  async function openMobilePlaidConnect() {
+    const cfg = getMobilePlaidCfg();
+    const hasOwn = Boolean(cfg.client_id && cfg.secret);
+    const info = state.plaidProxyInfo || await fetchMobilePlaidProxyConfig();
+    state.plaidProxyInfo = info;
+    if (hasOwn && info && info.allow_user_keys === false) {
+      toast("Per-user Plaid relay is disabled by the server admin.", true); return;
+    }
+    if (!hasOwn && !(info && info.can_use_shared)) {
+      toast("Paste your own free Plaid keys below (10 free banks at dashboard.plaid.com/signup) or ask admin for Shared Plaid Key access.", true);
+      render(); return;
+    }
+    try {
+      toast("Opening Plaid Link…");
+      const lt = await mobilePlaidReq("/link/token/create", {
+        client_name: "LifeLedger Mobile",
+        language: "en",
+        country_codes: ["US"],
+        user: { client_user_id: "ll_mobile_local" },
+        products: ["transactions"],
+      });
+      if (!lt || !lt.link_token) { toast("Plaid did not return a link_token.", true); return; }
+      const Plaid = await loadPlaidLinkWidget();
+      Plaid.create({
+        token: lt.link_token,
+        onSuccess: async (publicToken, metadata) => {
+          try {
+            const ex = await mobilePlaidReq("/item/public_token/exchange", { public_token: publicToken });
+            const tok = String(ex.access_token || "").trim();
+            if (!tok) throw new Error("No access_token returned.");
+            const accResp = await mobilePlaidReq("/accounts/get", {}, tok);
+            const rawAccs = Array.isArray(accResp.accounts) ? accResp.accounts : [];
+            const inst = (metadata && metadata.institution && metadata.institution.name) || "Connected Bank";
+            const enrs = getMobilePlaidEnrs();
+            enrs.push({
+              id: `pl_${Date.now()}`,
+              institution_name: inst,
+              access_token: tok,
+              item_id: String(ex.item_id || (accResp.item && accResp.item.item_id) || ""),
+              sync_cursor: "",
+              status: "active",
+              last_error: "",
+              accounts: rawAccs.map((a) => ({
+                account_id: String(a.account_id || ""),
+                name: String(a.name || a.official_name || "Account"),
+                type: String(a.type || ""),
+                subtype: String(a.subtype || ""),
+                last_four: String(a.mask || ""),
+                sync_enabled: true,
+                local_account_id: "",
+                last_synced_at: "",
+              })).filter((a) => a.account_id),
+            });
+            saveMobilePlaidEnrs(enrs);
+            toast(`Connected ${inst} (${rawAccs.length} account(s))! Tap + Add Missing below.`);
+            render();
+          } catch (err) { toast(err.message, true); }
+        },
+        onExit: (err) => { if (err && err.error_message) toast(err.error_message, true); },
+      }).open();
+    } catch (err) { toast(err.message, true); }
+  }
+  function openMobilePlaidPasteTokenSheet() {
+    openSheet(`
+      <h3>Paste Plaid Access Token</h3>
+      <form id="m-plaid-paste-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-muted" style="font-size:12px">Token stays strictly in this phone's localStorage and is never stored on the server.</div>
+        <div><label class="m-label">Institution Name</label><input class="m-input" name="inst" placeholder="e.g. Chase, Discover" /></div>
+        <div><label class="m-label">Plaid Access Token</label><input class="m-input" name="token" placeholder="access-production-..." required autocomplete="off" /></div>
+        <button type="submit" class="m-btn primary">Connect Token</button>
+      </form>
+    `);
+    document.getElementById("m-plaid-paste-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const instIn = ev.target.inst.value.trim();
+      const tok = ev.target.token.value.trim();
+      if (!tok) return;
+      try {
+        const accResp = await mobilePlaidReq("/accounts/get", {}, tok);
+        const rawAccs = Array.isArray(accResp.accounts) ? accResp.accounts : [];
+        const inst = instIn || "Connected Bank";
+        const enrs = getMobilePlaidEnrs();
+        enrs.push({
+          id: `pl_${Date.now()}`,
+          institution_name: inst,
+          access_token: tok,
+          item_id: String((accResp.item && accResp.item.item_id) || ""),
+          sync_cursor: "",
+          status: "active",
+          last_error: "",
+          accounts: rawAccs.map((a) => ({
+            account_id: String(a.account_id || ""),
+            name: String(a.name || a.official_name || "Account"),
+            type: String(a.type || ""),
+            subtype: String(a.subtype || ""),
+            last_four: String(a.mask || ""),
+            sync_enabled: true,
+            local_account_id: "",
+            last_synced_at: "",
+          })).filter((a) => a.account_id),
+        });
+        saveMobilePlaidEnrs(enrs);
+        closeSheet();
+        toast(`Connected ${inst} (${rawAccs.length} account(s))!`);
+        render();
+      } catch (err) { toast(err.message, true); }
+    };
+  }
+  function openMobilePlaidEditSheet(ei) {
+    const enrs = getMobilePlaidEnrs();
+    const enr = enrs[ei];
+    if (!enr) return;
+    const localAccs = tbl("accounts");
+    const accs = enr.accounts || [];
+    const unmapped = accs.filter((a) => !a.local_account_id).length;
+    openSheet(`
+      <h3>✎ Edit ${esc(enr.institution_name || "Plaid Bank")}</h3>
+      <form id="m-plaid-edit-form" style="display:flex;flex-direction:column;gap:10px">
+        <div><label class="m-label">Bank Name</label><input class="m-input" name="inst_name" value="${esc(enr.institution_name || "")}" required /></div>
+        ${enr.last_error ? `<div class="m-banner warn" style="font-size:11.5px">${esc(enr.last_error)}</div>` : ""}
+        <div class="m-label">Accounts (${accs.length})</div>
+        ${accs.map((a, ai) => `
+          <div style="border:1px solid var(--border);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" data-m-plaid-tog="${ei}|${ai}" ${a.sync_enabled ? "checked" : ""} /><strong>${esc(a.name)} ${a.last_four ? `••${esc(a.last_four)}` : ""}</strong></label>
+              <span class="m-muted" style="font-size:10.5px">${esc(a.subtype || a.type || "")}</span>
+            </div>
+            <select class="m-select" data-m-plaid-map="${ei}|${ai}" style="min-height:36px;font-size:12.5px">
+              <option value="">— Map to local Money account —</option>
+              ${localAccs.map((la) => `<option value="${la.id}" ${String(a.local_account_id) === String(la.id) ? "selected" : ""}>${esc(la.name)} (${esc(la.type)})</option>`).join("")}
+            </select>
+          </div>`).join("")}
+        ${unmapped ? `<button type="button" class="m-btn primary sm" id="btn-m-pl-addmiss">+ Add ${unmapped} Missing Account${unmapped === 1 ? "" : "s"}</button>` : ""}
+        <details style="font-size:12px">
+          <summary style="cursor:pointer;font-weight:700">Replace Access Token / Relink</summary>
+          <div style="margin-top:8px"><label class="m-label">New Plaid Access Token (optional)</label><input class="m-input" name="new_tok" placeholder="access-production-..." autocomplete="off" /></div>
+        </details>
+        <div class="m-btn-row">
+          <button type="submit" class="m-btn primary">Save</button>
+          <button type="button" class="m-btn" id="btn-m-pl-del" style="color:#f87171">Disconnect</button>
+        </div>
+      </form>
+    `);
+    const am = document.getElementById("btn-m-pl-addmiss");
+    if (am) am.onclick = async () => { closeSheet(); await createMissingMobilePlaidAccounts(ei); };
+    document.getElementById("btn-m-pl-del").onclick = async () => {
+      if (!confirm(`Disconnect "${enr.institution_name}" from this phone? Historical transactions stay safe.`)) return;
+      try { if (enr.access_token) await mobilePlaidReq("/item/remove", {}, enr.access_token); } catch {}
+      saveMobilePlaidEnrs(getMobilePlaidEnrs().filter((_, i) => i !== ei));
+      closeSheet(); toast("Bank disconnected."); render();
+    };
+    document.getElementById("m-plaid-edit-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const list = getMobilePlaidEnrs();
+      const cur = list[ei];
+      if (!cur) return;
+      cur.institution_name = ev.target.inst_name.value.trim() || cur.institution_name;
+      const newTok = ev.target.new_tok ? ev.target.new_tok.value.trim() : "";
+      if (newTok) {
+        try {
+          const accResp = await mobilePlaidReq("/accounts/get", {}, newTok);
+          const rawAccs = Array.isArray(accResp.accounts) ? accResp.accounts : [];
+          const byId = Object.fromEntries((cur.accounts || []).map((x) => [x.account_id, x]));
+          cur.access_token = newTok;
+          cur.sync_cursor = "";
+          cur.status = "active";
+          cur.last_error = "";
+          cur.accounts = rawAccs.map((a) => {
+            const aid = String(a.account_id || "");
+            const old = byId[aid];
+            return {
+              account_id: aid,
+              name: String(a.name || a.official_name || "Account"),
+              type: String(a.type || ""),
+              subtype: String(a.subtype || ""),
+              last_four: String(a.mask || ""),
+              sync_enabled: old ? old.sync_enabled : true,
+              local_account_id: old ? old.local_account_id : "",
+              last_synced_at: old ? old.last_synced_at : "",
+            };
+          }).filter((a) => a.account_id);
+        } catch (err) { toast(err.message, true); return; }
+      }
+      saveMobilePlaidEnrs(list);
+      closeSheet(); toast("Bank updated!"); render();
+    };
+  }
+  async function syncMobilePlaidAll() {
+    if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
+    const enrs = getMobilePlaidEnrs();
+    if (!enrs.length) { toast("No Plaid banks connected on this phone yet.", true); return; }
+    const txs = ensureTable("transactions");
+    const accsTbl = tbl("accounts");
+    const rules = tbl("category_rules");
+    let imported = 0, updated = 0, removed = 0;
+    const touched = [];
+    const errs = [];
+    for (const enr of enrs) {
+      const mapped = {};
+      for (const a of (enr.accounts || [])) {
+        if (a.sync_enabled && a.local_account_id && a.account_id) mapped[a.account_id] = a;
+      }
+      if (!Object.keys(mapped).length) continue;
+      let cursor = String(enr.sync_cursor || "");
+      let hasMore = true;
+      let pages = 0;
+      try {
+        while (hasMore && pages < 10) {
+          pages += 1;
+          const payload = { count: 250 };
+          if (cursor) payload.cursor = cursor;
+          const res = await mobilePlaidReq("/transactions/sync", payload, enr.access_token);
+          const upserts = [...(res.added || []), ...(res.modified || [])];
+          for (const rt of upserts) {
+            const ma = mapped[String(rt.account_id || "")];
+            if (!ma) continue;
+            const rawExt = String(rt.transaction_id || "").trim();
+            if (!rawExt) continue;
+            const rawAmt = Number(rt.amount || 0);
+            if (!Number.isFinite(rawAmt) || Math.abs(rawAmt) < 0.005) continue;
+            const extId = `plaid:${rawExt}`;
+            const localId = Number(ma.local_account_id);
+            const localAcc = accsTbl.find((x) => Number(x.id) === localId);
+            const isLiab = LIABILITY_TYPES.has(String((localAcc && localAcc.type) || ma.type || "").toLowerCase());
+            // Plaid sign convention: positive = outflow/charge, negative = inflow/payment/refund
+            const ty = rawAmt > 0 ? "expense" : (isLiab ? "payment" : "income");
+            const amt = Math.round(Math.abs(rawAmt) * 100) / 100;
+            const dt = String(rt.date || rt.authorized_date || todayISO()).slice(0, 10);
+            const desc = String(rt.name || rt.merchant_name || "Transaction").trim();
+            const merchant = String(rt.merchant_name || desc).trim().slice(0, 120);
+            const st = rt.pending ? "pending" : "posted";
+            const ex = txs.find((x) => Number(x.account_id) === localId && x.external_id === extId);
+            if (ex) {
+              adjustAccountBal(localId, ex.type, -Number(ex.amount || 0));
+              ex.date = dt; ex.description = desc; ex.merchant = merchant; ex.type = ty; ex.amount = amt; ex.status = st;
+              adjustAccountBal(localId, ty, amt);
+              touched.push(ex.id);
+              updated += 1;
+            } else {
+              const nid = nextId(txs);
+              txs.push({
+                id: nid, date: dt, account_id: localId, description: desc, merchant,
+                category: _matchMobilePlaidCategory(desc, merchant, ty, rules),
+                type: ty, amount: amt, source: "plaid", status: st, external_id: extId,
+                is_transfer: 0, linked_transaction_id: null, notes: "", is_demo: 0,
+              });
+              adjustAccountBal(localId, ty, amt);
+              touched.push(nid);
+              imported += 1;
+            }
+          }
+          for (const rem of (res.removed || [])) {
+            const rid = `plaid:${String(rem.transaction_id || "").trim()}`;
+            const idx = txs.findIndex((x) => x.external_id === rid);
+            if (idx >= 0) {
+              const ex = txs[idx];
+              adjustAccountBal(ex.account_id, ex.type, -Number(ex.amount || 0));
+              txs.splice(idx, 1);
+              removed += 1;
+            }
+          }
+          cursor = String(res.next_cursor || cursor);
+          hasMore = Boolean(res.has_more);
+        }
+        enr.sync_cursor = cursor;
+        enr.status = "active";
+        enr.last_error = "";
+        const ts = new Date().toISOString().slice(0, 19);
+        for (const a of Object.values(mapped)) a.last_synced_at = ts;
+      } catch (err) {
+        enr.status = err.needs_relink ? "needs_relink" : "error";
+        enr.last_error = err.message || String(err);
+        errs.push(`${enr.institution_name}: ${enr.last_error}`);
+      }
+    }
+    saveMobilePlaidEnrs(enrs);
+    const matched = touched.length ? matchMobileTransfers(touched) : 0;
+    if (imported || updated || removed || matched) {
+      await commitLocalEdit(`Plaid Sync: +${imported} new, ${updated} updated, ${removed} removed, ${matched} transfer pair(s)`);
+    } else if (errs.length) {
+      toast(errs[0], true);
+      render();
+    } else {
+      toast("Plaid Sync complete — already up to date!");
+      render();
+    }
+  }
+
+  // Legacy / Deprecated Teller.io helpers (kept strictly for old certificates; tokens stay in localStorage)
+  function getMobileTellerEnrs() {
+    try { const arr = JSON.parse(localStorage.getItem("ll_m_teller_enrollments") || "[]"); return Array.isArray(arr) ? arr : []; } catch { return []; }
+  }
+  function saveMobileTellerEnrs(list) {
+    try { localStorage.setItem("ll_m_teller_enrollments", JSON.stringify(list || [])); } catch {}
   }
   async function fetchMobileTellerProxyConfig() {
     try {
@@ -5506,7 +5920,7 @@
     if (routines.length > rDoneCnt) focusUnfin.push(`${routines.length - rDoneCnt} routine${routines.length - rDoneCnt === 1 ? "" : "s"}`);
     if (openRemsTd) focusUnfin.push(`${openRemsTd} reminder${openRemsTd === 1 ? "" : "s"}`);
 
-    const relinkBanks = getMobileTellerEnrs().filter((e) => e.status === "needs_relink");
+    const relinkBanks = [...getMobilePlaidEnrs(), ...getMobileTellerEnrs()].filter((e) => e.status === "needs_relink");
     return `
       ${state.syncState === "conflict" ? `<div class="m-banner err" id="btn-open-conflict" style="cursor:pointer">⚠ <strong>Sync conflict detected.</strong> Tap to resolve.</div>` : ""}
       ${state.updateAvailable ? `<div class="m-banner ok" id="btn-apply-pwa-upd" style="cursor:pointer">✨ <strong>New app version ready.</strong> Tap to reload.</div>` : ""}
@@ -7924,6 +8338,9 @@
     }
 
     if (sub === "bank_sync") {
+      const pCfg = getMobilePlaidCfg();
+      const hasOwnKeys = Boolean(pCfg.client_id && pCfg.secret);
+      const plEnrs = getMobilePlaidEnrs();
       const enrs = getMobileTellerEnrs();
       const localAccs = tbl("accounts");
       const bsAdv = readPref("bank_sync_adv", "0") === "1";
@@ -7937,30 +8354,17 @@
         state.tellerProxyInfo = null;
         fetchMobileTellerProxyConfig().then((info) => { state.tellerProxyInfo = info; if (state.moreSub === "bank_sync") safeBgRender(); });
       }
-      const plaidReady = Boolean(plInfo && plInfo.enabled);
+      const canShared = Boolean(plInfo && plInfo.can_use_shared);
+      const allowUserKeys = !plInfo || plInfo.allow_user_keys !== false;
+      const plaidActive = (hasOwnKeys && allowUserKeys) || canShared;
+      const badgeCls = hasOwnKeys && allowUserKeys ? "green" : (canShared ? "blue" : "amber");
+      const badgeTxt = hasOwnKeys && allowUserKeys ? "My Own Keys ✓" : (canShared ? "Shared Host Key ✓" : (plInfo ? "Keys Needed" : "Checking…"));
       const proxyReady = Boolean(pInfo && pInfo.enabled);
       return `${backToSettings}
-        <div class="m-card" style="border-left:4px solid var(--green)">
-          <div class="m-card-title"><span>🏦 Free Bank Sync (Plaid)</span><span class="m-pill ${plaidReady ? "green" : "neutral"}">${plInfo ? (plaidReady ? "Ready ✓" : "Setup Needed") : "Checking…"}</span></div>
-          <div class="m-row-sub">Replaces deprecated Teller.io • <strong>$0/mo Trial Plan</strong> (up to 10 live US/Canada banks, <strong>no cert files needed</strong>). Transactions connected on Desktop also sync here automatically via E2EE!</div>
-          ${plInfo && !plaidReady && plInfo.reason ? `<div class="m-banner warn" style="font-size:11.5px">${esc(plInfo.reason)}</div>` : ""}
-          <button type="button" class="m-btn primary sm" id="btn-m-plaid-refresh">↻ Check Server Plaid Status</button>
-        </div>
-        <details class="m-card" ${!plaidReady ? "open" : ""}>
-          <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">📖 3-Step Free Plaid Setup (Server + Phone)</summary>
-          <div class="m-row-sub" style="margin-top:8px;line-height:1.5">
-            <strong>1.</strong> Sign up free at <code>dashboard.plaid.com/signup</code> (no credit card).<br/>
-            <strong>2.</strong> Open <strong>Developers → Keys</strong>, copy <code>client_id</code> &amp; <code>production</code> secret.<br/>
-            <strong>3.</strong> Paste them in your <strong>Server Admin Console (<code>/</code>) → Bank Sync (Plaid Free Tier) Control</strong> (or Desktop <strong>Settings → Bank Sync → Mode A</strong>) and click <strong>Save</strong>. No cert files, no restart!
-          </div>
-        </details>
-        <details class="m-card">
-          <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">🕰 Legacy / Deprecated: Teller.io (API Shut Down)</summary>
-          <div class="m-row-sub" style="margin:6px 0 8px">Teller.io discontinued its developer API. Only kept for old certificates.</div>
         <div class="m-card" style="padding:12px 14px;flex-direction:row;align-items:center;justify-content:space-between">
           <div>
             <div style="font-size:13.5px;font-weight:700">Bank Sync View</div>
-            <div class="m-muted" style="font-size:11.5px">${bsAdv ? "Showing proxy details &amp; manual controls" : "Simple list — just add a bank &amp; tap Edit"}</div>
+            <div class="m-muted" style="font-size:11.5px">${bsAdv ? "Showing keys, tokens &amp; manual controls" : "Simple list — paste your free key &amp; add banks"}</div>
           </div>
           <div class="m-depth-toggle">
             <button type="button" class="${!bsAdv ? "active" : ""}" data-bs-depth="basic">Basic</button>
@@ -7968,84 +8372,116 @@
           </div>
         </div>
         <div class="m-card" style="border-left:4px solid var(--green)">
-          <div class="m-card-title"><span>🏦 Bank Sync</span><span class="m-pill ${proxyReady ? "green" : "neutral"}">${pInfo ? (proxyReady ? "Ready ✓" : "Desktop Sync") : "Checking…"}</span></div>
-          <div class="m-row-sub">${bsAdv ? "Optional Mode B (Stateless Proxy) — connect directly on phone, or let Desktop push synced transactions via E2EE." : "If you sync banks on Desktop, your transactions already appear here automatically! Or tap Add a Bank below."}</div>
-          <div class="m-btn-row" style="margin-top:6px">
-            <button type="button" class="m-btn primary sm" id="btn-m-teller-connect">＋ Add a Bank</button>
-            <button type="button" class="m-btn sm" id="btn-m-teller-sync" ${enrs.length ? "" : "disabled"}>↻ Sync Now</button>
+          <div class="m-card-title"><span>🏦 Free Bank Sync (Plaid)</span><span class="m-pill ${badgeCls}">${badgeTxt}</span></div>
+          <div class="m-row-sub">
+            ${hasOwnKeys && allowUserKeys
+              ? `Using <strong>YOUR OWN free Plaid keys</strong> (<code>${esc(pCfg.env)}</code>, 10 free live banks, <strong>0 host quota used</strong>). Relayed statelessly through server RAM — never stored or logged on the server.`
+              : canShared
+                ? `Approved by server admin to use the host's shared 10-bank Plaid key (<code>${esc(plInfo.env || "production")}</code>).`
+                : `Each person gets <strong>10 free live US/Canada banks ($0/mo, no credit card, no cert files)</strong> — <strong>6 friends = 60 free banks!</strong> Paste your own free Plaid keys below.`}
           </div>
+          ${plInfo && !allowUserKeys && hasOwnKeys ? `<div class="m-banner warn" style="font-size:11.5px">Per-user Plaid key relay is disabled by your server admin.</div>` : ""}
+          ${plInfo && !hasOwnKeys && !canShared && plInfo.reason ? `<div class="m-banner warn" style="font-size:11.5px">${esc(plInfo.reason)}</div>` : ""}
+          <div class="m-btn-row" style="margin-top:6px;flex-wrap:wrap">
+            <button type="button" class="m-btn primary sm" id="btn-m-plaid-connect" ${plaidActive ? "" : "disabled"}>＋ Add a Bank</button>
+            <button type="button" class="m-btn sm" id="btn-m-plaid-sync" ${plEnrs.length ? "" : "disabled"}>↻ Sync Now</button>
+            <button type="button" class="m-btn sm" id="btn-m-plaid-refresh">↻ Check Server</button>
+          </div>
+          ${bsAdv ? `
+            <div class="m-btn-row" style="margin-top:4px;flex-wrap:wrap">
+              <button type="button" class="m-btn sm" id="btn-m-plaid-paste" ${plaidActive ? "" : "disabled"}>Paste Token</button>
+              <button type="button" class="m-btn sm" id="btn-m-match-transfers">⇄ Match Transfers</button>
+            </div>` : ""}
         </div>
-        ${!bsAdv ? `
-          <details class="m-card" ${!enrs.length ? "open" : ""}>
-            <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">📖 Easy 3-Step Guide</summary>
-            <div class="m-row-sub" style="margin-top:8px;line-height:1.5">
-              <strong>1.</strong> If your server host enabled Bank Sync, tap <strong>＋ Add a Bank</strong> above. (Otherwise, set it up on Desktop and everything syncs here automatically!)<br/>
-              <strong>2.</strong> Pick your bank &amp; sign in securely — your bank password is never seen or stored.<br/>
-              <strong>3.</strong> Your bank appears below! Tap <strong>+ Add Missing</strong> or <strong>✎ Edit</strong> to choose which accounts track in Money.
+        <details class="m-card" ${!hasOwnKeys && !canShared ? "open" : (bsAdv ? "open" : "")}>
+          <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">🔑 Your Free Plaid Keys (Local Only — Never Stored on Server)</summary>
+          <form id="m-plaid-keys-form" style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+            <div class="m-muted" style="font-size:11.5px">Saved strictly in this phone's <code>localStorage</code>. Browser security (CORS) requires routing via <code>/api/plaid-proxy/*</code> in server RAM — zero storage, zero logging, 0 host quota used.</div>
+            <div><label class="m-label">Plaid Client ID</label><input class="m-input" name="client_id" value="${esc(pCfg.client_id)}" placeholder="Paste client_id from Plaid Dashboard" autocomplete="off" /></div>
+            <div><label class="m-label">Plaid Secret ${pCfg.secret ? "(saved — leave blank to keep)" : ""}</label><input class="m-input" type="password" name="secret" placeholder="${pCfg.secret ? "•••••••• (saved locally)" : "Paste production/sandbox secret"}" autocomplete="new-password" /></div>
+            <div>
+              <label class="m-label">Environment</label>
+              <select class="m-select" name="env">
+                <option value="production" ${pCfg.env === "production" ? "selected" : ""}>production (Real Banks — Free Trial, 10 Live)</option>
+                <option value="sandbox" ${pCfg.env === "sandbox" ? "selected" : ""}>sandbox (Test Banks Only)</option>
+              </select>
             </div>
-          </details>
-          <details class="m-card">
-            <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">🛠 Server Host Setup Guide (Teller.io)</summary>
-            <div class="m-row-sub" style="margin-top:8px;line-height:1.5">
-              <strong>1.</strong> Create a free app at <code>teller.io</code> → copy <code>app_...</code> and download <code>certificate.pem</code> + <code>private_key.pem</code>.<br/>
-              <strong>2.</strong> Save both files on your server PC (outside git, e.g. <code>C:\lifeledger-server\certs\</code> or mount <code>/certs:ro</code> in Docker).<br/>
-              <strong>3.</strong> Open your <strong>Server Admin Console (<code>/</code>) → Admin → Bank Sync (Teller.io Proxy) Control</strong> (<code>v3.8.0+</code>), paste <code>app_...</code>, pick <code>development</code>, paste both full paths (Windows: Shift + Right-click → Copy as path), and click <strong>Save Teller Settings</strong>.<br/>
-              <strong>4.</strong> Check <code>/api/teller-proxy/config</code> returns <code>"enabled": true</code>. Fixes: <code>403</code> → update Desktop to <code>v5.8.1+</code>; <code>401</code> → sign in first; <code>file not found</code> → check hidden <code>.pem.txt</code>.
+            <div class="m-btn-row">
+              <button type="submit" class="m-btn primary sm">Save Keys Locally</button>
+              ${hasOwnKeys ? `<button type="button" class="m-btn sm" id="btn-m-plaid-clear-keys" style="color:#f87171">Clear Keys</button>` : ""}
             </div>
-          </details>
-          ${enrs.length ? enrs.map((e, ei) => {
-            const accs = e.accounts || [];
-            const unmap = accs.filter((a) => !a.local_account_id).length;
-            const onCnt = accs.filter((a) => a.sync_enabled && a.local_account_id).length;
-            return `<div class="m-card" style="gap:8px">
-              <div class="m-card-title">
-                <span>🏛 ${esc(e.institution_name || "Connected Bank")}</span>
+          </form>
+        </details>
+        ${plEnrs.length ? plEnrs.map((e, ei) => {
+          const accs = e.accounts || [];
+          const unmap = accs.filter((a) => !a.local_account_id).length;
+          const onCnt = accs.filter((a) => a.sync_enabled && a.local_account_id).length;
+          return `<div class="m-card" style="gap:8px">
+            <div class="m-card-title">
+              <span>🏛 ${esc(e.institution_name || "Connected Bank")}</span>
+              <span style="display:flex;gap:6px;align-items:center">
                 <span class="m-pill ${e.status === "active" ? "green" : "amber"}">${e.status === "active" ? "Connected ✓" : "Needs Reconnect"}</span>
-              </div>
-              <div class="m-muted" style="font-size:11.5px">${onCnt}/${accs.length} account${accs.length === 1 ? "" : "s"} syncing</div>
+                ${bsAdv ? `<button type="button" class="m-pill red" style="border:none;cursor:pointer" data-m-plaid-del="${ei}">Remove</button>` : ""}
+              </span>
+            </div>
+            <div class="m-muted" style="font-size:11.5px">${onCnt}/${accs.length} account${accs.length === 1 ? "" : "s"} syncing</div>
+            ${e.last_error ? `<div class="m-muted" style="font-size:11px;color:#fbbf24">${esc(e.last_error)}</div>` : ""}
+            ${!bsAdv ? `
               <div style="display:flex;gap:5px;flex-wrap:wrap">
                 ${accs.map((a) => `<span class="m-pill ${a.local_account_id && a.sync_enabled ? "neutral" : "amber"}" style="font-size:10px">${esc(a.name)}${a.last_four ? ` ••${esc(a.last_four)}` : ""}</span>`).join("")}
               </div>
               <div class="m-btn-row">
-                ${unmap ? `<button type="button" class="m-btn primary sm" data-m-teller-addmiss="${ei}">+ Add ${unmap} Missing</button>` : ""}
-                <button type="button" class="m-btn sm" data-m-teller-edit="${ei}">✎ Edit</button>
+                ${unmap ? `<button type="button" class="m-btn primary sm" data-m-plaid-addmiss="${ei}">+ Add ${unmap} Missing</button>` : ""}
+                <button type="button" class="m-btn sm" data-m-plaid-edit="${ei}">✎ Edit</button>
               </div>
-            </div>`;
-          }).join("") : `<div class="m-card"><div class="m-muted" style="font-size:12.5px">No banks added directly on this phone yet.</div></div>`}
-        ` : `
-          <div class="m-card">
-            <div class="m-card-title"><span>⚙ Proxy &amp; Power Tools</span><span class="m-pill ${proxyReady ? "green" : "neutral"}">${pInfo ? (proxyReady ? esc(pInfo.env || "dev") : "Off") : "…"}</span></div>
-            <div class="m-banner warn" style="font-size:11.5px">Easier setup (uses host's Teller cert via stateless proxy; no bank passwords or tokens are stored on the server, though transaction JSON passes through server RAM during sync). Tokens stay strictly in this phone's localStorage.</div>
-            <div class="m-btn-row">
-              <button type="button" class="m-btn sm" id="btn-m-teller-paste">Paste Token</button>
-              <button type="button" class="m-btn sm" id="btn-m-match-transfers">⇄ Match Transfers</button>
-            </div>
-          </div>
-          <details class="m-card">
-            <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">🛠 Full Teller.io Server &amp; Troubleshooting Guide</summary>
-            <div class="m-row-sub" style="margin-top:8px;line-height:1.5">
-              • <strong>Server (<code>v3.8.0+</code>):</strong> Get <code>app_...</code> + <code>certificate.pem</code> + <code>private_key.pem</code> at <code>teller.io</code> → save files on server → open <strong>Admin Console (<code>/</code>) → Bank Sync Control</strong> → paste ID, pick <code>development</code>, paste paths → Save (no restart).<br/>
-              • <strong>Check:</strong> <code>/api/teller-proxy/config</code> should show <code>"enabled": true</code>.<br/>
-              • <strong>Errors:</strong> <code>403</code> → update Desktop <code>v5.8.1+</code> • <code>401</code> → sign in first • <code>file not found</code> → check hidden <code>.pem.txt</code> • <code>mTLS handshake failed</code> → mismatched cert/key pair.
-            </div>
-          </details>
-          ${enrs.length ? enrs.map((e, ei) => `
-            <div class="m-card">
-              <div class="m-card-title"><span>🏛 ${esc(e.institution_name || "Connected Bank")}</span><span style="display:flex;gap:6px;align-items:center"><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-teller-edit="${ei}">Edit</button><button type="button" class="m-pill red" style="border:none;cursor:pointer" data-m-teller-del="${ei}">Remove</button></span></div>
-              ${e.last_error ? `<div class="m-muted" style="font-size:11px;color:#fbbf24">${esc(e.last_error)}</div>` : ""}
-              ${(e.accounts || []).map((a, ai) => `
+            ` : `
+              ${accs.map((a, ai) => `
                 <div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-                    <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" data-m-teller-tog="${ei}|${ai}" ${a.sync_enabled ? "checked" : ""} /><strong>${esc(a.name)} ${a.last_four ? `••••${esc(a.last_four)}` : ""}</strong></label>
-                    <span class="m-muted" style="font-size:11px">${esc(a.type || "")}</span>
+                    <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" data-m-plaid-tog="${ei}|${ai}" ${a.sync_enabled ? "checked" : ""} /><strong>${esc(a.name)} ${a.last_four ? `••••${esc(a.last_four)}` : ""}</strong></label>
+                    <span class="m-muted" style="font-size:11px">${esc(a.subtype || a.type || "")}</span>
                   </div>
-                  <select class="m-select" data-m-teller-map="${ei}|${ai}" style="min-height:36px;font-size:12.5px">
+                  <select class="m-select" data-m-plaid-map="${ei}|${ai}" style="min-height:36px;font-size:12.5px">
                     <option value="">— Map to local account —</option>
                     ${localAccs.map((la) => `<option value="${la.id}" ${String(a.local_account_id) === String(la.id) ? "selected" : ""}>${esc(la.name)} (${esc(la.type)})</option>`).join("")}
                   </select>
                 </div>`).join("")}
-            </div>`).join("") : `<div class="m-card"><div class="m-muted" style="font-size:12.5px">No banks connected directly on this phone yet.</div></div>`}
-        `}</details>`;
+              <div class="m-btn-row">
+                ${unmap ? `<button type="button" class="m-btn primary sm" data-m-plaid-addmiss="${ei}">+ Add ${unmap} Missing</button>` : ""}
+                <button type="button" class="m-btn sm" data-m-plaid-edit="${ei}">✎ Edit</button>
+              </div>
+            `}
+          </div>`;
+        }).join("") : `<div class="m-card"><div class="m-muted" style="font-size:12.5px">No Plaid banks added directly on this phone yet. Transactions synced on Desktop also appear here automatically via E2EE!</div></div>`}
+        <details class="m-card" ${!plEnrs.length && !hasOwnKeys && !canShared ? "open" : ""}>
+          <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">📖 3-Step Free Setup Guide (10 Free Banks Each)</summary>
+          <div class="m-row-sub" style="margin-top:8px;line-height:1.5">
+            <strong>1. Why your own key?</strong> Plaid's free Trial Plan allows <strong>10 live bank logins per account</strong>. If 5 friends each link 2+ banks, one shared key fills up fast — so each person grabs their own free key (<strong>6 friends = 60 free banks!</strong>).<br/>
+            <strong>2. Get Free Keys (2 min):</strong> Sign up free at <code>dashboard.plaid.com/signup</code> (no credit card) → <strong>Developers → Keys</strong> → copy <code>client_id</code> &amp; <code>production</code> secret.<br/>
+            <strong>3. Paste above &amp; tap Save Keys Locally</strong> → tap <strong>＋ Add a Bank</strong>! Optional: if you only link 1 bank and the server admin granted you <em>Shared Plaid Key</em> permission, you can skip step 2. <strong>100% Free Unlimited Fallback:</strong> CSV / OFX / QFX import works anytime.
+          </div>
+        </details>
+        <details class="m-card">
+          <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">🕰 Legacy / Deprecated: Teller.io (API Shut Down)</summary>
+          <div class="m-row-sub" style="margin:6px 0 8px">Teller.io discontinued its developer API. Only kept for old certificates (${proxyReady ? "proxy active" : "proxy off"} • ${enrs.length} legacy bank${enrs.length === 1 ? "" : "s"}).</div>
+          <div class="m-btn-row" style="margin-bottom:8px">
+            <button type="button" class="m-btn sm" id="btn-m-teller-connect">＋ Legacy Add</button>
+            <button type="button" class="m-btn sm" id="btn-m-teller-sync" ${enrs.length ? "" : "disabled"}>↻ Sync Legacy</button>
+            <button type="button" class="m-btn sm" id="btn-m-teller-paste">Paste Legacy Token</button>
+          </div>
+          ${enrs.length ? enrs.map((e, ei) => `
+            <div style="border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin-top:6px">
+              <div class="m-card-title"><span>🏛 ${esc(e.institution_name || "Legacy Bank")}</span><span style="display:flex;gap:6px"><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-teller-edit="${ei}">Edit</button><button type="button" class="m-pill red" style="border:none;cursor:pointer" data-m-teller-del="${ei}">Remove</button></span></div>
+              ${(e.accounts || []).map((a, ai) => `
+                <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">
+                  <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" data-m-teller-tog="${ei}|${ai}" ${a.sync_enabled ? "checked" : ""} /><strong>${esc(a.name)} ${a.last_four ? `••${esc(a.last_four)}` : ""}</strong></label>
+                  <select class="m-select" data-m-teller-map="${ei}|${ai}" style="min-height:34px;font-size:12px">
+                    <option value="">— Map to local account —</option>
+                    ${localAccs.map((la) => `<option value="${la.id}" ${String(a.local_account_id) === String(la.id) ? "selected" : ""}>${esc(la.name)} (${esc(la.type)})</option>`).join("")}
+                  </select>
+                </div>`).join("")}
+            </div>`).join("") : `<div class="m-muted" style="font-size:12px">No legacy Teller banks stored on this phone.</div>`}
+        </details>`;
     }
 
     if (sub === "account") {
@@ -8467,7 +8903,7 @@
           !isTabDisabled("goals") && { ico: "◎", title: "Savings Goals", sub: "Targets, progress & top-ups", attr: 'data-m-tab="goals"', kws: "goals savings emergency fund" },
           !isTabDisabled("invest") && { ico: "📈", title: "IRAs, Stocks & 401(k)", sub: "Portfolio, retirement & credit", attr: 'data-m-tab="invest"', kws: "invest ira stocks 401k retirement portfolio" },
           { ico: "★", title: "Credit Monitoring", sub: `${tbl("credit_scores").length} score snapshot(s)`, attr: 'data-more-open-tbl="credit_scores" data-more-open-tbl-lbl="Credit Monitoring"', kws: "credit score monitoring fico utilization" },
-          { ico: "🏦", title: "Bank Sync (Teller.io)", sub: `${getMobileTellerEnrs().length} bank(s) connected`, attr: 'data-more-sub="bank_sync"', kws: "bank sync teller automatic connect chase" },
+          { ico: "🏦", title: "Bank Sync (Free • Plaid)", sub: `${getMobilePlaidEnrs().length + getMobileTellerEnrs().length} bank(s) connected`, attr: 'data-more-sub="bank_sync"', kws: "bank sync plaid free trial automatic connect chase amex teller legacy" },
         ].filter(Boolean),
       },
       {
@@ -10128,10 +10564,40 @@
       if (inRoot("#btn-m-plaid-refresh")) {
         fetchMobilePlaidProxyConfig().then((info) => {
           state.plaidProxyInfo = info;
-          toast(info.enabled ? `Plaid proxy ready (${info.env}) ✓` : (info.reason || info.error || "Plaid proxy not enabled on server yet."), !info.enabled);
+          const own = getMobilePlaidCfg();
+          const hasOwn = Boolean(own.client_id && own.secret);
+          if (hasOwn && info.allow_user_keys !== false) {
+            toast(`Relay ready — using YOUR OWN Plaid keys (${own.env}, 0 host quota used) ✓`);
+          } else if (info.can_use_shared) {
+            toast(`Shared Host Plaid Key permitted (${info.env}) ✓`);
+          } else {
+            toast(info.reason || info.error || "Paste your own free Plaid keys below.", true);
+          }
           render();
         });
         return;
+      }
+      if (inRoot("#btn-m-plaid-connect")) { openMobilePlaidConnect(); return; }
+      if (inRoot("#btn-m-plaid-sync")) { syncMobilePlaidAll(); return; }
+      if (inRoot("#btn-m-plaid-paste")) { openMobilePlaidPasteTokenSheet(); return; }
+      if (inRoot("#btn-m-plaid-clear-keys")) {
+        if (!confirm("Remove your saved Plaid Client ID & Secret from this phone?")) return;
+        saveMobilePlaidCfg({ client_id: "", secret: "", env: "production" });
+        toast("Local Plaid keys cleared."); render(); return;
+      }
+      const mPlEdit = inRoot("button[data-m-plaid-edit]");
+      if (mPlEdit) { openMobilePlaidEditSheet(Number(mPlEdit.dataset.mPlaidEdit)); return; }
+      const mPlAddMiss = inRoot("button[data-m-plaid-addmiss]");
+      if (mPlAddMiss) { createMissingMobilePlaidAccounts(Number(mPlAddMiss.dataset.mPlaidAddmiss)); return; }
+      const mPlDel = inRoot("button[data-m-plaid-del]");
+      if (mPlDel) {
+        const idx = Number(mPlDel.dataset.mPlaidDel);
+        if (!confirm("Disconnect this Plaid bank from this phone? Historical transactions stay safe.")) return;
+        const list = getMobilePlaidEnrs();
+        const gone = list[idx];
+        saveMobilePlaidEnrs(list.filter((_, i) => i !== idx));
+        if (gone && gone.access_token) { mobilePlaidReq("/item/remove", {}, gone.access_token).catch(() => {}); }
+        toast("Bank disconnected."); render(); return;
       }
       if (inRoot("#btn-m-teller-connect")) {
         (async () => {
@@ -10226,6 +10692,22 @@
       }
     }, true);
     document.addEventListener("submit", (e) => {
+      if (e.target && e.target.id === "m-plaid-keys-form") {
+        e.preventDefault();
+        const f = e.target;
+        const prev = getMobilePlaidCfg();
+        const cid = (f.client_id && f.client_id.value || "").trim();
+        const secIn = (f.secret && f.secret.value || "").trim();
+        const env = (f.env && f.env.value) || "production";
+        if (!cid) { toast("Enter your free Plaid Client ID.", true); return; }
+        const sec = secIn || prev.secret;
+        if (!sec) { toast("Enter your free Plaid Secret.", true); return; }
+        saveMobilePlaidCfg({ client_id: cid, secret: sec, env });
+        state.plaidProxyInfo = undefined;
+        toast(`Saved your Plaid keys locally (${env}) ✓`);
+        render();
+        return;
+      }
       if (e.target && e.target.id === "m-mail-search-form") {
         e.preventDefault();
         const inp = document.getElementById("inp-m-mail-search");
@@ -10310,6 +10792,18 @@
     document.addEventListener("change", (e) => {
       const t = e.target;
       if (!t) return;
+      if (t.dataset && t.dataset.mPlaidTog) {
+        const [ei, ai] = t.dataset.mPlaidTog.split("|").map(Number);
+        const enrs = getMobilePlaidEnrs();
+        if (enrs[ei] && enrs[ei].accounts && enrs[ei].accounts[ai]) { enrs[ei].accounts[ai].sync_enabled = t.checked; saveMobilePlaidEnrs(enrs); }
+        return;
+      }
+      if (t.dataset && t.dataset.mPlaidMap) {
+        const [ei, ai] = t.dataset.mPlaidMap.split("|").map(Number);
+        const enrs = getMobilePlaidEnrs();
+        if (enrs[ei] && enrs[ei].accounts && enrs[ei].accounts[ai]) { enrs[ei].accounts[ai].local_account_id = t.value || ""; saveMobilePlaidEnrs(enrs); toast("Mapped local account."); }
+        return;
+      }
       if (t.dataset && t.dataset.mTellerTog) {
         const [ei, ai] = t.dataset.mTellerTog.split("|").map(Number);
         const enrs = getMobileTellerEnrs();
