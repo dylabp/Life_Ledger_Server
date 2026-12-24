@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.11.0";
+  const PWA_VERSION = "4.12.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1046,6 +1046,22 @@
     else { state.connState = "offline"; state.syncState = "offline"; state.syncMsg = "Saved locally (offline)"; render(); }
   }
 
+  function getBackupStatus() {
+    const lastIso = readPref("last_backup_at", "");
+    const lastMs = lastIso ? Date.parse(lastIso) : 0;
+    const daysAgo = lastMs ? Math.floor((Date.now() - lastMs) / 86400000) : null;
+    const snoozeMs = Number(readPref("backup_snooze_until", "0") || 0);
+    const muted = readPref("hide_backup_reminder", "0") === "1";
+    const mobileOnly = !state.localRev || Number(state.localRev) === 0 || readPref("auto_push_edits", "1") !== "1";
+    const hasData = Boolean(
+      state.snapshot &&
+      (tbl("transactions").length + tbl("accounts").length + tbl("reminders").length + tbl("medications").length + tbl("notes").length + tbl("disc_golf_rounds").length + tbl("runs").length) > 0
+    );
+    const overdue = daysAgo === null || daysAgo >= 14;
+    const showCard = hasData && !muted && Date.now() >= snoozeMs && overdue;
+    return { lastIso, daysAgo, muted, mobileOnly, hasData, overdue, showCard };
+  }
+
   function exportDecryptedBackup() {
     if (!state.snapshot) { toast("No snapshot loaded yet.", true); return; }
     const blob = new Blob([JSON.stringify(state.snapshot, null, 2)], { type: "application/json" });
@@ -1054,7 +1070,10 @@
     a.download = `lifeledger-mobile-backup-${todayISO()}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-    toast("Exported local JSON backup.");
+    savePref("last_backup_at", new Date().toISOString());
+    savePref("backup_snooze_until", "0");
+    toast("Exported offline JSON backup ✓");
+    if (state.screen === "app") safeBgRender();
   }
 
   function showConflictSheet(remoteRev) {
@@ -4250,6 +4269,25 @@
         <button type="button" class="m-btn ${ciDone ? "" : "primary"}" id="btn-open-ci" style="width:100%;min-height:46px">${ciDone ? "Update Daily Check-In" : "Start Daily Check-In →"}</button>
       </div>
 
+      ${(() => {
+        const bak = getBackupStatus();
+        if (!bak.showCard) return "";
+        const ageTxt = bak.daysAgo === null ? "No offline backup exported yet." : `Last offline backup was ${bak.daysAgo} day${bak.daysAgo === 1 ? "" : "s"} ago.`;
+        const scopeTxt = bak.mobileOnly
+          ? "Using mobile only? Data cached in a website or phone browser can be cleared by Safari, iOS updates, or a lost phone."
+          : "Even with cloud sync, an offline JSON copy protects against losing both your passphrase and recovery key.";
+        return `
+        <div class="m-card" style="border-left:4px solid var(--blue);padding:12px 14px;gap:8px">
+          <div class="m-card-title"><span>💾 Quick Offline Backup</span><span class="m-pill ${bak.daysAgo === null ? "amber" : "neutral"}">${bak.daysAgo === null ? "Recommended" : `${bak.daysAgo}d ago`}</span></div>
+          <div class="m-row-sub">${esc(ageTxt)} ${esc(scopeTxt)}</div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn primary sm" id="btn-bak-now">⬇ Back Up Now</button>
+            <button type="button" class="m-btn sm" id="btn-bak-snooze">Later (14d)</button>
+          </div>
+          <button type="button" class="m-btn sm" id="btn-bak-mute" style="min-height:30px;padding:3px 10px;font-size:11.5px;background:transparent;border-color:transparent;color:var(--text-muted)">Don't show again (re-enable in Settings)</button>
+        </div>`;
+      })()}
+
       ${sparkRemOn && !sparkLoggedWk ? `
         <div class="m-card" style="border-left:4px solid var(--amber);padding:12px 14px">
           <div class="m-card-title"><span>⚡ Spark Weekly Log Reminder</span><span class="m-pill amber">This Week</span></div>
@@ -6108,6 +6146,10 @@
           if (stay) risks.push(["Keep Me Signed In (90d)", "Your saved key handle lets anyone with this unlocked phone open LifeLedger until you sign out or revoke the device."]);
           if (!hasBioEnabled()) risks.push(["Biometric Lock Off", "Face ID / Touch ID is not required when opening the app."]);
           if (readPref("hide_update_popup", "0") === "1") risks.push(["Update Pop-Up Muted", "You may miss security or bug-fix updates when new versions arrive."]);
+          const bakR = getBackupStatus();
+          if (bakR.daysAgo === null) risks.push(["No Offline Backup Yet", "Website/browser cache can be wiped if you clear Safari data, lose your phone, or forget your passkey. Export a JSON copy in Account & Security."]);
+          else if (bakR.daysAgo >= 30) risks.push([`Offline Backup Older Than ${bakR.daysAgo}d`, "Consider exporting a fresh JSON backup to Files or iCloud Drive."]);
+          if (bakR.mobileOnly && !isStandaloneIOS()) risks.push(["Browser Tab Storage Risk", "Running in a browser tab instead of Add to Home Screen lets iOS Safari evict local cached data after 7 days of inactivity."]);
           if (readPref("auto_push_edits", "1") !== "1") risks.push(["Auto-Push Disabled", "Edits stay only on this phone until you manually tap Sync."]);
           if (readPref("notif_quiet_enabled", "0") === "1" && readPref("notif_quiet_bypass_crit", "1") !== "1") risks.push(["Quiet Hours Block Security Alerts", "Critical security alerts will be silenced during quiet hours."]);
           if (readPref("custom_css", "").trim()) risks.push(["Custom CSS Active", "Custom styles can accidentally hide buttons or break layout on phone."]);
@@ -6442,6 +6484,19 @@
           <button type="button" class="m-btn danger sm" id="btn-more-del-account">⚠ Delete Account &amp; Wipe Sync Data</button>
         </div>
         <div class="m-card">
+          <div class="m-card-title"><span>💾 Offline Backups &amp; Storage</span>${(() => {
+            const b = getBackupStatus();
+            return b.daysAgo === null ? `<span class="m-pill amber">No Backup</span>` : b.daysAgo >= 30 ? `<span class="m-pill amber">${b.daysAgo}d ago</span>` : `<span class="m-pill green">${b.daysAgo === 0 ? "Today" : `${b.daysAgo}d ago`}</span>`;
+          })()}</div>
+          <div class="m-row-sub">${(() => {
+            const b = getBackupStatus();
+            return `Last offline backup: <strong>${b.lastIso ? esc(b.lastIso.slice(0, 10)) : "Never"}</strong> • Mode: <strong>${isStandaloneIOS() ? "Home Screen PWA" : "Browser Tab"}</strong>${b.mobileOnly ? " • <strong>Mobile-Only</strong>" : ""}`;
+          })()}</div>
+          <div class="m-muted" style="font-size:11.5px;line-height:1.45">Even with encrypted sync, keeping a copy in <strong>iPhone Files</strong> (or iCloud/PC) protects against browser cache clears, Safari 7-day eviction (when not added to Home Screen), a lost phone, or losing both your passphrase &amp; recovery key.</div>
+          <button type="button" class="m-btn primary sm" id="btn-more-export" style="width:100%">⬇ Export Offline JSON Backup</button>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_backup_reminder" ${readPref("hide_backup_reminder", "0") === "1" ? "checked" : ""} /><span>Mute offline backup reminder card on Today</span></label>
+        </div>
+        <div class="m-card">
           <div class="m-card-title"><span>🛡 Lockdown Ledger</span>${(() => {
             const st = tbl("settings");
             const hit = st.find((r) => r.key === "lockdown_active");
@@ -6607,6 +6662,29 @@
               <li><strong>Best guaranteed closed-app option today:</strong> Tap <strong>Export iPhone Alarms (.ics)</strong> in <em>Check-In &amp; Notifications</em> to add recurring Lock Screen &amp; Apple Watch reminders — 100% offline &amp; private.</li>
               <li><strong>Future-ready:</strong> <code>sw.js</code> already includes the generic zero-knowledge <code>push</code> handler for when VAPID push support is added.</li>
             </ul>
+          </div>`],
+        ["mobile_backup", "💾 Mobile-Only Offline Backups & Browser Risks", "Why saving a JSON copy matters if you don't use Desktop sync", `
+          <div style="font-size:12.5px;line-height:1.55;margin-top:6px">
+            <p style="margin:0 0 6px">If you use LifeLedger <strong>only on your phone</strong>, your data lives inside the browser's encrypted <code>IndexedDB</code> storage (plus encrypted sync blobs if enabled).</p>
+            <ul style="margin:0;padding-left:18px">
+              <li><strong>Why offline backups matter:</strong> Clearing Safari/browser website data, removing the Home Screen icon, losing your phone, or forgetting both your passphrase &amp; 24-word recovery key can erase cached website data.</li>
+              <li><strong>iPhone tip:</strong> Always install via <strong>Safari → Share → Add to Home Screen</strong>. Plain browser tabs can be evicted by iOS Safari after ~7 days of inactivity.</li>
+              <li><strong>How to back up in 5 seconds:</strong> Open <em>Settings → Account &amp; Security → Export Offline JSON Backup</em>, then choose <strong>Save to Files</strong>.</li>
+            </ul>
+          </div>`],
+        ["email_app_passwords", "📧 Email App Passwords (Gmail, iCloud, Outlook…)", "Step-by-step setup to connect email services safely (Desktop Mail Client)", `
+          <div style="font-size:12.5px;line-height:1.55;margin-top:6px">
+            <p style="margin:0 0 6px">Most email providers block your regular login password for IMAP/SMTP apps. Create a dedicated <strong>App Password</strong> instead (requires 2-Step Verification / 2FA):</p>
+            <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px">
+              <li><strong>Gmail / Google Workspace:</strong> Turn on 2-Step Verification → open <code>myaccount.google.com/apppasswords</code> → create a password named <em>LifeLedger</em> → paste the 16-letter code (IMAP: <code>imap.gmail.com:993</code>).</li>
+              <li><strong>iCloud Mail (Apple):</strong> Sign in at <code>account.apple.com</code> → <em>Sign-In and Security → App-Specific Passwords</em> → generate a code (IMAP: <code>imap.mail.me.com:993</code>).</li>
+              <li><strong>Yahoo Mail:</strong> Open <code>login.yahoo.com/account/security</code> → <em>Generate and manage app passwords</em> → copy the code (IMAP: <code>imap.mail.yahoo.com:993</code>).</li>
+              <li><strong>Outlook / Hotmail / Live:</strong> Open <code>account.live.com/proofs/AppPassword</code> (personal accounts may disable basic IMAP passwords and require OAuth2; Microsoft 365 work accounts may need admin IMAP enabled).</li>
+              <li><strong>Proton Mail:</strong> Requires the official <strong>Proton Mail Bridge</strong> app running locally on your computer (<code>127.0.0.1</code> IMAP <code>1143</code> / SMTP <code>1025</code>).</li>
+              <li><strong>Fastmail:</strong> <em>Settings → Privacy &amp; Security → App Passwords → New App Password</em> (enable IMAP &amp; SMTP).</li>
+              <li><strong>Zoho Mail:</strong> <em>My Account → Security → App Passwords</em> (enable IMAP Access in Zoho Mail settings).</li>
+            </ul>
+            <p style="margin:8px 0 0" class="m-muted">Note: App Passwords are used only by the LifeLedger Desktop Mail Client (zero-storage live IMAP/SMTP) and can be revoked anytime from your provider's security page.</p>
           </div>`],
         ["faq", "🛠 Troubleshooting & Recovery FAQ", "Sync conflicts, recovery key, offline queue & cache fixes", `
           <ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.55">
@@ -7506,6 +7584,19 @@
       if (target.closest("#btn-more-courses")) { openCourseManagerSheet(); return; }
       if (target.closest("#btn-open-dev-mode")) { openDevModeSheet(); return; }
       if (target.closest("#btn-more-sync")) { syncNow(); return; }
+      if (target.closest("#btn-bak-now")) { exportDecryptedBackup(); return; }
+      if (target.closest("#btn-bak-snooze")) {
+        savePref("backup_snooze_until", String(Date.now() + 14 * 86400000));
+        toast("Reminder snoozed for 14 days.");
+        render();
+        return;
+      }
+      if (target.closest("#btn-bak-mute")) {
+        savePref("hide_backup_reminder", "1");
+        toast("Backup reminder hidden (re-enable in Account & Security).");
+        render();
+        return;
+      }
       if (target.closest("#btn-more-recgen")) { openRegenerateRecoverySheet(); return; }
       if (target.closest("#btn-uk-reset-vault") || target.closest("#btn-more-reset-key") || target.closest("#btn-adv-reset-key")) { openResetKeyArchiveSheet(); return; }
       if (target.closest("#btn-more-wipe-local")) { openWipeLocalSheet(); return; }

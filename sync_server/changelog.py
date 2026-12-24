@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.12.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.12.0 — Bundle Mobile PWA v4.12.0 (Offline Backup Reminders & Email Guides)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v4.12.0 (/m/) with calm offline backup reminders for mobile-only users, Backup Health status in Account & Security, Active Risks entries for missing backups / browser-tab eviction, and searchable Help guides for Mobile-Only Backups and Email App Passwords (Gmail, iCloud, Yahoo, Outlook, Proton Bridge, Fastmail, Zoho).",
+        ],
+    },
+    {
         "version": "2.11.0",
         "date": "2026-12-23",
         "channel": "release",
