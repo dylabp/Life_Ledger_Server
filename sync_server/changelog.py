@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.10.1",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.10.1 — No-Cache PWA Shell & Mobile Touch/Input Fix (PWA v4.10.1)",
+        "highlights": [
+            "Updated /m/ server handler to serve app.js and styles.css with Cache-Control: no-cache so iPhone Home Screen PWAs and Cloudflare-proxied browsers always receive the latest fixes immediately.",
+            "Bundled LifeLedger Mobile PWA v4.10.1 (/m/) fixing iOS checkbox taps, passphrase/input focus on Lock & Sign-In screens, Show/Hide passphrase toggle, and focus-safe background re-renders.",
+        ],
+    },
+    {
         "version": "2.10.0",
         "date": "2026-12-23",
         "channel": "release",

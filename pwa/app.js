@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.10.0";
+  const PWA_VERSION = "4.10.1";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -729,6 +729,32 @@
     host.onclick = (e) => { if (e.target === host) closeSheet(); };
   }
 
+  function isTextInputFocused() {
+    const el = document.activeElement;
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName.toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el.isContentEditable);
+  }
+
+  function updateSyncChipInPlace() {
+    const chip = document.getElementById("btn-top-sync");
+    if (!chip) return;
+    const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict") ? "err" : "";
+    const chipTxt = state.syncBusy ? "…" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
+    chip.innerHTML = `<span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span>`;
+  }
+
+  function safeBgRender() {
+    // NEVER wipe the DOM while the user is focused inside a text box, textarea, or select on mobile!
+    if (isTextInputFocused()) {
+      state._renderPending = true;
+      updateSyncChipInPlace();
+      return;
+    }
+    state._renderPending = false;
+    render();
+  }
+
   function closeSheet() {
     const host = document.getElementById("m-modal-host");
     if (!host) return;
@@ -944,7 +970,7 @@
       return false;
     } finally {
       state.syncBusy = false;
-      if (state.screen === "app") render();
+      if (state.screen === "app") safeBgRender();
     }
   }
 
@@ -1000,7 +1026,7 @@
       return false;
     } finally {
       state.syncBusy = false;
-      if (state.screen === "app") render();
+      if (state.screen === "app") safeBgRender();
     }
   }
 
@@ -2498,7 +2524,7 @@
             }).join("")}</div>` : ""}
             <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px">
               <strong>${esc(ap.name)} — ${apTot} (${apDiff === 0 ? "E" : apDiff > 0 ? "+" + apDiff : apDiff})</strong>
-              <label style="display:flex;align-items:center;gap:5px;color:var(--text-muted)"><input type="checkbox" id="mdg-cpar" ${customPar ? "checked" : ""} />Custom par</label>
+              <label style="display:flex;align-items:center;gap:6px;color:var(--text-muted);cursor:pointer"><input type="checkbox" class="m-row-check" id="mdg-cpar" ${customPar ? "checked" : ""} />Custom par</label>
             </div>
             <div class="m-hole-stepper-list">
               ${Array.from({ length: holeCount }, (_, i) => {
@@ -3185,9 +3211,9 @@
           ${state.authMsg ? `<div class="m-banner ok">${esc(state.authMsg)}</div>` : ""}
           ${state.authErr ? `<div class="m-banner err">${esc(state.authErr)}</div>` : ""}
           <form id="m-auth-form" style="display:flex;flex-direction:column;gap:12px">
-            <div class="m-field"><label>Username</label><input class="m-input" name="username" autocomplete="username" autocapitalize="none" required placeholder="yourname" /></div>
-            <div class="m-field"><label>Account Password${isReg ? " (min 8 chars)" : ""}</label><input class="m-input" type="password" name="password" autocomplete="${isReg ? "new-password" : "current-password"}" required placeholder="••••••••" /></div>
-            ${!isReg ? `<label class="m-toggle-row"><input type="checkbox" name="keep_signed_in" ${readPref("keep_login", "1") !== "0" ? "checked" : ""} /><span><strong>Keep me signed in</strong> on this phone (90 days)</span></label>` : ""}
+            <div class="m-field"><label for="au-username">Username</label><input class="m-input" id="au-username" type="text" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" required placeholder="yourname" /></div>
+            <div class="m-field"><label for="au-password">Account Password${isReg ? " (min 8 chars)" : ""}</label><div class="m-pw-wrap"><input class="m-input" id="au-password" type="password" name="password" autocomplete="${isReg ? "new-password" : "current-password"}" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required placeholder="••••••••" /><button type="button" class="m-pw-toggle" data-toggle-pw="au-password" aria-label="Show or hide password">Show</button></div></div>
+            ${!isReg ? `<label class="m-toggle-row" for="au-keep-login"><input type="checkbox" class="m-row-check" id="au-keep-login" name="keep_signed_in" ${readPref("keep_login", "1") !== "0" ? "checked" : ""} /><span><strong>Keep me signed in</strong> on this phone (90 days)</span></label>` : ""}
             <button type="submit" class="m-btn primary" id="m-auth-submit">${isReg ? "Submit Account Request" : "Sign In"}</button>
           </form>
         </div>
@@ -3219,10 +3245,10 @@
           ${state.unlockErr ? `<div class="m-banner err">${esc(state.unlockErr)}</div>` : ""}
           <form id="m-unlock-form" style="display:flex;flex-direction:column;gap:12px">
             ${isRecover && !needCreate ? `
-              <div class="m-field"><label>24-Word Recovery Key</label><textarea class="m-textarea" name="recovery_key" required></textarea></div>
-              <div class="m-field"><label>New Passphrase (min 10 chars)</label><input class="m-input" type="password" name="passphrase" required /></div>
-            ` : `<div class="m-field"><label>${needCreate ? "New Sync Passphrase (min 10 chars)" : "Sync Encryption Passphrase"}</label><input class="m-input" type="password" name="passphrase" autocomplete="off" required /></div>`}
-            <label class="m-toggle-row"><input type="checkbox" name="stay_signed_in" checked /><span><strong>Stay signed in</strong> (non-extractable key handle in IndexedDB)</span></label>
+              <div class="m-field"><label for="uk-recovery-key">24-Word Recovery Key</label><textarea class="m-textarea" id="uk-recovery-key" name="recovery_key" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="Enter your 24 recovery words…"></textarea></div>
+              <div class="m-field"><label for="uk-passphrase">New Passphrase (min 10 chars)</label><div class="m-pw-wrap"><input class="m-input" id="uk-passphrase" type="password" name="passphrase" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required placeholder="Enter new passphrase" /><button type="button" class="m-pw-toggle" data-toggle-pw="uk-passphrase" aria-label="Show or hide passphrase">Show</button></div></div>
+            ` : `<div class="m-field"><label for="uk-passphrase">${needCreate ? "New Sync Passphrase (min 10 chars)" : "Sync Encryption Passphrase"}</label><div class="m-pw-wrap"><input class="m-input" id="uk-passphrase" type="password" name="passphrase" autocomplete="${needCreate ? "new-password" : "current-password"}" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required placeholder="Enter passphrase" /><button type="button" class="m-pw-toggle" data-toggle-pw="uk-passphrase" aria-label="Show or hide passphrase">Show</button></div></div>`}
+            <label class="m-toggle-row" for="uk-stay-signed-in"><input type="checkbox" class="m-row-check" id="uk-stay-signed-in" name="stay_signed_in" checked /><span><strong>Stay signed in</strong> (non-extractable key handle in IndexedDB)</span></label>
             <button type="submit" class="m-btn primary" id="m-unlock-btn">${needCreate ? "Create Key & Unlock" : isRecover ? "Recover & Unlock" : "Unlock LifeLedger"}</button>
           </form>
           <button type="button" class="m-btn sm" id="m-unlock-signout">Sign Out / Switch Account</button>
@@ -3609,6 +3635,9 @@
     window.addEventListener("touchstart", (e) => {
       if (state.screen !== "app" || window.scrollY > 2) return;
       if (!document.getElementById("m-modal-host").classList.contains("hidden")) return;
+      if (!e.touches || e.touches.length !== 1) return;
+      const tgt = e.target && e.target.closest ? e.target : null;
+      if (tgt && tgt.closest("input, textarea, select, label, button, a, summary, [contenteditable]")) return;
       startY = e.touches[0].clientY;
       pulling = true; dist = 0;
     }, { passive: true });
@@ -6176,8 +6205,8 @@
               <div class="m-field"><label>Evening</label><input class="m-input" type="time" name="checkin_reminder_time" value="${esc(tEve)}" /></div>
             </div>
             <div class="m-field"><label>Fields Shown in Check-In</label>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-                ${fieldOpts.map(([k, lbl]) => `<label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check ci-fld-cb" value="${k}" ${fSet.has(k) ? "checked" : ""} /><span>${esc(lbl)}</span></label>`).join("")}
+              <div class="m-check-grid">
+                ${fieldOpts.map(([k, lbl]) => `<label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check ci-fld-cb" value="${k}" ${fSet.has(k) ? "checked" : ""} /><span>${esc(lbl)}</span></label>`).join("")}
               </div>
             </div>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="checkin_auto_meds" ${readPref("checkin_auto_meds", "1") === "1" ? "checked" : ""} /><span>Auto-create Medication Check-Ins (even if it's the only item at that time)</span></label>
@@ -6213,25 +6242,25 @@
             </div>
           </div>
           <div class="m-field"><label>Alert Categories</label>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_admin" ${readPref("notif_admin", "1") === "1" ? "checked" : ""} /><span>Admin Broadcasts</span></label>
-              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_security" ${readPref("notif_security", "1") === "1" ? "checked" : ""} /><span>Security Alerts</span></label>
-              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_checkin" ${readPref("notif_checkin", "1") === "1" ? "checked" : ""} /><span>Check-In</span></label>
-              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_meds" ${readPref("notif_meds", "1") === "1" ? "checked" : ""} /><span>Medications</span></label>
-              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_reminders" ${readPref("notif_reminders", "1") === "1" ? "checked" : ""} /><span>Reminders</span></label>
-              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_bills" ${readPref("notif_bills", "1") === "1" ? "checked" : ""} /><span>Bills Due</span></label>
-              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_sync" ${readPref("notif_sync", "0") === "1" ? "checked" : ""} /><span>Sync Status</span></label>
-              <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_updates" ${readPref("notif_updates", "1") === "1" ? "checked" : ""} /><span>App Updates</span></label>
+            <div class="m-check-grid">
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_admin" ${readPref("notif_admin", "1") === "1" ? "checked" : ""} /><span>Admin Broadcasts</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_security" ${readPref("notif_security", "1") === "1" ? "checked" : ""} /><span>Security Alerts</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_checkin" ${readPref("notif_checkin", "1") === "1" ? "checked" : ""} /><span>Check-In</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_meds" ${readPref("notif_meds", "1") === "1" ? "checked" : ""} /><span>Medications</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_reminders" ${readPref("notif_reminders", "1") === "1" ? "checked" : ""} /><span>Reminders</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_bills" ${readPref("notif_bills", "1") === "1" ? "checked" : ""} /><span>Bills Due</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_sync" ${readPref("notif_sync", "0") === "1" ? "checked" : ""} /><span>Sync Status</span></label>
+              <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_updates" ${readPref("notif_updates", "1") === "1" ? "checked" : ""} /><span>App Updates</span></label>
             </div>
           </div>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="notif_quiet_enabled" ${readPref("notif_quiet_enabled", "0") === "1" ? "checked" : ""} /><span>Enable Quiet Hours (Do Not Disturb)</span></label>
           <div class="m-grid-2">
-            <div class="m-field"><label>Quiet Start</label><input class="m-input" type="time" id="inp-notif-qstart" value="${esc(readPref("notif_quiet_start", "22:00"))}" /></div>
-            <div class="m-field"><label>Quiet End</label><input class="m-input" type="time" id="inp-notif-qend" value="${esc(readPref("notif_quiet_end", "07:30"))}" /></div>
+            <div class="m-field"><label for="inp-notif-qstart">Quiet Start</label><input class="m-input" type="time" id="inp-notif-qstart" value="${esc(readPref("notif_quiet_start", "22:00"))}" /></div>
+            <div class="m-field"><label for="inp-notif-qend">Quiet End</label><input class="m-input" type="time" id="inp-notif-qend" value="${esc(readPref("notif_quiet_end", "07:30"))}" /></div>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-            <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_quiet_bypass_crit" ${readPref("notif_quiet_bypass_crit", "1") === "1" ? "checked" : ""} /><span>Bypass for Security</span></label>
-            <label class="m-toggle-row" style="padding:6px 8px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_vibrate" ${readPref("notif_vibrate", "1") === "1" ? "checked" : ""} /><span>Vibrate / Haptic</span></label>
+          <div class="m-check-grid">
+            <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_quiet_bypass_crit" ${readPref("notif_quiet_bypass_crit", "1") === "1" ? "checked" : ""} /><span>Bypass for Security</span></label>
+            <label class="m-toggle-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-pref-tog="notif_vibrate" ${readPref("notif_vibrate", "1") === "1" ? "checked" : ""} /><span>Vibrate / Haptic</span></label>
           </div>
           <button type="button" class="m-btn sm" id="btn-m-export-ics" style="width:100%">📅 Export iPhone Alarms (.ics — Check-In &amp; Meds)</button>
           <button type="button" class="m-btn sm" id="btn-m-notif-reset" style="width:100%">↺ Reset Notification Defaults</button>
@@ -6270,7 +6299,7 @@
             <button type="button" class="m-btn primary sm" id="btn-more-sync">↻ Sync Now</button>
             <button type="button" class="m-btn sm" id="btn-more-check-upd">✨ Check Update</button>
           </div>
-          <label class="m-toggle-row"><input type="checkbox" id="chk-stay-signed-in" ${stay ? "checked" : ""} /><span>Keep me signed in on this phone</span></label>
+          <label class="m-toggle-row" for="chk-stay-signed-in"><input type="checkbox" class="m-row-check" id="chk-stay-signed-in" ${stay ? "checked" : ""} /><span>Keep me signed in on this phone</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_update_popup" ${readPref("hide_update_popup", "0") === "1" ? "checked" : ""} /><span>Don't show update pop-up on launch</span></label>
           <div class="m-btn-row">
             <button type="button" class="m-btn sm" id="btn-more-export">⬇ Export Backup</button>
@@ -7346,10 +7375,150 @@
       }
       const bioTtlBtn = target.closest("[data-bio-ttl]");
       if (bioTtlBtn) { savePref("bio_timeout_s", bioTtlBtn.dataset.bioTtl); toast("Re-lock timeout saved."); render(); return; }
+      const pwTog = target.closest("[data-toggle-pw]");
+      if (pwTog) {
+        const inp = document.getElementById(pwTog.dataset.togglePw);
+        if (inp) {
+          const showing = inp.type === "text";
+          inp.type = showing ? "password" : "text";
+          pwTog.textContent = showing ? "Show" : "Hide";
+        }
+        return;
+      }
+      if (target.closest("#btn-more-adv-toggle")) { state.moreAdvOpen = !state.moreAdvOpen; render(); return; }
+      if (target.closest("#btn-more-joint")) { openJointSheet(); return; }
+      if (target.closest("#btn-more-links")) { openLinkedAccountsSheet(); return; }
+      if (target.closest("#btn-more-pull")) { requireBioScope("security", "Force Pull", () => { if (state.dirty && !confirm("Discard unsynced phone changes?")) return; pullLatestFromServer({ force: true }); }); return; }
+      if (target.closest("#btn-more-export")) { requireBioScope("exports", "JSON Export", exportDecryptedBackup); return; }
+      if (target.closest("#btn-more-check-upd")) {
+        (async () => {
+          await fetchHealth();
+          if (state.swReg) await state.swReg.update().catch(() => {});
+          const remotePwa = (state.serverHealth && state.serverHealth.pwa_version) || PWA_VERSION;
+          if (remotePwa !== PWA_VERSION) { state.updateAvailable = true; toast(`New PWA v${remotePwa} ready!`); render(); }
+          else toast(`Up to date (PWA v${PWA_VERSION}).`);
+        })();
+        return;
+      }
+      if (target.closest("#btn-more-lock")) {
+        (async () => { Crypto.lock(); state.snapshot = null; await fetchKeystore().catch(() => {}); state.screen = "unlock"; render(); })();
+        return;
+      }
+      if (target.closest("#btn-more-forget")) {
+        requireBioScope("security", "Forget Device", async () => {
+          if (!confirm("Sign out and wipe local keys & cached snapshots from this iPhone?")) return;
+          try { await api("/sync/v1/auth/logout", { method: "POST", body: "{}" }); } catch {}
+          Crypto.lock(); await Store.wipeAll(); state.auth = null; state.snapshot = null; state.dirty = false; state.localRev = 0; state.screen = "auth"; render();
+        });
+        return;
+      }
+      const revDev = target.closest("[data-revoke-dev]");
+      if (revDev) {
+        (async () => {
+          if (!confirm("Revoke this device session?")) return;
+          try { await api(`/sync/v1/devices/${revDev.dataset.revokeDev}/revoke`, { method: "POST", body: "{}" }); toast("Device revoked."); await fetchDevices(); render(); }
+          catch (err) { toast(err.message, true); }
+        })();
+        return;
+      }
+      if (target.closest("#btn-more-heartbeat")) {
+        (async () => {
+          const ok = await fetchHealth();
+          await checkOfflineReadiness();
+          toast(ok ? `Server online (${state.heartbeatMs} ms)` : (state.connState === "offline" ? "No internet connection" : `Server unreachable: ${state.connErr}`), !ok);
+          render();
+        })();
+        return;
+      }
+      if (target.closest("#btn-more-retry-q")) {
+        (async () => { await fetchHealth(); await syncNow(); await checkOfflineReadiness(); render(); })();
+        return;
+      }
+      if (target.closest("#btn-more-wizard")) { openFirstRunWizard(); return; }
+      if (target.closest("#btn-more-sample")) {
+        (async () => {
+          if (!Starter) return;
+          if (state.snapshot && !confirm("Replace current data with fresh sample data? (Export a backup first if needed.)")) return;
+          state.snapshot = Starter.buildSampleSnapshot((state.auth && state.auth.username) || "Demo User");
+          await commitLocalEdit("Sample data loaded! 🧪");
+        })();
+        return;
+      }
+      if (target.closest("#btn-more-clear-sample")) {
+        (async () => {
+          if (!Starter || !confirm("Remove all sample demo items? Your own real items will stay untouched.")) return;
+          const cnt = Starter.clearSampleData(state.snapshot);
+          await commitLocalEdit(`Removed ${cnt} sample item(s) ✓`);
+        })();
+        return;
+      }
     });
     document.addEventListener("change", (e) => {
       const t = e.target;
-      if (!t || !t.id && !(t.closest && (t.closest("[data-pref-tog]") || t.closest("[data-asg-tog]") || t.closest("[data-bio-scope]")))) return;
+      if (!t) return;
+      if (t.id === "chk-bio-lock") {
+        (async () => {
+          if (t.checked) {
+            const avail = await isBioAvailable();
+            if (!avail) { t.checked = false; toast("Face ID / Touch ID isn't available on this device/browser.", true); return; }
+            const ok = await enableBiometricLock();
+            if (!ok) t.checked = false;
+            else render();
+          } else {
+            savePref("bio_cred_id", "");
+            Object.keys(_bioPassedAt).forEach((k) => delete _bioPassedAt[k]);
+            toast("Biometric lock disabled.");
+            render();
+          }
+        })();
+        return;
+      }
+      if (t.id === "chk-stay-signed-in") {
+        (async () => {
+          if (!state.auth) return;
+          state.auth.stay_signed_in = t.checked;
+          await Store.setAuth(state.auth);
+          if (t.checked && Crypto.isUnlocked()) { await Store.setDeviceKey(Crypto.getRuntimeKey()); toast("Stay signed in enabled (risk: anyone with unlocked phone has access)."); }
+          else { await Store.clearDeviceKey(); toast("Device key cleared."); }
+        })();
+        return;
+      }
+      if (t.id === "chk-ms-simple") {
+        savePref("shop_simple", t.checked ? "1" : "0");
+        render();
+        return;
+      }
+      if (t.id === "inp-m-imp-theme") {
+        (async () => {
+          const f = t.files && t.files[0]; if (!f) return;
+          try {
+            const obj = JSON.parse(await f.text());
+            const prefs = (obj && obj.prefs) || {};
+            Object.keys(prefs).forEach((k) => { if (k.startsWith("ll_m_") && !k.includes("bio_")) localStorage.setItem(k, String(prefs[k])); });
+            state.theme = applyTheme(readPref("theme", "robinhood"));
+            toast("Imported mobile theme ✨"); render();
+          } catch (err) { toast("Import failed: " + err.message, true); }
+          finally { t.value = ""; }
+        })();
+        return;
+      }
+      const remCb = t.closest ? t.closest("[data-m-rem]") : null;
+      if (remCb) { toggleReminder(remCb.dataset.mRem, remCb.checked); return; }
+      const rtCb = t.closest ? t.closest("[data-m-rt]") : null;
+      if (rtCb) { toggleRoutineComplete(rtCb.dataset.mRt, rtCb.checked); return; }
+      const rtStepCb = t.closest ? t.closest("[data-m-rt-step]") : null;
+      if (rtStepCb) { const [rid, sid] = rtStepCb.dataset.mRtStep.split("|"); toggleRoutineStep(rid, sid, rtStepCb.checked); return; }
+      const msCb = t.closest ? t.closest("[data-ms-tog]") : null;
+      if (msCb) {
+        const it = tbl("shopping_items").find((x) => String(x.id) === msCb.dataset.msTog);
+        if (it) {
+          it.is_checked = msCb.checked ? 1 : 0;
+          it.checked_at = msCb.checked ? new Date().toISOString() : "";
+          commitLocalEdit(msCb.checked ? "Checked off ✓" : "Unchecked");
+        }
+        return;
+      }
+      if (!t.id && !(t.closest && (t.closest("[data-pref-tog]") || t.closest("[data-asg-tog]") || t.closest("[data-bio-scope]")))) return;
       const asg = t.closest ? t.closest("[data-asg-tog]") : null;
       if (asg) {
         const hit = tbl("assignments").find((a) => String(a.id) === asg.dataset.asgTog);
@@ -7376,8 +7545,18 @@
       savePref(k, on ? "1" : "0");
       applyAppearancePrefs();
       if (k === "hide_update_popup" && on) toast("Risk: you may miss security updates until re-enabled.", true);
-      if (k === "auto_push_edits" && !on) toast("Risk: edits stay only on this phone until manual sync.", true);
-      if (k === "notif_quiet_bypass_crit" && !on) toast("Risk: security alerts silenced during quiet hours.", true);
+      else if (k === "auto_push_edits" && !on) toast("Risk: edits stay only on this phone until manual sync.", true);
+      else if (k === "notif_quiet_bypass_crit" && !on) toast("Risk: security alerts silenced during quiet hours.", true);
+      else toast(on ? "Enabled ✓" : "Disabled ✓");
+    });
+    document.addEventListener("focusout", () => {
+      if (!state._renderPending) return;
+      setTimeout(() => {
+        if (state._renderPending && !isTextInputFocused()) {
+          state._renderPending = false;
+          render();
+        }
+      }, 150);
     });
     document.addEventListener("submit", (e) => {
       const form = e.target;
@@ -7454,7 +7633,12 @@
         state.unlockErr = "";
         state.screen = "unlock";
         render();
-      } catch (err) { state.authErr = err.message; render(); }
+      } catch (err) {
+        const btn2 = document.getElementById("m-auth-submit");
+        if (btn2) btn2.disabled = false;
+        state.authErr = err.message;
+        render();
+      }
     };
   }
 
@@ -7499,7 +7683,12 @@
         await loadEncryptedLocalSnapshot();
         state.screen = "app"; render();
         await pullLatestFromServer({ silent: true }); fetchDevices();
-      } catch (err) { state.unlockErr = err.message; render(); }
+      } catch (err) {
+        const btn2 = document.getElementById("m-unlock-btn");
+        if (btn2) { btn2.disabled = false; btn2.textContent = "Unlock LifeLedger"; }
+        state.unlockErr = err.message;
+        render();
+      }
     };
   }
 
@@ -7520,7 +7709,7 @@
           if (isSame && nextTab === "everything") state.everythingSearch = "";
           render();
           window.scrollTo({ top: 0, behavior: isSame ? "smooth" : "auto" });
-          if (state.tab === "more") fetchDevices().then(() => { if (state.tab === "more" && state.moreSub === "account") render(); });
+          if (state.tab === "more") fetchDevices().then(() => { if (state.tab === "more" && state.moreSub === "account") safeBgRender(); });
         };
         if (nextTab === "money" || nextTab === "bills" || nextTab === "goals") {
           requireBioScope("money", "Money & Bills", go);
@@ -7629,15 +7818,7 @@
       inp.value = "";
       await commitLocalEdit(`Added ${p.name} 🛒`);
     };
-    document.querySelectorAll("[data-ms-tog]").forEach((cb) => {
-      cb.onchange = async () => {
-        const it = tbl("shopping_items").find((x) => String(x.id) === cb.dataset.msTog);
-        if (!it) return;
-        it.is_checked = cb.checked ? 1 : 0;
-        it.checked_at = cb.checked ? new Date().toISOString() : "";
-        await commitLocalEdit(cb.checked ? "Checked off ✓" : "Unchecked");
-      };
-    });
+    // [data-ms-tog] delegated permanently in initDelegatedEvents()
     document.querySelectorAll("[data-ms-del]").forEach((b) => {
       b.onclick = async () => {
         state.snapshot.tables.shopping_items = tbl("shopping_items").filter((x) => String(x.id) !== b.dataset.msDel);
@@ -7664,15 +7845,7 @@
     document.querySelectorAll("[data-open-tbl]").forEach((b) => {
       b.onclick = () => openTableInspectorSheet(b.dataset.openTbl, b.dataset.openTblLbl);
     });
-    const moreHb = document.getElementById("btn-more-heartbeat");
-    if (moreHb) moreHb.onclick = async () => {
-      const ok = await fetchHealth();
-      await checkOfflineReadiness();
-      toast(ok ? `Server online (${state.heartbeatMs} ms)` : (state.connState === "offline" ? "No internet connection" : `Server unreachable: ${state.connErr}`), !ok);
-      render();
-    };
-    const moreRq = document.getElementById("btn-more-retry-q");
-    if (moreRq) moreRq.onclick = async () => { await fetchHealth(); await syncNow(); await checkOfflineReadiness(); render(); };
+    // #btn-more-heartbeat, #btn-more-retry-q, #btn-more-wizard, #btn-more-sample, #btn-more-clear-sample, #chk-ms-simple delegated permanently in initDelegatedEvents()
     const emptySync = document.getElementById("btn-empty-sync");
     if (emptySync) emptySync.onclick = () => pullLatestFromServer({ force: true });
     const emptyWiz = document.getElementById("btn-empty-wizard");
@@ -7682,26 +7855,6 @@
       if (!Starter) return;
       state.snapshot = Starter.buildSampleSnapshot((state.auth && state.auth.username) || "Demo User");
       await commitLocalEdit("Loaded sample data! 🧪");
-    };
-    const moreWiz = document.getElementById("btn-more-wizard");
-    if (moreWiz) moreWiz.onclick = openFirstRunWizard;
-    const moreSample = document.getElementById("btn-more-sample");
-    if (moreSample) moreSample.onclick = async () => {
-      if (!Starter) return;
-      if (state.snapshot && !confirm("Replace current data with fresh sample data? (Export a backup first if needed.)")) return;
-      state.snapshot = Starter.buildSampleSnapshot((state.auth && state.auth.username) || "Demo User");
-      await commitLocalEdit("Sample data loaded! 🧪");
-    };
-    const moreClearSample = document.getElementById("btn-more-clear-sample");
-    if (moreClearSample) moreClearSample.onclick = async () => {
-      if (!Starter || !confirm("Remove all sample demo items? Your own real items will stay untouched.")) return;
-      const cnt = Starter.clearSampleData(state.snapshot);
-      await commitLocalEdit(`Removed ${cnt} sample item(s) ✓`);
-    };
-    const msSimpleChk = document.getElementById("chk-ms-simple");
-    if (msSimpleChk) msSimpleChk.onchange = () => {
-      savePref("shop_simple", msSimpleChk.checked ? "1" : "0");
-      render();
     };
     const confBtn = document.getElementById("btn-open-conflict");
     if (confBtn) confBtn.onclick = () => showConflictSheet(state.conflictRemoteRev);
@@ -7760,19 +7913,7 @@
       b.onclick = (e) => { e.stopPropagation(); openPresetSettingsSheet(b.dataset.openPresetCfg); };
     });
 
-    // Handled permanently via initDelegatedEvents() — prevents duplicate fires or stale bindings
-    document.querySelectorAll("[data-more-sub]").forEach((b) => { b.onclick = null; });
-    const moreNavEdit = document.getElementById("btn-more-nav-edit");
-    if (moreNavEdit) moreNavEdit.onclick = openNavEditorSheet;
-    const moreDisTabs = document.getElementById("btn-more-dis-tabs");
-    if (moreDisTabs) moreDisTabs.onclick = openDisableTabsSheet;
-    document.querySelectorAll("[data-settings-depth]").forEach((b) => { b.onclick = null; });
-
-    // More tab People & Course shortcuts
-    const morePeople = document.getElementById("btn-more-people");
-    if (morePeople) morePeople.onclick = () => openPeopleManagerSheet("disc_golf");
-    const moreCourses = document.getElementById("btn-more-courses");
-    if (moreCourses) moreCourses.onclick = () => openCourseManagerSheet();
+    // Settings, navigation, themes, layout, bio, reminders, routines & account controls are ALL delegated permanently in initDelegatedEvents()
 
     // Finance Advanced bindings (tx filter/search, quick balance edit, goal bump, tx delete)
     document.querySelectorAll("[data-tx-filter]").forEach((b) => {
@@ -7900,16 +8041,7 @@
     document.querySelectorAll("[data-open-vault]").forEach((b) => {
       b.onclick = () => requireBioScope("vault", "Safe & Vault", () => openVaultSheet(b.dataset.openVault || "password"));
     });
-    document.querySelectorAll("[data-more-theme]").forEach((b) => {
-      b.onclick = () => {
-        try { localStorage.removeItem("ll_m_colors"); } catch {}
-        state.theme = applyTheme(b.dataset.moreTheme);
-        savePref("theme", state.theme);
-        render();
-      };
-    });
-    const resetCols = document.getElementById("btn-reset-colors");
-    if (resetCols) resetCols.onclick = () => { try { localStorage.removeItem("ll_m_colors"); } catch {} applyAppearancePrefs(); toast("Colors reset to theme."); render(); };
+    // Permanent delegation handles [data-pref-*], [data-more-*], [data-app-layout], [data-m-clutter], #btn-reset-colors
     document.querySelectorAll("[data-custom-color]").forEach((inp) => {
       inp.oninput = () => {
         const cur = readJsonPref("colors", {});
@@ -7918,9 +8050,7 @@
         applyAppearancePrefs();
       };
     });
-    // Permanent delegation handles [data-pref-*], [data-more-*], [data-app-layout], [data-m-clutter]
-    document.querySelectorAll("[data-pref-tog]").forEach((cb) => { cb.onchange = null; });
-    document.querySelectorAll("[data-more-theme],[data-pref-radius],[data-pref-density],[data-pref-scale],[data-pref-font],[data-app-layout],[data-more-mode],[data-fit-mode],[data-more-focus],[data-m-clutter],[data-bio-ttl]").forEach((b) => { b.onclick = null; });
+    // Permanent delegation handles [data-pref-*], [data-more-*], [data-app-layout], [data-m-clutter], #btn-m-save-studio, #inp-m-imp-theme, bio, reminders, routines & account controls
     const mGap = document.getElementById("m-rng-gap");
     if (mGap) {
       mGap.oninput = () => { const l = document.getElementById("m-lbl-gap"); if (l) l.textContent = `${mGap.value}px`; savePref("card_gap", mGap.value); applyAppearancePrefs(); };
@@ -7969,48 +8099,8 @@
     document.querySelectorAll("[data-m-del-ly]").forEach((b) => {
       b.onclick = () => { const list = (readJsonPref("saved_layouts", []) || []).filter((_, i) => i !== Number(b.dataset.mDelLy)); saveJsonPref("saved_layouts", list); render(); };
     });
-    document.querySelectorAll("[data-m-clutter]").forEach((b) => {
-      b.onclick = () => {
-        const p = b.dataset.mClutter;
-        if (p === "accessible") { state.mode = "simple"; savePref("mode", "simple"); savePref("font_scale", "110"); savePref("density", "cozy"); savePref("hide_fab", "0"); savePref("hide_nav_lbl", "0"); }
-        else if (p === "minimal") { state.mode = "basic"; savePref("mode", "basic"); savePref("hide_sub", "1"); savePref("hide_rev", "1"); savePref("hide_fab", "1"); savePref("hide_nav_lbl", "1"); savePref("density", "standard"); }
-        else if (p === "power") { state.mode = "analyst"; savePref("mode", "analyst"); savePref("font_scale", "90"); savePref("density", "ultra"); savePref("hide_sub", "0"); savePref("hide_rev", "0"); savePref("hide_fab", "0"); savePref("hide_nav_lbl", "0"); }
-        else { state.mode = "basic"; savePref("mode", "basic"); savePref("font_scale", "100"); savePref("density", "standard"); savePref("hide_sub", "0"); savePref("hide_rev", "0"); savePref("hide_fab", "0"); savePref("hide_nav_lbl", "0"); }
-        applyAppearancePrefs(); toast(`Applied ${p} preset!`); render();
-      };
-    });
-    const mSaveSt = document.getElementById("btn-m-save-studio");
-    if (mSaveSt) mSaveSt.onclick = () => {
-      savePref("bg_image", (document.getElementById("m-bg-image")?.value || "").trim());
-      savePref("custom_css", document.getElementById("m-custom-css")?.value || "");
-      applyAppearancePrefs(); toast("Saved Limitless Studio ✨");
-    };
-    const mExpTh = document.getElementById("btn-m-exp-theme");
-    if (mExpTh) mExpTh.onclick = () => {
-      const data = {};
-      try { Object.keys(localStorage).filter((k) => k.startsWith("ll_m_") && !k.includes("bio_")).forEach((k) => { data[k] = localStorage.getItem(k); }); } catch {}
-      const blob = new Blob([JSON.stringify({ app: "LifeLedgerMobile", type: "mobile_theme_v1", prefs: data }, null, 2)], { type: "application/json" });
-      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "lifeledger-mobile-theme.json"; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-      toast("Exported mobile theme JSON ✓");
-    };
-    const mImpTh = document.getElementById("inp-m-imp-theme");
-    if (mImpTh) mImpTh.onchange = async () => {
-      const f = mImpTh.files && mImpTh.files[0]; if (!f) return;
-      try {
-        const obj = JSON.parse(await f.text());
-        const prefs = (obj && obj.prefs) || {};
-        Object.keys(prefs).forEach((k) => { if (k.startsWith("ll_m_") && !k.includes("bio_")) localStorage.setItem(k, String(prefs[k])); });
-        state.theme = applyTheme(readPref("theme", "robinhood"));
-        toast("Imported mobile theme ✨"); render();
-      } catch (err) { toast("Import failed: " + err.message, true); }
-      finally { mImpTh.value = ""; }
-    };
-    // Delegated permanently in initDelegatedEvents() — prevents dead taps on re-render
-    const _nullClick = ["#btn-m-notif-enable","#btn-m-notif-test","#btn-m-notif-reset","#btn-m-srv-notifs-refresh","#btn-m-export-ics","#btn-adv-clear-q","#btn-adv-reset-prefs","#btn-more-nav-edit","#btn-more-dis-tabs","#btn-more-people","#btn-more-courses","#btn-open-dev-mode","#btn-more-sync","#btn-more-recgen","#btn-help-open-imp","#btn-reset-colors","#btn-m-save-studio"];
-    _nullClick.forEach((sel) => { const x = document.querySelector(sel); if (x) x.onclick = null; });
-    const _ciForm = document.getElementById("m-ci-cfg-form"); if (_ciForm) _ciForm.onsubmit = null;
-    ["#sel-notif-delivery","#sel-notif-min-sev","#sel-notif-bg-mode","#inp-notif-qstart","#inp-notif-qend","#sel-adv-deftab","#sel-adv-curr","#sel-adv-datefmt","#sel-adv-wkstart"].forEach((sel) => { const x = document.querySelector(sel); if (x) x.onchange = null; });
+    // data-m-clutter & btn-help-open-imp handled permanently in initDelegatedEvents()
+    // #btn-m-save-studio & #inp-m-imp-theme delegated permanently in initDelegatedEvents()
 
     const helpSearch = document.getElementById("m-help-search");
     if (helpSearch) helpSearch.oninput = () => {
@@ -8020,63 +8110,20 @@
       const nx = document.getElementById("m-help-search");
       if (nx) { nx.focus(); try { nx.setSelectionRange(pos, pos); } catch {} }
     };
-    const helpImp = document.getElementById("btn-help-open-imp");
-    if (helpImp) helpImp.onclick = null;
+    // #btn-help-open-imp handled permanently in initDelegatedEvents()
 
     // Advanced preferences, sync, recovery key, bio scopes & TTL handled permanently in initDelegatedEvents()
 
-    const mAdvTog = document.getElementById("btn-more-adv-toggle");
-    if (mAdvTog) mAdvTog.onclick = () => { state.moreAdvOpen = !state.moreAdvOpen; render(); };
-    const mJoint = document.getElementById("btn-more-joint");
-    if (mJoint) mJoint.onclick = openJointSheet;
-    const mLinks = document.getElementById("btn-more-links");
-    if (mLinks) mLinks.onclick = openLinkedAccountsSheet;
-    const bioChk = document.getElementById("chk-bio-lock");
-    if (bioChk) bioChk.onchange = async () => {
-      if (bioChk.checked) {
-        const avail = await isBioAvailable();
-        if (!avail) { bioChk.checked = false; toast("Face ID / Touch ID isn't available on this device/browser.", true); return; }
-        const ok = await enableBiometricLock();
-        if (!ok) bioChk.checked = false;
-        else render();
-      } else {
-        savePref("bio_cred_id", "");
-        Object.keys(_bioPassedAt).forEach((k) => delete _bioPassedAt[k]);
-        toast("Biometric lock disabled.");
-        render();
-      }
-    };
-    document.querySelectorAll("[data-bio-scope]").forEach((cb) => {
-      cb.onchange = () => {
-        const cur = getBioScopes();
-        cur[cb.dataset.bioScope] = cb.checked;
-        saveJsonPref("bio_scopes", cur);
-        delete _bioPassedAt[cb.dataset.bioScope];
-        toast("Biometric protection updated.");
-      };
-    });
-    document.querySelectorAll("[data-bio-ttl]").forEach((btn) => {
-      btn.onclick = () => {
-        savePref("bio_timeout_s", btn.dataset.bioTtl);
-        toast("Re-lock timeout saved.");
-        render();
-      };
-    });
+    // Bio lock, scopes, TTL, reminders, routines, and account controls are ALL delegated permanently in initDelegatedEvents()
     bindPullToRefresh();
-
-    document.querySelectorAll("[data-m-rem]").forEach((cb) => { cb.onchange = () => toggleReminder(cb.dataset.mRem, cb.checked); });
     document.querySelectorAll("[data-m-rem-edit]").forEach((el) => {
       el.onclick = () => { const hit = tbl("reminders").find((x) => String(x.id) === el.dataset.mRemEdit); if (hit) openReminderSheet(hit); };
     });
     document.querySelectorAll("[data-m-note-edit]").forEach((el) => {
       el.onclick = () => { const hit = tbl("notes").find((x) => String(x.id) === el.dataset.mNoteEdit); if (hit) openNoteSheet(hit); };
     });
-    document.querySelectorAll("[data-m-rt]").forEach((cb) => { cb.onchange = () => toggleRoutineComplete(cb.dataset.mRt, cb.checked); });
     document.querySelectorAll("[data-m-rt-btn]").forEach((b) => {
       b.onclick = () => { const [rid, val] = b.dataset.mRtBtn.split("|"); toggleRoutineComplete(rid, val === "1"); };
-    });
-    document.querySelectorAll("[data-m-rt-step]").forEach((cb) => {
-      cb.onchange = () => { const [rid, sid] = cb.dataset.mRtStep.split("|"); toggleRoutineStep(rid, sid, cb.checked); };
     });
     document.querySelectorAll("[data-m-rt-tm]").forEach((b) => {
       b.onclick = () => {
@@ -8088,42 +8135,6 @@
       };
     });
     // data-m-med-slot / edit / refill delegated permanently in initDelegatedEvents()
-    // Delegated permanently above (avoid double firing)
-
-    const mp = document.getElementById("btn-more-pull");
-    if (mp) mp.onclick = () => requireBioScope("security", "Force Pull", () => { if (state.dirty && !confirm("Discard unsynced phone changes?")) return; pullLatestFromServer({ force: true }); });
-    const me = document.getElementById("btn-more-export");
-    if (me) me.onclick = () => requireBioScope("exports", "JSON Export", exportDecryptedBackup);
-    const mcu = document.getElementById("btn-more-check-upd");
-    if (mcu) mcu.onclick = async () => {
-      await fetchHealth();
-      if (state.swReg) await state.swReg.update().catch(() => {});
-      const remotePwa = (state.serverHealth && state.serverHealth.pwa_version) || PWA_VERSION;
-      if (remotePwa !== PWA_VERSION) { state.updateAvailable = true; toast(`New PWA v${remotePwa} ready!`); render(); }
-      else toast(`Up to date (PWA v${PWA_VERSION}).`);
-    };
-    const stayCb = document.getElementById("chk-stay-signed-in");
-    if (stayCb) stayCb.onchange = async () => {
-      state.auth.stay_signed_in = stayCb.checked;
-      await Store.setAuth(state.auth);
-      if (stayCb.checked && Crypto.isUnlocked()) { await Store.setDeviceKey(Crypto.getRuntimeKey()); toast("Stay signed in enabled (risk: anyone with unlocked phone has access)."); }
-      else { await Store.clearDeviceKey(); toast("Device key cleared."); }
-    };
-    const ml = document.getElementById("btn-more-lock");
-    if (ml) ml.onclick = async () => { Crypto.lock(); state.snapshot = null; await fetchKeystore().catch(() => {}); state.screen = "unlock"; render(); };
-    const mf = document.getElementById("btn-more-forget");
-    if (mf) mf.onclick = () => requireBioScope("security", "Forget Device", async () => {
-      if (!confirm("Sign out and wipe local keys & cached snapshots from this iPhone?")) return;
-      try { await api("/sync/v1/auth/logout", { method: "POST", body: "{}" }); } catch {}
-      Crypto.lock(); await Store.wipeAll(); state.auth = null; state.snapshot = null; state.dirty = false; state.localRev = 0; state.screen = "auth"; render();
-    });
-    document.querySelectorAll("[data-revoke-dev]").forEach((b) => {
-      b.onclick = async () => {
-        if (!confirm("Revoke this device session?")) return;
-        try { await api(`/sync/v1/devices/${b.dataset.revokeDev}/revoke`, { method: "POST", body: "{}" }); toast("Device revoked."); await fetchDevices(); render(); }
-        catch (err) { toast(err.message, true); }
-      };
-    });
   }
 
   async function registerSW() {
@@ -8135,7 +8146,7 @@
         const w = reg.installing;
         if (!w) return;
         w.addEventListener("statechange", () => {
-          if (w.state === "installed" && navigator.serviceWorker.controller) { state.updateAvailable = true; if (state.screen === "app") render(); }
+          if (w.state === "installed" && navigator.serviceWorker.controller) { state.updateAvailable = true; if (state.screen === "app") safeBgRender(); }
         });
       });
     } catch {}
@@ -8254,7 +8265,7 @@
         if (document.visibilityState === "visible" && state.screen === "app") {
           const prev = state.connState;
           await fetchHealth();
-          if (state.connState !== prev) render();
+          if (state.connState !== prev) safeBgRender();
         }
       }, 45000);
     }

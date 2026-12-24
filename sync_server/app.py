@@ -405,7 +405,7 @@ def make_handler(
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(raw)))
-            if fpath.name in ("index.html", "sw.js", "manifest.webmanifest", "pwa_version.json"):
+            if fpath.name in ("index.html", "sw.js", "manifest.webmanifest", "pwa_version.json", "app.js", "styles.css"):
                 self.send_header("Cache-Control", "no-cache")
             else:
                 self.send_header("Cache-Control", "public, max-age=3600")
