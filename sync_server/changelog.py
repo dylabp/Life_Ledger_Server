@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.1.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.1.0 — Metadata-Only Teller Proxy Usage Counters (Phase 5)",
+        "highlights": [
+            "Added thread-safe in-memory metadata-only counters (requests_total, requests_ok, requests_err, last_request_at — zero tokens, account IDs, IPs, or payloads) inside sync_server/teller_proxy.py.",
+            "Displayed live proxied request counts right on the Admin Updates card Teller Proxy status line (strict CSP 'self', 0 inline styles preserved).",
+        ],
+    },
+    {
         "version": "3.0.0",
         "date": "2026-12-23",
         "channel": "release",

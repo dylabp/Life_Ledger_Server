@@ -304,8 +304,12 @@
       api("GET", "/api/teller-proxy/config").then((pr) => {
         if (!pr || !pr.ok) return;
         const p = pr.data || {};
+        const st = p.stats || {};
+        const statTxt = Number(st.requests_total || 0)
+          ? " • " + st.requests_total + " proxied (" + (st.requests_ok || 0) + " ok, " + (st.requests_err || 0) + " err)"
+          : "";
         tMeta.textContent = p.enabled
-          ? "Teller.io Stateless Proxy: Enabled (" + p.env + ", auth " + (p.require_auth ? "required" : "open") + " — zero storage / zero logging)."
+          ? "Teller.io Stateless Proxy: Enabled (" + p.env + ", auth " + (p.require_auth ? "required" : "open") + " — zero storage / zero logging)" + statTxt + "."
           : "Teller.io Stateless Proxy: Disabled (set TELLER_APP_ID, TELLER_CERT_PATH & TELLER_KEY_PATH in .env to enable Mode B for friends).";
       }).catch(() => {});
     }

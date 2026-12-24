@@ -20,6 +20,8 @@ import json
 import os
 import re
 import ssl
+import threading
+import datetime as dt
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -64,9 +66,30 @@ def get_proxy_env_config() -> dict[str, Any]:
     }
 
 
+_STATS_LOCK = threading.Lock()
+_PROXY_STATS: dict[str, Any] = {
+    "requests_total": 0,
+    "requests_ok": 0,
+    "requests_err": 0,
+    "last_request_at": "",
+}
+
+
+def _record_proxy_stat(ok: bool) -> None:
+    with _STATS_LOCK:
+        _PROXY_STATS["requests_total"] += 1
+        if ok:
+            _PROXY_STATS["requests_ok"] += 1
+        else:
+            _PROXY_STATS["requests_err"] += 1
+        _PROXY_STATS["last_request_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
 def get_public_proxy_info() -> dict[str, Any]:
-    """Safe metadata exposed to clients (never exposes cert/key paths or secrets)."""
+    """Safe metadata exposed to clients (never exposes cert/key paths, tokens, IPs, or payloads)."""
     cfg = get_proxy_env_config()
+    with _STATS_LOCK:
+        stats_copy = dict(_PROXY_STATS)
     return {
         "enabled": cfg["enabled"],
         "app_id": cfg["app_id"],
@@ -74,6 +97,7 @@ def get_public_proxy_info() -> dict[str, Any]:
         "require_auth": cfg["require_auth"],
         "mode": "proxy",
         "zero_storage": True,
+        "stats": stats_copy,
     }
 
 
@@ -163,10 +187,13 @@ def forward_teller_request(
         if len(raw) > MAX_PROXY_RESPONSE_BYTES:
             return 502, json.dumps({"error": "Upstream Teller response exceeded size limit."}).encode("utf-8"), "application/json"
         ctype = resp.getheader("Content-Type") or "application/json"
+        _record_proxy_stat(200 <= int(resp.status) < 400)
         return int(resp.status), raw, ctype
     except ssl.SSLError:
+        _record_proxy_stat(False)
         return 502, json.dumps({"error": "mTLS handshake failed with Teller.io. Verify server TELLER_CERT_PATH and TELLER_KEY_PATH."}).encode("utf-8"), "application/json"
     except (TimeoutError, OSError):
+        _record_proxy_stat(False)
         return 504, json.dumps({"error": "Could not reach Teller.io upstream API."}).encode("utf-8"), "application/json"
     finally:
         # Help drop references immediately
