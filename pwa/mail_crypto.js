@@ -34,8 +34,20 @@
     return btoa(bin);
   }
 
+  function isAccountLinked(accRow) {
+    return Boolean(accRow && (accRow.cred_enc_mode === "account_dek" || String(accRow.cred_salt || "").startsWith("account_dek:")));
+  }
+
   function fromB64(b64) {
-    const bin = atob(String(b64 || "").trim());
+    const clean = String(b64 || "").replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+    if (!clean) throw new Error("Missing encrypted mail credential data.");
+    const padded = clean + "=".repeat((4 - (clean.length % 4)) % 4);
+    let bin;
+    try {
+      bin = atob(padded);
+    } catch {
+      throw new Error("Stored mail credential format is invalid (expected base64). Re-save your App Password in Edit Mail Account.");
+    }
     const out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
@@ -77,10 +89,13 @@
 
   async function decryptSecret(accRow, passphraseOverride) {
     const pass = passphraseOverride != null ? String(passphraseOverride) : _mailPassphrase;
-    if (!pass) throw new Error("Mail is locked — enter your Mail Master Passphrase.");
     if (!accRow || !accRow.cred_ciphertext || !accRow.cred_iv || !accRow.cred_salt) {
       throw new Error("No encrypted password saved for this account.");
     }
+    if (isAccountLinked(accRow)) {
+      throw new Error("This mail account is linked to your Online Account key (not a separate Mail Master Passphrase). Unlock your Online Account to access it automatically.");
+    }
+    if (!pass) throw new Error("Mail is locked — enter your Mail Master Passphrase.");
     const key = await deriveKey(pass, accRow.cred_salt, accRow.cred_iters || ITERATIONS);
     try {
       const plain = await subtle().decrypt(
@@ -173,6 +188,7 @@
 
   root.PulseMailCrypto = {
     ITERATIONS,
+    isAccountLinked,
     deriveMailKey,
     encryptSecret,
     encryptSecretWithAccountKey,

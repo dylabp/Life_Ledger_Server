@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.15.2",
+        "date": "2026-12-24",
+        "channel": "release",
+        "title": "Hotfix v4.15.2 — Bundle Mobile PWA v6.15.2 (Fix Account-Linked Mail Unlock)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.15.2 (/m/) fixing Online-Account-linked Mail detection (even on rows where cred_enc_mode was previously clobbered to 'none'), hardening base64 decoding, and replacing raw atob 'Invalid character' errors with clear guidance.",
+            "Paired with Finance_manager v6.15.2.",
+        ],
+    },
+    {
         "version": "4.15.1",
         "date": "2026-12-24",
         "channel": "release",

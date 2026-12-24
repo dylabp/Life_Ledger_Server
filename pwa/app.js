@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.15.1";
+  const PWA_VERSION = "6.15.2";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -10491,7 +10491,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "4.15.1",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "4.15.2",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
@@ -10872,11 +10872,16 @@
     return hit || accs[0];
   }
 
+  function isAcctLinkedMail(acc) {
+    if (MailCrypto && MailCrypto.isAccountLinked) return MailCrypto.isAccountLinked(acc);
+    return Boolean(acc && (acc.cred_enc_mode === "account_dek" || String(acc.cred_salt || "").startsWith("account_dek:")));
+  }
+
   async function getMailCredsForAccount(acc) {
     if (!acc) throw new Error("No email account selected.");
     let pw = _mailPwCache[acc.id];
     if (!pw) {
-      if (acc.cred_enc_mode === "account_dek") {
+      if (isAcctLinkedMail(acc)) {
         const ah = Crypto && Crypto.getRuntimeKey ? Crypto.getRuntimeKey() : null;
         if (!ah || !ah.dek || !MailCrypto || !MailCrypto.decryptSecretWithAccountKey) {
           throw new Error("Unlock your Online Account to access this linked mail account.");
@@ -10920,10 +10925,10 @@
     for (const acc of accs) {
       if (_mailPwCache[acc.id]) { count++; continue; }
       try {
-        if (acc.cred_enc_mode === "account_dek" && ah && ah.dek && MailCrypto.decryptSecretWithAccountKey) {
+        if (isAcctLinkedMail(acc) && ah && ah.dek && MailCrypto.decryptSecretWithAccountKey) {
           _mailPwCache[acc.id] = await MailCrypto.decryptSecretWithAccountKey(acc, ah.dek);
           count++;
-        } else if (acc.cred_enc_mode === "passphrase" && acc.cred_salt && savedKeys[acc.cred_salt] && savedKeys[acc.cred_salt].key && MailCrypto.decryptSecretWithKey) {
+        } else if (!isAcctLinkedMail(acc) && acc.cred_salt && savedKeys[acc.cred_salt] && savedKeys[acc.cred_salt].key && MailCrypto.decryptSecretWithKey) {
           _mailPwCache[acc.id] = await MailCrypto.decryptSecretWithKey(acc, savedKeys[acc.cred_salt].key);
           MailCrypto.setSessionSaltKey(acc.cred_salt, savedKeys[acc.cred_salt].key);
           count++;
@@ -10983,10 +10988,11 @@
       else refreshMobileMail();
       return;
     }
-    if (activeAcc && activeAcc.cred_enc_mode === "account_dek") {
+    if (activeAcc && isAcctLinkedMail(activeAcc)) {
+      const ah = Crypto && Crypto.getRuntimeKey ? Crypto.getRuntimeKey() : null;
       openSheet(`
         <h3>🔗 Mail Linked to Online Account</h3>
-        <div class="m-muted" style="font-size:12.5px">This mail account is linked to your Online Account key. Unlock your Online Account and Mail opens automatically with zero extra password.</div>
+        <div class="m-muted" style="font-size:12.5px">${ah && ah.dek ? "This mail account is linked to your Online Account key, but it could not be decrypted with the current key. If you rotated or reset your Online Account key, tap <strong>Edit Account</strong> and re-save your App Password once." : "This mail account is linked to your Online Account key. Unlock your Online Account and Mail opens automatically with zero extra password."}</div>
         <button type="button" class="m-btn primary" id="m-mu-cancel">OK</button>
       `);
       document.getElementById("m-mu-cancel").onclick = closeSheet;
@@ -11047,7 +11053,7 @@
       return;
     }
     const a = existingAcc || { provider: "gmail", imap_host: "imap.gmail.com", imap_port: 993, smtp_host: "smtp.gmail.com", smtp_port: 465, label: "", email_address: "", display_name: "", signature: "", cred_enc_mode: hasAcctKey ? "account_dek" : "passphrase" };
-    const defMode = a.cred_enc_mode === "account_dek" || (hasAcctKey && !existingAcc) ? "account_dek" : "passphrase";
+    const defMode = isAcctLinkedMail(a) || (hasAcctKey && !existingAcc) ? "account_dek" : "passphrase";
     openSheet(`
       <h3>${existingAcc ? "✎ Edit Mail Account" : "＋ Add Mail Account"}</h3>
       <div class="m-muted" style="font-size:11.5px">Your App Password is encrypted client-side (AES-256-GCM) before saving or syncing. Need an App Password? Check <strong>Help → Email App Passwords</strong>.</div>
@@ -11429,13 +11435,15 @@
           <div class="m-card-title"><span>ℹ Live Inbox Disabled on Server</span></div>
           <div class="m-row-sub">Enable <strong>Mobile Mail Relay Control</strong> in your Server Admin Dashboard (no restart needed) or set <code>MAIL_PROXY_ENABLED=1</code> in <code>.env</code>. Meanwhile, tap <strong>Compose → Open in Mail App</strong> to send via iPhone Mail.</div>
         </div>
-      ` : (!msgs.length && accs.length && !unlocked) ? `
+      ` : (!msgs.length && accs.length && !unlocked) ? (() => {
+        const allLinked = accs.every((a) => isAcctLinkedMail(a));
+        return `
         <div class="m-card">
-          <div class="m-card-title"><span>🔒 Mail Locked</span></div>
-          <div class="m-row-sub">Enter your Mail Master Passphrase to decrypt App Passwords in volatile RAM and load your inbox.</div>
-          <button type="button" class="m-btn primary" id="btn-m-mail-unlock">🔓 Unlock Mail</button>
-        </div>
-      ` : accs.length ? `
+          <div class="m-card-title"><span>${allLinked ? "🔗 Mail Linked to Online Account" : "🔒 Mail Locked"}</span></div>
+          <div class="m-row-sub">${allLinked ? "Tap below to unlock automatically with your Online Account key (no separate Mail passphrase needed)." : "Enter your Mail Master Passphrase to decrypt App Passwords in volatile RAM and load your inbox."}</div>
+          <button type="button" class="m-btn primary" id="btn-m-mail-unlock">${allLinked ? "🔓 Open Linked Mail" : "🔓 Unlock Mail"}</button>
+        </div>`;
+      })() : accs.length ? `
         <div class="m-card" style="padding:10px 12px;gap:8px">
           <div class="m-mail-toolbar">
             <select class="m-select" id="sel-m-mail-folder" style="flex:1;min-height:38px">
