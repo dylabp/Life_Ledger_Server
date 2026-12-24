@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.7.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.7.0 — Bundle Mobile PWA v6.7.0 (Per-Theme Light/Dark & Windows Themes)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.7.0 (/m/) with per-theme Light (☀) & Dark (☾) mode toggles on every theme chip (plus the ⋯ quick options sheet) and all 6 new Windows Era themes (11, 10, 8, 7 Aero, XP Luna, 98 Classic) + Vista Dark.",
+            "Paired with Finance_manager v6.7.0.",
+        ],
+    },
+    {
         "version": "4.6.0",
         "date": "2026-12-23",
         "channel": "release",

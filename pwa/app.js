@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.6.0";
+  const PWA_VERSION = "6.7.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -20,31 +20,52 @@
   const Analytics = window.LifeLedgerMobileAnalytics;
 
   const THEMES = [
-    ["obsidian", "Clean Dark (Default)", "#00c805"],
-    ["robinhood", "Robinhood OLED", "#00c805"],
-    ["apple", "Apple Dark", "#0a84ff"],
-    ["apple_frosted", "Apple Light", "#0071e3"],
-    ["vista", "Vista Aero", "#1d8ee6"],
-    ["catppuccin", "Catppuccin", "#cba6f7"],
-    ["tokyo_night", "Tokyo Night", "#7aa2f7"],
-    ["dracula", "Dracula", "#50fa7b"],
-    ["gruvbox", "Gruvbox", "#b8bb26"],
-    ["solarized_dark", "Solarized", "#2aa198"],
-    ["forest_sage", "Forest Sage", "#4ade80"],
-    ["sunset_synth", "Synthwave", "#f472b6"],
-    ["nord", "Nord Calm", "#88c0d0"],
-    ["midnight", "Midnight", "#22d3ee"],
-    ["light", "Light Minimal", "#00a804"],
-    ["paper_sepia", "Paper Sepia", "#2d6a4f"],
-    ["everforest", "Everforest", "#a7c080"],
-    ["rose_pine", "Rosé Pine", "#9ccfd8"],
-    ["ayu_mirage", "Ayu Mirage", "#ffcc66"],
-    ["ocean_breeze", "Ocean Breeze", "#0284c7"],
-    ["espresso", "Espresso", "#d4a373"],
-    ["cyber_mint", "Cyber Mint", "#00f5d4"],
-    ["slate_indigo", "Slate Indigo", "#818cf8"],
-    ["warm_sand", "Warm Sand", "#2d6a4f"],
+    ["obsidian", "Clean", "#00c805", "#00a804", "dark", "core"],
+    ["robinhood", "Robinhood", "#00c805", "#00a804", "dark", "core"],
+    ["apple_frosted", "Apple Frosted", "#30d158", "#0071e3", "light", "core"],
+    ["catppuccin", "Catppuccin", "#cba6f7", "#40a02b", "dark", "core"],
+    ["tokyo_night", "Tokyo Night", "#7aa2f7", "#2e7de9", "dark", "core"],
+    ["dracula", "Dracula", "#50fa7b", "#1ea84f", "dark", "core"],
+    ["gruvbox", "Gruvbox", "#b8bb26", "#79740e", "dark", "core"],
+    ["solarized_dark", "Solarized", "#2aa198", "#2aa198", "dark", "core"],
+    ["forest_sage", "Forest Sage", "#4ade80", "#16a34a", "dark", "core"],
+    ["sunset_synth", "Synthwave", "#f472b6", "#db2777", "dark", "core"],
+    ["nord", "Nord Calm", "#88c0d0", "#5e81ac", "dark", "core"],
+    ["midnight", "Midnight", "#22d3ee", "#0284c7", "dark", "core"],
+    ["paper_sepia", "Paper Sepia", "#58b384", "#2d6a4f", "light", "core"],
+    ["everforest", "Everforest", "#a7c080", "#6b8e23", "dark", "core"],
+    ["rose_pine", "Rosé Pine", "#9ccfd8", "#286983", "dark", "core"],
+    ["ayu_mirage", "Ayu Mirage", "#ffcc66", "#d97706", "dark", "core"],
+    ["ocean_breeze", "Ocean Breeze", "#38bdf8", "#0284c7", "light", "core"],
+    ["espresso", "Espresso", "#d4a373", "#9c6644", "dark", "core"],
+    ["cyber_mint", "Cyber Mint", "#00f5d4", "#009c88", "dark", "core"],
+    ["slate_indigo", "Slate Indigo", "#818cf8", "#4f46e5", "dark", "core"],
+    ["warm_sand", "Warm Sand", "#69b88d", "#2d6a4f", "light", "core"],
+    ["win11", "Windows 11", "#60cdff", "#0067c0", "light", "windows"],
+    ["win10", "Windows 10", "#0078d4", "#0078d4", "dark", "windows"],
+    ["win8", "Windows 8", "#00aba9", "#00aba9", "dark", "windows"],
+    ["win7", "Windows 7 Aero", "#4da6ff", "#1f77c5", "light", "windows"],
+    ["vista", "Vista Aero", "#38b6ff", "#1d8ee6", "light", "windows"],
+    ["winxp", "Windows XP", "#5cb846", "#3c9a2e", "light", "windows"],
+    ["win98", "Windows 98", "#20b2aa", "#000080", "light", "windows"],
   ];
+  const MOBILE_LIGHT_DEFAULT = new Set(["apple_frosted", "vista", "paper_sepia", "ocean_breeze", "warm_sand", "win11", "win7", "winxp", "win98"]);
+  function resolveMobileThemeMode(rawTheme, rawMode) {
+    let t = rawTheme || "obsidian";
+    let inferred = null;
+    if (t === "light") { t = "obsidian"; inferred = "light"; }
+    else if (t === "apple") { t = "apple_frosted"; inferred = "dark"; }
+    else if (t === "apple_frosted_dark") { t = "apple_frosted"; inferred = "dark"; }
+    const valid = THEMES.some(([k]) => k === t) ? t : "obsidian";
+    const mode = (rawMode === "light" || rawMode === "dark")
+      ? rawMode
+      : inferred || (MOBILE_LIGHT_DEFAULT.has(valid) ? "light" : "dark");
+    return { theme: valid, mode };
+  }
+  function getMobileThemeLabel(themeKey) {
+    const hit = THEMES.find(([k]) => k === themeKey);
+    return hit ? hit[1] : String(themeKey || "Clean");
+  }
 
   const APP_LAYOUTS = [
     ["airy_cards", "Airy Spacious", "Calm & Open (Default)"],
@@ -135,16 +156,19 @@
     }
   }
 
-  function applyTheme(themeKey) {
-    const valid = THEMES.some(([k]) => k === themeKey) ? themeKey : "obsidian";
+  function applyTheme(themeKey, modeOverride) {
+    const savedMode = (typeof readPref === "function") ? readPref("theme_mode", "") : "";
+    const { theme: valid, mode } = resolveMobileThemeMode(themeKey, modeOverride || savedMode);
     document.documentElement.setAttribute("data-theme", valid);
+    document.documentElement.setAttribute("data-mode", mode);
+    if (typeof state === "object" && state) state.themeMode = mode;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      const tcol = (valid === "light" || valid === "apple_frosted" || valid === "ocean_breeze") ? "#f4f6f9"
-        : valid === "paper_sepia" ? "#f4efe6"
-        : valid === "catppuccin" ? "#1e1e2e"
-        : valid === "midnight" ? "#060b18"
-        : "#0b0f14";
+      let tcol = mode === "light" ? "#f4f6f9" : "#0b0f14";
+      try {
+        const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+        if (bg && (bg.startsWith("#") || bg.startsWith("rgb"))) tcol = bg;
+      } catch {}
       metaTheme.setAttribute("content", tcol);
     }
     applyAppearancePrefs();
@@ -580,7 +604,8 @@
 
   const state = {
     screen: "loading",
-    theme: applyTheme(readPref("theme", "obsidian")),
+    theme: applyTheme(readPref("theme", "obsidian"), readPref("theme_mode", "")),
+    themeMode: resolveMobileThemeMode(readPref("theme", "obsidian"), readPref("theme_mode", "")).mode,
     bioUnlocked: false,
     bioErr: "",
     hiddenAt: 0,
@@ -9027,14 +9052,52 @@
           </div>
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>🎨 Theme</span>${sAdv ? `<button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-reset-colors">Reset</button>` : ""}</div>
+          <div class="m-card-title" style="flex-wrap:wrap;gap:6px">
+            <span>🎨 Theme <span class="m-pill neutral" style="font-size:10px">${THEMES.length} • Light &amp; Dark</span></span>
+            <div style="display:flex;gap:6px;align-items:center">
+              <div class="m-theme-mode-seg" role="group" aria-label="Theme Light or Dark mode">
+                <button type="button" class="${(state.themeMode || "dark") === "light" ? "active" : ""}" data-m-theme-mode="light">☀ Light</button>
+                <button type="button" class="${(state.themeMode || "dark") === "dark" ? "active" : ""}" data-m-theme-mode="dark">☾ Dark</button>
+              </div>
+              ${sAdv ? `<button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-reset-colors">Reset</button>` : ""}
+            </div>
+          </div>
+          <div class="m-muted" style="font-size:11px;margin-bottom:4px">Every theme has both <strong>☀ Light</strong> and <strong>☾ Dark</strong> — tap the active theme again or its mini ☀/☾ switch.</div>
           <div class="m-theme-grid">
-            ${THEMES.map(([k, lbl, color]) => `
-              <button type="button" class="m-theme-chip ${state.theme === k ? "active" : ""}" data-more-theme="${k}">
-                <span class="m-theme-dot" style="background:${color}"></span>
-                <span>${esc(lbl)}</span>
-              </button>
-            `).join("")}
+            <div class="m-theme-subhdr">Core &amp; Aesthetic Themes</div>
+            ${THEMES.filter((t) => t[5] !== "windows").map(([k, lbl, dkCol, ltCol]) => {
+              const isAct = state.theme === k;
+              const curM = state.themeMode || "dark";
+              const dotCol = curM === "light" ? (ltCol || dkCol) : dkCol;
+              return `
+              <div role="button" tabindex="0" class="m-theme-chip ${isAct ? "active" : ""}" data-more-theme="${k}">
+                <span class="m-theme-chip-main">
+                  <span class="m-theme-dot" style="background:${dotCol}"></span>
+                  <span class="m-theme-chip-lbl">${esc(lbl)}</span>
+                </span>
+                <span class="m-chip-modes">
+                  <button type="button" class="m-chip-mode-btn ${isAct && curM === "light" ? "active" : ""}" data-more-theme-mode="${k}:light" aria-label="${esc(lbl)} Light">☀</button>
+                  <button type="button" class="m-chip-mode-btn ${isAct && curM === "dark" ? "active" : ""}" data-more-theme-mode="${k}:dark" aria-label="${esc(lbl)} Dark">☾</button>
+                </span>
+              </div>`;
+            }).join("")}
+            <div class="m-theme-subhdr">Windows Eras (11 • 10 • 8 • 7 • Vista • XP • 98)</div>
+            ${THEMES.filter((t) => t[5] === "windows").map(([k, lbl, dkCol, ltCol]) => {
+              const isAct = state.theme === k;
+              const curM = state.themeMode || "dark";
+              const dotCol = curM === "light" ? (ltCol || dkCol) : dkCol;
+              return `
+              <div role="button" tabindex="0" class="m-theme-chip ${isAct ? "active" : ""}" data-more-theme="${k}">
+                <span class="m-theme-chip-main">
+                  <span class="m-theme-dot" style="background:${dotCol}"></span>
+                  <span class="m-theme-chip-lbl">${esc(lbl)}</span>
+                </span>
+                <span class="m-chip-modes">
+                  <button type="button" class="m-chip-mode-btn ${isAct && curM === "light" ? "active" : ""}" data-more-theme-mode="${k}:light" aria-label="${esc(lbl)} Light">☀</button>
+                  <button type="button" class="m-chip-mode-btn ${isAct && curM === "dark" ? "active" : ""}" data-more-theme-mode="${k}:dark" aria-label="${esc(lbl)} Dark">☾</button>
+                </span>
+              </div>`;
+            }).join("")}
           </div>
         </div>
         <div class="m-card">
@@ -11383,11 +11446,39 @@
         document.getElementById("mveh-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("vehicles"); arr.push({ id: nextId(arr), name: f.name.value.trim(), mileage: Number(f.mileage.value || 0) }); closeSheet(); await commitLocalEdit("Vehicle saved 🚗"); };
         return;
       }
-      const thBtn = inRoot("button[data-more-theme]");
-      if (thBtn) {
+      const thModeBtn = inRoot("button[data-more-theme-mode]");
+      if (thModeBtn) {
         try { localStorage.removeItem("ll_m_colors"); } catch {}
-        state.theme = applyTheme(thBtn.dataset.moreTheme);
+        const [tk, tm] = thModeBtn.dataset.moreThemeMode.split(":");
+        savePref("theme_mode", tm);
+        state.themeMode = tm;
+        state.theme = applyTheme(tk, tm);
         savePref("theme", state.theme);
+        toast(`${getMobileThemeLabel(state.theme)} — ${tm === "light" ? "Light" : "Dark"} mode`);
+        render();
+        return;
+      }
+      const glModeBtn = inRoot("button[data-m-theme-mode]");
+      if (glModeBtn) {
+        const tm = glModeBtn.dataset.mThemeMode;
+        savePref("theme_mode", tm);
+        state.themeMode = tm;
+        state.theme = applyTheme(state.theme, tm);
+        toast(`${getMobileThemeLabel(state.theme)} — ${tm === "light" ? "Light" : "Dark"} mode`);
+        render();
+        return;
+      }
+      const thBtn = inRoot("[data-more-theme]");
+      if (thBtn && !target.closest("[data-more-theme-mode]")) {
+        try { localStorage.removeItem("ll_m_colors"); } catch {}
+        const tk = thBtn.dataset.moreTheme;
+        const curM = state.themeMode || "dark";
+        const nextM = state.theme === tk ? (curM === "dark" ? "light" : "dark") : curM;
+        savePref("theme_mode", nextM);
+        state.themeMode = nextM;
+        state.theme = applyTheme(tk, nextM);
+        savePref("theme", state.theme);
+        toast(`${getMobileThemeLabel(state.theme)} — ${nextM === "light" ? "Light" : "Dark"} mode`);
         render();
         return;
       }
@@ -12831,6 +12922,12 @@
     }
     openSheet(`
       <h3>⋯ ${esc(headerTitleForState())} Options</h3>
+      <div class="m-field"><label>Theme (${esc(getMobileThemeLabel(state.theme))}) — Light / Dark</label>
+        <div class="m-theme-mode-seg" style="width:100%">
+          <button type="button" style="flex:1" class="${(state.themeMode || "dark") === "light" ? "active" : ""}" data-sec-opt-theme-mode="light">☀ Light</button>
+          <button type="button" style="flex:1" class="${(state.themeMode || "dark") === "dark" ? "active" : ""}" data-sec-opt-theme-mode="dark">☾ Dark</button>
+        </div>
+      </div>
       <div class="m-field"><label>Data Depth (Applies Live)</label>
         <div class="m-mode-bar">
           ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-sec-opt-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
@@ -12844,6 +12941,17 @@
         <button type="button" class="m-btn sm" id="sec-opt-settings">⚙ Settings</button>
       </div>
     `);
+    document.querySelectorAll("[data-sec-opt-theme-mode]").forEach((b) => {
+      b.onclick = () => {
+        const tm = b.dataset.secOptThemeMode;
+        savePref("theme_mode", tm);
+        state.themeMode = tm;
+        state.theme = applyTheme(state.theme, tm);
+        toast(`${getMobileThemeLabel(state.theme)} — ${tm === "light" ? "Light" : "Dark"} mode`);
+        closeSheet();
+        render();
+      };
+    });
     document.querySelectorAll("[data-sec-opt-mode]").forEach((b) => {
       b.onclick = () => {
         state.mode = b.dataset.secOptMode;

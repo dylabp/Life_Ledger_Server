@@ -291,6 +291,7 @@ html, body {
   border-color: var(--green);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.2 8.4L6.5 11.7L12.8 4.4' stroke='%23041104' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
+html[data-mode="light"] .m-row-check:checked,
 html[data-theme="light"] .m-row-check:checked,
 html[data-theme="apple"] .m-row-check:checked,
 html[data-theme="apple_frosted"] .m-row-check:checked,
@@ -2328,3 +2329,315 @@ html[data-app-layout="power_8"] .m-nav-btn { padding: 6px 2px; font-size: 9px; }
 .dg-mark.double { border: 2px solid #ef4444; border-radius: 4px; background: rgba(239,68,68,0.16); color: #f87171; }
 .dg-gps-dist { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.05; }
 .dg-gps-arrow { display: inline-flex; width: 34px; height: 34px; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 18px; }
+
+/* =====================================================================
+ * v6.7.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
+ * ===================================================================== */
+html[data-mode="light"] { color-scheme: light; }
+html[data-mode="dark"] { color-scheme: dark; }
+
+/* Universal light-mode chrome defaults */
+html[data-mode="light"] body { color-scheme: light; }
+html[data-mode="light"] .m-header { background: color-mix(in srgb, var(--bg) 92%, transparent); border-bottom-color: var(--border); }
+html[data-mode="light"] .m-nav { background: color-mix(in srgb, var(--surface) 95%, transparent); border-top-color: var(--border); }
+html[data-mode="light"] .m-card-hero { background: linear-gradient(150deg, var(--green-soft), var(--surface) 68%); border-color: color-mix(in srgb, var(--green) 36%, var(--border)); }
+html[data-mode="light"] .m-toast { background: var(--surface); color: var(--text); border-color: var(--border); }
+html[data-mode="light"] .m-btn.primary,
+html[data-mode="light"] .m-fab { color: #ffffff; }
+
+/* Per-theme polarity selector UI */
+.m-theme-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  padding: 2px;
+  gap: 2px;
+}
+.m-theme-mode-seg button {
+  border: none;
+  background: transparent;
+  color: var(--text-sec);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.m-theme-mode-seg button.active {
+  background: var(--green);
+  color: #ffffff;
+}
+html[data-mode="dark"] .m-theme-mode-seg button.active {
+  color: #06130a;
+}
+.m-theme-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.m-theme-chip {
+  justify-content: space-between;
+  padding: 8px 9px;
+  min-height: 44px;
+}
+.m-theme-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+.m-theme-chip-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.m-chip-modes {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  padding: 1px;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.m-chip-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.m-chip-mode-btn.active {
+  background: var(--green);
+  color: #ffffff;
+}
+html[data-mode="dark"] .m-chip-mode-btn.active {
+  color: #06130a;
+}
+.m-theme-subhdr {
+  grid-column: 1 / -1;
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  padding: 6px 2px 2px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* --- Existing Dark Themes: Light Mode Variants --- */
+html[data-theme="obsidian"][data-mode="light"],
+html[data-theme="robinhood"][data-mode="light"] {
+  --bg: #f6f8fa; --surface: #ffffff; --surface-2: #eef2f6; --border: #d5dde7; --border-subtle: rgba(15,23,42,0.08);
+  --text: #0f172a; --text-sec: #334155; --text-muted: #64748b;
+  --green: #00a804; --green-soft: rgba(0,168,4,0.12); --red: #e04400; --amber: #d97706; --blue: #2563eb;
+}
+html[data-theme="robinhood"][data-mode="dark"] {
+  --bg: #000000; --surface: #0d100f; --surface-2: #151a18; --border: #202925;
+  --text: #f7faf8; --text-sec: #98a8a0; --text-muted: #5d6e66;
+  --green: #00c805; --green-soft: rgba(0,200,5,0.16); --red: #ff5000; --amber: #f5b942; --blue: #00a3ff;
+}
+html[data-theme="apple_frosted"][data-mode="dark"] {
+  --bg: #0b0e18; --surface: rgba(28,33,48,0.88); --surface-2: rgba(42,49,70,0.84);
+  --border: rgba(255,255,255,0.15); --border-subtle: rgba(255,255,255,0.08);
+  --text: #f5f7ff; --text-sec: #b1bdd4; --text-muted: #7a86a1;
+  --green: #30d158; --green-soft: rgba(48,209,88,0.16); --red: #ff453a; --amber: #ffd60a; --blue: #0a84ff;
+}
+html[data-theme="apple_frosted"][data-mode="dark"] .m-header,
+html[data-theme="apple_frosted"][data-mode="dark"] .m-nav { background: rgba(16,20,32,0.88); border-color: rgba(255,255,255,0.12); }
+html[data-theme="apple_frosted"][data-mode="dark"] .m-btn.primary,
+html[data-theme="apple_frosted"][data-mode="dark"] .m-fab { color: #04140a; }
+html[data-theme="vista"][data-mode="dark"] {
+  --bg: #051624; --surface: rgba(14,38,58,0.92); --surface-2: rgba(22,54,78,0.90);
+  --border: rgba(86,178,224,0.42); --border-subtle: rgba(255,255,255,0.12);
+  --text: #e8f6ff; --text-sec: #a8d4ed; --text-muted: #6ea0be;
+  --green: #38b6ff; --green-soft: rgba(56,182,255,0.18); --red: #ff6b6b; --amber: #f5b942; --blue: #38b6ff;
+}
+html[data-theme="vista"][data-mode="dark"] .m-header,
+html[data-theme="vista"][data-mode="dark"] .m-nav { background: rgba(8,28,44,0.94); color: #e8f6ff; }
+html[data-theme="vista"][data-mode="dark"] .m-btn.primary,
+html[data-theme="vista"][data-mode="dark"] .m-fab { color: #031726; }
+html[data-theme="midnight"][data-mode="light"] {
+  --bg: #eef3fb; --surface: #ffffff; --surface-2: #e4ecf8; --border: #c5d4ea; --border-subtle: rgba(12,26,51,0.08);
+  --text: #0c1a33; --text-sec: #385075; --text-muted: #647c9f; --green: #0284c7; --green-soft: rgba(2,132,199,0.13); --red: #e11d48;
+}
+html[data-theme="nord"][data-mode="light"] {
+  --bg: #e5e9f0; --surface: #ffffff; --surface-2: #eceff4; --border: #cbd3e0; --border-subtle: rgba(46,52,64,0.09);
+  --text: #2e3440; --text-sec: #4c566a; --text-muted: #6f7c93; --green: #5e81ac; --green-soft: rgba(94,129,172,0.14); --red: #bf616a;
+}
+html[data-theme="catppuccin"][data-mode="light"] {
+  --bg: #eff1f5; --surface: #ffffff; --surface-2: #dce0e8; --border: #bcc0cc; --border-subtle: rgba(76,79,105,0.09);
+  --text: #4c4f69; --text-sec: #5c5f77; --text-muted: #7c7f93; --green: #40a02b; --green-soft: rgba(64,160,43,0.13); --red: #d20f39; --blue: #1e66f5;
+}
+html[data-theme="tokyo_night"][data-mode="light"] {
+  --bg: #e1e2e7; --surface: #f5f5f7; --surface-2: #dcdde4; --border: #b8bccd; --border-subtle: rgba(52,59,88,0.09);
+  --text: #343b58; --text-sec: #565a6e; --text-muted: #7a7e94; --green: #2e7de9; --green-soft: rgba(46,125,233,0.12); --red: #f52a65;
+}
+html[data-theme="dracula"][data-mode="light"] {
+  --bg: #f5f4f8; --surface: #ffffff; --surface-2: #ebe7f5; --border: #cfc6e4; --border-subtle: rgba(40,42,54,0.09);
+  --text: #282a36; --text-sec: #4e5063; --text-muted: #74778e; --green: #1ea84f; --green-soft: rgba(30,168,79,0.13); --red: #d93838;
+}
+html[data-theme="gruvbox"][data-mode="light"] {
+  --bg: #fbf1c7; --surface: #fff9e3; --surface-2: #ebdbb2; --border: #d5c4a1; --border-subtle: rgba(60,56,54,0.10);
+  --text: #3c3836; --text-sec: #504945; --text-muted: #7c6f64; --green: #79740e; --green-soft: rgba(121,116,14,0.14); --red: #cc241d;
+}
+html[data-theme="solarized_dark"][data-mode="light"] {
+  --bg: #fdf6e3; --surface: #fffaf0; --surface-2: #eee8d5; --border: #d3cbb6; --border-subtle: rgba(7,54,66,0.10);
+  --text: #073642; --text-sec: #586e75; --text-muted: #839496; --green: #2aa198; --green-soft: rgba(42,161,152,0.14); --red: #dc322f;
+}
+html[data-theme="forest_sage"][data-mode="light"] {
+  --bg: #eef6f0; --surface: #fbfffc; --surface-2: #deebe2; --border: #b8d3c0; --border-subtle: rgba(16,38,25,0.09);
+  --text: #102619; --text-sec: #2e523c; --text-muted: #5a7f68; --green: #16a34a; --green-soft: rgba(22,163,74,0.13); --red: #e11d48;
+}
+html[data-theme="sunset_synth"][data-mode="light"] {
+  --bg: #fdf2fa; --surface: #ffffff; --surface-2: #f4dff1; --border: #e0bada; --border-subtle: rgba(42,13,54,0.09);
+  --text: #2a0d36; --text-sec: #5c2a70; --text-muted: #8a569e; --green: #db2777; --green-soft: rgba(219,39,119,0.12); --red: #e11d48;
+}
+html[data-theme="everforest"][data-mode="light"] {
+  --bg: #f4f0e4; --surface: #fdfaf2; --surface-2: #e7e0ce; --border: #cdc4ae; --border-subtle: rgba(47,56,50,0.09);
+  --text: #2f3832; --text-sec: #56635a; --text-muted: #7f8c83; --green: #6b8e23; --green-soft: rgba(107,142,35,0.14); --red: #d45b5e;
+}
+html[data-theme="rose_pine"][data-mode="light"] {
+  --bg: #faf4ed; --surface: #fffaf3; --surface-2: #eee4d9; --border: #d8cbbe; --border-subtle: rgba(87,82,121,0.09);
+  --text: #575279; --text-sec: #797593; --text-muted: #9893a5; --green: #286983; --green-soft: rgba(40,105,131,0.13); --red: #b4637a;
+}
+html[data-theme="ayu_mirage"][data-mode="light"] {
+  --bg: #f8f9fa; --surface: #ffffff; --surface-2: #e9ecf1; --border: #cfd5df; --border-subtle: rgba(39,48,63,0.09);
+  --text: #27303f; --text-sec: #535f73; --text-muted: #7a8699; --green: #d97706; --green-soft: rgba(217,119,6,0.13); --red: #e05245;
+}
+html[data-theme="espresso"][data-mode="light"] {
+  --bg: #f5efe8; --surface: #fcf8f3; --surface-2: #e6dacb; --border: #ccb8a2; --border-subtle: rgba(43,30,22,0.10);
+  --text: #2b1e16; --text-sec: #5a4435; --text-muted: #846b5a; --green: #9c6644; --green-soft: rgba(156,102,68,0.14); --red: #c24c36;
+}
+html[data-theme="cyber_mint"][data-mode="light"] {
+  --bg: #ecfbf8; --surface: #ffffff; --surface-2: #d8f4ee; --border: #9fd9cd; --border-subtle: rgba(6,38,36,0.09);
+  --text: #062624; --text-sec: #1e5753; --text-muted: #4b7d79; --green: #009c88; --green-soft: rgba(0,156,136,0.13); --red: #e11d48;
+}
+html[data-theme="slate_indigo"][data-mode="light"] {
+  --bg: #eef1fa; --surface: #ffffff; --surface-2: #e2e7f6; --border: #c3cce6; --border-subtle: rgba(25,35,68,0.09);
+  --text: #1b2442; --text-sec: #44507a; --text-muted: #6e7aa3; --green: #4f46e5; --green-soft: rgba(79,70,229,0.12); --red: #e11d48;
+}
+/* --- Existing Light Themes: Dark Mode Variants --- */
+html[data-theme="paper_sepia"][data-mode="dark"] {
+  --bg: #1e1913; --surface: #2c241b; --surface-2: #362c21; --border: #564736; --border-subtle: rgba(244,237,224,0.09);
+  --text: #f3eadc; --text-sec: #cabaa1; --text-muted: #98866d; --green: #58b384; --green-soft: rgba(88,179,132,0.16); --red: #e57a65;
+}
+html[data-theme="paper_sepia"][data-mode="dark"] .m-header,
+html[data-theme="paper_sepia"][data-mode="dark"] .m-nav { background: rgba(30,25,19,0.95); border-color: var(--border); }
+html[data-theme="ocean_breeze"][data-mode="dark"] {
+  --bg: #081824; --surface: #122c40; --surface-2: #193850; --border: #2c5574; --border-subtle: rgba(186,230,253,0.10);
+  --text: #e6f4fc; --text-sec: #9ec5df; --text-muted: #6994b3; --green: #38bdf8; --green-soft: rgba(56,189,248,0.16); --red: #fb7185;
+}
+html[data-theme="ocean_breeze"][data-mode="dark"] .m-header,
+html[data-theme="ocean_breeze"][data-mode="dark"] .m-nav { background: rgba(8,24,36,0.94); border-color: var(--border); }
+html[data-theme="warm_sand"][data-mode="dark"] {
+  --bg: #1f1b15; --surface: #2c261e; --surface-2: #383026; --border: #54493b; --border-subtle: rgba(246,241,231,0.09);
+  --text: #f5efe4; --text-sec: #cbc0ad; --text-muted: #968976; --green: #69b88d; --green-soft: rgba(105,184,141,0.16); --red: #e57c68;
+}
+
+/* --- WINDOWS 11 (FLUENT / MICA) --- */
+html[data-theme="win11"] { --radius: 12px; --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, sans-serif; }
+html[data-theme="win11"][data-mode="light"] {
+  --bg: #f3f3f3; --surface: rgba(255,255,255,0.94); --surface-2: #f8f9fc; --border: rgba(0,0,0,0.09); --border-subtle: rgba(0,0,0,0.06);
+  --text: #1b1b1b; --text-sec: #5c5c5c; --text-muted: #787878; --green: #0067c0; --green-soft: rgba(0,103,192,0.12); --red: #c42b1c; --blue: #0067c0;
+}
+html[data-theme="win11"][data-mode="dark"] {
+  --bg: #202020; --surface: #2b2b2b; --surface-2: #363636; --border: rgba(255,255,255,0.09); --border-subtle: rgba(255,255,255,0.06);
+  --text: #ffffff; --text-sec: #cfcfcf; --text-muted: #9a9a9a; --green: #60cdff; --green-soft: rgba(96,205,255,0.16); --red: #ff99a4; --blue: #60cdff;
+}
+html[data-theme="win11"][data-mode="dark"] .m-btn.primary,
+html[data-theme="win11"][data-mode="dark"] .m-fab { color: #081c28; }
+
+/* --- WINDOWS 10 (FLAT MODERN) --- */
+html[data-theme="win10"] { --radius: 2px; --font: "Segoe UI", -apple-system, sans-serif; }
+html[data-theme="win10"][data-mode="light"] {
+  --bg: #f2f2f2; --surface: #ffffff; --surface-2: #eaeaea; --border: #cccccc; --border-subtle: #dedede;
+  --text: #111111; --text-sec: #4a4a4a; --text-muted: #767676; --green: #0078d4; --green-soft: rgba(0,120,212,0.13); --red: #e81123; --blue: #0078d4;
+}
+html[data-theme="win10"][data-mode="dark"] {
+  --bg: #111111; --surface: #1f1f1f; --surface-2: #2b2b2b; --border: #3d3d3d; --border-subtle: #2c2c2c;
+  --text: #ffffff; --text-sec: #c8c8c8; --text-muted: #8a8a8a; --green: #0078d4; --green-soft: rgba(0,120,212,0.22); --red: #e81123; --blue: #3aa0f3;
+}
+html[data-theme="win10"] .m-card, html[data-theme="win10"] .m-btn, html[data-theme="win10"] .m-input, html[data-theme="win10"] .m-select { border-radius: 2px; }
+html[data-theme="win10"][data-mode="dark"] .m-btn.primary,
+html[data-theme="win10"][data-mode="dark"] .m-fab { color: #ffffff; }
+
+/* --- WINDOWS 8 (METRO TILES) --- */
+html[data-theme="win8"] { --radius: 0px; --font: "Segoe UI Light", "Segoe UI", system-ui, sans-serif; }
+html[data-theme="win8"][data-mode="light"] {
+  --bg: #f4f4f4; --surface: #ffffff; --surface-2: #eaeaea; --border: #c8c8c8; --border-subtle: #e2e2e2;
+  --text: #1b1b1b; --text-sec: #4c4c4c; --text-muted: #767676; --green: #00aba9; --green-soft: rgba(0,171,169,0.15); --red: #e51400; --blue: #1ba1e2;
+}
+html[data-theme="win8"][data-mode="dark"] {
+  --bg: #180052; --surface: #252525; --surface-2: #333333; --border: #4d4d4d; --border-subtle: #323232;
+  --text: #ffffff; --text-sec: #d4d4d4; --text-muted: #9b9b9b; --green: #00aba9; --green-soft: rgba(0,171,169,0.24); --red: #e51400; --blue: #1ba1e2;
+}
+html[data-theme="win8"] .m-header { background: #1ba1e2; color: #ffffff; border-bottom: none; }
+html[data-theme="win8"][data-mode="dark"] .m-header { background: #11003a; }
+html[data-theme="win8"] .m-header-sub, html[data-theme="win8"] .m-header .m-hdr-more, html[data-theme="win8"] .m-header .m-hdr-back { color: #ffffff; }
+html[data-theme="win8"] .m-card, html[data-theme="win8"] .m-btn, html[data-theme="win8"] .m-input, html[data-theme="win8"] .m-select, html[data-theme="win8"] .m-theme-chip { border-radius: 0px; }
+html[data-theme="win8"] .m-card { border-top: 3px solid var(--green); }
+html[data-theme="win8"] .m-btn.primary, html[data-theme="win8"] .m-fab { color: #ffffff; border-radius: 0px; }
+
+/* --- WINDOWS 7 (AERO GLASS) --- */
+html[data-theme="win7"] { --radius: 9px; --font: "Segoe UI", Tahoma, sans-serif; }
+html[data-theme="win7"][data-mode="light"] {
+  --bg: #cfe5f8; --surface: rgba(247,251,255,0.94); --surface-2: rgba(226,240,252,0.92); --border: rgba(114,166,210,0.72); --border-subtle: rgba(114,166,210,0.35);
+  --text: #0f2438; --text-sec: #2c4c6b; --text-muted: #527391; --green: #1f77c5; --green-soft: rgba(31,119,197,0.15); --red: #cc2b2b; --blue: #1f77c5;
+}
+html[data-theme="win7"][data-mode="dark"] {
+  --bg: #0b1c2e; --surface: rgba(18,42,66,0.92); --surface-2: rgba(26,56,86,0.90); --border: rgba(102,178,245,0.42); --border-subtle: rgba(148,206,255,0.14);
+  --text: #eaf4ff; --text-sec: #a8cbe8; --text-muted: #6c96ba; --green: #4da6ff; --green-soft: rgba(77,166,255,0.18); --red: #ff6b6b; --blue: #4da6ff;
+}
+html[data-theme="win7"][data-mode="light"] .m-header,
+html[data-theme="win7"][data-mode="light"] .m-nav { background: linear-gradient(180deg, rgba(228,243,255,0.94), rgba(176,216,248,0.92)); border-color: rgba(96,154,204,0.6); }
+html[data-theme="win7"][data-mode="dark"] .m-header,
+html[data-theme="win7"][data-mode="dark"] .m-nav { background: linear-gradient(180deg, rgba(28,64,100,0.95), rgba(12,32,54,0.96)); border-color: rgba(102,178,245,0.38); }
+html[data-theme="win7"] .m-btn.primary { background: linear-gradient(180deg, #74c2ff 0%, #2a8ee3 49%, #146bb8 51%, #2686d8 100%); border-color: #0e4f8c; color: #ffffff; }
+
+/* --- WINDOWS XP (LUNA) --- */
+html[data-theme="winxp"] { --radius: 6px; --font: Tahoma, "Trebuchet MS", Verdana, sans-serif; }
+html[data-theme="winxp"][data-mode="light"] {
+  --bg: #ece9d8; --surface: #ffffff; --surface-2: #f4f1e6; --border: #7f9db9; --border-subtle: #d4d0c0;
+  --text: #111111; --text-sec: #3f3d36; --text-muted: #6e6c62; --green: #3c9a2e; --green-soft: rgba(60,154,46,0.14); --red: #cc0000; --blue: #0054e3;
+}
+html[data-theme="winxp"][data-mode="dark"] {
+  --bg: #151c29; --surface: #1e2738; --surface-2: #27334a; --border: #3d5685; --border-subtle: #2b3b5a;
+  --text: #f2f5ff; --text-sec: #c2cde6; --text-muted: #8a99ba; --green: #5cb846; --green-soft: rgba(92,184,70,0.20); --red: #ff5c5c; --blue: #4d8eff;
+}
+html[data-theme="winxp"][data-mode="light"] .m-header,
+html[data-theme="winxp"][data-mode="light"] .m-nav { background: linear-gradient(180deg, #0997ff 0%, #0053ee 28%, #0042c4 100%); color: #ffffff; border-color: #00349d; }
+html[data-theme="winxp"][data-mode="dark"] .m-header,
+html[data-theme="winxp"][data-mode="dark"] .m-nav { background: linear-gradient(180deg, #2b5cb8 0%, #143680 60%, #0d255c 100%); color: #ffffff; border-color: #2b4a8c; }
+html[data-theme="winxp"] .m-header-sub, html[data-theme="winxp"] .m-nav-btn, html[data-theme="winxp"] .m-header .m-hdr-more, html[data-theme="winxp"] .m-header .m-hdr-back { color: #ffffff; }
+html[data-theme="winxp"] .m-btn.primary, html[data-theme="winxp"] .m-fab { background: linear-gradient(180deg, #5cc648 0%, #3d9a2e 48%, #2e7c21 100%); border-color: #1d5714; color: #ffffff; }
+
+/* --- WINDOWS 98 (CLASSIC 3D BEVEL) --- */
+html[data-theme="win98"] { --radius: 0px; --font: "MS Sans Serif", Tahoma, Arial, sans-serif; }
+html[data-theme="win98"][data-mode="light"] {
+  --bg: #008080; --surface: #c0c0c0; --surface-2: #dfdfdf; --border: #404040; --border-subtle: #808080;
+  --text: #000000; --text-sec: #222222; --text-muted: #444444; --green: #000080; --green-soft: rgba(0,0,128,0.14); --red: #aa0000; --blue: #000080;
+}
+html[data-theme="win98"][data-mode="dark"] {
+  --bg: #082929; --surface: #2d3035; --surface-2: #383c42; --border: #5a5f68; --border-subtle: #3e4249;
+  --text: #f0f2f0; --text-sec: #c5c8cc; --text-muted: #8c9199; --green: #20b2aa; --green-soft: rgba(32,178,170,0.22); --red: #ff6666; --blue: #55b6ff;
+}
+html[data-theme="win98"] .m-header { background: linear-gradient(90deg, #000080 0%, #1084d0 100%); color: #ffffff; border-bottom: 2px solid #404040; }
+html[data-theme="win98"][data-mode="dark"] .m-header { background: linear-gradient(90deg, #004e4e 0%, #008080 100%); border-bottom: 2px solid #101114; }
+html[data-theme="win98"] .m-header-sub, html[data-theme="win98"] .m-header .m-hdr-more, html[data-theme="win98"] .m-header .m-hdr-back { color: #ffffff; }
+html[data-theme="win98"] .m-card, html[data-theme="win98"] .m-btn, html[data-theme="win98"] .m-input, html[data-theme="win98"] .m-select, html[data-theme="win98"] .m-theme-chip { border-radius: 0px; }
+html[data-theme="win98"][data-mode="light"] .m-card,
+html[data-theme="win98"][data-mode="light"] .m-btn { border: 2px solid; border-color: #ffffff #404040 #404040 #ffffff; }
+html[data-theme="win98"][data-mode="light"] .m-input,
+html[data-theme="win98"][data-mode="light"] .m-select { background: #ffffff; color: #000000; border: 2px solid; border-color: #404040 #ffffff #ffffff #404040; }
+html[data-theme="win98"][data-mode="dark"] .m-card,
+html[data-theme="win98"][data-mode="dark"] .m-btn { border: 2px solid; border-color: #5a5f68 #101114 #101114 #5a5f68; }
+html[data-theme="win98"][data-mode="light"] .m-btn.primary, html[data-theme="win98"][data-mode="light"] .m-fab { background: #000080; color: #ffffff; border-radius: 0px; }
+html[data-theme="win98"][data-mode="dark"] .m-btn.primary, html[data-theme="win98"][data-mode="dark"] .m-fab { background: #008080; color: #ffffff; border-radius: 0px; }
