@@ -142,7 +142,7 @@
           id: "features", title: "Inbox Features & Privacy", desc: "Control remote images, HTML display, threads & offline caching.",
           fields: [
             { key: "email_auto_images", mobileKey: "mail_auto_images", type: "toggle", label: "Auto-load remote images in HTML emails", help: "Off by default to block tracking pixels; turn ON so newsletters look right automatically.", defaultDesk: "false", defaultMob: "0" },
-            { key: "email_cache_local", mobileKey: "mail_save_local", type: "toggle", label: "Save mail locally on this device", help: "Instant offline load (headers & recent bodies, never uploaded to sync server).", defaultDesk: "true", defaultMob: "1" },
+            { key: "mail_local_store", mobileKey: "mail_save_local", type: "toggle", label: "Save mail locally on this device (reduces delay)", help: "Stores cached headers/bodies locally (OFF by default; never uploaded to sync server). Risk: unencrypted local cache on disk/browser storage until cleared.", defaultDesk: "false", defaultMob: "0" },
             { key: "mail_prefer_html", type: "toggle", label: "Prefer rich HTML reader over plain text", defaultDesk: "true", defaultMob: "1" },
             { key: "mail_thread_view", type: "toggle", label: "Group replies into conversation threads", defaultDesk: "true", defaultMob: "1" },
           ],

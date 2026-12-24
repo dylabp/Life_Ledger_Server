@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.16.0",
+        "date": "2026-12-24",
+        "channel": "release",
+        "title": "Server v4.16.0 — Bundle Mobile PWA v6.16.0 (Local Mail Cache Risks & E2EE Plaid Key/Bank Sync)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.16.0 (/m/) with clear Local Mail Storage risk disclosures and opt-in E2EE Plaid key & bank enrollment sync (client-side AES-256-GCM only; server never sees plaintext keys or tokens).",
+            "Paired with Finance_manager v6.16.0.",
+        ],
+    },
+    {
         "version": "4.15.2",
         "date": "2026-12-24",
         "channel": "release",

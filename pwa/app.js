@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.15.2";
+  const PWA_VERSION = "6.16.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1418,6 +1418,9 @@
           return false;
         }
         state.snapshot = m.merged;
+        if (isMobilePlaidSyncEnabled() || getMobileSetting("plaid_sync_keys_e2ee", "0") === "true") {
+          try { const rb = _getMobileSnapSetting(dec, "plaid_e2ee_bundle"); if (rb) mergeMobilePlaidSyncBundle(JSON.parse(rb)); } catch {}
+        }
         state.localRev = remoteRev;
         await saveEncryptedLocalSnapshot();
         pushSyncChangeLog({ remoteRev, localRev: prevLocalRev, action: "auto_merged", summary: m.summary, overrides: m.importantOverrides });
@@ -1448,6 +1451,9 @@
         state.versionWarning = "";
       }
       state.snapshot = dec;
+      if (isMobilePlaidSyncEnabled() || _getMobileSnapSetting(dec, "plaid_sync_keys_e2ee") === "true" || _getMobileSnapSetting(dec, "plaid_sync_keys_e2ee") === "1") {
+        try { const rb = _getMobileSnapSetting(dec, "plaid_e2ee_bundle"); if (rb) mergeMobilePlaidSyncBundle(JSON.parse(rb)); } catch {}
+      }
       state.localRev = remoteRev;
       state.dirty = false;
       await clearPendingOps();
@@ -1483,6 +1489,15 @@
         baseRev = Number(latest.latest_rev || 0);
       }
       const nextRev = baseRev + 1;
+      if (isMobilePlaidSyncEnabled()) {
+        setMobileSetting("plaid_e2ee_bundle", JSON.stringify(buildMobilePlaidSyncBundle()));
+      } else {
+        const sArr = state.snapshot && state.snapshot.tables && state.snapshot.tables.settings;
+        if (Array.isArray(sArr)) {
+          const ix = sArr.findIndex((r) => r && r.key === "plaid_e2ee_bundle");
+          if (ix >= 0) sArr.splice(ix, 1);
+        }
+      }
       const enc = await Crypto.encryptBlob(state.snapshot, { user_id: state.auth.user_id, blob_type: "snapshot", rev: nextRev });
       const res = await api("/sync/v1/blobs", {
         method: "POST",
@@ -2142,6 +2157,45 @@
   }
   function saveMobilePlaidEnrs(list) {
     try { localStorage.setItem("ll_m_plaid_enrs", JSON.stringify(list || [])); } catch {}
+  }
+  function isMobilePlaidSyncEnabled() {
+    return getMobileSetting("plaid_sync_keys_e2ee", "0") === "1" || getMobileSetting("plaid_sync_keys_e2ee", "0") === "true";
+  }
+  function buildMobilePlaidSyncBundle() {
+    const cfg = getMobilePlaidCfg();
+    return {
+      v: 1,
+      updated_at: new Date().toISOString(),
+      client_id: cfg.client_id || "",
+      secret: cfg.secret || "",
+      env: cfg.env || "production",
+      enrollments: getMobilePlaidEnrs(),
+    };
+  }
+  function mergeMobilePlaidSyncBundle(bundle) {
+    if (!bundle || typeof bundle !== "object") return false;
+    let changed = false;
+    const curCfg = getMobilePlaidCfg();
+    if ((!curCfg.client_id && bundle.client_id) || (!curCfg.secret && bundle.secret)) {
+      saveMobilePlaidCfg({
+        client_id: curCfg.client_id || bundle.client_id || "",
+        secret: curCfg.secret || bundle.secret || "",
+        env: curCfg.client_id ? curCfg.env : (bundle.env || "production"),
+      });
+      changed = true;
+    }
+    const curEnrs = getMobilePlaidEnrs();
+    const remEnrs = Array.isArray(bundle.enrollments) ? bundle.enrollments : [];
+    for (const re of remEnrs) {
+      if (!re || !re.access_token) continue;
+      const dup = curEnrs.some((x) => x.access_token === re.access_token || (re.item_id && x.item_id === re.item_id));
+      if (!dup) {
+        curEnrs.push(re);
+        changed = true;
+      }
+    }
+    if (changed) saveMobilePlaidEnrs(curEnrs);
+    return changed;
   }
   async function fetchMobilePlaidProxyConfig() {
     try {
@@ -10038,6 +10092,13 @@
               <button type="submit" class="m-btn primary sm">Save Keys Locally</button>
               ${hasOwnKeys ? `<button type="button" class="m-btn sm" id="btn-m-plaid-clear-keys" style="color:#f87171">Clear Keys</button>` : ""}
             </div>
+            <div class="m-banner warn" style="font-size:11.5px;margin-top:4px;line-height:1.4">
+              <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px">
+                <input type="checkbox" class="m-row-check" id="chk-m-plaid-sync-e2ee" ${isMobilePlaidSyncEnabled() ? "checked" : ""} />
+                <span><strong>Sync Plaid keys &amp; banks via E2EE (OFF by default)</strong></span>
+              </label>
+              <div style="margin-top:4px">Encrypted client-side (AES-256-GCM) inside your sync snapshot so Desktop &amp; Mobile share added banks automatically. <strong>Risk:</strong> anyone who unlocks your E2EE vault can access these Plaid API keys &amp; bank read tokens.</div>
+            </div>
           </form>
         </details>
         ${plEnrs.length ? plEnrs.map((e, ei) => {
@@ -10491,7 +10552,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "4.15.2",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "4.16.0",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
@@ -11425,7 +11486,8 @@
           <summary><span>⚙ Mail Options (Cache &amp; Images)</span><span class="m-pill neutral">▾</span></summary>
           <div class="m-details-body">
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="mail_auto_images" ${autoImgs ? "checked" : ""} /><span><strong>Auto-load remote images</strong> in HTML mail (makes emails look right; senders may detect opens)</span></label>
-            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="mail_save_local" ${cacheOn ? "checked" : ""} /><span><strong>Save mail locally on this phone</strong> (instant loading, never uploaded to sync server; max 80 headers/folder &amp; 25 bodies)</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="mail_save_local" ${cacheOn ? "checked" : ""} /><span><strong>Save mail locally on this phone</strong> (instant loading to reduce delay, never uploaded to sync server; max 80 headers/folder &amp; 25 bodies)</span></label>
+            ${cacheOn ? `<div class="m-banner warn" style="font-size:11px;line-height:1.4">⚠ <strong>Local Storage Risks:</strong> Cached emails sit unencrypted in browser <code>localStorage</code> until cleared, use device storage, and may be evicted by Safari if not installed to Home Screen.</div>` : ""}
             <button type="button" class="m-btn sm" id="btn-m-mail-clear-cache" style="width:100%">🗑 Clear Local Mail Cache (${cacheStats.listsCnt} hdr / ${cacheStats.bodyCnt} body)</button>
           </div>
         </details>
@@ -11984,6 +12046,12 @@
     analytics: "analytics",
   };
   const _mFwAutoSeenThisSession = new Set();
+
+  function _getMobileSnapSetting(snap, key) {
+    const arr = snap && snap.tables && Array.isArray(snap.tables.settings) ? snap.tables.settings : [];
+    const hit = arr.find((r) => r && r.key === key);
+    return hit ? String(hit.value || "") : "";
+  }
 
   function getMobileSetting(key, fallback = "") {
     const row = tbl("settings").find((r) => r && r.key === key);
@@ -13870,6 +13938,16 @@
     const mUpdBranch = document.getElementById("sel-m-upd-branch");
     if (mUpdBranch) mUpdBranch.onchange = () => { savePref("upd_branch", mUpdBranch.value); state.ghUpdateInfo = null; checkMobileUpdatesFull({ checkGithub: true }); };
     const mRegForm = document.getElementById("m-region-form");
+    const mPlSyncChk = document.getElementById("chk-m-plaid-sync-e2ee");
+    if (mPlSyncChk) mPlSyncChk.onchange = async () => {
+      setMobileSetting("plaid_sync_keys_e2ee", mPlSyncChk.checked ? "1" : "0");
+      if (mPlSyncChk.checked) setMobileSetting("plaid_e2ee_bundle", JSON.stringify(buildMobilePlaidSyncBundle()));
+      else {
+        const sArr = state.snapshot && state.snapshot.tables && state.snapshot.tables.settings;
+        if (Array.isArray(sArr)) { const ix = sArr.findIndex((r) => r && r.key === "plaid_e2ee_bundle"); if (ix >= 0) sArr.splice(ix, 1); }
+      }
+      await commitLocalEdit(mPlSyncChk.checked ? "Plaid E2EE sync ON (encrypted client-side) ✓" : "Plaid E2EE sync OFF — keys stay local.");
+    };
     ["chk-m-fw-autoprompt", "chk-m-adv-fw-auto"].forEach((id) => {
       const cb = document.getElementById(id);
       if (cb) cb.onchange = async () => {
