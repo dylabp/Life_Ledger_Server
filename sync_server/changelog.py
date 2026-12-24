@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.15.1",
+        "date": "2026-12-24",
+        "channel": "release",
+        "title": "Patch v4.15.1 — Bundle Mobile PWA v6.15.1 (All 26 Feature Wizards & Non-Destructive Auto-Prompts)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.15.1 (/m/) with all 26 dedicated multi-step feature wizards, first-visit walkthrough auto-prompts for existing accounts (setup_v2_done_*), global disable toggle in Advanced, and guaranteed zero data overwrite.",
+            "Paired with Finance_manager v6.15.1.",
+        ],
+    },
+    {
         "version": "4.15.0",
         "date": "2026-12-24",
         "channel": "release",

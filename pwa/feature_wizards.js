@@ -72,6 +72,8 @@
     { id: "everything", label: "Everything On", icon: "🚀", sections: ["finance", "bank_sync", "mail", "checkin", "medications", "gig", "workouts", "disc_golf", "shopping", "school", "household", "vault", "lockdown", "sync", "appearance"] },
   ];
 
+  const WIZARD_VERSION = "2";
+
   function secKeys(id) {
     return {
       enabled: `sec_${id}_enabled`,
@@ -81,7 +83,7 @@
       remind: `sec_${id}_remind`,
       remindTime: `sec_${id}_remind_time`,
       quietRespect: `sec_${id}_quiet_respect`,
-      done: `setup_done_${id}`,
+      done: `setup_v${WIZARD_VERSION}_done_${id}`,
     };
   }
 
@@ -641,6 +643,247 @@
       ],
     },
     {
+      id: "bills",
+      icon: "↻",
+      title: "Bills & Subscriptions",
+      subtitle: "Variable bill averaging, renewal alerts, Pay-in-4 display, layout & colors.",
+      platforms: ["desktop", "mobile"],
+      flag: "setup_v2_done_bills",
+      defaultLayout: "compact_list",
+      defaultAccent: "#f59e0b",
+      steps: [
+        { id: "core", title: "Bill Style", desc: "Choose how fixed and variable bills behave.", fields: [
+          { key: "sec_bills_enabled", type: "toggle", label: "Enable Bills & Subscriptions tracking", defaultDesk: "true", defaultMob: "1" },
+          { key: "variable_bills_avg", type: "toggle", label: "Show rolling average on variable bills (electric, gas, water)", defaultDesk: "true", defaultMob: "1" },
+        ]},
+        makeStyleStep("bills", "compact_list", "#f59e0b"),
+        { id: "features", title: "Tracking Options", desc: "Auto-deduct & installment settings.", fields: [
+          { key: "auto_process_subscriptions", type: "toggle", label: "Auto-log recurring charges when due date passes", defaultDesk: "false", defaultMob: "0" },
+          { key: "bills_show_annual_total", type: "toggle", label: "Show annualized total cost per subscription", defaultDesk: "true", defaultMob: "1" },
+        ]},
+        makeReminderStep("bills", true, "09:00", [
+          { key: "bills_due_lead_days", type: "select", label: "Alert lead time before due date", defaultDesk: "3", defaultMob: "3", options: [["0", "Day due"], ["1", "1 day before"], ["3", "3 days before"], ["7", "1 week before"]] },
+        ]),
+        { id: "integrations", title: "Check-In & Budget", desc: "Surface upcoming bills where you look daily.", fields: [
+          { key: "checkin_include_bills", type: "toggle", label: "Show upcoming bills inside Daily Check-In", defaultDesk: "true", defaultMob: "1" },
+        ]},
+      ],
+    },
+    {
+      id: "goals",
+      icon: "🎯",
+      title: "Savings & Debt Goals",
+      subtitle: "Progress display, linked accounts, milestone alerts, layout & colors.",
+      platforms: ["desktop", "mobile"],
+      flag: "setup_v2_done_goals",
+      defaultLayout: "airy_cards",
+      defaultAccent: "#00c805",
+      steps: [
+        { id: "core", title: "Goal Mode", desc: "Customize how goals calculate progress.", fields: [
+          { key: "sec_goals_enabled", type: "toggle", label: "Enable Goals tracking", defaultDesk: "true", defaultMob: "1" },
+          { key: "finance_link_goals", type: "toggle", label: "Link goals directly to live account balances", defaultDesk: "true", defaultMob: "1" },
+        ]},
+        makeStyleStep("goals", "airy_cards", "#00c805"),
+        { id: "features", title: "Milestones", desc: "Display options for payoff & savings goals.", fields: [
+          { key: "goals_show_eta", type: "toggle", label: "Show estimated completion date / monthly pace", defaultDesk: "true", defaultMob: "1" },
+          { key: "goals_show_pct", type: "toggle", label: "Show percentage bars on goal cards", defaultDesk: "true", defaultMob: "1" },
+        ]},
+        makeReminderStep("goals", false, "10:00"),
+      ],
+    },
+    {
+      id: "investments",
+      icon: "📈",
+      title: "Investments & Retirement",
+      subtitle: "401k, IRA, Roth & brokerage display, net-worth integration, layout & colors.",
+      platforms: ["desktop", "mobile"],
+      flag: "setup_v2_done_investments",
+      defaultLayout: "data_grid",
+      defaultAccent: "#14b8a6",
+      steps: [
+        { id: "core", title: "Portfolio Setup", desc: "Choose how investments integrate with your finances.", fields: [
+          { key: "sec_investments_enabled", type: "toggle", label: "Enable Investments, 401k & IRA tracking", defaultDesk: "true", defaultMob: "1" },
+          { key: "finance_track_investments", type: "toggle", label: "Include retirement & brokerage in total Net Worth", defaultDesk: "true", defaultMob: "1" },
+        ]},
+        makeStyleStep("investments", "data_grid", "#14b8a6"),
+        { id: "features", title: "Display Preferences", desc: "Contribution tracking & gain/loss details.", fields: [
+          { key: "inv_show_cost_basis", type: "toggle", label: "Show cost basis & unrealized gain/loss", defaultDesk: "true", defaultMob: "1" },
+          { key: "inv_track_ira_cap", type: "toggle", label: "Track annual IRA / 401k contribution progress", defaultDesk: "true", defaultMob: "1" },
+        ]},
+        makeReminderStep("investments", false, "16:30"),
+      ],
+    },
+    {
+      id: "taxes",
+      icon: "🧾",
+      title: "Paystubs & Taxes",
+      subtitle: "W-2/1099 tracking, tax season indicator, mileage rollup, layout & colors.",
+      platforms: ["desktop"],
+      flag: "setup_v2_done_taxes",
+      defaultLayout: "data_grid",
+      defaultAccent: "#64748b",
+      steps: [
+        { id: "core", title: "Tax Profile", desc: "Match your primary income & filing style.", fields: [
+          { key: "sec_taxes_enabled", type: "toggle", label: "Enable Paystubs & Tax Center", defaultDesk: "true" },
+          { key: "tax_filing_profile", type: "select", label: "Income profile", defaultDesk: "mixed", options: [["w2", "W-2 Employee"], ["1099", "1099 / Gig / Self-Employed"], ["mixed", "Mixed W-2 + 1099"]] },
+        ]},
+        makeStyleStep("taxes", "data_grid", "#64748b"),
+        { id: "features", title: "Tax Helpers", desc: "Year-round estimate & deduction flags.", fields: [
+          { key: "gig_feed_tax_center", type: "toggle", label: "Roll gig mileage & 1099 earnings into Tax Center", defaultDesk: "true" },
+          { key: "tax_season_banner", type: "toggle", label: "Highlight Tax Center during tax season", defaultDesk: "true" },
+        ]},
+        makeReminderStep("taxes", false, "09:00"),
+      ],
+    },
+    {
+      id: "credit",
+      icon: "📊",
+      title: "Credit Score & Monitoring",
+      subtitle: "Score tracking, utilization warnings, layout & colors.",
+      platforms: ["desktop", "mobile"],
+      flag: "setup_v2_done_credit",
+      defaultLayout: "airy_cards",
+      defaultAccent: "#3b82f6",
+      steps: [
+        { id: "core", title: "Tracking Mode", desc: "Manual log or optional experimental monitoring hook.", fields: [
+          { key: "sec_credit_enabled", type: "toggle", label: "Enable Credit Score tracking", defaultDesk: "true", defaultMob: "1" },
+          { key: "show_credit_utilization", type: "toggle", label: "Show credit utilization gauges & tips", defaultDesk: "true", defaultMob: "1" },
+        ]},
+        makeStyleStep("credit", "airy_cards", "#3b82f6"),
+        { id: "features", title: "Thresholds", desc: "Alert before utilization hurts your score.", fields: [
+          { key: "credit_util_warn_pct", type: "select", label: "Warn when card utilization exceeds", defaultDesk: "30", defaultMob: "30", options: [["10", "10%"], ["20", "20%"], ["30", "30% (recommended)"], ["50", "50%"]] },
+        ]},
+        makeReminderStep("credit", false, "10:00"),
+      ],
+    },
+    {
+      id: "running",
+      icon: "🏃",
+      title: "Running Log",
+      subtitle: "Standalone distance/pace preferences, shoes/PRs, layout, colors & CSV imports.",
+      platforms: ["desktop", "mobile"],
+      flag: "setup_v2_done_running",
+      defaultLayout: "data_grid",
+      defaultAccent: "#0ea5e9",
+      steps: [
+        { id: "core", title: "Units & Placement", desc: "Independent settings for your Running Log.", fields: [
+          { key: "sec_running_enabled", type: "toggle", label: "Enable Running Log", defaultDesk: "true", defaultMob: "1" },
+          { key: "distance_unit", type: "select", label: "Distance unit", defaultDesk: "mi", defaultMob: "mi", options: [["mi", "Miles (mi)"], ["km", "Kilometers (km)"]] },
+        ]},
+        makeStyleStep("running", "data_grid", "#0ea5e9"),
+        { id: "features", title: "Stats & Pace", desc: "Choose running metrics displayed on cards.", fields: [
+          { key: "running_show_pace", type: "toggle", label: "Show average pace & splits", defaultDesk: "true", defaultMob: "1" },
+          { key: "running_track_prs", type: "toggle", label: "Highlight 5K / 10K / distance PRs", defaultDesk: "true", defaultMob: "1" },
+        ]},
+        makeReminderStep("running", false, "07:00"),
+      ],
+    },
+    {
+      id: "calendar",
+      icon: "📅",
+      title: "Calendar & Planner",
+      subtitle: "Week start, shown event types (bills, shifts, meds, school), layout & colors.",
+      platforms: ["desktop", "mobile"],
+      flag: "setup_v2_done_calendar",
+      defaultLayout: "airy_cards",
+      defaultAccent: "#3b82f6",
+      steps: [
+        { id: "core", title: "Calendar Defaults", desc: "Choose how weeks and days line up.", fields: [
+          { key: "sec_calendar_enabled", type: "toggle", label: "Enable Calendar & Weekly Planner", defaultDesk: "true", defaultMob: "1" },
+          { key: "week_start", type: "select", label: "First day of week", defaultDesk: "sunday", defaultMob: "sunday", options: [["sunday", "Sunday"], ["monday", "Monday"]] },
+        ]},
+        makeStyleStep("calendar", "airy_cards", "#3b82f6"),
+        { id: "features", title: "Visible Event Layers", desc: "Pick what appears on your calendar.", fields: [
+          { key: "cal_show_bills", type: "toggle", label: "Show upcoming bills & subscriptions", defaultDesk: "true", defaultMob: "1" },
+          { key: "cal_show_shifts", type: "toggle", label: "Show work shifts & gig days", defaultDesk: "true", defaultMob: "1" },
+          { key: "cal_show_school", type: "toggle", label: "Show assignment due dates", defaultDesk: "true", defaultMob: "1" },
+          { key: "cal_show_workouts", type: "toggle", label: "Show workouts & runs", defaultDesk: "true", defaultMob: "1" },
+        ]},
+        makeReminderStep("calendar", false, "08:00"),
+      ],
+    },
+    {
+      id: "routines",
+      icon: "☑",
+      title: "Routines, Tasks & Reminders",
+      subtitle: "Streaks, morning/evening routine grouping, layout, colors & alerts.",
+      platforms: ["desktop", "mobile"],
+      flag: "setup_v2_done_routines",
+      defaultLayout: "compact_list",
+      defaultAccent: "#14b8a6",
+      steps: [
+        { id: "core", title: "Routine Style", desc: "Organize tasks and daily habits.", fields: [
+          { key: "sec_routines_enabled", type: "toggle", label: "Enable Routines, Tasks & Reminders", defaultDesk: "true", defaultMob: "1" },
+          { key: "routines_show_streaks", type: "toggle", label: "Track completion streaks", defaultDesk: "true", defaultMob: "1" },
+        ]},
+        makeStyleStep("routines", "compact_list", "#14b8a6"),
+        { id: "features", title: "Completion Behavior", desc: "Control auto-reset and sorting.", fields: [
+          { key: "routines_hide_done", type: "toggle", label: "Collapse completed items until tomorrow", defaultDesk: "true", defaultMob: "1" },
+        ]},
+        makeReminderStep("routines", true, "08:30"),
+      ],
+    },
+    {
+      id: "notes",
+      icon: "📝",
+      title: "Notes & Folders",
+      subtitle: "Default folder view, account linking, layout & colors.",
+      platforms: ["desktop"],
+      flag: "setup_v2_done_notes",
+      defaultLayout: "airy_cards",
+      defaultAccent: "#eab308",
+      steps: [
+        { id: "core", title: "Note Style", desc: "Keep notes clean and easy to search.", fields: [
+          { key: "sec_notes_enabled", type: "toggle", label: "Enable Notes", defaultDesk: "true" },
+          { key: "notes_allow_account_links", type: "toggle", label: "Allow linking notes to accounts", defaultDesk: "true" },
+        ]},
+        makeStyleStep("notes", "airy_cards", "#eab308"),
+        { id: "features", title: "Editor Options", desc: "Compact list vs. preview cards.", fields: [
+          { key: "notes_show_previews", type: "toggle", label: "Show text preview snippet on note cards", defaultDesk: "true" },
+        ]},
+      ],
+    },
+    {
+      id: "vehicles",
+      icon: "🚘",
+      title: "Vehicles & Maintenance",
+      subtitle: "Odometer tracking, service reminders, gig integration, layout & colors.",
+      platforms: ["desktop", "mobile"],
+      flag: "setup_v2_done_vehicles",
+      defaultLayout: "airy_cards",
+      defaultAccent: "#f97316",
+      steps: [
+        { id: "core", title: "Vehicle Defaults", desc: "Track oil changes, tires, registration & mileage.", fields: [
+          { key: "sec_vehicles_enabled", type: "toggle", label: "Enable Vehicles & Maintenance", defaultDesk: "true", defaultMob: "1" },
+          { key: "distance_unit", type: "select", label: "Odometer unit", defaultDesk: "mi", defaultMob: "mi", options: [["mi", "Miles (mi)"], ["km", "Kilometers (km)"]] },
+        ]},
+        makeStyleStep("vehicles", "airy_cards", "#f97316"),
+        { id: "features", title: "Service Tracking", desc: "Keep maintenance logs linked cleanly.", fields: [
+          { key: "gig_link_vehicle", type: "toggle", label: "Update odometer from gig driving logs", defaultDesk: "true", defaultMob: "1" },
+        ]},
+        makeReminderStep("vehicles", true, "10:00"),
+      ],
+    },
+    {
+      id: "analytics",
+      icon: "💽",
+      title: "My Data, Storage & Analytics",
+      subtitle: "Storage breakdown, chart density, backup reminders, layout & colors.",
+      platforms: ["desktop", "mobile"],
+      flag: "setup_v2_done_analytics",
+      defaultLayout: "data_grid",
+      defaultAccent: "#a855f7",
+      steps: [
+        { id: "core", title: "Analytics View", desc: "Choose how detailed storage & data reports appear.", fields: [
+          { key: "analytics_show_empty_tables", type: "toggle", label: "Show empty tables in storage breakdown", defaultDesk: "false", defaultMob: "0" },
+        ]},
+        makeStyleStep("analytics", "data_grid", "#a855f7"),
+        makeReminderStep("analytics", true, "12:00", [
+          { key: "backup_remind_days", type: "select", label: "Offline backup reminder interval", defaultDesk: "14", defaultMob: "14", options: [["7", "Every 7 days"], ["14", "Every 14 days"], ["30", "Every 30 days"], ["0", "Mute reminders"]] },
+        ]),
+      ],
+    },
+    {
       id: "appearance",
       icon: "🎨",
       title: "Appearance & Global Look",
@@ -674,8 +917,19 @@
   function isDone(id, settingsGetter) {
     const w = getWizard(id);
     if (!w) return true;
-    const v = settingsGetter ? settingsGetter(w.flag) : "";
+    const sk = secKeys(id);
+    const v = settingsGetter ? settingsGetter(sk.done) : "";
     return v === "1" || v === "true" || v === true;
+  }
+  function markAllDonePatch(platform) {
+    const out = {};
+    listWizards(platform).forEach((w) => { out[secKeys(w.id).done] = "1"; });
+    return out;
+  }
+  function resetAllDonePatch(platform) {
+    const out = {};
+    listWizards(platform).forEach((w) => { out[secKeys(w.id).done] = "0"; });
+    return out;
   }
 
   function esc(s) {
@@ -695,9 +949,10 @@
         <div class="m-card m-fw-banner">
           <div class="m-card-title"><span>${esc(w.icon)} Set Up ${esc(w.title)}</span><span class="m-pill blue">${w.steps.length}-step</span></div>
           <div class="m-muted" style="font-size:12px;line-height:1.4">${esc(blankHint || w.subtitle)}</div>
+          <div class="m-muted" style="font-size:11px;color:var(--green,#00c805)">✓ Never overwrites or deletes your existing data.</div>
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" data-fw-open="${esc(w.id)}">✨ Guided Setup</button>
-            <button type="button" class="m-btn sm" data-fw-skip="${esc(w.id)}">Use Defaults</button>
+            <button type="button" class="m-btn sm" data-fw-skip="${esc(w.id)}">Don't Ask Again</button>
           </div>
         </div>
       `;
@@ -707,11 +962,11 @@
         <div class="fw-banner-row">
           <div class="fw-banner-copy">
             <div class="fw-banner-title">${esc(w.icon)} Interactive Setup: ${esc(w.title)} <span class="badge badge-blue">${w.steps.length} quick steps</span></div>
-            <div class="muted fw-banner-sub">${esc(blankHint || w.subtitle)}</div>
+            <div class="muted fw-banner-sub">${esc(blankHint || w.subtitle)} <strong style="color:var(--green,#00c805)">✓ Safe — never overwrites existing data.</strong></div>
           </div>
           <div class="fw-banner-btns">
             <button type="button" class="btn btn-primary btn-sm" data-fw-open="${esc(w.id)}">✨ Start Guided Setup</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-fw-skip="${esc(w.id)}">Skip / Use Defaults</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-fw-skip="${esc(w.id)}">Don't Ask Again</button>
           </div>
         </div>
       </div>
@@ -826,7 +1081,7 @@
       if (f.type === "toggle") out[k] = input.checked ? (isMobile ? "1" : "true") : (isMobile ? "0" : "false");
       else out[k] = String(input.value || "");
     });
-    out[w.flag] = "1";
+    out[secKeys(id).done] = "1";
     return out;
   }
 
@@ -865,6 +1120,7 @@
   }
 
   root.LifeLedgerFeatureWizards = {
+    WIZARD_VERSION,
     SECTION_LAYOUTS,
     SECTION_DENSITIES,
     ACCENT_SWATCHES,
@@ -876,6 +1132,8 @@
     getWizard,
     listWizards,
     isDone,
+    markAllDonePatch,
+    resetAllDonePatch,
     getLayoutLabel,
     renderBannerHtml,
     renderFieldHtml,

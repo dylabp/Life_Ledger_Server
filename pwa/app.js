@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.15.0";
+  const PWA_VERSION = "6.15.1";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -10330,6 +10330,11 @@
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="confirm_delete" ${readPref("confirm_delete", "1") === "1" ? "checked" : ""} /><span>Confirm before deleting items</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom navigation bar</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_fab" ${readPref("hide_fab", "0") === "1" ? "checked" : ""} /><span>Hide floating + quick-add button</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-adv-fw-auto" ${getMobileSetting("wizard_auto_prompt_enabled", "1") !== "0" ? "checked" : ""} /><span>Auto-prompt Guided Setup on first visit to each feature</span></label>
+          <div class="m-btn-row" style="margin-top:4px">
+            <button type="button" class="m-btn sm" id="btn-m-adv-fw-mark">✓ Mark All Seen</button>
+            <button type="button" class="m-btn sm" id="btn-m-adv-fw-reset">↻ Reset Walkthroughs</button>
+          </div>
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>💵 Display, Numbers &amp; Privacy</span></div>
@@ -10377,8 +10382,13 @@
       return `
         <div class="m-card" style="border-left:4px solid var(--green)">
           <div class="m-card-title"><span>🧭 Full Guided Setup Studio</span><span class="m-pill green">${doneCnt}/${ws.length} ready</span></div>
-          <div class="m-muted" style="font-size:12px">Interactive 6-step walkthrough: choose your sections, region &amp; units, global look &amp; focus level, reminders, and per-section layouts &amp; colors.</div>
+          <div class="m-muted" style="font-size:12px">Interactive 6-step walkthrough: choose your sections, region &amp; units, global look &amp; focus level, reminders, and per-section layouts &amp; colors. <strong>Never overwrites existing data.</strong></div>
           <button type="button" class="m-btn primary" id="btn-m-launch-studio">✨ Launch Full Setup Tour</button>
+          <label class="m-toggle-row" style="padding:2px 0;min-height:auto;font-size:12px"><input type="checkbox" class="m-row-check" id="chk-m-fw-autoprompt" ${getMobileSetting("wizard_auto_prompt_enabled", "1") !== "0" ? "checked" : ""} /><span>Auto-prompt walkthrough on first visit to each feature</span></label>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn sm" id="btn-m-fw-mark-all">✓ Mark All Seen</button>
+            <button type="button" class="m-btn sm" id="btn-m-fw-reset-all">↻ Reset Walkthroughs</button>
+          </div>
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>🌍 Region, Locale &amp; Units</span></div>
@@ -10481,11 +10491,11 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "4.15.0",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "4.15.1",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
-        getWizardDone: (id) => getMobileSetting(`setup_done_${id}`) === "1",
+        getWizardDone: (id) => (window.LifeLedgerFeatureWizards ? window.LifeLedgerFeatureWizards.isDone(id, getMobileSetting) : false),
       });
     }
 
@@ -11947,15 +11957,25 @@
   const MOBILE_TAB_TO_WIZARD = {
     mail: "mail",
     money: "finance",
-    bills: "finance",
-    goals: "finance",
+    bills: "bills",
+    goals: "goals",
+    invest: "investments",
+    credit: "credit",
     checkin: "checkin",
     meds: "medications",
     work: "gig",
     workouts: "workouts",
     shopping: "shopping",
     school: "school",
+    calendar: "calendar",
+    planner: "calendar",
+    routines: "routines",
+    tasks: "routines",
+    vehicles: "vehicles",
+    mydata: "analytics",
+    analytics: "analytics",
   };
+  const _mFwAutoSeenThisSession = new Set();
 
   function getMobileSetting(key, fallback = "") {
     const row = tbl("settings").find((r) => r && r.key === key);
@@ -11975,7 +11995,7 @@
 
   function getActiveMobileWizardId(t) {
     if (t && t.startsWith("dg_")) return "disc_golf";
-    if (t && t.startsWith("run_")) return "workouts";
+    if (t && t.startsWith("run_")) return "running";
     if (t === "more" && state.moreSub === "bank_sync") return "bank_sync";
     if (t === "more" && state.moreSub === "gig_work") return "gig";
     if (t === "more" && state.moreSub === "notifications") return "checkin";
@@ -11986,8 +12006,8 @@
     const FW = window.LifeLedgerFeatureWizards;
     const w = FW && FW.getWizard(featureId);
     if (!w) return;
-    setMobileSetting(w.flag, "1");
-    await commitLocalEdit(`${w.title} skipped — defaults kept ✓`);
+    setMobileSetting(FW.secKeys(featureId).done, "1");
+    await commitLocalEdit(`${w.title} — won't ask again ✓`);
   }
 
   function wireMobileInteractivePickers(rootEl, draft, onChange) {
@@ -12015,7 +12035,7 @@
     });
   }
 
-  function openMobileFeatureWizardSheet(featureId) {
+  function openMobileFeatureWizardSheet(featureId, { fromAutoPrompt = false } = {}) {
     const FW = window.LifeLedgerFeatureWizards;
     const w = FW && FW.getWizard(featureId);
     if (!w) return;
@@ -12030,6 +12050,7 @@
       openSheet(`
         <h3>${esc(w.icon)} ${esc(w.title)}</h3>
         <div id="m-fw-root">
+          ${fromAutoPrompt && stepIdx === 0 ? `<div class="m-banner ok" style="font-size:11.5px;margin-bottom:8px">✨ First time opening <strong>${esc(w.title)}</strong> since update! Safe — never overwrites existing data.</div>` : ""}
           <div class="fw-progress-track"><div class="fw-progress-fill" style="width:${pct}%"></div></div>
           <div class="fw-stepper">${steps.map((x, i) => `<button type="button" class="fw-step-dot ${i === stepIdx ? "active" : i < stepIdx ? "done" : ""}" data-mfw-goto="${i}">${i + 1}. ${esc(x.title)}</button>`).join("")}</div>
           <div style="margin-bottom:8px"><strong style="font-size:13.5px">${esc(st.title)}</strong><div class="m-row-sub">${esc(st.desc)}</div></div>
@@ -12038,10 +12059,10 @@
             ${(st.fields || []).filter((f) => !f.desktopOnly).map((f) => FW.renderFieldHtml(f, { isMobile: true, getVal: (k, def) => (draft[k] !== undefined ? draft[k] : def) })).join("")}
           </form>
           <div class="m-btn-row" style="margin-top:12px">
-            ${stepIdx > 0 ? `<button type="button" class="m-btn" id="m-fw-prev">‹ Back</button>` : `<button type="button" class="m-btn" id="m-fw-skip">Defaults</button>`}
+            ${stepIdx > 0 ? `<button type="button" class="m-btn" id="m-fw-prev">‹ Back</button>` : `<button type="button" class="m-btn" id="m-fw-skip">Don't Ask Again</button>`}
             <button type="button" class="m-btn primary" id="m-fw-next">${isLast ? "✓ Save & Apply" : "Next ›"}</button>
           </div>
-          <button type="button" class="m-btn sm" id="m-fw-cancel">Cancel</button>
+          <button type="button" class="m-btn sm" id="m-fw-cancel">${fromAutoPrompt ? "Remind Later" : "Cancel"}</button>
         </div>
       `);
       const rootEl = document.getElementById("m-fw-root");
@@ -12061,7 +12082,7 @@
       document.getElementById("m-fw-next").onclick = async () => {
         FW.captureStepInputs(st, formEl, draft, { isMobile: true });
         if (!isLast) { stepIdx++; renderStep(); return; }
-        Object.entries({ ...draft, [w.flag]: "1" }).forEach(([k, v]) => setMobileSetting(k, v));
+        Object.entries({ ...draft, [FW.secKeys(featureId).done]: "1" }).forEach(([k, v]) => setMobileSetting(k, v));
         closeSheet();
         await commitLocalEdit(`${w.title} applied live! ✓`);
       };
@@ -12196,7 +12217,7 @@
         Object.entries(draft).forEach(([k, v]) => setMobileSetting(k, v));
         ws.forEach((w) => {
           setMobileSetting(FW.secKeys(w.id).enabled, enabled.has(w.id) ? "1" : "0");
-          if (enabled.has(w.id)) setMobileSetting(w.flag, "1");
+          if (enabled.has(w.id)) setMobileSetting(FW.secKeys(w.id).done, "1");
         });
         setMobileSetting("full_studio_completed", "1");
         if (MODE_LIST.includes(draft.mode)) { state.mode = draft.mode; savePref("mode", state.mode); }
@@ -12283,6 +12304,18 @@
       }
       root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main"${mainSecAttrs}>${backBar}${fwBanner}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       bindAppEvents();
+      if (fwId && FW && !FW.isDone(fwId, getMobileSetting) && getMobileSetting("wizard_auto_prompt_enabled", "1") !== "0" && t !== "more" && t !== "today" && t !== "divisions" && t !== "everything" && t !== "data" && !_mFwAutoSeenThisSession.has(fwId)) {
+        const sheetEl = document.getElementById("sheet");
+        const sheetOpen = Boolean(sheetEl && !sheetEl.classList.contains("hidden"));
+        if (!sheetOpen) {
+          _mFwAutoSeenThisSession.add(fwId);
+          setTimeout(() => {
+            if (state.screen === "app" && getActiveMobileWizardId(state.tab) === fwId && !FW.isDone(fwId, getMobileSetting)) {
+              openMobileFeatureWizardSheet(fwId, { fromAutoPrompt: true });
+            }
+          }, 160);
+        }
+      }
     }
   }
 
@@ -13129,6 +13162,16 @@
       if (target.closest("#btn-m-upd-refresh")) { refreshMobileAppShell(); return; }
       if (target.closest("#btn-m-upd-cl")) { loadMobileChangelog(); return; }
       if (target.closest("#btn-m-launch-studio")) { openMobileFullSetupStudio(); return; }
+      if (target.closest("#btn-m-fw-mark-all") || target.closest("#btn-m-adv-fw-mark")) {
+        const FW = window.LifeLedgerFeatureWizards;
+        if (FW) { Object.entries(FW.markAllDonePatch("mobile")).forEach(([k, v]) => setMobileSetting(k, v)); commitLocalEdit("Marked all feature setups seen ✓"); }
+        return;
+      }
+      if (target.closest("#btn-m-fw-reset-all") || target.closest("#btn-m-adv-fw-reset")) {
+        const FW = window.LifeLedgerFeatureWizards;
+        if (FW) { _mFwAutoSeenThisSession.clear(); Object.entries(FW.resetAllDonePatch("mobile")).forEach(([k, v]) => setMobileSetting(k, v)); commitLocalEdit("Reset all feature walkthroughs ✓"); }
+        return;
+      }
       const fwOpen = target.closest("[data-fw-open]");
       if (fwOpen) { openMobileFeatureWizardSheet(fwOpen.dataset.fwOpen); return; }
       const fwSkip = target.closest("[data-fw-skip]");
@@ -13819,6 +13862,13 @@
     const mUpdBranch = document.getElementById("sel-m-upd-branch");
     if (mUpdBranch) mUpdBranch.onchange = () => { savePref("upd_branch", mUpdBranch.value); state.ghUpdateInfo = null; checkMobileUpdatesFull({ checkGithub: true }); };
     const mRegForm = document.getElementById("m-region-form");
+    ["chk-m-fw-autoprompt", "chk-m-adv-fw-auto"].forEach((id) => {
+      const cb = document.getElementById(id);
+      if (cb) cb.onchange = async () => {
+        setMobileSetting("wizard_auto_prompt_enabled", cb.checked ? "1" : "0");
+        await commitLocalEdit(cb.checked ? "First-visit walkthroughs ON ✓" : "Auto-prompt walkthroughs disabled.");
+      };
+    });
     if (mRegForm) {
       const rp = mRegForm.querySelector('select[name="region_preset"]');
       if (rp) rp.onchange = () => {
