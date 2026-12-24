@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.14.0";
+  const PWA_VERSION = "6.14.1";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2456,6 +2456,94 @@
   function isDevCreditHelperEnabled() { return _readDevFlag("dev_credit_sync_helper_enabled", false); }
   function isDevEverythingTabEnabled() { return _readDevFlag("dev_everything_tab_enabled", false); }
   function isDevDgGpsEnabled() { return _readDevFlag("dev_dg_gps_enabled", false); }
+  function compareSemver(a, b) {
+    const parse = (v) => {
+      const s = String(v || "").trim().replace(/^v/i, "");
+      const [core, pre] = s.split("-", 2);
+      const nums = core.split(".").map((n) => parseInt(n, 10) || 0);
+      while (nums.length < 3) nums.push(0);
+      return { nums, pre: pre || "" };
+    };
+    const pa = parse(a), pb = parse(b);
+    for (let i = 0; i < 3; i++) {
+      if (pa.nums[i] !== pb.nums[i]) return pa.nums[i] < pb.nums[i] ? -1 : 1;
+    }
+    if (pa.pre === pb.pre) return 0;
+    if (!pa.pre) return 1;
+    if (!pb.pre) return -1;
+    return pa.pre < pb.pre ? -1 : 1;
+  }
+
+  async function checkMobileUpdatesFull({ checkGithub = true } = {}) {
+    state.updCheckBusy = true;
+    state.updCheckErr = "";
+    safeBgRender();
+    try {
+      await fetchHealth();
+      if (state.swReg && state.swReg.update) await state.swReg.update().catch(() => {});
+      if (checkGithub && navigator.onLine) {
+        const branch = readPref("upd_branch", "main") || "main";
+        const ghBranch = branch === "main" ? "master" : branch;
+        const url = `https://raw.githubusercontent.com/dylabp/Life_Ledger_Server/${encodeURIComponent(ghBranch)}/pwa/pwa_version.json`;
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const t = ctrl ? setTimeout(() => ctrl.abort(), 7000) : null;
+        try {
+          const r = await fetch(url, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined });
+          if (!r.ok) throw new Error(`GitHub HTTP ${r.status}`);
+          const j = await r.json();
+          state.ghUpdateInfo = {
+            branch,
+            pwa_version: j.pwa_version || "",
+            bundled_at: j.bundled_at || "",
+            checked_at: new Date().toISOString(),
+          };
+          if (j.pwa_version && compareSemver(PWA_VERSION, j.pwa_version) < 0) {
+            state.updateAvailable = true;
+          }
+        } catch (err) {
+          state.updCheckErr = (err && err.name === "AbortError") ? "GitHub check timed out." : ((err && err.message) || "Could not check GitHub.");
+        } finally {
+          if (t) clearTimeout(t);
+        }
+      }
+      state.lastUpdCheckAt = new Date().toISOString();
+    } finally {
+      state.updCheckBusy = false;
+      if (state.screen === "app") safeBgRender();
+    }
+  }
+
+  async function loadMobileChangelog() {
+    state.mClBusy = true;
+    safeBgRender();
+    try {
+      const r = await fetch("/sync/v1/changelog", { cache: "no-store" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      state.mChangelog = Array.isArray(d.entries) ? d.entries.slice(0, 8) : (Array.isArray(d.changelog) ? d.changelog.slice(0, 8) : []);
+    } catch {
+      state.mChangelog = [];
+    } finally {
+      state.mClBusy = false;
+      if (state.screen === "app") safeBgRender();
+    }
+  }
+
+  async function refreshMobileAppShell() {
+    toast("Refreshing app shell (data stays safe)…");
+    try {
+      if (typeof caches !== "undefined" && caches.keys) {
+        const keys = await caches.keys();
+        await Promise.all(keys.filter((k) => k.startsWith("lifeledger-mobile-")).map((k) => caches.delete(k)));
+      }
+      if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => {})));
+      }
+    } catch {}
+    window.location.reload();
+  }
+
   function isAutoUpdateCheck10mEnabled() { return _readDevFlag("auto_update_check_10m", true); }
   function scheduleMobileAutoUpdate10m() {
     if (window.__llMAutoUpdTimer) {
@@ -6438,6 +6526,7 @@
       const mMap = {
         settings: "Settings",
         more_settings: "Advanced & More",
+        updates: "Updates & Version",
         about: "About & Features",
         focus: "Layouts & Tabs",
         data: "Data & Reports",
@@ -9253,6 +9342,11 @@
             <span class="m-menu-main"><div class="m-menu-title">Gig Work &amp; Presets</div><div class="m-menu-sub">${getMobileGigPlatforms().filter((p) => p.enabled).length} platform(s) • Spark, DoorDash, Instacart &amp; schedules</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+          <button type="button" class="m-menu-row" data-more-sub="updates">
+            <span class="m-menu-ico">🔄</span>
+            <span class="m-menu-main"><div class="m-menu-title">Updates &amp; Version Status</div><div class="m-menu-sub">Running v${esc(PWA_VERSION)} • Check if behind Server or GitHub</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
           <button type="button" class="m-menu-row" data-more-sub="bank_sync">
             <span class="m-menu-ico">🏦</span>
             <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Free • Plaid)</div><div class="m-menu-sub">$0/mo Plaid Trial Plan • Connect banks &amp; cards</div></span>
@@ -9376,6 +9470,11 @@
           <button type="button" class="m-menu-row" data-more-sub="help">
             <span class="m-menu-ico">❓</span>
             <span class="m-menu-main"><div class="m-menu-title">Help &amp; Import Guides</div><div class="m-menu-sub">CSVs, app passwords, push alerts &amp; FAQ</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="updates">
+            <span class="m-menu-ico">🔄</span>
+            <span class="m-menu-main"><div class="m-menu-title">Updates &amp; Version</div><div class="m-menu-sub">v${esc(PWA_VERSION)}${state.updateAvailable ? " • Update available!" : " • Check Server & GitHub"}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="about">
@@ -10262,6 +10361,71 @@
           </div>
           <div class="m-muted" style="font-size:11px">Resetting preferences restores UI/display toggles only. <strong>Reset Key</strong> moves old locked sync data into <code>forgotten_vaults/</code> on the server so you can start fresh on this same account.</div>
         </div>`;
+    }
+
+    if (sub === "updates") {
+      const h = state.serverHealth || {};
+      const srvVer = h.version || "";
+      const srvPwa = h.pwa_version || "";
+      const srvCmp = srvPwa ? compareSemver(PWA_VERSION, srvPwa) : null;
+      const gh = state.ghUpdateInfo || null;
+      const ghBranch = readPref("upd_branch", "main") || "main";
+      const ghCmp = (gh && gh.pwa_version) ? compareSemver(PWA_VERSION, gh.pwa_version) : null;
+      const statusPill = (cmp) => cmp === null ? `<span class="m-pill neutral">—</span>`
+        : cmp < 0 ? `<span class="m-pill amber">Behind</span>`
+        : cmp > 0 ? `<span class="m-pill blue">Ahead</span>`
+        : `<span class="m-pill green">Up to Date ✓</span>`;
+      const cl = Array.isArray(state.mChangelog) ? state.mChangelog : null;
+      return `
+        <div class="m-card">
+          <div class="m-card-title"><span>🔄 Mobile Updates &amp; Version Status</span>${srvCmp !== null ? statusPill(srvCmp) : `<span class="m-pill neutral">${state.connState === "online" ? "Online" : "Offline"}</span>`}</div>
+          <div class="m-row"><div class="m-row-main"><div class="m-row-title">This Phone (Installed PWA)</div><div class="m-row-sub">${isStandaloneIOS() ? "Home Screen App (Standalone)" : "Browser Tab"} • Data stays safe on refresh</div></div><strong>v${esc(PWA_VERSION)}</strong></div>
+          <div class="m-row"><div class="m-row-main"><div class="m-row-title">Connected Sync Server</div><div class="m-row-sub">${srvVer ? `Server v${esc(srvVer)} • Bundles PWA v${esc(srvPwa || "?")}` : "Not reachable / offline"}</div></div>${statusPill(srvCmp)}</div>
+          <div class="m-row"><div class="m-row-main"><div class="m-row-title">Latest on GitHub (<code>${esc(ghBranch)}</code>)</div><div class="m-row-sub">${gh && gh.pwa_version ? `v${esc(gh.pwa_version)} • checked ${esc(String(gh.checked_at || "").slice(11, 16))} UTC` : (state.updCheckErr ? esc(state.updCheckErr) : "Tap Check Now to compare")}</div></div>${statusPill(ghCmp)}</div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn primary sm" id="btn-m-upd-check" ${state.updCheckBusy ? "disabled" : ""}>${state.updCheckBusy ? "Checking…" : "↻ Check Now"}</button>
+            <button type="button" class="m-btn sm" id="btn-m-upd-refresh">⚡ Refresh App Shell</button>
+          </div>
+          ${state.lastUpdCheckAt ? `<div class="m-muted" style="font-size:11px">Last checked: ${esc(String(state.lastUpdCheckAt).slice(0, 16).replace("T", " "))} UTC</div>` : ""}
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-title"><span>⚙ Update Preferences</span></div>
+          <div class="m-field">
+            <label>Compare against GitHub branch</label>
+            <select class="m-select" id="sel-m-upd-branch">
+              ${[["main", "Main (Stable Releases)"], ["Beta", "Beta (Testing)"], ["ALPHA", "ALPHA (Bleeding Edge)"]].map(([v, l]) => `<option value="${v}" ${ghBranch === v ? "selected" : ""}>${l}</option>`).join("")}
+            </select>
+          </div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-upd-10m" ${isAutoUpdateCheck10mEnabled() ? "checked" : ""} /><span>Auto-check server version every 10 minutes</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_update_popup" ${readPref("hide_update_popup", "0") === "1" ? "checked" : ""} /><span>Mute launch update pop-up</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="notif_updates" ${readPref("notif_updates", "1") === "1" ? "checked" : ""} /><span>Show notification when an update is available</span></label>
+        </div>
+
+        ${isServerAdmin() ? `
+        <div class="m-card">
+          <div class="m-card-title"><span>🛠 Admin: Update the Sync Server</span></div>
+          <div class="m-muted" style="font-size:12px">Since you're an admin, you can pull the latest Server &amp; bundled Mobile PWA directly from your phone.</div>
+          <button type="button" class="m-btn primary sm" data-more-sub="server_admin">Open Server Updates &amp; Admin →</button>
+        </div>` : ""}
+
+        <div class="m-card">
+          <div class="m-card-title"><span>📜 Recent Changes</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-m-upd-cl">${state.mClBusy ? "…" : (cl ? "↻" : "Load")}</button></div>
+          ${cl && cl.length ? `<div style="display:flex;flex-direction:column;gap:8px">${cl.map((e) => `<div style="border-top:1px solid var(--border);padding-top:6px"><div style="display:flex;justify-content:space-between;font-size:12.5px"><strong>v${esc(e.version || "")}</strong><span class="m-muted">${esc(e.date || "")}</span></div><div class="m-row-sub">${esc(e.title || "")}</div></div>`).join("")}</div>` : `<div class="m-muted" style="font-size:12px">Tap <strong>Load</strong> to view recent server &amp; mobile release notes.</div>`}
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-title"><span>ℹ How Mobile Updates &amp; Rollbacks Work</span></div>
+          <div class="m-muted" style="font-size:12px;line-height:1.45">
+            LifeLedger Mobile runs as a web app / PWA served by your Sync Server. <strong>Refresh App Shell</strong> clears only cached UI files (never your encrypted data) so you immediately load the server's latest version.<br/><br/>
+            <strong>Rollbacks:</strong> Local rollbacks aren't supported on mobile browsers/PWAs. If you ever need to roll back, revert your Sync Server version first and tap <strong>Refresh App Shell</strong> above.
+          </div>
+          <div class="m-btn-row" style="margin-top:6px">
+            <a class="m-btn sm" href="https://github.com/dylabp/Life_Ledger_Server/releases" target="_blank" rel="noopener">Server Releases ↗</a>
+            <a class="m-btn sm" href="https://github.com/dylabp/Finance_manager/releases" target="_blank" rel="noopener">Desktop Releases ↗</a>
+          </div>
+        </div>
+      `;
     }
 
     if (sub === "about") {
@@ -12711,6 +12875,9 @@
       if (target.closest("#btn-m-mail-add-acc")) { openMailAccountSheet(null); return; }
       if (target.closest("#btn-m-mail-edit-acc")) { openMailAccountSheet(getActiveMailAccount()); return; }
       if (target.closest("#btn-m-mail-unlock")) { openMailUnlockSheet(() => refreshMobileMail()); return; }
+      if (target.closest("#btn-m-upd-check")) { checkMobileUpdatesFull({ checkGithub: true }); return; }
+      if (target.closest("#btn-m-upd-refresh")) { refreshMobileAppShell(); return; }
+      if (target.closest("#btn-m-upd-cl")) { loadMobileChangelog(); return; }
       const fwOpen = target.closest("[data-fw-open]");
       if (fwOpen) { openMobileFeatureWizardSheet(fwOpen.dataset.fwOpen); return; }
       const fwSkip = target.closest("[data-fw-skip]");
@@ -13398,6 +13565,10 @@
       const next = document.getElementById("m-data-search");
       if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
     };
+    const mUpdBranch = document.getElementById("sel-m-upd-branch");
+    if (mUpdBranch) mUpdBranch.onchange = () => { savePref("upd_branch", mUpdBranch.value); state.ghUpdateInfo = null; checkMobileUpdatesFull({ checkGithub: true }); };
+    const mUpd10 = document.getElementById("chk-m-upd-10m");
+    if (mUpd10) mUpd10.onchange = async () => { await setDevFlag("auto_update_check_10m", mUpd10.checked); scheduleMobileAutoUpdate10m(); toast(mUpd10.checked ? "10-min auto-check ON" : "10-min auto-check OFF"); };
     const mAboutSearch = document.getElementById("m-about-search");
     if (mAboutSearch) mAboutSearch.oninput = () => {
       state.aboutSearch = mAboutSearch.value;
@@ -13850,14 +14021,15 @@
       <div class="m-muted" style="font-size:12px">Updating reloads the app shell only — all of your encrypted local data stays completely safe.</div>
       <div class="m-btn-row">
         <button type="button" class="m-btn primary" id="m-upd-go">Update Now</button>
-        <button type="button" class="m-btn" id="m-upd-ignore">Ignore</button>
+        <button type="button" class="m-btn" id="m-upd-details">Details</button>
       </div>
-      <button type="button" class="m-btn sm" id="m-upd-never">Don't Show Again</button>
+      <div class="m-btn-row">
+        <button type="button" class="m-btn sm" id="m-upd-ignore">Later</button>
+        <button type="button" class="m-btn sm" id="m-upd-never">Don't Show Again</button>
+      </div>
     `);
-    document.getElementById("m-upd-go").onclick = async () => {
-      if (state.swReg) await state.swReg.update().catch(() => {});
-      window.location.reload();
-    };
+    document.getElementById("m-upd-go").onclick = () => refreshMobileAppShell();
+    document.getElementById("m-upd-details").onclick = () => { closeSheet(); state.tab = "more"; state.moreSub = "updates"; render(); };
     document.getElementById("m-upd-ignore").onclick = closeSheet;
     document.getElementById("m-upd-never").onclick = () => {
       savePref("hide_update_popup", "1");

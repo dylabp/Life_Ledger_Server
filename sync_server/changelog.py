@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.14.1",
+        "date": "2026-12-24",
+        "channel": "release",
+        "title": "Patch v4.14.1 — Bundle Mobile PWA v6.14.1 (Updates & Version Status Page)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.14.1 (/m/) with the dedicated Updates & Version Status page, Server + GitHub branch comparison (main/Beta/ALPHA), safe Refresh App Shell, recent changelog viewer, and honest PWA rollback note.",
+            "Paired with Finance_manager v6.14.1.",
+        ],
+    },
+    {
         "version": "4.14.0",
         "date": "2026-12-24",
         "channel": "release",
