@@ -467,7 +467,10 @@
         const sha = btn.dataset.updRollback;
         const sh = btn.dataset.updShort;
         if (!window.confirm("Roll back server code to " + sh + "? A consistent SQLite backup runs first; data/ & .env stay untouched.")) return;
-        const r = await api("POST", "/sync/v1/admin/updates/git-checkout", { sha, force_clean: Boolean(latestUpdaterStatus && latestUpdaterStatus.dirty) });
+        const isCloud = Boolean(latestUpdaterStatus && latestUpdaterStatus.cloud_mode);
+        const r = isCloud
+          ? await api("POST", "/sync/v1/admin/updates/cloud-sync", { branch: (latestUpdaterStatus && latestUpdaterStatus.target_branch) || "master", sha })
+          : await api("POST", "/sync/v1/admin/updates/git-checkout", { sha, force_clean: Boolean(latestUpdaterStatus && latestUpdaterStatus.dirty) });
         if (!r.ok) return showAlert(r.data.error || "Rollback failed.", "danger");
         showAlert(r.data.message || "Rolled back!", "secure");
         loadUpdaterStatus(false);

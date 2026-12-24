@@ -293,6 +293,123 @@ def _collect_branch_tips(active_branch: str) -> list[dict[str, Any]]:
     return tips
 
 
+def _cloud_state_path(store: SyncStore) -> Path:
+    return store.data_dir / "cloud_update_state.json"
+
+
+def _load_cloud_state(store: SyncStore) -> dict[str, Any]:
+    p = _cloud_state_path(store)
+    try:
+        if p.is_file():
+            d = json.loads(p.read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_cloud_state(store: SyncStore, branch: str, sha: str, msg: str = "") -> None:
+    try:
+        store.data_dir.mkdir(parents=True, exist_ok=True)
+        _cloud_state_path(store).write_text(
+            json.dumps({
+                "branch": branch,
+                "sha": sha,
+                "short": sha[:7],
+                "message": msg[:120],
+                "updated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+            }, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+
+def _fetch_cloud_branch_commits(branch: str, limit: int = 20) -> list[dict[str, Any]]:
+    import urllib.parse as _up
+    url = f"{REPO_API_URL}/commits?sha={_up.quote(branch)}&per_page={max(1, min(40, int(limit)))}"
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "LifeLedger-Server-Updater/4.18", "Accept": "application/vnd.github+json"},
+    )
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        raw = json.loads(resp.read(1024 * 1024).decode("utf-8", errors="ignore"))
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        sha = str(item.get("sha") or "")
+        if not sha:
+            continue
+        cobj = item.get("commit") or {}
+        subj = str(cobj.get("message") or "").splitlines()[0].strip()[:120]
+        dt_s = str(((cobj.get("committer") or {}).get("date")) or ((cobj.get("author") or {}).get("date")) or "")[:16].replace("T", " ")
+        out.append({"sha": sha, "short": sha[:7], "subject": subj, "date": dt_s})
+    return out
+
+
+def _populate_cloud_status(store: SyncStore, info: dict[str, Any], fetch: bool = False, limit: int = 20, target_branch: str = "") -> dict[str, Any]:
+    st = _load_cloud_state(store)
+    cur_br = normalize_branch(str(st.get("branch") or DEFAULT_BRANCH)) or DEFAULT_BRANCH
+    tgt = normalize_branch(target_branch) or cur_br
+    cur_sha = str(st.get("sha") or "")
+    info["cloud_mode"] = True
+    info["branch"] = cur_br
+    info["target_branch"] = tgt
+    info["head_short"] = cur_sha[:7] if cur_sha else ""
+    info["is_branch_switch"] = bool(tgt and tgt != cur_br)
+    if fetch:
+        tips = []
+        commits = []
+        rem_brs = []
+        fetch_err = ""
+        for br in ("master", "Beta", "ALPHA"):
+            try:
+                c_list = _fetch_cloud_branch_commits(br, limit=limit if br == tgt else 3)
+                if c_list:
+                    rem_brs.append(br)
+                    tip = c_list[0]
+                    behind = 0
+                    if br == tgt and cur_sha and cur_sha != tip["sha"]:
+                        for i, cm in enumerate(c_list):
+                            if cm["sha"] == cur_sha:
+                                behind = i
+                                break
+                        if behind == 0:
+                            behind = 1
+                    tips.append({
+                        "branch": br,
+                        "label": BRANCH_LABELS.get(br, br),
+                        "exists": True,
+                        "short": tip["short"],
+                        "sha": tip["sha"],
+                        "subject": tip["subject"],
+                        "date": tip["date"],
+                        "ahead": 0,
+                        "behind": behind,
+                    })
+                    if br == tgt:
+                        info["tip_short"] = tip["short"]
+                        info["tip_subject"] = tip["subject"]
+                        info["tip_date"] = tip["date"]
+                        info["behind"] = behind
+                        info["update_available"] = bool(cur_sha and tip["sha"] != cur_sha)
+                        commits = [{**cm, "is_head": bool(cur_sha and cm["sha"] == cur_sha)} for cm in c_list]
+                else:
+                    tips.append({"branch": br, "label": BRANCH_LABELS.get(br, br), "exists": False})
+            except Exception as exc:
+                tips.append({"branch": br, "label": BRANCH_LABELS.get(br, br), "exists": False, "error": str(exc)[:120]})
+                if not fetch_err:
+                    fetch_err = str(exc)[:180]
+        info["branch_tips"] = tips
+        info["remote_branches"] = rem_brs
+        info["commits"] = commits
+        info["fetch_error"] = fetch_err
+    return info
+
+
 def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20, target_branch: str = "") -> dict[str, Any]:
     git_bin = _find_git_bin()
     in_docker = Path("/.dockerenv").exists()
@@ -334,11 +451,11 @@ def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20, t
         "message": "",
     }
     if not git_bin:
-        base_info["message"] = "Git CLI is not installed — use Direct Cloud Update or Drop-In ZIP Package below (data/ & .env stay safe)."
-        return base_info
+        base_info["message"] = "Git CLI not installed — Direct Cloud Updater is active with full master / Beta / ALPHA checking & commit rollback! (data/ & .env stay safe.)"
+        return _populate_cloud_status(store, base_info, fetch=fetch, limit=limit, target_branch=req_target)
     if not _is_git_repo():
-        base_info["message"] = "This folder was installed from a ZIP/package (no .git folder). Click Connect to GitHub below for full git updates & rollback, or use Direct Cloud / ZIP Package."
-        return base_info
+        base_info["message"] = "Direct Cloud Updater is active with full master / Beta / ALPHA checking & commit rollback! Click Connect to GitHub anytime to use Git."
+        return _populate_cloud_status(store, base_info, fetch=fetch, limit=limit, target_branch=req_target)
 
     base_info["is_git_repo"] = True
     if fetch:
@@ -685,10 +802,29 @@ def _fmt_http_err(exc: Exception) -> str:
     return str(exc)
 
 
-def sync_from_github_zip(store: SyncStore, branch: str = "") -> dict[str, Any]:
+def sync_from_github_zip(store: SyncStore, branch: str = "", sha: str = "") -> dict[str, Any]:
     req_br = normalize_branch(branch)
     if req_br and req_br not in ALLOWED_BRANCHES:
         raise ValueError(f"Unsupported branch '{req_br}'. Allowed: {', '.join(ALLOWED_BRANCHES)}.")
+    target_sha = str(sha or "").strip()
+    if target_sha and not re.fullmatch(r"[0-9a-fA-F]{7,40}", target_sha):
+        raise ValueError("Invalid commit SHA for Cloud rollback.")
+    if target_sha:
+        req = urllib.request.Request(
+            f"https://codeload.github.com/dylabp/Life_Ledger_Server/zip/{target_sha}",
+            headers={"User-Agent": "LifeLedger-Server-Updater/4.18", "Accept": "application/zip,*/*"},
+        )
+        with urllib.request.urlopen(req, timeout=40) as resp:
+            raw_sha_zip = resp.read(30 * 1024 * 1024 + 1)
+        if raw_sha_zip[:2] != b"PK":
+            raise RuntimeError(f"GitHub did not return a valid ZIP for commit {target_sha[:7]}.")
+        res = apply_update_zip_bytes(store, raw_sha_zip, reason=f"pre-cloud-{target_sha[:7]}")
+        use_br = req_br or str(_load_cloud_state(store).get("branch") or DEFAULT_BRANCH)
+        _save_cloud_state(store, use_br, target_sha, "Cloud rollback")
+        res["branch"] = use_br
+        res["head_short"] = target_sha[:7]
+        res["message"] = f"Rolled back/updated {res['updated_count']} file(s) via Cloud ZIP to {use_br} @ {target_sha[:7]} (data/ & .env untouched). Restart server to apply!"
+        return res
     # If user explicitly picked Beta/ALPHA, try exact canonical + case variants ONLY (never silently fall back to master/main!)
     if req_br in ("Beta", "ALPHA"):
         candidates = [req_br]
@@ -749,7 +885,19 @@ def sync_from_github_zip(store: SyncStore, branch: str = "") -> dict[str, Any]:
             "If this server has limited outbound HTTPS, download lifeledger-server-portable.zip from GitHub and use the Drop-In ZIP Package Updater."
         )
     res = apply_update_zip_bytes(store, zip_bytes, reason="pre-cloud-update")
+    rec_sha = ""
+    rec_msg = ""
+    try:
+        latest = _fetch_cloud_branch_commits(br, limit=1)
+        if latest:
+            rec_sha = latest[0]["sha"]
+            rec_msg = latest[0]["subject"]
+    except Exception:
+        pass
+    if rec_sha:
+        _save_cloud_state(store, br, rec_sha, rec_msg)
     res["branch"] = br
+    res["head_short"] = rec_sha[:7] if rec_sha else ""
     res["source_url"] = used_url
-    res["message"] = f"Updated {res['updated_count']} file(s) directly from GitHub '{br}' (data/ & .env untouched). Restart server to apply!"
+    res["message"] = f"Updated {res['updated_count']} file(s) directly from GitHub '{br}'" + (f" @ {rec_sha[:7]}" if rec_sha else "") + " (data/ & .env untouched). Restart server to apply!"
     return res

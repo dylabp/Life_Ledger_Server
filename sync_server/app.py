@@ -2314,7 +2314,7 @@ def make_handler(
                         elif sub == "git-checkout":
                             res = checkout_commit(store, sha=str(body.get("sha") or ""), force_clean=bool(body.get("force_clean")))
                         elif sub == "cloud-sync":
-                            res = sync_from_github_zip(store, branch=str(body.get("branch") or ""))
+                            res = sync_from_github_zip(store, branch=str(body.get("branch") or ""), sha=str(body.get("sha") or ""))
                         elif sub == "upload-zip":
                             res = apply_update_zip_base64(store, str(body.get("zip_base64") or ""))
                         elif sub == "restart":
