@@ -7460,11 +7460,11 @@
     const fCfg = getPresetCfg("finance");
     const totSaved = goals.reduce((s, g) => s + Number(g.current_amount || 0), 0);
     const totTarget = goals.reduce((s, g) => s + Number(g.target_amount || 0), 0);
-    const totPct = totTarget > 0 ? Math.min(100, Math.round((totSaved / totTarget) * 100)) : 0;
+    const totPct = totTarget > 0 ? Math.max(0, Math.min(100, Math.round((totSaved / totTarget) * 100))) : 0;
     return `
       ${adv && goals.length ? `
         <div class="m-hstrip">
-          <div class="m-hstat"><div class="m-hstat-lbl">Total Saved</div><div class="m-hstat-val m-pos">${money(totSaved)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Total Saved</div><div class="m-hstat-val ${totSaved < 0 ? "m-neg" : "m-pos"}">${money(totSaved)}</div></div>
           <div class="m-hstat"><div class="m-hstat-lbl">Total Goal</div><div class="m-hstat-val">${money(totTarget)}</div></div>
           <div class="m-hstat"><div class="m-hstat-lbl">Overall</div><div class="m-hstat-val">${totPct}%</div></div>
         </div>
@@ -7473,12 +7473,13 @@
         <div class="m-card-title"><span>◎ Savings Goals</span><div style="display:flex;gap:6px;align-items:center"><span class="m-pill green">${goals.length}</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-goal-add">+ Goal</button></div></div>
         ${goals.length ? goals.map((g) => {
           const cur = Number(g.current_amount || 0), tgt = Number(g.target_amount || 0);
-          const p = tgt > 0 ? Math.min(100, Math.round((cur / tgt) * 100)) : 0;
+          const p = tgt > 0 ? Math.max(0, Math.min(100, Math.round((cur / tgt) * 100))) : 0;
           const rem = Math.max(0, tgt - cur);
+          const isNeg = cur < 0;
           return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
-            <div style="display:flex;justify-content:space-between"><strong>${esc(g.icon || "◎")} ${esc(g.name)}</strong><span class="m-num m-sec">${money(cur)} / ${money(tgt)} (${p}%)</span></div>
-            <div class="m-progress"><span style="width:${p}%"></span></div>
-            ${adv ? `<div class="m-row-sub">Remaining: ${money(rem)}${g.target_date ? ` • Target ${esc(g.target_date)}` : ""}</div>` : ""}
+            <div style="display:flex;justify-content:space-between"><strong>${esc(g.icon || "◎")} ${esc(g.name)}</strong><span class="m-num ${isNeg ? "m-neg" : "m-sec"}">${money(cur)} / ${money(tgt)} (${p}%)</span></div>
+            <div class="m-progress"><span style="width:${p}%${isNeg ? ";background:var(--red)" : ""}"></span></div>
+            ${adv ? `<div class="m-row-sub">${isNeg ? `Overdrawn • ` : ""}Remaining: ${money(rem)}${g.target_date ? ` • Target ${esc(g.target_date)}` : ""}</div>` : ""}
             ${adv && fCfg.show_goal_topups !== false ? `<div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;font-size:11px" data-goal-bump="${g.id}|25">+$25</button><button type="button" class="m-btn sm" style="min-height:28px;font-size:11px" data-goal-bump="${g.id}|100">+$100</button></div>` : ""}
           </div>`;
         }).join("") : `<div class="m-muted" style="font-size:13px">No goals yet — tap + Goal to create one.</div>`}
