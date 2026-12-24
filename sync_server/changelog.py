@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.0.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.0.0 — Overhaul Bank Sync: Plaid Free Tier Proxy ($0/mo, No Certs) & Deprecate Teller.io",
+        "highlights": [
+            "Added stateless zero-storage Plaid Free Tier Proxy (sync_server/plaid_proxy.py, /api/plaid-proxy/*) with live Admin Dashboard Control (GET/PUT /sync/v1/admin/plaid-proxy) — $0/mo, up to 10 live US/Canada banks on Plaid's Trial Plan, zero .pem cert files required, secret masked & never exposed to clients.",
+            "Marked Teller.io proxy clearly as Legacy / Deprecated (collapsed section) since Teller.io discontinued its developer API.",
+            "Updated PWA CSP to allow https://cdn.plaid.com and https://*.plaid.com for Plaid Link, added redacted /api/plaid-proxy/[redacted] request logging, and bundled Mobile PWA v6.0.0.",
+        ],
+    },
+    {
         "version": "3.8.1",
         "date": "2026-12-23",
         "channel": "release",

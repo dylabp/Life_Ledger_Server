@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v3.8.1`)
+# LifeLedger Sync Server (`v4.0.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v3.8.1` *(bundles Mobile PWA `v5.8.2` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v5.8.2`)
+**Current Version:** `v4.0.0` *(bundles Mobile PWA `v6.0.0` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v6.0.0`)
 
 ---
 
@@ -66,7 +66,8 @@
 
 ### Optional Zero-Storage Stateless Relays
 - **Mobile Mail Relay (`/api/mail-proxy/*`, OFF by default):** Toggle live in Admin Dashboard or set `MAIL_PROXY_ENABLED=1` in `.env`. Enables Mobile PWA to read, search, flag, and send mail over TLS-only IMAP/SMTP (`993/143`, `465/587`) with strict SSRF blocking (blocks private/loopback/link-local/reserved IPs across all A/AAAA records), Bearer auth, `Cache-Control: no-store`, and zero storage/logging.
-- **Teller.io Bank Sync Proxy (`/api/teller-proxy/*`, OFF by default):** Lets friends use **Bank Sync Mode B** using the host's Teller cert (`TELLER_APP_ID`, `TELLER_CERT_PATH`, `TELLER_KEY_PATH`). Forwards strictly whitelisted mTLS endpoints using the client's `X-Teller-Access-Token` header with zero storage/logging.
+- **Plaid Free Tier Proxy (`/api/plaid-proxy/*`, OFF by default):** Replaces deprecated Teller.io ($0/mo, up to 10 live US/Canada banks on Plaid Trial Plan, **no cert files required**). Configure `PLAID_CLIENT_ID` & `PLAID_SECRET` live in **Admin Dashboard** (no restart needed) or `.env`. Host secret stays server-side; user tokens/passwords/transactions are never stored or logged.
+- **Teller.io Proxy (`/api/teller-proxy/*`, Deprecated/Legacy):** Kept tucked under Legacy/Deprecated only for existing pre-shutdown certificates.
 
 ### Hardening & Cloudflare DDoS Tips
 - Built-in defenses: bounded `ThreadingHTTPServer` (`64` concurrent slots, `503` under flood, `15s` slowloris timeout), per-IP rate limits (`120/min` global, `15/5m` login, `3/hr` register) with 15m auto-blocks, `16 KB` non-blob JSON cap, traversal & dotfile blocking, strict CSP, generic `Server: LifeLedger` header, and zero leaked tracebacks.

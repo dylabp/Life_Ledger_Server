@@ -56,9 +56,9 @@ CSP_HEADER = (
     "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
 PWA_CSP_HEADER = (
-    "default-src 'self'; script-src 'self' https://cdn.teller.io; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: https:; connect-src 'self' https://api.teller.io https://*.teller.io; "
-    "frame-src 'self' https://teller.io https://*.teller.io; "
+    "default-src 'self'; script-src 'self' https://cdn.plaid.com https://cdn.teller.io; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: https:; connect-src 'self' https://*.plaid.com https://api.teller.io https://*.teller.io; "
+    "frame-src 'self' https://*.plaid.com https://teller.io https://*.teller.io; "
     "worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
 
@@ -259,6 +259,7 @@ def _read_pwa_version() -> str:
 from .changelog import SERVER_CHANGELOG
 from . import mailer
 from . import mail_proxy
+from . import plaid_proxy
 from . import totp as totp_mod
 from .teller_proxy import forward_teller_request, get_proxy_env_config, get_public_proxy_info
 from .db import (
@@ -753,6 +754,8 @@ def make_handler(
                     # Never log Teller account IDs or any proxy sub-path details
                     if raw_path.startswith("/api/teller-proxy/"):
                         raw_path = "/api/teller-proxy/[redacted]"
+                    elif raw_path.startswith("/api/plaid-proxy/"):
+                        raw_path = "/api/plaid-proxy/[redacted]"
                     elif raw_path.startswith("/api/mail-proxy/"):
                         raw_path = "/api/mail-proxy/[redacted]"
                     code = int(getattr(self, "_last_status", 0) or 0)
@@ -794,6 +797,44 @@ def make_handler(
 
         def do_GET(self) -> None:
             self._dispatch_guard(self._handle_GET)
+
+        def _handle_plaid_proxy(self, conn, parsed, method: str) -> None:
+            path = parsed.path
+            db_ov = store.get_plaid_proxy_override(conn)
+            if path == "/api/plaid-proxy/config" and method == "GET":
+                self._send_json(plaid_proxy.get_public_plaid_info(db_override=db_ov))
+                return
+            if method != "POST":
+                self._send_error("Method not allowed.", 405)
+                return
+            pcfg = plaid_proxy.get_plaid_env_config(db_override=db_ov)
+            if not pcfg["enabled"]:
+                self._send_error("Plaid Bank Sync proxy is not enabled on this server (configure it in Admin Dashboard or .env).", 503)
+                return
+            sess = None
+            if pcfg["require_auth"]:
+                sess = self._require_user(conn)
+                if not sess:
+                    return
+            sub_path = path[len("/api/plaid-proxy"):]
+            body = self._read_json(path=path)
+            token = (self.headers.get("X-Plaid-Access-Token") or "").strip()
+            uid = sess["user_id"] if sess else "anon"
+            status, raw, ctype = plaid_proxy.forward_plaid_request(
+                sub_path,
+                body,
+                token,
+                user_id=uid,
+                db_override=db_ov,
+            )
+            self.send_response(status)
+            self.send_header("Content-Type", ctype if "json" in ctype.lower() else "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self._security_headers()
+            self._cors_headers()
+            self.end_headers()
+            self.wfile.write(raw)
 
         def _handle_teller_proxy(self, conn, parsed, method: str) -> None:
             path = parsed.path
@@ -889,6 +930,9 @@ def make_handler(
                 return
             conn = store.connect()
             try:
+                if path.startswith("/api/plaid-proxy/"):
+                    self._handle_plaid_proxy(conn, parsed, "GET")
+                    return
                 if path.startswith("/api/teller-proxy/"):
                     self._handle_teller_proxy(conn, parsed, "GET")
                     return
@@ -994,6 +1038,7 @@ def make_handler(
                         "approval_required": not pub_su,
                         "smtp_enabled": mailer.is_smtp_configured(),
                         "mail_proxy": mail_proxy.get_mail_proxy_info(db_override=store.get_mail_proxy_override(conn)),
+                        "plaid_proxy": plaid_proxy.get_public_plaid_info(db_override=store.get_plaid_proxy_override(conn)),
                         "teller_proxy": get_public_proxy_info(db_override=store.get_teller_proxy_override(conn)),
                     })
                     return
@@ -1340,6 +1385,14 @@ def make_handler(
                     self._send_json(mail_proxy.get_mail_proxy_info(db_override=db_ov))
                     return
 
+                if path == "/sync/v1/admin/plaid-proxy":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    p_ov = store.get_plaid_proxy_override(conn)
+                    self._send_json(plaid_proxy.get_public_plaid_info(db_override=p_ov, include_admin_fields=True))
+                    return
+
                 if path == "/sync/v1/admin/teller-proxy":
                     adm = self._require_admin(conn)
                     if not adm:
@@ -1490,6 +1543,9 @@ def make_handler(
             path = parsed.path
             conn = store.connect()
             try:
+                if path.startswith("/api/plaid-proxy/"):
+                    self._handle_plaid_proxy(conn, parsed, "POST")
+                    return
                 if path.startswith("/api/teller-proxy/"):
                     self._handle_teller_proxy(conn, parsed, "DELETE")
                     return
@@ -2822,6 +2878,9 @@ def make_handler(
             path = parsed.path
             conn = store.connect()
             try:
+                if path.startswith("/api/plaid-proxy/"):
+                    self._handle_plaid_proxy(conn, parsed, "POST")
+                    return
                 if path.startswith("/api/teller-proxy/"):
                     self._handle_teller_proxy(conn, parsed, "DELETE")
                     return
@@ -2901,6 +2960,22 @@ def make_handler(
                     enabled = body.get("enabled") in (True, 1, "1", "true", "on")
                     store.set_mail_proxy_enabled(enabled, conn=conn, actor_id=adm["user_id"])
                     self._send_json({"ok": True, **mail_proxy.get_mail_proxy_info(db_override=enabled)})
+                    return
+
+                if path == "/sync/v1/admin/plaid-proxy":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    patch: dict[str, Any] = {}
+                    if "enabled" in body:
+                        patch["enabled"] = body.get("enabled") in (True, 1, "1", "true", "on")
+                    if "require_auth" in body:
+                        patch["require_auth"] = body.get("require_auth") in (True, 1, "1", "true", "on")
+                    for k in ("client_id", "secret", "env"):
+                        if k in body:
+                            patch[k] = str(body.get(k) or "")
+                    saved = store.set_plaid_proxy_config(patch, conn=conn, actor_id=adm["user_id"])
+                    self._send_json({"ok": True, **plaid_proxy.get_public_plaid_info(db_override=saved, include_admin_fields=True)})
                     return
 
                 if path == "/sync/v1/admin/teller-proxy":
@@ -3011,6 +3086,9 @@ def make_handler(
             path = parsed.path
             conn = store.connect()
             try:
+                if path.startswith("/api/plaid-proxy/"):
+                    self._handle_plaid_proxy(conn, parsed, "POST")
+                    return
                 if path.startswith("/api/teller-proxy/"):
                     self._handle_teller_proxy(conn, parsed, "DELETE")
                     return

@@ -24,7 +24,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v3.8.1</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v4.0.0</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -314,59 +314,97 @@
       <div class="card mt-16">
         <div class="card-hdr">
           <div>
-            <h3>Bank Sync (Teller.io Proxy) Control <span class="badge badge-neutral" id="adm-teller-badge">OFF</span></h3>
-            <div class="muted small">Let approved users connect banks in <strong>Mode B (Easy Proxy)</strong> using your server's Teller certificate — no bank passwords or access tokens are ever stored or logged (no restart needed).</div>
-            <div class="muted small mt-8" id="adm-teller-status">Checking Teller configuration…</div>
+            <h3>Bank Sync (Plaid Free Tier) Control <span class="badge badge-neutral" id="adm-plaid-badge">OFF</span></h3>
+            <div class="muted small">Free automatic bank syncing (<strong>$0/mo, up to 10 live US/Canada banks</strong> on Plaid Trial Plan, <strong>no cert files required</strong>). Approved users link banks in <strong>Mode B (Easy Proxy)</strong> using your server's keys — your <code>PLAID_SECRET</code> stays strictly on this server, and bank passwords/tokens/transactions are never stored or logged.</div>
+            <div class="muted small mt-8" id="adm-plaid-status">Checking Plaid configuration…</div>
           </div>
           <div class="actions-cell">
-            <button type="button" class="btn btn-primary btn-sm" id="btn-adm-teller-toggle">Enable Bank Sync</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-adm-plaid-toggle">Enable Bank Sync</button>
           </div>
         </div>
-        <form id="adm-teller-form" class="grid-2 mt-12">
+        <form id="adm-plaid-form" class="grid-2 mt-12">
           <label class="field">
-            <span>Teller Application ID (<code>TELLER_APP_ID</code>)</span>
-            <input type="text" id="adm-teller-app-id" placeholder="app_..." autocomplete="off" />
+            <span>Plaid Client ID (<code>PLAID_CLIENT_ID</code>)</span>
+            <input type="text" id="adm-plaid-client-id" placeholder="64f..." autocomplete="off" />
           </label>
           <label class="field">
-            <span>Environment (<code>TELLER_ENV</code>)</span>
-            <select id="adm-teller-env">
-              <option value="development">development (free real banks, up to 100)</option>
-              <option value="production">production</option>
+            <span>Plaid Secret (<code>PLAID_SECRET</code> — leave blank to keep saved)</span>
+            <input type="password" id="adm-plaid-secret" placeholder="Paste secret from Plaid Dashboard" autocomplete="new-password" />
+          </label>
+          <label class="field">
+            <span>Environment (<code>PLAID_ENV</code>)</span>
+            <select id="adm-plaid-env">
+              <option value="production">production (Free Trial Plan — up to 10 real banks)</option>
               <option value="sandbox">sandbox (fake test banks)</option>
+              <option value="development">development (legacy accounts only)</option>
             </select>
           </label>
-          <label class="field">
-            <span>Certificate Path on Server (<code>certificate.pem</code>)</span>
-            <input type="text" id="adm-teller-cert-path" placeholder="C:\lifeledger-server\certs\certificate.pem" autocomplete="off" />
-          </label>
-          <label class="field">
-            <span>Private Key Path on Server (<code>private_key.pem</code>)</span>
-            <input type="text" id="adm-teller-key-path" placeholder="C:\lifeledger-server\certs\private_key.pem" autocomplete="off" />
-          </label>
           <label class="checkbox-line">
-            <input type="checkbox" id="adm-teller-req-auth" checked />
+            <input type="checkbox" id="adm-plaid-req-auth" checked />
             <span>Require LifeLedger sign-in (recommended)</span>
           </label>
           <div class="actions-cell">
-            <button type="submit" class="btn btn-primary btn-sm">Save Teller Settings</button>
+            <button type="submit" class="btn btn-primary btn-sm">Save &amp; Enable Plaid</button>
           </div>
         </form>
         <details class="help-details mt-12">
-          <summary>📖 Step-by-Step Setup Guide (Teller.io + Server + App)</summary>
+          <summary>📖 3-Step Plaid Free Setup Guide (No Cert Files, $0/mo)</summary>
           <div class="help-body small">
             <ol class="help-steps">
-              <li><strong>Create a free Teller.io account:</strong> Visit <code>https://teller.io</code>, sign in to the Developer Dashboard, and create an Application (e.g. <code>LifeLedger</code>).</li>
-              <li><strong>Get your 3 items:</strong> Copy the <strong>Application ID</strong> (<code>app_...</code>) and download both <code>certificate.pem</code> and <code>private_key.pem</code> (unzip if downloaded as a ZIP). Keep <code>private_key.pem</code> private — never commit it to GitHub.</li>
-              <li><strong>Pick Environment:</strong> Use <code>development</code> for free real banks (up to 100 connections across you &amp; friends) or <code>sandbox</code> for fake test banks.</li>
-              <li><strong>Put both files on this server PC</strong> (outside git): e.g. <code>C:\lifeledger-server\certs\</code> on Windows, <code>~/lifeledger-server/certs/</code> on Linux, or mount <code>-v C:\lifeledger-server\certs:/certs:ro</code> in Docker (then enter <code>/certs/certificate.pem</code>).</li>
-              <li><strong>Copy exact file paths:</strong> On Windows Explorer, hold <strong>Shift + Right-click</strong> the file → <strong>Copy as path</strong> (quotes are stripped automatically!). On Linux, run <code>realpath certificate.pem private_key.pem</code>.</li>
-              <li><strong>Save above:</strong> Badge turns green <strong>ENABLED</strong> immediately (no restart needed). Verify by opening <code>/api/teller-proxy/config</code> in a browser — confirm <code>"enabled": true</code> (cert paths are never shown publicly).</li>
-              <li><strong>Connect in the App:</strong> On Desktop (<code>v5.8.1+</code>) sign in under <strong>Settings → Online Account</strong> (base URL only, not <code>/m/</code>) → <strong>Settings → Bank Sync</strong> → <strong>Use My Sync Server (Easy Mode)</strong> → <strong>＋ Add a Bank</strong>. On Mobile (<code>/m/</code>), open <strong>Settings → Bank Sync</strong> → <strong>＋ Add a Bank</strong>.</li>
+              <li>Go to <strong><code>https://dashboard.plaid.com/signup</code></strong> and create a free developer account (no credit card required).</li>
+              <li>Open <strong>Developers → Keys</strong> in the Plaid Dashboard. Copy your <strong><code>client_id</code></strong> and your <strong><code>production</code></strong> (or <code>sandbox</code>) <strong><code>secret</code></strong>. <em>(Plaid's Free Trial Plan includes up to 10 live bank connections free — no certificate files!)</em></li>
+              <li>Paste both above, pick <strong><code>production</code></strong> for real banks (or <code>sandbox</code> for fake test banks), and click <strong>Save &amp; Enable Plaid</strong>. The badge turns green <strong>ENABLED</strong> immediately (no restart needed).</li>
+              <li>Verify by opening <code>/api/plaid-proxy/config</code> in a browser — confirm <code>"enabled": true</code> (your <code>secret</code> is never exposed).</li>
+              <li><strong>In the App:</strong> On Desktop (<code>v6.0.0+</code>) sign in under <strong>Settings → Online Account</strong> → open <strong>Settings → Bank Sync</strong> → click <strong>Use My Sync Server (Easy Mode)</strong> → <strong>＋ Add a Bank</strong>! On Mobile (<code>/m/</code>), open <strong>Settings → Bank Sync</strong> → <strong>＋ Add a Bank</strong>.</li>
             </ol>
-            <div class="muted mt-8"><strong>Troubleshooting:</strong> <code>file not found</code> → check for hidden <code>.pem.txt</code> extension • <code>HTTP 403</code> → update Desktop to <code>v5.8.1+</code> (Cloudflare User-Agent fix) • <code>HTTP 401</code> → sign into Online Account first • <code>mTLS handshake failed</code> → make sure both <code>.pem</code> files came from the same Teller app.</div>
           </div>
         </details>
       </div>
+
+      <details class="help-details mt-16">
+        <summary>Legacy / Deprecated: Teller.io Proxy Control (API Shut Down)</summary>
+        <div class="card mt-12">
+          <div class="card-hdr">
+            <div>
+              <h3>Teller.io Proxy <span class="badge badge-neutral" id="adm-teller-badge">OFF</span></h3>
+              <div class="muted small"><strong>Deprecated:</strong> Teller.io discontinued its developer API / public signups. Keep this disabled unless you already hold legacy certificates.</div>
+              <div class="muted small mt-8" id="adm-teller-status">Checking Teller configuration…</div>
+            </div>
+            <div class="actions-cell">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-adm-teller-toggle">Enable Legacy Teller</button>
+            </div>
+          </div>
+          <form id="adm-teller-form" class="grid-2 mt-12">
+            <label class="field">
+              <span>Teller Application ID (<code>TELLER_APP_ID</code>)</span>
+              <input type="text" id="adm-teller-app-id" placeholder="app_..." autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Environment (<code>TELLER_ENV</code>)</span>
+              <select id="adm-teller-env">
+                <option value="development">development</option>
+                <option value="production">production</option>
+                <option value="sandbox">sandbox</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Certificate Path on Server (<code>certificate.pem</code>)</span>
+              <input type="text" id="adm-teller-cert-path" placeholder="C:\lifeledger-server\certs\certificate.pem" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Private Key Path on Server (<code>private_key.pem</code>)</span>
+              <input type="text" id="adm-teller-key-path" placeholder="C:\lifeledger-server\certs\private_key.pem" autocomplete="off" />
+            </label>
+            <label class="checkbox-line">
+              <input type="checkbox" id="adm-teller-req-auth" checked />
+              <span>Require LifeLedger sign-in</span>
+            </label>
+            <div class="actions-cell">
+              <button type="submit" class="btn btn-ghost btn-sm">Save Legacy Teller</button>
+            </div>
+          </form>
+        </div>
+      </details>
 
       <div class="card mt-16">
         <div class="card-hdr">
@@ -802,7 +840,7 @@
           <h3>Security &amp; DDoS Hardening</h3>
           <ul class="steps">
             <li>Keep the server bound to <code>127.0.0.1</code> and expose it strictly via <strong>Cloudflare Tunnel</strong> or a TLS reverse proxy (Caddy/nginx). Never port-forward <code>8750</code>.</li>
-            <li><strong>Built-in in-process defenses (v3.8.1):</strong> 120 req/min global per-IP rate limit, 15/5m login limit, 3/hr registration limit, 15-min automatic temp flood blocks, 64 concurrent request cap (<code>503</code> under flood), 15s slowloris timeout, 16 KB cap on non-blob JSON bodies, max 25 pending users, strict path/dotfile traversal checks, HSTS + strict CSP + Permissions-Policy headers, and zero leaked tracebacks.</li>
+            <li><strong>Built-in in-process defenses (v4.0.0):</strong> 120 req/min global per-IP rate limit, 15/5m login limit, 3/hr registration limit, 15-min automatic temp flood blocks, 64 concurrent request cap (<code>503</code> under flood), 15s slowloris timeout, 16 KB cap on non-blob JSON bodies, max 25 pending users, strict path/dotfile traversal checks, HSTS + strict CSP + Permissions-Policy headers, and zero leaked tracebacks.</li>
             <li><strong>Edge DDoS protection (recommended):</strong> No home-PC app alone can stop a huge volumetric flood. In <strong>Cloudflare Dashboard → Security</strong>, turn on <strong>Bot Fight Mode</strong>, set <strong>Security Level: Medium/High</strong>, and add a free <strong>WAF Rate Limiting rule</strong> (e.g., block IPs exceeding 60 req/10s on <code>/sync/v1/auth/*</code>).</li>
             <li>After creating your admin account, set <code>SYNC_NO_AUTO_FIRST_ADMIN=1</code> and <code>SYNC_TRUST_PROXY=1</code>.</li>
             <li>Back up <code>data/sync_server.db</code> regularly (it contains only encrypted blobs &amp; metadata).</li>
@@ -948,7 +986,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v3.8.1</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v4.0.0</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -964,7 +1002,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v3.8.1 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v4.0.0 • Pure Python stdlib + SQLite • Zero external dependencies • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

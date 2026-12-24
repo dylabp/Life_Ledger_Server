@@ -460,7 +460,7 @@
     if (!state.token || !state.me || state.me.role !== "admin") return;
     loadUpdaterStatus(false);
     loadAdminNotifications();
-    const [ovRes, uRes, aRes, sRes, mbRes, ipRes, mailAdmRes, tellerAdmRes] = await Promise.all([
+    const [ovRes, uRes, aRes, sRes, mbRes, ipRes, mailAdmRes, tellerAdmRes, plaidAdmRes] = await Promise.all([
       api("GET", "/sync/v1/admin/overview"),
       api("GET", "/sync/v1/admin/users"),
       api("GET", "/sync/v1/admin/audit"),
@@ -469,7 +469,39 @@
       api("GET", "/sync/v1/admin/ip-bans"),
       api("GET", "/sync/v1/admin/mail-proxy"),
       api("GET", "/sync/v1/admin/teller-proxy"),
+      api("GET", "/sync/v1/admin/plaid-proxy"),
     ]);
+    if (plaidAdmRes && plaidAdmRes.ok) {
+      const p = plaidAdmRes.data || {};
+      const pOn = Boolean(p.enabled);
+      const pBadge = el("adm-plaid-badge");
+      const pBtn = el("btn-adm-plaid-toggle");
+      const pStatus = el("adm-plaid-status");
+      if (pBadge) {
+        pBadge.textContent = pOn ? "ENABLED" : (p.wanted_on && !p.configured ? "MISSING KEYS" : "OFF");
+        pBadge.className = "badge " + (pOn ? "badge-green" : (p.wanted_on && !p.configured ? "badge-amber" : "badge-neutral"));
+      }
+      if (pBtn) {
+        pBtn.textContent = pOn ? "Disable Bank Sync" : "Enable Bank Sync";
+        pBtn.className = "btn btn-sm " + (pOn ? "btn-danger" : "btn-primary");
+        pBtn.dataset.nextEnabled = pOn ? "0" : "1";
+      }
+      if (pStatus) {
+        const srcLbl = p.source === "dashboard" ? "Dashboard override" : ".env default";
+        const st = p.stats || {};
+        const cntTxt = Number(st.requests_total || 0) ? " • " + st.requests_total + " proxied (" + (st.requests_ok || 0) + " ok)" : "";
+        pStatus.textContent = pOn
+          ? "Source: " + srcLbl + " • Env: " + p.env + " • Secret saved securely (masked)" + cntTxt + "."
+          : (p.reason || "Not enabled yet. Paste your free Plaid Client ID & Secret below.");
+      }
+      if (el("adm-plaid-client-id")) el("adm-plaid-client-id").value = p.client_id || "";
+      if (el("adm-plaid-secret")) {
+        el("adm-plaid-secret").value = "";
+        el("adm-plaid-secret").placeholder = p.secret_set ? "•••••••• (saved — leave blank to keep)" : "Paste secret from Plaid Dashboard";
+      }
+      if (el("adm-plaid-env")) el("adm-plaid-env").value = p.env || "production";
+      if (el("adm-plaid-req-auth")) el("adm-plaid-req-auth").checked = p.require_auth !== false;
+    }
     if (tellerAdmRes && tellerAdmRes.ok) {
       const t = tellerAdmRes.data || {};
       const tOn = Boolean(t.enabled);
@@ -946,6 +978,41 @@
       const r = await api("PUT", "/sync/v1/admin/mail-proxy", { enabled: nextEnabled });
       if (!r.ok) return showAlert(r.data.error || "Could not update Mobile Mail Relay.", "danger");
       showAlert("Mobile Mail Relay is now " + (r.data.enabled ? "ENABLED." : "DISABLED."), "secure");
+      loadAdmin();
+    });
+  }
+  if (el("btn-adm-plaid-toggle")) {
+    el("btn-adm-plaid-toggle").addEventListener("click", async () => {
+      const nextEnabled = el("btn-adm-plaid-toggle").dataset.nextEnabled === "1";
+      const payload = {
+        enabled: nextEnabled,
+        client_id: el("adm-plaid-client-id") ? el("adm-plaid-client-id").value.trim() : undefined,
+        secret: el("adm-plaid-secret") && el("adm-plaid-secret").value.trim() ? el("adm-plaid-secret").value.trim() : undefined,
+        env: el("adm-plaid-env") ? el("adm-plaid-env").value : undefined,
+        require_auth: el("adm-plaid-req-auth") ? el("adm-plaid-req-auth").checked : true,
+      };
+      const r = await api("PUT", "/sync/v1/admin/plaid-proxy", payload);
+      if (!r.ok) return showAlert(r.data.error || "Could not update Plaid proxy.", "danger");
+      if (nextEnabled && !r.data.enabled) showAlert(r.data.reason || "Saved, but Plaid Client ID / Secret is incomplete.", "warn");
+      else showAlert("Plaid Bank Sync proxy is now " + (r.data.enabled ? "ENABLED." : "DISABLED."), "secure");
+      loadAdmin();
+    });
+  }
+  if (el("adm-plaid-form")) {
+    el("adm-plaid-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payload = {
+        enabled: true,
+        client_id: el("adm-plaid-client-id").value.trim(),
+        env: el("adm-plaid-env").value,
+        require_auth: el("adm-plaid-req-auth").checked,
+      };
+      const secVal = el("adm-plaid-secret").value.trim();
+      if (secVal) payload.secret = secVal;
+      const r = await api("PUT", "/sync/v1/admin/plaid-proxy", payload);
+      if (!r.ok) return showAlert(r.data.error || "Could not save Plaid settings.", "danger");
+      if (r.data.enabled) showAlert("Plaid Free Tier proxy saved & ENABLED live (no restart needed)!", "secure");
+      else showAlert(r.data.reason || "Saved, but Client ID or Secret is missing.", "warn");
       loadAdmin();
     });
   }

@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "3.8.1"
+SERVER_VERSION = "4.0.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -739,6 +739,52 @@ class SyncStore:
                 (json.dumps(out),),
             )
             self.log_event(c, "admin_teller_proxy_update", actor_id, None, f"enabled={int(enabled)} env={env}")
+            if own:
+                c.commit()
+            return out
+        finally:
+            if own:
+                c.close()
+
+    def get_plaid_proxy_override(self, conn: sqlite3.Connection | None = None) -> dict[str, Any] | None:
+        """Return live admin dashboard override for Plaid proxy, or None to fall back to .env."""
+        own = conn is None
+        c = self.connect() if own else conn
+        try:
+            row = c.execute("SELECT value FROM server_settings WHERE key = 'plaid_proxy_config_json'").fetchone()
+            if not row or not row["value"]:
+                return None
+            data = json.loads(str(row["value"]))
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+        finally:
+            if own:
+                c.close()
+
+    def set_plaid_proxy_config(self, cfg: dict[str, Any], conn: sqlite3.Connection | None = None, actor_id: int | None = None) -> dict[str, Any]:
+        own = conn is None
+        c = self.connect() if own else conn
+        try:
+            cur = self.get_plaid_proxy_override(conn=c) or {}
+            enabled = bool(cfg["enabled"]) if "enabled" in cfg else bool(cur.get("enabled", False))
+            env = str(cfg.get("env", cur.get("env", "production")) or "production").strip().lower()
+            if env not in ("sandbox", "development", "production"):
+                env = "production"
+            new_secret = str(cfg.get("secret") or "").strip()
+            out = {
+                "enabled": enabled,
+                "client_id": str(cfg.get("client_id", cur.get("client_id", "")) or "").strip(),
+                "secret": new_secret if new_secret else str(cur.get("secret") or "").strip(),
+                "env": env,
+                "require_auth": bool(cfg["require_auth"]) if "require_auth" in cfg else bool(cur.get("require_auth", True)),
+            }
+            c.execute(
+                "INSERT INTO server_settings (key, value) VALUES ('plaid_proxy_config_json', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (json.dumps(out),),
+            )
+            self.log_event(c, "admin_plaid_proxy_update", actor_id, None, f"enabled={int(enabled)} env={env}")
             if own:
                 c.commit()
             return out

@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.8.2";
+  const PWA_VERSION = "6.0.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1726,6 +1726,15 @@
   }
   function saveMobileTellerEnrs(list) {
     try { localStorage.setItem("ll_m_teller_enrollments", JSON.stringify(list || [])); } catch {}
+  }
+  async function fetchMobilePlaidProxyConfig() {
+    try {
+      const r = await fetch("/api/plaid-proxy/config", { cache: "no-store" });
+      if (!r.ok) return { enabled: false, error: `HTTP ${r.status}` };
+      return await r.json();
+    } catch (err) {
+      return { enabled: false, error: err.message || "Unreachable" };
+    }
   }
   async function fetchMobileTellerProxyConfig() {
     try {
@@ -7390,7 +7399,7 @@
       { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account & Security", sub: sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup developer mode sample packs sql" },
       ...(isServerAdmin() ? [{ id: "server_admin", attr: 'data-more-sub="server_admin"', ico: "🛠", title: "Server Updates & Admin", sub: "Update server, branches, restart & relay", kws: "admin server update updater git pull branch beta alpha master cloud zip package restart rollback mail relay mobile access block" }] : []),
       { id: "gig_work", attr: 'data-more-sub="gig_work"', ico: "🚗", title: "Gig Work & Presets", sub: `${getMobileGigPlatforms().filter((p) => p.enabled).length} platform(s) • Spark, DoorDash, Instacart…`, kws: "gig spark walmart doordash instacart uber lyft grubhub amazon flex shipt stride mileage pay tips preset sunday daily custom days reminder" },
-      { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Teller.io)", sub: "Optional stateless proxy bank sync & transfers", kws: "teller teller.io bank sync automatic bank proxy stateless proxy access token connect bank chase credit card pending posted transfer matching unlink" },
+      { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Free • Plaid)", sub: "Free auto bank sync ($0/mo, no certs) & transfers", kws: "plaid bank sync automatic free trial proxy access token connect bank chase capital one amex credit card pending posted transfer matching teller deprecated" },
       { id: "adv_prefs", attr: 'data-more-sub="adv_prefs"', ico: "🎛", title: "Advanced Preferences", sub: "Startup tab, currency, privacy mask & reset", kws: "startup default tab currency privacy mask hide balances auto push auto sync resume fab header nav labels spark reminder reset" },
       { id: "help", attr: 'data-more-sub="help"', ico: "❓", title: "Help & Import Guides", sub: "CSVs, email app passwords, privacy & FAQ", kws: "help guide faq csv import chase bank apple card amex udisc stride garmin email app password gmail icloud yahoo outlook microsoft 365 proton bridge fastmail zoho push closed app privacy offline backup safari" },
       { id: "people", attr: 'data-m-open-sheet="people"', ico: "👥", title: "People & Teammates", sub: `${tbl("saved_people").length} saved for Disc Golf & Running`, kws: "people teammates friends disc golf running household joint" },
@@ -7461,7 +7470,7 @@
           </button>
           <button type="button" class="m-menu-row" data-more-sub="bank_sync">
             <span class="m-menu-ico">🏦</span>
-            <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Teller.io)</div><div class="m-menu-sub">${getMobileTellerEnrs().length ? `${getMobileTellerEnrs().length} bank(s) connected locally` : "Optional stateless proxy (desktop syncs automatically)"}</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Free • Plaid)</div><div class="m-menu-sub">$0/mo Plaid Trial Plan • Replaces deprecated Teller.io</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           ${sAdv ? `<button type="button" class="m-menu-row" data-more-sub="adv_prefs">
@@ -7918,13 +7927,36 @@
       const enrs = getMobileTellerEnrs();
       const localAccs = tbl("accounts");
       const bsAdv = readPref("bank_sync_adv", "0") === "1";
+      const plInfo = state.plaidProxyInfo;
+      if (plInfo === undefined) {
+        state.plaidProxyInfo = null;
+        fetchMobilePlaidProxyConfig().then((info) => { state.plaidProxyInfo = info; if (state.moreSub === "bank_sync") safeBgRender(); });
+      }
       const pInfo = state.tellerProxyInfo;
       if (pInfo === undefined) {
         state.tellerProxyInfo = null;
         fetchMobileTellerProxyConfig().then((info) => { state.tellerProxyInfo = info; if (state.moreSub === "bank_sync") safeBgRender(); });
       }
+      const plaidReady = Boolean(plInfo && plInfo.enabled);
       const proxyReady = Boolean(pInfo && pInfo.enabled);
       return `${backToSettings}
+        <div class="m-card" style="border-left:4px solid var(--green)">
+          <div class="m-card-title"><span>🏦 Free Bank Sync (Plaid)</span><span class="m-pill ${plaidReady ? "green" : "neutral"}">${plInfo ? (plaidReady ? "Ready ✓" : "Setup Needed") : "Checking…"}</span></div>
+          <div class="m-row-sub">Replaces deprecated Teller.io • <strong>$0/mo Trial Plan</strong> (up to 10 live US/Canada banks, <strong>no cert files needed</strong>). Transactions connected on Desktop also sync here automatically via E2EE!</div>
+          ${plInfo && !plaidReady && plInfo.reason ? `<div class="m-banner warn" style="font-size:11.5px">${esc(plInfo.reason)}</div>` : ""}
+          <button type="button" class="m-btn primary sm" id="btn-m-plaid-refresh">↻ Check Server Plaid Status</button>
+        </div>
+        <details class="m-card" ${!plaidReady ? "open" : ""}>
+          <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">📖 3-Step Free Plaid Setup (Server + Phone)</summary>
+          <div class="m-row-sub" style="margin-top:8px;line-height:1.5">
+            <strong>1.</strong> Sign up free at <code>dashboard.plaid.com/signup</code> (no credit card).<br/>
+            <strong>2.</strong> Open <strong>Developers → Keys</strong>, copy <code>client_id</code> &amp; <code>production</code> secret.<br/>
+            <strong>3.</strong> Paste them in your <strong>Server Admin Console (<code>/</code>) → Bank Sync (Plaid Free Tier) Control</strong> (or Desktop <strong>Settings → Bank Sync → Mode A</strong>) and click <strong>Save</strong>. No cert files, no restart!
+          </div>
+        </details>
+        <details class="m-card">
+          <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">🕰 Legacy / Deprecated: Teller.io (API Shut Down)</summary>
+          <div class="m-row-sub" style="margin:6px 0 8px">Teller.io discontinued its developer API. Only kept for old certificates.</div>
         <div class="m-card" style="padding:12px 14px;flex-direction:row;align-items:center;justify-content:space-between">
           <div>
             <div style="font-size:13.5px;font-weight:700">Bank Sync View</div>
@@ -8013,7 +8045,7 @@
                   </select>
                 </div>`).join("")}
             </div>`).join("") : `<div class="m-card"><div class="m-muted" style="font-size:12.5px">No banks connected directly on this phone yet.</div></div>`}
-        `}`;
+        `}</details>`;
     }
 
     if (sub === "account") {
@@ -10091,6 +10123,14 @@
             saveMobileTellerEnrs(enrs); closeSheet(); toast(`Connected ${inst} (${list.length} account(s))!`); render();
           } catch (err) { toast(err.message, true); }
         };
+        return;
+      }
+      if (inRoot("#btn-m-plaid-refresh")) {
+        fetchMobilePlaidProxyConfig().then((info) => {
+          state.plaidProxyInfo = info;
+          toast(info.enabled ? `Plaid proxy ready (${info.env}) ✓` : (info.reason || info.error || "Plaid proxy not enabled on server yet."), !info.enabled);
+          render();
+        });
         return;
       }
       if (inRoot("#btn-m-teller-connect")) {
