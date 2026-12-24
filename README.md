@@ -28,6 +28,10 @@
    - **Windows (PowerShell):** Run `.\install-server.bat` *(auto-installs Python 3.12, Git CLI, `.venv`, and `pywebpush` for closed-app iOS push)*, then `.\setup-admin.bat` (first time), then `.\run-server.bat`.
    - **Linux / macOS:** Run `chmod +x install-server.sh run-server.sh setup-admin.sh && ./install-server.sh && ./setup-admin.sh && ./run-server.sh`.
    - Open `http://127.0.0.1:8750` in your browser! *(Note: in `v4.18.0-beta.1`, the server gracefully works even if `pywebpush` is not installed.)*
+4. **Optional Native Desktop App (Electron Window):**
+   - Run `./run-server-desktop.sh` (Linux/macOS) or `.\run-server-desktop.bat` (Windows) — opens the Admin Console in a native standalone window with the LifeLedger icon!
+   - Use the **Server** menu bar inside the window to switch between your **Local Server** (`http://127.0.0.1:8750`) and your **Live Website URL** (e.g., `https://sync.yourdomain.com`), or open **Mobile PWA (`/m/`)**.
+   - On Linux, run `./install-server-desktop.sh` to add **LifeLedger Server** to your application launcher menu.
 
 ### Expose Safely via Cloudflare Tunnel (HTTPS — Recommended)
 1. Never port-forward HTTP port `8750` directly to the internet.
