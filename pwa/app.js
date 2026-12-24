@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.16.0";
+  const PWA_VERSION = "6.17.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5278,26 +5278,54 @@
   }
 
   function openNoteSheet(existing = null) {
-    const n = existing || { title: "", content: "" };
+    const n = existing || { title: "", content: "", is_pinned: 0 };
+    const initWords = (String(n.content || "").trim().match(/\S+/g) || []).length;
     openSheet(`
-      <h3>${existing ? "Edit Note" : "New Note"}</h3>
-      <form id="m-note-form" style="display:flex;flex-direction:column;gap:10px">
-        <div class="m-field"><label>Title</label><input class="m-input" name="title" required value="${esc(n.title || "")}" placeholder="Note title" /></div>
-        <div class="m-field"><label>Content</label><textarea class="m-textarea" name="content" rows="6" placeholder="Write your note…">${esc(n.content || "")}</textarea></div>
-        <div class="m-btn-row">
-          <button type="button" class="m-btn" id="mn-cancel">Cancel</button>
-          <button type="submit" class="m-btn primary">Save Note</button>
+      <form id="m-note-form" class="m-note-fs-form">
+        <div class="m-note-fs-top">
+          <button type="button" class="m-btn sm" id="mn-cancel">‹ Done</button>
+          <span class="m-muted" id="mn-wc" style="font-size:11.5px">${initWords} word${initWords === 1 ? "" : "s"}</span>
+          <button type="submit" class="m-btn primary sm">Save</button>
+        </div>
+        <input class="m-note-fs-title" name="title" required value="${esc(n.title || "")}" placeholder="Note title…" />
+        <textarea class="m-note-fs-body" name="content" id="mn-body" placeholder="Start writing…">${esc(n.content || "")}</textarea>
+        <div class="m-note-fs-foot">
+          <label class="m-toggle-row" style="padding:0;min-height:auto;gap:6px;font-size:12px"><input type="checkbox" class="m-row-check" name="is_pinned" ${n.is_pinned ? "checked" : ""} /><span>Pin</span></label>
+          ${existing ? `<button type="button" class="m-btn danger sm" id="mn-del" style="margin-left:auto">Delete</button>` : ""}
         </div>
       </form>
     `);
-    document.getElementById("mn-cancel").onclick = closeSheet;
+    const sheetEl = document.querySelector("#m-modal-host .m-sheet");
+    if (sheetEl) sheetEl.classList.add("m-sheet-fullscreen");
+    const restoreSheet = () => { if (sheetEl) sheetEl.classList.remove("m-sheet-fullscreen"); };
+    const closeNote = () => { restoreSheet(); closeSheet(); };
+    document.getElementById("mn-cancel").onclick = closeNote;
+    const bodyEl = document.getElementById("mn-body");
+    const wcEl = document.getElementById("mn-wc");
+    if (bodyEl && wcEl) {
+      bodyEl.oninput = () => {
+        const c = (bodyEl.value.trim().match(/\S+/g) || []).length;
+        wcEl.textContent = `${c} word${c === 1 ? "" : "s"}`;
+      };
+      if (existing) setTimeout(() => bodyEl.focus(), 60);
+    }
+    const delBtn = document.getElementById("mn-del");
+    if (delBtn && existing) delBtn.onclick = async () => {
+      if (!confirm("Delete this note?")) return;
+      const arr = ensureTable("notes");
+      const ix = arr.findIndex((x) => String(x.id) === String(existing.id));
+      if (ix >= 0) arr.splice(ix, 1);
+      closeNote();
+      await commitLocalEdit("Note deleted");
+    };
     document.getElementById("m-note-form").onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
       const arr = ensureTable("notes");
-      if (existing) { existing.title = f.title.value.trim(); existing.content = f.content.value; }
-      else arr.push({ id: nextId(arr), title: f.title.value.trim(), content: f.content.value, updated_at: new Date().toISOString() });
-      closeSheet();
+      const pinned = f.is_pinned && f.is_pinned.checked ? 1 : 0;
+      if (existing) { existing.title = f.title.value.trim(); existing.content = f.content.value; existing.is_pinned = pinned; existing.updated_at = new Date().toISOString(); }
+      else arr.push({ id: nextId(arr), title: f.title.value.trim(), content: f.content.value, is_pinned: pinned, updated_at: new Date().toISOString() });
+      closeNote();
       await commitLocalEdit("Note saved ✎");
     };
   }
@@ -6145,22 +6173,40 @@
         };
       } else {
         openSheet(`
-          <h3>+ Add Safe Note / Warranty</h3>
+          <h3>+ Add Safe Item</h3>
           <form id="mv-add-safe" style="display:flex;flex-direction:column;gap:8px">
-            <div class="m-field"><label>Title</label><input class="m-input" name="title" required placeholder="e.g. TV Warranty" /></div>
-            <div class="m-grid-2">
-              <div class="m-field"><label>Type</label><select class="m-select" name="kind"><option value="note">Secure Note</option><option value="warranty">Warranty</option><option value="id">ID / Doc</option><option value="policy">Policy</option></select></div>
-              <div class="m-field"><label>Expires</label><input class="m-input" type="date" name="expiration_date" /></div>
+            <div style="display:flex;gap:8px;align-items:flex-end">
+              <div class="m-field" style="flex:1"><label>Type</label><select class="m-select" name="kind" id="mv-safe-kind"><option value="note">📝 Secure Note</option><option value="warranty">🧾 Warranty</option><option value="id">🪪 ID / Doc</option><option value="policy">📄 Policy</option><option value="recovery">🛟 Recovery Codes</option></select></div>
+              <button type="button" class="m-btn sm" id="mv-safe-all-tog" title="Show all fields regardless of type" style="min-height:42px;font-weight:800">+</button>
             </div>
-            <div class="m-field"><label>Merchant / Issuer</label><input class="m-input" name="merchant" placeholder="Optional" /></div>
-            <div class="m-field"><label>Serial / Reference</label><input class="m-input" name="serial_number" placeholder="Optional" /></div>
-            <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" placeholder="Encrypted locally with AES-256-GCM"></textarea></div>
+            <div class="m-field"><label>Title</label><input class="m-input" name="title" required placeholder="e.g. TV Warranty" /></div>
+            <div class="m-field" data-mv-f="expiration_date"><label>Expires / Renews</label><input class="m-input" type="date" name="expiration_date" /></div>
+            <div class="m-field" data-mv-f="merchant"><label id="mv-merch-lbl">Merchant / Issuer</label><input class="m-input" name="merchant" placeholder="Optional" /></div>
+            <div class="m-field" data-mv-f="serial_number"><label>Serial / Reference</label><input class="m-input" name="serial_number" placeholder="Optional" /></div>
+            <div class="m-field"><label id="mv-notes-lbl">Notes</label><textarea class="m-textarea" name="notes" rows="5" placeholder="Encrypted locally with AES-256-GCM"></textarea></div>
             <div class="m-btn-row">
               <button type="button" class="m-btn" id="mv-add-back">← Back</button>
               <button type="submit" class="m-btn primary">Encrypt &amp; Save</button>
             </div>
           </form>
         `);
+        const mvForm = document.getElementById("mv-add-safe");
+        const mvKind = document.getElementById("mv-safe-kind");
+        const mvAllBtn = document.getElementById("mv-safe-all-tog");
+        let mvShowAll = isDevShowAllFormFields();
+        const applyMvFields = () => {
+          const k = mvKind.value;
+          const set = (f, on) => { const el = mvForm.querySelector(`[data-mv-f="${f}"]`); if (el) el.classList.toggle("hidden", !on); };
+          document.getElementById("mv-merch-lbl").textContent = k === "recovery" ? "Service / Account" : k === "policy" || k === "id" ? "Issuer / Insurer" : "Merchant";
+          document.getElementById("mv-notes-lbl").textContent = k === "recovery" ? "Recovery Codes / Keys" : k === "note" ? "Encrypted Note" : "Notes";
+          set("expiration_date", mvShowAll || ["warranty", "id", "policy"].includes(k));
+          set("merchant", mvShowAll || ["warranty", "id", "policy", "recovery"].includes(k));
+          set("serial_number", mvShowAll || ["warranty", "policy"].includes(k));
+          mvAllBtn.classList.toggle("primary", mvShowAll);
+        };
+        mvKind.onchange = applyMvFields;
+        mvAllBtn.onclick = () => { mvShowAll = !mvShowAll; applyMvFields(); };
+        applyMvFields();
         document.getElementById("mv-add-back").onclick = renderVaultList;
         document.getElementById("mv-add-safe").onsubmit = async (e) => {
           e.preventDefault();
@@ -10552,7 +10598,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "4.16.0",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "4.17.0",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
@@ -12381,8 +12427,8 @@
       root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main"${mainSecAttrs}>${backBar}${fwBanner}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       bindAppEvents();
       if (fwId && FW && !FW.isDone(fwId, getMobileSetting) && getMobileSetting("wizard_auto_prompt_enabled", "1") !== "0" && t !== "more" && t !== "today" && t !== "divisions" && t !== "everything" && t !== "data" && !_mFwAutoSeenThisSession.has(fwId)) {
-        const sheetEl = document.getElementById("sheet");
-        const sheetOpen = Boolean(sheetEl && !sheetEl.classList.contains("hidden"));
+        const sheetEl = document.querySelector("#m-modal-host .m-sheet");
+        const sheetOpen = Boolean(sheetEl);
         if (!sheetOpen) {
           _mFwAutoSeenThisSession.add(fwId);
           setTimeout(() => {

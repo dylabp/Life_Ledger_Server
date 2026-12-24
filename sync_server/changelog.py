@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.17.0",
+        "date": "2026-12-24",
+        "channel": "release",
+        "title": "Server v4.17.0 — Bundle Mobile PWA v6.17.0 (Type-First Vault & Full-Screen Notes Editor)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.17.0 (/m/) featuring type-first Safe & Vault item entry with '+' All-Fields toggle, full-screen edge-to-edge Notes Editor with live word count, and fixed #m-modal-host .m-sheet detection.",
+            "Paired with Finance_manager v6.17.0.",
+        ],
+    },
+    {
         "version": "4.16.0",
         "date": "2026-12-24",
         "channel": "release",

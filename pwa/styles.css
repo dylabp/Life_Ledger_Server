@@ -2699,3 +2699,69 @@ html[data-theme="win98"][data-mode="dark"] .m-btn.primary, html[data-theme="win9
 .fw-goal-chip { display: flex; align-items: center; gap: 6px; padding: 8px 9px; border-radius: 10px; background: var(--surface-2); border: 1.5px solid var(--border-subtle); cursor: pointer; font-size: 11.5px; font-weight: 700; color: inherit; text-align: left; }
 .fw-goal-chip.active { border-color: var(--green, #00c805); background: rgba(0,200,5,0.14); }
 .fw-hub-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; border: 1px solid var(--border); }
+
+/* =========================================================================
+ * LifeLedger Mobile v6.17.0 — Full-Screen Notes Editor & Type-First Vault
+ * ========================================================================= */
+.m-sheet.m-sheet-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  max-width: 100vw !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) 16px calc(env(safe-area-inset-bottom, 0px) + 12px) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+.m-sheet.m-sheet-fullscreen .m-sheet-close-bar { display: none !important; }
+.m-note-fs-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 8px;
+}
+.m-note-fs-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.m-note-fs-title {
+  background: transparent !important;
+  border: none !important;
+  outline: none !important;
+  font-size: 22px !important;
+  font-weight: 800 !important;
+  padding: 4px 0 !important;
+  color: var(--text) !important;
+  width: 100%;
+}
+.m-note-fs-body {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: transparent !important;
+  border: none !important;
+  outline: none !important;
+  resize: none !important;
+  font-size: 16px !important;
+  line-height: 1.6 !important;
+  color: var(--text) !important;
+  padding: 4px 0 !important;
+  font-family: inherit;
+}
+.m-note-fs-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
