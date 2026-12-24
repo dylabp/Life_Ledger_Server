@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.0.0-beta.1";
+  const PWA_VERSION = "5.0.0-beta.2";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1467,6 +1467,103 @@
       document.head.appendChild(s);
     });
   }
+  function openMobileEditBankSheet(ei) {
+    const enrs = getMobileTellerEnrs();
+    const enr = enrs[ei];
+    if (!enr) return;
+    const localAccs = tbl("accounts");
+    const accs = enr.accounts || [];
+    const unmapped = accs.filter((a) => !a.local_account_id).length;
+    openSheet(`
+      <h3>✎ Edit ${esc(enr.institution_name || "Bank")}</h3>
+      <form id="m-teller-edit-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Bank Name</label><input class="m-input" name="inst_name" value="${esc(enr.institution_name || "")}" required /></div>
+        <div class="m-field"><label>Linked Accounts (${accs.length})</label>
+          <div style="display:flex;flex-direction:column;gap:8px;max-height:220px;overflow-y:auto">
+            ${accs.map((a, ai) => `
+              <div class="m-card" style="padding:9px;gap:6px">
+                <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" data-m-teller-tog="${ei}|${ai}" ${a.sync_enabled ? "checked" : ""} /><strong>${esc(a.name)} ${a.last_four ? `••••${esc(a.last_four)}` : ""}</strong></label>
+                <select class="m-select" data-m-teller-map="${ei}|${ai}" style="min-height:36px;font-size:12.5px">
+                  <option value="">— Not linked yet —</option>
+                  ${localAccs.map((la) => `<option value="${la.id}" ${String(a.local_account_id) === String(la.id) ? "selected" : ""}>${esc(la.name)} (${esc(la.type)})</option>`).join("")}
+                </select>
+              </div>`).join("") || `<div class="m-muted" style="font-size:12px">No accounts found.</div>`}
+          </div>
+          ${unmapped ? `<button type="button" class="m-btn sm" id="btn-m-ed-create-all" style="margin-top:6px">+ Add All ${unmapped} Missing Account(s)</button>` : ""}
+        </div>
+        <details>
+          <summary style="font-size:12px;color:var(--text-sec);cursor:pointer">Reconnect / Replace Token (2FA relink)</summary>
+          <div class="m-field" style="margin-top:6px"><input class="m-input" type="password" name="new_tok" placeholder="Paste new token_… (optional)" /></div>
+        </details>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn danger sm" id="btn-m-ed-del">Remove Bank</button>
+          <button type="submit" class="m-btn primary sm">Save Bank</button>
+        </div>
+      </form>
+    `);
+    const cAll = document.getElementById("btn-m-ed-create-all");
+    if (cAll) cAll.onclick = async () => {
+      await createMissingMobileTellerAccounts(ei);
+      openMobileEditBankSheet(ei);
+    };
+    document.getElementById("btn-m-ed-del").onclick = () => {
+      if (!confirm(`Remove "${enr.institution_name}" from this phone? Historical transactions stay safe.`)) return;
+      saveMobileTellerEnrs(getMobileTellerEnrs().filter((_, i) => i !== ei));
+      closeSheet(); toast("Bank removed."); render();
+    };
+    document.getElementById("m-teller-edit-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const list = getMobileTellerEnrs();
+      const cur = list[ei];
+      if (!cur) return;
+      cur.institution_name = ev.target.inst_name.value.trim() || cur.institution_name;
+      const newTok = ev.target.new_tok ? ev.target.new_tok.value.trim() : "";
+      if (newTok) {
+        try {
+          const accsRes = await mobileTellerReq("/accounts", newTok);
+          cur.access_token = newTok;
+          cur.status = "active"; cur.last_error = "";
+          if (Array.isArray(accsRes)) {
+            const byId = Object.fromEntries((cur.accounts || []).map((x) => [x.id, x]));
+            cur.accounts = accsRes.map((a) => ({
+              id: a.id, name: a.name || "Account", type: a.type || "", subtype: a.subtype || "", last_four: a.last_four || "",
+              sync_enabled: byId[a.id] ? byId[a.id].sync_enabled : true,
+              local_account_id: byId[a.id] ? byId[a.id].local_account_id : "",
+            }));
+          }
+        } catch (err) { toast(err.message, true); return; }
+      }
+      saveMobileTellerEnrs(list);
+      closeSheet(); toast("Bank updated!"); render();
+    };
+  }
+
+  async function createMissingMobileTellerAccounts(ei) {
+    if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
+    const list = getMobileTellerEnrs();
+    const enr = list[ei];
+    if (!enr) return;
+    const accs = ensureTable("accounts");
+    let created = 0;
+    for (const a of (enr.accounts || [])) {
+      if (a.local_account_id) continue;
+      const nid = nextId(accs);
+      const tLow = String(a.type || "").toLowerCase();
+      const sLow = String(a.subtype || "").toLowerCase();
+      const ltype = tLow === "credit" ? "credit_card" : (sLow.includes("saving") ? "savings" : "checking");
+      const name = a.last_four ? `${a.name} (${a.last_four})` : a.name;
+      accs.push({ id: nid, name, institution: enr.institution_name || "", type: ltype, balance: 0, mask: a.last_four || "", is_active: 1 });
+      a.local_account_id = String(nid); a.sync_enabled = true;
+      created += 1;
+    }
+    if (created) {
+      saveMobileTellerEnrs(list);
+      await commitLocalEdit(`Added ${created} account(s) from ${enr.institution_name} ✓`);
+    } else {
+      toast("All accounts are already linked!");
+    }
+  }
+
   async function syncMobileTellerAll() {
     if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
     const enrs = getMobileTellerEnrs();
@@ -6825,41 +6922,86 @@
     if (sub === "bank_sync") {
       const enrs = getMobileTellerEnrs();
       const localAccs = tbl("accounts");
+      const bsAdv = readPref("bank_sync_adv", "0") === "1";
       const pInfo = state.tellerProxyInfo;
       if (pInfo === undefined) {
         state.tellerProxyInfo = null;
         fetchMobileTellerProxyConfig().then((info) => { state.tellerProxyInfo = info; if (state.moreSub === "bank_sync") safeBgRender(); });
       }
+      const proxyReady = Boolean(pInfo && pInfo.enabled);
       return `${backToSettings}
-        <div class="m-card" style="border-left:4px solid var(--green)">
-          <div class="m-card-title"><span>🏦 Bank Sync (Teller.io)</span><span class="m-pill ${pInfo && pInfo.enabled ? "green" : "neutral"}">${pInfo ? (pInfo.enabled ? `Proxy Ready (${esc(pInfo.env || "dev")})` : "Proxy Off") : "Checking…"}</span></div>
-          <div class="m-row-sub">Desktop bank sync pushes transactions here automatically via E2EE. Optionally, connect banks directly on your phone using <strong>Mode B — Stateless Proxy</strong>.</div>
-          <div class="m-banner warn" style="font-size:11.5px;margin-top:4px">Easier setup (uses host's Teller cert via stateless proxy; no bank passwords or tokens are stored on the server, though transaction JSON passes through server RAM during sync). Your Teller token stays strictly in this phone's local storage.</div>
-          <div class="m-btn-row" style="margin-top:6px">
-            <button type="button" class="m-btn primary sm" id="btn-m-teller-sync" ${enrs.length ? "" : "disabled"}>↻ Sync Now</button>
-            <button type="button" class="m-btn sm" id="btn-m-match-transfers">⇄ Match Transfers</button>
+        <div class="m-card" style="padding:12px 14px;flex-direction:row;align-items:center;justify-content:space-between">
+          <div>
+            <div style="font-size:13.5px;font-weight:700">Bank Sync View</div>
+            <div class="m-muted" style="font-size:11.5px">${bsAdv ? "Showing proxy details &amp; manual controls" : "Simple list — just add a bank &amp; tap Edit"}</div>
           </div>
-          <div class="m-btn-row" style="margin-top:4px">
-            <button type="button" class="m-btn primary sm" id="btn-m-teller-connect">＋ Connect Bank</button>
-            <button type="button" class="m-btn sm" id="btn-m-teller-paste">Paste Token</button>
+          <div class="m-depth-toggle">
+            <button type="button" class="${!bsAdv ? "active" : ""}" data-bs-depth="basic">Basic</button>
+            <button type="button" class="${bsAdv ? "active" : ""}" data-bs-depth="advanced">Advanced</button>
           </div>
         </div>
-        ${enrs.length ? enrs.map((e, ei) => `
+        <div class="m-card" style="border-left:4px solid var(--green)">
+          <div class="m-card-title"><span>🏦 Bank Sync</span><span class="m-pill ${proxyReady ? "green" : "neutral"}">${pInfo ? (proxyReady ? "Ready ✓" : "Desktop Sync") : "Checking…"}</span></div>
+          <div class="m-row-sub">${bsAdv ? "Optional Mode B (Stateless Proxy) — connect directly on phone, or let Desktop push synced transactions via E2EE." : "If you sync banks on Desktop, your transactions already appear here automatically! Or tap Add a Bank below."}</div>
+          <div class="m-btn-row" style="margin-top:6px">
+            <button type="button" class="m-btn primary sm" id="btn-m-teller-connect">＋ Add a Bank</button>
+            <button type="button" class="m-btn sm" id="btn-m-teller-sync" ${enrs.length ? "" : "disabled"}>↻ Sync Now</button>
+          </div>
+        </div>
+        ${!bsAdv ? `
+          <details class="m-card" ${!enrs.length ? "open" : ""}>
+            <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">📖 Easy 3-Step Guide</summary>
+            <div class="m-row-sub" style="margin-top:8px;line-height:1.5">
+              <strong>1.</strong> If your server host enabled Bank Sync, tap <strong>＋ Add a Bank</strong> above. (Otherwise, set it up on Desktop and everything syncs here automatically!)<br/>
+              <strong>2.</strong> Pick your bank &amp; sign in securely — your bank password is never seen or stored.<br/>
+              <strong>3.</strong> Your bank appears below! Tap <strong>+ Add Missing</strong> or <strong>✎ Edit</strong> to choose which accounts track in Money.
+            </div>
+          </details>
+          ${enrs.length ? enrs.map((e, ei) => {
+            const accs = e.accounts || [];
+            const unmap = accs.filter((a) => !a.local_account_id).length;
+            const onCnt = accs.filter((a) => a.sync_enabled && a.local_account_id).length;
+            return `<div class="m-card" style="gap:8px">
+              <div class="m-card-title">
+                <span>🏛 ${esc(e.institution_name || "Connected Bank")}</span>
+                <span class="m-pill ${e.status === "active" ? "green" : "amber"}">${e.status === "active" ? "Connected ✓" : "Needs Reconnect"}</span>
+              </div>
+              <div class="m-muted" style="font-size:11.5px">${onCnt}/${accs.length} account${accs.length === 1 ? "" : "s"} syncing</div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap">
+                ${accs.map((a) => `<span class="m-pill ${a.local_account_id && a.sync_enabled ? "neutral" : "amber"}" style="font-size:10px">${esc(a.name)}${a.last_four ? ` ••${esc(a.last_four)}` : ""}</span>`).join("")}
+              </div>
+              <div class="m-btn-row">
+                ${unmap ? `<button type="button" class="m-btn primary sm" data-m-teller-addmiss="${ei}">+ Add ${unmap} Missing</button>` : ""}
+                <button type="button" class="m-btn sm" data-m-teller-edit="${ei}">✎ Edit</button>
+              </div>
+            </div>`;
+          }).join("") : `<div class="m-card"><div class="m-muted" style="font-size:12.5px">No banks added directly on this phone yet.</div></div>`}
+        ` : `
           <div class="m-card">
-            <div class="m-card-title"><span>🏛 ${esc(e.institution_name || "Connected Bank")}</span><span style="display:flex;gap:6px;align-items:center"><span class="m-pill ${e.status === "active" ? "green" : "amber"}">${esc(e.status === "needs_relink" ? "Relink" : (e.status || "active"))}</span><button type="button" class="m-pill red" style="border:none;cursor:pointer" data-m-teller-del="${ei}">Remove</button></span></div>
-            ${e.last_error ? `<div class="m-muted" style="font-size:11px;color:#fbbf24">${esc(e.last_error)}</div>` : ""}
-            ${(e.accounts || []).map((a, ai) => `
-              <div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-                  <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" data-m-teller-tog="${ei}|${ai}" ${a.sync_enabled ? "checked" : ""} /><strong>${esc(a.name)} ${a.last_four ? `••••${esc(a.last_four)}` : ""}</strong></label>
-                  <span class="m-muted" style="font-size:11px">${esc(a.type || "")}</span>
-                </div>
-                <select class="m-select" data-m-teller-map="${ei}|${ai}" style="min-height:36px;font-size:12.5px">
-                  <option value="">— Map to local account —</option>
-                  ${localAccs.map((la) => `<option value="${la.id}" ${String(a.local_account_id) === String(la.id) ? "selected" : ""}>${esc(la.name)} (${esc(la.type)})</option>`).join("")}
-                </select>
-              </div>`).join("")}
-          </div>`).join("") : `<div class="m-card"><div class="m-muted" style="font-size:12.5px">No banks connected directly on this phone yet. If your desktop syncs banks via Teller, they already appear in Money automatically!</div></div>`}`;
+            <div class="m-card-title"><span>⚙ Proxy &amp; Power Tools</span><span class="m-pill ${proxyReady ? "green" : "neutral"}">${pInfo ? (proxyReady ? esc(pInfo.env || "dev") : "Off") : "…"}</span></div>
+            <div class="m-banner warn" style="font-size:11.5px">Easier setup (uses host's Teller cert via stateless proxy; no bank passwords or tokens are stored on the server, though transaction JSON passes through server RAM during sync). Tokens stay strictly in this phone's localStorage.</div>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn sm" id="btn-m-teller-paste">Paste Token</button>
+              <button type="button" class="m-btn sm" id="btn-m-match-transfers">⇄ Match Transfers</button>
+            </div>
+          </div>
+          ${enrs.length ? enrs.map((e, ei) => `
+            <div class="m-card">
+              <div class="m-card-title"><span>🏛 ${esc(e.institution_name || "Connected Bank")}</span><span style="display:flex;gap:6px;align-items:center"><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-teller-edit="${ei}">Edit</button><button type="button" class="m-pill red" style="border:none;cursor:pointer" data-m-teller-del="${ei}">Remove</button></span></div>
+              ${e.last_error ? `<div class="m-muted" style="font-size:11px;color:#fbbf24">${esc(e.last_error)}</div>` : ""}
+              ${(e.accounts || []).map((a, ai) => `
+                <div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                    <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" data-m-teller-tog="${ei}|${ai}" ${a.sync_enabled ? "checked" : ""} /><strong>${esc(a.name)} ${a.last_four ? `••••${esc(a.last_four)}` : ""}</strong></label>
+                    <span class="m-muted" style="font-size:11px">${esc(a.type || "")}</span>
+                  </div>
+                  <select class="m-select" data-m-teller-map="${ei}|${ai}" style="min-height:36px;font-size:12.5px">
+                    <option value="">— Map to local account —</option>
+                    ${localAccs.map((la) => `<option value="${la.id}" ${String(a.local_account_id) === String(la.id) ? "selected" : ""}>${esc(la.name)} (${esc(la.type)})</option>`).join("")}
+                  </select>
+                </div>`).join("")}
+            </div>`).join("") : `<div class="m-card"><div class="m-muted" style="font-size:12.5px">No banks connected directly on this phone yet.</div></div>`}
+        `}`;
     }
 
     if (sub === "account") {
@@ -8141,6 +8283,15 @@
         })();
         return;
       }
+      const bsDepth = inRoot("button[data-bs-depth]");
+      if (bsDepth) {
+        savePref("bank_sync_adv", bsDepth.dataset.bsDepth === "advanced" ? "1" : "0");
+        render(); return;
+      }
+      const mTelEdit = inRoot("button[data-m-teller-edit]");
+      if (mTelEdit) { openMobileEditBankSheet(Number(mTelEdit.dataset.mTellerEdit)); return; }
+      const mTelAddMiss = inRoot("button[data-m-teller-addmiss]");
+      if (mTelAddMiss) { createMissingMobileTellerAccounts(Number(mTelAddMiss.dataset.mTellerAddmiss)); return; }
       const mTelDel = inRoot("button[data-m-teller-del]");
       if (mTelDel) {
         const idx = Number(mTelDel.dataset.mTellerDel);

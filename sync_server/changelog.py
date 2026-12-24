@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.0.0-beta.2",
+        "date": "2026-12-23",
+        "channel": "beta",
+        "title": "Server v3.0.0-beta.2 — Bundle Mobile PWA v5.0.0-beta.2 & Docs (Phase 3)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v5.0.0-beta.2 (/m/) featuring Basic (default) vs Advanced Bank Sync views, Easy 3-Step Guide, simple bank list cards, 1-click + Add Missing Accounts, and Edit/Relink bottom sheet.",
+            "Updated README with Stateless Teller.io Proxy setup instructions and Beta/Alpha updater channels.",
+        ],
+    },
+    {
         "version": "3.0.0-beta.1",
         "date": "2026-12-23",
         "channel": "beta",
