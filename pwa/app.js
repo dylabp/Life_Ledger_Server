@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.3.0-alpha.2";
+  const PWA_VERSION = "5.3.0-beta.1";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -92,6 +92,7 @@
     root.setAttribute("data-density", readPref("density", "standard"));
     root.setAttribute("data-dev-layout", readPref("dev_layout", "standard"));
     root.setAttribute("data-app-layout", readPref("app_layout", "airy_cards"));
+    root.setAttribute("data-mobile-layout", readPref("mobile_layout", "clean"));
     root.style.setProperty("--m-card-gap", `${Math.max(4, Math.min(28, Number(readPref("card_gap", "16")) || 16))}px`);
     root.style.setProperty("--m-card-pad", `${Math.max(6, Math.min(28, Number(readPref("card_pad", "18")) || 18))}px`);
     root.setAttribute("data-hide-fab", readPref("hide_fab", "0"));
@@ -6916,7 +6917,7 @@
 
     const MOBILE_SETTINGS_SEARCH_ITEMS = [
       { id: "focus", attr: 'data-more-sub="focus"', ico: "🧭", title: "Layouts & Tabs", sub: `${curPreset.label} • Bottom bar & hide tabs`, kws: "preset focus layout tabs bottom bar reorder hide finance disc golf running health workout everyday essentials all-around fitness mode" },
-      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance", sub: sAdv ? "22 themes, colors, layouts & CSS" : "Themes, layout & text size", kws: "theme color palette dark light obsidian robinhood catppuccin apple vista sepia dracula gruvbox tokyo midnight text size font radius corners gap pad gradient wallpaper custom css layout studio save theme" },
+      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance", sub: sAdv ? "Mobile layout, 22 themes, colors & CSS" : "Mobile layout, themes & text size", kws: "mobile layout phone formatting clutter roomy dense clean theme color palette dark light obsidian robinhood catppuccin apple vista sepia dracula gruvbox tokyo midnight text size font radius corners gap pad gradient wallpaper custom css layout studio save theme" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
       { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account & Security", sub: sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup developer mode sample packs sql" },
       { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Teller.io)", sub: "Optional stateless proxy bank sync & transfers", kws: "teller teller.io bank sync automatic bank proxy stateless proxy access token connect bank chase credit card pending posted transfer matching unlink" },
@@ -6965,7 +6966,7 @@
           </button>
           <button type="button" class="m-menu-row" data-more-sub="appearance">
             <span class="m-menu-ico">🎨</span>
-            <span class="m-menu-main"><div class="m-menu-title">Appearance</div><div class="m-menu-sub">${sAdv ? "22 themes, colors, layouts & CSS" : "Themes, layout & text size"}</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Appearance</div><div class="m-menu-sub">${sAdv ? "Mobile layout, 22 themes, colors & CSS" : "Mobile layout, themes & text size"}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="checkin_notif">
@@ -7021,12 +7022,12 @@
           if (readPref("notif_quiet_enabled", "0") === "1" && readPref("notif_quiet_bypass_crit", "1") !== "1") risks.push(["Quiet Hours Block Security Alerts", "Critical security alerts will be silenced during quiet hours."]);
           if (readPref("custom_css", "").trim()) risks.push(["Custom CSS Active", "Custom styles can accidentally hide buttons or break layout on phone."]);
           if (state.devUnlocked) risks.push(["Developer Mode Unlocked", "Raw table inspector and experimental tools can modify/break data if misused."]);
-          return `<div class="m-card" style="border-color:rgba(255,80,64,0.45);background:rgba(255,80,64,0.08)">
-            <div class="m-card-title" style="color:var(--red)"><span>⚠ Active Risks (${risks.length})</span><span class="m-pill red">Review</span></div>
-            <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;line-height:1.4">
+          return `<details class="m-card m-details-card m-risk-card">
+            <summary><span>⚠ Active Risks (${risks.length})</span><span class="m-pill red">Review ▾</span></summary>
+            <div class="m-details-body" style="font-size:12px;line-height:1.4">
               ${risks.map(([t, d]) => `<div><strong style="color:#fca5a5">${esc(t)}:</strong> <span class="m-sec">${esc(d)}</span></div>`).join("")}
             </div>
-          </div>`;
+          </details>`;
         })()}
         <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong></div>`;
     }
@@ -7132,7 +7133,25 @@
     }
 
     if (sub === "appearance") {
+      const mLay = readPref("mobile_layout", "clean");
+      const mLayouts = [
+        ["clean", "Clean Phone", "Balanced spacing & tap targets (default)"],
+        ["roomy", "Roomy / Simple", "Full-width buttons, 1-column cards"],
+        ["dense", "Dense / Data", "Tighter rows, fits more on screen"],
+        ["desktop_like", "Follow App Layout", "Skip phone reflow (tablets/wide)"],
+      ];
       return `${backToSettings}${depthBar}
+        <div class="m-card">
+          <div class="m-card-title"><span>📱 Mobile Display Layout</span><span class="m-pill blue">Phone Only</span></div>
+          <div class="m-row-sub">Controls phone spacing, column count &amp; button wrapping <strong>separately</strong> from your App Layout preset and Desktop.</div>
+          <div class="m-mlay-grid">
+            ${mLayouts.map(([k, lbl, dsc]) => `
+              <button type="button" class="m-focus-card ${mLay === k ? "active" : ""}" data-mobile-layout-opt="${k}">
+                <strong>${esc(lbl)}</strong><span>${esc(dsc)}</span>
+              </button>
+            `).join("")}
+          </div>
+        </div>
         <div class="m-card">
           <div class="m-card-title"><span>🎨 Theme</span>${sAdv ? `<button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-reset-colors">Reset</button>` : ""}</div>
           <div class="m-theme-grid">
@@ -7229,7 +7248,7 @@
         <div class="m-card" style="border-color:rgba(245,185,66,0.4)">
           <div class="m-card-title"><span>🎯 Focus Level (Interactivity)</span><span class="m-pill ${fCfgN.level >= 4 ? "amber" : fCfgN.level === 1 ? "neutral" : "green"}">Lv ${fCfgN.level} • ${esc(fCfgN.label)}</span></div>
           <div class="m-row-sub">Controls how often LifeLedger nudges you. Higher levels notify more frequently about unfinished check-ins, meds, and daily tasks.</div>
-          <div class="m-focus-grid">
+          <div class="m-focus-lvl-grid">
             ${FOCUS_LEVELS.map((f) => `
               <button type="button" class="m-focus-btn ${f.level === fCfgN.level ? "active" : ""}" data-focus-lvl="${f.level}">
                 <span class="ico">${f.icon}</span>
@@ -7429,52 +7448,39 @@
     }
 
     if (sub === "account") {
+      const bakStat = getBackupStatus();
+      const bakBadge = bakStat.daysAgo === null ? `<span class="m-pill amber">No Backup</span>` : bakStat.daysAgo >= 30 ? `<span class="m-pill amber">${bakStat.daysAgo}d ago</span>` : `<span class="m-pill green">${bakStat.daysAgo === 0 ? "Today" : `${bakStat.daysAgo}d ago`}</span>`;
+      const isSingle = (state.auth && state.auth.auth_mode) === "single_password";
       return `${backToSettings}${depthBar}
-        <div class="m-banner warn" style="font-size:12px;line-height:1.45">
-          <strong>🌐 External Server &amp; Encryption Notice:</strong> This mobile app itself is loaded from and communicates with <code>${esc(window.location.host)}</code>. Your data is stored <strong>locally on this phone</strong> except when syncing. Whether you know the server admin or not, syncing sends data to an external server — it is <strong>ALWAYS encrypted on-device (AES-256-GCM)</strong> first. The server only sees ciphertext + metadata (username, IP, timestamps, storage size), never plaintext or your key.
-        </div>
+        <details class="m-notice-details">
+          <summary><span>🌐 External Server &amp; E2EE Privacy Notice</span><span>▾</span></summary>
+          This mobile app loads from <code>${esc(window.location.host)}</code>. Your data stays <strong>local on this phone</strong> except when syncing — it is <strong>ALWAYS encrypted on-device (AES-256-GCM)</strong> before upload. The server only sees ciphertext + metadata (username, IP, timestamps, size), never plaintext or your key.
+        </details>
         <div class="m-card">
           <div class="m-card-title"><span>🔄 Account &amp; Sync</span>${connBadge}</div>
-          <div class="m-row-sub">Signed in as <strong>${esc((state.auth && state.auth.username) || "")}</strong> • ${(state.auth && state.auth.auth_mode) === "single_password" ? "Mode A (Single-PW)" : "Mode B (Two-PW)"} • v${PWA_VERSION}</div>
+          <div class="m-row-sub">Signed in as <strong>${esc((state.auth && state.auth.username) || "")}</strong> • v${PWA_VERSION}</div>
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" id="btn-more-sync">↻ Sync Now</button>
             <button type="button" class="m-btn sm" id="btn-more-check-upd">✨ Check Update</button>
           </div>
           <label class="m-toggle-row" for="chk-stay-signed-in"><input type="checkbox" class="m-row-check" id="chk-stay-signed-in" ${stay ? "checked" : ""} /><span>Keep me signed in on this phone</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_update_popup" ${readPref("hide_update_popup", "0") === "1" ? "checked" : ""} /><span>Don't show update pop-up on launch</span></label>
-          <div class="m-btn-row">
-            <button type="button" class="m-btn sm" id="btn-more-export">⬇ Export Backup</button>
-            <button type="button" class="m-btn sm" id="btn-more-lock">🔒 Lock App</button>
+          <button type="button" class="m-btn sm" id="btn-more-lock" style="width:100%">🔒 Lock App</button>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🛡 Security, 2FA &amp; Key Mode</span><span class="m-pill ${isSingle ? "amber" : "green"}">${isSingle ? "Mode A" : "Mode B"}</span></div>
+          <div class="m-row-sub">${isSingle ? "Single-Password Mode (one-step login &amp; unlock)" : "Two-Password Mode (separate login &amp; vault key)"}</div>
+          <div class="m-stack-btns">
+            <button type="button" class="m-btn sm" id="btn-more-2fa">🛡 Two-Factor Auth (TOTP / Email / Backup Codes)</button>
+            <button type="button" class="m-btn sm" id="btn-more-switch-mode">⇄ Switch Password Mode (${isSingle ? "Mode A → B" : "Mode B → A"})</button>
+            <button type="button" class="m-btn sm" id="btn-more-recgen">🛟 Generate New 32-Char Recovery Key</button>
           </div>
-          <button type="button" class="m-btn sm" id="btn-more-switch-mode" style="width:100%">⇄ Switch Password Mode (${(state.auth && state.auth.auth_mode) === "single_password" ? "Mode A → B" : "Mode B → A"})</button>
-          <button type="button" class="m-btn sm" id="btn-more-2fa" style="width:100%">🛡 Two-Factor Auth (TOTP / Email OTP / Backup Codes)</button>
-          <button type="button" class="m-btn sm" id="btn-more-recgen" style="width:100%">🛟 Generate New 32-Char Recovery Key</button>
-          <button type="button" class="m-btn sm" id="btn-more-reset-key" style="width:100%;color:var(--amber);border-color:rgba(245,185,66,0.45)">♻ Wipe &amp; Reset Vault (Archive Old)</button>
-          <button type="button" class="m-btn danger sm" id="btn-more-forget">Sign Out &amp; Forget Device</button>
-          <button type="button" class="m-btn danger sm" id="btn-more-wipe-local">🗑 Wipe Local Phone Data Only</button>
-          <button type="button" class="m-btn danger sm" id="btn-more-del-account">⚠ Delete Account &amp; Wipe Sync Data</button>
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>💾 Offline Backups &amp; Storage</span>${(() => {
-            const b = getBackupStatus();
-            return b.daysAgo === null ? `<span class="m-pill amber">No Backup</span>` : b.daysAgo >= 30 ? `<span class="m-pill amber">${b.daysAgo}d ago</span>` : `<span class="m-pill green">${b.daysAgo === 0 ? "Today" : `${b.daysAgo}d ago`}</span>`;
-          })()}</div>
-          <div class="m-row-sub">${(() => {
-            const b = getBackupStatus();
-            return `Last offline backup: <strong>${b.lastIso ? esc(b.lastIso.slice(0, 10)) : "Never"}</strong> • Mode: <strong>${isStandaloneIOS() ? "Home Screen PWA" : "Browser Tab"}</strong>${b.mobileOnly ? " • <strong>Mobile-Only</strong>" : ""}`;
-          })()}</div>
-          <div class="m-muted" style="font-size:11.5px;line-height:1.45">Even with encrypted sync, keeping a copy in <strong>iPhone Files</strong> (or iCloud/PC) protects against browser cache clears, Safari 7-day eviction (when not added to Home Screen), a lost phone, or losing both your passphrase &amp; recovery key.</div>
+          <div class="m-card-title"><span>💾 Offline Backups &amp; Storage</span>${bakBadge}</div>
+          <div class="m-row-sub">Last backup: <strong>${bakStat.lastIso ? esc(bakStat.lastIso.slice(0, 10)) : "Never"}</strong> • ${isStandaloneIOS() ? "Home Screen PWA" : "Browser Tab"}${bakStat.mobileOnly ? " • Mobile-Only" : ""}</div>
           <button type="button" class="m-btn primary sm" id="btn-more-export" style="width:100%">⬇ Export Offline JSON Backup</button>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_backup_reminder" ${readPref("hide_backup_reminder", "0") === "1" ? "checked" : ""} /><span>Mute offline backup reminder card on Today</span></label>
-        </div>
-        <div class="m-card">
-          <div class="m-card-title"><span>🛡 Lockdown Ledger</span>${(() => {
-            const st = tbl("settings");
-            const hit = st.find((r) => r.key === "lockdown_active");
-            const on = hit && String(hit.value).toLowerCase() === "true";
-            return on ? `<span class="m-pill amber">Active</span>` : `<span class="m-pill neutral">Off</span>`;
-          })()}</div>
-          <div class="m-row-sub">Lockdown protects your SQLite data at rest with AES-256-GCM. With <strong>Keep me signed in</strong> enabled above, your non-extractable key handle stays saved locally so you won't be prompted on every app start.</div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_backup_reminder" ${readPref("hide_backup_reminder", "0") === "1" ? "checked" : ""} /><span>Mute offline backup reminder on Today</span></label>
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>🧬 Face ID / Touch ID</span>${hasBioEnabled() ? `<span class="m-pill green">On</span>` : `<span class="m-pill neutral">Off</span>`}</div>
@@ -7486,24 +7492,39 @@
           ` : ""}
         </div>
         ${sAdv ? `
-          ${state.devices.length ? `<div class="m-card"><div class="m-card-title"><span>📱 Signed-In Devices</span></div>${state.devices.filter((d) => d.is_active).map((d) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(d.device_name || "Device")} ${d.is_current ? `<span class="m-pill green">This phone</span>` : ""}</div><div class="m-row-sub">${esc((d.last_seen_at || "").slice(0, 16).replace("T", " "))}</div></div>${!d.is_current ? `<button type="button" class="m-btn danger sm" data-revoke-dev="${esc(d.id)}">Revoke</button>` : ""}</div>`).join("")}</div>` : ""}
-          <div class="m-card">
-            <div class="m-card-title"><span>📡 Server Diagnostics</span><span class="m-pill neutral">r${state.localRev}</span></div>
-            <div class="m-row-sub">Offline Cache: <strong>${state.offlineCacheReady ? "Ready" : "Caching…"}</strong> • Storage: <strong>${esc(usageMb)}</strong></div>
-            <div class="m-row-sub">Heartbeat: <strong>${state.lastHeartbeatAt ? esc(state.lastHeartbeatAt.slice(11, 19) + " UTC") : "—"}</strong> • Queue: <strong>${state.pendingQueue.length}</strong></div>
-            <div class="m-btn-row">
-              <button type="button" class="m-btn sm" id="btn-more-heartbeat">↻ Test Server</button>
-              <button type="button" class="m-btn sm" id="btn-more-pull">⬇ Force Pull</button>
+          <details class="m-card m-details-card">
+            <summary><span>🛡 Lockdown Ledger</span><span class="m-pill neutral">Info ▾</span></summary>
+            <div class="m-details-body"><div class="m-row-sub">Lockdown protects your SQLite data at rest with AES-256-GCM. With <strong>Keep me signed in</strong> enabled above, your non-extractable key handle stays saved locally so you won't be prompted on every app start.</div></div>
+          </details>
+          ${state.devices.length ? `<details class="m-card m-details-card"><summary><span>📱 Signed-In Devices (${state.devices.filter((d) => d.is_active).length})</span><span class="m-pill neutral">Manage ▾</span></summary><div class="m-details-body">${state.devices.filter((d) => d.is_active).map((d) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(d.device_name || "Device")} ${d.is_current ? `<span class="m-pill green">This phone</span>` : ""}</div><div class="m-row-sub">${esc((d.last_seen_at || "").slice(0, 16).replace("T", " "))}</div></div>${!d.is_current ? `<button type="button" class="m-btn danger sm" data-revoke-dev="${esc(d.id)}">Revoke</button>` : ""}</div>`).join("")}</div></details>` : ""}
+          <details class="m-card m-details-card">
+            <summary><span>📡 Server Diagnostics</span><span class="m-pill neutral">r${state.localRev} ▾</span></summary>
+            <div class="m-details-body">
+              <div class="m-row-sub">Offline Cache: <strong>${state.offlineCacheReady ? "Ready" : "Caching…"}</strong> • Storage: <strong>${esc(usageMb)}</strong></div>
+              <div class="m-row-sub">Heartbeat: <strong>${state.lastHeartbeatAt ? esc(state.lastHeartbeatAt.slice(11, 19) + " UTC") : "—"}</strong> • Queue: <strong>${state.pendingQueue.length}</strong></div>
+              <div class="m-btn-row">
+                <button type="button" class="m-btn sm" id="btn-more-heartbeat">↻ Test Server</button>
+                <button type="button" class="m-btn sm" id="btn-more-pull">⬇ Force Pull</button>
+              </div>
+              <button type="button" class="m-btn primary sm" id="btn-more-retry-q" style="width:100%">${state.dirty ? "↑ Push Pending Queue" : "↻ Sync Now"}</button>
+              <div style="font-size:11px;border-top:1px solid var(--border-subtle);padding-top:8px;word-break:break-all" class="m-muted">Health URL: <code>${esc(srvUrl)}</code></div>
             </div>
-            <button type="button" class="m-btn primary sm" id="btn-more-retry-q">${state.dirty ? "↑ Push Pending Queue" : "↻ Sync Now"}</button>
-            <div style="font-size:11px;border-top:1px solid var(--border-subtle);padding-top:8px" class="m-muted">Health URL: <code>${esc(srvUrl)}</code></div>
-          </div>
+          </details>
           <div class="m-card">
             <div class="m-card-title"><span>🛠 Developer Mode</span><span class="m-pill amber">Advanced</span></div>
             <div class="m-row-sub">Experimental layouts, raw table inspector &amp; offline simulators.</div>
-            <button type="button" class="m-btn sm" id="btn-open-dev-mode">${state.devUnlocked ? "Open Developer Tools →" : "Enter Developer Mode"}</button>
+            <button type="button" class="m-btn sm" id="btn-open-dev-mode" style="width:100%">${state.devUnlocked ? "Open Developer Tools →" : "Enter Developer Mode"}</button>
           </div>
-        ` : ""}`;
+        ` : ""}
+        <details class="m-card m-details-card m-danger-card">
+          <summary><span>⚠ Recovery, Sign Out &amp; Danger Zone</span><span class="m-pill red">Expand ▾</span></summary>
+          <div class="m-details-body m-stack-btns">
+            <button type="button" class="m-btn sm" id="btn-more-reset-key" style="color:var(--amber);border-color:rgba(245,185,66,0.45)">♻ Wipe &amp; Reset Vault (Archive Old)</button>
+            <button type="button" class="m-btn danger sm" id="btn-more-forget">Sign Out &amp; Forget Device</button>
+            <button type="button" class="m-btn danger sm" id="btn-more-wipe-local">🗑 Wipe Local Phone Data Only</button>
+            <button type="button" class="m-btn danger sm" id="btn-more-del-account">⚠ Delete Account &amp; Wipe Sync Data</button>
+          </div>
+        </details>`;
     }
 
     if (sub === "adv_prefs") {
@@ -8524,6 +8545,8 @@
       if (fntBtn) { savePref("font_family", fntBtn.dataset.prefFont); applyAppearancePrefs(); render(); return; }
       const layBtn = inRoot("button[data-app-layout]");
       if (layBtn) { savePref("app_layout", layBtn.dataset.appLayout); applyAppearancePrefs(); render(); return; }
+      const mLayBtn = inRoot("button[data-mobile-layout-opt]");
+      if (mLayBtn) { savePref("mobile_layout", mLayBtn.dataset.mobileLayoutOpt); applyAppearancePrefs(); toast("Mobile display layout updated!"); render(); return; }
       const clutterBtn = inRoot("button[data-m-clutter]");
       if (clutterBtn) {
         const p = clutterBtn.dataset.mClutter;

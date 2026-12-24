@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.2.0-beta.1",
+        "date": "2026-12-23",
+        "channel": "beta",
+        "title": "Server v3.2.0-beta.1 — Beta Promotion (Two-Mode E2EE, 2FA, Email Reset & Mobile PWA v5.3.0-beta.1)",
+        "highlights": [
+            "Promoted Two-Mode E2EE Auth (Single-Password / Two-Password), pure-stdlib SMTP mailer, RFC 6238 TOTP + QR SVG generator, Email OTP, 8 single-use backup codes, and Email Password Reset to Beta.",
+            "Bundled Mobile PWA v5.3.0-beta.1 featuring the independent Mobile Display Layout setting, fixed .m-focus-grid collision, and de-cluttered Settings & Account screens.",
+        ],
+    },
+    {
         "version": "3.2.0-alpha.2",
         "date": "2026-12-23",
         "channel": "alpha",
