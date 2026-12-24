@@ -12,17 +12,17 @@
 **LifeLedger Sync Server** is the optional, self-hosted, **zero-knowledge encrypted relay** that lets **LifeLedger Desktop** and the **LifeLedger iPhone / Mobile PWA (`/m/`)** stay in sync across your devices.
 
 - **Zero external dependencies:** Pure Python 3 standard library + SQLite (no `pip install`, no Postgres, no Redis).
-- **Zero-knowledge privacy:** Your passphrase and encryption keys **never leave your phone or computer**. The server only ever stores encrypted blobs, wrapped key envelopes, and account metadata.
-- **Approval-gated access:** New sign-ups stay `Pending` until an admin approves them — perfect for running privately for yourself and friends.
-- **Built-in Web Console (`/`):** Manage your account & devices, view the **built-in Changelog**, inspect metadata-only **Admin** & **Database** charts/quotas (up to 100 GB per user), configure auto-backups, ban abusive users/IPs, toggle mobile access, and update the server in 1 click.
+- **Zero-knowledge privacy:** Passwords (in Mode A), Master Passkeys, and encryption keys **never leave your phone or computer**. The server stores only opaque ciphertext, wrapped key envelopes, and account metadata.
+- **Approval-gated access:** New sign-ups stay `Pending` until approved by an admin (or opt in to Public Sign-Up with a customizable Max Users cap).
+- **Built-in Admin Console (`/`):** Manage users, permissions, IP bans, database charts/quotas (up to **100 GB** per user), auto-backups, live **Mobile Mail Relay** & **Mobile Access** switches, **Security & Traffic Monitor**, **Changelog**, and 1-click **Multi-Branch Auto-Updater**.
 - **Built-in Mobile App (`/m/`):** Open `https://your-domain/m/` on your iPhone in Safari → **Share → Add to Home Screen**.
 
 ---
 
 ## Quick Start — Portable ZIP *(Recommended)*
 
-### 3-Step Start (Linux / Windows)
-1. **Download** `lifeledger-server-portable.zip`, `lifeledger-server-linux.tar.gz`, or `lifeledger-server-windows.zip` from **[Releases](https://github.com/dylabp/Life_Ledger_Server/releases)** (or run via Docker: `docker run -p 8750:8750 -v ./data:/data ghcr.io/dylabp/life_ledger_server:latest`).
+### 3-Step Start (Linux / Windows / Docker)
+1. **Download** `lifeledger-server-portable.zip`, `lifeledger-server-linux.tar.gz`, or `lifeledger-server-windows.zip` from **[Releases](https://github.com/dylabp/Life_Ledger_Server/releases)** (or run Docker: `docker run -p 8750:8750 -v ./data:/data ghcr.io/dylabp/life_ledger_server:latest`).
 2. **Unzip** into a permanent folder (e.g., `C:\lifeledger-server` or `~/lifeledger-server`).
 3. **Start the server:**
    - **Windows (PowerShell):** `.\run-server.bat` *(first time: `.\setup-admin.bat` to create your admin login)*.
@@ -33,50 +33,68 @@
 1. Never port-forward HTTP port `8750` directly to the internet.
 2. Point a **Cloudflare Tunnel** (or Caddy/nginx TLS proxy) public hostname (e.g. `sync.yourdomain.com`) to `http://127.0.0.1:8750` (or `http://host.docker.internal:8750` if `cloudflared` runs in Docker).
 3. Set `SYNC_TRUST_PROXY=1` and `SYNC_NO_AUTO_FIRST_ADMIN=1` once your admin account exists.
-4. Connect Desktop (**Settings → Sync & Cloud**) and iPhone (`https://sync.yourdomain.com/m/`).
+4. Connect Desktop (**Settings → Online Account**) and iPhone (`https://sync.yourdomain.com/m/`).
 
 ---
 
 ## Risks & Self-Hosting Trade-Offs *(Please Read)*
-- **Metadata Visibility:** Even with zero-knowledge AES-256-GCM encryption, the server sees account metadata (username, IP, login/sync timestamps, device names, encrypted blob sizes).
-- **Web-App Trust:** Anyone who controls the server also serves the `/m/` HTML/JS files to browsers. Only use servers you trust (ideally your own).
-- **Volumetric DDoS:** In-process rate limiting stops bots/scrapers and crashes, but large network-layer DDoS attacks require **Cloudflare Tunnel + Bot Fight Mode + WAF Rate Limiting** in front of the server.
-- **90-Day Sessions (`Keep me signed in`):** Convenient, but anyone with access to your unlocked device stays signed in until you sign out or revoke the session.
-- **Public Sign-Up (OFF by default):** Turning it ON allows anyone who discovers your URL to register an active account immediately (up to `max_users`) and consume storage quota. Leave OFF for private family/friend servers.
-- **Closed-App Mobile Push:** JS timers/WebSockets stop when iOS closes a PWA; use `.ics` iPhone Alarms for guaranteed offline Lock Screen reminders until VAPID Web Push is added.
+
+- **Metadata Visibility:** Even with AES-256-GCM zero-knowledge encryption, the server sees metadata (username, IP, login/sync timestamps, device names, encrypted blob sizes).
+- **Web-App Trust:** Whoever controls the server serves the `/m/` HTML/JS files to browsers. Only use servers you trust (ideally your own).
+- **Volumetric DDoS:** In-process defenses stop bots/scrapers and crashes, but large network-layer DDoS attacks require **Cloudflare Tunnel + Bot Fight Mode + WAF Rate Limiting** in front of the server.
+- **Stateless Proxies (Teller / Mobile Mail):** Zero tokens, passwords, or payloads are stored or logged on the server, though active response JSON / mail content streams pass through server RAM. Both relays are **OFF by default** until you explicitly enable them.
+- **90-Day Sessions (`Keep me signed in`):** Anyone holding your unlocked device stays signed in until you sign out or revoke the session.
+- **Public Sign-Up (OFF by default):** Turning it ON allows anyone who finds your URL to auto-activate up to `max_users`. Leave OFF for private servers.
+- **Closed-App Mobile Push:** JS timers/WebSockets stop when iOS closes a PWA; use the built-in **`.ics` iPhone Alarms** export for reliable offline Lock Screen & Apple Watch reminders until W3C Web Push (VAPID) is added.
 
 ---
 
 ## Built-In Features
 
-- **Account & Devices:** Approval-gated registration, optional 90-day *"Keep me signed in"* sessions, instant per-device revocation.
-- **Admin Console & Database Inspector (metadata only):** Approve/reject/ban users, IP bans, granular per-user permissions, customizable quotas (up to **100 GB**), max revisions (FIFO pruning), up to **3 cloud backups/user**, max upload size, scheduled SQLite auto-backups, 14-day activity chart, SVG donut & per-user stacked bars.
-- **Mobile Access Kill Switch:** Block/re-enable `/m/` and mobile API access straight from Admin UI or the server terminal.
-- **Built-in Changelog Tab (`v2.0.0`):** Public read-only release history filterable by **All / Releases / Updates**.
-- **Two-Mode E2EE Auth, 2FA & Email Reset (`v3.2.0`):** Supports Mode B (separate login & Master Passkey) and Mode A (Single-Password HKDF-derived `auth_hash` double-hashed at rest), optional pure-stdlib SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_USE_SSL`, `SYNC_PUBLIC_BASE_URL`), RFC 6238 TOTP with built-in QR SVG data URI, Email OTP (6-digit, 10m expiry, 5-attempt cap, 60s cooldown), 8 single-use backup codes, and single-use 15m Email Password Reset (revokes all sessions; never touches encrypted vault blobs).
-- **Optional Stateless Mobile Mail Relay (`v3.4.0`, `/api/mail-proxy/*`):** Toggle ON/OFF live from **Admin Dashboard → Mobile Mail Relay Control** (no restart needed) or set `MAIL_PROXY_ENABLED=1` in `.env` (OFF by default). Lets Mobile PWA read, search, flag, and send email via TLS-only IMAP/SMTP (`993/143`, `465/587`) with strict SSRF blocking, Bearer auth, `Cache-Control: no-store`, and zero storage/logging of passwords or message content.
-- **Admin Auto-Updater (`v3.2.0`):** Switch cleanly between **Stable (`master`)**, **Beta (`testing`)**, and **Alpha (`unstable`)** channels (even on single-branch clones) via Git, Direct Cloud ZIP, or uploaded `.zip` with live all-3-branch status chips and automatic SQLite backup before updating.
-- **Optional Stateless Teller.io Proxy (`v3.0.0`, `/api/teller-proxy/*`):** Let friends use **Mode B — Easy Setup / Stateless Proxy** without registering their own Teller developer account. Add `TELLER_APP_ID`, `TELLER_ENV`, `TELLER_CERT_PATH`, `TELLER_KEY_PATH`, and `TELLER_PROXY_REQUIRE_AUTH=1` to `.env`. The server forwards strictly whitelisted Teller endpoints over mTLS using the client's `X-Teller-Access-Token` header, returns `Cache-Control: no-store`, scrubs sub-paths from RAM request logs, and **never logs, caches, or stores** tokens, bank credentials, or transaction JSON.
-- **Linked Accounts Relay:** Let two separate logins share an opaque client-encrypted space without revealing plaintext to the server.
-- **`v2.4.0` Note on Closed-App Mobile Push:** JavaScript timers & WebSockets pause when a phone closes a PWA. Real closed-app alerts require W3C Web Push (**VAPID via Apple APNs/FCM**), which is not bundled in this zero-dependency stdlib-only server yet. The bundled PWA includes `sw.js` `push` / `notificationclick` listeners ready for future VAPID support, plus **1-tap `.ics` iPhone Alarms** for guaranteed offline Lock Screen & Apple Watch reminders today.
-- **Public Sign-Up Toggle & Max Users (`v2.8.0`):** Leave **Public Sign-Up** OFF (default) for approval-only access, or turn it ON to let anyone auto-activate up to your customizable **Max Users** cap.
-- **Security & Traffic Monitor (`v2.7.0`, Admin Only):** Live request buffer (last 500, metadata only — zero passwords/tokens/ciphertext logged), plain-English posture checklist, status breakdown bar, Top Client IPs with 1-click **Ban IP**, flagged probes tracker, temp auto-block manager, persistent SQLite `security_events` (bounded 1,000 rows), JSON export, auto-refresh, and beginner cybersecurity glossary.
-- **Admin Notifications & Security Alerts (`v2.3.0`):** Broadcast announcements (All Users or Admins Only) straight to Web Console & Mobile PWA, plus automatic security alerts for new pending sign-ups, repeated failed logins, traffic-spike auto-blocks, and users reaching 85% storage quota.
-- **Hardened Against Abuse & Automated Attacks (`v2.3.0`):** Bounded concurrency (`64` slots), per-IP flood/login/registration rate limits with 15-minute auto-blocks, strict payload caps, traversal & dotfile blocking, full security headers, generic `Server: LifeLedger` header, and zero leaked tracebacks.
+### Authentication, E2EE & 2FA
+- **Two-Mode E2EE Auth:** Supports **Mode B** (separate server login & Master Passkey, default) and **Mode A** (Single-Password HKDF-derived `auth_hash` double-hashed at rest — plaintext password never leaves client). Atomic switching via `/sync/v1/me/auth-mode`.
+- **Two-Factor Authentication (2FA):** Pure-stdlib RFC 6238 **TOTP** with built-in QR SVG data URI, optional **Email OTP** (6-digit, 10m expiry, 5-attempt cap, 60s cooldown), and **8 single-use backup codes**.
+- **Email Password Reset & Vault Wipe:** Single-use 15m reset links revoke all sessions while never touching encrypted vault blobs (users recover via their 32-char Recovery Key or **Wipe & Reset Vault**). Gracefully disables email flows when SMTP env vars are unset while keeping TOTP fully active.
+- **Linked Accounts Relay:** Shared opaque client-encrypted spaces between two separate logins.
 
-### Cloudflare Free DDoS & WAF Protection *(Recommended for Public URLs)*
-> **Honest note:** No single Python app running on a home PC can absorb massive volumetric (network-layer) DDoS attacks on its own. Put **Cloudflare Tunnel** in front of this server (never port-forward port `8750`), then enable these free Cloudflare rules:
-> 1. **Security → Bots:** Turn **Bot Fight Mode** ON.
-> 2. **Security → WAF → Rate limiting rules:** Add a free rule (e.g., `/sync/v1/auth/*` > 10 req / 10s → Block for 10m).
-> 3. **Security → Settings:** Keep **Security Level** on *Medium* (or *Under Attack* if ever flooded).
-> 4. **Zero Trust → Access (optional):** Put an email OTP gate in front of your hostname if you only share it with a few friends.
+### Admin Controls, Remote Updating & Security
+- **Admin Console & Database Inspector (metadata only):** Approve/reject/ban users, IP bans, granular per-user permissions, customizable quotas (up to **100 GB**), FIFO revision pruning, encrypted cloud backups, scheduled SQLite auto-backups, 14-day activity chart, SVG donut & per-user stacked bars.
+- **Multi-Branch Auto-Updater (`master` / `Beta` / `ALPHA`):** Works even on single-branch clones via Git, Direct Cloud ZIP, or uploaded `.zip` with live all-3-branch status chips and automatic SQLite pre-update backup. Accessible from **Admin Console (`/`)**, **Desktop App**, **and** **Mobile PWA (`Role: admin`)**!
+- **Live Admin Switches (no restart needed):** Toggle **Mobile Mail Relay** (`GET/PUT /sync/v1/admin/mail-proxy`) and **Mobile App Access Kill Switch** (`GET/PUT /sync/v1/admin/mobile-access`, or `block-mobile` / `allow-mobile` in server terminal).
+- **Security & Traffic Monitor:** Live metadata-only request buffer (last 500 — zero passwords/tokens/ciphertext logged), plain-English posture checklist, status breakdown bar, Top IPs with 1-click **Ban IP**, flagged probes, temp auto-blocks, persistent SQLite `security_events` (bounded 1,000 rows), and JSON export.
+- **Admin Notifications & Built-in Changelog:** Broadcast announcements (All Users or Admins Only) to Web Console & Mobile PWA, automatic security/quota alerts, and public `GET /sync/v1/changelog`.
+
+### Optional Zero-Storage Stateless Relays
+- **Mobile Mail Relay (`/api/mail-proxy/*`, OFF by default):** Toggle live in Admin Dashboard or set `MAIL_PROXY_ENABLED=1` in `.env`. Enables Mobile PWA to read, search, flag, and send mail over TLS-only IMAP/SMTP (`993/143`, `465/587`) with strict SSRF blocking (blocks private/loopback/link-local/reserved IPs across all A/AAAA records), Bearer auth, `Cache-Control: no-store`, and zero storage/logging.
+- **Teller.io Bank Sync Proxy (`/api/teller-proxy/*`, OFF by default):** Lets friends use **Bank Sync Mode B** using the host's Teller cert (`TELLER_APP_ID`, `TELLER_CERT_PATH`, `TELLER_KEY_PATH`). Forwards strictly whitelisted mTLS endpoints using the client's `X-Teller-Access-Token` header with zero storage/logging.
+
+### Hardening & Cloudflare DDoS Tips
+- Built-in defenses: bounded `ThreadingHTTPServer` (`64` concurrent slots, `503` under flood, `15s` slowloris timeout), per-IP rate limits (`120/min` global, `15/5m` login, `3/hr` register) with 15m auto-blocks, `16 KB` non-blob JSON cap, traversal & dotfile blocking, strict CSP, generic `Server: LifeLedger` header, and zero leaked tracebacks.
+- **Recommended free Cloudflare rules for public URLs:**
+  1. **Security → Bots:** Turn **Bot Fight Mode** ON.
+  2. **Security → WAF → Rate limiting rules:** Block `/sync/v1/auth/*` > 10 req / 10s for 10m.
+  3. **Security → Settings:** Keep Security Level on *Medium* (*Under Attack* if flooded).
+  4. **Zero Trust → Access (optional):** Email OTP gate for private friend-only servers.
+
+---
+
+## Recent Releases
+
+- **`v3.7.0` (Current)** — Bundled Mobile PWA **`v5.8.0`** (Multi-platform Gig Work presets & custom schedules + expanded Mobile Notification Center Inbox, snooze, digest mode, haptic patterns & `.ics` alarm export).
+- **`v3.6.0`** — Bundled Mobile PWA **`v5.7.0`** (mode-aware Lockdown Ledger status aligned with Desktop's dedicated Online Account tab).
+- **`v3.5.0`** — Bundled Mobile PWA **`v5.6.0`** (admin-only Server Updates & Live Switches directly from Mobile & Desktop).
+- **`v3.4.0`** — Live **Mobile Mail Relay Control** dashboard toggle (`GET/PUT /sync/v1/admin/mail-proxy`), PWA `img-src 'self' data: https:` CSP for opt-in remote email images, bundled Mobile PWA `v5.5.0`.
+- **`v3.3.0`** — Opt-in stateless TLS-only SSRF-protected **Mobile Mail Relay** (`sync_server/mail_proxy.py`), bundled Mobile PWA `v5.4.0`.
+- **`v3.2.0`** — Two-Mode E2EE Auth, SMTP mailer (`mailer.py`), RFC 6238 TOTP (`totp.py`), Email OTP, 8 backup codes, Email Reset, and fixed multi-branch updater (`updater.py`).
+- **`v3.0.0`** — Optional stateless **Teller.io mTLS Proxy** (`/api/teller-proxy/*`).
+- **`v2.0.0`–`v2.9.0`** — Security & Traffic Monitor, Public Sign-Up & Max Users cap, Admin Notifications, Built-in Changelog, 100 GB quotas, DB analytics charts, and abuse hardening.
 
 ---
 ---
 
 # Deep Developer Guide
 
-> Technical architecture, security model, API map, CSP rules, testing, and packaging notes.
+> Technical architecture, security model, API map, CSP rules, environment variables, testing, and packaging notes.
 
 ## Architecture & Module Layout
 
@@ -85,60 +103,57 @@ sync_server/
   __init__.py
   app.py         # ThreadingHTTPServer, CSP headers, auth/RBAC, /sync/v1/* API, / & /m/ serving
   db.py          # Isolated SQLite WAL store, SERVER_VERSION, password/token hashing, analytics
-  updater.py     # Safe Git / Cloud ZIP / local ZIP updater with pre-update DB backup
+  updater.py     # Multi-branch Git / Cloud ZIP / local ZIP updater with pre-update DB backup
   mailer.py      # Optional pure-stdlib SMTP sender (gracefully disabled when unset)
   mail_proxy.py  # Optional stateless TLS-only SSRF-protected IMAP/SMTP relay for /m/
   totp.py        # Pure-stdlib RFC 6238 TOTP, Encrypt-then-MAC sealing & QR SVG generator
   changelog.py   # Structured release history served via GET /sync/v1/changelog
 web/
-  index.html     # Zero-inline-style Web Console (Account, Admin, Database, Connect, Changelog)
+  index.html     # Zero-inline-style Web Console (Account, Admin, Database, Security, Changelog)
   styles.css     # Strictly self-hosted CSS (CSP style-src 'self')
   app.js         # Zero-dependency console client
 pwa/             # Bundled output of Finance_manager/package_pwa.py (served at /m/)
 package_clean.py # Builds lifeledger-server-portable.zip (excludes data/, *.db, .env)
 ```
 
-## Security & Zero-Knowledge Model
+## Security & CSP Rules
 
-- **Authentication:** Passwords hashed with `PBKDF2-SHA256` (salted, constant-time `hmac.compare_digest`). Session tokens stored strictly as `SHA-256` digests (`sessions` table).
-- **Strict Authorization & Isolation:** Every `/sync/v1/blobs*`, `/sync/v1/backups*`, `/sync/v1/keystore`, and `/sync/v1/devices*` query scopes explicitly by authenticated `user_id`. Admin endpoints verify `role == "admin"` and NEVER return ciphertext bodies or encryption keys.
-- **Optimistic Concurrency:** `POST /sync/v1/blobs` enforces `base_rev == latest_rev` and returns `409 Conflict` on mismatch so devices never silently overwrite each other.
+- **Authentication & Isolation:** Salted `PBKDF2-SHA256` with constant-time `hmac.compare_digest`; session tokens stored as `SHA-256` digests. Every user blob/backup/keystore/device route scopes strictly by authenticated `user_id`. Admin routes require `role == "admin"` and never return ciphertext or keys.
+- **Optimistic Concurrency:** `POST /sync/v1/blobs` enforces `base_rev == latest_rev` (`409 Conflict` on mismatch).
 - **Strict Content Security Policy:**
-  - Web Console (`/`): `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'` (**0 inline `style=` attributes**).
-  - Mobile PWA (`/m/`): adds `'unsafe-inline'` for theme/appearance CSS variables plus `worker-src 'self'; manifest-src 'self'`.
-- **Rate Limiting & Abuse Controls (`v2.3.0`):**
-  - Bounded `ThreadingHTTPServer` (`daemon_threads=True`, `request_queue_size=64`, `timeout=15`, `BoundedSemaphore(64)` returning `503` when saturated).
-  - Bounded sliding-window `RateLimiter` (`MAX_RATE_KEYS=8000` with pruning): global `120 req/60s/IP` (auto-block 15m on 10 strikes), login `15 attempts/300s/IP+user` (auto-block 15m on 3 strikes), registration `3/hr/IP` (`MAX_PENDING_USERS=25`).
-  - `_read_json(path=...)` rejects `Transfer-Encoding` (chunked), malformed/negative `Content-Length`, invalid UTF-8/JSON, and caps all non-blob routes at `16 KB`.
-  - `_serve_pwa()` runs `unquote()` and blocks `\x00`, `..`, `\\`, dotfiles, and sensitive extensions (`.db`, `.env`, `.py`, `.sh`, `.bat`, `.log`).
-  - Security response headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `CORP: same-origin`, `COOP: same-origin`, and conditional `HSTS` behind `SYNC_TRUST_PROXY=1` + HTTPS.
-  - Generic `Server: LifeLedger` (`sys_version = ""`) and generic `500` error bodies (no stack traces or filesystem paths leaked to clients).
-- **Admin Notifications (`v2.3.0`):** `admin_notifications` table (bounded to 200 rows) + `GET /sync/v1/notifications`, `GET/POST /sync/v1/admin/notifications`, `DELETE /sync/v1/admin/notifications/{id}`, and `GET/PUT /sync/v1/admin/notifications/settings`.
+  - **Admin Console (`/`):** `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'` (**0 inline `style=` attributes**).
+  - **Mobile PWA (`/m/`):** allows `'unsafe-inline'` for theme CSS vars, `img-src 'self' data: https:;` for opt-in remote HTML email images inside sandboxed iframes, plus `worker-src 'self'; manifest-src 'self'`.
+- **Path & Header Safety:** `_serve_pwa()` runs `unquote()` and blocks `\x00`, `..`, `\\`, dotfiles, and sensitive extensions (`.db`, `.env`, `.py`, `.sh`, `.bat`, `.log`). Emits `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `CORP`/`COOP: same-origin`, and conditional `HSTS` behind `SYNC_TRUST_PROXY=1`.
 
 ## API Endpoint Map
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| `GET` | `/sync/v1/health` | Public | Server version, E2EE flags, quotas, `pwa_version`, `mobile_blocked` |
+| `GET` | `/sync/v1/health` | Public | Server version, E2EE flags, quotas, `pwa_version`, `mobile_blocked`, `mail_proxy_enabled` |
 | `GET` | `/sync/v1/changelog` | Public | Server release changelog JSON |
-| `POST` | `/sync/v1/auth/register` | Public | Request new account (`pending` until approved) |
-| `POST` | `/sync/v1/auth/login` | Public | Sign in (optional `keep_signed_in` 90d TTL) |
-| `POST` | `/sync/v1/auth/logout` | User | Revoke current session |
-| `GET` | `/sync/v1/me` | User | Identity, role, latest rev, storage used/quota |
-| `GET` / `PUT` | `/sync/v1/keystore` | User | Wrapped DEK envelope |
-| `GET` / `POST` | `/sync/v1/blobs`, `/latest`, `/{rev}` | User | Opaque AES-256-GCM snapshot blobs (optimistic locking) |
-| `GET` / `POST` / `DELETE` | `/sync/v1/backups`, `/{id}` | User | Up to 3 encrypted cloud backups |
-| `GET` / `POST` | `/sync/v1/devices`, `/{id}/revoke` | User | List/revoke active sessions |
-| `GET` / `POST` | `/sync/v1/links`, `/request`, `/{id}/accept\|revoke`, `/blobs` | User | E2EE Linked Accounts relay |
-| `GET` / `POST` / `PUT` | `/sync/v1/admin/*` | Admin | Metadata-only overview, users, approvals, bans, IP bans, settings, DB stats, backups, mobile access, updater |
+| `GET` | `/sync/v1/auth/params` | Public | Mode A salt/iters lookup (anti-enumeration safe) |
+| `GET` | `/sync/v1/auth/capabilities` | Public | SMTP & public registration capability flags |
+| `POST` | `/sync/v1/auth/register`, `/login`, `/logout` | Public / User | Account creation, sign-in (`keep_signed_in` 90d), sign-out |
+| `POST` | `/sync/v1/auth/2fa/verify`, `/send-email-otp` | Pending Token | Complete 2FA login (TOTP / Email OTP / Backup Code) |
+| `POST` | `/sync/v1/auth/password-reset/request`, `/confirm` | Public | Single-use 15m email password reset |
+| `GET` | `/sync/v1/me` | User | Identity, role, auth_mode, latest rev, storage used/quota |
+| `GET`/`POST` | `/sync/v1/me/2fa/*`, `/auth-mode`, `/recovery-update-auth`, `/delete` | User | Manage 2FA, switch Mode A↔B, rotate recovery-wrapped auth, delete account |
+| `GET`/`PUT` | `/sync/v1/keystore` | User | Wrapped DEK envelopes (`by_passkey`, `by_recovery`) |
+| `GET`/`POST` | `/sync/v1/blobs`, `/latest`, `/{rev}` | User | Opaque AES-256-GCM snapshot blobs (optimistic locking) |
+| `GET`/`POST`/`DELETE` | `/sync/v1/backups`, `/{id}` | User | Encrypted cloud backups |
+| `GET`/`POST` | `/sync/v1/devices`, `/{id}/revoke` | User | List/revoke active sessions |
+| `GET`/`POST` | `/sync/v1/links`, `/request`, `/{id}/accept\|revoke`, `/blobs` | User | E2EE Linked Accounts relay |
+| `GET` | `/sync/v1/notifications` | User | Server broadcasts & security alerts for user |
+| `GET`/`POST`/`PUT`/`DELETE` | `/sync/v1/admin/*` | Admin | Overview, users, bans, IP bans, quotas, DB stats, backups, notifications, security logs, `mail-proxy`, `mobile-access`, `updates/*` |
+| `*` | `/api/mail-proxy/*` | User (opt-in) | Stateless TLS-only SSRF-protected IMAP/SMTP relay |
+| `*` | `/api/teller-proxy/*` | User (opt-in) | Stateless mTLS Teller.io relay |
 
 ## Environment Variables (`config.example.env`)
 
-- `SYNC_SERVER_DATA_DIR` — Override SQLite data directory (default: `data/`).
-- `SYNC_HOST` / `SYNC_PORT` — Bind address/port (default: `127.0.0.1:8750`).
-- `SYNC_TRUST_PROXY=1` — Honor `CF-Connecting-IP` / `X-Forwarded-For` behind Cloudflare Tunnel or reverse proxy.
-- `SYNC_NO_AUTO_FIRST_ADMIN=1` — Require CLI (`setup-admin.sh`/`.bat`) for admin accounts.
-- `SYNC_CORS_ORIGINS` — Optional comma-separated allowed origins.
+- **Core:** `SYNC_HOST`, `SYNC_PORT`, `SYNC_SERVER_DATA_DIR`, `SYNC_QUOTA_MB`, `SYNC_MAX_REVISIONS`, `SYNC_NO_AUTO_FIRST_ADMIN`, `SYNC_TRUST_PROXY`, `SYNC_CORS_ORIGINS`.
+- **SMTP (optional):** `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_USE_SSL`, `SYNC_PUBLIC_BASE_URL`.
+- **Mobile Mail Relay (optional):** `MAIL_PROXY_ENABLED`, `MAIL_PROXY_REQUIRE_AUTH` *(overridable live via Admin Dashboard)*.
+- **Teller.io Proxy (optional):** `TELLER_APP_ID`, `TELLER_ENV`, `TELLER_CERT_PATH`, `TELLER_KEY_PATH`, `TELLER_PROXY_REQUIRE_AUTH`.
 
 ## Local Development, Testing & Packaging
 
@@ -152,16 +167,9 @@ SYNC_SERVER_DATA_DIR=/tmp/ll_srv_dev python3 -m sync_server.app --host 127.0.0.1
 python3 -m py_compile sync_server/*.py
 node --check web/app.js
 
+# Re-bundle Mobile PWA from companion repo
+python3 /path/to/Finance_manager/package_pwa.py
+
 # Build clean shareable package (excludes data/, *.db, .env)
 python3 package_clean.py
 ```
-
-## Updating Bundled Mobile PWA
-
-From the companion `Finance_manager` repository:
-
-```bash
-python3 /path/to/Finance_manager/package_pwa.py
-```
-
-That copies `mobile/` into `pwa/` and updates `pwa/pwa_version.json` atomically.
