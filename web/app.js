@@ -102,11 +102,16 @@
     if (pcl) pcl.classList.toggle("hidden", name !== "changelog");
     const pab = el("panel-about");
     if (pab) pab.classList.toggle("hidden", name !== "about");
-    if (name === "admin" && state.me && state.me.role === "admin") {
+    const _me = state.me || {};
+    const _perms = Array.isArray(_me.permissions) ? _me.permissions : [];
+    const _full = _me.role === "admin" || Boolean(_me.is_full_admin);
+    const _isStaff = _full || Boolean(_me.is_staff) || _perms.length > 0;
+    const _hasP = (k) => _full || _perms.includes(k);
+    if (name === "admin" && state.me && _isStaff) {
       loadAdmin();
-    } else if (name === "database" && state.me && state.me.role === "admin") {
+    } else if (name === "database" && state.me && (_hasP("view_database") || _hasP("manage_backups"))) {
       loadDatabasePage();
-    } else if (name === "security" && state.me && state.me.role === "admin") {
+    } else if (name === "security" && state.me && _hasP("view_security")) {
       loadSecurityPage();
     } else if (name === "changelog") {
       loadChangelog();
@@ -262,8 +267,8 @@
     el("auth-card").classList.add("hidden");
     el("account-dashboard").classList.remove("hidden");
     el("me-username").textContent = meRes.data.username;
-    el("me-role").textContent = meRes.data.role;
-    el("me-role").className = "badge " + (meRes.data.role === "admin" ? "badge-blue" : "badge-neutral");
+    el("me-role").textContent = meRes.data.role_name || meRes.data.role;
+    el("me-role").className = "badge " + (meRes.data.role === "admin" ? "badge-blue" : (meRes.data.is_staff ? "badge-amber" : "badge-neutral"));
     el("me-status").textContent = meRes.data.status;
     el("me-status").className = badgeClassForStatus(meRes.data.status);
     el("me-rev").textContent = "rev " + String(meRes.data.latest_rev || 0);
@@ -272,11 +277,15 @@
     el("me-storage").textContent = fmtBytes(used) + " / " + fmtBytes(quota);
     el("me-storage-bar").style.width = Math.min(100, (used / quota) * 100).toFixed(1) + "%";
 
-    const isAdmin = meRes.data.role === "admin";
-    el("tab-btn-admin").classList.toggle("hidden", !isAdmin);
-    el("tab-btn-db").classList.toggle("hidden", !isAdmin);
+    const _p = Array.isArray(meRes.data.permissions) ? meRes.data.permissions : [];
+    const isAdmin = meRes.data.role === "admin" || Boolean(meRes.data.is_full_admin);
+    const isStaff = isAdmin || Boolean(meRes.data.is_staff) || _p.length > 0;
+    const canDb = isAdmin || _p.includes("view_database") || _p.includes("manage_backups");
+    const canSec = isAdmin || _p.includes("view_security");
+    el("tab-btn-admin").classList.toggle("hidden", !isStaff);
+    el("tab-btn-db").classList.toggle("hidden", !canDb);
     const tbs2 = el("tab-btn-security");
-    if (tbs2) tbs2.classList.toggle("hidden", !isAdmin);
+    if (tbs2) tbs2.classList.toggle("hidden", !canSec);
 
     const devRes = await api("GET", "/sync/v1/devices");
     const tbody = el("devices-tbody");
@@ -319,7 +328,7 @@
         });
       });
     }
-    if (isAdmin && state.activeTab === "admin") loadAdmin();
+    if (isStaff && state.activeTab === "admin") loadAdmin();
   }
 
   let latestUpdaterStatus = null;
@@ -565,10 +574,27 @@
   }
 
   async function loadAdmin() {
-    if (!state.token || !state.me || state.me.role !== "admin") return;
-    loadUpdaterStatus(false);
-    loadAdminNotifications();
-    loadAdminDependencies();
+    const _me = state.me || {};
+    const _p = Array.isArray(_me.permissions) ? _me.permissions : [];
+    const _full = _me.role === "admin" || Boolean(_me.is_full_admin);
+    const _staff = _full || Boolean(_me.is_staff) || _p.length > 0;
+    if (!state.token || !state.me || !_staff) return;
+    if (_full || _p.includes("manage_updates")) loadUpdaterStatus(false);
+    if (_full || _p.includes("manage_notifications")) loadAdminNotifications();
+    if (_full || _p.includes("manage_updates")) loadAdminDependencies();
+    const roleSel = el("adm-pe-role");
+    if (roleSel && (_full || _p.includes("manage_roles") || _p.includes("manage_users"))) {
+      api("GET", "/sync/v1/admin/roles").then((rr) => {
+        if (rr && rr.ok && Array.isArray(rr.data.roles) && rr.data.roles.length) {
+          const cur = roleSel.value;
+          roleSel.innerHTML = rr.data.roles
+            .filter((r) => _full || r.slug !== "admin")
+            .map((r) => '<option value="' + esc(r.slug) + '">' + esc(r.name) + "</option>")
+            .join("");
+          if (cur) roleSel.value = cur;
+        }
+      }).catch(() => {});
+    }
     const [ovRes, uRes, aRes, sRes, mbRes, ipRes, mailAdmRes, tellerAdmRes, plaidAdmRes] = await Promise.all([
       api("GET", "/sync/v1/admin/overview"),
       api("GET", "/sync/v1/admin/users"),

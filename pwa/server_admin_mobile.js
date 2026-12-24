@@ -1,0 +1,579 @@
+/* =====================================================================
+ * LifeLedger Mobile PWA — Role-Aware Server Admin Panel
+ * Mirrors every server admin control in mobile-friendly cards & chips.
+ * Automatically visible to Admin, Moderator, and any custom role with >=1
+ * granted permission.
+ * ===================================================================== */
+window.MobileServerAdmin = (function () {
+  "use strict";
+
+  const ALL_PERMS_FALLBACK = [
+    { key: "manage_users", label: "Manage Users" },
+    { key: "delete_users", label: "Delete Users & Archives" },
+    { key: "manage_roles", label: "Manage Roles" },
+    { key: "manage_ip_bans", label: "IP Bans" },
+    { key: "manage_proxies", label: "Proxies & Mobile" },
+    { key: "manage_limits", label: "Limits & Signup" },
+    { key: "manage_notifications", label: "Notifications & Push" },
+    { key: "view_database", label: "Database Inspector" },
+    { key: "manage_backups", label: "Server Backups" },
+    { key: "view_security", label: "Security & Traffic" },
+    { key: "view_audit", label: "Audit Log" },
+    { key: "manage_updates", label: "Updates & Deps" },
+  ];
+
+  function esc(s) {
+    return String(s === null || s === undefined ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function fmtBytes(n) {
+    const v = Number(n || 0);
+    if (v >= 1024 ** 3) return `${(v / 1024 ** 3).toFixed(2)} GB`;
+    if (v >= 1024 ** 2) return `${(v / 1024 ** 2).toFixed(1)} MB`;
+    if (v >= 1024) return `${(v / 1024).toFixed(1)} KB`;
+    return `${v} B`;
+  }
+
+  function getAuth(state) {
+    return (state && state.auth) || null;
+  }
+
+  function getPermissions(state) {
+    const a = getAuth(state);
+    if (!a || !a.token) return [];
+    if (String(a.role || "").toLowerCase() === "admin" || a.is_full_admin) {
+      return ALL_PERMS_FALLBACK.map((p) => p.key);
+    }
+    if (Array.isArray(a.permissions)) return a.permissions;
+    const me = state && state.meUsage;
+    if (me && Array.isArray(me.permissions)) return me.permissions;
+    return [];
+  }
+
+  function isFullAdmin(state) {
+    const a = getAuth(state);
+    return Boolean(a && a.token && (String(a.role || "").toLowerCase() === "admin" || a.is_full_admin));
+  }
+
+  function isStaff(state) {
+    const a = getAuth(state);
+    if (!a || !a.token) return false;
+    if (isFullAdmin(state)) return true;
+    if (a.is_staff) return true;
+    return getPermissions(state).length > 0;
+  }
+
+  function hasPerm(state, perm) {
+    if (!isStaff(state)) return false;
+    if (isFullAdmin(state)) return true;
+    const held = getPermissions(state);
+    return Array.isArray(perm) ? perm.some((p) => held.includes(p)) : held.includes(perm);
+  }
+
+  function getRoleLabel(state) {
+    const a = getAuth(state);
+    const me = state && state.meUsage;
+    if (me && me.role_name) return String(me.role_name);
+    if (a && a.role_name) return String(a.role_name);
+    if (isFullAdmin(state)) return "Admin";
+    const r = String((a && a.role) || "user");
+    return r.charAt(0).toUpperCase() + r.slice(1);
+  }
+
+  function getTabs(state) {
+    const t = [{ id: "overview", label: "📊 Overview" }];
+    if (hasPerm(state, ["manage_users", "manage_roles", "delete_users"])) t.push({ id: "users", label: "👥 Users & Roles" });
+    if (hasPerm(state, ["manage_ip_bans", "manage_proxies"])) t.push({ id: "access", label: "🚧 Access & Bans" });
+    if (hasPerm(state, ["view_database", "manage_backups"])) t.push({ id: "database", label: "🗄 DB & Backups" });
+    if (hasPerm(state, "manage_notifications")) t.push({ id: "notifications", label: "🔔 Alerts & Push" });
+    if (hasPerm(state, ["view_security", "view_audit"])) t.push({ id: "security", label: "🛡 Security" });
+    if (hasPerm(state, "manage_updates")) t.push({ id: "updates", label: "⟳ Updates" });
+    return t;
+  }
+
+  function ensureStore(state) {
+    if (!state.srvAdminExtra) {
+      state.srvAdminExtra = {
+        tab: "overview",
+        loading: false,
+        err: "",
+        overview: null,
+        settings: null,
+        users: [],
+        roles: [],
+        availPerms: ALL_PERMS_FALLBACK,
+        editingRole: null,
+        ipBans: [],
+        plaid: null,
+        teller: null,
+        database: null,
+        dbCheck: null,
+        backups: [],
+        backupCfg: null,
+        notifs: [],
+        pushUsage: null,
+        webpush: null,
+        security: null,
+        audit: [],
+      };
+    }
+    return state.srvAdminExtra;
+  }
+
+  async function loadTab(state, api, rerender, tabId) {
+    if (!isStaff(state)) return;
+    const x = ensureStore(state);
+    const tabs = getTabs(state);
+    const active = tabs.some((t) => t.id === tabId) ? tabId : (tabs[0] ? tabs[0].id : "overview");
+    x.tab = active;
+    x.loading = true;
+    x.err = "";
+    rerender();
+    try {
+      const jobs = [];
+      if (active === "overview") {
+        jobs.push(api("/sync/v1/admin/overview").then((r) => { x.overview = r; }).catch(() => {}));
+        if (hasPerm(state, ["manage_limits", "manage_updates", "view_database"])) {
+          jobs.push(api("/sync/v1/admin/settings").then((r) => { x.settings = (r && r.settings) || null; }).catch(() => {}));
+        }
+      } else if (active === "users") {
+        jobs.push(api("/sync/v1/admin/users").then((r) => { x.users = (r && r.users) || []; }).catch(() => {}));
+        if (hasPerm(state, ["manage_roles", "manage_users"])) {
+          jobs.push(api("/sync/v1/admin/roles").then((r) => {
+            if (r) {
+              x.roles = r.roles || [];
+              if (Array.isArray(r.available_permissions) && r.available_permissions.length) x.availPerms = r.available_permissions;
+            }
+          }).catch(() => {}));
+        }
+      } else if (active === "access") {
+        if (hasPerm(state, "manage_ip_bans")) jobs.push(api("/sync/v1/admin/ip-bans").then((r) => { x.ipBans = (r && r.ip_bans) || []; }).catch(() => {}));
+        if (hasPerm(state, "manage_proxies")) {
+          jobs.push(api("/sync/v1/admin/mail-proxy").then((r) => { if (state.srvAdmin) state.srvAdmin.mailProxy = r; }).catch(() => {}));
+          jobs.push(api("/sync/v1/admin/mobile-access").then((r) => { if (state.srvAdmin && r && typeof r.mobile_blocked === "boolean") state.srvAdmin.mobileBlocked = r.mobile_blocked; }).catch(() => {}));
+          jobs.push(api("/sync/v1/admin/plaid-proxy").then((r) => { x.plaid = r; }).catch(() => {}));
+          jobs.push(api("/sync/v1/admin/teller-proxy").then((r) => { x.teller = r; }).catch(() => {}));
+        }
+      } else if (active === "database") {
+        if (hasPerm(state, "view_database")) jobs.push(api("/sync/v1/admin/database?limit=40").then((r) => { x.database = r; }).catch(() => {}));
+        if (hasPerm(state, ["manage_backups", "view_database"])) jobs.push(api("/sync/v1/admin/backups").then((r) => { if (r) { x.backups = r.backups || []; x.backupCfg = r.settings || null; } }).catch(() => {}));
+      } else if (active === "notifications") {
+        jobs.push(api("/sync/v1/admin/notifications").then((r) => { if (r) { x.notifs = r.notifications || []; x.pushUsage = r.push_usage || null; x.webpush = r.webpush || null; } }).catch(() => {}));
+      } else if (active === "security") {
+        if (hasPerm(state, "view_security")) jobs.push(api("/sync/v1/admin/security?filter=all").then((r) => { x.security = r; }).catch(() => {}));
+        if (hasPerm(state, "view_audit")) jobs.push(api("/sync/v1/admin/audit").then((r) => { x.audit = (r && r.events) || []; }).catch(() => {}));
+      }
+      await Promise.all(jobs);
+    } catch (err) {
+      x.err = (err && err.message) || "Failed to load admin data.";
+    } finally {
+      x.loading = false;
+      rerender();
+    }
+  }
+
+  function renderTabsStrip(state) {
+    const x = ensureStore(state);
+    const tabs = getTabs(state);
+    const active = tabs.some((t) => t.id === x.tab) ? x.tab : (tabs[0] ? tabs[0].id : "overview");
+    x.tab = active;
+    return `
+      <div class="m-card" style="padding:10px 12px">
+        <div class="m-card-title" style="margin-bottom:8px">
+          <span>🛡 ${esc(getRoleLabel(state))} Panel</span>
+          <span class="m-pill blue">${isFullAdmin(state) ? "Full Admin" : `${getPermissions(state).length} perms`}</span>
+        </div>
+        <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:4px">
+          ${tabs.map((t) => `<button type="button" class="m-chip ${active === t.id ? "active" : ""}" data-msa-tab="${esc(t.id)}" style="white-space:nowrap">${esc(t.label)}</button>`).join("")}
+        </div>
+      </div>
+      ${x.err ? `<div class="m-pill red" style="white-space:normal;text-align:left;padding:8px 10px;border-radius:10px">${esc(x.err)}</div>` : ""}
+    `;
+  }
+
+  function renderSectionBody(state, updatesHtml) {
+    const x = ensureStore(state);
+    const active = x.tab || "overview";
+    if (active === "updates") return updatesHtml;
+
+    if (active === "overview") {
+      const ov = x.overview;
+      const cfg = x.settings;
+      const canLim = hasPerm(state, "manage_limits");
+      return `
+        <div class="m-card">
+          <div class="m-card-title"><span>📊 Server Overview</span><button type="button" class="m-btn sm" data-msa-refresh="overview">↻</button></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div class="m-kpi"><div class="m-kpi-label">Users</div><div class="m-kpi-value">${ov ? ov.users.total : "—"}</div><div class="m-kpi-sub">${ov ? `${ov.users.pending} pending` : ""}</div></div>
+            <div class="m-kpi"><div class="m-kpi-label">Active Sessions</div><div class="m-kpi-value">${ov ? ov.active_sessions : "—"}</div></div>
+            <div class="m-kpi" style="grid-column:1 / -1"><div class="m-kpi-label">Encrypted Storage</div><div class="m-kpi-value">${ov ? fmtBytes(ov.total_storage_bytes) : "—"}</div></div>
+          </div>
+        </div>
+        ${canLim && cfg ? `
+          <form class="m-card" id="msa-limits-form">
+            <div class="m-card-title"><span>⚙ Limits &amp; Public Signup</span></div>
+            <label class="m-label">Max Users (0 = unlimited)<input class="m-input" type="number" name="max_users" value="${esc(cfg.max_users != null ? cfg.max_users : 10)}" min="0" max="10000" /></label>
+            <label class="m-label">Quota / User (MB)<input class="m-input" type="number" name="default_quota_mb" value="${esc(cfg.default_quota_mb)}" min="50" max="102400" /></label>
+            <label class="m-label">Max Revisions<input class="m-input" type="number" name="max_revisions" value="${esc(cfg.max_revisions)}" min="1" max="200" /></label>
+            <label class="m-label">Max Cloud Backups<input class="m-input" type="number" name="max_backups_per_user" value="${esc(cfg.max_backups_per_user)}" min="0" max="10" /></label>
+            <label class="m-label">Max Upload Body (MB)<input class="m-input" type="number" name="max_upload_mb" value="${esc(cfg.max_upload_mb)}" min="10" max="4096" /></label>
+            <label class="m-check-row"><input type="checkbox" name="public_signup_enabled" ${cfg.public_signup_enabled ? "checked" : ""} /> <span>Allow Public Sign-Up</span></label>
+            <button type="submit" class="m-btn primary sm">Save Limits</button>
+          </form>
+        ` : ""}
+      `;
+    }
+
+    if (active === "users") {
+      const users = x.users || [];
+      const roles = x.roles || [];
+      const avail = x.availPerms || ALL_PERMS_FALLBACK;
+      const canMU = hasPerm(state, "manage_users");
+      const canMR = hasPerm(state, "manage_roles");
+      const canDel = hasPerm(state, "delete_users");
+      const full = isFullAdmin(state);
+      const ed = x.editingRole;
+      return `
+        <div class="m-card">
+          <div class="m-card-title"><span>👥 Accounts (${users.length})</span><button type="button" class="m-btn sm" data-msa-refresh="users">↻</button></div>
+          ${users.map((u) => {
+            const targetAdmin = String(u.role || "").toLowerCase() === "admin";
+            const canTouch = full || !targetAdmin;
+            const rObj = roles.find((r) => r.slug === String(u.role || "user").toLowerCase());
+            return `<div style="border-top:1px solid var(--m-border);padding:10px 0">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+                <strong>${esc(u.username)}</strong>
+                <span class="m-pill ${u.status === "approved" ? "green" : u.status === "pending" ? "amber" : "red"}">${esc(u.status)} • ${esc((rObj && rObj.name) || u.role)}</span>
+              </div>
+              <div class="m-row-sub">${fmtBytes(u.storage_bytes)} / ${Math.round(Number(u.quota_bytes || 0) / (1024 * 1024))} MB • ${u.active_devices || 0} device(s)</div>
+              ${canTouch ? `
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">
+                  ${canMR && roles.length ? `<select class="m-input" data-msa-role-sel="${esc(u.id)}" style="width:auto;padding:4px 8px;font-size:12px">${roles.filter((r) => full || r.slug !== "admin").map((r) => `<option value="${esc(r.slug)}" ${u.role === r.slug ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select>` : ""}
+                  ${canMU && u.status === "pending" ? `<button type="button" class="m-btn primary sm" data-msa-uact="approve" data-msa-uid="${esc(u.id)}">Approve</button>` : ""}
+                  ${canMU && (u.status === "disabled" || u.status === "rejected") ? `<button type="button" class="m-btn sm" data-msa-uact="enable" data-msa-uid="${esc(u.id)}">Enable</button>` : ""}
+                  ${canMU && u.status === "approved" && !targetAdmin ? `<button type="button" class="m-btn sm" data-msa-uact="disable" data-msa-uid="${esc(u.id)}">Disable</button>` : ""}
+                  ${canMU ? (u.is_banned ? `<button type="button" class="m-btn sm" data-msa-uact="unban" data-msa-uid="${esc(u.id)}">Unban</button>` : `<button type="button" class="m-btn danger sm" data-msa-ban-uid="${esc(u.id)}" data-msa-ban-name="${esc(u.username)}">Ban</button>`) : ""}
+                  ${canMU ? `<button type="button" class="m-btn sm" data-msa-uact="revoke-sessions" data-msa-uid="${esc(u.id)}">Revoke</button>` : ""}
+                  ${canDel && !targetAdmin ? `<button type="button" class="m-btn danger sm" data-msa-del-uid="${esc(u.id)}" data-msa-del-name="${esc(u.username)}">Delete</button>` : ""}
+                </div>
+              ` : `<div class="m-row-sub">Admin account (protected)</div>`}
+            </div>`;
+          }).join("") || `<div class="m-row-sub">No users loaded.</div>`}
+        </div>
+        ${canMR || roles.length ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>🎭 Custom Roles</span>${canMR ? `<button type="button" class="m-btn primary sm" id="btn-msa-new-role">＋ Role</button>` : ""}</div>
+            ${roles.map((r) => `<div style="border-top:1px solid var(--m-border);padding:8px 0">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <strong>${esc(r.name)} <code style="font-size:11px">${esc(r.slug)}</code></strong>
+                <span class="m-row-sub">${r.slug === "admin" ? "All" : `${(r.permissions || []).length} perms`}</span>
+              </div>
+              ${canMR && r.slug !== "admin" ? `<div class="m-btn-row" style="margin-top:6px"><button type="button" class="m-btn sm" data-msa-edit-role="${esc(r.slug)}">Edit</button>${!r.is_system ? `<button type="button" class="m-btn danger sm" data-msa-del-role="${esc(r.slug)}">Delete</button>` : ""}</div>` : ""}
+            </div>`).join("")}
+            ${ed && canMR ? `
+              <form id="msa-role-form" style="border-top:1px solid var(--m-border);margin-top:10px;padding-top:10px">
+                <strong>${ed._isNew ? "New Custom Role" : `Edit ${esc(ed.name)}`}</strong>
+                <label class="m-label">Display Name<input class="m-input" name="name" value="${esc(ed.name || "")}" required /></label>
+                <label class="m-label">Slug Key<input class="m-input" name="slug" value="${esc(ed.slug || "")}" ${ed._isNew ? "" : "readonly"} /></label>
+                <label class="m-label">Badge Color<input class="m-input" type="color" name="color" value="${esc(ed.color || "#8b5cf6")}" /></label>
+                <div style="margin:8px 0">
+                  ${avail.map((p) => {
+                    const locked = !full && p.key === "manage_roles";
+                    return `<label class="m-check-row"><input type="checkbox" name="perm" value="${esc(p.key)}" ${(ed.permissions || []).includes(p.key) ? "checked" : ""} ${locked ? "disabled" : ""} /> <span>${esc(p.label)}</span></label>`;
+                  }).join("")}
+                </div>
+                <div class="m-btn-row">
+                  <button type="submit" class="m-btn primary sm">Save Role</button>
+                  <button type="button" class="m-btn sm" id="btn-msa-cancel-role">Cancel</button>
+                </div>
+              </form>
+            ` : ""}
+          </div>
+        ` : ""}
+      `;
+    }
+
+    if (active === "access") {
+      const mp = state.srvAdmin && state.srvAdmin.mailProxy;
+      const mb = state.srvAdmin && state.srvAdmin.mobileBlocked;
+      const pl = x.plaid;
+      const tl = x.teller;
+      return `
+        ${hasPerm(state, "manage_proxies") ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>🔌 Access &amp; Relay Switches</span></div>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn ${mb ? "danger" : "primary"} sm" id="btn-m-srv-toggle-mobile">📱 Mobile: ${mb ? "BLOCKED" : "ALLOWED"}</button>
+              <button type="button" class="m-btn ${mp && mp.enabled ? "primary" : ""} sm" id="btn-m-srv-toggle-mail">✉ Mail Relay: ${mp && mp.enabled ? "ON" : "OFF"}</button>
+              <button type="button" class="m-btn ${tl && tl.enabled ? "primary" : ""} sm" id="btn-msa-toggle-teller">🏦 Teller: ${tl && tl.enabled ? "ON" : "OFF"}</button>
+            </div>
+            ${pl ? `
+              <form id="msa-plaid-form" style="margin-top:10px;border-top:1px solid var(--m-border);padding-top:10px">
+                <strong style="font-size:12.5px">Plaid Relay</strong>
+                <label class="m-label">Env<select class="m-input" name="env"><option value="sandbox" ${pl.env === "sandbox" ? "selected" : ""}>sandbox</option><option value="development" ${pl.env === "development" ? "selected" : ""}>development</option><option value="production" ${pl.env === "production" ? "selected" : ""}>production</option></select></label>
+                <label class="m-check-row"><input type="checkbox" name="enabled" ${pl.enabled ? "checked" : ""} /> <span>Enable Plaid Relay</span></label>
+                <label class="m-check-row"><input type="checkbox" name="allow_user_keys" ${pl.allow_user_keys !== false ? "checked" : ""} /> <span>Allow Per-User Keys</span></label>
+                <label class="m-check-row"><input type="checkbox" name="share_host_globally" ${pl.share_host_globally ? "checked" : ""} /> <span>Share Host Key Globally</span></label>
+                <button type="submit" class="m-btn primary sm">Save Plaid</button>
+              </form>
+            ` : ""}
+          </div>
+        ` : ""}
+        ${hasPerm(state, "manage_ip_bans") ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>🚫 IP Bans (${x.ipBans.length})</span></div>
+            <form id="msa-ipban-form">
+              <input class="m-input" name="ip_address" placeholder="IP address" required style="margin-bottom:6px" />
+              <input class="m-input" name="reason" placeholder="Reason (optional)" style="margin-bottom:6px" />
+              <button type="submit" class="m-btn danger sm">Ban IP</button>
+            </form>
+            ${x.ipBans.map((b) => `<div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--m-border);padding:8px 0"><div><code>${esc(b.ip_address)}</code><div class="m-row-sub">${esc(b.reason || "")}</div></div><button type="button" class="m-btn sm" data-msa-unban-ip="${esc(b.id)}">Unban</button></div>`).join("")}
+          </div>
+        ` : ""}
+      `;
+    }
+
+    if (active === "database") {
+      const db = x.database;
+      const baks = x.backups || [];
+      return `
+        ${hasPerm(state, "view_database") ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>🗄 Database Inspector</span><button type="button" class="m-btn sm" id="btn-msa-db-check">✓ Check</button></div>
+            ${x.dbCheck ? `<div class="m-pill ${x.dbCheck.ok ? "green" : "red"}">${esc(x.dbCheck.ok ? "Integrity OK" : (x.dbCheck.messages || []).join("; "))}</div>` : ""}
+            ${db ? `<div class="m-row-sub">DB: <strong>${fmtBytes(db.db_size_bytes || (db.file && db.file.db_bytes) || 0)}</strong> • Blobs: ${fmtBytes((db.storage && db.storage.blobs_bytes) || 0)} • Backups: ${fmtBytes((db.storage && db.storage.backups_bytes) || 0)}</div>` : ""}
+          </div>
+        ` : ""}
+        <div class="m-card">
+          <div class="m-card-title"><span>💾 Server Backups (${baks.length})</span>${hasPerm(state, "manage_backups") ? `<button type="button" class="m-btn primary sm" id="btn-msa-bak-run">Run Now</button>` : ""}</div>
+          ${baks.slice(0, 12).map((b) => `<div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--m-border);padding:8px 0;gap:6px"><div style="min-width:0;overflow:hidden;text-overflow:ellipsis"><code style="font-size:11px">${esc(b.filename || b.name)}</code><div class="m-row-sub">${fmtBytes(b.size_bytes || b.size || 0)}</div></div>${hasPerm(state, "manage_backups") ? `<button type="button" class="m-btn danger sm" data-msa-del-bak="${esc(b.filename || b.name)}">Del</button>` : ""}</div>`).join("") || `<div class="m-row-sub">No backups yet.</div>`}
+        </div>
+      `;
+    }
+
+    if (active === "notifications") {
+      const pu = x.pushUsage;
+      const lim = (pu && pu.limits) || {};
+      return `
+        <form class="m-card" id="msa-notif-form">
+          <div class="m-card-title"><span>📣 Send Broadcast</span></div>
+          <label class="m-label">Title<input class="m-input" name="title" required maxlength="80" /></label>
+          <label class="m-label">Message<textarea class="m-input" name="message" rows="2" required maxlength="400"></textarea></label>
+          <label class="m-label">Audience<select class="m-input" name="audience"><option value="all">All Users</option><option value="admins">Admins Only</option></select></label>
+          <button type="submit" class="m-btn primary sm">Send Alert</button>
+        </form>
+        ${pu ? `
+          <form class="m-card" id="msa-push-limits-form">
+            <div class="m-card-title"><span>📲 Push Usage &amp; Limits</span></div>
+            <div class="m-row-sub">Today: <strong>${esc((pu.today && pu.today.sent) || 0)}</strong> sent • ${fmtBytes((pu.today && pu.today.wire_bytes) || 0)}</div>
+            <label class="m-label">Max Schedules / User<input class="m-input" type="number" name="max_schedules_per_user" value="${esc(lim.max_schedules_per_user != null ? lim.max_schedules_per_user : 10)}" /></label>
+            <label class="m-label">Max Pushes / User / Day<input class="m-input" type="number" name="max_pushes_per_user_day" value="${esc(lim.max_pushes_per_user_day != null ? lim.max_pushes_per_user_day : 25)}" /></label>
+            <button type="submit" class="m-btn primary sm">Save Limits</button>
+          </form>
+        ` : ""}
+        <div class="m-card">
+          <div class="m-card-title"><span>Active Broadcasts (${x.notifs.length})</span></div>
+          ${x.notifs.map((n) => `<div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--m-border);padding:8px 0"><div><strong>${esc(n.title)}</strong><div class="m-row-sub">${esc(n.message || "")}</div></div><button type="button" class="m-btn danger sm" data-msa-del-notif="${esc(n.id)}">Del</button></div>`).join("") || `<div class="m-row-sub">None active.</div>`}
+        </div>
+      `;
+    }
+
+    if (active === "security") {
+      const sec = x.security;
+      const sc = (sec && sec.status_counts) || {};
+      return `
+        ${hasPerm(state, "view_security") ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>🛡 Security &amp; Traffic</span><button type="button" class="m-btn sm" data-msa-refresh="security">↻</button></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+              <div class="m-kpi"><div class="m-kpi-label">2xx</div><div class="m-kpi-value">${esc(sc["2xx"] || 0)}</div></div>
+              <div class="m-kpi"><div class="m-kpi-label">4xx / 429</div><div class="m-kpi-value">${esc((sc["4xx"] || 0) + (sc["429"] || 0))}</div></div>
+            </div>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn sm" id="btn-msa-clr-blocks">Clear Blocks</button>
+              <button type="button" class="m-btn danger sm" id="btn-msa-clr-logs">Clear Logs</button>
+            </div>
+          </div>
+        ` : ""}
+        ${hasPerm(state, "view_audit") ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>📜 Audit Log (${x.audit.length})</span></div>
+            ${x.audit.slice(0, 25).map((e) => `<div style="border-top:1px solid var(--m-border);padding:6px 0"><code style="font-size:11px">${esc(e.event)}</code><div class="m-row-sub">${esc(e.detail || "")} • ${esc((e.created_at || "").slice(0, 16).replace("T", " "))}</div></div>`).join("") || `<div class="m-row-sub">No events yet.</div>`}
+          </div>
+        ` : ""}
+      `;
+    }
+
+    return updatesHtml;
+  }
+
+  function handleClick(target, ctx) {
+    const { state, api, toast, rerender } = ctx;
+    const x = ensureStore(state);
+    const tabBtn = target.closest("[data-msa-tab]");
+    if (tabBtn) { loadTab(state, api, rerender, tabBtn.dataset.msaTab); return true; }
+    const refBtn = target.closest("[data-msa-refresh]");
+    if (refBtn) { loadTab(state, api, rerender, refBtn.dataset.msaRefresh); return true; }
+    const uact = target.closest("[data-msa-uact]");
+    if (uact) {
+      api(`/sync/v1/admin/users/${uact.dataset.msaUid}/${uact.dataset.msaUact}`, { method: "POST", body: "{}" })
+        .then(() => { toast("Updated user ✓"); loadTab(state, api, rerender, "users"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    const banBtn = target.closest("[data-msa-ban-uid]");
+    if (banBtn) {
+      const reason = prompt(`Ban ${banBtn.dataset.msaBanName}? Reason:`, "Banned by staff");
+      if (reason === null) return true;
+      api(`/sync/v1/admin/users/${banBtn.dataset.msaBanUid}/ban`, { method: "POST", body: JSON.stringify({ reason }) })
+        .then(() => { toast("User banned"); loadTab(state, api, rerender, "users"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    const delU = target.closest("[data-msa-del-uid]");
+    if (delU) {
+      const nm = delU.dataset.msaDelName;
+      const pw = prompt(`Enter YOUR password to permanently delete ${nm}:`);
+      if (!pw) return true;
+      const cu = prompt(`Type "${nm}" to confirm:`);
+      if (cu !== nm) { toast("Username mismatch", true); return true; }
+      const ct = prompt("Type DELETE USER to confirm:");
+      if (String(ct || "").toUpperCase() !== "DELETE USER") { toast("Confirmation mismatch", true); return true; }
+      api(`/sync/v1/admin/users/${delU.dataset.msaDelUid}/delete`, { method: "POST", body: JSON.stringify({ admin_password: pw, confirm_username: cu, confirm_text: ct, include_archives: true }) })
+        .then(() => { toast(`Deleted ${nm}`); loadTab(state, api, rerender, "users"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (target.closest("#btn-msa-new-role")) { x.editingRole = { _isNew: true, name: "", slug: "", color: "#8b5cf6", permissions: [] }; rerender(); return true; }
+    if (target.closest("#btn-msa-cancel-role")) { x.editingRole = null; rerender(); return true; }
+    const edR = target.closest("[data-msa-edit-role]");
+    if (edR) {
+      const found = (x.roles || []).find((r) => r.slug === edR.dataset.msaEditRole);
+      if (found) { x.editingRole = { ...found, permissions: [...(found.permissions || [])], _isNew: false }; rerender(); }
+      return true;
+    }
+    const delR = target.closest("[data-msa-del-role]");
+    if (delR) {
+      if (!confirm(`Delete role ${delR.dataset.msaDelRole}?`)) return true;
+      api(`/sync/v1/admin/roles/${encodeURIComponent(delR.dataset.msaDelRole)}`, { method: "DELETE" })
+        .then(() => { toast("Role deleted"); loadTab(state, api, rerender, "users"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (target.closest("#btn-msa-toggle-teller")) {
+      const next = !(x.teller && x.teller.enabled);
+      api("/sync/v1/admin/teller-proxy", { method: "PUT", body: JSON.stringify({ enabled: next }) })
+        .then((r) => { x.teller = r; toast(`Teller ${next ? "ON" : "OFF"}`); rerender(); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    const ub = target.closest("[data-msa-unban-ip]");
+    if (ub) {
+      api(`/sync/v1/admin/ip-bans/${ub.dataset.msaUnbanIp}`, { method: "DELETE" })
+        .then(() => { toast("Unbanned IP"); loadTab(state, api, rerender, "access"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (target.closest("#btn-msa-db-check")) {
+      api("/sync/v1/admin/database/check", { method: "POST", body: "{}" })
+        .then((r) => { x.dbCheck = r; toast(r.ok ? "DB OK ✓" : "DB issue!", !r.ok); rerender(); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (target.closest("#btn-msa-bak-run")) {
+      api("/sync/v1/admin/backups/run", { method: "POST", body: "{}" })
+        .then(() => { toast("Backup created ✓"); loadTab(state, api, rerender, "database"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    const dbDel = target.closest("[data-msa-del-bak]");
+    if (dbDel) {
+      if (!confirm(`Delete ${dbDel.dataset.msaDelBak}?`)) return true;
+      api(`/sync/v1/admin/backups/${encodeURIComponent(dbDel.dataset.msaDelBak)}`, { method: "DELETE" })
+        .then(() => { toast("Backup deleted"); loadTab(state, api, rerender, "database"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    const nd = target.closest("[data-msa-del-notif]");
+    if (nd) {
+      api(`/sync/v1/admin/notifications/${nd.dataset.msaDelNotif}`, { method: "DELETE" })
+        .then(() => { toast("Deleted broadcast"); loadTab(state, api, rerender, "notifications"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (target.closest("#btn-msa-clr-blocks")) {
+      api("/sync/v1/admin/security/clear-blocks", { method: "POST", body: "{}" })
+        .then(() => { toast("Auto-blocks cleared ✓"); loadTab(state, api, rerender, "security"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (target.closest("#btn-msa-clr-logs")) {
+      api("/sync/v1/admin/security/clear-logs", { method: "POST", body: JSON.stringify({ include_events: false }) })
+        .then(() => { toast("Logs cleared ✓"); loadTab(state, api, rerender, "security"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    return false;
+  }
+
+  function handleChange(target, ctx) {
+    const { state, api, toast, rerender } = ctx;
+    if (target.matches && target.matches("[data-msa-role-sel]")) {
+      api(`/sync/v1/admin/users/${target.dataset.msaRoleSel}/role`, { method: "PUT", body: JSON.stringify({ role: target.value }) })
+        .then(() => { toast(`Role set to ${target.value}`); loadTab(state, api, rerender, "users"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    return false;
+  }
+
+  function handleSubmit(form, ctx) {
+    const { state, api, toast, rerender } = ctx;
+    const x = ensureStore(state);
+    const fd = new FormData(form);
+    if (form.id === "msa-limits-form") {
+      api("/sync/v1/admin/settings", { method: "PUT", body: JSON.stringify({ max_users: Number(fd.get("max_users")), default_quota_mb: Number(fd.get("default_quota_mb")), max_revisions: Number(fd.get("max_revisions")), max_backups_per_user: Number(fd.get("max_backups_per_user")), max_upload_mb: Number(fd.get("max_upload_mb")), public_signup_enabled: Boolean(fd.get("public_signup_enabled")) }) })
+        .then(() => { toast("Limits saved ✓"); loadTab(state, api, rerender, "overview"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (form.id === "msa-role-form") {
+      const body = { name: String(fd.get("name") || ""), slug: String(fd.get("slug") || ""), color: String(fd.get("color") || "#8b5cf6"), permissions: fd.getAll("perm").map(String) };
+      const req = (x.editingRole && x.editingRole._isNew)
+        ? api("/sync/v1/admin/roles", { method: "POST", body: JSON.stringify(body) })
+        : api(`/sync/v1/admin/roles/${encodeURIComponent(x.editingRole.slug)}`, { method: "PUT", body: JSON.stringify(body) });
+      req.then(() => { x.editingRole = null; toast("Role saved ✓"); loadTab(state, api, rerender, "users"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (form.id === "msa-plaid-form") {
+      api("/sync/v1/admin/plaid-proxy", { method: "PUT", body: JSON.stringify({ env: String(fd.get("env") || "sandbox"), enabled: Boolean(fd.get("enabled")), allow_user_keys: Boolean(fd.get("allow_user_keys")), share_host_globally: Boolean(fd.get("share_host_globally")) }) })
+        .then((r) => { x.plaid = r; toast("Plaid saved ✓"); rerender(); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (form.id === "msa-ipban-form") {
+      api("/sync/v1/admin/ip-bans", { method: "POST", body: JSON.stringify({ ip_address: String(fd.get("ip_address") || ""), reason: String(fd.get("reason") || "") }) })
+        .then(() => { toast("IP banned"); loadTab(state, api, rerender, "access"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (form.id === "msa-notif-form") {
+      api("/sync/v1/admin/notifications", { method: "POST", body: JSON.stringify({ title: String(fd.get("title") || ""), message: String(fd.get("message") || ""), audience: String(fd.get("audience") || "all"), severity: "info" }) })
+        .then(() => { toast("Broadcast sent ✓"); loadTab(state, api, rerender, "notifications"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (form.id === "msa-push-limits-form") {
+      api("/sync/v1/admin/push-limits", { method: "PUT", body: JSON.stringify({ max_schedules_per_user: Number(fd.get("max_schedules_per_user")), max_pushes_per_user_day: Number(fd.get("max_pushes_per_user_day")) }) })
+        .then(() => { toast("Push limits saved ✓"); loadTab(state, api, rerender, "notifications"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    return false;
+  }
+
+  return { isStaff, isFullAdmin, hasPerm, getRoleLabel, loadTab, renderTabsStrip, renderSectionBody, handleClick, handleChange, handleSubmit };
+})();

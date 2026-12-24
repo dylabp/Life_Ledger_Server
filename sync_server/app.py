@@ -212,6 +212,36 @@ def _verify_email_otp(conn, user_id: int, raw_code: str, purpose: str = "login")
     return True, "ok"
 
 
+def _resolve_role_on_conn(conn, role_slug: str) -> dict[str, Any]:
+    s = str(role_slug or "user").strip().lower()
+    if s == "admin":
+        r = conn.execute("SELECT name, color FROM roles WHERE LOWER(slug) = 'admin'").fetchone()
+        return {
+            "role": "admin",
+            "role_name": str(r["name"]) if r else "Admin",
+            "role_color": str(r["color"]) if r else "#4f8cff",
+            "permissions": list(ALL_PERMISSION_KEYS),
+            "is_staff": True,
+            "is_full_admin": True,
+        }
+    r = conn.execute("SELECT slug, name, color, permissions_json FROM roles WHERE LOWER(slug) = ?", (s,)).fetchone()
+    if not r:
+        return {"role": s or "user", "role_name": "User", "role_color": "#6b7280", "permissions": [], "is_staff": False, "is_full_admin": False}
+    try:
+        raw_p = json.loads(r["permissions_json"] or "[]")
+        perms = [str(p) for p in raw_p if str(p) in ALL_PERMISSION_SET] if isinstance(raw_p, list) else []
+    except Exception:
+        perms = []
+    return {
+        "role": str(r["slug"]),
+        "role_name": str(r["name"] or r["slug"]),
+        "role_color": str(r["color"] or "#6b7280"),
+        "permissions": perms,
+        "is_staff": len(perms) > 0,
+        "is_full_admin": False,
+    }
+
+
 def _issue_session(conn, row, device_id: str, device_name: str, keep_signed_in: bool, ip: str) -> dict[str, Any]:
     raw_token = secrets.token_urlsafe(32)
     t_hash = hash_token(raw_token)
@@ -225,6 +255,7 @@ def _issue_session(conn, row, device_id: str, device_name: str, keep_signed_in: 
     )
     conn.execute("UPDATE users SET last_login_at = ?, last_ip = ? WHERE id = ?", (ts, ip[:64], row["id"]))
     store_b_cnt = int(conn.execute("SELECT COUNT(*) FROM backup_codes WHERE user_id = ? AND (used_at = '' OR used_at IS NULL)", (row["id"],)).fetchone()[0])
+    eff = _resolve_role_on_conn(conn, str(row["role"] or "user"))
     return {
         "ok": True,
         "token": raw_token,
@@ -236,7 +267,12 @@ def _issue_session(conn, row, device_id: str, device_name: str, keep_signed_in: 
         "user": {
             "user_id": int(row["id"]),
             "username": row["username"],
-            "role": row["role"],
+            "role": eff["role"],
+            "role_name": eff["role_name"],
+            "role_color": eff["role_color"],
+            "permissions": eff["permissions"],
+            "is_staff": eff["is_staff"],
+            "is_full_admin": eff["is_full_admin"],
             "status": row["status"],
             "auth_mode": row["auth_mode"] or "two_password",
             "auth_salt": row["auth_salt"] or "",
@@ -267,6 +303,9 @@ from . import push_scheduler as push_sched_mod
 from . import webpush as webpush_mod
 from .teller_proxy import forward_teller_request, get_proxy_env_config, get_public_proxy_info
 from .db import (
+    ALL_PERMISSIONS,
+    ALL_PERMISSION_KEYS,
+    ALL_PERMISSION_SET,
     DEFAULT_MAX_BACKUPS,
     DEFAULT_MAX_REVISIONS,
     DEFAULT_QUOTA_BYTES,
@@ -742,16 +781,41 @@ def make_handler(
                 if self._is_mobile_client() and not sess["can_mobile"]:
                     self._send_error("Mobile PWA access is disabled for your account.", 403)
                     return None
+            eff = store.get_user_effective_role(conn, str(sess.get("role") or "user"))
+            sess.update(eff)
             return sess
 
         def _require_admin(self, conn) -> dict[str, Any] | None:
             sess = self._require_user(conn)
             if not sess:
                 return None
-            if sess["role"] != "admin":
-                self._send_error("Admin privileges required.", 403)
+            if not sess.get("is_full_admin") and sess.get("role") != "admin":
+                self._send_error("Full Admin privileges required.", 403)
                 return None
             return sess
+
+        def _require_perm(self, conn, perm: str | tuple[str, ...]) -> dict[str, Any] | None:
+            """Allow full Admins or any custom/mod role holding at least one of the requested permissions."""
+            sess = self._require_user(conn)
+            if not sess:
+                return None
+            if sess.get("is_full_admin") or sess.get("role") == "admin":
+                return sess
+            needed = (perm,) if isinstance(perm, str) else tuple(perm)
+            held = set(sess.get("permissions") or ())
+            if any(p in held for p in needed):
+                return sess
+            self._send_error(f"Missing required role permission ({', '.join(needed)}).", 403)
+            return None
+
+        def _require_any_admin_perm(self, conn) -> dict[str, Any] | None:
+            sess = self._require_user(conn)
+            if not sess:
+                return None
+            if sess.get("is_full_admin") or sess.get("is_staff"):
+                return sess
+            self._send_error("Staff/Admin privileges required.", 403)
+            return None
 
         def do_OPTIONS(self) -> None:
             self.send_response(204)
@@ -1112,6 +1176,12 @@ def make_handler(
                         "user_id": sess["user_id"],
                         "username": sess["username"],
                         "role": sess["role"],
+                        "role_name": sess.get("role_name", "User"),
+                        "role_color": sess.get("role_color", "#6b7280"),
+                        "permissions": sess.get("permissions", []),
+                        "is_staff": bool(sess.get("is_staff")),
+                        "is_full_admin": bool(sess.get("is_full_admin")),
+                        "available_permissions": ALL_PERMISSIONS if sess.get("is_staff") else [],
                         "status": sess["status"],
                         "auth_mode": (u_row["auth_mode"] if u_row else "two_password") or "two_password",
                         "auth_salt": (u_row["auth_salt"] if u_row else "") or "",
@@ -1321,7 +1391,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/overview":
-                    adm = self._require_admin(conn)
+                    adm = self._require_any_admin_perm(conn)
                     if not adm:
                         return
                     counts = {"total": 0, "pending": 0, "approved": 0, "rejected": 0, "disabled": 0}
@@ -1341,28 +1411,36 @@ def make_handler(
                     })
                     return
 
-                if path == "/sync/v1/admin/backups/settings":
-                    adm = self._require_admin(conn)
+                if path == "/sync/v1/admin/roles":
+                    adm = self._require_perm(conn, ("manage_roles", "manage_users"))
                     if not adm:
                         return
-                    try:
-                        cfg = store.update_auto_backup_settings(conn, body)
-                    except (ValueError, TypeError) as exc:
-                        self._send_error(str(exc), 400)
+                    self._send_json({
+                        "roles": store.list_roles(conn),
+                        "available_permissions": ALL_PERMISSIONS,
+                    })
+                    return
+
+                if path == "/sync/v1/admin/backups/settings":
+                    adm = self._require_perm(conn, "manage_backups")
+                    if not adm:
                         return
-                    store.log_event(conn, "admin_auto_backup_cfg", adm["user_id"], None, f"enabled={cfg['enabled']} every={cfg['interval_hours']}h keep={cfg['keep_count']}")
-                    self._send_json({"ok": True, "settings": cfg, "backups": store.list_server_backups()})
+                    self._send_json({
+                        "ok": True,
+                        "settings": store.get_auto_backup_settings(conn),
+                        "backups": store.list_server_backups(),
+                    })
                     return
 
                 if path == "/sync/v1/admin/settings":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, ("manage_limits", "manage_updates", "view_database"))
                     if not adm:
                         return
                     self._send_json({"settings": store.get_settings(conn), "metadata_only": True})
                     return
 
                 if path == "/sync/v1/admin/database":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "view_database")
                     if not adm:
                         return
                     qs = parse_qs(parsed.query)
@@ -1374,7 +1452,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/backups":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, ("manage_backups", "view_database"))
                     if not adm:
                         return
                     self._send_json({
@@ -1384,7 +1462,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/dependencies":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_updates")
                     if not adm:
                         return
                     self._send_json(deps_mod.get_dependency_status())
@@ -1392,7 +1470,7 @@ def make_handler(
 
                 m_dscr = re.fullmatch(r"/sync/v1/admin/dependencies/script/(install-server\.sh|install-server\.bat|requirements\.txt)", path)
                 if m_dscr:
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_updates")
                     if not adm:
                         return
                     fname = m_dscr.group(1)
@@ -1411,7 +1489,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/updates/status":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_updates")
                     if not adm:
                         return
                     qs = parse_qs(parsed.query)
@@ -1421,7 +1499,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/users":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles", "delete_users", "view_database", "manage_notifications"))
                     if not adm:
                         return
                     # Explicitly select metadata columns only — NEVER touch ciphertext, keys, or hashes.
@@ -1444,21 +1522,21 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/ip-bans":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_ip_bans")
                     if not adm:
                         return
                     self._send_json({"ip_bans": store.list_ip_bans(conn)})
                     return
 
                 if path == "/sync/v1/admin/mobile-access":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, ("manage_proxies", "manage_updates"))
                     if not adm:
                         return
                     self._send_json({"mobile_blocked": store.is_mobile_blocked(conn)})
                     return
 
                 if path == "/sync/v1/admin/mail-proxy":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, ("manage_proxies", "manage_updates"))
                     if not adm:
                         return
                     db_ov = store.get_mail_proxy_override(conn)
@@ -1466,7 +1544,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/plaid-proxy":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_proxies")
                     if not adm:
                         return
                     p_ov = store.get_plaid_proxy_override(conn)
@@ -1474,7 +1552,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/teller-proxy":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_proxies")
                     if not adm:
                         return
                     t_ov = store.get_teller_proxy_override(conn)
@@ -1507,7 +1585,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/notifications":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_notifications")
                     if not adm:
                         return
                     self._send_json({
@@ -1531,7 +1609,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/push-usage":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_notifications")
                     if not adm:
                         return
                     self._send_json({
@@ -1541,14 +1619,14 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/notifications/settings":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_notifications")
                     if not adm:
                         return
                     self._send_json({"settings": store.get_notif_settings(conn)})
                     return
 
                 if path == "/sync/v1/admin/security":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "view_security")
                     if not adm:
                         return
                     qs = parse_qs(parsed.query)
@@ -1638,7 +1716,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/audit":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "view_audit")
                     if not adm:
                         return
                     rows = conn.execute(
@@ -2287,7 +2365,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/dependencies/install":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_updates")
                     if not adm:
                         return
                     target = str(body.get("target") or "all").strip().lower()
@@ -2298,7 +2376,7 @@ def make_handler(
 
                 # --- ADMIN-ONLY SERVER UPDATER (GIT / DIRECT CLOUD / DROP-IN ZIP / RESTART) ---
                 if path.startswith("/sync/v1/admin/updates/"):
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_updates")
                     if not adm:
                         return
                     sub = path[len("/sync/v1/admin/updates/"):]
@@ -2432,7 +2510,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/database/check":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, ("view_database", "manage_backups"))
                     if not adm:
                         return
                     chk = conn.execute("PRAGMA integrity_check").fetchall()
@@ -2443,7 +2521,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/database/backup":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_backups")
                     if not adm:
                         return
                     cfg = store.get_auto_backup_settings(conn)
@@ -2807,7 +2885,7 @@ def make_handler(
 
                 m_udel = re.fullmatch(r"/sync/v1/admin/users/(\d+)/delete", path)
                 if m_udel:
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "delete_users")
                     if not adm:
                         return
                     target_uid = int(m_udel.group(1))
@@ -2817,11 +2895,14 @@ def make_handler(
                     include_archives = bool(body.get("include_archives", True))
                     arow = conn.execute("SELECT password_salt, password_hash, password_iters FROM users WHERE id = ?", (adm["user_id"],)).fetchone()
                     if not arow or not adm_pw or not verify_password(adm_pw, arow["password_salt"], arow["password_hash"], int(arow["password_iters"])):
-                        self._send_error("Admin password is incorrect.", 403)
+                        self._send_error("Password is incorrect.", 403)
                         return
-                    trow = conn.execute("SELECT username FROM users WHERE id = ?", (target_uid,)).fetchone()
+                    trow = conn.execute("SELECT username, role FROM users WHERE id = ?", (target_uid,)).fetchone()
                     if not trow:
                         self._send_error("Target user not found.", 404)
+                        return
+                    if str(trow["role"] or "").lower() == "admin" and adm.get("role") != "admin":
+                        self._send_error("Only full Admins can delete an Admin account.", 403)
                         return
                     if confirm_user.lower() != str(trow["username"]).lower():
                         self._send_error(f'Type the exact target username "{trow["username"]}" to confirm.', 400)
@@ -2852,7 +2933,7 @@ def make_handler(
 
                 m_arch_del = re.fullmatch(r"/sync/v1/admin/archives/(\d+)/delete", path)
                 if m_arch_del:
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "delete_users")
                     if not adm:
                         return
                     aid = int(m_arch_del.group(1))
@@ -2864,7 +2945,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/backups/run":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_backups")
                     if not adm:
                         return
                     cfg = store.get_auto_backup_settings(conn)
@@ -2935,9 +3016,21 @@ def make_handler(
                     self._send_json(res, 200 if res.get("ok") else 400)
                     return
 
-                # --- ADMIN ACTIONS (ACCOUNT & SESSION MANAGEMENT ONLY) ---
+                # --- ADMIN / STAFF ACTIONS ---
+                if path == "/sync/v1/admin/roles":
+                    adm = self._require_perm(conn, "manage_roles")
+                    if not adm:
+                        return
+                    try:
+                        created = store.create_role(conn, body, actor_id=adm["user_id"], actor_role=str(adm.get("role") or "user"))
+                    except ValueError as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json({"ok": True, "role": created, "roles": store.list_roles(conn), "available_permissions": ALL_PERMISSIONS}, 201)
+                    return
+
                 if path == "/sync/v1/admin/notifications":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_notifications")
                     if not adm:
                         return
                     try:
@@ -2960,7 +3053,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/security/clear-logs":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "view_security")
                     if not adm:
                         return
                     with req_log_lock:
@@ -2972,7 +3065,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/security/clear-blocks":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "view_security")
                     if not adm:
                         return
                     cleared = general_limiter.clear_blocks() + limiter.clear_blocks() + reg_limiter.clear_blocks()
@@ -2981,7 +3074,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/ip-bans":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_ip_bans")
                     if not adm:
                         return
                     try:
@@ -2994,18 +3087,21 @@ def make_handler(
 
                 m_ban = re.fullmatch(r"/sync/v1/admin/users/(\d+)/(ban|unban)", path)
                 if m_ban:
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_users")
                     if not adm:
                         return
                     target_uid = int(m_ban.group(1))
                     act = m_ban.group(2)
-                    trow = conn.execute("SELECT id, username, last_ip FROM users WHERE id = ?", (target_uid,)).fetchone()
+                    trow = conn.execute("SELECT id, username, role, last_ip FROM users WHERE id = ?", (target_uid,)).fetchone()
                     if not trow:
                         self._send_error("User not found.", 404)
                         return
+                    if str(trow["role"] or "").lower() == "admin" and adm.get("role") != "admin":
+                        self._send_error("Only full Admins can ban or unban an Admin account.", 403)
+                        return
                     if act == "ban":
                         if target_uid == adm["user_id"]:
-                            self._send_error("You cannot ban your own admin account.", 400)
+                            self._send_error("You cannot ban your own account.", 400)
                             return
                         ts = now_iso()
                         reason = str(body.get("reason") or "Banned by admin").strip()[:160]
@@ -3022,7 +3118,7 @@ def make_handler(
 
                 m_adm = re.fullmatch(r"/sync/v1/admin/users/(\d+)/(approve|reject|disable|enable|revoke-sessions)", path)
                 if m_adm:
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_users")
                     if not adm:
                         return
                     target_uid = int(m_adm.group(1))
@@ -3030,6 +3126,9 @@ def make_handler(
                     trow = conn.execute("SELECT id, username, role, status FROM users WHERE id = ?", (target_uid,)).fetchone()
                     if not trow:
                         self._send_error("User not found.", 404)
+                        return
+                    if str(trow["role"] or "").lower() == "admin" and adm.get("role") != "admin":
+                        self._send_error("Only full Admins can manage an Admin account.", 403)
                         return
                     ts = now_iso()
                     if action == "approve":
@@ -3039,7 +3138,7 @@ def make_handler(
                         conn.execute("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at = ''", (ts, target_uid))
                     elif action == "disable":
                         if target_uid == adm["user_id"]:
-                            self._send_error("You cannot disable your own admin account.", 400)
+                            self._send_error("You cannot disable your own account.", 400)
                             return
                         conn.execute("UPDATE users SET status = 'disabled' WHERE id = ?", (target_uid,))
                         conn.execute("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at = ''", (ts, target_uid))
@@ -3133,8 +3232,34 @@ def make_handler(
                     self._send_json({"ok": True, "key_epoch": max(1, int(body.get("key_epoch", 1)))})
                     return
 
+                m_rput = re.fullmatch(r"/sync/v1/admin/roles/([a-zA-Z0-9_-]+)", path)
+                if m_rput:
+                    adm = self._require_perm(conn, "manage_roles")
+                    if not adm:
+                        return
+                    try:
+                        updated = store.update_role(conn, m_rput.group(1), body, actor_id=adm["user_id"], actor_role=str(adm.get("role") or "user"))
+                    except ValueError as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json({"ok": True, "role": updated, "roles": store.list_roles(conn), "available_permissions": ALL_PERMISSIONS})
+                    return
+
+                m_urole = re.fullmatch(r"/sync/v1/admin/users/(\d+)/role", path)
+                if m_urole:
+                    adm = self._require_perm(conn, "manage_roles")
+                    if not adm:
+                        return
+                    try:
+                        res = store.set_user_role(conn, int(m_urole.group(1)), str(body.get("role") or "user"), actor_id=adm["user_id"], actor_role=str(adm.get("role") or "user"))
+                    except ValueError as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json(res)
+                    return
+
                 if path == "/sync/v1/admin/mobile-access":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, ("manage_proxies", "manage_updates"))
                     if not adm:
                         return
                     raw_blk = body.get("blocked") if "blocked" in body else body.get("mobile_blocked")
@@ -3144,7 +3269,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/mail-proxy":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, ("manage_proxies", "manage_updates"))
                     if not adm:
                         return
                     enabled = body.get("enabled") in (True, 1, "1", "true", "on")
@@ -3153,7 +3278,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/plaid-proxy":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_proxies")
                     if not adm:
                         return
                     patch: dict[str, Any] = {}
@@ -3173,7 +3298,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/teller-proxy":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_proxies")
                     if not adm:
                         return
                     patch: dict[str, Any] = {}
@@ -3190,12 +3315,17 @@ def make_handler(
 
                 m_perms = re.fullmatch(r"/sync/v1/admin/users/(\d+)/permissions", path)
                 if m_perms:
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_users")
                     if not adm:
                         return
                     target_uid = int(m_perms.group(1))
+                    if "role" in body and adm.get("role") != "admin" and "manage_roles" not in (adm.get("permissions") or []):
+                        t_cur = conn.execute("SELECT role FROM users WHERE id = ?", (target_uid,)).fetchone()
+                        if t_cur and str(body.get("role") or "").strip().lower() != str(t_cur["role"] or "").lower():
+                            self._send_error("Missing required role permission (manage_roles).", 403)
+                            return
                     try:
-                        updated = store.update_user_permissions(conn, target_uid, body, actor_id=adm["user_id"])
+                        updated = store.update_user_permissions(conn, target_uid, body, actor_id=adm["user_id"], actor_role=str(adm.get("role") or "user"))
                     except ValueError as exc:
                         self._send_error(str(exc), 400)
                         return
@@ -3204,13 +3334,16 @@ def make_handler(
 
                 m_quota = re.fullmatch(r"/sync/v1/admin/users/(\d+)/quota", path)
                 if m_quota:
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_users")
                     if not adm:
                         return
                     target_uid = int(m_quota.group(1))
-                    trow = conn.execute("SELECT id, username FROM users WHERE id = ?", (target_uid,)).fetchone()
+                    trow = conn.execute("SELECT id, username, role FROM users WHERE id = ?", (target_uid,)).fetchone()
                     if not trow:
                         self._send_error("User not found.", 404)
+                        return
+                    if str(trow["role"] or "").lower() == "admin" and adm.get("role") != "admin":
+                        self._send_error("Only full Admins can change an Admin's quota.", 403)
                         return
                     try:
                         qbytes = store.set_user_quota_mb(conn, target_uid, int(body.get("quota_mb", 0)))
@@ -3222,7 +3355,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/backups/settings":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_backups")
                     if not adm:
                         return
                     try:
@@ -3253,7 +3386,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/push-limits":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_notifications")
                     if not adm:
                         return
                     limits = store.update_push_limits(conn, body)
@@ -3262,7 +3395,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/notifications/settings":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_notifications")
                     if not adm:
                         return
                     cfg_n = store.update_notif_settings(conn, body)
@@ -3271,7 +3404,7 @@ def make_handler(
                     return
 
                 if path == "/sync/v1/admin/settings":
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_limits")
                     if not adm:
                         return
                     try:
@@ -3340,9 +3473,22 @@ def make_handler(
                     store.log_event(conn, "backup_deleted", sess["user_id"], sess["user_id"], f"id={bid}")
                     self._send_json({"ok": True, "deleted_id": bid})
                     return
+                m_rdel = re.fullmatch(r"/sync/v1/admin/roles/([a-zA-Z0-9_-]+)", path)
+                if m_rdel:
+                    adm = self._require_perm(conn, "manage_roles")
+                    if not adm:
+                        return
+                    try:
+                        res = store.delete_role(conn, m_rdel.group(1), actor_id=adm["user_id"], actor_role=str(adm.get("role") or "user"))
+                    except ValueError as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json({**res, "roles": store.list_roles(conn)})
+                    return
+
                 m_ndel = re.fullmatch(r"/sync/v1/admin/notifications/(\d+)", path)
                 if m_ndel:
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_notifications")
                     if not adm:
                         return
                     ok = store.delete_notification(conn, int(m_ndel.group(1)))
@@ -3354,7 +3500,7 @@ def make_handler(
 
                 m_ipdel = re.fullmatch(r"/sync/v1/admin/ip-bans/(\d+)", path)
                 if m_ipdel:
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_ip_bans")
                     if not adm:
                         return
                     ok = store.unban_ip(conn, int(m_ipdel.group(1)))
@@ -3367,7 +3513,7 @@ def make_handler(
 
                 m_bdel = re.fullmatch(r"/sync/v1/admin/backups/([A-Za-z0-9._-]+)", path)
                 if m_bdel:
-                    adm = self._require_admin(conn)
+                    adm = self._require_perm(conn, "manage_backups")
                     if not adm:
                         return
                     fname = m_bdel.group(1)

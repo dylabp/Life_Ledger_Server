@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "4.18.2"
+SERVER_VERSION = "4.19.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -27,6 +27,48 @@ DEFAULT_MAX_BACKUPS = 3          # Max encrypted cloud backups per user (customi
 DEFAULT_MAX_UPLOAD_MB = 256      # Max single HTTP upload body (customizable 10–4096 MB; Cloudflare free plan caps at 100 MB)
 SESSION_DAYS = 30
 EXTENDED_SESSION_DAYS = 90
+
+# Granular role-based permission keys for Admin / Moderator / Custom Roles
+ALL_PERMISSIONS: list[dict[str, str]] = [
+    {"key": "manage_users", "label": "Manage Users", "group": "People", "description": "View accounts, approve/reject/disable/enable, ban/unban, quotas, revoke sessions"},
+    {"key": "delete_users", "label": "Delete Users & Archives", "group": "People", "description": "Permanently wipe user accounts and forgotten vault archives"},
+    {"key": "manage_roles", "label": "Manage Roles", "group": "People", "description": "Create/edit custom roles and assign roles to accounts"},
+    {"key": "manage_ip_bans", "label": "IP Bans", "group": "Access", "description": "View, add, and remove server IP bans"},
+    {"key": "manage_proxies", "label": "Proxies & Mobile Access", "group": "Access", "description": "Toggle Mobile PWA access, Mail Relay, Plaid Relay, and Teller Proxy"},
+    {"key": "manage_limits", "label": "Storage & Signup Limits", "group": "Server", "description": "Edit public signup, max users, quotas, revisions, backups, and upload limits"},
+    {"key": "manage_notifications", "label": "Notifications & Push", "group": "Server", "description": "Send/delete broadcasts, notification settings, push usage & limits"},
+    {"key": "view_database", "label": "Database Inspector", "group": "Data", "description": "Inspect storage breakdown, table counts, forgotten archives, and object metadata"},
+    {"key": "manage_backups", "label": "Server Backups", "group": "Data", "description": "Configure automatic DB backups, run manual backups, and delete backups"},
+    {"key": "view_security", "label": "Security & Traffic", "group": "Monitor", "description": "View traffic monitor, request logs, security events, and clear logs/auto-blocks"},
+    {"key": "view_audit", "label": "Audit Log", "group": "Monitor", "description": "Read metadata-only admin audit log"},
+    {"key": "manage_updates", "label": "Updates & Dependencies", "group": "Server", "description": "Check/install Git & Cloud updates, upload ZIPs, restart server, manage packages"},
+]
+ALL_PERMISSION_KEYS: tuple[str, ...] = tuple(p["key"] for p in ALL_PERMISSIONS)
+ALL_PERMISSION_SET: frozenset[str] = frozenset(ALL_PERMISSION_KEYS)
+
+DEFAULT_SYSTEM_ROLES: list[dict[str, Any]] = [
+    {
+        "slug": "admin",
+        "name": "Admin",
+        "color": "#4f8cff",
+        "is_system": 1,
+        "permissions": list(ALL_PERMISSION_KEYS),
+    },
+    {
+        "slug": "mod",
+        "name": "Moderator",
+        "color": "#f59e0b",
+        "is_system": 1,
+        "permissions": ["manage_users", "manage_ip_bans", "manage_notifications", "view_security", "view_audit"],
+    },
+    {
+        "slug": "user",
+        "name": "User",
+        "color": "#6b7280",
+        "is_system": 1,
+        "permissions": [],
+    },
+]
 
 _env_dir = os.environ.get("SYNC_SERVER_DATA_DIR", "").strip()
 DEFAULT_DATA_DIR = Path(_env_dir).expanduser().resolve() if _env_dir else (Path(__file__).resolve().parent / "data")
@@ -383,6 +425,24 @@ class SyncStore:
                     PRIMARY KEY (day, user_id)
                 )"""
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS roles (
+                    slug TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    color TEXT NOT NULL DEFAULT '#6b7280',
+                    is_system INTEGER NOT NULL DEFAULT 0,
+                    permissions_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )"""
+            )
+            ts_seed = now_iso()
+            for rdef in DEFAULT_SYSTEM_ROLES:
+                conn.execute(
+                    """INSERT OR IGNORE INTO roles (slug, name, color, is_system, permissions_json, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (rdef["slug"], rdef["name"], rdef["color"], rdef["is_system"], json.dumps(rdef["permissions"]), ts_seed, ts_seed),
+                )
         finally:
             conn.close()
 
@@ -749,6 +809,181 @@ class SyncStore:
             "bad_payload_24h": by_type.get("bad_payload", 0),
         }
 
+    # --- Custom Roles & Granular RBAC ---
+
+    def _normalize_role_slug(self, raw: str) -> str:
+        import re as _re
+        slug = _re.sub(r"[^a-z0-9_-]+", "_", str(raw or "").strip().lower()).strip("_-")
+        if len(slug) < 2 or len(slug) > 32:
+            raise ValueError("Role key/slug must be 2–32 chars (letters, numbers, _ or -).")
+        return slug
+
+    def _row_to_role(self, row: sqlite3.Row) -> dict[str, Any]:
+        slug = str(row["slug"])
+        if slug == "admin":
+            perms = list(ALL_PERMISSION_KEYS)
+        else:
+            try:
+                raw_p = json.loads(row["permissions_json"] or "[]")
+                perms = [str(p) for p in raw_p if str(p) in ALL_PERMISSION_SET] if isinstance(raw_p, list) else []
+            except Exception:
+                perms = []
+        return {
+            "slug": slug,
+            "name": str(row["name"] or slug),
+            "color": str(row["color"] or "#6b7280"),
+            "is_system": bool(row["is_system"]),
+            "permissions": perms,
+            "is_staff": len(perms) > 0,
+            "created_at": str(row["created_at"] or ""),
+            "updated_at": str(row["updated_at"] or ""),
+        }
+
+    def list_roles(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """SELECT r.*,
+                      (SELECT COUNT(*) FROM users u WHERE LOWER(u.role) = LOWER(r.slug)) AS user_count
+               FROM roles r
+               ORDER BY CASE r.slug WHEN 'admin' THEN 0 WHEN 'mod' THEN 1 WHEN 'user' THEN 2 ELSE 3 END, r.name ASC"""
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = self._row_to_role(r)
+            d["user_count"] = int(r["user_count"] or 0)
+            out.append(d)
+        return out
+
+    def get_role(self, conn: sqlite3.Connection, slug: str) -> dict[str, Any] | None:
+        s = str(slug or "").strip().lower()
+        row = conn.execute("SELECT * FROM roles WHERE LOWER(slug) = ?", (s,)).fetchone()
+        return self._row_to_role(row) if row else None
+
+    def get_user_effective_role(self, conn: sqlite3.Connection, role_slug: str) -> dict[str, Any]:
+        s = str(role_slug or "user").strip().lower()
+        if s == "admin":
+            r = self.get_role(conn, "admin")
+            return {
+                "role": "admin",
+                "role_name": (r["name"] if r else "Admin"),
+                "role_color": (r["color"] if r else "#4f8cff"),
+                "permissions": list(ALL_PERMISSION_KEYS),
+                "is_staff": True,
+                "is_full_admin": True,
+            }
+        r = self.get_role(conn, s)
+        if not r:
+            return {
+                "role": s or "user",
+                "role_name": "User",
+                "role_color": "#6b7280",
+                "permissions": [],
+                "is_staff": False,
+                "is_full_admin": False,
+            }
+        return {
+            "role": r["slug"],
+            "role_name": r["name"],
+            "role_color": r["color"],
+            "permissions": list(r["permissions"]),
+            "is_staff": len(r["permissions"]) > 0,
+            "is_full_admin": False,
+        }
+
+    def create_role(self, conn: sqlite3.Connection, payload: dict[str, Any], actor_id: int | None = None, actor_role: str = "admin") -> dict[str, Any]:
+        name = str(payload.get("name") or "").strip()[:40]
+        if len(name) < 2:
+            raise ValueError("Role name must be at least 2 characters.")
+        raw_slug = str(payload.get("slug") or name).strip()
+        slug = self._normalize_role_slug(raw_slug)
+        if conn.execute("SELECT 1 FROM roles WHERE LOWER(slug) = ?", (slug,)).fetchone():
+            raise ValueError(f"Role '{slug}' already exists.")
+        color = str(payload.get("color") or "#8b5cf6").strip()[:16]
+        if not color.startswith("#") or len(color) not in (4, 7):
+            color = "#8b5cf6"
+        raw_perms = payload.get("permissions")
+        if not isinstance(raw_perms, list):
+            raise ValueError("permissions must be a list.")
+        perms = sorted({str(p) for p in raw_perms if str(p) in ALL_PERMISSION_SET})
+        if actor_role != "admin" and "manage_roles" in perms:
+            raise ValueError("Only full Admins can create roles with 'manage_roles' permission.")
+        ts = now_iso()
+        conn.execute(
+            """INSERT INTO roles (slug, name, color, is_system, permissions_json, created_at, updated_at)
+               VALUES (?, ?, ?, 0, ?, ?, ?)""",
+            (slug, name, color, json.dumps(perms), ts, ts),
+        )
+        self.log_event(conn, "admin_role_created", actor_id, None, f"{slug} ({len(perms)} perms)")
+        return self.get_role(conn, slug) or {}
+
+    def update_role(self, conn: sqlite3.Connection, slug: str, payload: dict[str, Any], actor_id: int | None = None, actor_role: str = "admin") -> dict[str, Any]:
+        s = str(slug or "").strip().lower()
+        row = conn.execute("SELECT * FROM roles WHERE LOWER(slug) = ?", (s,)).fetchone()
+        if not row:
+            raise ValueError("Role not found.")
+        if s == "admin":
+            raise ValueError("The built-in Admin role always has full permissions and cannot be modified.")
+        name = str(payload.get("name") if "name" in payload else row["name"]).strip()[:40]
+        if len(name) < 2:
+            raise ValueError("Role name must be at least 2 characters.")
+        color = str(payload.get("color") if "color" in payload else row["color"]).strip()[:16]
+        if not color.startswith("#") or len(color) not in (4, 7):
+            color = str(row["color"] or "#6b7280")
+        if "permissions" in payload:
+            raw_perms = payload.get("permissions")
+            if not isinstance(raw_perms, list):
+                raise ValueError("permissions must be a list.")
+            perms = sorted({str(p) for p in raw_perms if str(p) in ALL_PERMISSION_SET})
+            if s == "user" and perms:
+                raise ValueError("The base 'user' role cannot be granted admin permissions. Create a custom role instead.")
+            if actor_role != "admin" and "manage_roles" in perms:
+                raise ValueError("Only full Admins can grant 'manage_roles' permission.")
+        else:
+            perms = self._row_to_role(row)["permissions"]
+        conn.execute(
+            "UPDATE roles SET name = ?, color = ?, permissions_json = ?, updated_at = ? WHERE LOWER(slug) = ?",
+            (name, color, json.dumps(perms), now_iso(), s),
+        )
+        self.log_event(conn, "admin_role_updated", actor_id, None, f"{s} ({len(perms)} perms)")
+        return self.get_role(conn, s) or {}
+
+    def delete_role(self, conn: sqlite3.Connection, slug: str, actor_id: int | None = None, actor_role: str = "admin") -> dict[str, Any]:
+        s = str(slug or "").strip().lower()
+        row = conn.execute("SELECT * FROM roles WHERE LOWER(slug) = ?", (s,)).fetchone()
+        if not row:
+            raise ValueError("Role not found.")
+        if bool(row["is_system"]):
+            raise ValueError("Built-in system roles (admin, mod, user) cannot be deleted.")
+        reassigned = int(conn.execute("UPDATE users SET role = 'user' WHERE LOWER(role) = ?", (s,)).rowcount or 0)
+        conn.execute("DELETE FROM roles WHERE LOWER(slug) = ?", (s,))
+        self.log_event(conn, "admin_role_deleted", actor_id, None, f"{s} (reassigned={reassigned})")
+        return {"ok": True, "deleted": s, "reassigned_users": reassigned}
+
+    def set_user_role(self, conn: sqlite3.Connection, user_id: int, new_role: str, actor_id: int | None = None, actor_role: str = "admin") -> dict[str, Any]:
+        uid = int(user_id)
+        cur = conn.execute("SELECT id, username, role FROM users WHERE id = ?", (uid,)).fetchone()
+        if not cur:
+            raise ValueError("User not found.")
+        old_role = str(cur["role"] or "user").lower()
+        target_role = str(new_role or "user").strip().lower()
+        r_obj = self.get_role(conn, target_role)
+        if not r_obj:
+            raise ValueError(f"Unknown role '{target_role}'.")
+        if actor_role != "admin":
+            if old_role == "admin" or target_role == "admin":
+                raise ValueError("Only full Admins can promote to or modify Admin accounts.")
+            if "manage_roles" in r_obj.get("permissions", []):
+                raise ValueError("Only full Admins can assign roles with 'manage_roles'.")
+        if old_role == "admin" and target_role != "admin":
+            if uid == actor_id:
+                raise ValueError("You cannot remove your own Admin role.")
+            adm_cnt = int(conn.execute("SELECT COUNT(*) FROM users WHERE LOWER(role) = 'admin' AND status = 'approved'").fetchone()[0])
+            if adm_cnt <= 1:
+                raise ValueError("Cannot demote the last approved Admin account.")
+        conn.execute("UPDATE users SET role = ? WHERE id = ?", (target_role, uid))
+        self.log_event(conn, "admin_user_role", actor_id, uid, f"{cur['username']}: {old_role} -> {target_role}")
+        eff = self.get_user_effective_role(conn, target_role)
+        return {"ok": True, "user_id": uid, "username": cur["username"], **eff}
+
     def get_user_permissions(self, conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         row = conn.execute(
             "SELECT id, username, role, status, can_sync, can_mobile, can_backup, can_shared_plaid, is_banned, ban_reason, banned_at, last_ip FROM users WHERE id = ?",
@@ -759,17 +994,19 @@ class SyncStore:
         d = dict(row)
         for k in ("can_sync", "can_mobile", "can_backup", "can_shared_plaid", "is_banned"):
             d[k] = bool(d.get(k))
+        d.update(self.get_user_effective_role(conn, str(d.get("role") or "user")))
         return d
 
-    def update_user_permissions(self, conn: sqlite3.Connection, user_id: int, updates: dict[str, Any], actor_id: int | None = None) -> dict[str, Any]:
+    def update_user_permissions(self, conn: sqlite3.Connection, user_id: int, updates: dict[str, Any], actor_id: int | None = None, actor_role: str = "admin") -> dict[str, Any]:
         cur = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
         if not cur:
             raise ValueError("User not found.")
-        role = str(updates.get("role") or cur["role"]).strip().lower()
-        if role not in ("user", "admin"):
-            raise ValueError("Role must be 'user' or 'admin'.")
-        if int(user_id) == actor_id and role != "admin":
-            raise ValueError("You cannot remove your own admin role.")
+        old_role = str(cur["role"] or "user").lower()
+        role = str(updates.get("role") or old_role).strip().lower()
+        if role != old_role:
+            self.set_user_role(conn, int(user_id), role, actor_id=actor_id, actor_role=actor_role)
+        elif old_role == "admin" and actor_role != "admin":
+            raise ValueError("Only full Admins can modify Admin accounts.")
         def _bf(key: str, default_val: int = 1) -> int:
             if key not in updates:
                 val = cur[key] if key in cur.keys() else None
@@ -777,8 +1014,8 @@ class SyncStore:
             return 1 if updates[key] in (True, 1, "1", "true", "on") else 0
         cs, cm, cb, cp = _bf("can_sync", 1), _bf("can_mobile", 1), _bf("can_backup", 1), _bf("can_shared_plaid", 0)
         conn.execute(
-            "UPDATE users SET role = ?, can_sync = ?, can_mobile = ?, can_backup = ?, can_shared_plaid = ? WHERE id = ?",
-            (role, cs, cm, cb, cp, int(user_id)),
+            "UPDATE users SET can_sync = ?, can_mobile = ?, can_backup = ?, can_shared_plaid = ? WHERE id = ?",
+            (cs, cm, cb, cp, int(user_id)),
         )
         self.log_event(conn, "admin_user_perms", actor_id, int(user_id), f"role={role} sync={cs} mobile={cm} backup={cb} shared_plaid={cp}")
         return self.get_user_permissions(conn, int(user_id))

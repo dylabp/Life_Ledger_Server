@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.18.2";
+  const PWA_VERSION = "6.19.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -668,6 +668,7 @@
   };
 
   function isServerAdmin() {
+    if (window.MobileServerAdmin && window.MobileServerAdmin.isStaff(state)) return true;
     return Boolean(state.auth && state.auth.token && state.auth.role === "admin");
   }
 
@@ -696,10 +697,18 @@
     try {
       const me = await api("/sync/v1/me");
       const u = (me && me.user) ? me.user : me;
-      if (u && u.role && u.role !== state.auth.role) {
-        state.auth.role = u.role;
-        await Store.setAuth(state.auth).catch(() => {});
-        safeBgRender();
+      if (u && state.auth) {
+        let changed = false;
+        if (u.role && u.role !== state.auth.role) { state.auth.role = u.role; changed = true; }
+        if (u.role_name !== undefined && u.role_name !== state.auth.role_name) { state.auth.role_name = u.role_name; changed = true; }
+        if (u.role_color !== undefined && u.role_color !== state.auth.role_color) { state.auth.role_color = u.role_color; changed = true; }
+        if (Array.isArray(u.permissions) && JSON.stringify(u.permissions) !== JSON.stringify(state.auth.permissions || [])) { state.auth.permissions = u.permissions; changed = true; }
+        if (typeof u.is_staff === "boolean" && u.is_staff !== state.auth.is_staff) { state.auth.is_staff = u.is_staff; changed = true; }
+        if (typeof u.is_full_admin === "boolean" && u.is_full_admin !== state.auth.is_full_admin) { state.auth.is_full_admin = u.is_full_admin; changed = true; }
+        if (changed) {
+          await Store.setAuth(state.auth).catch(() => {});
+          safeBgRender();
+        }
       }
       if (u) state.meUsage = u;
     } catch {}
@@ -10898,11 +10907,16 @@
 
     if (sub === "server_admin") {
       if (!isServerAdmin()) {
-        return `${backToSettings}<div class="m-card"><div class="m-card-title"><span>🔒 Admin Only</span></div><div class="m-row-sub">Server updates and live relay controls are restricted to server administrator accounts.</div></div>`;
+        return `${backToSettings}<div class="m-card"><div class="m-card-title"><span>🔒 Staff / Admin Only</span></div><div class="m-row-sub">Server controls are restricted to Admin, Moderator, or custom-role accounts.</div></div>`;
+      }
+      const msa = window.MobileServerAdmin;
+      if (msa && !state.srvAdminExtra && navigator.onLine) {
+        setTimeout(() => msa.loadTab(state, api, safeBgRender, "overview"), 0);
       }
       const sa = state.srvAdmin || {};
       const u = sa.status || null;
-      if (!u && !sa.loading && !sa.err && navigator.onLine) {
+      const canUpd = msa ? msa.hasPerm(state, "manage_updates") : true;
+      if (canUpd && msa && state.srvAdminExtra && state.srvAdminExtra.tab === "updates" && !u && !sa.loading && !sa.err && navigator.onLine) {
         setTimeout(() => loadMobileServerAdmin(false), 0);
       }
       const targetBr = getSelectedSrvBranch();
@@ -10922,7 +10936,7 @@
         else if (u.message) { bannerCls = "blue"; bannerTxt = u.message; }
         else { bannerCls = "green"; bannerTxt = `Up to date on ${u.branch || u.default_branch || "master"}${u.head_short ? ` (${u.head_short})` : ""}.`; }
       }
-      return `${backToSettings}
+      const updatesHtml = `
         <div class="m-card">
           <div class="m-card-title"><span>🛠 Server Updater</span><span class="m-pill ${sa.busy ? "amber" : "green"}">v${esc(srvVer)}</span></div>
           <div class="m-row-sub">
@@ -11001,6 +11015,10 @@
           </div>
           <a class="m-btn sm" href="/" target="_blank" rel="noopener noreferrer" style="width:100%;text-align:center;text-decoration:none">Open Full Admin Console (/) ↗</a>
         </div>`;
+      if (msa) {
+        return `${backToSettings}${msa.renderTabsStrip(state)}${msa.renderSectionBody(state, updatesHtml)}`;
+      }
+      return `${backToSettings}${updatesHtml}`;
     }
 
     if (sub === "adv_prefs") {
@@ -13696,6 +13714,7 @@
         loadMobileServerAdmin(false);
         return;
       }
+      if (window.MobileServerAdmin && window.MobileServerAdmin.handleClick(target, { state, api, toast, rerender: safeBgRender })) return;
       if (target.closest("#btn-m-srv-check")) { loadMobileServerAdmin(true); return; }
       if (target.closest("#btn-m-srv-restart")) { triggerMobileServerRestart(); return; }
       if (target.closest("#btn-m-srv-git-pull")) {
@@ -13999,6 +14018,10 @@
       }
     }, true);
     document.addEventListener("submit", (e) => {
+      if (window.MobileServerAdmin && e.target && window.MobileServerAdmin.handleSubmit(e.target, { state, api, toast, rerender: safeBgRender })) {
+        e.preventDefault();
+        return;
+      }
       if (e.target && e.target.id === "m-plaid-keys-form") {
         e.preventDefault();
         const f = e.target;
@@ -14041,6 +14064,7 @@
     });
     document.addEventListener("change", (e) => {
       const t = e.target;
+      if (window.MobileServerAdmin && t && window.MobileServerAdmin.handleChange(t, { state, api, toast, rerender: safeBgRender })) return;
       if (t && t.id === "sel-m-mail-folder") { state.mailFolder = t.value; refreshMobileMail(); return; }
       if (t && t.id === "m-srv-zip-input" && t.files && t.files[0]) { handleMobileServerZipUpload(t.files[0]); return; }
     });
@@ -14098,6 +14122,7 @@
     });
     document.addEventListener("change", (e) => {
       const t = e.target;
+      if (window.MobileServerAdmin && t && window.MobileServerAdmin.handleChange(t, { state, api, toast, rerender: safeBgRender })) return;
       if (!t) return;
       if (t.dataset && t.dataset.mPlaidTog) {
         const [ei, ai] = t.dataset.mPlaidTog.split("|").map(Number);
