@@ -112,7 +112,10 @@
       title: "Customization, Accessibility & Setup Wizards",
       wizardId: "appearance",
       items: [
-        ["Guided Per-Feature Setup Wizards", "Every major feature offers its own quick setup questions whenever it's blank or unconfigured — works for new and existing accounts, and re-runnable anytime."],
+        ["Multi-Step Guided Setup Studio", "Full 6-step interactive introduction (Goals → Region & Units → Global Look → Reminders → Per-Section Layouts/Colors → Review) plus 15 independent multi-step per-feature wizards with live mini previews."],
+        ["Per-Section Layouts, Densities & Colors", "Independently set Airy Cards, Compact List, Data Grid, or Focus Mode, Cozy/Standard/Compact density, and custom accent color per section (plus sidebar tinting on Desktop)."],
+        ["Regional, Locale & Unit Settings", "1-click country presets (US, CA, UK, EU, AU, JP) plus currency symbol/placement, number format, date/time format (12h/24h), week start, mi/km, lb/kg, °F/°C, and timezone."],
+        ["Mobile Updates & Version Status", "Compare installed PWA against Sync Server & GitHub (main/Beta/ALPHA), safe Refresh App Shell without losing data, recent server changelog, and honest PWA rollback note."],
         ["Redo Interface Setup Wizard", "Non-destructively switch layout, depth, theme, and modules without touching your saved records."],
         ["4 Depth Levels & 5 Focus Levels", "Simple / Basic / Advanced / Analyst data density, plus Focus Levels 1 (Silent) through 5 (High Focus) controlling notification frequency."],
         ["Per-Theme Light/Dark Polarity", "Light and Dark variants for every theme including Robinhood, Obsidian, Catppuccin, Tokyo Night, Dracula, Gruvbox, Apple, Vista, and Windows 11/10/8/7/XP/98."],

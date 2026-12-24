@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.14.1";
+  const PWA_VERSION = "6.15.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -6526,6 +6526,7 @@
       const mMap = {
         settings: "Settings",
         more_settings: "Advanced & More",
+        regional: "Region & Setup Studio",
         updates: "Updates & Version",
         about: "About & Features",
         focus: "Layouts & Tabs",
@@ -9462,6 +9463,11 @@
 
         <div class="m-an-subhdr" style="margin:10px 4px 4px">More &amp; Help</div>
         <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="regional">
+            <span class="m-menu-ico">🌍</span>
+            <span class="m-menu-main"><div class="m-menu-title">Region, Units &amp; Setup Studio</div><div class="m-menu-sub">Full guided tour, locale/units &amp; per-section layout/colors</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
           <button type="button" class="m-menu-row" data-more-sub="more_settings">
             <span class="m-menu-ico">⚙</span>
             <span class="m-menu-main"><div class="m-menu-title">Advanced &amp; More Settings</div><div class="m-menu-sub">Behavior, Plaid bank sync, Gig presets, Courses &amp; Admin</div></span>
@@ -10363,6 +10369,47 @@
         </div>`;
     }
 
+    if (sub === "regional") {
+      const FW = window.LifeLedgerFeatureWizards;
+      if (!FW) return `<div class="m-card"><div class="m-muted">Setup engine missing — reload app.</div></div>`;
+      const ws = FW.listWizards("mobile");
+      const doneCnt = ws.filter((w) => FW.isDone(w.id, getMobileSetting)).length;
+      return `
+        <div class="m-card" style="border-left:4px solid var(--green)">
+          <div class="m-card-title"><span>🧭 Full Guided Setup Studio</span><span class="m-pill green">${doneCnt}/${ws.length} ready</span></div>
+          <div class="m-muted" style="font-size:12px">Interactive 6-step walkthrough: choose your sections, region &amp; units, global look &amp; focus level, reminders, and per-section layouts &amp; colors.</div>
+          <button type="button" class="m-btn primary" id="btn-m-launch-studio">✨ Launch Full Setup Tour</button>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🌍 Region, Locale &amp; Units</span></div>
+          <form id="m-region-form" style="display:flex;flex-direction:column;gap:9px">
+            ${FW.REGIONAL_FIELDS.map((f) => FW.renderFieldHtml(f, { isMobile: true, getVal: (k, def) => getMobileSetting(k, def) })).join("")}
+            <button type="submit" class="m-btn primary sm">Save Regional &amp; Unit Settings</button>
+          </form>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🎛 Per-Section Setup Hub (${ws.length})</span></div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${ws.map((w) => {
+              const sk = FW.secKeys(w.id);
+              const done = FW.isDone(w.id, getMobileSetting);
+              const lay = getMobileSetting(sk.layout, w.defaultLayout || "airy_cards");
+              const acc = getMobileSetting(sk.accent, "");
+              return `
+                <div style="border:1px solid var(--border);border-radius:10px;padding:9px 10px;display:flex;flex-direction:column;gap:6px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                    <strong style="display:flex;align-items:center;gap:6px;font-size:13px"><span class="fw-hub-dot" style="background:${esc(acc || "var(--blue,#3b82f6)")}"></span>${esc(w.icon)} ${esc(w.title)}</strong>
+                    <span class="m-pill ${done ? "green" : "blue"}">${done ? "✓ Ready" : "Setup"}</span>
+                  </div>
+                  <div class="m-row-sub">${esc(FW.getLayoutLabel(lay))} • ${acc ? esc(acc) : "Global Color"}</div>
+                  <button type="button" class="m-btn sm ${done ? "" : "primary"}" data-fw-open="${esc(w.id)}">${done ? "↻ Customize (" + w.steps.length + " steps)" : "✨ Start Guided Setup"}</button>
+                </div>`;
+            }).join("")}
+          </div>
+        </div>
+      `;
+    }
+
     if (sub === "updates") {
       const h = state.serverHealth || {};
       const srvVer = h.version || "";
@@ -10434,7 +10481,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "4.14.0",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "4.15.0",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
@@ -11943,31 +11990,224 @@
     await commitLocalEdit(`${w.title} skipped — defaults kept ✓`);
   }
 
+  function wireMobileInteractivePickers(rootEl, draft, onChange) {
+    rootEl.querySelectorAll("[data-fw-pick]").forEach((btn) => {
+      btn.onclick = () => {
+        const key = btn.dataset.fwPick;
+        const val = btn.dataset.fwVal;
+        draft[key] = val;
+        const hid = rootEl.querySelector(`input[name="${key}"]`);
+        if (hid) hid.value = val;
+        rootEl.querySelectorAll(`[data-fw-pick="${key}"]`).forEach((b) => b.classList.toggle("active", b === btn));
+        if (onChange) onChange(key, val);
+      };
+    });
+    rootEl.querySelectorAll("[data-fw-color-for]").forEach((inp) => {
+      inp.oninput = () => {
+        const key = inp.dataset.fwColorFor;
+        draft[key] = inp.value;
+        const hid = rootEl.querySelector(`input[name="${key}"]`);
+        if (hid) hid.value = inp.value;
+        rootEl.querySelectorAll(`[data-fw-pick="${key}"]`).forEach((b) => b.classList.remove("active"));
+        if (inp.parentElement) inp.parentElement.classList.add("active");
+        if (onChange) onChange(key, inp.value);
+      };
+    });
+  }
+
   function openMobileFeatureWizardSheet(featureId) {
     const FW = window.LifeLedgerFeatureWizards;
     const w = FW && FW.getWizard(featureId);
     if (!w) return;
-    openSheet(`
-      <h3>${esc(w.icon)} ${esc(w.title)}</h3>
-      <div class="m-muted" style="font-size:12px">${esc(w.subtitle)}</div>
-      <form id="m-fw-form" style="display:flex;flex-direction:column;gap:10px">
-        ${FW.renderFormFieldsHtml(featureId, { isMobile: true, getVal: (k, def) => getMobileSetting(k, def) })}
-        <div class="m-btn-row">
-          <button type="button" class="m-btn" id="m-fw-skip">Use Defaults</button>
-          <button type="submit" class="m-btn primary">Save Setup</button>
+    const draft = FW.getDefaultDraft(featureId, (k, def) => getMobileSetting(k, def), { isMobile: true });
+    let stepIdx = 0;
+
+    const renderStep = () => {
+      const steps = w.steps;
+      const st = steps[stepIdx];
+      const pct = Math.round(((stepIdx + 1) / steps.length) * 100);
+      const isLast = stepIdx === steps.length - 1;
+      openSheet(`
+        <h3>${esc(w.icon)} ${esc(w.title)}</h3>
+        <div id="m-fw-root">
+          <div class="fw-progress-track"><div class="fw-progress-fill" style="width:${pct}%"></div></div>
+          <div class="fw-stepper">${steps.map((x, i) => `<button type="button" class="fw-step-dot ${i === stepIdx ? "active" : i < stepIdx ? "done" : ""}" data-mfw-goto="${i}">${i + 1}. ${esc(x.title)}</button>`).join("")}</div>
+          <div style="margin-bottom:8px"><strong style="font-size:13.5px">${esc(st.title)}</strong><div class="m-row-sub">${esc(st.desc)}</div></div>
+          ${st.kind === "style" ? `<div id="m-fw-prev-host">${FW.renderPreviewHtml(featureId, draft)}</div>` : ""}
+          <form id="m-fw-form" style="display:flex;flex-direction:column;gap:9px">
+            ${(st.fields || []).filter((f) => !f.desktopOnly).map((f) => FW.renderFieldHtml(f, { isMobile: true, getVal: (k, def) => (draft[k] !== undefined ? draft[k] : def) })).join("")}
+          </form>
+          <div class="m-btn-row" style="margin-top:12px">
+            ${stepIdx > 0 ? `<button type="button" class="m-btn" id="m-fw-prev">‹ Back</button>` : `<button type="button" class="m-btn" id="m-fw-skip">Defaults</button>`}
+            <button type="button" class="m-btn primary" id="m-fw-next">${isLast ? "✓ Save & Apply" : "Next ›"}</button>
+          </div>
+          <button type="button" class="m-btn sm" id="m-fw-cancel">Cancel</button>
         </div>
-        <button type="button" class="m-btn sm" id="m-fw-cancel">Cancel</button>
-      </form>
-    `);
-    document.getElementById("m-fw-cancel").onclick = closeSheet;
-    document.getElementById("m-fw-skip").onclick = async () => { closeSheet(); await skipMobileFeatureWizard(featureId); };
-    document.getElementById("m-fw-form").onsubmit = async (e) => {
-      e.preventDefault();
-      const vals = FW.extractFormValues(featureId, e.target, { isMobile: true });
-      Object.entries(vals).forEach(([k, v]) => setMobileSetting(k, v));
-      closeSheet();
-      await commitLocalEdit(`${w.title} saved! ✓`);
+      `);
+      const rootEl = document.getElementById("m-fw-root");
+      const formEl = document.getElementById("m-fw-form");
+      wireMobileInteractivePickers(rootEl, draft, () => {
+        const ph = document.getElementById("m-fw-prev-host");
+        if (ph) ph.innerHTML = FW.renderPreviewHtml(featureId, draft);
+      });
+      rootEl.querySelectorAll("[data-mfw-goto]").forEach((b) => {
+        b.onclick = () => { FW.captureStepInputs(st, formEl, draft, { isMobile: true }); stepIdx = Number(b.dataset.mfwGoto); renderStep(); };
+      });
+      document.getElementById("m-fw-cancel").onclick = closeSheet;
+      const pBtn = document.getElementById("m-fw-prev");
+      if (pBtn) pBtn.onclick = () => { FW.captureStepInputs(st, formEl, draft, { isMobile: true }); stepIdx = Math.max(0, stepIdx - 1); renderStep(); };
+      const sBtn = document.getElementById("m-fw-skip");
+      if (sBtn) sBtn.onclick = async () => { closeSheet(); await skipMobileFeatureWizard(featureId); };
+      document.getElementById("m-fw-next").onclick = async () => {
+        FW.captureStepInputs(st, formEl, draft, { isMobile: true });
+        if (!isLast) { stepIdx++; renderStep(); return; }
+        Object.entries({ ...draft, [w.flag]: "1" }).forEach(([k, v]) => setMobileSetting(k, v));
+        closeSheet();
+        await commitLocalEdit(`${w.title} applied live! ✓`);
+      };
     };
+    renderStep();
+  }
+
+  function openMobileFullSetupStudio() {
+    const FW = window.LifeLedgerFeatureWizards;
+    if (!FW) return;
+    const ws = FW.listWizards("mobile");
+    const stepTitles = ["Goals", "Region", "Look", "Alerts", "Sections", "Finish"];
+    let stepIdx = 0;
+    const enabled = new Set(ws.map((w) => w.id));
+    const draft = {
+      region_preset: getMobileSetting("region_preset", "us"),
+      currency_sym: getMobileSetting("currency_sym", "$"),
+      currency_pos: getMobileSetting("currency_pos", "before"),
+      number_format: getMobileSetting("number_format", "1,234.56"),
+      date_fmt: getMobileSetting("date_fmt", "YYYY-MM-DD"),
+      time_format: getMobileSetting("time_format", "12h"),
+      week_start: getMobileSetting("week_start", "sunday"),
+      distance_unit: getMobileSetting("distance_unit", "mi"),
+      weight_unit: getMobileSetting("weight_unit", "lb"),
+      temp_unit: getMobileSetting("temp_unit", "F"),
+      user_timezone: getMobileSetting("user_timezone", (Intl.DateTimeFormat().resolvedOptions().timeZone || "")),
+      mode: state.mode || "basic",
+      theme_mode: state.themeMode || "dark",
+      focus_level: getMobileSetting("focus_level", "3"),
+      notif_enabled: readPref("notif_enabled", "1"),
+      checkin_schedule: getMobileSetting("checkin_schedule", "evening"),
+    };
+    ws.forEach((w) => {
+      const sk = FW.secKeys(w.id);
+      draft[sk.layout] = getMobileSetting(sk.layout, w.defaultLayout || "airy_cards");
+      draft[sk.accent] = getMobileSetting(sk.accent, w.defaultAccent || "");
+      draft[sk.remind] = getMobileSetting(sk.remind, "0");
+    });
+    const cap = (r) => {
+      if (!r) return;
+      r.querySelectorAll("[name]").forEach((inp) => {
+        if (inp.type === "checkbox") draft[inp.name] = inp.checked ? "1" : "0";
+        else draft[inp.name] = String(inp.value || "");
+      });
+    };
+    const renderTour = () => {
+      const pct = Math.round(((stepIdx + 1) / stepTitles.length) * 100);
+      const isLast = stepIdx === stepTitles.length - 1;
+      let body = "";
+      if (stepIdx === 0) {
+        body = `
+          <div class="m-row-sub">Pick a starter preset or toggle sections below (never deletes existing data).</div>
+          <div class="fw-goal-grid">${FW.GOAL_PRESETS.map((gp) => `<button type="button" class="fw-goal-chip" data-mtour-goal="${esc(gp.id)}">${esc(gp.icon)} ${esc(gp.label)}</button>`).join("")}</div>
+          <div style="max-height:210px;overflow-y:auto;display:flex;flex-direction:column;gap:4px">
+            ${ws.map((w) => `<label class="m-toggle-row" style="padding:4px 0;min-height:auto;font-size:12px"><input type="checkbox" class="m-row-check" data-mtour-sec="${esc(w.id)}" ${enabled.has(w.id) ? "checked" : ""} /><span>${esc(w.icon)} <strong>${esc(w.title)}</strong></span></label>`).join("")}
+          </div>`;
+      } else if (stepIdx === 1) {
+        body = `<div style="display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto">${FW.REGIONAL_FIELDS.map((f) => FW.renderFieldHtml(f, { isMobile: true, getVal: (k, def) => (draft[k] !== undefined ? draft[k] : def) })).join("")}</div>`;
+      } else if (stepIdx === 2) {
+        body = `
+          <div class="m-field"><label>Data Depth</label><select class="m-select" name="mode">${[["simple", "Simple (easy)"], ["basic", "Basic (recommended)"], ["advanced", "Advanced (all tools)"], ["analyst", "Analyst (max data)"]].map(([v, l]) => `<option value="${v}" ${draft.mode === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+          <div class="m-field"><label>Light / Dark Polarity</label><select class="m-select" name="theme_mode"><option value="dark" ${draft.theme_mode === "dark" ? "selected" : ""}>Dark</option><option value="light" ${draft.theme_mode === "light" ? "selected" : ""}>Light</option></select></div>
+          <div class="m-field"><label>Focus Level (1–5)</label><select class="m-select" name="focus_level">${[["1", "1 — Silent"], ["2", "2 — Calm"], ["3", "3 — Balanced"], ["4", "4 — Active"], ["5", "5 — High Focus"]].map(([v, l]) => `<option value="${v}" ${String(draft.focus_level) === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
+      } else if (stepIdx === 3) {
+        body = `
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="notif_enabled" ${draft.notif_enabled === "1" ? "checked" : ""} /><span><strong>Enable mobile notifications</strong></span></label>
+          <div class="m-field"><label>Daily Check-In timing</label><select class="m-select" name="checkin_schedule">${[["morning", "Morning (last night's sleep)"], ["lunch", "Midday / Lunch"], ["evening", "Evening (day recap)"], ["split", "Morning + Evening"]].map(([v, l]) => `<option value="${v}" ${draft.checkin_schedule === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
+      } else if (stepIdx === 4) {
+        const activeWs = ws.filter((w) => enabled.has(w.id));
+        body = `<div style="display:flex;flex-direction:column;gap:7px;max-height:290px;overflow-y:auto">
+          ${activeWs.map((w) => {
+            const sk = FW.secKeys(w.id);
+            return `<div style="border:1px solid var(--border);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px">
+              <strong style="font-size:12.5px">${esc(w.icon)} ${esc(w.title)}</strong>
+              <div style="display:flex;gap:6px;align-items:center">
+                <select class="m-select" name="${esc(sk.layout)}" style="min-height:34px;font-size:12px;flex:1">${FW.SECTION_LAYOUTS.map((l) => `<option value="${l.id}" ${draft[sk.layout] === l.id ? "selected" : ""}>${esc(l.label)}</option>`).join("")}</select>
+                <input type="color" name="${esc(sk.accent)}" value="${esc(/^#[0-9a-f]{6}$/i.test(draft[sk.accent] || "") ? draft[sk.accent] : (w.defaultAccent || "#3b82f6"))}" style="width:32px;height:32px;padding:0;border:none;border-radius:6px" />
+              </div>
+            </div>`;
+          }).join("")}
+        </div>`;
+      } else {
+        body = `
+          <div class="m-card" style="padding:10px;gap:5px;font-size:12px">
+            <div class="m-row" style="padding:3px 0"><span class="m-muted">Sections ON</span><strong>${enabled.size} / ${ws.length}</strong></div>
+            <div class="m-row" style="padding:3px 0"><span class="m-muted">Region &amp; Units</span><strong>${esc(draft.currency_sym)} • ${esc(draft.date_fmt)} • ${esc(draft.distance_unit)}/${esc(draft.weight_unit)}/°${esc(draft.temp_unit)}</strong></div>
+            <div class="m-row" style="padding:3px 0"><span class="m-muted">Look &amp; Focus</span><strong>${esc(draft.mode)} • ${esc(draft.theme_mode)} • Focus ${esc(draft.focus_level)}/5</strong></div>
+            <div class="m-row" style="padding:3px 0;border-bottom:none"><span class="m-muted">Alerts</span><strong>${draft.notif_enabled === "1" ? "ON" : "OFF"} • ${esc(draft.checkin_schedule)}</strong></div>
+          </div>`;
+      }
+      openSheet(`
+        <h3>🧭 Guided Setup Studio</h3>
+        <div id="m-tour-root" style="display:flex;flex-direction:column;gap:8px">
+          <div class="fw-progress-track"><div class="fw-progress-fill" style="width:${pct}%"></div></div>
+          <div class="fw-stepper">${stepTitles.map((l, i) => `<button type="button" class="fw-step-dot ${i === stepIdx ? "active" : i < stepIdx ? "done" : ""}" data-mtour-goto="${i}">${i + 1}. ${l}</button>`).join("")}</div>
+          ${body}
+          <div class="m-btn-row" style="margin-top:8px">
+            ${stepIdx > 0 ? `<button type="button" class="m-btn" id="m-tour-prev">‹ Back</button>` : `<button type="button" class="m-btn" id="m-tour-close">Close</button>`}
+            <button type="button" class="m-btn primary" id="m-tour-next">${isLast ? "✓ Apply Studio" : "Next ›"}</button>
+          </div>
+        </div>
+      `);
+      const r = document.getElementById("m-tour-root");
+      const rp = r.querySelector('select[name="region_preset"]');
+      if (rp) rp.onchange = () => {
+        const p = FW.REGIONAL_PRESETS[rp.value];
+        if (!p) return;
+        Object.entries(p).forEach(([k, v]) => {
+          if (k === "label") return;
+          const mk = k === "currency_symbol" ? "currency_sym" : k === "date_format" ? "date_fmt" : k;
+          draft[mk] = v;
+          const el = r.querySelector(`[name="${mk}"]`);
+          if (el) el.value = v;
+        });
+      };
+      r.querySelectorAll("[data-mtour-goal]").forEach((b) => {
+        b.onclick = () => { const gp = FW.GOAL_PRESETS.find((x) => x.id === b.dataset.mtourGoal); if (!gp) return; enabled.clear(); gp.sections.forEach((id) => enabled.add(id)); renderTour(); };
+      });
+      r.querySelectorAll("[data-mtour-sec]").forEach((cb) => {
+        cb.onchange = () => { if (cb.checked) enabled.add(cb.dataset.mtourSec); else enabled.delete(cb.dataset.mtourSec); };
+      });
+      r.querySelectorAll("[data-mtour-goto]").forEach((b) => {
+        b.onclick = () => { cap(r); stepIdx = Number(b.dataset.mtourGoto); renderTour(); };
+      });
+      const cl = document.getElementById("m-tour-close");
+      if (cl) cl.onclick = closeSheet;
+      const pv = document.getElementById("m-tour-prev");
+      if (pv) pv.onclick = () => { cap(r); stepIdx = Math.max(0, stepIdx - 1); renderTour(); };
+      document.getElementById("m-tour-next").onclick = async () => {
+        cap(r);
+        if (!isLast) { stepIdx++; renderTour(); return; }
+        Object.entries(draft).forEach(([k, v]) => setMobileSetting(k, v));
+        ws.forEach((w) => {
+          setMobileSetting(FW.secKeys(w.id).enabled, enabled.has(w.id) ? "1" : "0");
+          if (enabled.has(w.id)) setMobileSetting(w.flag, "1");
+        });
+        setMobileSetting("full_studio_completed", "1");
+        if (MODE_LIST.includes(draft.mode)) { state.mode = draft.mode; savePref("mode", state.mode); }
+        state.themeMode = draft.theme_mode === "light" ? "light" : "dark";
+        savePref("theme_mode", state.themeMode);
+        if (typeof applyTheme === "function") applyTheme(state.theme);
+        closeSheet();
+        await commitLocalEdit("Guided Setup Studio applied live! ✓");
+      };
+    };
+    renderTour();
   }
 
   function render() {
@@ -12031,7 +12271,17 @@
       const fwId = getActiveMobileWizardId(t);
       const FW = window.LifeLedgerFeatureWizards;
       const fwBanner = (fwId && FW && !FW.isDone(fwId, getMobileSetting)) ? FW.renderBannerHtml(fwId, { isMobile: true }) : "";
-      root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main">${backBar}${fwBanner}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
+      let mainSecAttrs = "";
+      if (fwId && FW) {
+        const sk = FW.secKeys(fwId);
+        const lay = getMobileSetting(sk.layout, "");
+        const den = getMobileSetting(sk.density, "");
+        const acc = getMobileSetting(sk.accent, "");
+        if (lay) mainSecAttrs += ` data-section-layout="${esc(lay)}"`;
+        if (den) mainSecAttrs += ` data-section-density="${esc(den)}"`;
+        if (/^#[0-9a-f]{6}$/i.test(acc)) mainSecAttrs += ` data-section-accent="1" style="--section-accent:${esc(acc)};--section-accent-soft:${esc(FW.hexToRgba(acc, 0.18))}"`;
+      }
+      root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main"${mainSecAttrs}>${backBar}${fwBanner}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       bindAppEvents();
     }
   }
@@ -12878,6 +13128,7 @@
       if (target.closest("#btn-m-upd-check")) { checkMobileUpdatesFull({ checkGithub: true }); return; }
       if (target.closest("#btn-m-upd-refresh")) { refreshMobileAppShell(); return; }
       if (target.closest("#btn-m-upd-cl")) { loadMobileChangelog(); return; }
+      if (target.closest("#btn-m-launch-studio")) { openMobileFullSetupStudio(); return; }
       const fwOpen = target.closest("[data-fw-open]");
       if (fwOpen) { openMobileFeatureWizardSheet(fwOpen.dataset.fwOpen); return; }
       const fwSkip = target.closest("[data-fw-skip]");
@@ -13567,6 +13818,27 @@
     };
     const mUpdBranch = document.getElementById("sel-m-upd-branch");
     if (mUpdBranch) mUpdBranch.onchange = () => { savePref("upd_branch", mUpdBranch.value); state.ghUpdateInfo = null; checkMobileUpdatesFull({ checkGithub: true }); };
+    const mRegForm = document.getElementById("m-region-form");
+    if (mRegForm) {
+      const rp = mRegForm.querySelector('select[name="region_preset"]');
+      if (rp) rp.onchange = () => {
+        const FW = window.LifeLedgerFeatureWizards;
+        const p = FW && FW.REGIONAL_PRESETS[rp.value];
+        if (!p) return;
+        Object.entries(p).forEach(([k, v]) => {
+          if (k === "label") return;
+          const mk = k === "currency_symbol" ? "currency_sym" : k === "date_format" ? "date_fmt" : k;
+          const el = mRegForm.querySelector(`[name="${mk}"]`);
+          if (el) el.value = v;
+        });
+      };
+      mRegForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(mRegForm);
+        fd.forEach((v, k) => setMobileSetting(k, v));
+        await commitLocalEdit("Regional & unit settings saved! ✓");
+      };
+    }
     const mUpd10 = document.getElementById("chk-m-upd-10m");
     if (mUpd10) mUpd10.onchange = async () => { await setDevFlag("auto_update_check_10m", mUpd10.checked); scheduleMobileAutoUpdate10m(); toast(mUpd10.checked ? "10-min auto-check ON" : "10-min auto-check OFF"); };
     const mAboutSearch = document.getElementById("m-about-search");

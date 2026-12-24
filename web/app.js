@@ -1466,8 +1466,8 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "4.14.0",
-      pwaVersion: h.pwa_version || "6.14.0",
+      serverVersion: h.version || "4.15.0",
+      pwaVersion: h.pwa_version || "6.15.0",
       search: state.aboutSearch || "",
     });
     const inp = el("srv-about-search");

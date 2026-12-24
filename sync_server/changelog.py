@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.15.0",
+        "date": "2026-12-24",
+        "channel": "release",
+        "title": "Server v4.15.0 — Updated About Hub & Bundle Mobile PWA v6.15.0 (Interactive Guided Setup Studio)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.15.0 (/m/) featuring the 6-step Full Guided Setup Studio, 15 independent multi-step per-feature wizards with live previews, live per-section layouts/densities/accent colors, and Region/Units/Locale Hub.",
+            "Mirrored updated about_catalog.js to Server Admin Console About tab (zero inline styles, strict CSP).",
+            "Paired with Finance_manager v6.15.0.",
+        ],
+    },
+    {
         "version": "4.14.1",
         "date": "2026-12-24",
         "channel": "release",
