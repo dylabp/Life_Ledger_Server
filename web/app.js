@@ -279,12 +279,36 @@
 
   let latestUpdaterStatus = null;
 
+  function getSelectedUpdBranch() {
+    const sel = el("upd-branch-sel");
+    if (sel && sel.value) return sel.value;
+    try { return localStorage.getItem("ll_srv_upd_branch") || "master"; } catch { return "master"; }
+  }
+
   async function loadUpdaterStatus(fetchRemote) {
     if (!state.token || !state.me || state.me.role !== "admin") return;
-    const res = await api("GET", "/sync/v1/admin/updates/status" + (fetchRemote ? "?fetch=1" : ""));
+    const brSel = el("upd-branch-sel");
+    const savedBr = (() => { try { return localStorage.getItem("ll_srv_upd_branch") || ""; } catch { return ""; } })();
+    if (brSel && savedBr && !brSel.dataset.initDone) {
+      brSel.value = savedBr;
+      brSel.dataset.initDone = "1";
+    }
+    const reqBr = getSelectedUpdBranch();
+    const qs = "?branch=" + encodeURIComponent(reqBr) + (fetchRemote ? "&fetch=1" : "");
+    const res = await api("GET", "/sync/v1/admin/updates/status" + qs);
     if (!res.ok) return;
     const u = res.data;
     latestUpdaterStatus = u;
+    const tMeta = el("upd-teller-meta");
+    if (tMeta) {
+      api("GET", "/api/teller-proxy/config").then((pr) => {
+        if (!pr || !pr.ok) return;
+        const p = pr.data || {};
+        tMeta.textContent = p.enabled
+          ? "Teller.io Stateless Proxy: Enabled (" + p.env + ", auth " + (p.require_auth ? "required" : "open") + " — zero storage / zero logging)."
+          : "Teller.io Stateless Proxy: Disabled (set TELLER_APP_ID, TELLER_CERT_PATH & TELLER_KEY_PATH in .env to enable Mode B for friends).";
+      }).catch(() => {});
+    }
     const box = el("upd-status-box");
     const meta = el("upd-git-meta");
     el("btn-upd-git-pull").classList.toggle("hidden", !u.is_git_repo);
@@ -312,7 +336,7 @@
     }
 
     meta.textContent = u.is_git_repo
-      ? "Branch: " + u.branch + " • HEAD: " + u.head_short + (u.tip_short ? " • Origin: " + u.tip_short : "")
+      ? "Active Branch: " + u.branch + " • Target: " + (u.target_branch || u.default_branch) + " • HEAD: " + u.head_short + (u.tip_short ? " • Origin: " + u.tip_short : "")
       : (u.git_available ? "Not a Git checkout yet — connect or use Direct Cloud / ZIP." : "Git CLI not installed — use Direct Cloud / ZIP.");
 
     const wrap = el("upd-commits-wrap");
@@ -914,23 +938,32 @@
   el("btn-adm-refresh").addEventListener("click", () => loadAdmin());
 
   // Admin-only Updater bindings
+  const updBranchSel = el("upd-branch-sel");
+  if (updBranchSel) {
+    updBranchSel.addEventListener("change", () => {
+      try { localStorage.setItem("ll_srv_upd_branch", updBranchSel.value); } catch {}
+      loadUpdaterStatus(true);
+    });
+  }
   el("btn-upd-check").addEventListener("click", async () => {
-    showAlert("Checking GitHub for server updates...", "info");
+    const br = getSelectedUpdBranch();
+    showAlert("Checking GitHub (" + br + ") for server updates...", "info");
     await loadUpdaterStatus(true);
-    showAlert("Update check complete.", "secure");
+    showAlert("Update check complete (" + br + ").", "secure");
   });
   el("btn-upd-restart").addEventListener("click", () => triggerServerRestart());
   el("btn-upd-git-pull").addEventListener("click", async () => {
     const isDirty = Boolean(latestUpdaterStatus && latestUpdaterStatus.dirty);
-    const br = (latestUpdaterStatus && latestUpdaterStatus.default_branch) || "master";
-    if (!window.confirm(`Pull latest server code from GitHub (${br})?\n\nA SQLite backup runs first; data/ & .env stay untouched.`)) return;
+    const br = getSelectedUpdBranch();
+    const warn = (br === "ALPHA" || br === "Beta") ? "\n\nNote: " + br + " is a pre-release testing channel." : "";
+    if (!window.confirm(`Pull latest server code from GitHub (${br})?${warn}\n\nA SQLite backup runs first; data/ & .env stay untouched.`)) return;
     const r = await api("POST", "/sync/v1/admin/updates/git-pull", { branch: br, force_clean: isDirty });
     if (!r.ok) return showAlert(r.data.error || "Git update failed.", "danger");
     showAlert(r.data.message || "Updated via Git!", "secure");
     loadUpdaterStatus(false);
   });
   el("btn-upd-git-init").addEventListener("click", async () => {
-    const br = (latestUpdaterStatus && latestUpdaterStatus.default_branch) || "master";
+    const br = getSelectedUpdBranch();
     if (!window.confirm(`Connect this folder to github.com/dylabp/Life_Ledger_Server (${br})?\n\ndata/ & .env will be auto-excluded and backed up first.`)) return;
     const r = await api("POST", "/sync/v1/admin/updates/git-init", { branch: br });
     if (!r.ok) return showAlert(r.data.error || "Git connect failed.", "danger");
@@ -945,9 +978,10 @@
     loadUpdaterStatus(false);
   });
   el("btn-upd-cloud").addEventListener("click", async () => {
-    const br = (latestUpdaterStatus && latestUpdaterStatus.default_branch) || "master";
-    if (!window.confirm(`Download & install the latest ${br} branch directly from GitHub?\n\nWorks even without Git installed. data/ & .env stay untouched.`)) return;
-    showAlert("Downloading latest server archive from GitHub...", "info");
+    const br = getSelectedUpdBranch();
+    const warn = (br === "ALPHA" || br === "Beta") ? "\n\nNote: " + br + " is a pre-release testing channel." : "";
+    if (!window.confirm(`Download & install the latest ${br} branch directly from GitHub?${warn}\n\nWorks even without Git installed. data/ & .env stay untouched.`)) return;
+    showAlert("Downloading latest " + br + " archive from GitHub...", "info");
     const r = await api("POST", "/sync/v1/admin/updates/cloud-sync", { branch: br });
     if (!r.ok) return showAlert(r.data.error || "Cloud update failed.", "danger");
     showAlert(r.data.message || "Updated from GitHub!", "secure");

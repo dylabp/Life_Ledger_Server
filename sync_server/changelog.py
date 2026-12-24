@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.0.0-beta.1",
+        "date": "2026-12-23",
+        "channel": "beta",
+        "title": "Server v3.0.0-beta.1 — Beta/Alpha Updater Channels & Mobile Bank Sync Support (Phase 2)",
+        "highlights": [
+            "Added full Stable (master) / Beta / Alpha branch channel selector to the Admin Auto Updater for Git pull, Connect to GitHub, and Direct Cloud ZIP updates (explicit Beta/ALPHA requests never silently fall back to master).",
+            "Updated PWA_CSP_HEADER strictly for /m/ to allow on-demand Teller Connect JS widget loading (Admin Console CSP_HEADER stays locked down to 'self' with 0 inline styles).",
+            "Added live Teller.io Stateless Proxy status indicator inside the Admin Updates section (zero secrets exposed).",
+            "Bundled LifeLedger Mobile PWA v5.0.0-beta.1 (/m/) with transfer badges, exclusions, client-side transfer matcher, and optional Mode B Stateless Proxy bank sync.",
+        ],
+    },
+    {
         "version": "3.0.0-alpha.1",
         "date": "2026-12-23",
         "channel": "alpha",

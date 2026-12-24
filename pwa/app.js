@@ -9,8 +9,8 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.13.0";
-  const LOCAL_SCHEMA_VERSION = 25;
+  const PWA_VERSION = "5.0.0-beta.1";
+  const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -1322,6 +1322,7 @@
     const byCat = {};
     tbl("transactions").forEach((t) => {
       if ((t.date || "") < cut) return;
+      if (Number(t.is_transfer) === 1) return; // Exclude matched transfers & CC payments
       const amt = Number(t.amount || 0);
       const ty = String(t.type || "").toLowerCase();
       if (["income", "deposit", "refund"].includes(ty)) inc += amt;
@@ -1334,6 +1335,202 @@
     const savingsRate = inc > 0 ? Math.round(((inc - exp) / inc) * 100) : 0;
     const topCats = Object.entries(byCat).sort((a, b) => b[1] - a[1]).slice(0, 5);
     return { inc, exp, net: inc - exp, savingsRate, topCats };
+  }
+
+  // Client-side cross-account transfer & credit-card payment matcher (mirrors backend/transfer_matcher.py)
+  const TRANSFER_KWS = ["PAYMENT", "AUTOPAY", "TRANSFER", "THANK YOU", "ONLINE PMT", "CR CD", "CREDIT CRD", "CARD PMT", "XFER", "EPAY", "PAYOFF"];
+  function txSignedCashflow(t, accTypeMap) {
+    const amt = Math.abs(Number(t.amount || 0));
+    if (amt < 0.005) return null;
+    const ty = String(t.type || "").toLowerCase();
+    const isLiab = LIABILITY_TYPES.has(String(accTypeMap[String(t.account_id)] || "").toLowerCase());
+    if (["income", "deposit", "refund"].includes(ty)) return +amt;
+    if (ty === "payment") return isLiab ? +amt : -amt;
+    if (ty === "expense") return -amt;
+    return null;
+  }
+  function txKwScore(t) {
+    const hay = `${t.description || ""} ${t.merchant || ""} ${t.category || ""}`.toUpperCase();
+    return TRANSFER_KWS.reduce((n, kw) => n + (hay.includes(kw) ? 1 : 0), 0);
+  }
+  function matchMobileTransfers(focusIds = null, dayWindow = 4) {
+    const accTypeMap = {};
+    tbl("accounts").forEach((a) => { accTypeMap[String(a.id)] = String(a.type || ""); });
+    const unlinked = tbl("transactions").filter((t) => !Number(t.is_transfer) && !t.linked_transaction_id && t.account_id != null && t.account_id !== "");
+    const parsed = new Map();
+    const byCents = new Map();
+    unlinked.forEach((t) => {
+      const sig = txSignedCashflow(t, accTypeMap);
+      const dtMs = Date.parse(String(t.date || "").slice(0, 10) + "T12:00:00Z");
+      if (sig === null || Number.isNaN(dtMs)) return;
+      parsed.set(String(t.id), { t, sig, day: Math.round(dtMs / 86400000), aid: String(t.account_id) });
+      const cents = Math.round(Math.abs(sig) * 100);
+      if (!byCents.has(cents)) byCents.set(cents, []);
+      byCents.get(cents).push(String(t.id));
+    });
+    const focusSet = focusIds ? new Set(focusIds.map(String)) : null;
+    const paired = new Set();
+    let pairs = 0;
+    for (const [idA, a] of parsed.entries()) {
+      if (paired.has(idA) || (focusSet && !focusSet.has(idA))) continue;
+      const cents = Math.round(Math.abs(a.sig) * 100);
+      const cands = (byCents.get(cents) || []).filter((idB) => {
+        if (idB === idA || paired.has(idB)) return false;
+        const b = parsed.get(idB);
+        return b && b.aid !== a.aid && Math.abs(a.sig + b.sig) <= 0.005 && Math.abs(a.day - b.day) <= dayWindow;
+      });
+      if (!cands.length) continue;
+      let chosen = null;
+      if (cands.length === 1) {
+        chosen = cands[0];
+      } else {
+        const kwA = txKwScore(a.t);
+        const scored = cands.map((idB) => ({ idB, kw: txKwScore(parsed.get(idB).t) + kwA, dd: Math.abs(a.day - parsed.get(idB).day) }))
+          .sort((x, y) => (y.kw - x.kw) || (x.dd - y.dd));
+        if (scored[0].kw > 0 && scored.filter((s) => s.kw === scored[0].kw).length === 1) chosen = scored[0].idB;
+      }
+      if (chosen) {
+        const b = parsed.get(chosen);
+        // Symmetric ambiguity guard: if `b` has multiple unlinked opposite-sign candidates,
+        // require a clear keyword winner pointing back to `a` (never pair arbitrarily by order).
+        if (cands.length === 1) {
+          const rev = (byCents.get(cents) || []).filter((rid) => {
+            if (rid === chosen || paired.has(rid)) return false;
+            const r = parsed.get(rid);
+            return r && r.aid !== b.aid && Math.abs(r.sig + b.sig) <= 0.005 && Math.abs(r.day - b.day) <= dayWindow;
+          });
+          if (rev.length > 1) {
+            const kwB = txKwScore(b.t);
+            const rScored = rev.map((rid) => ({ rid, kw: txKwScore(parsed.get(rid).t) + kwB, dd: Math.abs(b.day - parsed.get(rid).day) }))
+              .sort((x, y) => (y.kw - x.kw) || (x.dd - y.dd));
+            if (rScored[0].kw === 0 || rScored.filter((s) => s.kw === rScored[0].kw).length > 1 || rScored[0].rid !== idA) {
+              continue;
+            }
+          }
+        }
+        a.t.is_transfer = 1; a.t.linked_transaction_id = b.t.id;
+        b.t.is_transfer = 1; b.t.linked_transaction_id = a.t.id;
+        paired.add(idA); paired.add(chosen); pairs += 1;
+      }
+    }
+    return pairs;
+  }
+  function unlinkMobileTransfer(txId) {
+    const txs = tbl("transactions");
+    const tx = txs.find((x) => String(x.id) === String(txId));
+    if (!tx) return false;
+    const otherId = tx.linked_transaction_id;
+    tx.is_transfer = 0; tx.linked_transaction_id = null;
+    if (otherId != null) {
+      const ot = txs.find((x) => String(x.id) === String(otherId));
+      if (ot) { ot.is_transfer = 0; ot.linked_transaction_id = null; }
+    }
+    return true;
+  }
+
+  // Optional Mobile Mode B Bank Sync (Stateless Proxy ONLY — tokens stay strictly in localStorage, NEVER in snapshot!)
+  function getMobileTellerEnrs() {
+    try { const arr = JSON.parse(localStorage.getItem("ll_m_teller_enrollments") || "[]"); return Array.isArray(arr) ? arr : []; } catch { return []; }
+  }
+  function saveMobileTellerEnrs(list) {
+    try { localStorage.setItem("ll_m_teller_enrollments", JSON.stringify(list || [])); } catch {}
+  }
+  async function fetchMobileTellerProxyConfig() {
+    try {
+      const r = await fetch("/api/teller-proxy/config", { cache: "no-store" });
+      if (!r.ok) return { enabled: false, error: `HTTP ${r.status}` };
+      return await r.json();
+    } catch (err) {
+      return { enabled: false, error: err.message || "Unreachable" };
+    }
+  }
+  async function mobileTellerReq(path, accessToken) {
+    const headers = { "Accept": "application/json", "X-Teller-Access-Token": accessToken };
+    if (state.auth && state.auth.token) headers["Authorization"] = `Bearer ${state.auth.token}`;
+    const r = await fetch(`/api/teller-proxy${path}`, { headers, cache: "no-store" });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const msg = (data && data.error && (typeof data.error === "string" ? data.error : data.error.message)) || `HTTP ${r.status}`;
+      const e = new Error(msg); e.status = r.status; throw e;
+    }
+    return data;
+  }
+  function loadTellerConnectWidget() {
+    if (window.TellerConnect) return Promise.resolve(window.TellerConnect);
+    return new Promise((resolve, reject) => {
+      const ex = document.getElementById("ll-m-teller-js");
+      if (ex) { ex.addEventListener("load", () => resolve(window.TellerConnect)); ex.addEventListener("error", () => reject(new Error("Could not load Teller Connect."))); return; }
+      const s = document.createElement("script");
+      s.id = "ll-m-teller-js"; s.src = "https://cdn.teller.io/connect/connect.js"; s.async = true;
+      s.onload = () => window.TellerConnect ? resolve(window.TellerConnect) : reject(new Error("TellerConnect failed to load."));
+      s.onerror = () => reject(new Error("Could not load Teller Connect widget (use Paste Token instead)."));
+      document.head.appendChild(s);
+    });
+  }
+  async function syncMobileTellerAll() {
+    if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
+    const enrs = getMobileTellerEnrs();
+    if (!enrs.length) { toast("No banks connected on this phone yet.", true); return; }
+    const txs = ensureTable("transactions");
+    let imported = 0, updated = 0, touched = [];
+    const errs = [];
+    for (const enr of enrs) {
+      for (const acc of (enr.accounts || [])) {
+        if (!acc.sync_enabled || !acc.local_account_id) continue;
+        try {
+          const rows = await mobileTellerReq(`/accounts/${encodeURIComponent(acc.id)}/transactions?count=150`, enr.access_token);
+          if (!Array.isArray(rows)) continue;
+          const isCredit = String(acc.type || "").toLowerCase() === "credit";
+          for (const rt of rows) {
+            const extId = String(rt.id || "").trim();
+            if (!extId) continue;
+            const signedRaw = Number(rt.amount || 0);
+            const amt = Math.round(Math.abs(signedRaw) * 100) / 100;
+            const st = String(rt.status || "posted").toLowerCase() === "pending" ? "pending" : "posted";
+            const desc = String(rt.description || "Bank transaction").trim();
+            const dt = String(rt.date || todayISO()).slice(0, 10);
+            const ty = isCredit ? (signedRaw < 0 ? (desc.toLowerCase().includes("pay") ? "payment" : "refund") : "expense") : (signedRaw > 0 ? "income" : "expense");
+            const existing = txs.find((x) => String(x.account_id) === String(acc.local_account_id) && x.external_id === extId);
+            if (existing) {
+              if (String(existing.status || "").toLowerCase() === "pending" && st === "posted") {
+                adjustAccountBal(acc.local_account_id, existing.type, -Number(existing.amount || 0));
+                existing.status = "posted"; existing.date = dt; existing.amount = amt; existing.description = desc; existing.type = ty;
+                adjustAccountBal(acc.local_account_id, ty, amt);
+                touched.push(existing.id); updated += 1;
+              }
+            } else {
+              const nid = nextId(txs);
+              txs.push({
+                id: nid, date: dt, account_id: Number(acc.local_account_id), description: desc,
+                merchant: (rt.details && rt.details.counterparty && rt.details.counterparty.name) || desc,
+                category: (rt.details && rt.details.category ? String(rt.details.category).replace(/_/g, " ") : "Other"),
+                type: ty, amount: amt, source: "teller", status: st, external_id: extId,
+                is_transfer: 0, linked_transaction_id: null, notes: "",
+              });
+              adjustAccountBal(acc.local_account_id, ty, amt);
+              touched.push(nid); imported += 1;
+            }
+          }
+          acc.last_synced_at = new Date().toISOString().slice(0, 19);
+          enr.status = "active"; enr.last_error = "";
+        } catch (err) {
+          enr.status = (err.status === 401 || err.status === 403) ? "needs_relink" : "error";
+          enr.last_error = err.message || String(err);
+          errs.push(`${enr.institution_name}: ${enr.last_error}`);
+        }
+      }
+    }
+    saveMobileTellerEnrs(enrs);
+    const matched = touched.length ? matchMobileTransfers(touched) : 0;
+    if (imported || updated || matched) {
+      await commitLocalEdit(`Bank Sync: +${imported} new, ${updated} posted, ${matched} transfer pair(s)`);
+    } else if (errs.length) {
+      toast(errs[0], true);
+      render();
+    } else {
+      toast("Bank Sync complete — already up to date!");
+      render();
+    }
   }
 
   function adjustAccountBal(accId, txType, amount) {
@@ -4467,9 +4664,11 @@
     const filteredTxs = allTxs.filter((t) => {
       const ty = String(t.type || "").toLowerCase();
       const isIn = ["income", "deposit", "refund"].includes(ty);
-      if (tf === "in" && !isIn) return false;
-      if (tf === "out" && (isIn || ty === "transfer")) return false;
-      if (tf === "transfer" && ty !== "transfer") return false;
+      const isXfer = Number(t.is_transfer) === 1 || ty === "transfer";
+      if (tf === "in" && (!isIn || isXfer)) return false;
+      if (tf === "out" && (isIn || isXfer)) return false;
+      if (tf === "transfer" && !isXfer) return false;
+      if (tf === "pending" && String(t.status || "").toLowerCase() !== "pending") return false;
       if (q && !`${t.merchant || ""} ${t.description || ""} ${t.category || ""} ${t.notes || ""}`.toLowerCase().includes(q)) return false;
       return true;
     }).slice(0, adv ? 60 : 20);
@@ -4525,16 +4724,18 @@
         </div>
       `).join("")}
       <div class="m-card">
-        <div class="m-card-title"><span>Recent Transactions</span><span class="m-pill neutral">${filteredTxs.length}</span></div>
+        <div class="m-card-title"><span>Recent Transactions</span><span style="display:flex;align-items:center;gap:6px"><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-m-match-transfers" title="Match internal transfers &amp; CC payments">⇄ Match</button><span class="m-pill neutral">${filteredTxs.length}</span></span></div>
         ${adv ? `
           <div class="m-chip-bar">
-            ${[["all", "All"], ["out", "Expenses"], ["in", "Income"], ["transfer", "Transfers"]].map(([k, lbl]) => `<button type="button" class="m-chip ${tf === k ? "active" : ""}" data-tx-filter="${k}">${lbl}</button>`).join("")}
+            ${[["all", "All"], ["out", "Expenses"], ["in", "Income"], ["transfer", "Transfers"], ["pending", "Pending"]].map(([k, lbl]) => `<button type="button" class="m-chip ${tf === k ? "active" : ""}" data-tx-filter="${k}">${lbl}</button>`).join("")}
           </div>
           <input class="m-input" id="m-tx-search" placeholder="Search merchant, category, notes…" value="${esc(state.txSearch || "")}" style="min-height:36px;font-size:13px" />
         ` : ""}
         ${filteredTxs.length ? filteredTxs.map((t) => {
           const isIn = ["income", "deposit", "refund"].includes(String(t.type || "").toLowerCase());
-          return `<div class="m-row" data-m-tx-open="${t.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(t.merchant || t.description || "Transaction")}</div><div class="m-row-sub">${esc(t.date || "")} • ${esc(t.category || "Other")}${adv && t.notes ? ` • ${esc(t.notes)}` : ""}</div></div><strong class="m-num ${isIn ? "m-pos" : "m-neg"}">${isIn ? "+" : "-"}${money(t.amount)}</strong></div>`;
+          const isXfer = Number(t.is_transfer) === 1;
+          const isPend = String(t.status || "").toLowerCase() === "pending";
+          return `<div class="m-row" data-m-tx-open="${t.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(t.merchant || t.description || "Transaction")}${isPend ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">Pending</span>` : ""}${isXfer ? ` <span class="m-pill neutral" style="font-size:9px;padding:1px 5px">⇄ Transfer</span>` : ""}</div><div class="m-row-sub">${esc(t.date || "")} • ${esc(t.category || "Other")}${adv && t.notes ? ` • ${esc(t.notes)}` : ""}</div></div><strong class="m-num ${isIn ? "m-pos" : "m-neg"}" style="${isXfer ? "opacity:.68" : ""}">${isIn ? "+" : "-"}${money(t.amount)}</strong></div>`;
         }).join("") : `<div class="m-muted" style="font-size:13px">No matching transactions. Tap + Transaction to log one!</div>`}
       </div>
     `;
@@ -6197,6 +6398,7 @@
       { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance", sub: sAdv ? "22 themes, colors, layouts & CSS" : "Themes, layout & text size", kws: "theme color palette dark light obsidian robinhood catppuccin apple vista sepia dracula gruvbox tokyo midnight text size font radius corners gap pad gradient wallpaper custom css layout studio save theme" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
       { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account & Security", sub: sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup developer mode sample packs sql" },
+      { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Teller.io)", sub: "Optional stateless proxy bank sync & transfers", kws: "teller teller.io bank sync automatic bank proxy stateless proxy access token connect bank chase credit card pending posted transfer matching unlink" },
       { id: "adv_prefs", attr: 'data-more-sub="adv_prefs"', ico: "🎛", title: "Advanced Preferences", sub: "Startup tab, currency, privacy mask & reset", kws: "startup default tab currency privacy mask hide balances auto push auto sync resume fab header nav labels spark reminder reset" },
       { id: "help", attr: 'data-more-sub="help"', ico: "❓", title: "Help & Import Guides", sub: "CSVs, email app passwords, privacy & FAQ", kws: "help guide faq csv import chase bank apple card amex udisc stride garmin email app password gmail icloud yahoo outlook microsoft 365 proton bridge fastmail zoho push closed app privacy offline backup safari" },
       { id: "people", attr: 'data-m-open-sheet="people"', ico: "👥", title: "People & Teammates", sub: `${tbl("saved_people").length} saved for Disc Golf & Running`, kws: "people teammates friends disc golf running household joint" },
@@ -6253,6 +6455,11 @@
           <button type="button" class="m-menu-row" data-more-sub="account">
             <span class="m-menu-ico">🔒</span>
             <span class="m-menu-main"><div class="m-menu-title">Account &amp; Security</div><div class="m-menu-sub">${sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup"}</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="bank_sync">
+            <span class="m-menu-ico">🏦</span>
+            <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Teller.io)</div><div class="m-menu-sub">${getMobileTellerEnrs().length ? `${getMobileTellerEnrs().length} bank(s) connected locally` : "Optional stateless proxy (desktop syncs automatically)"}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           ${sAdv ? `<button type="button" class="m-menu-row" data-more-sub="adv_prefs">
@@ -6613,6 +6820,46 @@
               </div>`).join("")
             : `<div class="m-muted" style="font-size:12px">No active server notifications.</div>`}
         </div>`;
+    }
+
+    if (sub === "bank_sync") {
+      const enrs = getMobileTellerEnrs();
+      const localAccs = tbl("accounts");
+      const pInfo = state.tellerProxyInfo;
+      if (pInfo === undefined) {
+        state.tellerProxyInfo = null;
+        fetchMobileTellerProxyConfig().then((info) => { state.tellerProxyInfo = info; if (state.moreSub === "bank_sync") safeBgRender(); });
+      }
+      return `${backToSettings}
+        <div class="m-card" style="border-left:4px solid var(--green)">
+          <div class="m-card-title"><span>🏦 Bank Sync (Teller.io)</span><span class="m-pill ${pInfo && pInfo.enabled ? "green" : "neutral"}">${pInfo ? (pInfo.enabled ? `Proxy Ready (${esc(pInfo.env || "dev")})` : "Proxy Off") : "Checking…"}</span></div>
+          <div class="m-row-sub">Desktop bank sync pushes transactions here automatically via E2EE. Optionally, connect banks directly on your phone using <strong>Mode B — Stateless Proxy</strong>.</div>
+          <div class="m-banner warn" style="font-size:11.5px;margin-top:4px">Easier setup (uses host's Teller cert via stateless proxy; no bank passwords or tokens are stored on the server, though transaction JSON passes through server RAM during sync). Your Teller token stays strictly in this phone's local storage.</div>
+          <div class="m-btn-row" style="margin-top:6px">
+            <button type="button" class="m-btn primary sm" id="btn-m-teller-sync" ${enrs.length ? "" : "disabled"}>↻ Sync Now</button>
+            <button type="button" class="m-btn sm" id="btn-m-match-transfers">⇄ Match Transfers</button>
+          </div>
+          <div class="m-btn-row" style="margin-top:4px">
+            <button type="button" class="m-btn primary sm" id="btn-m-teller-connect">＋ Connect Bank</button>
+            <button type="button" class="m-btn sm" id="btn-m-teller-paste">Paste Token</button>
+          </div>
+        </div>
+        ${enrs.length ? enrs.map((e, ei) => `
+          <div class="m-card">
+            <div class="m-card-title"><span>🏛 ${esc(e.institution_name || "Connected Bank")}</span><span style="display:flex;gap:6px;align-items:center"><span class="m-pill ${e.status === "active" ? "green" : "amber"}">${esc(e.status === "needs_relink" ? "Relink" : (e.status || "active"))}</span><button type="button" class="m-pill red" style="border:none;cursor:pointer" data-m-teller-del="${ei}">Remove</button></span></div>
+            ${e.last_error ? `<div class="m-muted" style="font-size:11px;color:#fbbf24">${esc(e.last_error)}</div>` : ""}
+            ${(e.accounts || []).map((a, ai) => `
+              <div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                  <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" data-m-teller-tog="${ei}|${ai}" ${a.sync_enabled ? "checked" : ""} /><strong>${esc(a.name)} ${a.last_four ? `••••${esc(a.last_four)}` : ""}</strong></label>
+                  <span class="m-muted" style="font-size:11px">${esc(a.type || "")}</span>
+                </div>
+                <select class="m-select" data-m-teller-map="${ei}|${ai}" style="min-height:36px;font-size:12.5px">
+                  <option value="">— Map to local account —</option>
+                  ${localAccs.map((la) => `<option value="${la.id}" ${String(a.local_account_id) === String(la.id) ? "selected" : ""}>${esc(la.name)} (${esc(la.type)})</option>`).join("")}
+                </select>
+              </div>`).join("")}
+          </div>`).join("") : `<div class="m-card"><div class="m-muted" style="font-size:12.5px">No banks connected directly on this phone yet. If your desktop syncs banks via Teller, they already appear in Money automatically!</div></div>`}`;
     }
 
     if (sub === "account") {
@@ -7847,6 +8094,60 @@
         })();
         return;
       }
+      if (inRoot("#btn-m-match-transfers")) {
+        const n = matchMobileTransfers();
+        if (n) commitLocalEdit(`Matched ${n} transfer pair(s) ⇄`);
+        else toast("No new unambiguous transfer pairs found.");
+        return;
+      }
+      if (inRoot("#btn-m-teller-sync")) { syncMobileTellerAll(); return; }
+      if (inRoot("#btn-m-teller-paste")) {
+        openSheet(`<h3>Paste Teller Token</h3><div class="m-row-sub">Token stays only on this phone (never synced).</div><form id="m-teller-tok-form" style="display:flex;flex-direction:column;gap:9px"><div class="m-field"><label>Institution Name (optional)</label><input class="m-input" name="inst" placeholder="Chase, Credit Union…" /></div><div class="m-field"><label>Teller access_token</label><input class="m-input" type="password" name="tok" required placeholder="token_…" /></div><button type="submit" class="m-btn primary sm">Connect via Proxy</button></form>`);
+        document.getElementById("m-teller-tok-form").onsubmit = async (ev) => {
+          ev.preventDefault();
+          const tok = ev.target.tok.value.trim();
+          const instIn = ev.target.inst.value.trim();
+          try {
+            const accs = await mobileTellerReq("/accounts", tok);
+            const list = Array.isArray(accs) ? accs : [];
+            const inst = instIn || (list[0] && list[0].institution && list[0].institution.name) || "Connected Bank";
+            const enrs = getMobileTellerEnrs();
+            enrs.push({ institution_name: inst, access_token: tok, status: "active", accounts: list.map((a) => ({ id: a.id, name: a.name || "Account", type: a.type || "", last_four: a.last_four || "", sync_enabled: true, local_account_id: "" })) });
+            saveMobileTellerEnrs(enrs); closeSheet(); toast(`Connected ${inst} (${list.length} account(s))!`); render();
+          } catch (err) { toast(err.message, true); }
+        };
+        return;
+      }
+      if (inRoot("#btn-m-teller-connect")) {
+        (async () => {
+          const info = await fetchMobileTellerProxyConfig();
+          if (!info.enabled || !info.app_id) { toast("Stateless proxy isn't enabled on this server yet. Set TELLER_* in server .env or sync on Desktop.", true); return; }
+          try {
+            const TC = await loadTellerConnectWidget();
+            TC.setup({
+              applicationId: info.app_id, environment: info.env || "development",
+              onSuccess: async (enrollment) => {
+                try {
+                  const accs = await mobileTellerReq("/accounts", enrollment.accessToken);
+                  const list = Array.isArray(accs) ? accs : [];
+                  const inst = (enrollment.enrollment && enrollment.enrollment.institution && enrollment.enrollment.institution.name) || "Connected Bank";
+                  const enrs = getMobileTellerEnrs();
+                  enrs.push({ institution_name: inst, access_token: enrollment.accessToken, status: "active", accounts: list.map((a) => ({ id: a.id, name: a.name || "Account", type: a.type || "", last_four: a.last_four || "", sync_enabled: true, local_account_id: "" })) });
+                  saveMobileTellerEnrs(enrs); toast(`Connected ${inst}! Map accounts below.`); render();
+                } catch (err) { toast(err.message, true); }
+              },
+            }).open();
+          } catch (err) { toast(err.message, true); }
+        })();
+        return;
+      }
+      const mTelDel = inRoot("button[data-m-teller-del]");
+      if (mTelDel) {
+        const idx = Number(mTelDel.dataset.mTellerDel);
+        if (!confirm("Remove this bank connection from this phone? Historical transactions remain safe.")) return;
+        const enrs = getMobileTellerEnrs().filter((_, i) => i !== idx);
+        saveMobileTellerEnrs(enrs); toast("Bank removed."); render(); return;
+      }
       const openSheetBtn = inRoot("[data-m-open-sheet]");
       if (openSheetBtn) {
         if (openSheetBtn.dataset.mOpenSheet === "people") openPeopleManagerSheet("disc_golf");
@@ -7898,6 +8199,18 @@
     document.addEventListener("change", (e) => {
       const t = e.target;
       if (!t) return;
+      if (t.dataset && t.dataset.mTellerTog) {
+        const [ei, ai] = t.dataset.mTellerTog.split("|").map(Number);
+        const enrs = getMobileTellerEnrs();
+        if (enrs[ei] && enrs[ei].accounts && enrs[ei].accounts[ai]) { enrs[ei].accounts[ai].sync_enabled = t.checked; saveMobileTellerEnrs(enrs); }
+        return;
+      }
+      if (t.dataset && t.dataset.mTellerMap) {
+        const [ei, ai] = t.dataset.mTellerMap.split("|").map(Number);
+        const enrs = getMobileTellerEnrs();
+        if (enrs[ei] && enrs[ei].accounts && enrs[ei].accounts[ai]) { enrs[ei].accounts[ai].local_account_id = t.value || ""; saveMobileTellerEnrs(enrs); toast("Mapped local account."); }
+        return;
+      }
       if (t.id === "chk-bio-lock") {
         (async () => {
           if (t.checked) {
@@ -8398,11 +8711,18 @@
             <div class="m-field"><label>Category</label><select class="m-select" name="category">${cats.map((c) => `<option ${tx.category === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
             <div class="m-field"><label>Notes</label><input class="m-input" name="notes" value="${esc(tx.notes || "")}" placeholder="Optional" /></div>
             <div class="m-btn-row">
+              ${Number(tx.is_transfer) === 1
+                ? `<button type="button" class="m-btn sm" id="mtx-unlink-xfer">Unlink Transfer</button>`
+                : `<button type="button" class="m-btn sm" id="mtx-mark-xfer">⇄ Mark Transfer</button>`}
               <button type="button" class="m-btn danger sm" id="mtx-edit-del">Delete</button>
               <button type="submit" class="m-btn primary sm">Save Changes</button>
             </div>
           </form>
         `);
+        const unlBtn = document.getElementById("mtx-unlink-xfer");
+        if (unlBtn) unlBtn.onclick = () => { unlinkMobileTransfer(tx.id); closeSheet(); commitLocalEdit("Transfer unlinked."); };
+        const mkBtn = document.getElementById("mtx-mark-xfer");
+        if (mkBtn) mkBtn.onclick = () => { tx.is_transfer = 1; closeSheet(); commitLocalEdit("Marked as transfer (excluded from totals)."); };
         document.getElementById("mtx-edit-del").onclick = () => {
           if (!confirm(`Delete transaction "${tx.merchant || tx.description || "Entry"}" (${money(tx.amount)})?`)) return;
           state.snapshot.tables.transactions = tbl("transactions").filter((t) => String(t.id) !== String(tx.id));

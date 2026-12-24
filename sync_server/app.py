@@ -56,9 +56,10 @@ CSP_HEADER = (
     "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
 PWA_CSP_HEADER = (
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; "
-    "base-uri 'none'; frame-ancestors 'none'"
+    "default-src 'self'; script-src 'self' https://cdn.teller.io; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self' https://api.teller.io https://*.teller.io; "
+    "frame-src 'self' https://teller.io https://*.teller.io; "
+    "worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
 
 
@@ -944,7 +945,8 @@ def make_handler(
                         return
                     qs = parse_qs(parsed.query)
                     do_fetch = (qs.get("fetch", ["0"])[0] in ("1", "true", "yes"))
-                    self._send_json(get_updater_status(store, fetch=do_fetch))
+                    req_br = str(qs.get("branch", [""])[0] or "").strip()
+                    self._send_json(get_updater_status(store, fetch=do_fetch, target_branch=req_br))
                     return
 
                 if path == "/sync/v1/admin/users":
@@ -1522,15 +1524,15 @@ def make_handler(
                     sub = path[len("/sync/v1/admin/updates/"):]
                     try:
                         if sub == "git-init":
-                            res = init_git_repo(store, branch=str(body.get("branch") or "main"))
+                            res = init_git_repo(store, branch=str(body.get("branch") or ""))
                         elif sub == "git-pull":
-                            res = pull_latest(store, branch=str(body.get("branch") or "main"), force_clean=bool(body.get("force_clean")))
+                            res = pull_latest(store, branch=str(body.get("branch") or ""), force_clean=bool(body.get("force_clean")))
                         elif sub == "git-clean":
                             res = reset_local_code(store)
                         elif sub == "git-checkout":
                             res = checkout_commit(store, sha=str(body.get("sha") or ""), force_clean=bool(body.get("force_clean")))
                         elif sub == "cloud-sync":
-                            res = sync_from_github_zip(store, branch=str(body.get("branch") or "main"))
+                            res = sync_from_github_zip(store, branch=str(body.get("branch") or ""))
                         elif sub == "upload-zip":
                             res = apply_update_zip_base64(store, str(body.get("zip_base64") or ""))
                         elif sub == "restart":
