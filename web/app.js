@@ -284,26 +284,38 @@
 
   let latestUpdaterStatus = null;
 
+  function normalizeUpdBranch(raw) {
+    const s = String(raw || "").trim();
+    const low = s.toLowerCase();
+    if (low === "main" || low === "master") return "master";
+    if (low === "beta") return "Beta";
+    if (low === "alpha") return "ALPHA";
+    return s || "master";
+  }
+
   function getSelectedUpdBranch() {
     const sel = el("upd-branch-sel");
-    if (sel && sel.value) return sel.value;
-    try { return localStorage.getItem("ll_srv_upd_branch") || "master"; } catch { return "master"; }
+    if (sel && sel.value) return normalizeUpdBranch(sel.value);
+    try { return normalizeUpdBranch(localStorage.getItem("ll_srv_upd_branch") || "master"); } catch { return "master"; }
   }
 
   async function loadUpdaterStatus(fetchRemote) {
     if (!state.token || !state.me || state.me.role !== "admin") return;
     const brSel = el("upd-branch-sel");
     const savedBr = (() => { try { return localStorage.getItem("ll_srv_upd_branch") || ""; } catch { return ""; } })();
-    if (brSel && savedBr && !brSel.dataset.initDone) {
-      brSel.value = savedBr;
+    if (brSel && !brSel.dataset.initDone) {
+      if (savedBr) brSel.value = normalizeUpdBranch(savedBr);
       brSel.dataset.initDone = "1";
     }
-    const reqBr = getSelectedUpdBranch();
+    const reqBr = savedBr || !latestUpdaterStatus ? getSelectedUpdBranch() : normalizeUpdBranch(brSel.value || latestUpdaterStatus.target_branch || "master");
     const qs = "?branch=" + encodeURIComponent(reqBr) + (fetchRemote ? "&fetch=1" : "");
     const res = await api("GET", "/sync/v1/admin/updates/status" + qs);
     if (!res.ok) return;
     const u = res.data;
     latestUpdaterStatus = u;
+    if (brSel && !savedBr && u.branch && !u.detached) {
+      brSel.value = normalizeUpdBranch(u.branch);
+    }
     const tMeta = el("upd-teller-meta");
     if (tMeta) {
       api("GET", "/api/teller-proxy/config").then((pr) => {
@@ -347,6 +359,40 @@
     meta.textContent = u.is_git_repo
       ? "Active Branch: " + u.branch + " • Target: " + (u.target_branch || u.default_branch) + " • HEAD: " + u.head_short + (u.tip_short ? " • Origin: " + u.tip_short : "")
       : (u.git_available ? "Not a Git checkout yet — connect or use Direct Cloud / ZIP." : "Git CLI not installed — use Direct Cloud / ZIP.");
+
+    const bBar = el("upd-branches-bar");
+    if (bBar) {
+      const tips = Array.isArray(u.branch_tips) ? u.branch_tips : [];
+      bBar.classList.toggle("hidden", !tips.length);
+      if (tips.length) {
+        bBar.innerHTML = tips.map((bt) => {
+          const isTgt = normalizeUpdBranch(bt.id) === normalizeUpdBranch(u.target_branch || u.default_branch);
+          const cls = "upd-branch-chip" + (bt.is_active ? " is-active" : isTgt ? " is-target" : "");
+          const pill = !bt.exists
+            ? '<span class="badge badge-neutral">Missing</span>'
+            : bt.is_active
+            ? '<span class="badge badge-green">Active</span>'
+            : bt.behind > 0
+            ? '<span class="badge badge-amber">+' + bt.behind + "</span>"
+            : '<span class="badge badge-blue">' + esc(bt.short || "OK") + "</span>";
+          const sub = bt.exists
+            ? esc(bt.short) + " • " + esc(bt.date) + " — " + esc(bt.subject)
+            : "Not pushed on origin yet";
+          return '<button type="button" class="' + cls + '" data-pick-branch="' + esc(bt.id) + '">' +
+            '<div class="upd-branch-chip-top"><span>' + esc(bt.label || bt.id) + "</span>" + pill + "</div>" +
+            '<div class="upd-branch-chip-sub">' + sub + "</div>" +
+          "</button>";
+        }).join("");
+        bBar.querySelectorAll("[data-pick-branch]").forEach((cb) => {
+          cb.addEventListener("click", () => {
+            const pick = cb.dataset.pickBranch;
+            if (brSel) brSel.value = pick;
+            try { localStorage.setItem("ll_srv_upd_branch", pick); } catch {}
+            loadUpdaterStatus(false);
+          });
+        });
+      }
+    }
 
     const wrap = el("upd-commits-wrap");
     const tbody = el("upd-commits-tbody");
@@ -958,15 +1004,21 @@
     const br = getSelectedUpdBranch();
     showAlert("Checking GitHub (" + br + ") for server updates...", "info");
     await loadUpdaterStatus(true);
-    showAlert("Update check complete (" + br + ").", "secure");
+    if (latestUpdaterStatus && latestUpdaterStatus.fetch_error) {
+      showAlert("Fetch warning: " + latestUpdaterStatus.fetch_error, "danger");
+    } else {
+      showAlert("Update check complete (" + br + ").", "secure");
+    }
   });
   el("btn-upd-restart").addEventListener("click", () => triggerServerRestart());
   el("btn-upd-git-pull").addEventListener("click", async () => {
     const isDirty = Boolean(latestUpdaterStatus && latestUpdaterStatus.dirty);
+    const isSwitch = Boolean(latestUpdaterStatus && latestUpdaterStatus.is_branch_switch);
     const br = getSelectedUpdBranch();
     const warn = (br === "ALPHA" || br === "Beta") ? "\n\nNote: " + br + " is a pre-release testing channel." : "";
-    if (!window.confirm(`Pull latest server code from GitHub (${br})?${warn}\n\nA SQLite backup runs first; data/ & .env stay untouched.`)) return;
-    const r = await api("POST", "/sync/v1/admin/updates/git-pull", { branch: br, force_clean: isDirty });
+    const verb = isSwitch ? "Switch & update server code to GitHub (" + br + ")?" : "Pull latest server code from GitHub (" + br + ")?";
+    if (!window.confirm(`${verb}${warn}\n\nA SQLite backup runs first; data/ & .env stay untouched.`)) return;
+    const r = await api("POST", "/sync/v1/admin/updates/git-pull", { branch: br, force_clean: isDirty || isSwitch });
     if (!r.ok) return showAlert(r.data.error || "Git update failed.", "danger");
     showAlert(r.data.message || "Updated via Git!", "secure");
     loadUpdaterStatus(false);

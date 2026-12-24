@@ -171,11 +171,37 @@ def safe_backup_db(store: SyncStore, reason: str = "pre-update", keep_count: int
         return ""
 
 
+def _fetch_all_branches(timeout: int = 25) -> subprocess.CompletedProcess[str]:
+    """Fetch ALL remote branches even if this server folder was cloned with --single-branch."""
+    # Ensure config refspec isn't pinned to a single branch when possible
+    try:
+        _git(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], timeout=10)
+    except Exception:
+        pass
+    return _git(["fetch", "origin", "--prune", "+refs/heads/*:refs/remotes/origin/*"], timeout=timeout)
+
+
+def _resolve_existing_remote_ref(branch: str) -> str:
+    """Return the exact existing origin/<branch> name, checking ALLOWED_BRANCHES canonical/case variants."""
+    norm = normalize_branch(branch)
+    cands = [norm] if norm else []
+    if norm:
+        for v in (norm.lower(), norm.upper(), norm.capitalize()):
+            if v not in cands:
+                cands.append(v)
+    if norm == "master" and "main" not in cands:
+        cands.append("main")
+    for c in cands:
+        if c and _git(["rev-parse", "--verify", f"origin/{c}"]).returncode == 0:
+            return c
+    return ""
+
+
 def _detect_remote_branch(preferred: str = "") -> str:
     """Detect the real branch on origin (prefers requested, then origin/HEAD, then master/main)."""
-    pref = normalize_branch(preferred)
-    if pref and pref in ALLOWED_BRANCHES and _git(["rev-parse", "--verify", f"origin/{pref}"]).returncode == 0:
-        return pref
+    pref_hit = _resolve_existing_remote_ref(preferred) if preferred else ""
+    if pref_hit:
+        return pref_hit
     sym = (_git(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]).stdout or "").strip()
     if sym.startswith("origin/"):
         b = sym[len("origin/"):]
@@ -185,6 +211,38 @@ def _detect_remote_branch(preferred: str = "") -> str:
         if _git(["rev-parse", "--verify", f"origin/{cand}"]).returncode == 0:
             return cand
     return DEFAULT_BRANCH
+
+
+def _collect_branch_tips(active_branch: str) -> list[dict[str, Any]]:
+    tips: list[dict[str, Any]] = []
+    for b in ("master", "Beta", "ALPHA"):
+        resolved = _resolve_existing_remote_ref(b)
+        entry: dict[str, Any] = {
+            "id": b,
+            "label": BRANCH_LABELS.get(b, b),
+            "exists": bool(resolved),
+            "ref": f"origin/{resolved}" if resolved else "",
+            "short": "",
+            "subject": "",
+            "date": "",
+            "ahead": 0,
+            "behind": 0,
+            "is_active": normalize_branch(active_branch) == b,
+        }
+        if resolved:
+            ref = f"origin/{resolved}"
+            tip = _git(["rev-parse", "--short", ref])
+            if tip.returncode == 0:
+                entry["short"] = tip.stdout.strip()
+                entry["subject"] = (_git(["log", "-1", "--format=%s", ref]).stdout or "").strip()[:90]
+                entry["date"] = (_git(["log", "-1", "--format=%ci", ref]).stdout or "").strip()[:16]
+            ab = _git(["rev-list", "--left-right", "--count", f"HEAD...{ref}"])
+            if ab.returncode == 0:
+                parts = ab.stdout.strip().split()
+                if len(parts) == 2:
+                    entry["ahead"], entry["behind"] = int(parts[0]), int(parts[1])
+        tips.append(entry)
+    return tips
 
 
 def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20, target_branch: str = "") -> dict[str, Any]:
@@ -200,6 +258,9 @@ def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20, t
         "target_branch": req_target or DEFAULT_BRANCH,
         "available_branches": [{"id": b, "label": BRANCH_LABELS.get(b, b)} for b in ("master", "Beta", "ALPHA")],
         "remote_branches": [],
+        "branch_tips": [],
+        "is_branch_switch": False,
+        "diverged": False,
         "in_docker": in_docker,
         "git_available": bool(git_bin),
         "is_git_repo": False,
@@ -230,7 +291,7 @@ def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20, t
 
     base_info["is_git_repo"] = True
     if fetch:
-        fr = _git(["fetch", "origin", "--prune"], timeout=25)
+        fr = _fetch_all_branches(timeout=25)
         if fr.returncode != 0:
             base_info["fetch_error"] = (fr.stderr or fr.stdout or "Fetch failed.").strip()[:220]
 
@@ -256,14 +317,21 @@ def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20, t
         if _git(["rev-parse", "--verify", f"origin/{b}"]).returncode == 0
     ]
     base_info["remote_branches"] = remote_brs
+    base_info["branch_tips"] = _collect_branch_tips(branch_out)
 
-    ref_branch = _detect_remote_branch(req_target or (branch_out if branch_out and SAFE_BRANCH_RE.match(branch_out) else ""))
+    req_resolved = _resolve_existing_remote_ref(req_target) if req_target else ""
+    ref_branch = req_resolved or _detect_remote_branch(branch_out if branch_out and SAFE_BRANCH_RE.match(branch_out) else "")
     base_info["default_branch"] = ref_branch
     base_info["target_branch"] = req_target or ref_branch
+    is_switch = bool(req_target and (detached or normalize_branch(branch_out) != normalize_branch(req_target)))
+    base_info["is_branch_switch"] = is_switch
+    if req_target and not req_resolved:
+        avail = ", ".join(remote_brs) or "none"
+        base_info["message"] = f"Remote branch '{req_target}' was not found on origin (available: {avail}). Push '{req_target}' to GitHub first."
     ref = f"origin/{ref_branch}"
     tip = _git(["rev-parse", "--short", ref])
     base_info["fetched_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-    if tip.returncode == 0:
+    if tip.returncode == 0 and (not req_target or req_resolved):
         ab = _git(["rev-list", "--left-right", "--count", f"HEAD...{ref}"])
         ahead = behind = 0
         if ab.returncode == 0:
@@ -275,11 +343,23 @@ def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20, t
         base_info["tip_date"] = (_git(["log", "-1", "--format=%ci", ref]).stdout or "").strip()[:16]
         base_info["ahead"] = ahead
         base_info["behind"] = behind
-        base_info["update_available"] = behind > 0
+        base_info["diverged"] = ahead > 0 and behind > 0
+        base_info["update_available"] = behind > 0 or (is_switch and ahead > 0)
         if behind == 0 and ahead == 0 and not dirty_files:
-            base_info["message"] = f"Already up to date on {cur_branch} ({head_short} matches origin/{ref_branch})."
+            if is_switch:
+                base_info["message"] = f"Active {cur_branch} ({head_short}) is at the exact same commit as origin/{ref_branch}."
+            else:
+                base_info["message"] = f"Already up to date on {cur_branch} ({head_short} matches origin/{ref_branch})."
+        elif behind > 0 and ahead > 0:
+            base_info["message"] = (
+                f"Branch history differs from origin/{ref_branch} ({ahead} ahead, {behind} behind: "
+                f"{head_short} vs {tip.stdout.strip()}). Click Update via Git to switch cleanly to origin/{ref_branch} (data/ & .env stay safe)."
+            )
         elif ahead > 0 and behind == 0:
-            base_info["message"] = f"Local {cur_branch} ({head_short}) is {ahead} commit(s) ahead of origin/{ref_branch} ({tip.stdout.strip()})."
+            base_info["message"] = (
+                f"Active {cur_branch} ({head_short}) is {ahead} commit(s) ahead of origin/{ref_branch} ({tip.stdout.strip()})."
+                + (f" Note: origin/{ref_branch} may not have been updated yet." if is_switch else "")
+            )
 
     log_res = _git(["log", "--date-order", f"-n{max(5, min(50, limit))}", "--format=%H|%h|%ci|%s|%D", "HEAD", "--remotes=origin"])
     commits: list[dict[str, Any]] = []
@@ -342,7 +422,7 @@ def init_git_repo(store: SyncStore, branch: str = "") -> dict[str, Any]:
         if rr.returncode != 0:
             raise RuntimeError((rr.stderr or rr.stdout or "Failed to add origin remote.").strip())
 
-    fr = _git(["fetch", "origin", "--prune"], timeout=40)
+    fr = _fetch_all_branches(timeout=40)
     if fr.returncode != 0:
         raise RuntimeError(_short_git_err(fr, "Failed to fetch from GitHub."))
     br = _detect_remote_branch(req_br)
@@ -373,38 +453,43 @@ def pull_latest(store: SyncStore, branch: str = "", force_clean: bool = False) -
         raise ValueError(f"Unsupported branch '{req_br}'. Allowed: {', '.join(ALLOWED_BRANCHES)}.")
 
     _ensure_local_excludes()
-    fr = _git(["fetch", "origin", "--prune"], timeout=30)
+    fr = _fetch_all_branches(timeout=30)
     if fr.returncode != 0:
         raise RuntimeError(_short_git_err(fr, "Failed to fetch from GitHub."))
     cur_branch = (_git(["symbolic-ref", "--short", "-q", "HEAD"]).stdout or "").strip()
-    if req_br and _git(["rev-parse", "--verify", f"origin/{req_br}"]).returncode != 0:
-        avail = ", ".join(b for b in ALLOWED_BRANCHES if _git(["rev-parse", "--verify", f"origin/{b}"]).returncode == 0) or "none"
-        raise RuntimeError(f"Branch '{req_br}' does not exist on origin yet (available: {avail}).")
-    br = _detect_remote_branch(req_br or cur_branch)
+    if req_br:
+        resolved_br = _resolve_existing_remote_ref(req_br)
+        if not resolved_br:
+            avail = ", ".join(b for b in ALLOWED_BRANCHES if _git(["rev-parse", "--verify", f"origin/{b}"]).returncode == 0) or "none"
+            raise RuntimeError(f"Branch '{req_br}' does not exist on origin yet (available: {avail}).")
+        br = resolved_br
+    else:
+        br = _detect_remote_branch(cur_branch)
+    switching = (not cur_branch) or (normalize_branch(cur_branch) != normalize_branch(br))
 
     backup_file = safe_backup_db(store, "pre-git-update")
     _prepare_clean_worktree(force_clean=force_clean)
-    chk = _git(["checkout", br])
-    if chk.returncode != 0:
-        err_txt = (chk.stderr or chk.stdout or "").lower()
-        if force_clean or "untracked working tree files" in err_txt:
-            _git(["symbolic-ref", "HEAD", f"refs/heads/{br}"])
+    if switching or force_clean:
+        # Cleanly align local tracking branch to origin/<br> (handles detached HEAD, stale local branch, and diverged branch switches)
+        chk = _git(["checkout", "-B", br, f"origin/{br}"], timeout=30)
+        if chk.returncode != 0:
+            err_txt = (chk.stderr or chk.stdout or "").lower()
+            if force_clean or "untracked working tree files" in err_txt:
+                _git(["symbolic-ref", "HEAD", f"refs/heads/{br}"])
+                rst = _git(["reset", "--hard", f"origin/{br}"], timeout=30)
+                if rst.returncode != 0:
+                    raise RuntimeError(_short_git_err(rst, "Branch switch reset failed."))
+            else:
+                raise RuntimeError(_short_git_err(chk, "Branch switch failed. Try 'Reset Local Code' or Direct Cloud Update."))
+    else:
+        mr = _git(["merge", "--ff-only", f"origin/{br}"], timeout=25)
+        if mr.returncode != 0:
             rst = _git(["reset", "--hard", f"origin/{br}"], timeout=30)
             if rst.returncode != 0:
-                raise RuntimeError(_short_git_err(rst, "Checkout reset failed."))
-        else:
-            raise RuntimeError(_short_git_err(chk, "Checkout failed. Try 'Reset Local Code' or Direct Cloud Update."))
-    mr = _git(["merge", "--ff-only", f"origin/{br}"], timeout=25)
-    if mr.returncode != 0:
-        if force_clean:
-            rst = _git(["reset", "--hard", f"origin/{br}"], timeout=30)
-            if rst.returncode != 0:
-                raise RuntimeError(_short_git_err(rst, "Reset to remote branch failed."))
-        else:
-            raise RuntimeError(
-                f"Fast-forward update paused: {_short_git_err(mr, 'history diverged')} "
-                "Tip: Direct Cloud Update works cleanly anytime without Git conflicts."
-            )
+                raise RuntimeError(
+                    f"Fast-forward update paused: {_short_git_err(mr, 'history diverged')} "
+                    "Tip: Direct Cloud Update works cleanly anytime without Git conflicts."
+                )
     _git(["branch", f"--set-upstream-to=origin/{br}", br])
     short = (_git(["rev-parse", "--short", "HEAD"]).stdout or "").strip()
     return {
@@ -412,7 +497,7 @@ def pull_latest(store: SyncStore, branch: str = "", force_clean: bool = False) -
         "branch": br,
         "head_short": short,
         "backup_file": backup_file,
-        "message": f"Updated {br} to {short} via Git! Restart server to apply changes.",
+        "message": (f"Switched & updated to {br} ({short}) via Git!" if switching else f"Updated {br} to {short} via Git!") + " Restart server to apply changes.",
     }
 
 
@@ -553,9 +638,12 @@ def sync_from_github_zip(store: SyncStore, branch: str = "") -> dict[str, Any]:
     req_br = normalize_branch(branch)
     if req_br and req_br not in ALLOWED_BRANCHES:
         raise ValueError(f"Unsupported branch '{req_br}'. Allowed: {', '.join(ALLOWED_BRANCHES)}.")
-    # If user explicitly picked Beta/ALPHA, do NOT silently fall back to master/main!
+    # If user explicitly picked Beta/ALPHA, try exact canonical + case variants ONLY (never silently fall back to master/main!)
     if req_br in ("Beta", "ALPHA"):
         candidates = [req_br]
+        for alt in (req_br.lower(), req_br.upper(), req_br.capitalize()):
+            if alt not in candidates:
+                candidates.append(alt)
     else:
         candidates = []
         for cand in ([req_br] if req_br else []) + ["master", "main"]:

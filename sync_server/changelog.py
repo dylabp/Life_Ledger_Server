@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.2.0-beta.2",
+        "date": "2026-12-23",
+        "channel": "beta",
+        "title": "Server v3.2.0-beta.2 — Multi-Branch Auto Updater Fix (master / Beta / ALPHA)",
+        "highlights": [
+            "Fixed single-branch clone trap: Git fetch now fetches all remote branches (+refs/heads/*:refs/remotes/origin/*) so master, Beta, and ALPHA always appear in the updater.",
+            "Fixed clean branch switching (git checkout -B <branch> origin/<branch>) when switching between master, Beta, and ALPHA or recovering from detached HEAD rollbacks — without wiping data/ or .env.",
+            "Added live All-3-Branches overview bar in the Admin Updater UI showing exact tip commit, date, subject, and ahead/behind status for master, Beta, and ALPHA (strict CSP, 0 inline styles).",
+            "Fixed diverged-branch status messages, case-variant resolution on Direct Cloud Update, and false 'Update check complete' banner when fetch fails.",
+        ],
+    },
+    {
         "version": "3.2.0-beta.1",
         "date": "2026-12-23",
         "channel": "beta",
