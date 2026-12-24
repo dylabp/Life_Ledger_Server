@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.2.0";
+  const PWA_VERSION = "6.2.1";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2057,6 +2057,7 @@
   }
   function isDevShowAllFormFields() { return _readDevFlag("dev_show_all_form_fields", false); }
   function isDevSyncOverwriteManual() { return _readDevFlag("dev_sync_allow_overwrite_manual", false); }
+  function isDevMobileMailEnabled() { return _readDevFlag("dev_mobile_mail_enabled", false); }
   async function setDevFlag(key, val) {
     const str = val ? "true" : "false";
     try { localStorage.setItem("ll_m_" + key, str); } catch {}
@@ -2065,7 +2066,12 @@
       const hit = s.find((r) => r.key === key);
       if (hit) hit.value = str;
       else s.push({ key, value: str });
-      await commitLocalEdit(`${key === "dev_show_all_form_fields" ? (val ? "Show all form fields: ON" : "Smart form fields restored") : (val ? "Warning: sync can overwrite manual edits" : "Manual edits protected from sync 🔒")}`);
+      const msg = key === "dev_show_all_form_fields"
+        ? (val ? "Show all form fields: ON" : "Smart form fields restored")
+        : key === "dev_mobile_mail_enabled"
+          ? (val ? "Mobile Mail Client enabled (Dev Mode) ✉" : "Mobile Mail Client hidden.")
+          : (val ? "Warning: sync can overwrite manual edits" : "Manual edits protected from sync 🔒");
+      await commitLocalEdit(msg);
     } else {
       toast(val ? "Enabled locally." : "Disabled locally.");
     }
@@ -7565,6 +7571,14 @@
         <button type="button" class="m-btn danger sm" id="dev-reset-ui">↺ Reset Experimental &amp; UI</button>
       </div>
       <div class="m-card" style="padding:10px;gap:8px">
+        <div class="m-card-title" style="font-size:13px"><span>✉ Mobile Mail Client (Beta)</span><span class="m-pill ${state.mailProxyInfo && state.mailProxyInfo.enabled ? "green" : "amber"}">${state.mailProxyInfo === undefined || state.mailProxyInfo === null ? "Relay…" : state.mailProxyInfo.enabled ? "Relay ON ✓" : "Relay Off"}</span></div>
+        <div class="m-row-sub">Zero-storage IMAP/SMTP mail client (AES-256-GCM App Passwords, read/compose/reply, HTML sandbox, opt-in phone cache). Requires <strong>Mobile Mail Relay Control</strong> enabled in Server Admin Console (<code>/</code>).</div>
+        <div class="m-grid-2">
+          <button type="button" class="m-btn sm ${isDevMobileMailEnabled() ? "primary" : ""}" id="dev-toggle-mail">Mail Client: ${isDevMobileMailEnabled() ? "ON" : "OFF"}</button>
+          ${isDevMobileMailEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-mail">✉ Open Mail →</button>` : `<button type="button" class="m-btn sm" id="dev-mail-chk-relay">↻ Check Relay</button>`}
+        </div>
+      </div>
+      <div class="m-card" style="padding:10px;gap:8px">
         <div class="m-card-title" style="font-size:13px"><span>🧩 Smart Forms &amp; Sync Protection</span><span class="m-pill neutral">Overrides</span></div>
         <div class="m-row-sub">Default: forms hide irrelevant fields (installments only show on Pay in 4) and manual edits to synced balances/transactions are protected from overwrite.</div>
         <div class="m-grid-2">
@@ -7604,6 +7618,16 @@
     document.getElementById("dev-hb-now").onclick = async () => { await fetchHealth(); toast(`Heartbeat: ${state.connState} (${state.heartbeatMs}ms)`); openDevModeSheet(); };
     const devPacksBtn = document.getElementById("dev-open-packs");
     if (devPacksBtn) devPacksBtn.onclick = openSamplePacksSheet;
+    if (state.mailProxyInfo === undefined) {
+      state.mailProxyInfo = null;
+      fetchMailProxyConfig().then(() => { if (document.getElementById("dev-toggle-mail")) openDevModeSheet(); });
+    }
+    const devMailBtn = document.getElementById("dev-toggle-mail");
+    if (devMailBtn) devMailBtn.onclick = async () => { await setDevFlag("dev_mobile_mail_enabled", !isDevMobileMailEnabled()); render(); openDevModeSheet(); };
+    const devOpenMailBtn = document.getElementById("dev-open-mail");
+    if (devOpenMailBtn) devOpenMailBtn.onclick = () => { closeSheet(); state.tab = "mail"; state.moreSub = ""; render(); window.scrollTo(0, 0); };
+    const devChkRelayBtn = document.getElementById("dev-mail-chk-relay");
+    if (devChkRelayBtn) devChkRelayBtn.onclick = async () => { const info = await fetchMailProxyConfig(); toast(info.enabled ? "Server Mail Relay is ON ✓" : "Server Mail Relay is OFF — toggle it in Server Admin Console (/).", !info.enabled); openDevModeSheet(); };
     const devAllFBtn = document.getElementById("dev-toggle-all-fields");
     if (devAllFBtn) devAllFBtn.onclick = async () => { await setDevFlag("dev_show_all_form_fields", !isDevShowAllFormFields()); openDevModeSheet(); };
     const devOwBtn = document.getElementById("dev-toggle-sync-ow");
@@ -8995,7 +9019,7 @@
           !isTabDisabled("routines") && { ico: "🔁", title: "Routines", sub: "Chores, habits & timers", attr: 'data-m-tab="routines"', kws: "routines habits chores timers" },
           !isTabDisabled("shopping") && { ico: "🛒", title: "Shopping List", sub: "Aisles, checklist & checkout", attr: 'data-m-tab="shopping"', kws: "shopping grocery list buy" },
           { ico: "✎", title: "Notes", sub: `${tbl("notes").length} saved note(s)`, attr: 'data-more-sub="notes"', kws: "notes scratchpad journal memos" },
-          !isTabDisabled("mail") && { ico: "✉", title: "Mail (Read & Send)", sub: `${tbl("email_accounts").length} account(s) • Stateless relay`, attr: 'data-m-tab="mail"', kws: "mail email inbox send compose reply imap smtp gmail icloud" },
+          isDevMobileMailEnabled() && !isTabDisabled("mail") && { ico: "✉", title: "Mail (Dev Beta)", sub: `${tbl("email_accounts").length} account(s) • Stateless relay`, attr: 'data-m-tab="mail"', kws: "mail email inbox send compose reply imap smtp gmail icloud" },
         ].filter(Boolean),
       },
       {
@@ -9432,7 +9456,7 @@
           <button type="button" class="m-btn" id="m-mc-mailto">Open in Mail App</button>
           <button type="submit" class="m-btn primary" id="m-mc-send" ${relayOn && accs.length ? "" : "disabled"}>${relayOn ? "Send Email" : "Relay Off"}</button>
         </div>
-        ${!relayOn ? `<div class="m-muted" style="font-size:11px">Server Mail Relay is OFF (<code>MAIL_PROXY_ENABLED=1</code>). Tap <strong>Open in Mail App</strong> to send immediately via iPhone Mail.</div>` : ""}
+        ${!relayOn ? `<div class="m-muted" style="font-size:11px">Server Mail Relay is OFF — enable <strong>Mobile Mail Relay Control</strong> in your Server Admin Console (<code>/</code>). Tap <strong>Open in Mail App</strong> to send immediately via iPhone Mail.</div>` : ""}
       </form>
     `);
     document.getElementById("m-mc-mailto").onclick = () => {
@@ -9496,8 +9520,9 @@
       openSheet(`<h3>✉ Loading message…</h3><div class="m-muted">Fetching via stateless TLS relay…</div>`);
     }
     try {
-      const creds = await getMailCredsForAccount(acc);
+      let creds = null;
       if (!msg) {
+        creds = await getMailCredsForAccount(acc);
         const res = await api("/api/mail-proxy/message", {
           method: "POST",
           body: JSON.stringify({ ...creds, folder, uid: String(uid) }),
@@ -9516,6 +9541,10 @@
           writeMailCache(mc);
         }
       }
+      const ensureCreds = async () => {
+        if (!creds) creds = await getMailCredsForAccount(acc);
+        return creds;
+      };
       let viewHtml = Boolean(msg.html);
       let allowRemoteImgs = isMailAutoImagesEnabled();
       const renderMsgSheet = () => {
@@ -9556,19 +9585,28 @@
           });
         };
         document.getElementById("m-mr-read").onclick = async () => {
-          const act = msg.seen ? "mark_unread" : "mark_read";
-          await api("/api/mail-proxy/flag", { method: "POST", body: JSON.stringify({ ...creds, folder: state.mailFolder || "INBOX", uid: String(uid), action: act }) });
-          msg.seen = !msg.seen; toast(msg.seen ? "Marked read." : "Marked unread."); renderMsgSheet(); refreshMobileMail();
+          try {
+            const c = await ensureCreds();
+            const act = msg.seen ? "mark_unread" : "mark_read";
+            await api("/api/mail-proxy/flag", { method: "POST", body: JSON.stringify({ ...c, folder: state.mailFolder || "INBOX", uid: String(uid), action: act }) });
+            msg.seen = !msg.seen; toast(msg.seen ? "Marked read." : "Marked unread."); renderMsgSheet(); refreshMobileMail();
+          } catch (err) { toast(err.message || "Unlock Mail first.", true); }
         };
         document.getElementById("m-mr-star").onclick = async () => {
-          const act = msg.flagged ? "unstar" : "star";
-          await api("/api/mail-proxy/flag", { method: "POST", body: JSON.stringify({ ...creds, folder: state.mailFolder || "INBOX", uid: String(uid), action: act }) });
-          msg.flagged = !msg.flagged; toast(msg.flagged ? "Starred ★" : "Unstarred."); renderMsgSheet(); refreshMobileMail();
+          try {
+            const c = await ensureCreds();
+            const act = msg.flagged ? "unstar" : "star";
+            await api("/api/mail-proxy/flag", { method: "POST", body: JSON.stringify({ ...c, folder: state.mailFolder || "INBOX", uid: String(uid), action: act }) });
+            msg.flagged = !msg.flagged; toast(msg.flagged ? "Starred ★" : "Unstarred."); renderMsgSheet(); refreshMobileMail();
+          } catch (err) { toast(err.message || "Unlock Mail first.", true); }
         };
         document.getElementById("m-mr-del").onclick = async () => {
           if (!confirm("Delete this email from the server?")) return;
-          await api("/api/mail-proxy/flag", { method: "POST", body: JSON.stringify({ ...creds, folder: state.mailFolder || "INBOX", uid: String(uid), action: "delete" }) });
-          closeSheet(); toast("Email deleted."); refreshMobileMail();
+          try {
+            const c = await ensureCreds();
+            await api("/api/mail-proxy/flag", { method: "POST", body: JSON.stringify({ ...c, folder: state.mailFolder || "INBOX", uid: String(uid), action: "delete" }) });
+            closeSheet(); toast("Email deleted."); refreshMobileMail();
+          } catch (err) { toast(err.message || "Unlock Mail first.", true); }
         };
       };
       renderMsgSheet();
@@ -9579,6 +9617,17 @@
   }
 
   function renderMailTab() {
+    if (!isDevMobileMailEnabled()) {
+      return `
+        <div class="m-card" style="gap:10px">
+          <div class="m-card-title"><span>✉ Mobile Mail Client</span><span class="m-pill amber">Developer Mode</span></div>
+          <div class="m-row-sub">The Mobile Mail client (IMAP/SMTP read, compose, reply, HTML sandbox, opt-in phone cache) is currently tucked inside <strong>Developer Mode</strong> while we test it. Enable it below to add it to <strong>More → Daily Hub</strong> and jump right in.</div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn primary" id="btn-m-mail-enable-dev">Enable Mail (Dev Mode)</button>
+            <button type="button" class="m-btn" id="btn-m-mail-open-dev">🛠 Developer Mode</button>
+          </div>
+        </div>`;
+    }
     if (state.mailProxyInfo === undefined) {
       state.mailProxyInfo = null;
       fetchMailProxyConfig().then(() => { if (state.tab === "mail") safeBgRender(); });
@@ -10826,6 +10875,8 @@
       if (inRoot("[data-more-open-hunter]")) { openHunterSheet(); return; }
       const moreTblBtn = inRoot("[data-more-open-tbl]");
       if (moreTblBtn) { openTableInspectorSheet(moreTblBtn.dataset.moreOpenTbl, moreTblBtn.dataset.moreOpenTblLbl || moreTblBtn.dataset.moreOpenTbl); return; }
+      if (target.closest("#btn-m-mail-enable-dev")) { setDevFlag("dev_mobile_mail_enabled", true).then(() => render()); return; }
+      if (target.closest("#btn-m-mail-open-dev")) { openDevModeSheet(); return; }
       if (target.closest("#btn-m-mail-compose")) { openMailComposeSheet(); return; }
       if (target.closest("#btn-m-mail-add-acc")) { openMailAccountSheet(null); return; }
       if (target.closest("#btn-m-mail-edit-acc")) { openMailAccountSheet(getActiveMailAccount()); return; }

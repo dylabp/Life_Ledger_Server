@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.2.1",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.2.1 — Bundle Mobile PWA v6.2.1 (Mobile Mail in Developer Mode)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.2.1 (/m/) surfacing the Mobile Mail client toggle inside Developer Mode with live Mobile Mail Relay status check, Open Mail shortcut, and offline cached-email reading fix.",
+            "Paired with Finance_manager v6.2.1.",
+        ],
+    },
+    {
         "version": "4.2.0",
         "date": "2026-12-23",
         "channel": "release",
