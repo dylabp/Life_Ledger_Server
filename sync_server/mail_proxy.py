@@ -73,15 +73,18 @@ def _env_flag(name: str, default: bool = False) -> bool:
     return val in ("1", "true", "yes", "on")
 
 
-def get_mail_proxy_env() -> dict[str, Any]:
+def get_mail_proxy_env(db_override: bool | None = None) -> dict[str, Any]:
+    env_on = _env_flag("MAIL_PROXY_ENABLED", False)
+    enabled = env_on if db_override is None else bool(db_override)
     return {
-        "enabled": _env_flag("MAIL_PROXY_ENABLED", False),
+        "enabled": enabled,
+        "source": "env" if db_override is None else "dashboard",
         "require_auth": _env_flag("MAIL_PROXY_REQUIRE_AUTH", True),
     }
 
 
-def is_mail_proxy_enabled() -> bool:
-    return bool(get_mail_proxy_env()["enabled"])
+def is_mail_proxy_enabled(db_override: bool | None = None) -> bool:
+    return bool(get_mail_proxy_env(db_override=db_override)["enabled"])
 
 
 def _record_stat(ok: bool, is_send: bool = False) -> None:
@@ -96,12 +99,13 @@ def _record_stat(ok: bool, is_send: bool = False) -> None:
         _MAIL_STATS["last_request_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
-def get_mail_proxy_info() -> dict[str, Any]:
-    cfg = get_mail_proxy_env()
+def get_mail_proxy_info(db_override: bool | None = None) -> dict[str, Any]:
+    cfg = get_mail_proxy_env(db_override=db_override)
     with _STATS_LOCK:
         stats_copy = dict(_MAIL_STATS)
     return {
         "enabled": cfg["enabled"],
+        "source": cfg["source"],
         "require_auth": cfg["require_auth"],
         "zero_storage": True,
         "tls_only": True,

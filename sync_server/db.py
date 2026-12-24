@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "3.3.0"
+SERVER_VERSION = "3.4.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -669,6 +669,35 @@ class SyncStore:
             rc = conn.execute("UPDATE users SET quota_bytes = ?", (cur["default_quota_mb"] * 1024 * 1024,))
             updated_users = int(rc.rowcount or 0)
         return {**cur, "pruned_revisions": pruned_revs, "updated_users": updated_users}
+
+    def get_mail_proxy_override(self, conn: sqlite3.Connection | None = None) -> bool | None:
+        """Return live admin dashboard override for Mobile Mail Relay, or None to fall back to .env."""
+        own = conn is None
+        c = self.connect() if own else conn
+        try:
+            row = c.execute("SELECT value FROM server_settings WHERE key = 'mail_proxy_enabled'").fetchone()
+            if not row:
+                return None
+            return str(row["value"]).strip().lower() in ("1", "true", "yes", "on")
+        finally:
+            if own:
+                c.close()
+
+    def set_mail_proxy_enabled(self, enabled: bool, conn: sqlite3.Connection | None = None, actor_id: int | None = None) -> bool:
+        own = conn is None
+        c = self.connect() if own else conn
+        try:
+            val = "1" if enabled else "0"
+            c.execute(
+                "INSERT INTO server_settings (key, value) VALUES ('mail_proxy_enabled', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (val,),
+            )
+            self.log_event(c, "admin_mail_proxy_toggle", actor_id, None, "enabled" if enabled else "disabled")
+            return bool(enabled)
+        finally:
+            if own:
+                c.close()
 
     def is_mobile_blocked(self, conn: sqlite3.Connection | None = None) -> bool:
         own = conn is None

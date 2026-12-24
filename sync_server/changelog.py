@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.4.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.4.0 — Live Admin Toggle for Mobile Mail Relay & Remote Image CSP",
+        "highlights": [
+            "Added live Admin Dashboard control card (Mobile Mail Relay Control, GET/PUT /sync/v1/admin/mail-proxy) persisted in server_settings — allow or disable Mobile Mail immediately without editing .env or restarting the server.",
+            "Updated PWA Content-Security-Policy img-src to 'self' data: https: so opt-in HTML email remote images render cleanly inside sandboxed iframes (strict CSP 'self' on Admin Console untouched).",
+            "Bundled Mobile PWA v5.5.0 with opt-in local mail cache, Auto-load remote images toggle, and per-message Load Images button.",
+        ],
+    },
+    {
         "version": "3.3.0",
         "date": "2026-12-23",
         "channel": "release",

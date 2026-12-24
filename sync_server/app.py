@@ -57,7 +57,7 @@ CSP_HEADER = (
 )
 PWA_CSP_HEADER = (
     "default-src 'self'; script-src 'self' https://cdn.teller.io; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; connect-src 'self' https://api.teller.io https://*.teller.io; "
+    "img-src 'self' data: https:; connect-src 'self' https://api.teller.io https://*.teller.io; "
     "frame-src 'self' https://teller.io https://*.teller.io; "
     "worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
@@ -824,12 +824,13 @@ def make_handler(
 
         def _handle_mail_proxy(self, conn, parsed, method: str) -> None:
             path = parsed.path
+            db_ov = store.get_mail_proxy_override(conn)
             if path == "/api/mail-proxy/config" and method == "GET":
-                self._send_json(mail_proxy.get_mail_proxy_info())
+                self._send_json(mail_proxy.get_mail_proxy_info(db_override=db_ov))
                 return
-            mcfg = mail_proxy.get_mail_proxy_env()
+            mcfg = mail_proxy.get_mail_proxy_env(db_override=db_ov)
             if not mcfg["enabled"]:
-                self._send_error("Mobile Mail Relay is disabled on this server (set MAIL_PROXY_ENABLED=1 in .env).", 503)
+                self._send_error("Mobile Mail Relay is disabled on this server (enable it in Admin Dashboard or set MAIL_PROXY_ENABLED=1 in .env).", 503)
                 return
             sess = None
             if mcfg["require_auth"]:
@@ -990,7 +991,7 @@ def make_handler(
                         "pwa_version": _read_pwa_version(),
                         "approval_required": not pub_su,
                         "smtp_enabled": mailer.is_smtp_configured(),
-                        "mail_proxy": mail_proxy.get_mail_proxy_info(),
+                        "mail_proxy": mail_proxy.get_mail_proxy_info(db_override=store.get_mail_proxy_override(conn)),
                         "teller_proxy": get_public_proxy_info(),
                     })
                     return
@@ -1327,6 +1328,14 @@ def make_handler(
                     if not adm:
                         return
                     self._send_json({"mobile_blocked": store.is_mobile_blocked(conn)})
+                    return
+
+                if path == "/sync/v1/admin/mail-proxy":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    db_ov = store.get_mail_proxy_override(conn)
+                    self._send_json(mail_proxy.get_mail_proxy_info(db_override=db_ov))
                     return
 
                 if path == "/sync/v1/notifications":
@@ -2872,6 +2881,15 @@ def make_handler(
                     blocked = body.get("blocked") in (True, 1, "1", "true", "on")
                     store.set_mobile_blocked(blocked, conn=conn)
                     self._send_json({"ok": True, "mobile_blocked": blocked})
+                    return
+
+                if path == "/sync/v1/admin/mail-proxy":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    enabled = body.get("enabled") in (True, 1, "1", "true", "on")
+                    store.set_mail_proxy_enabled(enabled, conn=conn, actor_id=adm["user_id"])
+                    self._send_json({"ok": True, **mail_proxy.get_mail_proxy_info(db_override=enabled)})
                     return
 
                 m_perms = re.fullmatch(r"/sync/v1/admin/users/(\d+)/permissions", path)

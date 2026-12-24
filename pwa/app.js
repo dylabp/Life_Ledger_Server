@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.4.0";
+  const PWA_VERSION = "5.5.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -7919,13 +7919,61 @@
     gmx: { label: "GMX Mail", imap_host: "imap.gmx.com", imap_port: 993, smtp_host: "mail.gmx.com", smtp_port: 465 },
     custom: { label: "Custom TLS", imap_host: "", imap_port: 993, smtp_host: "", smtp_port: 465 },
   };
+  const MAIL_CACHE_KEY = "ll_m_mail_cache_v1";
   let _mailPwCache = {}; // RAM ONLY: accountId -> decrypted App Password
+
+  function isMailCacheEnabled() { return readPref("mail_save_local", "0") === "1"; }
+  function isMailAutoImagesEnabled() { return readPref("mail_auto_images", "0") === "1"; }
+  function readMailCache() {
+    try { const raw = localStorage.getItem(MAIL_CACHE_KEY); return raw ? JSON.parse(raw) : { folders: {}, lists: {}, bodies: {}, bodyOrder: [] }; }
+    catch { return { folders: {}, lists: {}, bodies: {}, bodyOrder: [] }; }
+  }
+  function writeMailCache(obj) {
+    try { localStorage.setItem(MAIL_CACHE_KEY, JSON.stringify(obj)); } catch {}
+  }
+  function clearLocalMailCache() {
+    try { localStorage.removeItem(MAIL_CACHE_KEY); } catch {}
+    state.mailShowingCached = false;
+  }
+  function countLocalCachedMail() {
+    const c = readMailCache();
+    const listsCnt = Object.values(c.lists || {}).reduce((s, arr) => s + (Array.isArray(arr) ? arr.length : 0), 0);
+    const bodyCnt = Object.keys(c.bodies || {}).length;
+    return { listsCnt, bodyCnt };
+  }
+  function loadCachedListForActive() {
+    if (!isMailCacheEnabled()) return false;
+    const acc = getActiveMailAccount();
+    if (!acc) return false;
+    const folder = state.mailFolder || "INBOX";
+    const c = readMailCache();
+    if (Array.isArray(c.folders && c.folders[acc.id])) state.mailFolders = c.folders[acc.id];
+    const key = `${acc.id}|${folder}`;
+    if (Array.isArray(c.lists && c.lists[key])) {
+      state.mailMessages = c.lists[key];
+      state.mailShowingCached = true;
+      return true;
+    }
+    return false;
+  }
+  function prepareEmailHtml(rawHtml, allowRemote) {
+    const src = String(rawHtml || "");
+    if (!src) return { html: "", blockedCount: 0 };
+    if (allowRemote) return { html: src, blockedCount: 0 };
+    let blockedCount = 0;
+    const safe = src.replace(/(<img\b[^>]*?)\bsrc\s*=\s*(["'])\s*https?:\/\/[^"']*\2/gi, (_, pre) => {
+      blockedCount += 1;
+      return `${pre}data-blocked-img="1" alt="[Image blocked]"`;
+    });
+    return { html: safe, blockedCount };
+  }
 
   function lockMailSession() {
     _mailPwCache = {};
     if (MailCrypto) MailCrypto.lock();
     state.mailMessages = [];
     state.mailFolders = [];
+    state.mailShowingCached = false;
     state.mailErr = "";
   }
 
@@ -7984,6 +8032,14 @@
       if (fRes && Array.isArray(fRes.folders)) state.mailFolders = fRes.folders;
       state.mailMessages = (mRes && mRes.messages) || [];
       state.mailTotal = Number((mRes && mRes.total) || state.mailMessages.length);
+      state.mailShowingCached = false;
+      if (isMailCacheEnabled() && !state.mailSearch && !state.mailUnreadOnly) {
+        const mc = readMailCache();
+        mc.folders = mc.folders || {}; mc.lists = mc.lists || {};
+        mc.folders[acc.id] = state.mailFolders;
+        mc.lists[`${acc.id}|${state.mailFolder || "INBOX"}`] = state.mailMessages.slice(0, 80);
+        writeMailCache(mc);
+      }
     } catch (err) {
       state.mailErr = err.message || "Could not load emails.";
     } finally {
@@ -8200,28 +8256,58 @@
   async function openMailMessageSheet(uid) {
     const acc = getActiveMailAccount();
     if (!acc) return;
-    openSheet(`<h3>✉ Loading message…</h3><div class="m-muted">Fetching via stateless TLS relay…</div>`);
+    const folder = state.mailFolder || "INBOX";
+    const bodyKey = `${acc.id}|${folder}|${uid}`;
+    let msg = null;
+    let fromCache = false;
+    if (isMailCacheEnabled()) {
+      const mc = readMailCache();
+      if (mc.bodies && mc.bodies[bodyKey]) {
+        msg = mc.bodies[bodyKey];
+        fromCache = true;
+      }
+    }
+    if (!msg) {
+      openSheet(`<h3>✉ Loading message…</h3><div class="m-muted">Fetching via stateless TLS relay…</div>`);
+    }
     try {
       const creds = await getMailCredsForAccount(acc);
-      const res = await api("/api/mail-proxy/message", {
-        method: "POST",
-        body: JSON.stringify({ ...creds, folder: state.mailFolder || "INBOX", uid: String(uid) }),
-      });
-      const msg = res.message || {};
+      if (!msg) {
+        const res = await api("/api/mail-proxy/message", {
+          method: "POST",
+          body: JSON.stringify({ ...creds, folder, uid: String(uid) }),
+        });
+        msg = res.message || {};
+        if (isMailCacheEnabled() && JSON.stringify(msg).length < 180000) {
+          const mc = readMailCache();
+          mc.bodies = mc.bodies || {}; mc.bodyOrder = Array.isArray(mc.bodyOrder) ? mc.bodyOrder : [];
+          mc.bodies[bodyKey] = msg;
+          mc.bodyOrder = mc.bodyOrder.filter((k) => k !== bodyKey);
+          mc.bodyOrder.push(bodyKey);
+          while (mc.bodyOrder.length > 25) {
+            const oldest = mc.bodyOrder.shift();
+            if (oldest) delete mc.bodies[oldest];
+          }
+          writeMailCache(mc);
+        }
+      }
       let viewHtml = Boolean(msg.html);
+      let allowRemoteImgs = isMailAutoImagesEnabled();
       const renderMsgSheet = () => {
+        const prepared = prepareEmailHtml(msg.html || "", allowRemoteImgs);
         openSheet(`
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
             <h3 style="margin:0;font-size:15.5px;line-height:1.3">${esc(msg.subject || "(No subject)")}</h3>
             ${msg.html ? `<button type="button" class="m-pill neutral" style="border:none;cursor:pointer;flex-shrink:0" id="m-mr-tog">${viewHtml ? "Text" : "HTML"}</button>` : ""}
           </div>
           <div class="m-muted" style="font-size:11.5px;line-height:1.4">
-            <strong>From:</strong> ${esc(msg.from || "")}<br/>
+            <strong>From:</strong> ${esc(msg.from || "")}${fromCache ? ` • <span class="m-pill neutral" style="font-size:9.5px">Cached</span>` : ""}<br/>
             <strong>Date:</strong> ${esc(msg.date || "")}
             ${msg.attachments && msg.attachments.length ? `<br/><strong>Attachments:</strong> ${msg.attachments.map((at) => esc(at.filename)).join(", ")}` : ""}
           </div>
+          ${viewHtml && msg.html && prepared.blockedCount > 0 ? `<button type="button" class="m-btn sm" id="m-mr-load-imgs" style="width:100%">🖼 Load ${prepared.blockedCount} Remote Image${prepared.blockedCount === 1 ? "" : "s"}</button>` : ""}
           ${viewHtml && msg.html
-            ? `<iframe class="m-mail-frame" sandbox="" srcdoc="${esc(msg.html)}" title="Email body"></iframe>`
+            ? `<iframe class="m-mail-frame" sandbox="" srcdoc="${esc(prepared.html)}" title="Email body"></iframe>`
             : `<div class="m-mail-plain">${esc(msg.text || "(Empty message)")}</div>`}
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" id="m-mr-reply">↩ Reply</button>
@@ -8234,6 +8320,8 @@
         `);
         const tog = document.getElementById("m-mr-tog");
         if (tog) tog.onclick = () => { viewHtml = !viewHtml; renderMsgSheet(); };
+        const liBtn = document.getElementById("m-mr-load-imgs");
+        if (liBtn) liBtn.onclick = () => { allowRemoteImgs = true; renderMsgSheet(); };
         document.getElementById("m-mr-reply").onclick = () => {
           openMailComposeSheet({
             to: msg.from || "",
@@ -8274,12 +8362,18 @@
     const active = getActiveMailAccount();
     const relayOn = Boolean(state.mailProxyInfo && state.mailProxyInfo.enabled);
     const unlocked = Boolean(MailCrypto && MailCrypto.isUnlocked());
+    const cacheOn = isMailCacheEnabled();
+    const autoImgs = isMailAutoImagesEnabled();
+    if (cacheOn && accs.length && (!state.mailMessages || !state.mailMessages.length) && !state.mailBusy) {
+      loadCachedListForActive();
+    }
+    const cacheStats = countLocalCachedMail();
     const folders = state.mailFolders && state.mailFolders.length ? state.mailFolders : [{ name: "INBOX" }];
     const msgs = state.mailMessages || [];
     return `
       <details class="m-notice-details">
         <summary><span>✉ Zero-Storage Mail Relay Notice</span><span>▾</span></summary>
-        Mobile browsers can't open raw IMAP/SMTP sockets directly. When enabled by your server host (<code>MAIL_PROXY_ENABLED=1</code>), mail requests pass through server RAM over TLS-only ports (SSRF-protected) with <strong>zero disk storage or logging</strong>. App Passwords stay encrypted in your E2EE vault.
+        Mobile browsers can't open raw IMAP/SMTP sockets directly. Toggle <strong>Mobile Mail Relay</strong> in your Server Admin Dashboard (or set <code>MAIL_PROXY_ENABLED=1</code> in <code>.env</code>). Requests run over TLS-only ports (SSRF-protected) with zero disk storage or logging on the server.
       </details>
       <div class="m-card">
         <div class="m-card-title">
@@ -8297,13 +8391,21 @@
             ${active ? `<button type="button" class="m-chip" id="btn-m-mail-edit-acc">✎ Edit</button>` : ""}
           </div>
         ` : `<div class="m-muted" style="font-size:12.5px">No mail accounts added yet. Add one here or sync your Desktop mail accounts via E2EE!</div>`}
+        <details class="m-details-card">
+          <summary><span>⚙ Mail Options (Cache &amp; Images)</span><span class="m-pill neutral">▾</span></summary>
+          <div class="m-details-body">
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="mail_auto_images" ${autoImgs ? "checked" : ""} /><span><strong>Auto-load remote images</strong> in HTML mail (makes emails look right; senders may detect opens)</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="mail_save_local" ${cacheOn ? "checked" : ""} /><span><strong>Save mail locally on this phone</strong> (instant loading, never uploaded to sync server; max 80 headers/folder &amp; 25 bodies)</span></label>
+            <button type="button" class="m-btn sm" id="btn-m-mail-clear-cache" style="width:100%">🗑 Clear Local Mail Cache (${cacheStats.listsCnt} hdr / ${cacheStats.bodyCnt} body)</button>
+          </div>
+        </details>
       </div>
       ${!relayOn && state.mailProxyInfo !== null ? `
         <div class="m-card">
           <div class="m-card-title"><span>ℹ Live Inbox Disabled on Server</span></div>
-          <div class="m-row-sub">To read &amp; send mail directly inside this mobile app, add <code>MAIL_PROXY_ENABLED=1</code> to your server's <code>.env</code> and restart. Meanwhile, tap <strong>Compose → Open in Mail App</strong> to send mail via iPhone Mail, or view <strong>Help → Email App Passwords</strong>.</div>
+          <div class="m-row-sub">Enable <strong>Mobile Mail Relay Control</strong> in your Server Admin Dashboard (no restart needed) or set <code>MAIL_PROXY_ENABLED=1</code> in <code>.env</code>. Meanwhile, tap <strong>Compose → Open in Mail App</strong> to send via iPhone Mail.</div>
         </div>
-      ` : accs.length && !unlocked ? `
+      ` : (!msgs.length && accs.length && !unlocked) ? `
         <div class="m-card">
           <div class="m-card-title"><span>🔒 Mail Locked</span></div>
           <div class="m-row-sub">Enter your Mail Master Passphrase to decrypt App Passwords in volatile RAM and load your inbox.</div>
@@ -8318,6 +8420,7 @@
             <button type="button" class="m-btn sm ${state.mailUnreadOnly ? "primary" : ""}" id="btn-m-mail-unread">Unread</button>
             <button type="button" class="m-btn sm" id="btn-m-mail-refresh">${state.mailBusy ? "…" : "↻"}</button>
           </div>
+          ${state.mailShowingCached ? `<div class="m-muted" style="font-size:11px">💾 Showing cached mail from this phone • Tap ↻ for live updates.</div>` : ""}
           <form id="m-mail-search-form" style="display:flex;gap:6px">
             <input class="m-input" type="search" id="inp-m-mail-search" value="${esc(state.mailSearch || "")}" placeholder="Search subject or sender…" style="min-height:38px" />
             <button type="submit" class="m-btn sm">Go</button>
@@ -9163,7 +9266,7 @@
         requireBioScope("security", "Forget Device", async () => {
           if (!confirm("Sign out and wipe local keys & cached snapshots from this iPhone?")) return;
           try { await api("/sync/v1/auth/logout", { method: "POST", body: "{}" }); } catch {}
-          Crypto.lock(); lockMailSession(); await Store.wipeAll(); state.auth = null; state.snapshot = null; state.dirty = false; state.localRev = 0; state.screen = "auth"; render();
+          Crypto.lock(); lockMailSession(); clearLocalMailCache(); await Store.wipeAll(); state.auth = null; state.snapshot = null; state.dirty = false; state.localRev = 0; state.screen = "auth"; render();
         });
         return;
       }
@@ -9284,6 +9387,7 @@
       if (target.closest("#btn-m-mail-edit-acc")) { openMailAccountSheet(getActiveMailAccount()); return; }
       if (target.closest("#btn-m-mail-unlock")) { openMailUnlockSheet(() => refreshMobileMail()); return; }
       if (target.closest("#btn-m-mail-lock")) { lockMailSession(); toast("Mail locked (RAM wiped)."); render(); return; }
+      if (target.closest("#btn-m-mail-clear-cache")) { clearLocalMailCache(); toast("Local mail cache cleared ✓"); render(); return; }
       if (target.closest("#btn-m-mail-refresh")) { refreshMobileMail(); return; }
       if (target.closest("#btn-m-mail-unread")) { state.mailUnreadOnly = !state.mailUnreadOnly; refreshMobileMail(); return; }
       const mailAccBtn = inRoot("button[data-m-mail-acc]");

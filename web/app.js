@@ -460,14 +460,36 @@
     if (!state.token || !state.me || state.me.role !== "admin") return;
     loadUpdaterStatus(false);
     loadAdminNotifications();
-    const [ovRes, uRes, aRes, sRes, mbRes, ipRes] = await Promise.all([
+    const [ovRes, uRes, aRes, sRes, mbRes, ipRes, mailAdmRes] = await Promise.all([
       api("GET", "/sync/v1/admin/overview"),
       api("GET", "/sync/v1/admin/users"),
       api("GET", "/sync/v1/admin/audit"),
       api("GET", "/sync/v1/admin/settings"),
       api("GET", "/sync/v1/admin/mobile-access"),
       api("GET", "/sync/v1/admin/ip-bans"),
+      api("GET", "/sync/v1/admin/mail-proxy"),
     ]);
+    if (mailAdmRes && mailAdmRes.ok) {
+      const mOn = Boolean(mailAdmRes.data.enabled);
+      const mBadge = el("adm-mail-badge");
+      const mBtn = el("btn-adm-mail-toggle");
+      const mStats = el("adm-mail-stats");
+      if (mBadge) {
+        mBadge.textContent = mOn ? "ENABLED" : "OFF";
+        mBadge.className = "badge " + (mOn ? "badge-green" : "badge-neutral");
+      }
+      if (mBtn) {
+        mBtn.textContent = mOn ? "Disable Mobile Mail" : "Allow Mobile Mail";
+        mBtn.className = "btn btn-sm " + (mOn ? "btn-danger" : "btn-primary");
+        mBtn.dataset.nextEnabled = mOn ? "0" : "1";
+      }
+      if (mStats) {
+        const st = mailAdmRes.data.stats || {};
+        const srcLbl = mailAdmRes.data.source === "dashboard" ? "Dashboard override" : ".env default";
+        const cntTxt = Number(st.requests_total || 0) ? " • " + st.requests_total + " req (" + (st.sends_ok || 0) + " sent)" : "";
+        mStats.textContent = "Source: " + srcLbl + " • SSRF-protected • TLS-only (993/143, 465/587)" + cntTxt + ".";
+      }
+    }
     if (mbRes.ok) {
       const blocked = Boolean(mbRes.data.mobile_blocked);
       const badge = el("adm-mobile-badge");
@@ -884,6 +906,19 @@
     showAlert("Mobile PWA access is now " + (r.data.mobile_blocked ? "BLOCKED." : "ALLOWED."), "secure");
     loadAdmin();
   });
+  if (el("btn-adm-mail-toggle")) {
+    el("btn-adm-mail-toggle").addEventListener("click", async () => {
+      const nextEnabled = el("btn-adm-mail-toggle").dataset.nextEnabled === "1";
+      const msg = nextEnabled
+        ? "Allow signed-in Mobile PWA users to read & send email via this server's stateless TLS-only relay?\n\nCredentials pass through RAM only (never stored/logged), SSRF-protected."
+        : "Disable Mobile Mail Relay immediately?";
+      if (!window.confirm(msg)) return;
+      const r = await api("PUT", "/sync/v1/admin/mail-proxy", { enabled: nextEnabled });
+      if (!r.ok) return showAlert(r.data.error || "Could not update Mobile Mail Relay.", "danger");
+      showAlert("Mobile Mail Relay is now " + (r.data.enabled ? "ENABLED." : "DISABLED."), "secure");
+      loadAdmin();
+    });
+  }
   el("btn-adm-pe-cancel").addEventListener("click", () => {
     editingPermsUid = "";
     el("adm-perms-editor").classList.add("hidden");
