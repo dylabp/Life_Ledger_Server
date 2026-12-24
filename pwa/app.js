@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.0.0";
+  const PWA_VERSION = "5.2.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -6425,40 +6425,54 @@
   function openHunterSheet() {
     const logs = tbl("hunter_logs").slice().reverse();
     const status = readPref("hunter_status", 'Definitely "5 minutes away"');
+    const cLabel = { late: "⏰ Late", spark: "⚡ Spark", electrician: "🔌 Elec.", crashout: "🤬 Crashout", smoke: "🌿 Smoke", party: "🍺 Party", unhinged: "🤪 Unhinged", showed_up: "🏆 Showed" };
     openSheet(`
       <div style="display:flex;justify-content:space-between;align-items:center">
         <h3 style="margin:0">🕵️ Hunter Tracker</h3>
-        <span class="m-pill amber">Joke • Dev</span>
+        <span class="m-pill amber">Lore • Dev</span>
       </div>
       <div class="m-card" style="padding:10px;font-size:12px">
         <div>Status: <strong>${esc(status)}</strong></div>
         <div class="m-muted" style="margin-top:4px">ETA Translator: 5 mins claimed ≈ 27–48 mins IRL</div>
         <div class="m-grid-2" style="margin-top:8px">
-          <button type="button" class="m-btn primary sm" id="m-hun-5">+1 "5 mins away"</button>
-          <button type="button" class="m-btn sm" id="m-hun-show">+1 Showed Up!</button>
+          <button type="button" class="m-btn sm" data-mh-q="late">⏰ "5 min away"</button>
+          <button type="button" class="m-btn sm" data-mh-q="spark">⚡ Spark</button>
+          <button type="button" class="m-btn sm" data-mh-q="electrician">🔌 Electrician</button>
+          <button type="button" class="m-btn sm" data-mh-q="crashout">🤬 Crashout</button>
+          <button type="button" class="m-btn sm" data-mh-q="smoke">🌿 Smoke Sesh</button>
+          <button type="button" class="m-btn sm" data-mh-q="party">🍺 Drinks/Party</button>
+          <button type="button" class="m-btn sm" data-mh-q="unhinged">🤪 Unhinged</button>
+          <button type="button" class="m-btn primary sm" data-mh-q="showed_up">🏆 Showed Up!</button>
         </div>
-        <button type="button" class="m-btn sm" id="m-hun-exc" style="margin-top:6px">🎲 Random Excuse</button>
+        <button type="button" class="m-btn sm" id="m-hun-exc" style="margin-top:6px">🎲 Random Excuse / Quote</button>
         <div class="m-muted" id="m-hun-exc-out" style="margin-top:4px;font-style:italic"></div>
       </div>
-      <div style="max-height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
-        ${logs.slice(0, 15).map((r) => `<div class="m-card" style="padding:8px;font-size:12px"><div><strong>${esc(r.activity)}</strong> ${r.actually_showed ? `<span class="m-pill green">Showed</span>` : `<span class="m-pill red">No-Show</span>`}</div><div class="m-muted">${esc(r.date)} • ${esc(r.location || "Taco Bell?")} • ${esc(r.promised_mins || 5)}m → ${esc(r.actual_delay_mins || 0)}m</div></div>`).join("") || `<div class="m-muted" style="font-size:12px">No sightings yet.</div>`}
+      <div style="max-height:200px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+        ${logs.slice(0, 20).map((r) => `<div class="m-card" style="padding:8px;font-size:12px"><div><strong>${esc(r.activity)}</strong> <span class="m-pill neutral" style="font-size:9px">${esc(cLabel[r.category || "late"] || "⏰ Late")}</span></div><div class="m-muted">${esc(r.date)} • Chaos ${esc(r.chaos_level ?? 5)}/10 • ${esc(r.location || "Taco Bell?")}</div></div>`).join("") || `<div class="m-muted" style="font-size:12px">No lore logged yet.</div>`}
       </div>
       <button type="button" class="m-btn sm" id="m-hun-back">← Dev Mode</button>
     `);
     document.getElementById("m-hun-back").onclick = openDevModeSheet;
-    document.getElementById("m-hun-5").onclick = () => {
-      const arr = ensureTable("hunter_logs");
-      arr.push({ id: nextId(arr), date: todayISO(), activity: 'Claimed "5 minutes away"', location: "Probably Taco Bell", promised_mins: 5, actual_delay_mins: 32, actually_showed: 0 });
-      savePref("hunter_status", 'Definitely "5 minutes away"');
-      markDirty(); toast("Logged certified '5 min' moment!"); openHunterSheet();
+    const QM = {
+      late: ['Claimed "5 minutes away"', "Probably Taco Bell", 5, 32, 0, 4, 'Definitely "5 minutes away"'],
+      spark: ["Spark delivery shift chaos", "Walmart lot", 10, 35, 0, 6, "Doing a Spark Run (Allegedly)"],
+      electrician: ["Electrician school session", "Trade school lab", 5, 20, 1, 5, "In Electrician School (Barely Awake)"],
+      crashout: ["Full crashout / freakout", "Blast zone", 0, 0, 1, 9, "Full Crashout / Freakout Mode"],
+      smoke: ["Smoke sesh / baked", "Couch HQ", 5, 45, 0, 5, "Baked on the Couch"],
+      party: ["Drinks / party mode", "Somewhere loud", 10, 40, 1, 8, "Drinks / Party Mode"],
+      unhinged: ["Unhinged lore moment", "Unknown", 5, 30, 1, 10, "Unhinged Side Quest"],
+      showed_up: ["Actually showed up! (Historic)", "IRL", 5, 5, 1, 1, "Actually On Time (RARE)"],
     };
-    document.getElementById("m-hun-show").onclick = () => {
-      const arr = ensureTable("hunter_logs");
-      arr.push({ id: nextId(arr), date: todayISO(), activity: "Actually showed up! (Historic)", location: "IRL", promised_mins: 5, actual_delay_mins: 5, actually_showed: 1 });
-      savePref("hunter_status", "Actually On Time (RARE)");
-      markDirty(); toast("Historic event recorded!"); openHunterSheet();
-    };
-    const exc = ['"Walking out the door rn"', '"Phone died"', '"Crazy traffic"', '"Grabbing food real quick"', '"Thought we said 8?"'];
+    document.querySelectorAll("[data-mh-q]").forEach((b) => {
+      b.onclick = () => {
+        const k = b.dataset.mhQ; const p = QM[k]; if (!p) return;
+        const arr = ensureTable("hunter_logs");
+        arr.push({ id: nextId(arr), date: todayISO(), activity: p[0], category: k, location: p[1], promised_mins: p[2], actual_delay_mins: p[3], actually_showed: p[4], chaos_level: p[5] });
+        savePref("hunter_status", p[6]);
+        markDirty(); toast(`Logged: ${p[0]}`); openHunterSheet();
+      };
+    });
+    const exc = ['"Walking out the door rn"', '"Spark sent me 20 miles for $9"', '"Tripped the breaker in class"', '"Phone died"', '"Just one drink bro"', '"Forgot what day it was"', '"Thought we said 8?"'];
     document.getElementById("m-hun-exc").onclick = () => { document.getElementById("m-hun-exc-out").textContent = exc[Math.floor(Math.random() * exc.length)]; };
   }
 

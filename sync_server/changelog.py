@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.1.1",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.1.1 — Bundle Mobile PWA v5.2.0 (Expanded Hunter Tracker)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v5.2.0 (/m/) with the expanded 8-category Hunter Tracker sheet (Spark, Electrician School, Crashout, Smoke Sesh, Drinks/Party, Unhinged Lore, Late, Showed Up) and chaos rating.",
+        ],
+    },
+    {
         "version": "3.1.0",
         "date": "2026-12-23",
         "channel": "release",
