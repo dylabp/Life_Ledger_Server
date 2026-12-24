@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.9.0";
+  const PWA_VERSION = "6.9.1";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -161,7 +161,7 @@
     const { theme: valid, mode } = resolveMobileThemeMode(themeKey, modeOverride || savedMode);
     document.documentElement.setAttribute("data-theme", valid);
     document.documentElement.setAttribute("data-mode", mode);
-    if (typeof state === "object" && state) state.themeMode = mode;
+    try { if (typeof state === "object" && state) state.themeMode = mode; } catch {}
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       let tcol = mode === "light" ? "#f4f6f9" : "#0b0f14";

@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.9.1",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Hotfix v4.9.1 — Bundle Mobile PWA v6.9.1 (Startup Hang Fix)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.9.1 (/m/) fixing the applyTheme() Temporal Dead Zone boot crash that stalled the app on 'Loading LifeLedger…'.",
+            "Paired with Finance_manager v6.9.1.",
+        ],
+    },
+    {
         "version": "4.9.0",
         "date": "2026-12-23",
         "channel": "release",
