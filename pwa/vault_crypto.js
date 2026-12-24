@@ -141,6 +141,80 @@
     };
   }
 
+  async function setupWithAccountKey(cryptoKey, options = {}) {
+    if (!isSupported()) throw new Error("Web Crypto API is unavailable in this browser context.");
+    if (!cryptoKey) throw new Error("Online Account vault key is locked. Unlock your Online Account first.");
+    const enc = new TextEncoder();
+    const verifier = await encryptBytesWithKey(cryptoKey, enc.encode(VERIFIER_MAGIC));
+    const uid = options.user_id != null ? String(options.user_id) : "local";
+    _key = cryptoKey;
+    _secretKind = "account_dek";
+    _iterations = 0;
+    return {
+      kdf_alg: "ACCOUNT-DEK-AES-GCM",
+      kdf_iterations: 0,
+      kdf_salt: `account_dek:${uid}`,
+      verifier_iv: verifier.iv,
+      verifier_ct: verifier.data_ct,
+      secret_kind: "account_dek",
+      auto_lock_mins: Number(options.auto_lock_mins ?? 15),
+      hint: String(options.hint || "").trim(),
+    };
+  }
+
+  async function unlockWithAccountKey(cryptoKey, config) {
+    if (!isSupported()) throw new Error("Web Crypto API is unavailable in this browser context.");
+    if (!cryptoKey) throw new Error("Online Account vault key is locked.");
+    if (!config || !config.verifier_iv || !config.verifier_ct) throw new Error("Vault configuration is missing.");
+    let plain;
+    try {
+      plain = await decryptBytesWithKey(cryptoKey, config.verifier_iv, config.verifier_ct);
+    } catch {
+      throw new Error("Online Account key did not match this Vault. Unlock the linked account first.");
+    }
+    if (new TextDecoder().decode(plain) !== VERIFIER_MAGIC) {
+      throw new Error("Online Account key did not match this Vault.");
+    }
+    _key = cryptoKey;
+    _secretKind = "account_dek";
+    _iterations = 0;
+    return true;
+  }
+
+  async function prepareRekeyWithAccountKey(cryptoKey, newHint, decryptedItems, decryptedFiles, meta = {}) {
+    if (!isUnlocked()) throw new Error("Unlock the vault before changing your lock.");
+    if (!cryptoKey) throw new Error("Online Account vault key is locked.");
+    const verifier = await encryptBytesWithKey(cryptoKey, new TextEncoder().encode(VERIFIER_MAGIC));
+    const uid = meta && meta.user_id != null ? String(meta.user_id) : "local";
+    const items = [];
+    for (const it of decryptedItems || []) {
+      const enc = await encryptJson(it.payload, cryptoKey);
+      items.push({ id: it.id, iv: enc.iv, ciphertext: enc.ciphertext });
+    }
+    const files = [];
+    for (const fl of decryptedFiles || []) {
+      const enc = await encryptBytes(fl.bytes, cryptoKey);
+      files.push({ id: fl.id, iv: enc.iv, data_ct: enc.data_ct });
+    }
+    return {
+      newKey: cryptoKey,
+      newKind: "account_dek",
+      payload: {
+        config: {
+          kdf_alg: "ACCOUNT-DEK-AES-GCM",
+          kdf_iterations: 0,
+          kdf_salt: `account_dek:${uid}`,
+          verifier_iv: verifier.iv,
+          verifier_ct: verifier.data_ct,
+          secret_kind: "account_dek",
+          hint: String(newHint || "").trim(),
+        },
+        items,
+        files,
+      },
+    };
+  }
+
   async function setup(secret, options = {}) {
     if (!isSupported()) throw new Error("Web Crypto API is unavailable in this browser context.");
     const s = String(secret || "");
@@ -594,7 +668,9 @@
     isSupported,
     classifySecret,
     setup,
+    setupWithAccountKey,
     unlock,
+    unlockWithAccountKey,
     lock,
     isUnlocked,
     getInfo,
@@ -608,6 +684,7 @@
     deriveLockdownKey,
     decryptLockdownWithKey,
     prepareRekey,
+    prepareRekeyWithAccountKey,
     applyRekeyedKey,
     generatePassword,
     scorePassword,

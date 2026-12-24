@@ -341,9 +341,9 @@
       outAlg = "PBKDF2-HKDF-SHA256";
       outWrap = await wrapDekBytes(dekRaw, newVaultKey);
     } else {
-      if (!newPassphrase || String(newPassphrase).length < 10) {
+      if (!newPassphrase || String(newPassphrase).length < 4) {
         dekRaw.fill(0);
-        throw new Error("New Master Passkey must be at least 10 characters.");
+        throw new Error("New Master Passkey / PIN must be at least 4 characters.");
       }
       outSalt = bytesToB64(randomBytes(16));
       outIters = PBKDF2_ITERS;
@@ -370,8 +370,8 @@
   }
 
   async function createKeystore(passphrase, userId, recoveryKeyInput) {
-    if (!passphrase || String(passphrase).length < 10) {
-      throw new Error("Sync encryption passphrase must be at least 10 characters.");
+    if (!passphrase || String(passphrase).length < 4) {
+      throw new Error("Sync encryption passphrase / PIN must be at least 4 characters.");
     }
     const recDisplay = recoveryKeyInput ? String(recoveryKeyInput).trim() : generateRecoveryKey32();
     const recKey = normalizeRecoveryKey(recDisplay);
@@ -429,8 +429,8 @@
   }
 
   async function recoverAndRewrap(recoveryKey, newPassphrase, keystore, userId) {
-    if (!newPassphrase || String(newPassphrase).length < 10) {
-      throw new Error("New sync encryption passphrase must be at least 10 characters.");
+    if (!newPassphrase || String(newPassphrase).length < 4) {
+      throw new Error("New sync encryption passphrase / PIN must be at least 4 characters.");
     }
     const recNorm = normalizeRecoveryKey(recoveryKey);
     if (!recNorm) throw new Error("Please enter your 32-character Recovery Key (or legacy 24-word phrase).");
@@ -465,8 +465,8 @@
   }
 
   async function changePassphrase(currentPassphrase, newPassphrase, keystore, userId) {
-    if (!newPassphrase || String(newPassphrase).length < 10) {
-      throw new Error("New sync encryption passphrase must be at least 10 characters.");
+    if (!newPassphrase || String(newPassphrase).length < 4) {
+      throw new Error("New sync encryption passphrase / PIN must be at least 4 characters.");
     }
     const oldKek = await deriveKek(String(currentPassphrase || ""), keystore.kdf_salt, keystore.kdf_iterations);
     let dekRaw;

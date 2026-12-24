@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.6.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.6.0 — Bundle Mobile PWA v6.6.0 (Vault Account Linking & Short PINs)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.6.0 (/m/) allowing Safe & Password Vault to link directly to your Online Account key (no separate Vault password) and allowing 4+ char short PINs with fair offline brute-force warnings.",
+            "Paired with Finance_manager v6.6.0.",
+        ],
+    },
+    {
         "version": "4.5.0",
         "date": "2026-12-23",
         "channel": "release",

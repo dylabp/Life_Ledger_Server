@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.5.0";
+  const PWA_VERSION = "6.6.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1632,7 +1632,7 @@
           <div class="m-field"><label>Confirm New Password</label><input class="m-input" type="password" name="new_password_confirm" required minlength="8" autocomplete="new-password" /></div>
         ` : `
           <div class="m-field"><label>New Login Password (min 8 chars)</label><input class="m-input" type="password" name="new_password" required minlength="8" autocomplete="new-password" /></div>
-          <div class="m-field"><label>New Master Passphrase (min 10 chars)</label><input class="m-input" type="password" name="new_passkey" required minlength="10" autocomplete="new-password" /></div>
+          <div class="m-field"><label>New Master Passphrase / PIN (10+ rec, 4+ min)</label><input class="m-input" type="password" name="new_passkey" required minlength="4" autocomplete="new-password" /></div>
         `}
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="m-swmode-cancel">Cancel</button>
@@ -5519,41 +5519,74 @@
     return miss;
   }
 
+  function confirmMobileShortPin(secret, label = "this lock") {
+    const s = String(secret || "");
+    const digitsOnly = /^\d+$/.test(s);
+    if (s.length < 8 || (digitsOnly && s.length < 10)) {
+      return confirm(`⚠ Short PIN Warning (${s.length} chars)\n\nA short ${digitsOnly ? "PIN" : "passphrase"} for ${label} is still encrypted with AES-256-GCM, but anyone who copies your database can brute-force it offline.\n\nLink to your Online Account key or use 10+ chars for strong security. Continue anyway?`);
+    }
+    return true;
+  }
+
   function openVaultSheet(initialScope = "password") {
     if (!VaultCrypto) { toast("Vault crypto module missing — reload app.", true); return; }
     const cfgs = tbl("vault_config");
     const cfg = cfgs[0] || null;
+    const acctHandle = Crypto && Crypto.getRuntimeKey ? Crypto.getRuntimeKey() : null;
     if (!cfg || !cfg.kdf_salt) {
+      const hasAcct = Boolean(acctHandle && acctHandle.dek);
       openSheet(`
-        <h3>🔐 Set Up Safe &amp; Vault on Phone</h3>
-        <div class="m-muted" style="font-size:12.5px">No PC app needed! Create your separate <strong>Vault passphrase</strong> (AES-256-GCM • PBKDF2-SHA256) to encrypt passwords, warranties &amp; private docs right on this phone. It is synced strictly encrypted.</div>
-        <div class="m-banner warn" style="font-size:11.5px">Use a strong passphrase you will remember (10+ characters recommended). We cannot recover a forgotten Vault passphrase.</div>
+        <h3>🔐 Set Up Safe &amp; Vault</h3>
+        <div class="m-muted" style="font-size:12px">Protects passwords, warranties &amp; private docs with AES-256-GCM. Synced strictly encrypted.</div>
         <div id="mv-setup-err" class="m-banner err hidden"></div>
         <form id="mv-setup-form" style="display:flex;flex-direction:column;gap:9px">
-          <div class="m-field"><label>Vault Master Passphrase (or 6+ digit PIN)</label><input class="m-input" type="password" name="secret" required minlength="4" autocomplete="new-password" placeholder="At least 10 chars recommended" /></div>
-          <div class="m-field"><label>Confirm Passphrase</label><input class="m-input" type="password" name="confirm" required minlength="4" autocomplete="new-password" placeholder="Repeat passphrase" /></div>
-          <div class="m-field"><label>Hint (optional — stored unencrypted inside synced vault config)</label><input class="m-input" name="hint" placeholder="Optional memory hint" /></div>
+          ${hasAcct ? `
+            <div style="background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.35);border-radius:10px;padding:9px 10px;display:flex;flex-direction:column;gap:6px;font-size:12.5px">
+              <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px"><input type="radio" name="key_source" value="account_dek" checked /><span><strong>🔗 Link to Online Account Key</strong> (no separate password!)</span></label>
+              <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px"><input type="radio" name="key_source" value="passphrase" /><span><strong>🔑 Separate Passphrase or 4+ digit PIN</strong></span></label>
+            </div>
+          ` : `<input type="hidden" name="key_source" value="passphrase" />`}
+          <div class="m-field ${hasAcct ? "hidden" : ""}" id="mv-sec-wrap"><label>Vault Passphrase (10+ rec) or Short PIN (4+ chars)</label><input class="m-input" type="password" name="secret" id="mv-sec-inp" ${hasAcct ? "" : "required"} minlength="4" autocomplete="new-password" placeholder="4+ digit PIN allowed w/ warning" /></div>
+          <div class="m-field ${hasAcct ? "hidden" : ""}" id="mv-con-wrap"><label>Confirm Passphrase / PIN</label><input class="m-input" type="password" name="confirm" id="mv-con-inp" ${hasAcct ? "" : "required"} minlength="4" autocomplete="new-password" placeholder="Repeat secret" /></div>
+          <div class="m-field"><label>Hint (optional — stored unencrypted)</label><input class="m-input" name="hint" placeholder="Optional memory hint" /></div>
           <div class="m-btn-row">
             <button type="button" class="m-btn" id="mv-close-empty">Cancel</button>
             <button type="submit" class="m-btn primary" id="mv-setup-btn">Create Vault</button>
           </div>
         </form>
       `);
+      const sForm = document.getElementById("mv-setup-form");
+      sForm.querySelectorAll('input[name="key_source"]').forEach((r) => {
+        r.onchange = () => {
+          const useAcct = sForm.querySelector('input[name="key_source"]:checked')?.value === "account_dek";
+          document.getElementById("mv-sec-wrap").classList.toggle("hidden", useAcct);
+          document.getElementById("mv-con-wrap").classList.toggle("hidden", useAcct);
+          document.getElementById("mv-sec-inp").required = !useAcct;
+          document.getElementById("mv-con-inp").required = !useAcct;
+        };
+      });
       document.getElementById("mv-close-empty").onclick = closeSheet;
-      document.getElementById("mv-setup-form").onsubmit = async (e) => {
+      sForm.onsubmit = async (e) => {
         e.preventDefault();
         const errBox = document.getElementById("mv-setup-err");
-        const s1 = e.target.secret.value;
-        const s2 = e.target.confirm.value;
+        const checkedSrc = sForm.querySelector('input[name="key_source"]:checked');
+        const useAcct = checkedSrc ? checkedSrc.value === "account_dek" : false;
         const hint = e.target.hint.value.trim();
-        if (s1 !== s2) { errBox.textContent = "Passphrases do not match."; errBox.classList.remove("hidden"); return; }
+        if (!useAcct) {
+          const s1 = e.target.secret.value;
+          const s2 = e.target.confirm.value;
+          if (s1 !== s2) { errBox.textContent = "Passphrases / PINs do not match."; errBox.classList.remove("hidden"); return; }
+          if (!confirmMobileShortPin(s1, "Safe & Password Vault")) return;
+        }
         const btn = document.getElementById("mv-setup-btn");
-        btn.disabled = true; btn.textContent = "Creating…";
+        btn.disabled = true; btn.textContent = useAcct ? "Linking…" : "Creating…";
         try {
-          const newCfg = await VaultCrypto.setup(s1, { hint });
+          const newCfg = useAcct
+            ? await VaultCrypto.setupWithAccountKey(acctHandle.dek, { hint, user_id: acctHandle.user_id })
+            : await VaultCrypto.setup(e.target.secret.value, { hint });
           const cfgArr = ensureTable("vault_config");
           cfgArr.splice(0, cfgArr.length, { id: 1, ...newCfg, created_at: new Date().toISOString() });
-          await commitLocalEdit("Safe & Vault created on phone 🔐");
+          await commitLocalEdit(useAcct ? "Vault linked to Online Account key 🔗" : "Safe & Vault created on phone 🔐");
           openVaultSheet(initialScope);
         } catch (err) {
           errBox.textContent = (err && err.message) || "Could not create Vault.";
@@ -5569,6 +5602,19 @@
     const revealedIds = new Set();
 
     const renderVaultUnlock = (errMsg = "") => {
+      if (cfg.secret_kind === "account_dek") {
+        const handle = Crypto && Crypto.getRuntimeKey ? Crypto.getRuntimeKey() : null;
+        if (handle && handle.dek && VaultCrypto.unlockWithAccountKey) {
+          VaultCrypto.unlockWithAccountKey(handle.dek, cfg).then(() => renderVaultList()).catch((err) => {
+            openSheet(`<h3>🔐 Vault Linked to Account</h3><div class="m-banner err">${esc(err.message || "Could not unlock with account key.")}</div><button type="button" class="m-btn" id="mv-unlock-cancel">Close</button>`);
+            document.getElementById("mv-unlock-cancel").onclick = closeSheet;
+          });
+          return;
+        }
+        openSheet(`<h3>🔐 Vault Linked to Account</h3><div class="m-muted" style="font-size:12.5px">This Vault is linked to your Online Account key. Unlock your Online Account first, then reopen Vault.</div><button type="button" class="m-btn primary" id="mv-unlock-cancel">OK</button>`);
+        document.getElementById("mv-unlock-cancel").onclick = closeSheet;
+        return;
+      }
       const isPin = cfg.secret_kind === "pin";
       openSheet(`
         <h3>🔐 Unlock Safe &amp; Vault</h3>
