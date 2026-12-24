@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.10.1";
+  const PWA_VERSION = "6.11.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -3560,12 +3560,26 @@
       toast(title + ": " + body);
       return false;
     }
+    const navTarget = String(opts.nav || "");
+    const notifOpts = {
+      body,
+      icon: "/m/apple-touch-icon.png",
+      badge: "/m/apple-touch-icon.png",
+      tag: isCrit ? "ll-sec" : `ll-${cat}`,
+      renotify: Boolean(opts.force || isCrit || isMed),
+      data: { tab: navTarget, url: navTarget ? `/m/#tab=${encodeURIComponent(navTarget)}` : "/m/" },
+    };
     try {
-      if (state.swReg && state.swReg.showNotification) {
-        await state.swReg.showNotification(title, { body, icon: "/m/apple-touch-icon.png", badge: "/m/apple-touch-icon.png", tag: isCrit ? "ll-sec" : `ll-${cat}` });
+      let reg = state.swReg;
+      if ((!reg || !reg.showNotification) && navigator.serviceWorker && navigator.serviceWorker.ready) {
+        try { reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 1500))]); } catch {}
+      }
+      if (reg && typeof reg.showNotification === "function") {
+        await reg.showNotification(title, notifOpts);
       } else {
         new Notification(title, { body, icon: "/m/apple-touch-icon.png" });
       }
+      if (opts.force) toast(title + ": " + body);
       return true;
     } catch {
       toast(title + ": " + body);
@@ -3624,10 +3638,13 @@
   }
 
   function checkScheduledMobileReminders() {
-    if (readPref("notif_enabled", "0") !== "1") return;
+    if (readPref("notif_enabled", "1") !== "1") return;
     const fCfg = getFocusLevelCfg();
     if (fCfg.level === 1) return; // Silent / Minimal — never fire proactive notifications
-    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    const hasOsPerm = ("Notification" in window) && Notification.permission === "granted";
+    const delivery = readPref("notif_delivery", "both");
+    // Even if OS permission isn't granted yet, still log to Inbox & show in-app banners when delivery allows
+    if (!hasOsPerm && delivery === "push") return;
     const now = new Date();
     const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     const td = todayISO();
@@ -6464,6 +6481,34 @@
             <button type="button" class="m-btn sm" id="btn-bak-snooze">Later (14d)</button>
           </div>
           <button type="button" class="m-btn sm" id="btn-bak-mute" style="min-height:30px;padding:3px 10px;font-size:11.5px;background:transparent;border-color:transparent;color:var(--text-muted)">Don't show again (re-enable in Settings)</button>
+        </div>`;
+      })()}
+
+      ${(() => {
+        if (readPref("notif_enabled", "1") !== "1") return "";
+        if (readPref("notif_prompt_dismissed", "0") === "1") return "";
+        const supported = ("Notification" in window) && typeof Notification.requestPermission === "function";
+        const perm = supported ? Notification.permission : "unsupported";
+        if (perm === "granted") return "";
+        const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || "") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        const standalone = isStandaloneIOS();
+        const isDenied = perm === "denied";
+        const needsHomeScreen = isIOS && !standalone && !supported;
+        return `<div class="m-card" style="border-left:4px solid var(--blue);gap:8px;padding:12px 14px">
+          <div class="m-card-title"><span>🔔 Turn On Mobile Notifications</span><span class="m-pill ${isDenied ? "red" : "blue"}">${isDenied ? "Blocked" : needsHomeScreen ? "Add to Home" : "Recommended"}</span></div>
+          <div class="m-row-sub">${
+            isDenied
+              ? "Notifications are blocked in your browser/OS. On iPhone open <strong>Settings → Notifications → LifeLedger → Allow Notifications</strong>."
+              : needsHomeScreen
+              ? "On iPhone, Apple requires adding LifeLedger to your Home Screen first (<strong>Share → Add to Home Screen</strong>, iOS 16.4+) to unlock push alerts. You can also export native <strong>iPhone Alarms (.ics)</strong> right now!"
+              : "Get instant reminders for daily check-ins, meds, bills due, gig logs, assignments &amp; security alerts."
+          }</div>
+          <div class="m-btn-row" style="flex-wrap:wrap">
+            ${(!isDenied && !needsHomeScreen && supported) ? `<button type="button" class="m-btn primary sm" id="btn-m-notif-enable">🔔 Enable Notifications</button>` : ""}
+            <button type="button" class="m-btn sm" id="btn-today-notif-ics">📅 iPhone Alarms (.ics)</button>
+            <button type="button" class="m-btn sm" data-more-sub="checkin_notif">⚙ Alert Settings</button>
+            <button type="button" class="m-btn sm" id="btn-today-notif-dismiss" style="background:transparent;border-color:transparent;color:var(--text-muted)">Not now</button>
+          </div>
         </div>`;
       })()}
 
@@ -9397,13 +9442,19 @@
             <button type="submit" class="m-btn primary sm">Save Check-In Settings</button>
           </form>
         </div>
-        <div class="m-card">
-          <div class="m-card-title"><span>🔔 Mobile &amp; iOS Notifications</span><span class="m-pill ${notifPerm === "granted" ? "green" : "neutral"}">${esc(notifPerm)}</span></div>
-          <div class="m-row-sub">Browser alerts work in iOS 16.4+ Home Screen PWAs while active/open. For <strong>guaranteed Lock Screen &amp; Apple Watch alerts</strong> even when the app is closed (no VAPID push server required), tap <strong>Export iPhone Alarms (.ics)</strong> below!</div>
-          <div class="m-btn-row">
-            <button type="button" class="m-btn primary sm" id="btn-m-notif-enable">${notifPerm === "granted" ? "Notifications Ready ✓" : "Enable Alerts"}</button>
+        <div class="m-card" style="border-left:4px solid var(--blue)">
+          <div class="m-card-title"><span>🔔 Mobile &amp; iOS Notifications</span><span class="m-pill ${notifPerm === "granted" ? "green" : notifPerm === "denied" ? "red" : "amber"}">${esc(notifPerm)}</span></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11px">
+            <span class="m-pill ${isStandaloneIOS() ? "green" : "neutral"}">Home Screen: ${isStandaloneIOS() ? "Yes ✓" : "Browser Tab"}</span>
+            <span class="m-pill ${state.swReg ? "green" : "neutral"}">SW: ${state.swReg ? "Ready ✓" : "Loading"}</span>
+            <span class="m-pill ${readPref("notif_enabled", "1") === "1" ? "green" : "neutral"}">Alerts: ${readPref("notif_enabled", "1") === "1" ? "ON (Default)" : "OFF"}</span>
+          </div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="notif_enabled" ${readPref("notif_enabled", "1") === "1" ? "checked" : ""} /><span><strong>Enable Mobile Notifications</strong> (Inbox, haptics &amp; reminders — ON by default)</span></label>
+          <div class="m-row-sub">Browser push works in iOS 16.4+ Home Screen PWAs while active/open. For <strong>guaranteed Lock Screen &amp; Apple Watch alerts</strong> even when the app is completely closed (Apple freezes background JS timers), tap <strong>Export iPhone Alarms (.ics)</strong> below!</div>
+          <div class="m-btn-row" style="flex-wrap:wrap">
+            <button type="button" class="m-btn primary sm" id="btn-m-notif-enable">${notifPerm === "granted" ? "iOS Permission Granted ✓" : "🔔 Allow iOS Notifications"}</button>
             <button type="button" class="m-btn sm" id="btn-m-notif-inbox">📬 Inbox (${getUnreadNotifCount()})</button>
-            <button type="button" class="m-btn sm" id="btn-m-notif-test">🔔 Test</button>
+            <button type="button" class="m-btn sm" id="btn-m-notif-test">🔔 Test Alert</button>
           </div>
           <div class="m-grid-2">
             <div class="m-field"><label>Delivery Style</label>
@@ -11790,18 +11841,29 @@
       if (target.closest("#btn-m-notif-enable")) {
         (async () => {
           try {
+            savePref("notif_enabled", "1");
             if (!("Notification" in window) || typeof Notification.requestPermission !== "function") {
-              toast("Add to iPhone Home Screen (iOS 16.4+) or use .ics alarms below.", true);
+              toast("On iPhone, add to Home Screen (iOS 16.4+) first — or use .ics alarms!", true);
               return;
             }
             const perm = await Notification.requestPermission();
-            savePref("notif_enabled", perm === "granted" ? "1" : "0");
-            toast(perm === "granted" ? "Notifications enabled! 🔔" : "Permission denied — use .ics alarms below.");
+            savePref("notif_enabled", "1");
+            savePref("notif_prompt_dismissed", perm === "granted" ? "1" : "0");
+            if (perm === "granted") {
+              toast("iOS Notifications enabled! Sending test alert… 🔔");
+              await sendMobileNotification("LifeLedger Notifications Live! 🎉", "You'll now receive check-in, med, bill & security alerts right here.", { force: true, category: "test", nav: "checkin" });
+            } else if (perm === "denied") {
+              toast("Blocked by iOS. Allow in Settings → Notifications → LifeLedger, or export .ics alarms.", true);
+            } else {
+              toast("In-app alerts & inbox stay ON — tap Allow anytime for iOS banners.");
+            }
             render();
           } catch { toast("Notifications unavailable here — use .ics alarms below.", true); }
         })();
         return;
       }
+      if (target.closest("#btn-today-notif-dismiss")) { savePref("notif_prompt_dismissed", "1"); render(); return; }
+      if (target.closest("#btn-today-notif-ics")) { exportCheckinIcsAlarms(); return; }
       if (target.closest("#btn-hdr-notif")) { openMobileNotifCenter(); return; }
       if (target.closest("#btn-m-notif-inbox")) { openMobileNotifCenter(); return; }
       const openGigBtn = target.closest("[data-open-gig-log]");
@@ -13342,7 +13404,12 @@
           if (hasBioScope("whole_app") && !state.bioUnlocked) { state.screen = "bio"; render(); return; }
           const prefDefTab = readPref("default_tab", "");
           if (prefDefTab && !isTabDisabled(prefDefTab)) state.tab = prefDefTab;
+          try {
+            const hMatch = String(window.location.hash || "").match(/#tab=([a-z0-9_]+)/i);
+            if (hMatch && hMatch[1] && !isTabDisabled(hMatch[1])) state.tab = hMatch[1];
+          } catch {}
           state.screen = "app"; render();
+          setTimeout(() => checkScheduledMobileReminders(), 1200);
           if (navigator.onLine) {
             pullLatestFromServer({ silent: true }); fetchDevices(); pollServerNotifications(); refreshMobileAuthRole();
             if (state.serverHealth && state.serverHealth.pwa_version && state.serverHealth.pwa_version !== PWA_VERSION) {
@@ -13374,6 +13441,16 @@
       checkScheduledMobileReminders();
     }
   });
+  if (navigator.serviceWorker && typeof navigator.serviceWorker.addEventListener === "function") {
+    navigator.serviceWorker.addEventListener("message", (ev) => {
+      const msg = ev && ev.data;
+      if (msg && msg.type === "ll-open-tab" && msg.tab && !isTabDisabled(msg.tab)) {
+        state.tab = String(msg.tab);
+        state.moreSub = "";
+        if (state.screen === "app") render();
+      }
+    });
+  }
   window.addEventListener("online", () => { if (state.screen === "app") syncNow().catch(() => {}); });
   boot();
 })();

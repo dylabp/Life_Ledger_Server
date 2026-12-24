@@ -1,4 +1,4 @@
-const PWA_VERSION = "6.10.1";
+const PWA_VERSION = "6.11.0";
 const CACHE_NAME = "lifeledger-mobile-" + PWA_VERSION;
 const SHELL_ASSETS = [
   "/m/",
@@ -102,11 +102,18 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || "/m/";
+  const data = (event.notification && event.notification.data) || {};
+  const tab = data.tab || "";
+  const targetUrl = data.url || (tab ? `/m/#tab=${encodeURIComponent(tab)}` : "/m/");
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((winList) => {
       for (const client of winList) {
-        if (client.url.includes("/m/") && "focus" in client) return client.focus();
+        if (client.url.includes("/m/") && "focus" in client) {
+          if (tab && typeof client.postMessage === "function") {
+            try { client.postMessage({ type: "ll-open-tab", tab }); } catch {}
+          }
+          return client.focus();
+        }
       }
       if (clients.openWindow) return clients.openWindow(targetUrl);
     })

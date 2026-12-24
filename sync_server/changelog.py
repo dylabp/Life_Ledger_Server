@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.11.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v4.11.0 — Bundle Mobile PWA v6.11.0 (iOS Notifications ON by Default & Deep-Linking)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v6.11.0 (/m/) with Mobile Notifications ON by default, Today tab iOS setup card, Service Worker ready fallback, live iOS diagnostics, and tap-to-open tab deep-linking.",
+            "Paired with Finance_manager v6.11.0.",
+        ],
+    },
+    {
         "version": "4.10.1",
         "date": "2026-12-23",
         "channel": "release",
