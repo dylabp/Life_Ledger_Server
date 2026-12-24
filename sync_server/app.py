@@ -262,6 +262,7 @@ from . import mailer
 from . import mail_proxy
 from . import plaid_proxy
 from . import totp as totp_mod
+from . import webpush as webpush_mod
 from .teller_proxy import forward_teller_request, get_proxy_env_config, get_public_proxy_info
 from .db import (
     DEFAULT_MAX_BACKUPS,
@@ -430,6 +431,23 @@ def make_handler(
     req_logs: deque[dict[str, Any]] = deque(maxlen=500)
     req_log_lock = threading.Lock()
     PROBE_PATTERNS = ("/.env", "/wp-admin", "/wp-login", "/phpmyadmin", "/.git", "/etc/passwd", "/cgi-bin", "/actuator", "/config.json", "..", "\\", "%2e%2e", "%00", ".sqlite", ".db")
+
+    def _on_notif_created(created: dict[str, Any]) -> None:
+        aud = str(created.get("audience") or "admins").lower()
+        target_uid = created.get("target_user_id")
+        sev = str(created.get("severity") or "info").lower()
+        cat = str(created.get("category") or "system").lower()
+        payload = {
+            "title": str(created.get("title") or "LifeLedger Alert")[:80],
+            "body": str(created.get("message") or "Open LifeLedger to view.")[:200],
+            "tab": "checkin" if aud == "all" else "more",
+            "url": "/m/",
+            "tag": "ll-sec" if sev in ("security", "critical") else f"ll-{cat}",
+            "renotify": True,
+        }
+        webpush_mod.dispatch_push_async(store, aud, payload, user_id=int(target_uid) if target_uid is not None else None)
+
+    store.on_notification_created = _on_notif_created
 
     def _classify_flag(path_s: str, status_code: int) -> tuple[str, str]:
         pl = (path_s or "").lower()
@@ -1441,6 +1459,24 @@ def make_handler(
                     self._send_json({"notifications": store.list_notifications_for_user(conn, sess["user_id"], sess["role"])})
                     return
 
+                if path == "/sync/v1/push/status":
+                    sess = None
+                    auth_hdr = str(self.headers.get("Authorization") or "")
+                    if auth_hdr.startswith("Bearer "):
+                        raw_tok = auth_hdr[7:].strip()
+                        if raw_tok:
+                            trow = conn.execute(
+                                """SELECT s.user_id, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+                                   WHERE s.token_hash = ? AND s.revoked_at = '' AND s.expires_at >= ? AND u.status = 'approved'""",
+                                (hash_token(raw_tok), now_iso()),
+                            ).fetchone()
+                            if trow:
+                                sess = dict(trow)
+                    st = webpush_mod.get_status(conn, store.data_dir, user_id=sess["user_id"] if sess else None)
+                    st["subscribed"] = bool(st.get("user_subscription_count", 0) > 0) if sess else False
+                    self._send_json(st)
+                    return
+
                 if path == "/sync/v1/admin/notifications":
                     adm = self._require_admin(conn)
                     if not adm:
@@ -1448,6 +1484,7 @@ def make_handler(
                     self._send_json({
                         "notifications": store.list_all_notifications_admin(conn),
                         "settings": store.get_notif_settings(conn),
+                        "webpush": webpush_mod.get_status(conn, store.data_dir, user_id=adm["user_id"]),
                     })
                     return
 
@@ -2778,6 +2815,61 @@ def make_handler(
                         "settings": store.get_auto_backup_settings(conn),
                         "backups": store.list_server_backups(),
                     })
+                    return
+
+                if path == "/sync/v1/push/subscribe":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    sub = body.get("subscription") if isinstance(body.get("subscription"), dict) else body
+                    ua = str(self.headers.get("User-Agent") or body.get("user_agent") or "")
+                    try:
+                        saved = webpush_mod.save_subscription(conn, sess["user_id"], sub, ua)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "push_subscribed", sess["user_id"], sess["user_id"], f"subs={webpush_mod.count_subscriptions(conn, sess['user_id'])}")
+                    st = webpush_mod.get_status(conn, store.data_dir, user_id=sess["user_id"])
+                    st["subscribed"] = bool(st.get("user_subscription_count", 0) > 0)
+                    self._send_json({"ok": True, "subscription_id": saved.get("id"), "status": st})
+                    return
+
+                if path == "/sync/v1/push/unsubscribe":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    ep = str(body.get("endpoint") or "")
+                    removed = webpush_mod.delete_subscription(conn, sess["user_id"], ep)
+                    st = webpush_mod.get_status(conn, store.data_dir, user_id=sess["user_id"])
+                    st["subscribed"] = bool(st.get("user_subscription_count", 0) > 0)
+                    self._send_json({"ok": True, "removed": removed, "status": st})
+                    return
+
+                if path == "/sync/v1/push/test":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not webpush_mod.is_installed():
+                        self._send_json(
+                            {
+                                "ok": False,
+                                "sent": 0,
+                                "error": "Optional package 'pywebpush' is not installed on this server yet.",
+                                "install_hint": "Run ./install-server.sh (or install-server.bat / pip install -r requirements.txt) and restart.",
+                            },
+                            503,
+                        )
+                        return
+                    payload = {
+                        "title": str(body.get("title") or "LifeLedger Closed-App Push Test 🔔")[:80],
+                        "body": str(body.get("body") or "If you see this with LifeLedger closed, iOS Web Push is LIVE! 🎉")[:200],
+                        "tab": "checkin",
+                        "url": "/m/#tab=checkin",
+                        "tag": "ll-test",
+                        "renotify": True,
+                    }
+                    res = webpush_mod.send_push_to_user(conn, store.data_dir, sess["user_id"], payload)
+                    self._send_json(res, 200 if res.get("ok") else 400)
                     return
 
                 # --- ADMIN ACTIONS (ACCOUNT & SESSION MANAGEMENT ONLY) ---

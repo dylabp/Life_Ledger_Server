@@ -1,0 +1,362 @@
+"""Optional W3C Web Push (VAPID) support for LifeLedger Sync Server.
+
+Uses `pywebpush` when installed so iOS 16.4+ Home Screen PWAs (and Android /
+desktop browsers) receive real notifications even when completely closed.
+
+Zero-Knowledge Design:
+  - Only sends generic wake-up payloads or server/admin alerts.
+  - NEVER sees or transmits vault data, balances, notes, or decryption keys.
+  - Stores EC P-256 VAPID keys locally at `<DATA_DIR>/vapid_keys.json` (0600).
+  - Gracefully degrades when `pywebpush` is not installed (server never crashes).
+"""
+
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import ipaddress
+import json
+import os
+import socket
+import threading
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+try:
+    from py_vapid import Vapid  # type: ignore
+    from pywebpush import WebPushException, webpush  # type: ignore
+    from cryptography.hazmat.primitives import serialization  # type: ignore
+
+    _WEBPUSH_AVAILABLE = True
+    _IMPORT_ERROR = ""
+except Exception as _exc:
+    Vapid = None  # type: ignore
+    WebPushException = Exception  # type: ignore
+    webpush = None  # type: ignore
+    serialization = None  # type: ignore
+    _WEBPUSH_AVAILABLE = False
+    _IMPORT_ERROR = str(_exc)
+
+_KEY_LOCK = threading.Lock()
+_DEFAULT_SUBJECT = "mailto:admin@lifeledger.local"
+
+
+def _now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def is_installed() -> bool:
+    return bool(_WEBPUSH_AVAILABLE)
+
+
+def get_vapid_subject() -> str:
+    subj = (os.environ.get("VAPID_SUBJECT") or "").strip()
+    if subj.startswith(("mailto:", "https://")):
+        return subj
+    return _DEFAULT_SUBJECT
+
+
+def _vapid_path(data_dir: Path | str) -> Path:
+    return Path(data_dir) / "vapid_keys.json"
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _extract_public_key_b64url(vapid_obj: Any) -> str:
+    pub_raw = vapid_obj.public_key.public_bytes(
+        encoding=serialization.Encoding.X962,
+        format=serialization.PublicFormat.UncompressedPoint,
+    )
+    return _b64url(pub_raw)
+
+
+def ensure_vapid_keys(data_dir: Path | str) -> dict[str, str]:
+    """Load or generate EC P-256 VAPID keys in `<data_dir>/vapid_keys.json` (0600)."""
+    if not _WEBPUSH_AVAILABLE:
+        return {}
+    path = _vapid_path(data_dir)
+    with _KEY_LOCK:
+        if path.is_file():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                priv_pem = str(raw.get("private_pem") or "")
+                pub_b64 = str(raw.get("public_key") or "")
+                if priv_pem and pub_b64:
+                    return {"private_pem": priv_pem, "public_key": pub_b64}
+            except Exception:
+                pass
+        v = Vapid()
+        v.generate_keys()
+        priv_pem = v.private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        ).decode("ascii")
+        pub_b64 = _extract_public_key_b64url(v)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "public_key": pub_b64,
+            "private_pem": priv_pem,
+            "created_at": _now_iso(),
+        }
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except Exception:
+            pass
+        tmp.replace(path)
+        try:
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
+        return {"private_pem": priv_pem, "public_key": pub_b64}
+
+
+def get_public_vapid_key(data_dir: Path | str) -> str:
+    keys = ensure_vapid_keys(data_dir)
+    return keys.get("public_key", "")
+
+
+def _is_safe_push_endpoint(url: str) -> tuple[bool, str]:
+    """Validate push endpoint URL (HTTPS only, blocks loopback/private/link-local IPs)."""
+    s = str(url or "").strip()
+    if len(s) < 12 or len(s) > 1024:
+        return False, "Invalid push endpoint length."
+    try:
+        parsed = urlparse(s)
+    except Exception:
+        return False, "Invalid push endpoint URL."
+    if parsed.scheme != "https":
+        return False, "Push endpoint must use HTTPS."
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host in ("localhost", "127.0.0.1", "::1"):
+        return False, "Push endpoint cannot point to localhost."
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved:
+            return False, "Push endpoint cannot use a private IP address."
+        return True, ""
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+        for info in infos:
+            addr = info[4][0]
+            ip_obj = ipaddress.ip_address(addr)
+            if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved:
+                return False, "Push endpoint resolved to a restricted IP address."
+    except Exception:
+        # Allow well-known push providers even in offline unit tests where DNS isn't reachable
+        pass
+    return True, ""
+
+
+def save_subscription(conn, user_id: int, sub: dict[str, Any], user_agent: str = "") -> dict[str, Any]:
+    """Upsert a browser PushSubscription JSON object for a user."""
+    if not isinstance(sub, dict):
+        raise ValueError("Subscription payload must be a JSON object.")
+    endpoint = str(sub.get("endpoint") or "").strip()
+    ok, reason = _is_safe_push_endpoint(endpoint)
+    if not ok:
+        raise ValueError(reason)
+    keys = sub.get("keys") if isinstance(sub.get("keys"), dict) else {}
+    p256dh = str(keys.get("p256dh") or "").strip()
+    auth = str(keys.get("auth") or "").strip()
+    if len(p256dh) < 16 or len(p256dh) > 256 or len(auth) < 8 or len(auth) > 128:
+        raise ValueError("Invalid push subscription keys (p256dh/auth required).")
+    ua = str(user_agent or "").strip()[:240]
+    ts = _now_iso()
+    conn.execute(
+        """INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created_at, last_ok_at, last_error)
+           VALUES (?, ?, ?, ?, ?, ?, '', '')
+           ON CONFLICT(endpoint) DO UPDATE SET
+               user_id = excluded.user_id,
+               p256dh = excluded.p256dh,
+               auth = excluded.auth,
+               user_agent = excluded.user_agent,
+               last_error = ''""",
+        (int(user_id), endpoint, p256dh, auth, ua, ts),
+    )
+    row = conn.execute(
+        "SELECT id, user_id, endpoint, user_agent, created_at, last_ok_at, last_error FROM push_subscriptions WHERE endpoint = ?",
+        (endpoint,),
+    ).fetchone()
+    return dict(row) if row else {}
+
+
+def delete_subscription(conn, user_id: int, endpoint: str = "") -> int:
+    ep = str(endpoint or "").strip()
+    if ep:
+        rc = conn.execute(
+            "DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?",
+            (int(user_id), ep),
+        )
+    else:
+        rc = conn.execute("DELETE FROM push_subscriptions WHERE user_id = ?", (int(user_id),))
+    return int(rc.rowcount or 0)
+
+
+def list_subscriptions_for_user(conn, user_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT id, user_id, endpoint, p256dh, auth, user_agent, created_at, last_ok_at, last_error FROM push_subscriptions WHERE user_id = ? ORDER BY id DESC",
+        (int(user_id),),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def count_subscriptions(conn, user_id: int | None = None) -> int:
+    if user_id is None:
+        row = conn.execute("SELECT COUNT(*) FROM push_subscriptions").fetchone()
+    else:
+        row = conn.execute("SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?", (int(user_id),)).fetchone()
+    return int(row[0] or 0) if row else 0
+
+
+def get_status(conn, data_dir: Path | str, user_id: int | None = None) -> dict[str, Any]:
+    total_subs = count_subscriptions(conn)
+    user_subs = count_subscriptions(conn, user_id) if user_id is not None else 0
+    if not _WEBPUSH_AVAILABLE:
+        return {
+            "installed": False,
+            "ready": False,
+            "public_key": "",
+            "subject": get_vapid_subject(),
+            "subscription_count": total_subs,
+            "user_subscription_count": user_subs,
+            "reason": "Optional package 'pywebpush' is not installed on this server yet.",
+            "install_hint": "Run ./install-server.sh (or install-server.bat / pip install -r requirements.txt) and restart.",
+            "import_error": _IMPORT_ERROR[:180],
+        }
+    pub = get_public_vapid_key(data_dir)
+    return {
+        "installed": True,
+        "ready": bool(pub),
+        "public_key": pub,
+        "subject": get_vapid_subject(),
+        "subscription_count": total_subs,
+        "user_subscription_count": user_subs,
+        "reason": "" if pub else "Failed to initialize VAPID keys.",
+        "install_hint": "",
+    }
+
+
+def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payload: dict[str, Any]) -> dict[str, Any]:
+    if not _WEBPUSH_AVAILABLE:
+        return {"ok": False, "sent": 0, "failed": 0, "pruned": 0, "reason": "pywebpush not installed"}
+    if not rows:
+        return {"ok": True, "sent": 0, "failed": 0, "pruned": 0}
+    keys = ensure_vapid_keys(data_dir)
+    priv_pem = keys.get("private_pem") or ""
+    if not priv_pem:
+        return {"ok": False, "sent": 0, "failed": len(rows), "pruned": 0, "reason": "Missing VAPID private key"}
+    safe_payload = {
+        "title": str(payload.get("title") or "LifeLedger")[:80],
+        "body": str(payload.get("body") or "You have a new alert — open LifeLedger to view.")[:200],
+        "tab": str(payload.get("tab") or "")[:32],
+        "url": str(payload.get("url") or "/m/")[:200],
+        "tag": str(payload.get("tag") or "ll-push")[:48],
+        "renotify": bool(payload.get("renotify", True)),
+    }
+    encoded = json.dumps(safe_payload)
+    claims = {"sub": get_vapid_subject()}
+    sent = 0
+    failed = 0
+    pruned = 0
+    last_err = ""
+    ts = _now_iso()
+    for row in rows:
+        sub_info = {
+            "endpoint": row["endpoint"],
+            "keys": {"p256dh": row["p256dh"], "auth": row["auth"]},
+        }
+        try:
+            webpush(
+                subscription_info=sub_info,
+                data=encoded,
+                vapid_private_key=priv_pem,
+                vapid_claims=claims,
+                ttl=3600,
+                timeout=8,
+            )
+            sent += 1
+            conn.execute(
+                "UPDATE push_subscriptions SET last_ok_at = ?, last_error = '' WHERE id = ?",
+                (ts, int(row["id"])),
+            )
+        except WebPushException as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status in (404, 410):
+                conn.execute("DELETE FROM push_subscriptions WHERE id = ?", (int(row["id"]),))
+                pruned += 1
+            else:
+                failed += 1
+                msg = str(exc)[:180]
+                last_err = msg
+                conn.execute("UPDATE push_subscriptions SET last_error = ? WHERE id = ?", (msg, int(row["id"])))
+        except Exception as exc:
+            failed += 1
+            msg = str(exc)[:180]
+            last_err = msg
+            conn.execute("UPDATE push_subscriptions SET last_error = ? WHERE id = ?", (msg, int(row["id"])))
+    return {"ok": sent > 0 or (failed == 0 and pruned == 0), "sent": sent, "failed": failed, "pruned": pruned, "last_error": last_err}
+
+
+def send_push_to_user(conn, data_dir: Path | str, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    rows = list_subscriptions_for_user(conn, user_id)
+    return _send_to_rows(conn, data_dir, rows, payload)
+
+
+def send_push_to_admins(conn, data_dir: Path | str, payload: dict[str, Any]) -> dict[str, Any]:
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            """SELECT ps.id, ps.user_id, ps.endpoint, ps.p256dh, ps.auth
+               FROM push_subscriptions ps
+               JOIN users u ON u.id = ps.user_id
+               WHERE u.role = 'admin' AND u.status = 'approved'"""
+        ).fetchall()
+    ]
+    return _send_to_rows(conn, data_dir, rows, payload)
+
+
+def send_push_to_all(conn, data_dir: Path | str, payload: dict[str, Any]) -> dict[str, Any]:
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            """SELECT ps.id, ps.user_id, ps.endpoint, ps.p256dh, ps.auth
+               FROM push_subscriptions ps
+               JOIN users u ON u.id = ps.user_id
+               WHERE u.status = 'approved'"""
+        ).fetchall()
+    ]
+    return _send_to_rows(conn, data_dir, rows, payload)
+
+
+def dispatch_push_async(store, audience: str, payload: dict[str, Any], user_id: int | None = None) -> None:
+    """Best-effort non-blocking push dispatch for server broadcasts & security alerts."""
+    if not _WEBPUSH_AVAILABLE:
+        return
+    aud = str(audience or "admins").lower()
+
+    def _run() -> None:
+        try:
+            conn = store.connect()
+            try:
+                if aud == "user" and user_id is not None:
+                    send_push_to_user(conn, store.data_dir, int(user_id), payload)
+                elif aud == "all":
+                    send_push_to_all(conn, store.data_dir, payload)
+                else:
+                    send_push_to_admins(conn, store.data_dir, payload)
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()

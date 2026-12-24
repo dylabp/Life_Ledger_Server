@@ -1,4 +1,4 @@
-const PWA_VERSION = "6.17.0";
+const PWA_VERSION = "6.18.0-beta.1";
 const CACHE_NAME = "lifeledger-mobile-" + PWA_VERSION;
 const SHELL_ASSETS = [
   "/m/",
@@ -78,12 +78,23 @@ self.addEventListener("fetch", (event) => {
 // Ready for zero-knowledge Web Push (VAPID) wake-up payloads when sent by a push-enabled server.
 // Only displays generic wake-up text — never private financial data or decryption keys.
 self.addEventListener("push", (event) => {
-  let payload = { title: "LifeLedger", body: "You have a new alert — open LifeLedger to view." };
+  let payload = {
+    title: "LifeLedger",
+    body: "You have a new alert — open LifeLedger to view.",
+    tab: "",
+    url: "/m/",
+    tag: "ll-push",
+    renotify: true,
+  };
   try {
     const data = event.data ? event.data.json() : null;
     if (data && typeof data === "object") {
       if (data.title) payload.title = String(data.title).slice(0, 80);
       if (data.body) payload.body = String(data.body).slice(0, 200);
+      if (data.tab) payload.tab = String(data.tab).slice(0, 32);
+      if (data.url && String(data.url).startsWith("/")) payload.url = String(data.url).slice(0, 200);
+      if (data.tag) payload.tag = String(data.tag).slice(0, 48);
+      if (typeof data.renotify === "boolean") payload.renotify = data.renotify;
     }
   } catch {
     try {
@@ -91,13 +102,15 @@ self.addEventListener("push", (event) => {
       if (txt) payload.body = String(txt).slice(0, 200);
     } catch {}
   }
+  const targetUrl = payload.url || (payload.tab ? `/m/#tab=${encodeURIComponent(payload.tab)}` : "/m/");
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
       icon: "/m/apple-touch-icon.png",
       badge: "/m/apple-touch-icon.png",
-      tag: "ll-push",
-      data: { url: "/m/" },
+      tag: payload.tag || "ll-push",
+      renotify: Boolean(payload.renotify),
+      data: { tab: payload.tab, url: targetUrl },
     })
   );
 });

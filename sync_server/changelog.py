@@ -4,6 +4,20 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "4.18.0-beta.1",
+        "date": "2026-12-24",
+        "channel": "beta",
+        "title": "Beta v4.18.0-beta.1 — Optional pywebpush (Closed-App iOS Push) & Auto-Installing Setup Scripts",
+        "highlights": [
+            "Added sync_server/webpush.py + requirements.txt (optional pywebpush>=2.0.0) for real zero-knowledge W3C Web Push (VAPID/APNs/FCM) delivery to closed iPhone Home Screen PWAs. Gracefully degrades with zero crashes when pywebpush is not installed.",
+            "Auto-generates EC P-256 VAPID keys safely inside <DATA_DIR>/vapid_keys.json (0600 permissions) and validates push endpoints against HTTPS + private/loopback SSRF rules. Auto-prunes expired 404/410 subscriptions.",
+            "Added push_subscriptions SQLite table (cleaned up on user deletion) + API routes: GET /sync/v1/push/status, POST /sync/v1/push/subscribe, POST /sync/v1/push/unsubscribe, POST /sync/v1/push/test.",
+            "Hooked asynchronous Web Push dispatch into server notifications & automatic admin security alerts (on_notification_created callback) plus added a live Closed-App Push status card in Admin Console -> Notifications & Security Alerts.",
+            "Added install-server.sh (Linux/macOS) and install-server.bat (Windows) to auto-install Python 3, pip/venv, Git CLI, and requirements.txt (pywebpush). Updated run-server.sh/.bat to auto-use .venv and Dockerfile to include requirements.txt and pwa/.",
+            "Bundled Mobile PWA v6.18.0-beta.1 on Beta branch for real iPhone verification before merging to master.",
+        ],
+    },
+    {
         "version": "4.17.0",
         "date": "2026-12-24",
         "channel": "release",

@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "4.17.0"
+SERVER_VERSION = "4.18.0-beta.1"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -57,6 +57,7 @@ class SyncStore:
         self.db_path = self.data_dir / "sync_server.db"
         self.default_quota_bytes = max(1024 * 1024, int(default_quota_bytes))
         self.max_revisions = max(5, int(max_revisions))
+        self.on_notification_created = None
         self.init_db()
 
     def connect(self) -> sqlite3.Connection:
@@ -340,6 +341,21 @@ class SyncStore:
                     created_at TEXT NOT NULL
                 )"""
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS push_subscriptions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    endpoint TEXT NOT NULL UNIQUE,
+                    p256dh TEXT NOT NULL,
+                    auth TEXT NOT NULL,
+                    user_agent TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    last_ok_at TEXT DEFAULT '',
+                    last_error TEXT DEFAULT '',
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id)")
         finally:
             conn.close()
 
@@ -442,7 +458,14 @@ class SyncStore:
             "DELETE FROM admin_notifications WHERE id NOT IN (SELECT id FROM admin_notifications ORDER BY id DESC LIMIT 200)"
         )
         row = conn.execute("SELECT * FROM admin_notifications WHERE id = ?", (int(cur.lastrowid),)).fetchone()
-        return dict(row) if row else {}
+        created = dict(row) if row else {}
+        cb = getattr(self, "on_notification_created", None)
+        if cb and created:
+            try:
+                cb(created)
+            except Exception:
+                pass
+        return created
 
     def list_notifications_for_user(self, conn: sqlite3.Connection, user_id: int, role: str, limit: int = 30) -> list[dict[str, Any]]:
         now_s = now_iso()
@@ -1336,6 +1359,7 @@ class SyncStore:
                 "email_otps": int(conn.execute("DELETE FROM email_otp_codes WHERE user_id = ?", (uid,)).rowcount or 0),
                 "pending_auth": int(conn.execute("DELETE FROM pending_auth_tokens WHERE user_id = ?", (uid,)).rowcount or 0),
                 "reset_tokens": int(conn.execute("DELETE FROM password_reset_tokens WHERE user_id = ?", (uid,)).rowcount or 0),
+                "push_subscriptions": int(conn.execute("DELETE FROM push_subscriptions WHERE user_id = ?", (uid,)).rowcount or 0),
                 "archives": int(conn.execute("DELETE FROM archived_vaults WHERE user_id = ?", (uid,)).rowcount or 0) if include_archives else 0,
                 "user": int(conn.execute("DELETE FROM users WHERE id = ?", (uid,)).rowcount or 0),
             }
@@ -1351,6 +1375,7 @@ class SyncStore:
                 "email_otp_codes": int(conn.execute("SELECT COUNT(*) FROM email_otp_codes WHERE user_id = ?", (uid,)).fetchone()[0]),
                 "pending_auth_tokens": int(conn.execute("SELECT COUNT(*) FROM pending_auth_tokens WHERE user_id = ?", (uid,)).fetchone()[0]),
                 "password_reset_tokens": int(conn.execute("SELECT COUNT(*) FROM password_reset_tokens WHERE user_id = ?", (uid,)).fetchone()[0]),
+                "push_subscriptions": int(conn.execute("SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?", (uid,)).fetchone()[0]),
                 "account_links": int(conn.execute("SELECT COUNT(*) FROM account_links WHERE requester_user_id = ? OR target_user_id = ?", (uid, uid)).fetchone()[0]),
             }
             if include_archives:

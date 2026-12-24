@@ -9,7 +9,22 @@ if [ -f ".env" ]; then
   set +a
 fi
 
+if [ ! -x ".venv/bin/python" ] && ! command -v python3 >/dev/null 2>&1; then
+  if [ -x "./install-server.sh" ]; then
+    echo "Python 3 missing — running install-server.sh..."
+    ./install-server.sh
+  else
+    echo "ERROR: python3 not found. Run ./install-server.sh first." >&2
+    exit 1
+  fi
+fi
+
+PY_BIN="python3"
+if [ -x ".venv/bin/python" ]; then
+  PY_BIN=".venv/bin/python"
+fi
+
 export SYNC_SERVER_DATA_DIR="${SYNC_SERVER_DATA_DIR:-$(pwd)/data}"
 mkdir -p "$SYNC_SERVER_DATA_DIR"
 
-exec python3 -m sync_server.app "$@"
+exec "$PY_BIN" -m sync_server.app "$@"

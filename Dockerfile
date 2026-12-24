@@ -1,8 +1,11 @@
 FROM python:3.12-alpine
 
 WORKDIR /app
+COPY requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt || true
 COPY sync_server ./sync_server
 COPY web ./web
+COPY pwa ./pwa
 
 ENV SYNC_HOST=0.0.0.0 \
     SYNC_PORT=8750 \

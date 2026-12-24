@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v4.17.0`)
+# LifeLedger Sync Server (`v4.18.0-beta.1`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v4.17.0` *(bundles Mobile PWA `v6.17.0` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v6.17.0`)
+**Current Version:** `v4.18.0-beta.1` *(`Beta` branch • bundles Mobile PWA `v6.18.0-beta.1` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v6.18.0-beta.1`)
 
 ---
 
@@ -11,7 +11,7 @@
 
 **LifeLedger Sync Server** is the optional, self-hosted, **zero-knowledge encrypted relay** that keeps **LifeLedger Desktop** and the **LifeLedger iPhone / Mobile PWA (`/m/`)** in sync across your devices.
 
-- **Zero external dependencies:** Pure Python 3 standard library + SQLite (no `pip install`, no Postgres, no Redis).
+- **Closed-App iOS Push (Optional `pywebpush`):** Core server still runs cleanly on pure Python 3 stdlib + SQLite with **zero required external deps**. Install optional `pywebpush>=2.0.0` via `./install-server.sh` / `install-server.bat` (auto-installs Python 3, pip/venv, Git CLI, and `requirements.txt` into `.venv`) to unlock real **W3C Web Push (VAPID/APNs/FCM)** notifications on closed iPhone Home Screen PWAs.
 - **Zero-knowledge privacy:** Passwords (in Mode A), Master Passkeys, and encryption keys **never leave your phone or computer**. The server stores only opaque ciphertext, wrapped key envelopes, and account metadata.
 - **Approval-gated access:** New sign-ups stay `Pending` until approved by an admin (or opt in to Public Sign-Up with a customizable Max Users cap).
 - **Built-in Admin Console (`/`):** Manage users, permissions (`can_shared_plaid`, admin, bans), IP bans, database charts & quotas (up to **100 GB** per user), auto-backups, live **Mobile Mail Relay** / **Plaid Relay** / **Mobile Access** switches, **Security & Traffic Monitor**, **Changelog**, and 1-click **Multi-Branch Auto-Updater** (with Windows Git auto-install!).
@@ -24,10 +24,10 @@
 ### 3-Step Start (Linux / Windows / Docker)
 1. **Download** `lifeledger-server-portable.zip`, `lifeledger-server-linux.tar.gz`, or `lifeledger-server-windows.zip` from **[Releases](https://github.com/dylabp/Life_Ledger_Server/releases)** *(or run Docker: `docker run -p 8750:8750 -v ./data:/data ghcr.io/dylabp/life_ledger_server:latest`)*.
 2. **Unzip** into a permanent folder (e.g., `C:\lifeledger-server` or `~/lifeledger-server`).
-3. **Start the server:**
-   - **Windows (PowerShell):** `.\run-server.bat` *(first time: `.\setup-admin.bat` to create your admin login)*.
-   - **Linux:** `chmod +x run-server.sh setup-admin.sh && ./setup-admin.sh && ./run-server.sh`.
-   - Open `http://127.0.0.1:8750` in your browser!
+3. **Auto-install dependencies & start the server:**
+   - **Windows (PowerShell):** Run `.\install-server.bat` *(auto-installs Python 3.12, Git CLI, `.venv`, and `pywebpush` for closed-app iOS push)*, then `.\setup-admin.bat` (first time), then `.\run-server.bat`.
+   - **Linux / macOS:** Run `chmod +x install-server.sh run-server.sh setup-admin.sh && ./install-server.sh && ./setup-admin.sh && ./run-server.sh`.
+   - Open `http://127.0.0.1:8750` in your browser! *(Note: in `v4.18.0-beta.1`, the server gracefully works even if `pywebpush` is not installed.)*
 
 ### Expose Safely via Cloudflare Tunnel (HTTPS — Recommended)
 1. Never port-forward HTTP port `8750` directly to the internet.

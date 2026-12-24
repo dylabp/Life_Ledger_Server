@@ -122,6 +122,20 @@
     document.querySelectorAll(".adm-ncfg").forEach((cb) => {
       cb.checked = Boolean(cfg[cb.dataset.ncfg]);
     });
+    const wp = res.data.webpush || null;
+    const pBadge = el("adm-push-badge");
+    const pDesc = el("adm-push-desc");
+    if (pBadge && pDesc && wp) {
+      if (wp.ready) {
+        pBadge.className = "badge badge-green";
+        pBadge.textContent = "Ready (" + (wp.subscription_count || 0) + " devices)";
+        pDesc.textContent = "pywebpush is installed and VAPID keys are active. Home Screen iPhone PWAs receive real alerts even when closed — zero vault data is ever sent.";
+      } else {
+        pBadge.className = "badge badge-amber";
+        pBadge.textContent = wp.installed ? "Needs Key Init" : "Optional Package Missing";
+        pDesc.textContent = (wp.reason || "pywebpush not installed.") + " " + (wp.install_hint || "Run ./install-server.sh or install-server.bat and restart.");
+      }
+    }
     const tbody = el("adm-notif-tbody");
     if (!tbody) return;
     const rows = res.data.notifications || [];

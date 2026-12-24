@@ -12,7 +12,7 @@ OUT_ZIP = ROOT / "lifeledger-server-portable.zip"
 SKIP_DIRS = {"data", "__pycache__", ".git", ".github", "dist", "build"}
 SKIP_FILES = {".env"}
 SKIP_SUFFIXES = (".pyc", ".pyo", ".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".log")
-EXEC_FILES = {"run-server.sh", "setup-admin.sh", "package_clean.py"}
+EXEC_FILES = {"run-server.sh", "install-server.sh", "setup-admin.sh", "package_clean.py"}
 
 
 def main() -> None:

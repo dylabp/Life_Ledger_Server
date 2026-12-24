@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.17.0";
+  const PWA_VERSION = "6.18.0-beta.1";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -640,6 +640,8 @@
     cacheStats: null,
     srvNotifications: [],
     srvNotifBanner: null,
+    webPushStatus: null,
+    webPushSubscribed: false,
     helpSearch: "",
     settingsSearch: "",
     calMonth: todayISO().slice(0, 7),
@@ -3911,6 +3913,160 @@
       render();
     });
     document.querySelectorAll("[data-nc-open-set]").forEach((b) => b.onclick = () => { closeSheet(); state.tab = "more"; state.moreSub = "checkin_notif"; render(); });
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    const b64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = atob(b64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  async function _getActiveSwReg() {
+    let reg = state.swReg;
+    if ((!reg || !reg.pushManager) && navigator.serviceWorker && navigator.serviceWorker.ready) {
+      try {
+        reg = await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise((r) => setTimeout(() => r(null), 2500)),
+        ]);
+        if (reg) state.swReg = reg;
+      } catch {}
+    }
+    return reg || null;
+  }
+
+  async function fetchWebPushStatus({ autoSync = false } = {}) {
+    if (!navigator.onLine) return state.webPushStatus;
+    try {
+      const st = await api("/sync/v1/push/status");
+      state.webPushStatus = st;
+      let localSub = null;
+      const reg = await _getActiveSwReg();
+      if (reg && reg.pushManager && typeof reg.pushManager.getSubscription === "function") {
+        try { localSub = await reg.pushManager.getSubscription(); } catch {}
+      }
+      state.webPushSubscribed = Boolean(localSub && st.subscribed);
+      if (autoSync && st.ready && state.auth && state.auth.token && ("Notification" in window) && Notification.permission === "granted" && readPref("notif_enabled", "1") === "1") {
+        if (localSub) {
+          if (!st.subscribed) {
+            try {
+              await api("/sync/v1/push/subscribe", { method: "POST", body: JSON.stringify({ subscription: localSub.toJSON ? localSub.toJSON() : localSub }) });
+              state.webPushSubscribed = true;
+            } catch {}
+          }
+        } else if (readPref("notif_webpush_optout", "0") !== "1") {
+          await subscribeMobileWebPush({ silent: true });
+        }
+      }
+      return st;
+    } catch {
+      return state.webPushStatus;
+    }
+  }
+
+  async function subscribeMobileWebPush({ silent = false } = {}) {
+    try {
+      if (!state.auth || !state.auth.token) {
+        if (!silent) toast("Sign in to your sync server first to enable closed-app push.", true);
+        return false;
+      }
+      if (!("Notification" in window) || typeof Notification.requestPermission !== "function") {
+        if (!silent) toast("On iPhone, tap Share → Add to Home Screen (iOS 16.4+) first to unlock Web Push.", true);
+        return false;
+      }
+      if (Notification.permission !== "granted") {
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") {
+          if (!silent) toast("Notifications not granted. Allow in iOS Settings → Notifications → LifeLedger.", true);
+          return false;
+        }
+      }
+      const st = await api("/sync/v1/push/status");
+      state.webPushStatus = st;
+      if (!st || !st.ready || !st.public_key) {
+        if (!silent) toast((st && st.reason) || "Install pywebpush on the sync server first (run install-server script).", true);
+        return false;
+      }
+      const reg = await _getActiveSwReg();
+      if (!reg || !reg.pushManager || typeof reg.pushManager.subscribe !== "function") {
+        if (!silent) toast("PushManager unavailable. Open LifeLedger from your iPhone Home Screen (iOS 16.4+).", true);
+        return false;
+      }
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(st.public_key),
+        });
+      }
+      const payload = sub.toJSON ? sub.toJSON() : sub;
+      const saved = await api("/sync/v1/push/subscribe", {
+        method: "POST",
+        body: JSON.stringify({ subscription: payload }),
+      });
+      state.webPushStatus = saved.status || st;
+      state.webPushSubscribed = true;
+      savePref("notif_webpush_optout", "0");
+      savePref("notif_bg_mode", "webpush");
+      savePref("notif_prompt_dismissed", "1");
+      if (!silent) {
+        toast("Closed-app iOS Web Push enabled! Sending real test push… 🔔");
+        render();
+      }
+      return true;
+    } catch (err) {
+      if (!silent) toast("Closed-app push setup failed: " + (err && err.message ? err.message : "check server & HTTPS"), true);
+      return false;
+    }
+  }
+
+  async function unsubscribeMobileWebPush() {
+    try {
+      const reg = await _getActiveSwReg();
+      let ep = "";
+      if (reg && reg.pushManager) {
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          ep = sub.endpoint || "";
+          await sub.unsubscribe().catch(() => {});
+        }
+      }
+      if (state.auth && state.auth.token) {
+        await api("/sync/v1/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint: ep }) }).catch(() => {});
+      }
+      state.webPushSubscribed = false;
+      savePref("notif_webpush_optout", "1");
+      toast("Closed-app Web Push disabled on this device.");
+      render();
+    } catch (err) {
+      toast("Could not disable Web Push: " + (err && err.message || "error"), true);
+    }
+  }
+
+  async function testMobileWebPush() {
+    try {
+      if (!state.webPushSubscribed) {
+        const ok = await subscribeMobileWebPush({ silent: false });
+        if (!ok) return;
+      }
+      const res = await api("/sync/v1/push/test", {
+        method: "POST",
+        body: JSON.stringify({
+          title: "LifeLedger Closed-App Push Live! 🎉",
+          body: "Lock your iPhone or close the app — real APNs/Web Push delivery works!",
+        }),
+      });
+      if (res && res.sent > 0) {
+        toast(`Real Web Push sent to ${res.sent} device(s)! Check your Lock Screen 🔔`);
+      } else {
+        toast((res && (res.last_error || res.error)) || "Push sent, but no active devices accepted it.", true);
+      }
+    } catch (err) {
+      toast((err && err.message) || "Server Web Push test failed.", true);
+    }
   }
 
   async function sendMobileNotification(title, body, opts = {}) {
@@ -9993,12 +10149,28 @@
           <button type="button" class="m-btn sm" id="btn-m-notif-reset" style="width:100%">↺ Reset Notification Defaults</button>
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>🌙 When the App Is Completely Closed</span><span class="m-pill amber">Important</span></div>
-          <div class="m-row-sub">In-app JavaScript timers and WebSockets <strong>stop when a PWA is completely closed</strong> (especially on iOS). True closed-app notifications require <strong>W3C Web Push (VAPID via APNs/FCM)</strong>, which is not yet bundled in the zero-dependency Python server — <code>sw.js</code> already includes the generic <code>push</code> listener so it stays zero-knowledge.</div>
+          <div class="m-card-title"><span>🌙 Closed-App iOS Push (VAPID Web Push)</span><span class="m-pill ${state.webPushSubscribed ? "green" : (state.webPushStatus && state.webPushStatus.ready) ? "blue" : "amber"}">${state.webPushSubscribed ? "LIVE" : (state.webPushStatus && state.webPushStatus.ready) ? "Ready" : (state.webPushStatus && !state.webPushStatus.installed) ? "Server Setup" : "Check"}</span></div>
+          <div class="m-row-sub">${
+            state.webPushSubscribed
+              ? "This device is subscribed to zero-knowledge <strong>W3C Web Push (APNs/FCM)</strong> — server alerts wake your iPhone Lock Screen even when LifeLedger is completely closed!"
+              : (state.webPushStatus && state.webPushStatus.ready)
+              ? "Your server has <code>pywebpush</code> ready! Tap <strong>Enable Closed-App Push</strong> below to receive real alerts even when closed (iPhone requires <em>Share → Add to Home Screen</em>, iOS 16.4+)."
+              : (state.webPushStatus && !state.webPushStatus.installed)
+              ? "Optional library <code>pywebpush</code> is not installed on your sync server yet. Run <code>./install-server.sh</code> or <code>install-server.bat</code> on the server and restart — or use <strong>iPhone Alarms (.ics)</strong> right now."
+              : "Tap <strong>Enable Closed-App Push</strong> to link this Home Screen PWA to your sync server's zero-knowledge Web Push (powered by <code>pywebpush</code>)."
+          }</div>
+          <div class="m-btn-row" style="flex-wrap:wrap">
+            ${!state.webPushSubscribed
+              ? `<button type="button" class="m-btn primary sm" id="btn-m-webpush-enable">🚀 Enable Closed-App Push</button>`
+              : `<button type="button" class="m-btn sm" id="btn-m-webpush-test">🔔 Send Real Test Push</button>
+                 <button type="button" class="m-btn sm" id="btn-m-webpush-disable">Disable</button>`}
+            <button type="button" class="m-btn sm" id="btn-m-webpush-check">↻ Check Server</button>
+          </div>
           <div class="m-field"><label>Closed-App Alert Strategy</label>
             <select class="m-select" id="sel-notif-bg-mode">
-              <option value="resume" ${readPref("notif_bg_mode", "ics") === "resume" ? "selected" : ""}>On Open &amp; Resume (Zero external push servers)</option>
-              <option value="ics" ${readPref("notif_bg_mode", "ics") === "ics" ? "selected" : ""}>iPhone Calendar Alarms (.ics — Guaranteed even closed!)</option>
+              <option value="webpush" ${readPref("notif_bg_mode", "webpush") === "webpush" ? "selected" : ""}>Closed-App Web Push (VAPID via Server pywebpush)</option>
+              <option value="ics" ${readPref("notif_bg_mode", "webpush") === "ics" ? "selected" : ""}>iPhone Calendar Alarms (.ics — 100% offline &amp; private)</option>
+              <option value="resume" ${readPref("notif_bg_mode", "webpush") === "resume" ? "selected" : ""}>On Open &amp; Resume only (Zero push servers)</option>
             </select>
           </div>
           <button type="button" class="m-btn sm" data-more-sub="help">❓ Read Full Push &amp; Privacy Guide</button>
@@ -10664,13 +10836,14 @@
               <li><strong>Want zero external server at all?</strong> Use LifeLedger Desktop in local-only mode.</li>
             </ul>
           </div>`],
-        ["push", "🔔 Notifications & Closed-App Push Explained", "Why JS/WebSockets stop when closed & what actually works on iPhone", `
+        ["push", "🔔 Notifications & Closed-App Push Explained", "Real iPhone closed-app push via pywebpush (VAPID/APNs) + offline .ics alarms", `
           <div style="font-size:12.5px;line-height:1.55;margin-top:6px">
-            <p style="margin:0 0 6px"><strong>Can a PWA notify when completely closed?</strong> Only through the <strong>W3C Web Push API (VAPID via Apple APNs / Google FCM)</strong>. Normal JavaScript timers and WebSockets stop when iOS closes a PWA.</p>
+            <p style="margin:0 0 6px"><strong>How closed-app iPhone alerts work:</strong> Normal JavaScript timers stop when iOS closes a PWA, so LifeLedger now supports real <strong>W3C Web Push (VAPID via Apple APNs / Google FCM)</strong> using optional <code>pywebpush</code> on your Sync Server.</p>
             <ul style="margin:0;padding-left:18px">
-              <li><strong>Built-in today:</strong> Alerts work while LifeLedger is open or resumed (plus customizable Quiet Hours, Delivery Style &amp; Server Alert polling).</li>
-              <li><strong>Best guaranteed closed-app option today:</strong> Tap <strong>Export iPhone Alarms (.ics)</strong> in <em>Check-In &amp; Notifications</em> to add recurring Lock Screen &amp; Apple Watch reminders — 100% offline &amp; private.</li>
-              <li><strong>Future-ready:</strong> <code>sw.js</code> already includes the generic zero-knowledge <code>push</code> handler for when VAPID push support is added.</li>
+              <li><strong>iPhone requirement:</strong> Add LifeLedger via <strong>Safari → Share → Add to Home Screen</strong> (iOS 16.4+), open it from the icon, then tap <strong>Enable Closed-App Push</strong> in <em>Settings → Check-In &amp; Notifications</em>.</li>
+              <li><strong>Server setup:</strong> Run <code>./install-server.sh</code> (Linux/macOS) or <code>install-server.bat</code> (Windows) to auto-install Python, Git CLI, and <code>pywebpush</code>. VAPID keys auto-generate locally with <code>0600</code> permissions.</li>
+              <li><strong>Zero-knowledge guarantee:</strong> Only generic wake-up text and server/admin alerts are sent through APNs/FCM — never your balances, transactions, notes, or decryption keys.</li>
+              <li><strong>Offline backup option:</strong> Tap <strong>Export iPhone Alarms (.ics)</strong> anytime for recurring local Lock Screen &amp; Apple Watch reminders without any server.</li>
             </ul>
           </div>`],
         ["mobile_backup", "💾 Mobile-Only Offline Backups & Browser Risks", "Why saving a JSON copy matters if you don't use Desktop sync", `
@@ -12901,6 +13074,9 @@
             if (perm === "granted") {
               toast("iOS Notifications enabled! Sending test alert… 🔔");
               await sendMobileNotification("LifeLedger Notifications Live! 🎉", "You'll now receive check-in, med, bill & security alerts right here.", { force: true, category: "test", nav: "checkin" });
+              if (state.auth && state.auth.token && navigator.onLine) {
+                subscribeMobileWebPush({ silent: true }).then((ok) => { if (ok) render(); }).catch(() => {});
+              }
             } else if (perm === "denied") {
               toast("Blocked by iOS. Allow in Settings → Notifications → LifeLedger, or export .ics alarms.", true);
             } else {
@@ -12938,6 +13114,10 @@
         }
         return;
       }
+      if (target.closest("#btn-m-webpush-enable")) { subscribeMobileWebPush({ silent: false }); return; }
+      if (target.closest("#btn-m-webpush-disable")) { unsubscribeMobileWebPush(); return; }
+      if (target.closest("#btn-m-webpush-test")) { testMobileWebPush(); return; }
+      if (target.closest("#btn-m-webpush-check")) { fetchWebPushStatus({ autoSync: false }).then(() => { toast("Checked server Web Push status ✓"); render(); }); return; }
       if (target.closest("#btn-m-notif-test")) { sendMobileNotification("LifeLedger Test Alert", "Notifications are working on this device! 🎉", { force: true, category: "test", nav: "checkin" }); return; }
       if (target.closest("#btn-m-notif-reset")) {
         const defs = { focus_level: "3", notif_delivery: "both", notif_min_sev: "info", notif_admin: "1", notif_security: "1", notif_checkin: "1", notif_meds: "1", notif_reminders: "1", notif_bills: "1", notif_sync: "0", notif_updates: "1", notif_quiet_enabled: "0", notif_quiet_start: "22:00", notif_quiet_end: "07:30", notif_quiet_bypass_crit: "1", notif_vibrate: "1" };
@@ -14531,7 +14711,7 @@
           state.screen = "app"; render();
           setTimeout(() => checkScheduledMobileReminders(), 1200);
           if (navigator.onLine) {
-            pullLatestFromServer({ silent: true }); fetchDevices(); pollServerNotifications(); refreshMobileAuthRole();
+            pullLatestFromServer({ silent: true }); fetchDevices(); pollServerNotifications(); refreshMobileAuthRole(); fetchWebPushStatus({ autoSync: true });
             if (state.serverHealth && state.serverHealth.pwa_version && state.serverHealth.pwa_version !== PWA_VERSION) {
               state.updateAvailable = true;
               render();
