@@ -39,8 +39,9 @@ except Exception as _exc:
     _IMPORT_ERROR = str(_exc)
 
 _KEY_LOCK = threading.Lock()
-# Apple APNs (web.push.apple.com) strictly rejects `.local` mailto subjects (HTTP 400 BadJwtToken).
-_DEFAULT_SUBJECT = "https://github.com/dylabp/Life_Ledger_Server"
+# py_vapid strictly validates `sub` as a `mailto:user@domain.tld` email address,
+# and Apple APNs (web.push.apple.com) rejects `.local` domains (HTTP 400 BadJwtToken).
+_DEFAULT_SUBJECT = "mailto:admin@example.com"
 
 
 def _now_iso() -> str:
@@ -51,10 +52,32 @@ def is_installed() -> bool:
     return bool(_WEBPUSH_AVAILABLE)
 
 
+def _is_valid_mailto(addr: str) -> bool:
+    import re as _re
+    s = str(addr or "").strip()
+    if s.lower().startswith("mailto:"):
+        s = s[7:].strip()
+    if not s or s.lower().endswith(".local") or "localhost" in s.lower():
+        return False
+    return bool(_re.fullmatch(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}", s))
+
+
 def get_vapid_subject() -> str:
     subj = (os.environ.get("VAPID_SUBJECT") or "").strip()
-    if subj.startswith(("mailto:", "https://")) and not subj.lower().endswith(".local"):
-        return subj
+    if subj:
+        if subj.lower().startswith("mailto:") and _is_valid_mailto(subj):
+            return "mailto:" + subj[7:].strip()
+        if _is_valid_mailto(subj):
+            return "mailto:" + subj
+        if subj.lower().startswith("https://") and not subj.lower().endswith(".local") and "localhost" not in subj.lower():
+            return subj
+    # Reuse a valid SMTP contact email if the server operator configured SMTP
+    for env_k in ("SMTP_FROM", "SMTP_USER"):
+        cand = (os.environ.get(env_k) or "").strip()
+        if "<" in cand and ">" in cand:
+            cand = cand.split("<", 1)[1].split(">", 1)[0].strip()
+        if _is_valid_mailto(cand):
+            return "mailto:" + cand
     return _DEFAULT_SUBJECT
 
 
@@ -284,7 +307,15 @@ def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payloa
             "keys": {"p256dh": row["p256dh"], "auth": row["auth"]},
         }
         # Fresh claims dict per subscription: pywebpush mutates `vapid_claims` in place (aud/exp).
-        per_claims = {"sub": get_vapid_subject()}
+        # Explicitly include `sub` (mailto:), `aud` (push origin), and `exp` (<24h per Apple APNs spec).
+        import time as _time
+        ep_parsed = urlparse(str(row["endpoint"] or ""))
+        per_claims: dict[str, Any] = {
+            "sub": get_vapid_subject(),
+            "exp": int(_time.time()) + 12 * 3600,
+        }
+        if ep_parsed.scheme and ep_parsed.netloc:
+            per_claims["aud"] = f"{ep_parsed.scheme}://{ep_parsed.netloc}"
         try:
             webpush(
                 subscription_info=sub_info,
