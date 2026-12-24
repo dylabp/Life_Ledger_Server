@@ -7359,10 +7359,11 @@
           <div class="m-kpi"><div class="m-kpi-lbl">Cash</div><div class="m-kpi-val m-pos">${money(net.cash)}</div></div>
           <div class="m-kpi"><div class="m-kpi-lbl">Debt</div><div class="m-kpi-val m-neg">${money(net.debt)}</div></div>
         </div>
-        <div class="m-btn-row" style="margin-top:4px">
+        <div class="m-btn-row" style="margin-top:4px;flex-wrap:wrap">
           <button type="button" class="m-btn primary sm" id="btn-money-add-tx">+ Transaction</button>
           <button type="button" class="m-btn sm" id="btn-money-add-acc">+ Account</button>
           <button type="button" class="m-btn sm" data-open-imp="bank">⇪ Import</button>
+          <button type="button" class="m-btn sm" id="btn-m-plaid-sync" title="Sync connected Plaid banks">🏦 Sync</button>
         </div>
       </div>
       ${adv && fCfg.show_cashflow !== false ? `
