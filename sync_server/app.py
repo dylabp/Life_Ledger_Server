@@ -56,9 +56,10 @@ CSP_HEADER = (
     "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
 PWA_CSP_HEADER = (
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; "
-    "base-uri 'none'; frame-ancestors 'none'"
+    "default-src 'self'; script-src 'self' https://cdn.teller.io; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self' https://api.teller.io https://*.teller.io; "
+    "frame-src 'self' https://teller.io https://*.teller.io; "
+    "worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
 
 
@@ -72,6 +73,7 @@ def _read_pwa_version() -> str:
     return ""
 
 from .changelog import SERVER_CHANGELOG
+from .teller_proxy import forward_teller_request, get_proxy_env_config, get_public_proxy_info
 from .db import (
     DEFAULT_MAX_BACKUPS,
     DEFAULT_MAX_REVISIONS,
@@ -422,7 +424,7 @@ def make_handler(
             if origin and origin in origins:
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
-                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Teller-Access-Token")
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 
         def _send_json(self, data: Any, status: int = 200) -> None:
@@ -561,6 +563,9 @@ def make_handler(
                 req_slots.release()
                 try:
                     raw_path = (urlparse(self.path).path or "/")[:160]
+                    # Never log Teller account IDs or any proxy sub-path details
+                    if raw_path.startswith("/api/teller-proxy/"):
+                        raw_path = "/api/teller-proxy/[redacted]"
                     code = int(getattr(self, "_last_status", 0) or 0)
                     # Don't self-spam the security feed with its own polling endpoint
                     if raw_path != "/sync/v1/admin/security" or code >= 400:
@@ -601,6 +606,33 @@ def make_handler(
         def do_GET(self) -> None:
             self._dispatch_guard(self._handle_GET)
 
+        def _handle_teller_proxy(self, conn, parsed, method: str) -> None:
+            path = parsed.path
+            if path == "/api/teller-proxy/config" and method == "GET":
+                self._send_json(get_public_proxy_info())
+                return
+            pcfg = get_proxy_env_config()
+            if pcfg["require_auth"]:
+                sess = self._require_user(conn)
+                if not sess:
+                    return
+            sub_path = path[len("/api/teller-proxy"):]
+            token = (self.headers.get("X-Teller-Access-Token") or "").strip()
+            status, raw, ctype = forward_teller_request(
+                method,
+                sub_path,
+                token,
+                parse_qs(parsed.query),
+            )
+            self.send_response(status)
+            self.send_header("Content-Type", ctype if "json" in ctype.lower() else "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self._security_headers()
+            self._cors_headers()
+            self.end_headers()
+            self.wfile.write(raw)
+
         def _handle_GET(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
@@ -612,6 +644,9 @@ def make_handler(
                 return
             conn = store.connect()
             try:
+                if path.startswith("/api/teller-proxy/"):
+                    self._handle_teller_proxy(conn, parsed, "GET")
+                    return
                 if path == "/sync/v1/changelog":
                     self._send_json({"version": SERVER_VERSION, "entries": SERVER_CHANGELOG})
                     return
@@ -640,6 +675,7 @@ def make_handler(
                         "mobile_blocked": m_blocked,
                         "pwa_version": _read_pwa_version(),
                         "approval_required": not pub_su,
+                        "teller_proxy": get_public_proxy_info(),
                     })
                     return
 
@@ -909,7 +945,8 @@ def make_handler(
                         return
                     qs = parse_qs(parsed.query)
                     do_fetch = (qs.get("fetch", ["0"])[0] in ("1", "true", "yes"))
-                    self._send_json(get_updater_status(store, fetch=do_fetch))
+                    req_br = str(qs.get("branch", [""])[0] or "").strip()
+                    self._send_json(get_updater_status(store, fetch=do_fetch, target_branch=req_br))
                     return
 
                 if path == "/sync/v1/admin/users":
@@ -1091,6 +1128,9 @@ def make_handler(
             path = parsed.path
             conn = store.connect()
             try:
+                if path.startswith("/api/teller-proxy/"):
+                    self._handle_teller_proxy(conn, parsed, "DELETE")
+                    return
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
                     return
@@ -1484,15 +1524,15 @@ def make_handler(
                     sub = path[len("/sync/v1/admin/updates/"):]
                     try:
                         if sub == "git-init":
-                            res = init_git_repo(store, branch=str(body.get("branch") or "main"))
+                            res = init_git_repo(store, branch=str(body.get("branch") or ""))
                         elif sub == "git-pull":
-                            res = pull_latest(store, branch=str(body.get("branch") or "main"), force_clean=bool(body.get("force_clean")))
+                            res = pull_latest(store, branch=str(body.get("branch") or ""), force_clean=bool(body.get("force_clean")))
                         elif sub == "git-clean":
                             res = reset_local_code(store)
                         elif sub == "git-checkout":
                             res = checkout_commit(store, sha=str(body.get("sha") or ""), force_clean=bool(body.get("force_clean")))
                         elif sub == "cloud-sync":
-                            res = sync_from_github_zip(store, branch=str(body.get("branch") or "main"))
+                            res = sync_from_github_zip(store, branch=str(body.get("branch") or ""))
                         elif sub == "upload-zip":
                             res = apply_update_zip_base64(store, str(body.get("zip_base64") or ""))
                         elif sub == "restart":
@@ -1912,6 +1952,9 @@ def make_handler(
             path = parsed.path
             conn = store.connect()
             try:
+                if path.startswith("/api/teller-proxy/"):
+                    self._handle_teller_proxy(conn, parsed, "DELETE")
+                    return
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
                     return
@@ -2069,6 +2112,9 @@ def make_handler(
             path = parsed.path
             conn = store.connect()
             try:
+                if path.startswith("/api/teller-proxy/"):
+                    self._handle_teller_proxy(conn, parsed, "DELETE")
+                    return
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
                     return

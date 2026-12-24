@@ -31,9 +31,23 @@ REPO_ZIP_URL = "https://codeload.github.com/dylabp/Life_Ledger_Server/zip/refs/h
 REPO_ARCHIVE_URL = "https://github.com/dylabp/Life_Ledger_Server/archive/refs/heads/{branch}.zip"
 REPO_API_URL = "https://api.github.com/repos/dylabp/Life_Ledger_Server"
 DEFAULT_BRANCH = "master"
-ALLOWED_BRANCHES = ("master", "main")
+ALLOWED_BRANCHES = ("master", "main", "Beta", "ALPHA")
+BRANCH_LABELS: dict[str, str] = {
+    "master": "Stable (master)",
+    "main": "Stable (main)",
+    "Beta": "Beta (testing)",
+    "ALPHA": "Alpha (unstable)",
+}
+_BRANCH_CANONICAL: dict[str, str] = {b.lower(): b for b in ALLOWED_BRANCHES}
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 SAFE_BRANCH_RE = re.compile(r"^[a-zA-Z0-9._/-]{1,48}$")
+
+
+def normalize_branch(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    return _BRANCH_CANONICAL.get(s.lower(), s)
 
 SKIP_DIRS = {"data", ".git", "__pycache__"}
 SKIP_FILES = {".env"}
@@ -159,7 +173,7 @@ def safe_backup_db(store: SyncStore, reason: str = "pre-update", keep_count: int
 
 def _detect_remote_branch(preferred: str = "") -> str:
     """Detect the real branch on origin (prefers requested, then origin/HEAD, then master/main)."""
-    pref = (preferred or "").strip()
+    pref = normalize_branch(preferred)
     if pref and pref in ALLOWED_BRANCHES and _git(["rev-parse", "--verify", f"origin/{pref}"]).returncode == 0:
         return pref
     sym = (_git(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]).stdout or "").strip()
@@ -173,13 +187,19 @@ def _detect_remote_branch(preferred: str = "") -> str:
     return DEFAULT_BRANCH
 
 
-def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20) -> dict[str, Any]:
+def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20, target_branch: str = "") -> dict[str, Any]:
     git_bin = shutil.which("git")
     in_docker = Path("/.dockerenv").exists()
+    req_target = normalize_branch(target_branch)
+    if req_target and req_target not in ALLOWED_BRANCHES:
+        req_target = ""
     base_info: dict[str, Any] = {
         "repo_display": REPO_DISPLAY,
         "remote_url": REPO_HTTPS,
         "default_branch": DEFAULT_BRANCH,
+        "target_branch": req_target or DEFAULT_BRANCH,
+        "available_branches": [{"id": b, "label": BRANCH_LABELS.get(b, b)} for b in ("master", "Beta", "ALPHA")],
+        "remote_branches": [],
         "in_docker": in_docker,
         "git_available": bool(git_bin),
         "is_git_repo": False,
@@ -231,8 +251,15 @@ def get_updater_status(store: SyncStore, fetch: bool = False, limit: int = 20) -
         "dirty_files": dirty_files[:12],
     })
 
-    ref_branch = _detect_remote_branch(branch_out if branch_out and SAFE_BRANCH_RE.match(branch_out) else "")
+    remote_brs = [
+        b for b in ALLOWED_BRANCHES
+        if _git(["rev-parse", "--verify", f"origin/{b}"]).returncode == 0
+    ]
+    base_info["remote_branches"] = remote_brs
+
+    ref_branch = _detect_remote_branch(req_target or (branch_out if branch_out and SAFE_BRANCH_RE.match(branch_out) else ""))
     base_info["default_branch"] = ref_branch
+    base_info["target_branch"] = req_target or ref_branch
     ref = f"origin/{ref_branch}"
     tip = _git(["rev-parse", "--short", ref])
     base_info["fetched_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -296,9 +323,9 @@ def reset_local_code(store: SyncStore) -> dict[str, Any]:
 
 
 def init_git_repo(store: SyncStore, branch: str = "") -> dict[str, Any]:
-    req_br = (branch or "").strip()
+    req_br = normalize_branch(branch)
     if req_br and req_br not in ALLOWED_BRANCHES:
-        raise ValueError(f"Unsupported branch '{req_br}'.")
+        raise ValueError(f"Unsupported branch '{req_br}'. Allowed: {', '.join(ALLOWED_BRANCHES)}.")
     if not shutil.which("git"):
         raise RuntimeError("Git CLI is not installed. Use Direct Cloud Update or ZIP Package instead.")
 
@@ -341,15 +368,18 @@ def init_git_repo(store: SyncStore, branch: str = "") -> dict[str, Any]:
 def pull_latest(store: SyncStore, branch: str = "", force_clean: bool = False) -> dict[str, Any]:
     if not shutil.which("git") or not _is_git_repo():
         raise RuntimeError("Git repository is not available in this folder.")
-    req_br = (branch or "").strip()
+    req_br = normalize_branch(branch)
     if req_br and req_br not in ALLOWED_BRANCHES:
-        raise ValueError(f"Unsupported branch '{req_br}'.")
+        raise ValueError(f"Unsupported branch '{req_br}'. Allowed: {', '.join(ALLOWED_BRANCHES)}.")
 
     _ensure_local_excludes()
     fr = _git(["fetch", "origin", "--prune"], timeout=30)
     if fr.returncode != 0:
         raise RuntimeError(_short_git_err(fr, "Failed to fetch from GitHub."))
     cur_branch = (_git(["symbolic-ref", "--short", "-q", "HEAD"]).stdout or "").strip()
+    if req_br and _git(["rev-parse", "--verify", f"origin/{req_br}"]).returncode != 0:
+        avail = ", ".join(b for b in ALLOWED_BRANCHES if _git(["rev-parse", "--verify", f"origin/{b}"]).returncode == 0) or "none"
+        raise RuntimeError(f"Branch '{req_br}' does not exist on origin yet (available: {avail}).")
     br = _detect_remote_branch(req_br or cur_branch)
 
     backup_file = safe_backup_db(store, "pre-git-update")
@@ -520,13 +550,17 @@ def _fmt_http_err(exc: Exception) -> str:
 
 
 def sync_from_github_zip(store: SyncStore, branch: str = "") -> dict[str, Any]:
-    req_br = (branch or "").strip()
-    if req_br and not SAFE_BRANCH_RE.match(req_br):
-        raise ValueError(f"Unsupported branch '{req_br}'.")
-    candidates: list[str] = []
-    for cand in ([req_br] if req_br else []) + list(ALLOWED_BRANCHES):
-        if cand and cand not in candidates:
-            candidates.append(cand)
+    req_br = normalize_branch(branch)
+    if req_br and req_br not in ALLOWED_BRANCHES:
+        raise ValueError(f"Unsupported branch '{req_br}'. Allowed: {', '.join(ALLOWED_BRANCHES)}.")
+    # If user explicitly picked Beta/ALPHA, do NOT silently fall back to master/main!
+    if req_br in ("Beta", "ALPHA"):
+        candidates = [req_br]
+    else:
+        candidates = []
+        for cand in ([req_br] if req_br else []) + ["master", "main"]:
+            if cand and cand not in candidates:
+                candidates.append(cand)
     zip_bytes = None
     br = DEFAULT_BRANCH
     used_url = ""
@@ -560,12 +594,17 @@ def sync_from_github_zip(store: SyncStore, branch: str = "") -> dict[str, Any]:
         zip_bytes = _try_branch(cand)
         if zip_bytes is not None:
             break
-    if zip_bytes is None:
+    if zip_bytes is None and req_br not in ("Beta", "ALPHA"):
         api_br = _fetch_github_default_branch()
         if api_br and api_br not in candidates:
             zip_bytes = _try_branch(api_br)
     if zip_bytes is None:
         detail = "; ".join(errors[-4:]) if errors else "unknown network error"
+        if req_br in ("Beta", "ALPHA"):
+            raise RuntimeError(
+                f"Branch '{req_br}' could not be downloaded from {REPO_DISPLAY} ({detail}). "
+                f"Make sure the '{req_br}' branch has been pushed to GitHub, or switch to Stable (master) / use Drop-In ZIP."
+            )
         raise RuntimeError(
             f"Could not download update ZIP from {REPO_DISPLAY} ({detail}). "
             "If this server has limited outbound HTTPS, download lifeledger-server-portable.zip from GitHub and use the Drop-In ZIP Package Updater."

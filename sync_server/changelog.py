@@ -4,6 +4,52 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.0.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.0.0 — Stateless Teller.io Proxy, Beta/Alpha Updater Channels & Mobile PWA v5.0.0",
+        "highlights": [
+            "Optional zero-storage, zero-logging stateless Teller.io mTLS proxy at /api/teller-proxy/* (strict endpoint whitelist, query sanitizer, Bearer auth gate default ON, redacted RAM request logs, Cache-Control: no-store).",
+            "Full Stable (master) / Beta / Alpha branch channel selector in the Admin Auto Updater for Git pull, Connect to GitHub, and Direct Cloud ZIP updates (never silently falls back when Beta/ALPHA is chosen).",
+            "Live Teller.io Proxy status readout inside the Admin Updates tab (Admin Console CSP strictly locked to 'self', 0 inline styles; PWA CSP scoped to allow on-demand Teller Connect widget).",
+            "Bundled LifeLedger Mobile PWA v5.0.0 (/m/) with Basic/Advanced Bank Sync, transfer badges/exclusions, symmetric transfer matcher, Help guide, and quiet Needs Reconnect banner.",
+        ],
+    },
+    {
+        "version": "3.0.0-beta.2",
+        "date": "2026-12-23",
+        "channel": "beta",
+        "title": "Server v3.0.0-beta.2 — Bundle Mobile PWA v5.0.0-beta.2 & Docs (Phase 3)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v5.0.0-beta.2 (/m/) featuring Basic (default) vs Advanced Bank Sync views, Easy 3-Step Guide, simple bank list cards, 1-click + Add Missing Accounts, and Edit/Relink bottom sheet.",
+            "Updated README with Stateless Teller.io Proxy setup instructions and Beta/Alpha updater channels.",
+        ],
+    },
+    {
+        "version": "3.0.0-beta.1",
+        "date": "2026-12-23",
+        "channel": "beta",
+        "title": "Server v3.0.0-beta.1 — Beta/Alpha Updater Channels & Mobile Bank Sync Support (Phase 2)",
+        "highlights": [
+            "Added full Stable (master) / Beta / Alpha branch channel selector to the Admin Auto Updater for Git pull, Connect to GitHub, and Direct Cloud ZIP updates (explicit Beta/ALPHA requests never silently fall back to master).",
+            "Updated PWA_CSP_HEADER strictly for /m/ to allow on-demand Teller Connect JS widget loading (Admin Console CSP_HEADER stays locked down to 'self' with 0 inline styles).",
+            "Added live Teller.io Stateless Proxy status indicator inside the Admin Updates section (zero secrets exposed).",
+            "Bundled LifeLedger Mobile PWA v5.0.0-beta.1 (/m/) with transfer badges, exclusions, client-side transfer matcher, and optional Mode B Stateless Proxy bank sync.",
+        ],
+    },
+    {
+        "version": "3.0.0-alpha.1",
+        "date": "2026-12-23",
+        "channel": "alpha",
+        "title": "Server v3.0.0-alpha.1 — Optional Stateless Teller.io Proxy (Phase 1)",
+        "highlights": [
+            "Added optional zero-storage, zero-logging stateless Teller.io mTLS proxy at /api/teller-proxy/* (configured via TELLER_APP_ID, TELLER_ENV, TELLER_CERT_PATH, TELLER_KEY_PATH, and TELLER_PROXY_REQUIRE_AUTH=1 in server .env).",
+            "Strictly whitelists Teller read/disconnect endpoints (zero SSRF risk), forwards user's X-Teller-Access-Token per request without logging/caching tokens or transaction payloads, scrubs proxy sub-paths from RAM request logs, and returns Cache-Control: no-store.",
+            "Exposed safe teller_proxy capability metadata (enabled, app_id, env, require_auth — never cert/key paths) on /sync/v1/health and /api/teller-proxy/config.",
+            "Added X-Teller-Access-Token to CORS allowed headers in preparation for future mobile PWA support.",
+        ],
+    },
+    {
         "version": "2.13.0",
         "date": "2026-12-23",
         "channel": "release",
