@@ -619,6 +619,9 @@ def make_handler(
                 if path == "/sync/v1/health":
                     cfg = store.get_settings(conn)
                     m_blocked = store.is_mobile_blocked(conn)
+                    u_cnt = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+                    max_u = int(cfg["max_users"])
+                    pub_su = bool(cfg["public_signup_enabled"])
                     self._send_json({
                         "ok": True,
                         "service": "LifeLedger E2EE Sync Relay",
@@ -629,10 +632,14 @@ def make_handler(
                         "max_backups_per_user": cfg["max_backups_per_user"],
                         "default_quota_mb": cfg["default_quota_mb"],
                         "max_upload_mb": cfg["max_upload_mb"],
+                        "max_users": max_u,
+                        "user_count": u_cnt,
+                        "users_full": bool(max_u > 0 and u_cnt >= max_u),
+                        "public_signup_enabled": pub_su,
                         "pwa_enabled": PWA_DIR.is_dir() and not m_blocked,
                         "mobile_blocked": m_blocked,
                         "pwa_version": _read_pwa_version(),
-                        "approval_required": True,
+                        "approval_required": not pub_su,
                     })
                     return
 
@@ -1027,6 +1034,7 @@ def make_handler(
                     sum24 = store.security_summary_24h(conn)
                     posture = [
                         {"label": "Zero-Knowledge Mode", "ok": True, "detail": "Server stores opaque ciphertext & metadata only — zero plaintext data."},
+                        {"label": "Sign-Up Access Policy", "ok": not bool(store.get_settings(conn)["public_signup_enabled"]), "detail": "Approval required (safe default)." if not store.get_settings(conn)["public_signup_enabled"] else "PUBLIC SIGN-UP IS ON — anyone with the URL can create an active account (up to Max Users)."},
                         {"label": "Reverse Proxy / HTTPS IP Detection", "ok": bool(trust_proxy), "detail": "trust_proxy=ON (reads CF-Connecting-IP)" if trust_proxy else "trust_proxy=OFF — enable SYNC_TRUST_PROXY=1 behind Cloudflare Tunnel."},
                         {"label": "Rate Limiting & Flood Guard", "ok": True, "detail": "120 req/60s global, 15/5m login, 3/hr register + 15m auto-block."},
                         {"label": "Strict CSP & Traversal Guard", "ok": True, "detail": "Zero inline styles, URL-decoded dotfile/DB/traversal blocking active."},
@@ -1115,28 +1123,40 @@ def make_handler(
                             return
                         total_users = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
                         pending_users = int(conn.execute("SELECT COUNT(*) FROM users WHERE status = 'pending'").fetchone()[0])
-                        if pending_users >= MAX_PENDING_USERS:
+                        cfg = store.get_settings(conn)
+                        is_first_admin = (total_users == 0 and auto_first_admin)
+                        max_u = int(cfg["max_users"])
+                        if not is_first_admin and max_u > 0 and total_users >= max_u:
+                            conn.execute("ROLLBACK")
+                            store.record_security_event(conn, "signup_limit_hit", "warn", ip, path, "POST", 403, f"max_users={max_u}")
+                            self._send_error(f"Server has reached its maximum user limit ({max_u}).", 403)
+                            return
+                        pub_su = bool(cfg["public_signup_enabled"])
+                        if not is_first_admin and not pub_su and pending_users >= MAX_PENDING_USERS:
                             conn.execute("ROLLBACK")
                             self._send_error("Pending registration queue is full. Try again later.", 503)
                             return
-                        is_first_admin = (total_users == 0 and auto_first_admin)
                         role = "admin" if is_first_admin else "user"
-                        status = "approved" if is_first_admin else "pending"
-                        approved_at = ts if is_first_admin else ""
-                        cfg = store.get_settings(conn)
+                        status = "approved" if (is_first_admin or pub_su) else "pending"
+                        approved_at = ts if (is_first_admin or pub_su) else ""
                         cur = conn.execute(
                             """INSERT INTO users (username, password_salt, password_hash, password_iters, role, status, quota_bytes, created_at, approved_at)
                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                             (username, salt, p_hash, iters, role, status, cfg["default_quota_mb"] * 1024 * 1024, ts, approved_at),
                         )
                         uid = int(cur.lastrowid)
-                        store.log_event(conn, "register_admin_bootstrap" if is_first_admin else "register_pending", uid, uid, username)
+                        ev_name = "register_admin_bootstrap" if is_first_admin else ("register_public" if pub_su else "register_pending")
+                        store.log_event(conn, ev_name, uid, uid, username)
                         if not is_first_admin and store.get_notif_settings(conn).get("notif_on_pending_user", True):
                             store.create_notification(
                                 conn,
-                                "New Account Request",
-                                f"User '{username}' requested access from {ip}. Approve or reject in Admin Console.",
-                                severity="info",
+                                "New Public Sign-Up" if pub_su else "New Account Request",
+                                (
+                                    f"User '{username}' joined via public sign-up from {ip} ({total_users + 1}/{max_u or '∞'} users)."
+                                    if pub_su
+                                    else f"User '{username}' requested access from {ip}. Approve or reject in Admin Console."
+                                ),
+                                severity="warn" if pub_su else "info",
                                 category="security",
                                 audience="admins",
                                 expires_hours=168,
@@ -1155,7 +1175,11 @@ def make_handler(
                             "message": (
                                 "First account created as approved admin! Sign in now."
                                 if is_first_admin
-                                else "Account request submitted — waiting for admin approval before you can sign in."
+                                else (
+                                    "Account created and active! Sign in now."
+                                    if pub_su
+                                    else "Account request submitted — waiting for admin approval before you can sign in."
+                                )
                             ),
                         },
                         201,

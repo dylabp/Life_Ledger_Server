@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.7.1";
+  const PWA_VERSION = "4.8.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -335,6 +335,7 @@
 
   const ALL_MOBILE_TABS = [
     ["today", "☀", "Today"],
+    ["calendar", "📅", "Calendar"],
     ["divisions", "⊞", "Home"],
     ["money", "◈", "Money"],
     ["bills", "↻", "Bills"],
@@ -577,6 +578,8 @@
     srvNotifications: [],
     srvNotifBanner: null,
     helpSearch: "",
+    calMonth: todayISO().slice(0, 7),
+    calSelected: todayISO(),
     dataSearch: "",
     everythingSearch: "",
     activeDivision: "",
@@ -603,7 +606,7 @@
   }
 
   function ensureValidTab() {
-    if (["data", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
+    if (["data", "calendar", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -3528,7 +3531,7 @@
       return mMap[state.moreSub] || "More";
     }
     const map = {
-      today: "Today", money: "Money", bills: "Bills", goals: "Goals",
+      today: "Today", calendar: "Calendar", money: "Money", bills: "Bills", goals: "Goals",
       shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
       wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
@@ -5712,6 +5715,11 @@
     // Root More tab — Everything else cleanly organized, with Settings pinned at the bottom!
     return `
       <div class="m-menu-group">
+        ${!isTabDisabled("calendar") ? `<button type="button" class="m-menu-row" data-m-tab="calendar">
+          <span class="m-menu-ico">📅</span>
+          <span class="m-menu-main"><div class="m-menu-title">Calendar</div><div class="m-menu-sub">Monthly schedule, bills, reminders, shifts &amp; activity</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>` : ""}
         ${!isTabDisabled("money") ? `<button type="button" class="m-menu-row" data-m-tab="money">
           <span class="m-menu-ico">◈</span>
           <span class="m-menu-main"><div class="m-menu-title">Money &amp; Accounts</div><div class="m-menu-sub">Full balances, transactions, bills &amp; goals</div></span>
@@ -6081,7 +6089,8 @@
     if (state.screen === "app") {
       ensureValidTab();
       const t = state.tab;
-      const body = t === "money" ? renderMoneyTab()
+      const body = t === "calendar" ? renderCalendarTab()
+        : t === "money" ? renderMoneyTab()
         : t === "divisions" ? renderDivisionsTab()
         : t === "everything" ? renderEverythingTab()
         : t === "data" ? renderAllDataTab()
@@ -6109,9 +6118,201 @@
     }
   }
 
+  function renderCalendarTab() {
+    const ym = state.calMonth || todayISO().slice(0, 7);
+    const [yrS, moS] = ym.split("-");
+    const yr = Number(yrS) || new Date().getFullYear();
+    const mo = (Number(moS) || 1) - 1;
+    const first = new Date(yr, mo, 1);
+    const monStart = readPref("week_start", "sunday") === "monday";
+    const startOffset = monStart ? (first.getDay() + 6) % 7 : first.getDay();
+    const daysInMonth = new Date(yr, mo + 1, 0).getDate();
+    const monthName = first.toLocaleString("en-US", { month: "long", year: "numeric" });
+    const td = todayISO();
+    const sel = state.calSelected || td;
+
+    const eventsByDate = {};
+    const pushEv = (d, kind, title, sub = "") => {
+      const ds = String(d || "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) return;
+      (eventsByDate[ds] = eventsByDate[ds] || []).push({ kind, title, sub });
+    };
+    tbl("transactions").forEach((t) => pushEv(t.date, "tx", t.merchant || t.description || t.category || "Transaction", money(t.amount)));
+    tbl("reminders").forEach((r) => pushEv(r.due_date, "rem", r.title || "Reminder", r.is_completed ? "Done ✓" : (r.priority || "Reminder")));
+    tbl("work_shifts").forEach((s) => pushEv(s.shift_date || s.date, "bill", s.role || s.title || "Work Shift", s.hours ? `${s.hours}h` : ""));
+    tbl("work_time_off").forEach((o) => pushEv(o.start_date, "rem", `Time Off: ${o.reason || o.status || ""}`, o.status || ""));
+    tbl("assignments").forEach((a) => pushEv(a.due_date, "rem", `Due: ${a.title || "Assignment"}`, a.course || ""));
+    tbl("workouts").forEach((w) => pushEv(w.date, "fit", w.title || w.type || "Workout", w.duration_mins ? `${w.duration_mins} min` : ""));
+    tbl("runs").forEach((r) => pushEv(r.date, "fit", r.title || "Run", r.distance_mi ? `${r.distance_mi} mi` : ""));
+    tbl("disc_golf_rounds").forEach((d) => pushEv(d.date, "fit", d.course_name || d.course || "Disc Golf", d.total_score ? `Score ${d.total_score}` : ""));
+    tbl("subscriptions").filter((s) => s.active !== 0 && s.is_active !== 0).forEach((s) => {
+      const due = String(s.next_due_date || "").slice(0, 10);
+      if (due.startsWith(ym)) pushEv(due, "bill", `Bill: ${s.name}`, money(s.amount));
+    });
+
+    const cells = [];
+    for (let i = 0; i < startOffset; i++) {
+      const dt = new Date(yr, mo, 1 - (startOffset - i));
+      const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+      cells.push({ iso, day: dt.getDate(), other: true });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${yr}-${String(mo + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      cells.push({ iso, day: d, other: false });
+    }
+    while (cells.length % 7 !== 0) {
+      const extra = cells.length - (startOffset + daysInMonth) + 1;
+      const dt = new Date(yr, mo + 1, extra);
+      const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+      cells.push({ iso, day: dt.getDate(), other: true });
+    }
+    const dow = monStart ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const selEvs = eventsByDate[sel] || [];
+
+    return `
+      <div class="m-card">
+        <div class="m-card-title">
+          <button type="button" class="m-btn sm" style="min-height:32px;padding:4px 10px" data-cal-nav="prev">‹</button>
+          <span style="font-size:15px">${esc(monthName)}</span>
+          <span style="display:flex;gap:4px">
+            <button type="button" class="m-btn sm" style="min-height:32px;padding:4px 10px" data-cal-nav="today">Today</button>
+            <button type="button" class="m-btn sm" style="min-height:32px;padding:4px 10px" data-cal-nav="next">›</button>
+          </span>
+        </div>
+        <div class="m-cal-dow">${dow.map((x) => `<span>${x}</span>`).join("")}</div>
+        <div class="m-cal-grid">
+          ${cells.map((c) => {
+            const evs = eventsByDate[c.iso] || [];
+            const kinds = [...new Set(evs.map((e) => e.kind))];
+            return `<button type="button" class="m-cal-cell ${c.other ? "other" : ""} ${c.iso === td ? "today" : ""} ${c.iso === sel ? "selected" : ""}" data-cal-day="${c.iso}">
+              <span>${c.day}</span>
+              <span class="m-cal-dots">${kinds.map((k) => `<span class="m-cal-dot ${k}"></span>`).join("")}</span>
+            </button>`;
+          }).join("")}
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:11px" class="m-muted">
+          <span><span class="m-cal-dot tx"></span> Money</span>
+          <span><span class="m-cal-dot bill"></span> Bills / Work</span>
+          <span><span class="m-cal-dot rem"></span> Reminders / School</span>
+          <span><span class="m-cal-dot fit"></span> Fitness / DG</span>
+        </div>
+      </div>
+      <div class="m-card">
+        <div class="m-card-title"><span>${esc(sel)}</span><span class="m-pill neutral">${selEvs.length} item${selEvs.length === 1 ? "" : "s"}</span></div>
+        ${selEvs.length
+          ? selEvs.map((e) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title"><span class="m-cal-dot ${e.kind}" style="margin-right:6px;vertical-align:middle"></span>${esc(e.title)}</div>${e.sub ? `<div class="m-row-sub">${esc(e.sub)}</div>` : ""}</div></div>`).join("")
+          : `<div class="m-muted" style="font-size:12.5px">Nothing scheduled on this day yet.</div>`}
+        <div class="m-btn-row">
+          <button type="button" class="m-btn primary sm" id="btn-cal-add-rem">+ Reminder</button>
+          <button type="button" class="m-btn sm" id="btn-cal-add-tx">+ Transaction</button>
+        </div>
+      </div>`;
+  }
+
   function safeBind(fn) {
     try { fn(); } catch (err) { console.error("LifeLedger bind warning:", err); }
   }
+
+  // Permanent document-level event delegation so Settings & Calendar taps
+  // NEVER go dead even if an async sync/notification poll triggers render() mid-tap.
+  function initDelegatedEvents() {
+    if (window.__llDelegated) return;
+    window.__llDelegated = true;
+    document.addEventListener("click", (e) => {
+      const target = e.target && e.target.closest ? e.target : null;
+      if (!target) return;
+      const moreSub = target.closest("[data-more-sub]");
+      if (moreSub) {
+        state.tab = "more";
+        state.moreSub = moreSub.dataset.moreSub || "";
+        render();
+        window.scrollTo(0, 0);
+        return;
+      }
+      const depthBtn = target.closest("[data-settings-depth]");
+      if (depthBtn) {
+        savePref("settings_adv", depthBtn.dataset.settingsDepth === "advanced" ? "1" : "0");
+        render();
+        return;
+      }
+      const fitBtn = target.closest("[data-fit-mode]");
+      if (fitBtn) {
+        savePref("fitness_nav_mode", fitBtn.dataset.fitMode);
+        toast(`Fitness layout: ${fitBtn.textContent} ✓`);
+        render();
+        return;
+      }
+      const modeBtn = target.closest("[data-more-mode]");
+      if (modeBtn) {
+        state.mode = modeBtn.dataset.moreMode;
+        savePref("mode", state.mode);
+        render();
+        return;
+      }
+      const focusBtn = target.closest("[data-more-focus]");
+      if (focusBtn) {
+        state.focus = focusBtn.dataset.moreFocus;
+        savePref("focus", state.focus);
+        const pr = FOCUS_PRESETS[state.focus];
+        if (pr) state.tab = pr.tabs[0][0];
+        render();
+        return;
+      }
+      const calNav = target.closest("[data-cal-nav]");
+      if (calNav) {
+        const dir = calNav.dataset.calNav;
+        if (dir === "today") {
+          const td = todayISO();
+          state.calMonth = td.slice(0, 7);
+          state.calSelected = td;
+        } else {
+          const [yS, mS] = (state.calMonth || todayISO().slice(0, 7)).split("-");
+          const dt = new Date(Number(yS), Number(mS) - 1 + (dir === "next" ? 1 : -1), 1);
+          state.calMonth = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+        }
+        render();
+        return;
+      }
+      const calDay = target.closest("[data-cal-day]");
+      if (calDay) {
+        state.calSelected = calDay.dataset.calDay;
+        render();
+        return;
+      }
+      if (target.closest("#btn-cal-add-rem")) { openReminderSheet(); return; }
+      if (target.closest("#btn-cal-add-tx")) { openTxSheet(); return; }
+      const thBtn = target.closest("[data-more-theme]");
+      if (thBtn) {
+        try { localStorage.removeItem("ll_m_colors"); } catch {}
+        state.theme = applyTheme(thBtn.dataset.moreTheme);
+        savePref("theme", state.theme);
+        render();
+        return;
+      }
+      const radBtn = target.closest("[data-pref-radius]");
+      if (radBtn) { savePref("radius", radBtn.dataset.prefRadius); applyAppearancePrefs(); render(); return; }
+      const denBtn = target.closest("[data-pref-density]");
+      if (denBtn) { savePref("density", denBtn.dataset.prefDensity); applyAppearancePrefs(); render(); return; }
+      const sclBtn = target.closest("[data-pref-scale]");
+      if (sclBtn) { savePref("font_scale", sclBtn.dataset.prefScale); applyAppearancePrefs(); render(); return; }
+      const fntBtn = target.closest("[data-pref-font]");
+      if (fntBtn) { savePref("font_family", fntBtn.dataset.prefFont); applyAppearancePrefs(); render(); return; }
+      const layBtn = target.closest("[data-app-layout]");
+      if (layBtn) { savePref("app_layout", layBtn.dataset.appLayout); applyAppearancePrefs(); render(); return; }
+    });
+    document.addEventListener("change", (e) => {
+      const cb = e.target && e.target.closest ? e.target.closest("[data-pref-tog]") : null;
+      if (!cb) return;
+      const k = cb.dataset.prefTog;
+      const on = Boolean(cb.checked);
+      savePref(k, on ? "1" : "0");
+      applyAppearancePrefs();
+      if (k === "hide_update_popup" && on) toast("Risk: you may miss security updates until re-enabled.", true);
+      if (k === "auto_push_edits" && !on) toast("Risk: edits stay only on this phone until manual sync.", true);
+      if (k === "notif_quiet_bypass_crit" && !on) toast("Risk: security alerts silenced during quiet hours.", true);
+    });
+  }
+  initDelegatedEvents();
 
   /* ---------------- Event Binding ---------------- */
 
@@ -6454,17 +6655,13 @@
       b.onclick = (e) => { e.stopPropagation(); openPresetSettingsSheet(b.dataset.openPresetCfg); };
     });
 
-    // More tab clean sub-menu navigation + Bottom Bar Editor
-    document.querySelectorAll("[data-more-sub]").forEach((b) => {
-      b.onclick = () => { state.moreSub = b.dataset.moreSub || ""; render(); window.scrollTo(0, 0); };
-    });
+    // Handled permanently via initDelegatedEvents() — prevents duplicate fires or stale bindings
+    document.querySelectorAll("[data-more-sub]").forEach((b) => { b.onclick = null; });
     const moreNavEdit = document.getElementById("btn-more-nav-edit");
     if (moreNavEdit) moreNavEdit.onclick = openNavEditorSheet;
     const moreDisTabs = document.getElementById("btn-more-dis-tabs");
     if (moreDisTabs) moreDisTabs.onclick = openDisableTabsSheet;
-    document.querySelectorAll("[data-settings-depth]").forEach((b) => {
-      b.onclick = () => { savePref("settings_adv", b.dataset.settingsDepth === "advanced" ? "1" : "0"); render(); };
-    });
+    document.querySelectorAll("[data-settings-depth]").forEach((b) => { b.onclick = null; });
 
     // More tab People & Course shortcuts
     const morePeople = document.getElementById("btn-more-people");
@@ -6625,17 +6822,8 @@
     document.querySelectorAll("[data-pref-scale]").forEach((b) => {
       b.onclick = () => { savePref("font_scale", b.dataset.prefScale); applyAppearancePrefs(); render(); };
     });
-    document.querySelectorAll("[data-pref-tog]").forEach((cb) => {
-      cb.onchange = () => {
-        const k = cb.dataset.prefTog;
-        const on = cb.checked;
-        savePref(k, on ? "1" : "0");
-        applyAppearancePrefs();
-        if (k === "hide_update_popup" && on) toast("Risk: you may miss security updates until re-enabled.", true);
-        if (k === "auto_push_edits" && !on) toast("Risk: edits stay only on this phone until manual sync.", true);
-        if (k === "notif_quiet_bypass_crit" && !on) toast("Risk: security alerts silenced during quiet hours.", true);
-      };
-    });
+    document.querySelectorAll("[data-pref-tog]").forEach((cb) => { cb.onchange = null; });
+    document.querySelectorAll("[data-more-theme],[data-pref-radius],[data-pref-density],[data-pref-scale],[data-pref-font],[data-app-layout],[data-more-mode],[data-fit-mode],[data-more-focus]").forEach((b) => { b.onclick = null; });
     document.querySelectorAll("[data-pref-font]").forEach((b) => {
       b.onclick = () => { savePref("font_family", b.dataset.prefFont); applyAppearancePrefs(); render(); };
     });
@@ -6884,25 +7072,7 @@
     document.querySelectorAll("[data-m-med]").forEach((b) => {
       b.onclick = () => { const [mid, st] = b.dataset.mMed.split("|"); logMedDose(mid, st); };
     });
-    document.querySelectorAll("[data-more-mode]").forEach((b) => {
-      b.onclick = () => { state.mode = b.dataset.moreMode; savePref("mode", state.mode); render(); };
-    });
-    document.querySelectorAll("[data-fit-mode]").forEach((b) => {
-      b.onclick = () => {
-        savePref("fitness_nav_mode", b.dataset.fitMode);
-        toast(`Fitness layout: ${b.textContent} ✓`);
-        render();
-      };
-    });
-    document.querySelectorAll("[data-more-focus]").forEach((b) => {
-      b.onclick = () => {
-        state.focus = b.dataset.moreFocus;
-        savePref("focus", state.focus);
-        const pr = FOCUS_PRESETS[state.focus];
-        if (pr) state.tab = pr.tabs[0][0];
-        render();
-      };
-    });
+    // Delegated permanently above (avoid double firing)
 
     const ms = document.getElementById("btn-more-sync");
     if (ms) ms.onclick = syncNow;

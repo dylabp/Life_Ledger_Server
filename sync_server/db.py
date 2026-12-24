@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "2.7.1"
+SERVER_VERSION = "2.8.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -528,7 +528,7 @@ class SyncStore:
         finally:
             conn.close()
 
-    def get_settings(self, conn: sqlite3.Connection | None = None) -> dict[str, int]:
+    def get_settings(self, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
         own = conn is None
         c = self.connect() if own else conn
         try:
@@ -538,11 +538,17 @@ class SyncStore:
                     return max(lo, min(hi, int(rows.get(k, default))))
                 except (TypeError, ValueError):
                     return default
+            def _gb(k: str, default: bool = False) -> bool:
+                if k not in rows:
+                    return default
+                return str(rows.get(k, "")).strip().lower() in ("1", "true", "yes", "on")
             return {
                 "default_quota_mb": _gi("default_quota_mb", max(50, round(self.default_quota_bytes / (1024 * 1024))), 50, MAX_QUOTA_MB),
                 "max_revisions": _gi("max_revisions", self.max_revisions, 1, 200),
                 "max_backups_per_user": _gi("max_backups_per_user", DEFAULT_MAX_BACKUPS, 0, 10),
                 "max_upload_mb": _gi("max_upload_mb", DEFAULT_MAX_UPLOAD_MB, 10, 4096),
+                "max_users": _gi("max_users", 10, 0, 10000),
+                "public_signup_enabled": _gb("public_signup_enabled", False),
             }
         finally:
             if own:
@@ -560,6 +566,7 @@ class SyncStore:
             "max_revisions": (1, 200),
             "max_backups_per_user": (0, 10),
             "max_upload_mb": (10, 4096),
+            "max_users": (0, 10000),
         }
         for key, (lo, hi) in bounds.items():
             if key in updates and updates[key] not in (None, ""):
@@ -571,6 +578,13 @@ class SyncStore:
                     "INSERT INTO server_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     (key, str(val)),
                 )
+        if "public_signup_enabled" in updates:
+            pb = bool(updates["public_signup_enabled"] in (True, 1, "1", "true", "on"))
+            cur["public_signup_enabled"] = pb
+            conn.execute(
+                "INSERT INTO server_settings (key, value) VALUES ('public_signup_enabled', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                ("1" if pb else "0",),
+            )
         pruned_revs = self.prune_all_revisions(conn, cur["max_revisions"])
         updated_users = 0
         if apply_quota_to_users:

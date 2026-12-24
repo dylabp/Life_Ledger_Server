@@ -178,6 +178,12 @@
       el("srv-max-rev").textContent = res.data.max_revisions != null ? String(res.data.max_revisions) : "—";
       el("srv-max-bak").textContent = res.data.max_backups_per_user != null ? String(res.data.max_backups_per_user) : "—";
       el("srv-quota").textContent = res.data.default_quota_mb != null ? (res.data.default_quota_mb >= 1024 ? (res.data.default_quota_mb / 1024).toFixed(res.data.default_quota_mb % 1024 === 0 ? 0 : 1) + " GB" : res.data.default_quota_mb + " MB") : "—";
+      const sp = el("auth-signup-policy");
+      if (sp) {
+        if (res.data.users_full) sp.textContent = "Server Full — maximum user limit (" + res.data.max_users + ") reached. New sign-ups are paused.";
+        else if (res.data.public_signup_enabled) sp.textContent = "Public sign-up is enabled (" + (res.data.user_count || 0) + "/" + (res.data.max_users || "∞") + " users). New accounts activate immediately.";
+        else sp.textContent = "Approval required — new accounts stay Pending until approved by the admin (" + (res.data.user_count || 0) + "/" + (res.data.max_users || "∞") + " users).";
+      }
     } catch (_) {
       dot.className = "dot offline";
       txt.textContent = "Offline";
@@ -407,6 +413,8 @@
       el("adm-max-revs").value = String(s.max_revisions);
       el("adm-max-backups").value = String(s.max_backups_per_user);
       el("adm-max-upload").value = String(s.max_upload_mb);
+      if (el("adm-max-users")) el("adm-max-users").value = String(s.max_users != null ? s.max_users : 10);
+      if (el("adm-public-signup")) el("adm-public-signup").checked = Boolean(s.public_signup_enabled);
     }
     if (ovRes.ok) {
       el("adm-total").textContent = String(ovRes.data.users.total || 0);
@@ -879,6 +887,8 @@
       max_revisions: Number(el("adm-max-revs").value),
       max_backups_per_user: Number(el("adm-max-backups").value),
       max_upload_mb: Number(el("adm-max-upload").value),
+      max_users: el("adm-max-users") ? Number(el("adm-max-users").value) : 10,
+      public_signup_enabled: el("adm-public-signup") ? Boolean(el("adm-public-signup").checked) : false,
       apply_quota_to_users: Boolean(el("adm-apply-quota").checked),
     };
     const r = await api("PUT", "/sync/v1/admin/settings", payload);

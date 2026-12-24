@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v2.7.1`)
+# LifeLedger Sync Server (`v2.8.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v2.7.1` *(bundles Mobile PWA `v4.7.1` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v4.7.1`)
+**Current Version:** `v2.8.0` *(bundles Mobile PWA `v4.8.0` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v4.8.0`)
 
 ---
 
@@ -42,6 +42,7 @@
 - **Web-App Trust:** Anyone who controls the server also serves the `/m/` HTML/JS files to browsers. Only use servers you trust (ideally your own).
 - **Volumetric DDoS:** In-process rate limiting stops bots/scrapers and crashes, but large network-layer DDoS attacks require **Cloudflare Tunnel + Bot Fight Mode + WAF Rate Limiting** in front of the server.
 - **90-Day Sessions (`Keep me signed in`):** Convenient, but anyone with access to your unlocked device stays signed in until you sign out or revoke the session.
+- **Public Sign-Up (OFF by default):** Turning it ON allows anyone who discovers your URL to register an active account immediately (up to `max_users`) and consume storage quota. Leave OFF for private family/friend servers.
 - **Closed-App Mobile Push:** JS timers/WebSockets stop when iOS closes a PWA; use `.ics` iPhone Alarms for guaranteed offline Lock Screen reminders until VAPID Web Push is added.
 
 ---
@@ -55,6 +56,7 @@
 - **Admin Auto-Updater:** Update cleanly via Git, Cloud ZIP, or uploaded ZIP (with automatic DB backup before updating).
 - **Linked Accounts Relay:** Let two separate logins share an opaque client-encrypted space without revealing plaintext to the server.
 - **`v2.4.0` Note on Closed-App Mobile Push:** JavaScript timers & WebSockets pause when a phone closes a PWA. Real closed-app alerts require W3C Web Push (**VAPID via Apple APNs/FCM**), which is not bundled in this zero-dependency stdlib-only server yet. The bundled PWA includes `sw.js` `push` / `notificationclick` listeners ready for future VAPID support, plus **1-tap `.ics` iPhone Alarms** for guaranteed offline Lock Screen & Apple Watch reminders today.
+- **Public Sign-Up Toggle & Max Users (`v2.8.0`):** Leave **Public Sign-Up** OFF (default) for approval-only access, or turn it ON to let anyone auto-activate up to your customizable **Max Users** cap.
 - **Security & Traffic Monitor (`v2.7.0`, Admin Only):** Live request buffer (last 500, metadata only — zero passwords/tokens/ciphertext logged), plain-English posture checklist, status breakdown bar, Top Client IPs with 1-click **Ban IP**, flagged probes tracker, temp auto-block manager, persistent SQLite `security_events` (bounded 1,000 rows), JSON export, auto-refresh, and beginner cybersecurity glossary.
 - **Admin Notifications & Security Alerts (`v2.3.0`):** Broadcast announcements (All Users or Admins Only) straight to Web Console & Mobile PWA, plus automatic security alerts for new pending sign-ups, repeated failed logins, traffic-spike auto-blocks, and users reaching 85% storage quota.
 - **Hardened Against Abuse & Automated Attacks (`v2.3.0`):** Bounded concurrency (`64` slots), per-IP flood/login/registration rate limits with 15-minute auto-blocks, strict payload caps, traversal & dotfile blocking, full security headers, generic `Server: LifeLedger` header, and zero leaked tracebacks.

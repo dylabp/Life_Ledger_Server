@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.8.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.8.0 — Public Sign-Up Toggle, Max Users Limit & Bundle Mobile PWA v4.8.0",
+        "highlights": [
+            "Added public_signup_enabled toggle (OFF by default — approval-gated) and customizable max_users limit (default 10, 0 = unlimited) inside Admin Console & /sync/v1/health.",
+            "Added Security Posture check warning when public sign-up is turned ON, plus signup_limit_hit security events and admin alert for public sign-ups.",
+            "Bundled LifeLedger Mobile PWA v4.8.0 (/m/) featuring the new interactive Calendar tab and delegated touch-safe Settings controls.",
+        ],
+    },
+    {
         "version": "2.7.1",
         "date": "2026-12-23",
         "channel": "release",
