@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.2.0";
+  const PWA_VERSION = "5.3.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -92,8 +92,13 @@
     root.setAttribute("data-density", readPref("density", "standard"));
     root.setAttribute("data-dev-layout", readPref("dev_layout", "standard"));
     root.setAttribute("data-app-layout", readPref("app_layout", "airy_cards"));
-    root.style.setProperty("--m-card-gap", `${Math.max(4, Math.min(28, Number(readPref("card_gap", "16")) || 16))}px`);
-    root.style.setProperty("--m-card-pad", `${Math.max(6, Math.min(28, Number(readPref("card_pad", "18")) || 18))}px`);
+    root.setAttribute("data-mobile-layout", readPref("mobile_layout", "clean"));
+    const rawGap = readPref("card_gap", "");
+    const rawPad = readPref("card_pad", "");
+    if (rawGap) root.style.setProperty("--m-card-gap", `${Math.max(4, Math.min(28, Number(rawGap) || 16))}px`);
+    else root.style.removeProperty("--m-card-gap");
+    if (rawPad) root.style.setProperty("--m-card-pad", `${Math.max(6, Math.min(28, Number(rawPad) || 18))}px`);
+    else root.style.removeProperty("--m-card-pad");
     root.setAttribute("data-hide-fab", readPref("hide_fab", "0"));
     root.setAttribute("data-hide-sub", readPref("hide_sub", "0"));
     root.setAttribute("data-hide-rev", readPref("hide_rev", "0"));
@@ -557,6 +562,7 @@
     mode: MODE_LIST.includes(readPref("mode", "basic")) ? readPref("mode", "basic") : "basic",
     tab: "today",
     authMode: "login",
+    regVaultMode: "two_password",
     authMsg: "",
     authErr: "",
     unlockMode: "pass",
@@ -1230,14 +1236,21 @@
       const goBtn = document.getElementById("mda-go");
       goBtn.disabled = true; goBtn.textContent = "Wiping…";
       try {
+        const isSingle = (state.auth && state.auth.auth_mode) === "single_password" && Boolean(state.auth.auth_salt);
+        const delBody = {
+          confirm_username: f.confirm_username.value.trim(),
+          confirm_text: f.confirm_text.value.trim(),
+          include_archives: Boolean(f.include_archives && f.include_archives.checked),
+        };
+        if (isSingle) {
+          const d = await Crypto.deriveLinkedKeys(f.password.value, state.auth.auth_salt, state.auth.auth_iters);
+          delBody.auth_hash = d.auth_hash;
+        } else {
+          delBody.password = f.password.value;
+        }
         const res = await api("/sync/v1/me/delete", {
           method: "POST",
-          body: JSON.stringify({
-            password: f.password.value,
-            confirm_username: f.confirm_username.value.trim(),
-            confirm_text: f.confirm_text.value.trim(),
-            include_archives: Boolean(f.include_archives && f.include_archives.checked),
-          }),
+          body: JSON.stringify(delBody),
         });
         Crypto.lock();
         await Store.wipeAll().catch(() => {});
@@ -1257,12 +1270,13 @@
   }
 
   function openRegenerateRecoverySheet() {
+    const isSingle = (state.auth && state.auth.auth_mode) === "single_password" && Boolean(state.auth.auth_salt);
     openSheet(`
       <h3>🛟 Recovery Key</h3>
-      <div class="m-muted" style="font-size:12px;line-height:1.45">For zero-knowledge security, your original 24 words are <strong>never stored anywhere in plaintext</strong>. Re-enter your sync encryption passphrase below to generate a brand-new 24-word recovery key for your <strong>exact same data</strong> (nothing is re-encrypted or lost).</div>
+      <div class="m-muted" style="font-size:12px;line-height:1.45">For zero-knowledge security, your original recovery key is <strong>never stored anywhere in plaintext</strong>. Re-enter your ${isSingle ? "account password" : "sync encryption passphrase"} below to generate a brand-new 32-character Recovery Key for your <strong>exact same data</strong>.</div>
       <div id="m-recgen-err" class="m-banner err hidden"></div>
       <form id="m-recgen-form" style="display:flex;flex-direction:column;gap:10px">
-        <div class="m-field"><label>Sync Encryption Passphrase</label><input class="m-input" type="password" id="m-recgen-pw" required autocomplete="current-password" placeholder="Enter your sync passphrase" /></div>
+        <div class="m-field"><label>${isSingle ? "Account Password" : "Sync Encryption Passphrase"}</label><input class="m-input" type="password" id="m-recgen-pw" required autocomplete="current-password" placeholder="Enter your password" /></div>
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="m-recgen-cancel">Cancel</button>
           <button type="submit" class="m-btn primary" id="m-recgen-go">Generate New Key</button>
@@ -1278,13 +1292,20 @@
       btn.disabled = true; btn.textContent = "Verifying…";
       try {
         await fetchKeystore();
-        const out = await Crypto.regenerateRecoveryKey(document.getElementById("m-recgen-pw").value, state.keystore, state.auth.user_id);
+        const pw = document.getElementById("m-recgen-pw").value;
+        let out;
+        if (isSingle) {
+          const d = await Crypto.deriveLinkedKeys(pw, state.auth.auth_salt, state.auth.auth_iters);
+          out = await Crypto.regenerateRecoveryKeyWithVaultKey(d.vault_key, state.keystore, state.auth.user_id);
+        } else {
+          out = await Crypto.regenerateRecoveryKey(pw, state.keystore, state.auth.user_id);
+        }
         await api("/sync/v1/keystore", { method: "PUT", body: JSON.stringify(out.keystore) });
         state.keystore = out.keystore;
         openSheet(`
-          <h3>🛟 Save Your New Recovery Key</h3>
-          <div class="m-banner ok" style="font-size:12px">Old recovery key invalidated. Write down these 24 words somewhere safe offline.</div>
-          <div class="m-rec-box">${esc(out.recoveryKey)}</div>
+          <h3>🛟 Save Your New 32-Char Recovery Key</h3>
+          <div class="m-banner ok" style="font-size:12px">Old recovery key invalidated. Save this 32-character key somewhere safe offline.</div>
+          <div class="m-rec-box" style="font-family:monospace;font-size:14px;letter-spacing:0.06em;text-align:center">${esc(out.recoveryKey)}</div>
           <div class="m-btn-row">
             <button type="button" class="m-btn" id="m-rec-copy">📋 Copy Key</button>
             <button type="button" class="m-btn primary" id="m-rec-ok">I Saved It</button>
@@ -1298,6 +1319,99 @@
         errBox.textContent = err.message;
         errBox.classList.remove("hidden");
         btn.disabled = false; btn.textContent = "Generate New Key";
+      }
+    };
+  }
+
+  function openSwitchAuthModeSheet() {
+    const curMode = (state.auth && state.auth.auth_mode) === "single_password" ? "single_password" : "two_password";
+    const targetMode = curMode === "single_password" ? "two_password" : "single_password";
+    openSheet(`
+      <h3>⇄ Switch to ${targetMode === "single_password" ? "Single-Password Mode" : "Two-Password Mode"}</h3>
+      <div class="m-banner ${targetMode === "single_password" ? "warn" : "ok"}" style="font-size:11.5px;line-height:1.45">
+        ${targetMode === "single_password"
+          ? "Convenient one-step login &amp; unlock. Risk: if your login password is compromised, your vault is too (2FA strongly recommended). Email resets still cannot recover your vault without your Recovery Key."
+          : "Separates your server login password from your local-only Master Passkey for maximum protection if your login password is compromised."}
+      </div>
+      <div id="m-swmode-err" class="m-banner err hidden"></div>
+      <form id="m-swmode-form" style="display:flex;flex-direction:column;gap:10px">
+        ${curMode === "single_password" ? `
+          <div class="m-field"><label>Current Single Password</label><input class="m-input" type="password" name="cur_password" required autocomplete="current-password" /></div>
+        ` : `
+          <div class="m-field"><label>Current Login Password</label><input class="m-input" type="password" name="cur_password" required autocomplete="current-password" /></div>
+          <div class="m-field"><label>Current Master Passphrase</label><input class="m-input" type="password" name="cur_passkey" required autocomplete="current-password" /></div>
+        `}
+        ${targetMode === "single_password" ? `
+          <div class="m-field"><label>New Single Password (min 8 chars)</label><input class="m-input" type="password" name="new_password" required minlength="8" autocomplete="new-password" /></div>
+          <div class="m-field"><label>Confirm New Password</label><input class="m-input" type="password" name="new_password_confirm" required minlength="8" autocomplete="new-password" /></div>
+        ` : `
+          <div class="m-field"><label>New Login Password (min 8 chars)</label><input class="m-input" type="password" name="new_password" required minlength="8" autocomplete="new-password" /></div>
+          <div class="m-field"><label>New Master Passphrase (min 10 chars)</label><input class="m-input" type="password" name="new_passkey" required minlength="10" autocomplete="new-password" /></div>
+        `}
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="m-swmode-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary" id="m-swmode-go">Switch Mode</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("m-swmode-cancel").onclick = closeSheet;
+    document.getElementById("m-swmode-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const errBox = document.getElementById("m-swmode-err");
+      const btn = document.getElementById("m-swmode-go");
+      errBox.classList.add("hidden");
+      btn.disabled = true; btn.textContent = "Re-wrapping…";
+      try {
+        if (targetMode === "single_password" && f.new_password.value !== f.new_password_confirm.value) {
+          throw new Error("New passwords do not match.");
+        }
+        await fetchKeystore();
+        let curVaultKey = null;
+        const payload = { target_mode: targetMode };
+        if (curMode === "single_password") {
+          const curD = await Crypto.deriveLinkedKeys(f.cur_password.value, state.auth.auth_salt, state.auth.auth_iters);
+          payload.current_auth_hash = curD.auth_hash;
+          curVaultKey = curD.vault_key;
+        } else {
+          payload.current_password = f.cur_password.value;
+        }
+        let newD = null; let newSalt = ""; const newIters = Crypto.PBKDF2_ITERS;
+        if (targetMode === "single_password") {
+          newSalt = Crypto.generateAuthSalt();
+          newD = await Crypto.deriveLinkedKeys(f.new_password.value, newSalt, newIters);
+          payload.new_auth_hash = newD.auth_hash;
+          payload.new_auth_salt = newSalt;
+          payload.new_auth_iters = newIters;
+        } else {
+          payload.new_password = f.new_password.value;
+        }
+        const updatedKs = await Crypto.rewrapCurrentKeystore({
+          currentMode: curMode,
+          currentPasskey: f.cur_passkey ? f.cur_passkey.value : "",
+          currentVaultKey: curVaultKey,
+          targetMode,
+          newVaultKey: newD ? newD.vault_key : null,
+          newPassphrase: f.new_passkey ? f.new_passkey.value : "",
+          newSaltB64: newSalt,
+          newIters,
+          keystore: state.keystore,
+          userId: state.auth.user_id,
+        });
+        payload.keystore = updatedKs;
+        await api("/sync/v1/me/auth-mode", { method: "POST", body: JSON.stringify(payload) });
+        state.keystore = updatedKs;
+        state.auth.auth_mode = targetMode;
+        state.auth.auth_salt = newSalt;
+        state.auth.auth_iters = newIters;
+        await Store.setAuth(state.auth);
+        closeSheet();
+        toast(`Switched to ${targetMode === "single_password" ? "Single-Password Mode" : "Two-Password Mode"} ✓`);
+        render();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.remove("hidden");
+        btn.disabled = false; btn.textContent = "Switch Mode";
       }
     };
   }
@@ -3728,9 +3842,15 @@
           ${state.authErr ? `<div class="m-banner err">${esc(state.authErr)}</div>` : ""}
           <form id="m-auth-form" style="display:flex;flex-direction:column;gap:12px">
             <div class="m-field"><label for="au-username">Username</label><input class="m-input" id="au-username" type="text" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" required placeholder="yourname" /></div>
-            <div class="m-field"><label for="au-password">Account Password${isReg ? " (min 8 chars)" : ""}</label><div class="m-pw-wrap"><input class="m-input" id="au-password" type="password" name="password" autocomplete="${isReg ? "new-password" : "current-password"}" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required placeholder="••••••••" /><button type="button" class="m-pw-toggle" data-toggle-pw="au-password" aria-label="Show or hide password">Show</button></div></div>
+            <div class="m-field"><label for="au-password">${isReg && state.regVaultMode === "single_password" ? "Password (Login + Vault, min 8 chars)" : `Account Password${isReg ? " (min 8 chars)" : ""}`}</label><div class="m-pw-wrap"><input class="m-input" id="au-password" type="password" name="password" autocomplete="${isReg ? "new-password" : "current-password"}" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required placeholder="••••••••" /><button type="button" class="m-pw-toggle" data-toggle-pw="au-password" aria-label="Show or hide password">Show</button></div></div>
+            ${isReg ? `
+              <div class="m-field"><label for="au-email">Email (optional — 2FA &amp; reset)</label><input class="m-input" id="au-email" type="email" name="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="you@example.com" /></div>
+              <div class="m-field"><label for="au-vault-mode">Password Mode</label><select class="m-select" id="au-vault-mode" name="auth_mode"><option value="two_password" ${state.regVaultMode !== "single_password" ? "selected" : ""}>Mode B — Two-Password (Separate Login &amp; Vault)</option><option value="single_password" ${state.regVaultMode === "single_password" ? "selected" : ""}>Mode A — Single-Password (One-Step Login &amp; Unlock)</option></select></div>
+              ${state.regVaultMode === "single_password" ? `<div class="m-banner warn" style="font-size:11.5px;line-height:1.45">Convenient one-step login &amp; unlock. Risk: if your login password is compromised, your vault is too (2FA strongly recommended). Email resets still cannot recover your vault without your Recovery Key.</div>` : ""}
+            ` : ""}
             ${!isReg ? `<label class="m-toggle-row" for="au-keep-login"><input type="checkbox" class="m-row-check" id="au-keep-login" name="keep_signed_in" ${readPref("keep_login", "1") !== "0" ? "checked" : ""} /><span><strong>Keep me signed in</strong> on this phone (90 days)</span></label>` : ""}
             <button type="submit" class="m-btn primary" id="m-auth-submit">${isReg ? "Submit Account Request" : "Sign In"}</button>
+            ${!isReg ? `<button type="button" class="m-btn sm" id="btn-au-forgot-pw" style="width:100%">🔑 Forgot Password? (Email Reset)</button>` : ""}
           </form>
         </div>
         <div class="m-banner warn" style="font-size:12px;line-height:1.45">
@@ -3742,28 +3862,321 @@
     `;
   }
 
+  function render2FAScreen() {
+    const ch = state.pending2fa || { methods: ["totp"], user: {} };
+    const methods = Array.isArray(ch.methods) ? ch.methods : ["totp"];
+    const curMethod = state.twofaMethod && methods.includes(state.twofaMethod) ? state.twofaMethod : methods[0] || "totp";
+    return `
+      <div class="m-auth-wrap">
+        <div class="m-auth-head"><div class="m-logo-mark"><span style="font-size:26px">🛡</span></div><h1>Two-Factor Check</h1><p>Signing in as <strong>${esc((ch.user && ch.user.username) || "")}</strong>${ch.email_hint ? ` • ${esc(ch.email_hint)}` : ""}.</p></div>
+        <div class="m-card">
+          ${state.twofaErr ? `<div class="m-banner err">${esc(state.twofaErr)}</div>` : ""}
+          ${state.twofaMsg ? `<div class="m-banner ok">${esc(state.twofaMsg)}</div>` : ""}
+          <form id="m-2fa-form" style="display:flex;flex-direction:column;gap:12px">
+            <div class="m-field">
+              <label for="m-2fa-method">Verification Method</label>
+              <select class="m-select" id="m-2fa-method" name="method">
+                ${methods.includes("totp") ? `<option value="totp" ${curMethod === "totp" ? "selected" : ""}>Authenticator App (6-digit TOTP)</option>` : ""}
+                ${methods.includes("email") ? `<option value="email" ${curMethod === "email" ? "selected" : ""}>Email OTP (6-digit code)</option>` : ""}
+                ${methods.includes("backup") ? `<option value="backup" ${curMethod === "backup" ? "selected" : ""}>Single-Use Backup Code (XXXX-XXXX)</option>` : ""}
+              </select>
+            </div>
+            ${curMethod === "email" ? `<button type="button" class="m-btn sm" id="btn-m-2fa-send-email">✉ Send / Resend Email Code</button>` : ""}
+            <div class="m-field"><label for="m-2fa-code">Verification Code</label><input class="m-input" id="m-2fa-code" type="text" name="code" autocomplete="one-time-code" required placeholder="${curMethod === "backup" ? "XXXX-XXXX" : "123456"}" /></div>
+            <button type="submit" class="m-btn primary" id="btn-m-2fa-submit">Verify &amp; Sign In</button>
+            <button type="button" class="m-btn sm" id="btn-m-2fa-cancel">Cancel</button>
+          </form>
+        </div>
+        <div class="m-muted" style="text-align:center;font-size:11.5px">Your vault key remains strictly in RAM until verification succeeds.</div>
+      </div>
+    `;
+  }
+
+  function bind2FAEvents() {
+    const ch = state.pending2fa;
+    if (!ch) { state.screen = "auth"; render(); return; }
+    const msel = document.getElementById("m-2fa-method");
+    if (msel) msel.onchange = () => { state.twofaMethod = msel.value; state.twofaErr = ""; render(); };
+    const sbtn = document.getElementById("btn-m-2fa-send-email");
+    if (sbtn) {
+      sbtn.onclick = async () => {
+        sbtn.disabled = true;
+        state.twofaErr = ""; state.twofaMsg = "";
+        try {
+          const r = await api("/sync/v1/auth/2fa/send-email-otp", { method: "POST", noAuth: true, body: JSON.stringify({ pending_token: ch.pending_token }) });
+          state.twofaMsg = r.message || "Email verification code sent!";
+        } catch (err) {
+          state.twofaErr = err.message;
+        }
+        render();
+      };
+    }
+    document.getElementById("btn-m-2fa-cancel").onclick = () => {
+      Crypto.clearPendingVaultKey();
+      state.pending2fa = null; state.twofaErr = ""; state.twofaMsg = ""; state.screen = "auth"; render();
+    };
+    document.getElementById("m-2fa-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("btn-m-2fa-submit");
+      btn.disabled = true;
+      state.twofaErr = ""; state.twofaMsg = "";
+      try {
+        const res = await api("/sync/v1/auth/2fa/verify", {
+          method: "POST",
+          noAuth: true,
+          body: JSON.stringify({
+            pending_token: ch.pending_token,
+            method: e.target.method.value,
+            code: e.target.code.value.trim(),
+          }),
+        });
+        const pvk = Crypto.getPendingVaultKey();
+        Crypto.clearPendingVaultKey();
+        const keepLogin = Boolean(ch.keepLogin);
+        state.pending2fa = null;
+        state.auth = {
+          server_url: window.location.origin,
+          token: res.token,
+          session_id: res.session_id,
+          user_id: res.user.user_id,
+          username: res.user.username,
+          role: res.user.role,
+          auth_mode: res.user.auth_mode || "two_password",
+          auth_salt: res.user.auth_salt || "",
+          auth_iters: Number(res.user.auth_iters || Crypto.PBKDF2_ITERS),
+          email: res.user.email || "",
+          totp_enabled: Boolean(res.user.totp_enabled),
+          email_otp_enabled: Boolean(res.user.email_otp_enabled),
+          backup_codes_remaining: Number(res.backup_codes_remaining || 0),
+          device_id: res.device_id,
+          device_name: res.device_name,
+          stay_signed_in: keepLogin,
+          last_rev: 0,
+          last_sync_at: "",
+        };
+        await Store.setAuth(state.auth);
+        await Store.requestPersistentStorage();
+        await fetchKeystore();
+        state.unlockErr = "";
+        if (pvk && state.auth.auth_mode === "single_password") {
+          if (!state.keystoreExists) {
+            const created = await Crypto.createKeystoreWithVaultKey(pvk, state.auth.user_id, null, state.auth.auth_salt, state.auth.auth_iters);
+            await api("/sync/v1/keystore", { method: "PUT", body: JSON.stringify(created.keystore) });
+            state.keystoreExists = true; state.keystore = created.keystore; state.newRecoveryKey = created.recoveryKey;
+            if (keepLogin) await Store.setDeviceKey(Crypto.getRuntimeKey());
+            state.screen = "unlock"; render(); return;
+          }
+          await Crypto.unlockWithVaultKey(pvk, state.keystore, state.auth.user_id);
+          if (keepLogin) await Store.setDeviceKey(Crypto.getRuntimeKey());
+          else await Store.clearDeviceKey();
+          await loadEncryptedLocalSnapshot();
+          state.screen = "app"; render();
+          await pullLatestFromServer({ silent: true }); fetchDevices(); return;
+        }
+        state.screen = "unlock"; render();
+      } catch (err) {
+        state.twofaErr = err.message;
+        render();
+      }
+    };
+  }
+
+  function openMobileBackupCodesSheet(codes) {
+    const formatted = (codes || []).join("\n");
+    openSheet(`
+      <h3>🛟 Save Your 8 Backup Codes</h3>
+      <div class="m-banner warn" style="font-size:11.5px">Single-use codes stored hashed on the server — shown <strong>only once</strong>.</div>
+      <pre class="m-rec-box" style="font-family:monospace;font-size:13.5px;text-align:center;line-height:1.7">${esc(formatted)}</pre>
+      <div class="m-btn-row">
+        <button type="button" class="m-btn" id="m-bc-copy">📋 Copy</button>
+        <button type="button" class="m-btn primary" id="m-bc-done">I Saved Them</button>
+      </div>
+    `);
+    document.getElementById("m-bc-copy").onclick = async () => { try { await navigator.clipboard.writeText(formatted); toast("Copied!"); } catch { toast("Copy manually."); } };
+    document.getElementById("m-bc-done").onclick = closeSheet;
+  }
+
+  async function openMobileEmailResetSheet(prefillToken) {
+    let smtpOn = true;
+    try { const cap = await api("/sync/v1/auth/capabilities", { method: "GET", noAuth: true }); smtpOn = Boolean(cap.smtp_enabled); } catch {}
+    openSheet(`
+      <h3>🔑 Forgot Password? (Email Reset)</h3>
+      <div class="m-banner warn" style="font-size:11.5px;line-height:1.45">Resetting your password via email restores account login, but does NOT decrypt your existing vault. To keep your data, enter your Recovery Key after resetting; otherwise you will need to wipe and recreate your vault.</div>
+      ${!smtpOn ? `<div class="m-muted" style="font-size:12px">SMTP email service is not configured on this server yet. Use an already-unlocked device with your Recovery Key or contact the server admin.</div><button type="button" class="m-btn" id="m-pr-close">Close</button>` : `
+        <div id="m-pr-err" class="m-banner err hidden"></div>
+        <div id="m-pr-ok" class="m-banner ok hidden"></div>
+        <form id="m-pr-req" style="display:flex;flex-direction:column;gap:8px">
+          <div class="m-field"><label>Username or Email</label><input class="m-input" type="text" name="identifier" required placeholder="yourname or you@example.com" /></div>
+          <button type="submit" class="m-btn primary sm">Send 15-Min Reset Email</button>
+        </form>
+        <form id="m-pr-conf" style="display:flex;flex-direction:column;gap:8px;margin-top:10px;border-top:1px solid var(--border-subtle);padding-top:10px">
+          <div class="m-field"><label>Reset Token</label><input class="m-input" type="text" name="token" required minlength="20" value="${esc(prefillToken || "")}" placeholder="Paste token from email" /></div>
+          <div class="m-field"><label>New Password (min 8 chars)</label><input class="m-input" type="password" name="new_password" required minlength="8" autocomplete="new-password" /></div>
+          <button type="submit" class="m-btn sm">Reset Password &amp; Revoke Sessions</button>
+        </form>
+      `}
+    `);
+    const cl = document.getElementById("m-pr-close");
+    if (cl) cl.onclick = closeSheet;
+    const errEl = document.getElementById("m-pr-err");
+    const okEl = document.getElementById("m-pr-ok");
+    const reqF = document.getElementById("m-pr-req");
+    if (reqF) reqF.onsubmit = async (e) => {
+      e.preventDefault(); errEl.classList.add("hidden"); okEl.classList.add("hidden");
+      try {
+        const r = await api("/sync/v1/auth/password-reset/request", { method: "POST", noAuth: true, body: JSON.stringify({ identifier: e.target.identifier.value.trim() }) });
+        okEl.textContent = r.message || "Reset email sent if matching!"; okEl.classList.remove("hidden");
+      } catch (err) { errEl.textContent = err.message; errEl.classList.remove("hidden"); }
+    };
+    const cnfF = document.getElementById("m-pr-conf");
+    if (cnfF) cnfF.onsubmit = async (e) => {
+      e.preventDefault(); errEl.classList.add("hidden"); okEl.classList.add("hidden");
+      try {
+        const tok = e.target.token.value.trim();
+        const np = e.target.new_password.value;
+        const insp = await api(`/sync/v1/auth/password-reset/inspect?token=${encodeURIComponent(tok)}`, { method: "GET", noAuth: true });
+        if (!insp || !insp.valid) throw new Error((insp && insp.error) || "Invalid reset token.");
+        const body = { token: tok };
+        if (insp.auth_mode === "single_password") {
+          const ns = Crypto.generateAuthSalt();
+          const d = await Crypto.deriveLinkedKeys(np, ns, Crypto.PBKDF2_ITERS);
+          body.new_auth_hash = d.auth_hash; body.new_auth_salt = ns; body.new_auth_iters = Crypto.PBKDF2_ITERS;
+        } else body.new_password = np;
+        await api("/sync/v1/auth/password-reset/confirm", { method: "POST", noAuth: true, body: JSON.stringify(body) });
+        closeSheet();
+        state.authMsg = "Password reset! Sign in now and enter your Recovery Key to keep your existing vault.";
+        state.authErr = "";
+        try { window.history.replaceState({}, "", window.location.pathname); } catch {}
+        render();
+      } catch (err) { errEl.textContent = err.message; errEl.classList.remove("hidden"); }
+    };
+  }
+
+  async function openMobileTwoFASheet() {
+    let info = { email: "", totp_enabled: false, email_otp_enabled: false, backup_codes_remaining: 0, smtp_enabled: false };
+    try { info = await api("/sync/v1/me/2fa"); } catch {}
+    const isSingle = Boolean(state.auth && state.auth.auth_mode === "single_password" && state.auth.auth_salt);
+    openSheet(`
+      <h3>🛡 Two-Factor Auth &amp; Email</h3>
+      <div class="m-muted" style="font-size:11.5px;line-height:1.4">SMTP Email: <strong>${info.smtp_enabled ? "Configured ✓" : "Not configured (TOTP still works offline)"}</strong> • Backup codes: <strong>${info.backup_codes_remaining || 0}/8</strong></div>
+      <div id="m-2fa-m-err" class="m-banner err hidden"></div>
+      <form id="m-email-upd-form" style="display:flex;gap:8px;align-items:center">
+        <input class="m-input" type="email" name="email" value="${esc(info.email || "")}" placeholder="you@example.com" style="flex:1" />
+        <button type="submit" class="m-btn sm">Save</button>
+      </form>
+      <div class="m-btn-row">
+        ${info.totp_enabled
+          ? `<button type="button" class="m-btn danger sm" id="m-totp-dis">Disable TOTP</button>`
+          : `<button type="button" class="m-btn primary sm" id="m-totp-setup">📱 Set Up TOTP</button>`}
+        ${info.email_otp_enabled
+          ? `<button type="button" class="m-btn danger sm" id="m-eotp-dis">Disable Email OTP</button>`
+          : `<button type="button" class="m-btn sm" id="m-eotp-en" ${!info.smtp_enabled ? "disabled" : ""}>✉ Enable Email OTP</button>`}
+      </div>
+      ${(info.totp_enabled || info.email_otp_enabled) ? `<button type="button" class="m-btn sm" id="m-bc-regen" style="width:100%">↻ Regenerate 8 Backup Codes</button>` : ""}
+      <button type="button" class="m-btn sm" id="m-2fa-m-close">Done</button>
+    `);
+    const errEl = document.getElementById("m-2fa-m-err");
+    const showErr = (m) => { errEl.textContent = m; errEl.classList.remove("hidden"); };
+    document.getElementById("m-2fa-m-close").onclick = closeSheet;
+    document.getElementById("m-email-upd-form").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api("/sync/v1/me/email", { method: "PUT", body: JSON.stringify({ email: e.target.email.value.trim() }) });
+        state.auth.email = r.email || ""; await Store.setAuth(state.auth);
+        toast("Email saved ✓"); openMobileTwoFASheet();
+      } catch (err) { showErr(err.message); }
+    };
+    const ts = document.getElementById("m-totp-setup");
+    if (ts) ts.onclick = async () => {
+      try {
+        const setup = await api("/sync/v1/me/2fa/totp/setup", { method: "POST", body: "{}" });
+        openSheet(`
+          <h3>📱 Set Up Authenticator App</h3>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:8px">
+            <img src="${esc(setup.qr_svg_data_uri)}" alt="TOTP QR Code" width="176" height="176" style="background:#fff;padding:6px;border-radius:10px" />
+            <code style="font-size:12px;letter-spacing:0.06em;word-break:break-all;text-align:center">${esc(setup.secret)}</code>
+          </div>
+          <div id="m-ts-err" class="m-banner err hidden"></div>
+          <form id="m-ts-form" style="display:flex;flex-direction:column;gap:8px">
+            <input class="m-input" type="text" name="code" required inputmode="numeric" maxlength="6" placeholder="Enter 6-digit code" />
+            <button type="submit" class="m-btn primary">Activate TOTP</button>
+          </form>
+        `);
+        document.getElementById("m-ts-form").onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            const en = await api("/sync/v1/me/2fa/totp/enable", { method: "POST", body: JSON.stringify({ code: e.target.code.value.trim() }) });
+            toast("TOTP 2FA enabled ✓");
+            if (en.backup_codes && en.backup_codes.length) openMobileBackupCodesSheet(en.backup_codes);
+            else openMobileTwoFASheet();
+          } catch (err) { const te = document.getElementById("m-ts-err"); te.textContent = err.message; te.classList.remove("hidden"); }
+        };
+      } catch (err) { showErr(err.message); }
+    };
+    const td = document.getElementById("m-totp-dis");
+    if (td) td.onclick = async () => {
+      const code = prompt("Enter a current 6-digit TOTP code to disable TOTP:") || "";
+      if (!code.trim()) return;
+      try { await api("/sync/v1/me/2fa/totp/disable", { method: "POST", body: JSON.stringify({ code: code.trim() }) }); toast("TOTP disabled."); openMobileTwoFASheet(); }
+      catch (err) { showErr(err.message); }
+    };
+    const ee = document.getElementById("m-eotp-en");
+    if (ee) ee.onclick = async () => {
+      try {
+        await api("/sync/v1/me/2fa/email/send-setup", { method: "POST", body: JSON.stringify({ email: info.email }) });
+        const code = prompt("Enter the 6-digit confirmation code sent to your email:") || "";
+        if (!code.trim()) return;
+        const en = await api("/sync/v1/me/2fa/email/enable", { method: "POST", body: JSON.stringify({ code: code.trim() }) });
+        toast("Email OTP enabled ✓");
+        if (en.backup_codes && en.backup_codes.length) openMobileBackupCodesSheet(en.backup_codes);
+        else openMobileTwoFASheet();
+      } catch (err) { showErr(err.message); }
+    };
+    const ed = document.getElementById("m-eotp-dis");
+    if (ed) ed.onclick = async () => {
+      const pw = prompt("Confirm your current account password to disable Email OTP:") || "";
+      if (!pw) return;
+      try {
+        const body = isSingle ? { auth_hash: (await Crypto.deriveLinkedKeys(pw, state.auth.auth_salt, state.auth.auth_iters)).auth_hash } : { password: pw };
+        await api("/sync/v1/me/2fa/email/disable", { method: "POST", body: JSON.stringify(body) });
+        toast("Email OTP disabled."); openMobileTwoFASheet();
+      } catch (err) { showErr(err.message); }
+    };
+    const br = document.getElementById("m-bc-regen");
+    if (br) br.onclick = async () => {
+      const pw = prompt("Confirm your current account password to generate 8 new backup codes:") || "";
+      if (!pw) return;
+      try {
+        const body = isSingle ? { auth_hash: (await Crypto.deriveLinkedKeys(pw, state.auth.auth_salt, state.auth.auth_iters)).auth_hash } : { password: pw };
+        const res = await api("/sync/v1/me/2fa/backup-codes/regenerate", { method: "POST", body: JSON.stringify(body) });
+        openMobileBackupCodesSheet(res.backup_codes || []);
+      } catch (err) { showErr(err.message); }
+    };
+  }
+
   function renderUnlockScreen() {
     if (state.newRecoveryKey) {
       return `
         <div class="m-auth-wrap">
-          <div class="m-auth-head"><div class="m-logo-mark"><span style="font-size:26px">🛟</span></div><h1>Save Your Recovery Key</h1><p>Write down these 24 words offline.</p></div>
-          <div class="m-card"><div class="m-rec-box">${esc(state.newRecoveryKey)}</div><button type="button" class="m-btn primary" id="btn-rec-done">I Saved It — Open LifeLedger</button></div>
+          <div class="m-auth-head"><div class="m-logo-mark"><span style="font-size:26px">🛟</span></div><h1>Save Your Recovery Key</h1><p>Write down this 32-character key offline.</p></div>
+          <div class="m-card"><div class="m-rec-box" style="font-family:monospace;font-size:14px;letter-spacing:0.06em;text-align:center">${esc(state.newRecoveryKey)}</div><button type="button" class="m-btn primary" id="btn-rec-done">I Saved It — Open LifeLedger</button></div>
         </div>
       `;
     }
     const isRecover = state.unlockMode === "recover";
     const needCreate = !state.keystoreExists;
+    const isSingle = Boolean(state.auth && state.auth.auth_mode === "single_password");
     return `
       <div class="m-auth-wrap">
-        <div class="m-auth-head"><div class="m-logo-mark"><span style="font-size:26px">🔐</span></div><h1>${needCreate ? "Create Encryption Key" : "Unlock Your Data"}</h1><p>Signed in as <strong>${esc(state.auth && state.auth.username)}</strong> • Decrypts on-device only.</p></div>
+        <div class="m-auth-head"><div class="m-logo-mark"><span style="font-size:26px">🔐</span></div><h1>${needCreate ? "Create Encryption Key" : "Unlock Your Data"}</h1><p>Signed in as <strong>${esc(state.auth && state.auth.username)}</strong> • ${isSingle ? "Single-Password Mode" : "Decrypts on-device only"}.</p></div>
         <div class="m-card">
-          ${!needCreate ? `<div class="m-seg"><button type="button" class="${!isRecover ? "active" : ""}" id="uk-tab-pass">Passphrase</button><button type="button" class="${isRecover ? "active" : ""}" id="uk-tab-rec">Recovery Key</button></div>` : ""}
+          ${!needCreate ? `<div class="m-seg"><button type="button" class="${!isRecover ? "active" : ""}" id="uk-tab-pass">${isSingle ? "Password" : "Passphrase"}</button><button type="button" class="${isRecover ? "active" : ""}" id="uk-tab-rec">Recovery Key</button></div>` : ""}
           ${state.unlockErr ? `<div class="m-banner err">${esc(state.unlockErr)}</div>` : ""}
           <form id="m-unlock-form" style="display:flex;flex-direction:column;gap:12px">
             ${isRecover && !needCreate ? `
-              <div class="m-field"><label for="uk-recovery-key">24-Word Recovery Key</label><textarea class="m-textarea" id="uk-recovery-key" name="recovery_key" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="Enter your 24 recovery words…"></textarea></div>
-              <div class="m-field"><label for="uk-passphrase">New Passphrase (min 10 chars)</label><div class="m-pw-wrap"><input class="m-input" id="uk-passphrase" type="password" name="passphrase" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required placeholder="Enter new passphrase" /><button type="button" class="m-pw-toggle" data-toggle-pw="uk-passphrase" aria-label="Show or hide passphrase">Show</button></div></div>
-            ` : `<div class="m-field"><label for="uk-passphrase">${needCreate ? "New Sync Passphrase (min 10 chars)" : "Sync Encryption Passphrase"}</label><div class="m-pw-wrap"><input class="m-input" id="uk-passphrase" type="password" name="passphrase" autocomplete="${needCreate ? "new-password" : "current-password"}" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required placeholder="Enter passphrase" /><button type="button" class="m-pw-toggle" data-toggle-pw="uk-passphrase" aria-label="Show or hide passphrase">Show</button></div></div>`}
+              <div class="m-field"><label for="uk-recovery-key">32-Char Recovery Key (or legacy 24 words)</label><textarea class="m-textarea" id="uk-recovery-key" name="recovery_key" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"></textarea></div>
+              <div class="m-field"><label for="uk-passphrase">${isSingle ? "New Password (min 8 chars)" : "New Passphrase (min 10 chars)"}</label><div class="m-pw-wrap"><input class="m-input" id="uk-passphrase" type="password" name="passphrase" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required placeholder="Enter new password" /><button type="button" class="m-pw-toggle" data-toggle-pw="uk-passphrase" aria-label="Show or hide passphrase">Show</button></div></div>
+            ` : `<div class="m-field"><label for="uk-passphrase">${isSingle ? "Account Password (Unlocks Vault)" : needCreate ? "New Sync Passphrase (min 10 chars)" : "Sync Encryption Passphrase"}</label><div class="m-pw-wrap"><input class="m-input" id="uk-passphrase" type="password" name="passphrase" autocomplete="${needCreate ? "new-password" : "current-password"}" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required placeholder="Enter password" /><button type="button" class="m-pw-toggle" data-toggle-pw="uk-passphrase" aria-label="Show or hide passphrase">Show</button></div></div>`}
             <label class="m-toggle-row" for="uk-stay-signed-in"><input type="checkbox" class="m-row-check" id="uk-stay-signed-in" name="stay_signed_in" checked /><span><strong>Stay signed in</strong> (non-extractable key handle in IndexedDB)</span></label>
             <button type="submit" class="m-btn primary" id="m-unlock-btn">${needCreate ? "Create Key & Unlock" : isRecover ? "Recover & Unlock" : "Unlock LifeLedger"}</button>
           </form>
@@ -6227,7 +6640,7 @@
       toast("SW shell cache cleared — reload to re-cache.");
     };
     document.getElementById("dev-reset-ui").onclick = () => {
-      ["colors", "radius", "density", "font_scale", "dev_layout", "app_layout", "card_gap", "card_pad", "font_family", "bg_image", "custom_css", "hide_fab", "hide_sub", "hide_rev", "hide_nav_lbl"].forEach((k) => {
+      ["colors", "radius", "density", "font_scale", "dev_layout", "app_layout", "mobile_layout", "card_gap", "card_pad", "font_family", "bg_image", "custom_css", "hide_fab", "hide_sub", "hide_rev", "hide_nav_lbl"].forEach((k) => {
         try { localStorage.removeItem("ll_m_" + k); } catch {}
       });
       applyAppearancePrefs();
@@ -6508,7 +6921,7 @@
 
     const MOBILE_SETTINGS_SEARCH_ITEMS = [
       { id: "focus", attr: 'data-more-sub="focus"', ico: "🧭", title: "Layouts & Tabs", sub: `${curPreset.label} • Bottom bar & hide tabs`, kws: "preset focus layout tabs bottom bar reorder hide finance disc golf running health workout everyday essentials all-around fitness mode" },
-      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance", sub: sAdv ? "22 themes, colors, layouts & CSS" : "Themes, layout & text size", kws: "theme color palette dark light obsidian robinhood catppuccin apple vista sepia dracula gruvbox tokyo midnight text size font radius corners gap pad gradient wallpaper custom css layout studio save theme" },
+      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance", sub: sAdv ? "Mobile layout, 22 themes, colors & CSS" : "Mobile layout, themes & text size", kws: "mobile layout phone formatting clutter roomy dense clean theme color palette dark light obsidian robinhood catppuccin apple vista sepia dracula gruvbox tokyo midnight text size font radius corners gap pad gradient wallpaper custom css layout studio save theme" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
       { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account & Security", sub: sAdv ? "Sync, Face ID, devices & dev tools" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup developer mode sample packs sql" },
       { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Teller.io)", sub: "Optional stateless proxy bank sync & transfers", kws: "teller teller.io bank sync automatic bank proxy stateless proxy access token connect bank chase credit card pending posted transfer matching unlink" },
@@ -6557,7 +6970,7 @@
           </button>
           <button type="button" class="m-menu-row" data-more-sub="appearance">
             <span class="m-menu-ico">🎨</span>
-            <span class="m-menu-main"><div class="m-menu-title">Appearance</div><div class="m-menu-sub">${sAdv ? "22 themes, colors, layouts & CSS" : "Themes, layout & text size"}</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Appearance</div><div class="m-menu-sub">${sAdv ? "Mobile layout, 22 themes, colors & CSS" : "Mobile layout, themes & text size"}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="checkin_notif">
@@ -6613,12 +7026,12 @@
           if (readPref("notif_quiet_enabled", "0") === "1" && readPref("notif_quiet_bypass_crit", "1") !== "1") risks.push(["Quiet Hours Block Security Alerts", "Critical security alerts will be silenced during quiet hours."]);
           if (readPref("custom_css", "").trim()) risks.push(["Custom CSS Active", "Custom styles can accidentally hide buttons or break layout on phone."]);
           if (state.devUnlocked) risks.push(["Developer Mode Unlocked", "Raw table inspector and experimental tools can modify/break data if misused."]);
-          return `<div class="m-card" style="border-color:rgba(255,80,64,0.45);background:rgba(255,80,64,0.08)">
-            <div class="m-card-title" style="color:var(--red)"><span>⚠ Active Risks (${risks.length})</span><span class="m-pill red">Review</span></div>
-            <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;line-height:1.4">
+          return `<details class="m-card m-details-card m-risk-card">
+            <summary><span>⚠ Active Risks (${risks.length})</span><span class="m-pill red">Review ▾</span></summary>
+            <div class="m-details-body" style="font-size:12px;line-height:1.4">
               ${risks.map(([t, d]) => `<div><strong style="color:#fca5a5">${esc(t)}:</strong> <span class="m-sec">${esc(d)}</span></div>`).join("")}
             </div>
-          </div>`;
+          </details>`;
         })()}
         <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong></div>`;
     }
@@ -6724,7 +7137,25 @@
     }
 
     if (sub === "appearance") {
+      const mLay = readPref("mobile_layout", "clean");
+      const mLayouts = [
+        ["clean", "Clean Phone", "Balanced spacing & tap targets (default)"],
+        ["roomy", "Roomy / Simple", "Full-width buttons, 1-column cards"],
+        ["dense", "Dense / Data", "Tighter rows, fits more on screen"],
+        ["desktop_like", "Follow App Layout", "Skip phone reflow (tablets/wide)"],
+      ];
       return `${backToSettings}${depthBar}
+        <div class="m-card">
+          <div class="m-card-title"><span>📱 Mobile Display Layout</span><span class="m-pill blue">Phone Only</span></div>
+          <div class="m-row-sub">Controls phone spacing, column count &amp; button wrapping <strong>separately</strong> from your App Layout preset and Desktop.</div>
+          <div class="m-mlay-grid">
+            ${mLayouts.map(([k, lbl, dsc]) => `
+              <button type="button" class="m-focus-card ${mLay === k ? "active" : ""}" data-mobile-layout-opt="${k}">
+                <strong>${esc(lbl)}</strong><span>${esc(dsc)}</span>
+              </button>
+            `).join("")}
+          </div>
+        </div>
         <div class="m-card">
           <div class="m-card-title"><span>🎨 Theme</span>${sAdv ? `<button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-reset-colors">Reset</button>` : ""}</div>
           <div class="m-theme-grid">
@@ -6821,7 +7252,7 @@
         <div class="m-card" style="border-color:rgba(245,185,66,0.4)">
           <div class="m-card-title"><span>🎯 Focus Level (Interactivity)</span><span class="m-pill ${fCfgN.level >= 4 ? "amber" : fCfgN.level === 1 ? "neutral" : "green"}">Lv ${fCfgN.level} • ${esc(fCfgN.label)}</span></div>
           <div class="m-row-sub">Controls how often LifeLedger nudges you. Higher levels notify more frequently about unfinished check-ins, meds, and daily tasks.</div>
-          <div class="m-focus-grid">
+          <div class="m-focus-lvl-grid">
             ${FOCUS_LEVELS.map((f) => `
               <button type="button" class="m-focus-btn ${f.level === fCfgN.level ? "active" : ""}" data-focus-lvl="${f.level}">
                 <span class="ico">${f.icon}</span>
@@ -7021,10 +7452,14 @@
     }
 
     if (sub === "account") {
+      const bakStat = getBackupStatus();
+      const bakBadge = bakStat.daysAgo === null ? `<span class="m-pill amber">No Backup</span>` : bakStat.daysAgo >= 30 ? `<span class="m-pill amber">${bakStat.daysAgo}d ago</span>` : `<span class="m-pill green">${bakStat.daysAgo === 0 ? "Today" : `${bakStat.daysAgo}d ago`}</span>`;
+      const isSingle = (state.auth && state.auth.auth_mode) === "single_password";
       return `${backToSettings}${depthBar}
-        <div class="m-banner warn" style="font-size:12px;line-height:1.45">
-          <strong>🌐 External Server &amp; Encryption Notice:</strong> This mobile app itself is loaded from and communicates with <code>${esc(window.location.host)}</code>. Your data is stored <strong>locally on this phone</strong> except when syncing. Whether you know the server admin or not, syncing sends data to an external server — it is <strong>ALWAYS encrypted on-device (AES-256-GCM)</strong> first. The server only sees ciphertext + metadata (username, IP, timestamps, storage size), never plaintext or your key.
-        </div>
+        <details class="m-notice-details">
+          <summary><span>🌐 External Server &amp; E2EE Privacy Notice</span><span>▾</span></summary>
+          This mobile app loads from <code>${esc(window.location.host)}</code>. Your data stays <strong>local on this phone</strong> except when syncing — it is <strong>ALWAYS encrypted on-device (AES-256-GCM)</strong> before upload. The server only sees ciphertext + metadata (username, IP, timestamps, size), never plaintext or your key.
+        </details>
         <div class="m-card">
           <div class="m-card-title"><span>🔄 Account &amp; Sync</span>${connBadge}</div>
           <div class="m-row-sub">Signed in as <strong>${esc((state.auth && state.auth.username) || "")}</strong> • v${PWA_VERSION}</div>
@@ -7034,37 +7469,22 @@
           </div>
           <label class="m-toggle-row" for="chk-stay-signed-in"><input type="checkbox" class="m-row-check" id="chk-stay-signed-in" ${stay ? "checked" : ""} /><span>Keep me signed in on this phone</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_update_popup" ${readPref("hide_update_popup", "0") === "1" ? "checked" : ""} /><span>Don't show update pop-up on launch</span></label>
-          <div class="m-btn-row">
-            <button type="button" class="m-btn sm" id="btn-more-export">⬇ Export Backup</button>
-            <button type="button" class="m-btn sm" id="btn-more-lock">🔒 Lock App</button>
+          <button type="button" class="m-btn sm" id="btn-more-lock" style="width:100%">🔒 Lock App</button>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🛡 Security, 2FA &amp; Key Mode</span><span class="m-pill ${isSingle ? "amber" : "green"}">${isSingle ? "Mode A" : "Mode B"}</span></div>
+          <div class="m-row-sub">${isSingle ? "Single-Password Mode (one-step login &amp; unlock)" : "Two-Password Mode (separate login &amp; vault key)"}</div>
+          <div class="m-stack-btns">
+            <button type="button" class="m-btn sm" id="btn-more-2fa">🛡 Two-Factor Auth (TOTP / Email / Backup Codes)</button>
+            <button type="button" class="m-btn sm" id="btn-more-switch-mode">⇄ Switch Password Mode (${isSingle ? "Mode A → B" : "Mode B → A"})</button>
+            <button type="button" class="m-btn sm" id="btn-more-recgen">🛟 Generate New 32-Char Recovery Key</button>
           </div>
-          <button type="button" class="m-btn sm" id="btn-more-recgen" style="width:100%">🛟 Generate New Recovery Key (Password)</button>
-          <button type="button" class="m-btn sm" id="btn-more-reset-key" style="width:100%;color:var(--amber);border-color:rgba(245,185,66,0.45)">♻ Reset Key (Archive Old to forgotten_vaults/)</button>
-          <button type="button" class="m-btn danger sm" id="btn-more-forget">Sign Out &amp; Forget Device</button>
-          <button type="button" class="m-btn danger sm" id="btn-more-wipe-local">🗑 Wipe Local Phone Data Only</button>
-          <button type="button" class="m-btn danger sm" id="btn-more-del-account">⚠ Delete Account &amp; Wipe Sync Data</button>
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>💾 Offline Backups &amp; Storage</span>${(() => {
-            const b = getBackupStatus();
-            return b.daysAgo === null ? `<span class="m-pill amber">No Backup</span>` : b.daysAgo >= 30 ? `<span class="m-pill amber">${b.daysAgo}d ago</span>` : `<span class="m-pill green">${b.daysAgo === 0 ? "Today" : `${b.daysAgo}d ago`}</span>`;
-          })()}</div>
-          <div class="m-row-sub">${(() => {
-            const b = getBackupStatus();
-            return `Last offline backup: <strong>${b.lastIso ? esc(b.lastIso.slice(0, 10)) : "Never"}</strong> • Mode: <strong>${isStandaloneIOS() ? "Home Screen PWA" : "Browser Tab"}</strong>${b.mobileOnly ? " • <strong>Mobile-Only</strong>" : ""}`;
-          })()}</div>
-          <div class="m-muted" style="font-size:11.5px;line-height:1.45">Even with encrypted sync, keeping a copy in <strong>iPhone Files</strong> (or iCloud/PC) protects against browser cache clears, Safari 7-day eviction (when not added to Home Screen), a lost phone, or losing both your passphrase &amp; recovery key.</div>
+          <div class="m-card-title"><span>💾 Offline Backups &amp; Storage</span>${bakBadge}</div>
+          <div class="m-row-sub">Last backup: <strong>${bakStat.lastIso ? esc(bakStat.lastIso.slice(0, 10)) : "Never"}</strong> • ${isStandaloneIOS() ? "Home Screen PWA" : "Browser Tab"}${bakStat.mobileOnly ? " • Mobile-Only" : ""}</div>
           <button type="button" class="m-btn primary sm" id="btn-more-export" style="width:100%">⬇ Export Offline JSON Backup</button>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_backup_reminder" ${readPref("hide_backup_reminder", "0") === "1" ? "checked" : ""} /><span>Mute offline backup reminder card on Today</span></label>
-        </div>
-        <div class="m-card">
-          <div class="m-card-title"><span>🛡 Lockdown Ledger</span>${(() => {
-            const st = tbl("settings");
-            const hit = st.find((r) => r.key === "lockdown_active");
-            const on = hit && String(hit.value).toLowerCase() === "true";
-            return on ? `<span class="m-pill amber">Active</span>` : `<span class="m-pill neutral">Off</span>`;
-          })()}</div>
-          <div class="m-row-sub">Lockdown protects your SQLite data at rest with AES-256-GCM. With <strong>Keep me signed in</strong> enabled above, your non-extractable key handle stays saved locally so you won't be prompted on every app start.</div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_backup_reminder" ${readPref("hide_backup_reminder", "0") === "1" ? "checked" : ""} /><span>Mute offline backup reminder on Today</span></label>
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>🧬 Face ID / Touch ID</span>${hasBioEnabled() ? `<span class="m-pill green">On</span>` : `<span class="m-pill neutral">Off</span>`}</div>
@@ -7076,24 +7496,39 @@
           ` : ""}
         </div>
         ${sAdv ? `
-          ${state.devices.length ? `<div class="m-card"><div class="m-card-title"><span>📱 Signed-In Devices</span></div>${state.devices.filter((d) => d.is_active).map((d) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(d.device_name || "Device")} ${d.is_current ? `<span class="m-pill green">This phone</span>` : ""}</div><div class="m-row-sub">${esc((d.last_seen_at || "").slice(0, 16).replace("T", " "))}</div></div>${!d.is_current ? `<button type="button" class="m-btn danger sm" data-revoke-dev="${esc(d.id)}">Revoke</button>` : ""}</div>`).join("")}</div>` : ""}
-          <div class="m-card">
-            <div class="m-card-title"><span>📡 Server Diagnostics</span><span class="m-pill neutral">r${state.localRev}</span></div>
-            <div class="m-row-sub">Offline Cache: <strong>${state.offlineCacheReady ? "Ready" : "Caching…"}</strong> • Storage: <strong>${esc(usageMb)}</strong></div>
-            <div class="m-row-sub">Heartbeat: <strong>${state.lastHeartbeatAt ? esc(state.lastHeartbeatAt.slice(11, 19) + " UTC") : "—"}</strong> • Queue: <strong>${state.pendingQueue.length}</strong></div>
-            <div class="m-btn-row">
-              <button type="button" class="m-btn sm" id="btn-more-heartbeat">↻ Test Server</button>
-              <button type="button" class="m-btn sm" id="btn-more-pull">⬇ Force Pull</button>
+          <details class="m-card m-details-card">
+            <summary><span>🛡 Lockdown Ledger</span><span class="m-pill neutral">Info ▾</span></summary>
+            <div class="m-details-body"><div class="m-row-sub">Lockdown protects your SQLite data at rest with AES-256-GCM. With <strong>Keep me signed in</strong> enabled above, your non-extractable key handle stays saved locally so you won't be prompted on every app start.</div></div>
+          </details>
+          ${state.devices.length ? `<details class="m-card m-details-card"><summary><span>📱 Signed-In Devices (${state.devices.filter((d) => d.is_active).length})</span><span class="m-pill neutral">Manage ▾</span></summary><div class="m-details-body">${state.devices.filter((d) => d.is_active).map((d) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(d.device_name || "Device")} ${d.is_current ? `<span class="m-pill green">This phone</span>` : ""}</div><div class="m-row-sub">${esc((d.last_seen_at || "").slice(0, 16).replace("T", " "))}</div></div>${!d.is_current ? `<button type="button" class="m-btn danger sm" data-revoke-dev="${esc(d.id)}">Revoke</button>` : ""}</div>`).join("")}</div></details>` : ""}
+          <details class="m-card m-details-card">
+            <summary><span>📡 Server Diagnostics</span><span class="m-pill neutral">r${state.localRev} ▾</span></summary>
+            <div class="m-details-body">
+              <div class="m-row-sub">Offline Cache: <strong>${state.offlineCacheReady ? "Ready" : "Caching…"}</strong> • Storage: <strong>${esc(usageMb)}</strong></div>
+              <div class="m-row-sub">Heartbeat: <strong>${state.lastHeartbeatAt ? esc(state.lastHeartbeatAt.slice(11, 19) + " UTC") : "—"}</strong> • Queue: <strong>${state.pendingQueue.length}</strong></div>
+              <div class="m-btn-row">
+                <button type="button" class="m-btn sm" id="btn-more-heartbeat">↻ Test Server</button>
+                <button type="button" class="m-btn sm" id="btn-more-pull">⬇ Force Pull</button>
+              </div>
+              <button type="button" class="m-btn primary sm" id="btn-more-retry-q" style="width:100%">${state.dirty ? "↑ Push Pending Queue" : "↻ Sync Now"}</button>
+              <div style="font-size:11px;border-top:1px solid var(--border-subtle);padding-top:8px;word-break:break-all" class="m-muted">Health URL: <code>${esc(srvUrl)}</code></div>
             </div>
-            <button type="button" class="m-btn primary sm" id="btn-more-retry-q">${state.dirty ? "↑ Push Pending Queue" : "↻ Sync Now"}</button>
-            <div style="font-size:11px;border-top:1px solid var(--border-subtle);padding-top:8px" class="m-muted">Health URL: <code>${esc(srvUrl)}</code></div>
-          </div>
+          </details>
           <div class="m-card">
             <div class="m-card-title"><span>🛠 Developer Mode</span><span class="m-pill amber">Advanced</span></div>
             <div class="m-row-sub">Experimental layouts, raw table inspector &amp; offline simulators.</div>
-            <button type="button" class="m-btn sm" id="btn-open-dev-mode">${state.devUnlocked ? "Open Developer Tools →" : "Enter Developer Mode"}</button>
+            <button type="button" class="m-btn sm" id="btn-open-dev-mode" style="width:100%">${state.devUnlocked ? "Open Developer Tools →" : "Enter Developer Mode"}</button>
           </div>
-        ` : ""}`;
+        ` : ""}
+        <details class="m-card m-details-card m-danger-card">
+          <summary><span>⚠ Recovery, Sign Out &amp; Danger Zone</span><span class="m-pill red">Expand ▾</span></summary>
+          <div class="m-details-body m-stack-btns">
+            <button type="button" class="m-btn sm" id="btn-more-reset-key" style="color:var(--amber);border-color:rgba(245,185,66,0.45)">♻ Wipe &amp; Reset Vault (Archive Old)</button>
+            <button type="button" class="m-btn danger sm" id="btn-more-forget">Sign Out &amp; Forget Device</button>
+            <button type="button" class="m-btn danger sm" id="btn-more-wipe-local">🗑 Wipe Local Phone Data Only</button>
+            <button type="button" class="m-btn danger sm" id="btn-more-del-account">⚠ Delete Account &amp; Wipe Sync Data</button>
+          </div>
+        </details>`;
     }
 
     if (sub === "adv_prefs") {
@@ -7678,6 +8113,7 @@
     const root = document.getElementById("app");
     if (!root) return;
     if (state.screen === "auth") { root.innerHTML = renderAuthScreen(); bindAuthEvents(); return; }
+    if (state.screen === "2fa") { root.innerHTML = render2FAScreen(); bind2FAEvents(); return; }
     if (state.screen === "unlock") { root.innerHTML = renderUnlockScreen(); bindUnlockEvents(); return; }
     if (state.screen === "bio") {
       root.innerHTML = renderBioLockScreen();
@@ -8106,13 +8542,21 @@
       const radBtn = inRoot("button[data-pref-radius]");
       if (radBtn) { savePref("radius", radBtn.dataset.prefRadius); applyAppearancePrefs(); render(); return; }
       const denBtn = inRoot("button[data-pref-density]");
-      if (denBtn) { savePref("density", denBtn.dataset.prefDensity); applyAppearancePrefs(); render(); return; }
+      if (denBtn) {
+        try { localStorage.removeItem("ll_m_card_gap"); localStorage.removeItem("ll_m_card_pad"); } catch {}
+        savePref("density", denBtn.dataset.prefDensity); applyAppearancePrefs(); render(); return;
+      }
       const sclBtn = inRoot("button[data-pref-scale]");
       if (sclBtn) { savePref("font_scale", sclBtn.dataset.prefScale); applyAppearancePrefs(); render(); return; }
       const fntBtn = inRoot("button[data-pref-font]");
       if (fntBtn) { savePref("font_family", fntBtn.dataset.prefFont); applyAppearancePrefs(); render(); return; }
       const layBtn = inRoot("button[data-app-layout]");
       if (layBtn) { savePref("app_layout", layBtn.dataset.appLayout); applyAppearancePrefs(); render(); return; }
+      const mLayBtn = inRoot("button[data-mobile-layout-opt]");
+      if (mLayBtn) {
+        try { localStorage.removeItem("ll_m_card_gap"); localStorage.removeItem("ll_m_card_pad"); } catch {}
+        savePref("mobile_layout", mLayBtn.dataset.mobileLayoutOpt); applyAppearancePrefs(); toast("Mobile display layout updated!"); render(); return;
+      }
       const clutterBtn = inRoot("button[data-m-clutter]");
       if (clutterBtn) {
         const p = clutterBtn.dataset.mClutter;
@@ -8179,6 +8623,8 @@
         render();
         return;
       }
+      if (target.closest("#btn-more-switch-mode")) { openSwitchAuthModeSheet(); return; }
+      if (target.closest("#btn-more-2fa")) { openMobileTwoFASheet(); return; }
       if (target.closest("#btn-more-recgen")) { openRegenerateRecoverySheet(); return; }
       if (target.closest("#btn-uk-reset-vault") || target.closest("#btn-more-reset-key") || target.closest("#btn-adv-reset-key")) { openResetKeyArchiveSheet(); return; }
       if (target.closest("#btn-more-wipe-local")) { openWipeLocalSheet(); return; }
@@ -8538,6 +8984,12 @@
   function bindAuthEvents() {
     document.getElementById("au-tab-login").onclick = () => { state.authMode = "login"; state.authErr = ""; state.authMsg = ""; render(); };
     document.getElementById("au-tab-reg").onclick = () => { state.authMode = "register"; state.authErr = ""; state.authMsg = ""; render(); };
+    const modeSel = document.getElementById("au-vault-mode");
+    if (modeSel) {
+      modeSel.onchange = () => { state.regVaultMode = modeSel.value; render(); };
+    }
+    const fgBtn = document.getElementById("btn-au-forgot-pw");
+    if (fgBtn) fgBtn.onclick = () => openMobileEmailResetSheet("");
     document.getElementById("m-auth-form").onsubmit = async (e) => {
       e.preventDefault();
       const btn = document.getElementById("m-auth-submit");
@@ -8547,7 +8999,18 @@
         const username = e.target.username.value.trim();
         const password = e.target.password.value;
         if (state.authMode === "register") {
-          const res = await api("/sync/v1/auth/register", { method: "POST", noAuth: true, body: JSON.stringify({ username, password }) });
+          const email = e.target.email ? e.target.email.value.trim() : "";
+          const vMode = (e.target.auth_mode && e.target.auth_mode.value) || state.regVaultMode || "two_password";
+          let regBody;
+          if (vMode === "single_password") {
+            const authSalt = Crypto.generateAuthSalt();
+            const authIters = Crypto.PBKDF2_ITERS;
+            const d = await Crypto.deriveLinkedKeys(password, authSalt, authIters);
+            regBody = { username, email, auth_mode: "single_password", auth_salt: authSalt, auth_iters: authIters, auth_hash: d.auth_hash };
+          } else {
+            regBody = { username, password, email, auth_mode: "two_password" };
+          }
+          const res = await api("/sync/v1/auth/register", { method: "POST", noAuth: true, body: JSON.stringify(regBody) });
           state.authMode = "login";
           state.authMsg = res.message || "Request sent! Waiting for admin approval.";
           render();
@@ -8556,12 +9019,67 @@
         const devId = (state.auth && state.auth.device_id) || randomDeviceId();
         const keepLogin = e.target.keep_signed_in ? Boolean(e.target.keep_signed_in.checked) : true;
         savePref("keep_login", keepLogin ? "1" : "0");
-        const res = await api("/sync/v1/auth/login", { method: "POST", noAuth: true, body: JSON.stringify({ username, password, device_id: devId, device_name: detectDeviceName(), keep_signed_in: keepLogin }) });
-        state.auth = { server_url: window.location.origin, token: res.token, session_id: res.session_id, user_id: res.user.user_id, username: res.user.username, role: res.user.role, device_id: res.device_id, device_name: res.device_name, stay_signed_in: keepLogin, last_rev: 0, last_sync_at: "" };
+        const pRes = await api(`/sync/v1/auth/params?username=${encodeURIComponent(username)}`, { method: "GET", noAuth: true }).catch(() => null);
+        let derived = null;
+        const loginBody = { username, device_id: devId, device_name: detectDeviceName(), keep_signed_in: keepLogin };
+        if (pRes && pRes.auth_mode === "single_password" && pRes.auth_salt) {
+          derived = await Crypto.deriveLinkedKeys(password, pRes.auth_salt, pRes.auth_iters);
+          loginBody.auth_hash = derived.auth_hash;
+        } else {
+          loginBody.password = password;
+        }
+        const res = await api("/sync/v1/auth/login", { method: "POST", noAuth: true, body: JSON.stringify(loginBody) });
+        if (res && res.requires_2fa && res.pending_token) {
+          if (derived && derived.vault_key) Crypto.setPendingVaultKey(derived.vault_key);
+          state.pending2fa = { ...res, keepLogin };
+          state.twofaMethod = (res.methods && res.methods[0]) || "totp";
+          state.twofaErr = "";
+          state.twofaMsg = res.email_sent ? "Verification code sent to your email." : "";
+          state.screen = "2fa";
+          render();
+          return;
+        }
+        state.auth = {
+          server_url: window.location.origin,
+          token: res.token,
+          session_id: res.session_id,
+          user_id: res.user.user_id,
+          username: res.user.username,
+          role: res.user.role,
+          auth_mode: res.user.auth_mode || "two_password",
+          auth_salt: res.user.auth_salt || "",
+          auth_iters: Number(res.user.auth_iters || Crypto.PBKDF2_ITERS),
+          email: res.user.email || "",
+          device_id: res.device_id,
+          device_name: res.device_name,
+          stay_signed_in: keepLogin,
+          last_rev: 0,
+          last_sync_at: "",
+        };
         await Store.setAuth(state.auth);
         await Store.requestPersistentStorage();
         await fetchKeystore();
         state.unlockErr = "";
+        if (derived && state.auth.auth_mode === "single_password") {
+          if (!state.keystoreExists) {
+            const created = await Crypto.createKeystoreWithVaultKey(derived.vault_key, state.auth.user_id, null, state.auth.auth_salt, state.auth.auth_iters);
+            await api("/sync/v1/keystore", { method: "PUT", body: JSON.stringify(created.keystore) });
+            state.keystoreExists = true; state.keystore = created.keystore; state.newRecoveryKey = created.recoveryKey;
+            if (keepLogin) await Store.setDeviceKey(Crypto.getRuntimeKey());
+            state.screen = "unlock";
+            render();
+            return;
+          }
+          await Crypto.unlockWithVaultKey(derived.vault_key, state.keystore, state.auth.user_id);
+          if (keepLogin) await Store.setDeviceKey(Crypto.getRuntimeKey());
+          else await Store.clearDeviceKey();
+          await loadEncryptedLocalSnapshot();
+          state.screen = "app";
+          render();
+          await pullLatestFromServer({ silent: true });
+          fetchDevices();
+          return;
+        }
         state.screen = "unlock";
         render();
       } catch (err) {
@@ -8594,15 +9112,36 @@
       state.unlockErr = "";
       const stay = Boolean(e.target.stay_signed_in && e.target.stay_signed_in.checked);
       const pass = e.target.passphrase.value;
+      const isSingle = Boolean(state.auth && state.auth.auth_mode === "single_password" && state.auth.auth_salt);
       try {
         if (!state.keystoreExists) {
-          const created = await Crypto.createKeystore(pass, state.auth.user_id);
+          let created;
+          if (isSingle) {
+            const d = await Crypto.deriveLinkedKeys(pass, state.auth.auth_salt, state.auth.auth_iters);
+            created = await Crypto.createKeystoreWithVaultKey(d.vault_key, state.auth.user_id, null, state.auth.auth_salt, state.auth.auth_iters);
+          } else {
+            created = await Crypto.createKeystore(pass, state.auth.user_id);
+          }
           await api("/sync/v1/keystore", { method: "PUT", body: JSON.stringify(created.keystore) });
           state.keystoreExists = true; state.keystore = created.keystore; state.newRecoveryKey = created.recoveryKey;
         } else if (state.unlockMode === "recover") {
-          const rewrapped = await Crypto.recoverAndRewrap(e.target.recovery_key.value, pass, state.keystore, state.auth.user_id);
-          await api("/sync/v1/keystore", { method: "PUT", body: JSON.stringify(rewrapped) });
-          state.keystore = rewrapped;
+          if (isSingle) {
+            const newSalt = Crypto.generateAuthSalt();
+            const newIters = Crypto.PBKDF2_ITERS;
+            const d = await Crypto.deriveLinkedKeys(pass, newSalt, newIters);
+            const rewrapped = await Crypto.recoverAndRewrapWithVaultKey(e.target.recovery_key.value, d.vault_key, newSalt, newIters, state.keystore, state.auth.user_id);
+            await api("/sync/v1/me/recovery-update-auth", { method: "POST", body: JSON.stringify({ new_auth_hash: d.auth_hash, new_auth_salt: newSalt, new_auth_iters: newIters, keystore: rewrapped }) });
+            state.keystore = rewrapped;
+            state.auth.auth_salt = newSalt;
+            state.auth.auth_iters = newIters;
+          } else {
+            const rewrapped = await Crypto.recoverAndRewrap(e.target.recovery_key.value, pass, state.keystore, state.auth.user_id);
+            await api("/sync/v1/keystore", { method: "PUT", body: JSON.stringify(rewrapped) });
+            state.keystore = rewrapped;
+          }
+        } else if (isSingle) {
+          const d = await Crypto.deriveLinkedKeys(pass, state.auth.auth_salt, state.auth.auth_iters);
+          await Crypto.unlockWithVaultKey(d.vault_key, state.keystore, state.auth.user_id);
         } else {
           await Crypto.unlockWithPassphrase(pass, state.keystore, state.auth.user_id);
         }
@@ -9208,6 +9747,12 @@
         }
       }, 45000);
     }
+    try {
+      const urlTok = new URLSearchParams(window.location.search).get("reset_token");
+      if (urlTok && urlTok.length >= 20) {
+        state.screen = "auth"; render(); openMobileEmailResetSheet(urlTok); return;
+      }
+    } catch {}
     try {
       const savedAuth = await Store.getAuth();
       if (!savedAuth || !savedAuth.token) { state.screen = "auth"; render(); return; }

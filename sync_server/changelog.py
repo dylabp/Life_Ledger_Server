@@ -4,6 +4,71 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.2.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.2.0 — Two-Mode E2EE Auth, SMTP Mailer, 2FA (TOTP/Email OTP/Backup Codes), Email Reset & Multi-Branch Updater",
+        "highlights": [
+            "Two-Mode E2EE Auth: Mode B (Two-Password Mode, default) and Mode A (Single-Password Mode verifying client-derived auth_hash double-hashed at rest — plaintext passwords never sent to or stored on the server), plus atomic /sync/v1/me/auth-mode switching and anti-enumeration /sync/v1/auth/params.",
+            "Pure-stdlib SMTP Email Service (sync_server/mailer.py via SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_USE_SSL, SYNC_PUBLIC_BASE_URL) that gracefully disables Email OTP & Reset when unset while keeping TOTP fully active.",
+            "Pure-stdlib RFC 6238 TOTP (sync_server/totp.py) with Encrypt-then-MAC secret storage (data/.totp_key, 0600) and ISO/IEC 18004 QR Code SVG data-URI generator (strict CSP, 0 inline styles).",
+            "Email OTP (6-digit hashed, 10m expiry, max 5 attempts, 60s resend cooldown), 8 single-use hashed backup codes, 5m pending_auth_tokens 2FA challenge, and single-use 15m Email Password Reset (revokes all sessions without touching encrypted vault blobs).",
+            "Multi-Branch Auto Updater (master / Beta / ALPHA): fetches all remote branches even on single-branch clones, switches cleanly across diverged histories without touching data/ or .env, and displays live status chips for all 3 branches.",
+            "Bundled Mobile PWA v5.3.0 (independent Mobile Display Layout setting, .m-focus-grid collision fix, de-cluttered Settings & Account/Security, zero duplicate IDs).",
+        ],
+    },
+    {
+        "version": "3.2.0-beta.2",
+        "date": "2026-12-23",
+        "channel": "beta",
+        "title": "Server v3.2.0-beta.2 — Multi-Branch Auto Updater Fix (master / Beta / ALPHA)",
+        "highlights": [
+            "Fixed single-branch clone trap: Git fetch now fetches all remote branches (+refs/heads/*:refs/remotes/origin/*) so master, Beta, and ALPHA always appear in the updater.",
+            "Fixed clean branch switching (git checkout -B <branch> origin/<branch>) when switching between master, Beta, and ALPHA or recovering from detached HEAD rollbacks — without wiping data/ or .env.",
+            "Added live All-3-Branches overview bar in the Admin Updater UI showing exact tip commit, date, subject, and ahead/behind status for master, Beta, and ALPHA (strict CSP, 0 inline styles).",
+            "Fixed diverged-branch status messages, case-variant resolution on Direct Cloud Update, and false 'Update check complete' banner when fetch fails.",
+        ],
+    },
+    {
+        "version": "3.2.0-beta.1",
+        "date": "2026-12-23",
+        "channel": "beta",
+        "title": "Server v3.2.0-beta.1 — Beta Promotion (Two-Mode E2EE, 2FA, Email Reset & Mobile PWA v5.3.0-beta.1)",
+        "highlights": [
+            "Promoted Two-Mode E2EE Auth (Single-Password / Two-Password), pure-stdlib SMTP mailer, RFC 6238 TOTP + QR SVG generator, Email OTP, 8 single-use backup codes, and Email Password Reset to Beta.",
+            "Bundled Mobile PWA v5.3.0-beta.1 featuring the independent Mobile Display Layout setting, fixed .m-focus-grid collision, and de-cluttered Settings & Account screens.",
+        ],
+    },
+    {
+        "version": "3.2.0-alpha.2",
+        "date": "2026-12-23",
+        "channel": "alpha",
+        "title": "Server v3.2.0-alpha.2 — SMTP Email Service, 2FA (TOTP + Email OTP + Backup Codes) & Password Reset (Phase 2)",
+        "highlights": [
+            "Added pure-stdlib SMTP email sender (sync_server/mailer.py) via SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_USE_SSL, and optional SYNC_PUBLIC_BASE_URL — gracefully disables Email OTP & Email Reset if unset while keeping TOTP fully functional.",
+            "Added pure-stdlib RFC 6238 TOTP module (sync_server/totp.py) with at-rest Encrypt-then-MAC secret sealing (data/.totp_key, chmod 0600) and a built-in pure-Python QR Code SVG data-URI generator (strict CSP 'self' + data:, 0 inline styles).",
+            "Added Email OTP (cryptographically random 6-digit codes stored PBKDF2-hashed, 10-min expiry, max 5 attempts, 60s resend cooldown) and 8 single-use hashed backup codes.",
+            "Added short-lived 5-min pending_auth_tokens 2FA login challenge (/sync/v1/auth/2fa/verify & /send-email-otp) keeping Single-Password Mode vault_key strictly in client RAM until 2FA succeeds.",
+            "Added single-use 15-min Email Password Reset (/sync/v1/auth/password-reset/request, /inspect, /confirm) that updates auth_hash/password and revokes all active sessions without ever touching encrypted vault blobs.",
+            "Added verified wipe cleanup for backup_codes, email_otp_codes, pending_auth_tokens, and password_reset_tokens inside permanently_delete_user().",
+            "Bundled Mobile PWA v5.3.0-alpha.2.",
+        ],
+    },
+    {
+        "version": "3.2.0-alpha.1",
+        "date": "2026-12-23",
+        "channel": "alpha",
+        "title": "Server v3.2.0-alpha.1 — Two-Mode E2EE Auth (Single/Two-Password) & Keystore Wrapping API (Phase 1)",
+        "highlights": [
+            "Added additive users columns (auth_mode, auth_salt, auth_iters, email) with zero-downtime migration; existing users default to two_password mode.",
+            "Added GET /sync/v1/auth/params with HMAC-derived deterministic dummy salt for unknown/Mode B usernames (anti-enumeration).",
+            "Updated /sync/v1/auth/register and /sync/v1/auth/login to support client-derived auth_hash in Mode A (Single-Password Mode) so plaintext passwords are never sent to or stored on the server; auth_hash is double-hashed with PBKDF2 + random salt at rest.",
+            "Added atomic POST /sync/v1/me/auth-mode (switches Mode A ↔ Mode B and updates wrapped keystore in one SQLite transaction) and POST /sync/v1/me/recovery-update-auth.",
+            "Updated PUT /sync/v1/keystore to allow PBKDF2-HKDF-SHA256 alongside PBKDF2-SHA256 and /sync/v1/me/delete to accept auth_hash in Single-Password Mode.",
+            "Bundled Mobile PWA v5.3.0-alpha.1.",
+        ],
+    },
+    {
         "version": "3.1.1",
         "date": "2026-12-23",
         "channel": "release",

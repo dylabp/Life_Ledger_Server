@@ -430,6 +430,13 @@ code {
 .risk-inline-note { margin: -2px 0 6px; font-size: 11.5px; color: #fca5a5; line-height: 1.4; }
 .danger-card { border-color: rgba(239, 68, 68, 0.42); }
 .danger-subcard { border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.06); }
+.upd-branches-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.upd-branch-chip { background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 9px 11px; display: flex; flex-direction: column; gap: 3px; cursor: pointer; text-align: left; color: inherit; font: inherit; }
+.upd-branch-chip:hover { border-color: var(--blue); }
+.upd-branch-chip.is-target { border-color: var(--blue); }
+.upd-branch-chip.is-active { border-color: var(--green); }
+.upd-branch-chip-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; }
+.upd-branch-chip-sub { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 @media (max-width: 640px) {
   .shell {

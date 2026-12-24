@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "3.1.1"
+SERVER_VERSION = "3.2.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -227,9 +227,73 @@ class SyncStore:
                 ("ban_reason", "TEXT DEFAULT ''"),
                 ("banned_at", "TEXT DEFAULT ''"),
                 ("last_ip", "TEXT DEFAULT ''"),
+                ("auth_mode", "TEXT NOT NULL DEFAULT 'two_password'"),
+                ("auth_salt", "TEXT DEFAULT ''"),
+                ("auth_iters", "INTEGER NOT NULL DEFAULT 310000"),
+                ("email", "TEXT DEFAULT ''"),
+                ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
+                ("totp_secret_enc", "TEXT NOT NULL DEFAULT ''"),
+                ("totp_pending_enc", "TEXT NOT NULL DEFAULT ''"),
+                ("email_otp_enabled", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 if cname not in cols:
                     conn.execute(f"ALTER TABLE users ADD COLUMN {cname} {cdef}")
+            # Phase 2: 2FA (TOTP + Email OTP + 8 Backup Codes) & Email Password Reset
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS backup_codes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    salt_hex TEXT NOT NULL,
+                    code_hash TEXT NOT NULL,
+                    iters INTEGER NOT NULL DEFAULT 60000,
+                    used_at TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS email_otp_codes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    purpose TEXT NOT NULL DEFAULT 'login',
+                    salt_hex TEXT NOT NULL,
+                    code_hash TEXT NOT NULL,
+                    iters INTEGER NOT NULL DEFAULT 60000,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    max_attempts INTEGER NOT NULL DEFAULT 5,
+                    created_at TEXT NOT NULL,
+                    last_sent_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    consumed_at TEXT DEFAULT '',
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS pending_auth_tokens (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    device_id TEXT NOT NULL,
+                    device_name TEXT NOT NULL,
+                    keep_signed_in INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    consumed_at TEXT DEFAULT '',
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    request_ip TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    used_at TEXT DEFAULT '',
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
             # Experimental zero-knowledge Linked Separate Accounts (v1.7.0)
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS account_links (
@@ -1142,6 +1206,10 @@ class SyncStore:
                 "link_blobs": int(conn.execute("DELETE FROM link_shared_blobs WHERE sender_user_id = ?", (uid,)).rowcount or 0),
                 "links": int(conn.execute("DELETE FROM account_links WHERE requester_user_id = ? OR target_user_id = ?", (uid, uid)).rowcount or 0),
                 "notifications": int(conn.execute("DELETE FROM admin_notifications WHERE target_user_id = ?", (uid,)).rowcount or 0),
+                "backup_codes": int(conn.execute("DELETE FROM backup_codes WHERE user_id = ?", (uid,)).rowcount or 0),
+                "email_otps": int(conn.execute("DELETE FROM email_otp_codes WHERE user_id = ?", (uid,)).rowcount or 0),
+                "pending_auth": int(conn.execute("DELETE FROM pending_auth_tokens WHERE user_id = ?", (uid,)).rowcount or 0),
+                "reset_tokens": int(conn.execute("DELETE FROM password_reset_tokens WHERE user_id = ?", (uid,)).rowcount or 0),
                 "archives": int(conn.execute("DELETE FROM archived_vaults WHERE user_id = ?", (uid,)).rowcount or 0) if include_archives else 0,
                 "user": int(conn.execute("DELETE FROM users WHERE id = ?", (uid,)).rowcount or 0),
             }
@@ -1153,6 +1221,10 @@ class SyncStore:
                 "sync_attachments": int(conn.execute("SELECT COUNT(*) FROM sync_attachments WHERE user_id = ?", (uid,)).fetchone()[0]),
                 "keystores": int(conn.execute("SELECT COUNT(*) FROM keystores WHERE user_id = ?", (uid,)).fetchone()[0]),
                 "sessions": int(conn.execute("SELECT COUNT(*) FROM sessions WHERE user_id = ?", (uid,)).fetchone()[0]),
+                "backup_codes": int(conn.execute("SELECT COUNT(*) FROM backup_codes WHERE user_id = ?", (uid,)).fetchone()[0]),
+                "email_otp_codes": int(conn.execute("SELECT COUNT(*) FROM email_otp_codes WHERE user_id = ?", (uid,)).fetchone()[0]),
+                "pending_auth_tokens": int(conn.execute("SELECT COUNT(*) FROM pending_auth_tokens WHERE user_id = ?", (uid,)).fetchone()[0]),
+                "password_reset_tokens": int(conn.execute("SELECT COUNT(*) FROM password_reset_tokens WHERE user_id = ?", (uid,)).fetchone()[0]),
                 "account_links": int(conn.execute("SELECT COUNT(*) FROM account_links WHERE requester_user_id = ? OR target_user_id = ?", (uid, uid)).fetchone()[0]),
             }
             if include_archives:

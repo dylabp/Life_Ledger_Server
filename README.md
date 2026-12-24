@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v2.9.0`)
+# LifeLedger Sync Server (`v3.2.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v2.9.0` *(bundles Mobile PWA `v4.9.0` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v4.9.0`)
+**Current Version:** `v3.2.0` *(bundles Mobile PWA `v5.3.0` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v5.3.0`)
 
 ---
 
@@ -53,7 +53,8 @@
 - **Admin Console & Database Inspector (metadata only):** Approve/reject/ban users, IP bans, granular per-user permissions, customizable quotas (up to **100 GB**), max revisions (FIFO pruning), up to **3 cloud backups/user**, max upload size, scheduled SQLite auto-backups, 14-day activity chart, SVG donut & per-user stacked bars.
 - **Mobile Access Kill Switch:** Block/re-enable `/m/` and mobile API access straight from Admin UI or the server terminal.
 - **Built-in Changelog Tab (`v2.0.0`):** Public read-only release history filterable by **All / Releases / Updates**.
-- **Admin Auto-Updater (`v3.0.0`):** Switch cleanly between **Stable (`master`)**, **Beta (`testing`)**, and **Alpha (`unstable`)** channels via Git, Direct Cloud ZIP, or uploaded `.zip` (with automatic SQLite backup before updating).
+- **Two-Mode E2EE Auth, 2FA & Email Reset (`v3.2.0`):** Supports Mode B (separate login & Master Passkey) and Mode A (Single-Password HKDF-derived `auth_hash` double-hashed at rest), optional pure-stdlib SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_USE_SSL`, `SYNC_PUBLIC_BASE_URL`), RFC 6238 TOTP with built-in QR SVG data URI, Email OTP (6-digit, 10m expiry, 5-attempt cap, 60s cooldown), 8 single-use backup codes, and single-use 15m Email Password Reset (revokes all sessions; never touches encrypted vault blobs).
+- **Admin Auto-Updater (`v3.2.0`):** Switch cleanly between **Stable (`master`)**, **Beta (`testing`)**, and **Alpha (`unstable`)** channels (even on single-branch clones) via Git, Direct Cloud ZIP, or uploaded `.zip` with live all-3-branch status chips and automatic SQLite backup before updating.
 - **Optional Stateless Teller.io Proxy (`v3.0.0`, `/api/teller-proxy/*`):** Let friends use **Mode B — Easy Setup / Stateless Proxy** without registering their own Teller developer account. Add `TELLER_APP_ID`, `TELLER_ENV`, `TELLER_CERT_PATH`, `TELLER_KEY_PATH`, and `TELLER_PROXY_REQUIRE_AUTH=1` to `.env`. The server forwards strictly whitelisted Teller endpoints over mTLS using the client's `X-Teller-Access-Token` header, returns `Cache-Control: no-store`, scrubs sub-paths from RAM request logs, and **never logs, caches, or stores** tokens, bank credentials, or transaction JSON.
 - **Linked Accounts Relay:** Let two separate logins share an opaque client-encrypted space without revealing plaintext to the server.
 - **`v2.4.0` Note on Closed-App Mobile Push:** JavaScript timers & WebSockets pause when a phone closes a PWA. Real closed-app alerts require W3C Web Push (**VAPID via Apple APNs/FCM**), which is not bundled in this zero-dependency stdlib-only server yet. The bundled PWA includes `sw.js` `push` / `notificationclick` listeners ready for future VAPID support, plus **1-tap `.ics` iPhone Alarms** for guaranteed offline Lock Screen & Apple Watch reminders today.
@@ -84,6 +85,8 @@ sync_server/
   app.py         # ThreadingHTTPServer, CSP headers, auth/RBAC, /sync/v1/* API, / & /m/ serving
   db.py          # Isolated SQLite WAL store, SERVER_VERSION, password/token hashing, analytics
   updater.py     # Safe Git / Cloud ZIP / local ZIP updater with pre-update DB backup
+  mailer.py      # Optional pure-stdlib SMTP sender (gracefully disabled when unset)
+  totp.py        # Pure-stdlib RFC 6238 TOTP, Encrypt-then-MAC sealing & QR SVG generator
   changelog.py   # Structured release history served via GET /sync/v1/changelog
 web/
   index.html     # Zero-inline-style Web Console (Account, Admin, Database, Connect, Changelog)

@@ -16,6 +16,7 @@
   "use strict";
 
   const PBKDF2_ITERS = 310000;
+  const REC_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 unambiguous chars (5 bits/char × 32 = 160 bits)
   const ENC = new TextEncoder();
   const DEC = new TextDecoder();
 
@@ -62,6 +63,7 @@
   let _activeDek = null;      // CryptoKey (non-extractable in RAM)
   let _activeEpoch = 1;
   let _activeUserId = null;
+  let _pendingVaultKey = null; // RAM-only CryptoKey held briefly during 2FA challenge in Single-Password Mode
 
   function subtle() {
     if (root.crypto && root.crypto.subtle) return root.crypto.subtle;
@@ -102,20 +104,90 @@
     return bytesToHex(digest);
   }
 
+  function is32CharRecoveryKey(raw) {
+    const stripped = String(raw || "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
+    return stripped.length === 32;
+  }
+
+  function formatRecoveryKey32(raw32) {
+    const s = String(raw32 || "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
+    return s.match(/.{1,4}/g)?.join("-") || s;
+  }
+
+  function generateRecoveryKey32() {
+    const bytes = randomBytes(32);
+    let out = "";
+    for (let i = 0; i < 32; i++) {
+      out += REC_ALPHABET[bytes[i] & 31];
+    }
+    return formatRecoveryKey32(out);
+  }
+
   function normalizeRecoveryKey(raw) {
-    return String(raw || "")
-      .toLowerCase()
-      .replace(/[^a-z]+/g, " ")
-      .trim()
-      .replace(/\s+/g, " ");
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    // Support BOTH new 32-char grouped keys AND legacy 16-24 word recovery keys
+    if (!s.includes(" ") && is32CharRecoveryKey(s)) {
+      return s.toUpperCase().replace(/[^A-Z0-9]+/g, "");
+    }
+    const stripped = s.toUpperCase().replace(/[^A-Z0-9]+/g, "");
+    if (stripped.length === 32 && !/^[a-z\s]+$/.test(s.toLowerCase())) {
+      return stripped;
+    }
+    return s.toLowerCase().replace(/[^a-z]+/g, " ").trim().replace(/\s+/g, " ");
   }
 
   function generateRecoveryKey() {
-    const idx = randomBytes(24);
-    const words = [];
-    for (let i = 0; i < idx.length; i++) words.push(WORDLIST[idx[i]]);
-    return words.join(" ");
+    return generateRecoveryKey32();
   }
+
+  function generateAuthSalt() {
+    return bytesToB64(randomBytes(16));
+  }
+
+  /**
+   * HKDF-SHA256 domain separation for Mode A (Single-Password Mode):
+   *   password + auth_salt -> PBKDF2-SHA256 (310k iters) -> 256-bit master_key
+   *   master_key -> HKDF(info="lifeledger-auth-hash-v1") -> auth_hash (sent to server)
+   *   master_key -> HKDF(info="lifeledger-vault-key-v1") -> vault_key (RAM-only AES-GCM key)
+   */
+  async function deriveLinkedKeys(password, authSaltB64, iterations) {
+    if (!password || String(password).length < 8) {
+      throw new Error("Password must be at least 8 characters.");
+    }
+    const iters = Number(iterations) || PBKDF2_ITERS;
+    const salt = b64ToBytes(authSaltB64);
+    const pbkdfBase = await subtle().importKey("raw", ENC.encode(String(password)), "PBKDF2", false, ["deriveBits"]);
+    const masterBits = await subtle().deriveBits(
+      { name: "PBKDF2", salt, iterations: iters, hash: "SHA-256" },
+      pbkdfBase,
+      256
+    );
+    const hkdfBase = await subtle().importKey("raw", masterBits, "HKDF", false, ["deriveBits", "deriveKey"]);
+    const authBits = await subtle().deriveBits(
+      { name: "HKDF", hash: "SHA-256", salt, info: ENC.encode("lifeledger-auth-hash-v1") },
+      hkdfBase,
+      256
+    );
+    const vaultKey = await subtle().deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt, info: ENC.encode("lifeledger-vault-key-v1") },
+      hkdfBase,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"]
+    );
+    new Uint8Array(masterBits).fill(0);
+    return {
+      auth_hash: bytesToB64(new Uint8Array(authBits)),
+      vault_key: vaultKey,
+      auth_salt: authSaltB64,
+      auth_iters: iters,
+    };
+  }
+
+  function setPendingVaultKey(vk) { _pendingVaultKey = vk || null; }
+  function getPendingVaultKey() { return _pendingVaultKey; }
+  function clearPendingVaultKey() { _pendingVaultKey = null; }
 
   async function deriveKek(secretStr, saltB64, iterations) {
     const base = await subtle().importKey("raw", ENC.encode(secretStr), "PBKDF2", false, ["deriveKey"]);
@@ -165,13 +237,146 @@
     });
   }
 
+  async function createKeystoreWithVaultKey(vaultKey, userId, recoveryKeyInput, authSaltB64, iterations) {
+    const recDisplay = recoveryKeyInput ? String(recoveryKeyInput).trim() : generateRecoveryKey32();
+    const recNorm = normalizeRecoveryKey(recDisplay);
+    if (recNorm.length !== 32 && recNorm.split(" ").length < 16) {
+      throw new Error("Recovery key must be a 32-character key (or legacy 16+ word phrase).");
+    }
+    const dekRaw = randomBytes(32);
+    const recSalt = bytesToB64(randomBytes(16));
+    const recKek = await deriveKek(recNorm, recSalt, PBKDF2_ITERS);
+    const passWrap = await wrapDekBytes(dekRaw, vaultKey);
+    const recWrap = await wrapDekBytes(dekRaw, recKek);
+
+    _activeDek = await importRuntimeDek(dekRaw);
+    _activeEpoch = 1;
+    _activeUserId = userId != null ? Number(userId) : null;
+    dekRaw.fill(0);
+
+    return {
+      recoveryKey: recNorm.length === 32 ? formatRecoveryKey32(recNorm) : recNorm,
+      keystore: {
+        kdf_alg: "PBKDF2-HKDF-SHA256",
+        kdf_iterations: Number(iterations) || PBKDF2_ITERS,
+        kdf_salt: String(authSaltB64 || ""),
+        wrapped_dek_passphrase: passWrap.wrapped,
+        wrapped_dek_passphrase_iv: passWrap.iv,
+        recovery_kdf_iterations: PBKDF2_ITERS,
+        recovery_kdf_salt: recSalt,
+        wrapped_dek_recovery: recWrap.wrapped,
+        wrapped_dek_recovery_iv: recWrap.iv,
+        key_epoch: 1,
+      },
+    };
+  }
+
+  async function unlockWithVaultKey(vaultKey, keystore, userId) {
+    if (!keystore || !keystore.wrapped_dek_passphrase || !vaultKey) {
+      throw new Error("No encryption keystore found or missing vault key.");
+    }
+    let dekRaw;
+    try {
+      dekRaw = await unwrapDekBytes(keystore.wrapped_dek_passphrase, keystore.wrapped_dek_passphrase_iv, vaultKey);
+    } catch {
+      throw new Error("Could not unlock vault with your linked password (key mismatch).");
+    }
+    _activeDek = await importRuntimeDek(dekRaw);
+    _activeEpoch = Number(keystore.key_epoch || 1);
+    _activeUserId = userId != null ? Number(userId) : null;
+    dekRaw.fill(0);
+    return { unlocked: true, key_epoch: _activeEpoch };
+  }
+
+  async function recoverAndRewrapWithVaultKey(recoveryKey, newVaultKey, newSaltB64, newIters, keystore, userId) {
+    const recNorm = normalizeRecoveryKey(recoveryKey);
+    if (!recNorm) throw new Error("Please enter your 32-character Recovery Key.");
+    const recKek = await deriveKek(recNorm, keystore.recovery_kdf_salt, keystore.recovery_kdf_iterations);
+    let dekRaw;
+    try {
+      dekRaw = await unwrapDekBytes(keystore.wrapped_dek_recovery, keystore.wrapped_dek_recovery_iv, recKek);
+    } catch {
+      throw new Error("Invalid recovery key — could not unlock your encryption key.");
+    }
+    const passWrap = await wrapDekBytes(dekRaw, newVaultKey);
+    _activeDek = await importRuntimeDek(dekRaw);
+    _activeEpoch = Number(keystore.key_epoch || 1);
+    _activeUserId = userId != null ? Number(userId) : null;
+    dekRaw.fill(0);
+    return {
+      kdf_alg: "PBKDF2-HKDF-SHA256",
+      kdf_iterations: Number(newIters) || PBKDF2_ITERS,
+      kdf_salt: String(newSaltB64 || ""),
+      wrapped_dek_passphrase: passWrap.wrapped,
+      wrapped_dek_passphrase_iv: passWrap.iv,
+      recovery_kdf_iterations: Number(keystore.recovery_kdf_iterations || PBKDF2_ITERS),
+      recovery_kdf_salt: keystore.recovery_kdf_salt,
+      wrapped_dek_recovery: keystore.wrapped_dek_recovery,
+      wrapped_dek_recovery_iv: keystore.wrapped_dek_recovery_iv,
+      key_epoch: _activeEpoch,
+    };
+  }
+
+  async function rewrapCurrentKeystore({ currentMode, currentPasskey, currentVaultKey, targetMode, newVaultKey, newPassphrase, newSaltB64, newIters, keystore, userId }) {
+    if (!keystore || !keystore.wrapped_dek_passphrase) {
+      throw new Error("No existing keystore found on the server.");
+    }
+    let oldKek = currentVaultKey;
+    if (!oldKek) {
+      if (currentMode === "single_password") {
+        throw new Error("Current password derivation key missing.");
+      }
+      oldKek = await deriveKek(String(currentPasskey || ""), keystore.kdf_salt, keystore.kdf_iterations);
+    }
+    let dekRaw;
+    try {
+      dekRaw = await unwrapDekBytes(keystore.wrapped_dek_passphrase, keystore.wrapped_dek_passphrase_iv, oldKek);
+    } catch {
+      throw new Error("Current vault passkey/password is incorrect.");
+    }
+    let outSalt, outIters, outAlg, outWrap;
+    if (targetMode === "single_password") {
+      outSalt = String(newSaltB64 || "");
+      outIters = Number(newIters) || PBKDF2_ITERS;
+      outAlg = "PBKDF2-HKDF-SHA256";
+      outWrap = await wrapDekBytes(dekRaw, newVaultKey);
+    } else {
+      if (!newPassphrase || String(newPassphrase).length < 10) {
+        dekRaw.fill(0);
+        throw new Error("New Master Passkey must be at least 10 characters.");
+      }
+      outSalt = bytesToB64(randomBytes(16));
+      outIters = PBKDF2_ITERS;
+      outAlg = "PBKDF2-SHA256";
+      const npKek = await deriveKek(String(newPassphrase), outSalt, outIters);
+      outWrap = await wrapDekBytes(dekRaw, npKek);
+    }
+    _activeDek = await importRuntimeDek(dekRaw);
+    _activeEpoch = Number(keystore.key_epoch || 1);
+    _activeUserId = userId != null ? Number(userId) : null;
+    dekRaw.fill(0);
+    return {
+      kdf_alg: outAlg,
+      kdf_iterations: outIters,
+      kdf_salt: outSalt,
+      wrapped_dek_passphrase: outWrap.wrapped,
+      wrapped_dek_passphrase_iv: outWrap.iv,
+      recovery_kdf_iterations: Number(keystore.recovery_kdf_iterations || PBKDF2_ITERS),
+      recovery_kdf_salt: keystore.recovery_kdf_salt,
+      wrapped_dek_recovery: keystore.wrapped_dek_recovery,
+      wrapped_dek_recovery_iv: keystore.wrapped_dek_recovery_iv,
+      key_epoch: _activeEpoch,
+    };
+  }
+
   async function createKeystore(passphrase, userId, recoveryKeyInput) {
     if (!passphrase || String(passphrase).length < 10) {
       throw new Error("Sync encryption passphrase must be at least 10 characters.");
     }
-    const recKey = normalizeRecoveryKey(recoveryKeyInput || generateRecoveryKey());
-    if (recKey.split(" ").length < 16) {
-      throw new Error("Recovery key must contain at least 16 words.");
+    const recDisplay = recoveryKeyInput ? String(recoveryKeyInput).trim() : generateRecoveryKey32();
+    const recKey = normalizeRecoveryKey(recDisplay);
+    if (recKey.length !== 32 && recKey.split(" ").length < 16) {
+      throw new Error("Recovery key must be a 32-character key (or legacy 16+ word phrase).");
     }
 
     const dekRaw = randomBytes(32);
@@ -189,7 +394,7 @@
     dekRaw.fill(0);
 
     return {
-      recoveryKey: recKey,
+      recoveryKey: recKey.length === 32 ? formatRecoveryKey32(recKey) : recKey,
       keystore: {
         kdf_alg: "PBKDF2-SHA256",
         kdf_iterations: PBKDF2_ITERS,
@@ -228,7 +433,7 @@
       throw new Error("New sync encryption passphrase must be at least 10 characters.");
     }
     const recNorm = normalizeRecoveryKey(recoveryKey);
-    if (!recNorm) throw new Error("Please enter your 24-word recovery key.");
+    if (!recNorm) throw new Error("Please enter your 32-character Recovery Key (or legacy 24-word phrase).");
     const recKek = await deriveKek(recNorm, keystore.recovery_kdf_salt, keystore.recovery_kdf_iterations);
     let dekRaw;
     try {
@@ -304,7 +509,7 @@
     } catch {
       throw new Error("Incorrect sync encryption passphrase.");
     }
-    const recKey = normalizeRecoveryKey(generateRecoveryKey());
+    const recKey = normalizeRecoveryKey(generateRecoveryKey32());
     const recSalt = bytesToB64(randomBytes(16));
     const recKek = await deriveKek(recKey, recSalt, PBKDF2_ITERS);
     const recWrap = await wrapDekBytes(dekRaw, recKek);
@@ -315,9 +520,46 @@
     dekRaw.fill(0);
 
     return {
-      recoveryKey: recKey,
+      recoveryKey: recKey.length === 32 ? formatRecoveryKey32(recKey) : recKey,
       keystore: {
-        kdf_alg: "PBKDF2-SHA256",
+        kdf_alg: String(keystore.kdf_alg || "PBKDF2-SHA256"),
+        kdf_iterations: Number(keystore.kdf_iterations || PBKDF2_ITERS),
+        kdf_salt: keystore.kdf_salt,
+        wrapped_dek_passphrase: keystore.wrapped_dek_passphrase,
+        wrapped_dek_passphrase_iv: keystore.wrapped_dek_passphrase_iv,
+        recovery_kdf_iterations: PBKDF2_ITERS,
+        recovery_kdf_salt: recSalt,
+        wrapped_dek_recovery: recWrap.wrapped,
+        wrapped_dek_recovery_iv: recWrap.iv,
+        key_epoch: _activeEpoch,
+      },
+    };
+  }
+
+  async function regenerateRecoveryKeyWithVaultKey(vaultKey, keystore, userId) {
+    if (!keystore || !keystore.wrapped_dek_passphrase || !vaultKey) {
+      throw new Error("No encryption keystore found or missing vault key.");
+    }
+    let dekRaw;
+    try {
+      dekRaw = await unwrapDekBytes(keystore.wrapped_dek_passphrase, keystore.wrapped_dek_passphrase_iv, vaultKey);
+    } catch {
+      throw new Error("Incorrect password — could not unwrap vault key.");
+    }
+    const recKey = normalizeRecoveryKey(generateRecoveryKey32());
+    const recSalt = bytesToB64(randomBytes(16));
+    const recKek = await deriveKek(recKey, recSalt, PBKDF2_ITERS);
+    const recWrap = await wrapDekBytes(dekRaw, recKek);
+
+    _activeDek = await importRuntimeDek(dekRaw);
+    _activeEpoch = Number(keystore.key_epoch || 1);
+    _activeUserId = userId != null ? Number(userId) : null;
+    dekRaw.fill(0);
+
+    return {
+      recoveryKey: formatRecoveryKey32(recKey),
+      keystore: {
+        kdf_alg: String(keystore.kdf_alg || "PBKDF2-HKDF-SHA256"),
         kdf_iterations: Number(keystore.kdf_iterations || PBKDF2_ITERS),
         kdf_salt: keystore.kdf_salt,
         wrapped_dek_passphrase: keystore.wrapped_dek_passphrase,
@@ -427,14 +669,27 @@
   root.PulseSyncCrypto = {
     PBKDF2_ITERS,
     generateRecoveryKey,
+    generateRecoveryKey32,
+    formatRecoveryKey32,
     normalizeRecoveryKey,
+    generateAuthSalt,
+    deriveLinkedKeys,
+    setPendingVaultKey,
+    getPendingVaultKey,
+    clearPendingVaultKey,
     sha256Hex,
     buildAad,
     createKeystore,
+    createKeystoreWithVaultKey,
     unlockWithPassphrase,
+    unlockWithVaultKey,
     recoverAndRewrap,
+    recoverAndRewrapWithVaultKey,
+    rewrapCurrentKeystore,
     changePassphrase,
     regenerateRecoveryKey,
+    regenerateRecoveryKeyWithVaultKey,
+    is32CharRecoveryKey,
     encryptBlob,
     decryptBlob,
     lock,
