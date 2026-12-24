@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "4.9.1";
+  const PWA_VERSION = "4.10.0";
   const LOCAL_SCHEMA_VERSION = 25;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -152,11 +152,11 @@
       group: "main",
       label: "Daily Focus",
       icon: "☀",
-      desc: "Default: Today, Shopping, Tasks, Meds & More",
+      desc: "Default: Today, Check-In, Shop, Meds & More",
       tabs: [
         ["today", "☀", "Today"],
+        ["checkin", "✓", "Check-In"],
         ["shopping", "🛒", "Shop"],
-        ["tasks", "☑", "Tasks"],
         ["meds", "💊", "Meds"],
         ["more", "⋯", "More"],
       ],
@@ -335,6 +335,7 @@
 
   const ALL_MOBILE_TABS = [
     ["today", "☀", "Today"],
+    ["checkin", "✓", "Check-In"],
     ["calendar", "📅", "Calendar"],
     ["planner", "🗓", "Planner"],
     ["divisions", "⊞", "Home"],
@@ -528,7 +529,7 @@
     if (t && t.startsWith("run_")) return "running";
     if (t === "money" || t === "bills" || t === "goals") return "finance";
     if (t === "divisions") return "divisions";
-    if (t === "routines" || t === "meds" || t === "wellness" || t === "health") return "health";
+    if (t === "routines" || t === "meds" || t === "wellness" || t === "health" || t === "checkin") return "health";
     return state.focus || "all";
   }
   function isPresetAdv(presetKey) {
@@ -611,7 +612,7 @@
   }
 
   function ensureValidTab() {
-    if (["data", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
+    if (["data", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -1845,14 +1846,18 @@
       ? `<div class="m-card" style="padding:10px;gap:6px">
           <div style="font-size:12px;font-weight:700">💊 Medications Due Today (${dueMeds.length})</div>
           ${dueMeds.map((m) => {
-            const st = (mLogsTd.find((l) => medLogMatches(l, m.id)) || {}).status || "";
-            return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px">
-              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>${esc(m.name)}</strong>${m.times_of_day ? ` <span class="m-muted">${esc(String(m.times_of_day).split(",")[0].trim())}</span>` : ""}</span>
-              <span style="display:flex;gap:4px;flex-shrink:0">
-                <button type="button" class="m-pill ${st === "taken" ? "green" : "neutral"}" style="border:none;cursor:pointer" data-ci-med="${esc(m.id)}|taken">${st === "taken" ? "Taken ✓" : "Take"}</button>
-                ${st !== "taken" ? `<button type="button" class="m-pill ${st === "skipped" ? "amber" : "neutral"}" style="border:none;cursor:pointer" data-ci-med="${esc(m.id)}|skipped">Skip</button>` : ""}
-              </span>
-            </div>`;
+            const slots = getMedSlots(m);
+            return slots.map((slot) => {
+              const lg = findSlotLog(mLogsTd, m, slot, slots.length);
+              const st = lg ? lg.status : "";
+              return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px">
+                <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>${esc(m.name)}</strong> <span class="m-muted">${esc(fmtSlotTime(slot))}</span></span>
+                <span style="display:flex;gap:4px;flex-shrink:0">
+                  <button type="button" class="m-pill ${st === "taken" ? "green" : "neutral"}" style="border:none;cursor:pointer" data-ci-med="${esc(m.id)}|${st === "taken" ? "undo" : "taken"}|${esc(slot)}">${st === "taken" ? "Taken ✓" : "Take"}</button>
+                  ${st !== "taken" ? `<button type="button" class="m-pill ${st === "skipped" ? "amber" : "neutral"}" style="border:none;cursor:pointer" data-ci-med="${esc(m.id)}|${st === "skipped" ? "undo" : "skipped"}|${esc(slot)}">${st === "skipped" ? "Undo" : "Skip"}</button>` : ""}
+                </span>
+              </div>`;
+            }).join("");
           }).join("")}
         </div>`
       : "";
@@ -1883,8 +1888,8 @@
     document.getElementById("mci-cancel").onclick = closeSheet;
     document.querySelectorAll("[data-ci-med]").forEach((btn) => {
       btn.onclick = async () => {
-        const [mid, st] = btn.dataset.ciMed.split("|");
-        await logMedDose(mid, st);
+        const [mid, st, slot] = btn.dataset.ciMed.split("|");
+        await logMedDose(mid, st, slot || "");
         openCheckinSheet();
       };
     });
@@ -2663,34 +2668,317 @@
     renderDgForm();
   }
 
-  function openAddMedSheet() {
+  function getMedDosageText(m) {
+    if (!m) return "";
+    if (m.dosage) return String(m.dosage);
+    if (m.dosage_amount != null && m.dosage_amount !== "") {
+      return `${Number(m.dosage_amount)}${m.dosage_unit ? " " + m.dosage_unit : ""}`.trim();
+    }
+    return m.dosage_unit ? String(m.dosage_unit) : "";
+  }
+
+  function parseMedDays(m) {
+    const raw = m && (m.days_json ?? m.days_of_week ?? m.days);
+    if (Array.isArray(raw)) return raw.map(Number).filter((n) => n >= 0 && n <= 6);
+    if (typeof raw === "string" && raw.trim()) {
+      try {
+        const parsed = raw.trim().startsWith("[") ? JSON.parse(raw) : raw.split(",");
+        if (Array.isArray(parsed)) return parsed.map(Number).filter((n) => !Number.isNaN(n) && n >= 0 && n <= 6);
+      } catch {}
+    }
+    return [0, 1, 2, 3, 4, 5, 6];
+  }
+
+  function normSlotTime(raw) {
+    const s = String(raw || "").trim();
+    const match = s.match(/^(\d{1,2}):(\d{2})/);
+    if (!match) return "";
+    const hh = Math.min(23, Math.max(0, Number(match[1])));
+    const mm = Math.min(59, Math.max(0, Number(match[2])));
+    return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+  }
+
+  function getMedSlots(m) {
+    if (!m) return [];
+    const st = String(m.schedule_type || "daily").toLowerCase();
+    if (st === "as_needed" || st === "prn") return [];
+    let raw = [];
+    if (Array.isArray(m.times)) raw = m.times;
+    else if (typeof m.times_json === "string" && m.times_json.trim()) {
+      try { const p = JSON.parse(m.times_json); if (Array.isArray(p)) raw = p; } catch {}
+    } else if (typeof m.times_of_day === "string" && m.times_of_day.trim()) {
+      raw = m.times_of_day.split(/[,;\n]/);
+    }
+    const clean = [...new Set(raw.map(normSlotTime).filter(Boolean))].sort();
+    if (clean.length) return clean;
+    if (st === "twice_daily") return ["08:00", "20:00"];
+    if (st === "three_daily") return ["08:00", "14:00", "20:00"];
+    if (st === "four_daily") return ["08:00", "12:00", "16:00", "20:00"];
+    return ["08:00"];
+  }
+
+  function fmtSlotTime(hhmm) {
+    const norm = normSlotTime(hhmm);
+    if (!norm) return String(hhmm || "Dose");
+    const [hStr, mStr] = norm.split(":");
+    const h = Number(hStr);
+    const ap = h >= 12 ? "PM" : "AM";
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return `${h12}:${mStr} ${ap}`;
+  }
+
+  function getMedSlotLabel(hhmm) {
+    const norm = normSlotTime(hhmm);
+    if (!norm) return "Dose";
+    const h = Number(norm.split(":")[0]);
+    const period = h < 11 ? "Morning" : h < 15 ? "Midday" : h < 18 ? "Afternoon" : h < 21 ? "Evening" : "Bedtime";
+    return `${period} · ${fmtSlotTime(norm)}`;
+  }
+
+  function medScheduleSummary(m) {
+    if (!m) return "Daily";
+    const st = String(m.schedule_type || "daily").toLowerCase();
+    if (st === "as_needed" || st === "prn") return "As Needed (PRN)";
+    const slots = getMedSlots(m);
+    const tStr = slots.map(fmtSlotTime).join(", ");
+    if (st === "one_time" || st === "once") {
+      const dt = String(m.start_date || m.due_date || "").slice(0, 10);
+      return `One-Time${dt ? " • " + dt : ""}${tStr ? " • " + tStr : ""}`;
+    }
+    if (st === "weekly" || st === "days") {
+      const dn = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+      const ds = parseMedDays(m).map((d) => dn[d]).filter(Boolean).join(", ");
+      return `Weekly (${ds || "—"})${tStr ? " • " + tStr : ""}`;
+    }
+    if (st === "interval") {
+      return `Every ${m.interval_hours || 24}h${tStr ? " • " + tStr : ""}`;
+    }
+    const freq = slots.length === 2 ? "Twice Daily" : slots.length === 3 ? "3× Daily" : slots.length === 4 ? "4× Daily" : slots.length > 4 ? `${slots.length}× Daily` : "Daily";
+    return tStr ? `${freq} • ${tStr}` : freq;
+  }
+
+  function findSlotLog(logsToday, m, slot, totalSlots) {
+    const target = String(slot || "");
+    const matches = (logsToday || []).filter((l) => medLogMatches(l, m) && (String(l.scheduled_slot || "") === target || (!l.scheduled_slot && totalSlots === 1)));
+    return matches.length ? matches[matches.length - 1] : null;
+  }
+
+  function inferMedFreqOption(m) {
+    const st = String((m && m.schedule_type) || "daily").toLowerCase();
+    if (st === "as_needed" || st === "prn") return "as_needed";
+    if (st === "weekly" || st === "days") return "weekly";
+    if (st === "one_time" || st === "once") return "one_time";
+    const slots = getMedSlots(m);
+    if (st === "twice_daily" || slots.length === 2) return "twice";
+    if (st === "three_daily" || slots.length === 3) return "three";
+    if (st === "four_daily" || slots.length === 4) return "four";
+    return "once";
+  }
+
+  function openAddMedSheet(existing = null) {
+    const m = existing || {};
+    const td = todayISO();
+    const initFreq = inferMedFreqOption(existing);
+    const initSlots = existing ? getMedSlots(m) : ["08:00"];
+    const initDays = new Set(existing ? parseMedDays(m) : [0, 1, 2, 3, 4, 5, 6]);
+    const colorOpts = ["#0a84ff", "#00c805", "#f43f5e", "#a78bfa", "#f5b942", "#06b6d4", "#f97316", "#ec4899"];
+    const curColor = m.color_hex || "#0a84ff";
+    const withFood = Number(m.take_with_food ?? m.with_food ?? 0) === 1;
+    const isAct = Number(m.is_active ?? m.active ?? 1) !== 0;
+
     openSheet(`
-      <h3>💊 Add Medication</h3>
+      <h3>💊 ${existing ? `Edit ${esc(m.name)}` : "Add Medication"}</h3>
       <form id="m-med-form" style="display:flex;flex-direction:column;gap:10px">
-        <div class="m-field"><label>Name</label><input class="m-input" name="name" required placeholder="e.g. Vitamin D, Ibuprofen" /></div>
+        <div class="m-field"><label>Name</label><input class="m-input" name="name" required value="${esc(m.name || "")}" placeholder="e.g. Lisinopril, Vitamin D3, Ibuprofen" /></div>
         <div class="m-grid-2">
-          <div class="m-field"><label>Dosage</label><input class="m-input" name="dosage" placeholder="e.g. 2000 IU" /></div>
-          <div class="m-field"><label>Schedule</label><select class="m-select" name="schedule_type"><option value="daily">Daily</option><option value="as_needed">As Needed</option><option value="weekly">Weekly</option></select></div>
+          <div class="m-field"><label>Dosage Amount</label><input class="m-input" type="number" step="any" name="dosage_amount" value="${m.dosage_amount != null && m.dosage_amount !== "" ? esc(m.dosage_amount) : ""}" placeholder="e.g. 20" /></div>
+          <div class="m-field"><label>Unit</label><select class="m-select" name="dosage_unit">
+            ${["mg", "mcg", "g", "mL", "IU", "pill", "puff", "drop", "unit"].map((u) => `<option value="${u}" ${(m.dosage_unit || "mg") === u ? "selected" : ""}>${u}</option>`).join("")}
+          </select></div>
         </div>
-        <div class="m-field"><label>Pills Remaining (optional)</label><input class="m-input" type="number" name="pills_remaining" placeholder="30" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Type</label><select class="m-select" name="med_type">
+            ${[["prescription", "Prescription"], ["otc", "OTC"], ["supplement", "Supplement"], ["vitamin", "Vitamin"]].map(([v, l]) => `<option value="${v}" ${(m.med_type || "prescription") === v ? "selected" : ""}>${l}</option>`).join("")}
+          </select></div>
+          <div class="m-field"><label>Form</label><select class="m-select" name="form">
+            ${["tablet", "capsule", "liquid", "gummy", "injection", "inhaler", "patch", "drops", "cream", "other"].map((fm) => `<option value="${fm}" ${(m.form || "tablet") === fm ? "selected" : ""}>${fm[0].toUpperCase() + fm.slice(1)}</option>`).join("")}
+          </select></div>
+        </div>
+        <div class="m-field">
+          <label>Frequency</label>
+          <select class="m-select" name="freq_mode" id="mmed-freq">
+            <option value="once" ${initFreq === "once" ? "selected" : ""}>Once Daily</option>
+            <option value="twice" ${initFreq === "twice" ? "selected" : ""}>Twice Daily (AM + PM)</option>
+            <option value="three" ${initFreq === "three" ? "selected" : ""}>3× Daily</option>
+            <option value="four" ${initFreq === "four" ? "selected" : ""}>4× Daily</option>
+            <option value="weekly" ${initFreq === "weekly" ? "selected" : ""}>Specific Days of Week</option>
+            <option value="as_needed" ${initFreq === "as_needed" ? "selected" : ""}>As Needed (PRN)</option>
+            <option value="one_time" ${initFreq === "one_time" ? "selected" : ""}>One-Time Dose</option>
+          </select>
+        </div>
+        <div id="mmed-times-wrap" class="m-field" style="${initFreq === "as_needed" ? "display:none" : ""}">
+          <label>Dose Time(s)</label>
+          <div class="m-chip-bar" style="padding:0 0 6px;flex-wrap:wrap">
+            <button type="button" class="m-chip" data-mmed-preset="08:00">8 AM</button>
+            <button type="button" class="m-chip" data-mmed-preset="08:00,20:00">AM+PM (8/8)</button>
+            <button type="button" class="m-chip" data-mmed-preset="09:00,21:00">AM+PM (9/9)</button>
+            <button type="button" class="m-chip" data-mmed-preset="08:00,14:00,20:00">3× (8/2/8)</button>
+            <button type="button" class="m-chip" data-mmed-preset="21:00">Bedtime</button>
+          </div>
+          <div id="mmed-slots-list" style="display:flex;flex-direction:column;gap:6px"></div>
+          <button type="button" class="m-btn sm" id="mmed-add-slot" style="align-self:flex-start;margin-top:4px">+ Add Dose Time</button>
+        </div>
+        <div id="mmed-days-wrap" class="m-field" style="${initFreq === "weekly" ? "" : "display:none"}">
+          <label>Days of Week</label>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            ${["S", "M", "T", "W", "T", "F", "S"].map((dl, idx) => `<button type="button" class="m-chip ${initDays.has(idx) ? "active" : ""}" data-mmed-day="${idx}" style="min-width:36px;justify-content:center">${dl}</button>`).join("")}
+          </div>
+        </div>
+        <div id="mmed-date-wrap" class="m-field" style="${initFreq === "one_time" ? "" : "display:none"}">
+          <label>Scheduled Date</label>
+          <input class="m-input" type="date" name="start_date" value="${esc(m.start_date || td)}" />
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Supply Left (pills)</label><input class="m-input" type="number" step="any" name="pills_remaining" value="${m.pills_remaining != null ? esc(m.pills_remaining) : ""}" placeholder="30" /></div>
+          <div class="m-field"><label>Low Alert At</label><input class="m-input" type="number" step="any" name="refill_remind_at" value="${m.refill_remind_at != null ? esc(m.refill_remind_at) : 7}" placeholder="7" /></div>
+        </div>
+        <div class="m-field"><label>Purpose / Instructions</label><input class="m-input" name="purpose" value="${esc(m.purpose || m.instructions || "")}" placeholder="e.g. Blood pressure, Allergy, Sleep" /></div>
+        <div class="m-field">
+          <label>Color Tag</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${colorOpts.map((hx) => `<button type="button" class="m-color-dot ${curColor === hx ? "active" : ""}" data-mmed-color="${hx}" style="background:${hx}" aria-label="${hx}"></button>`).join("")}
+          </div>
+          <input type="hidden" name="color_hex" id="mmed-color-val" value="${esc(curColor)}" />
+        </div>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="take_with_food" ${withFood ? "checked" : ""} /><span>Take with food / meal</span></label>
+        ${existing ? `<label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="is_active" ${isAct ? "checked" : ""} /><span>Active (show in today's schedule)</span></label>` : ""}
+        <div class="m-field"><label>Notes (optional)</label><textarea class="m-textarea" name="notes" rows="2" placeholder="Rx #, doctor, side effects…">${esc(m.notes || "")}</textarea></div>
         <div class="m-btn-row">
-          <button type="button" class="m-btn" id="mmed-cancel">Cancel</button>
-          <button type="submit" class="m-btn primary">Save</button>
+          ${existing ? `<button type="button" class="m-btn" id="mmed-del" style="color:var(--red);border-color:rgba(255,80,64,0.4)">Delete</button>` : `<button type="button" class="m-btn" id="mmed-cancel">Cancel</button>`}
+          <button type="submit" class="m-btn primary">${existing ? "Save Changes" : "Save Medication"}</button>
         </div>
       </form>
     `);
-    document.getElementById("mmed-cancel").onclick = closeSheet;
+
+    let editSlots = initSlots.length ? [...initSlots] : ["08:00"];
+    const editDays = new Set(initDays);
+    const slotsList = document.getElementById("mmed-slots-list");
+    const renderSlotRows = () => {
+      if (!slotsList) return;
+      slotsList.innerHTML = editSlots.map((tm, i) => `
+        <div style="display:flex;gap:6px;align-items:center">
+          <input type="time" class="m-input mmed-slot-inp" data-slot-idx="${i}" value="${esc(tm)}" style="flex:1" />
+          <span class="m-muted" style="font-size:11.5px;min-width:66px;text-align:right">${esc(getMedSlotLabel(tm).split(" · ")[0])}</span>
+          ${editSlots.length > 1 ? `<button type="button" class="m-btn sm" data-mmed-rm-slot="${i}" style="min-height:36px;padding:0 10px">×</button>` : ""}
+        </div>`).join("");
+      slotsList.querySelectorAll(".mmed-slot-inp").forEach((inp) => {
+        inp.onchange = () => {
+          const idx = Number(inp.dataset.slotIdx);
+          if (inp.value) editSlots[idx] = normSlotTime(inp.value) || inp.value;
+          renderSlotRows();
+        };
+      });
+      slotsList.querySelectorAll("[data-mmed-rm-slot]").forEach((btn) => {
+        btn.onclick = () => {
+          editSlots.splice(Number(btn.dataset.mmedRmSlot), 1);
+          if (!editSlots.length) editSlots = ["08:00"];
+          renderSlotRows();
+        };
+      });
+    };
+    renderSlotRows();
+
+    const freqSel = document.getElementById("mmed-freq");
+    const timesWrap = document.getElementById("mmed-times-wrap");
+    const daysWrap = document.getElementById("mmed-days-wrap");
+    const dateWrap = document.getElementById("mmed-date-wrap");
+    freqSel.onchange = () => {
+      const fv = freqSel.value;
+      timesWrap.style.display = fv === "as_needed" ? "none" : "";
+      daysWrap.style.display = fv === "weekly" ? "" : "none";
+      dateWrap.style.display = fv === "one_time" ? "" : "none";
+      if (fv === "once") editSlots = ["08:00"];
+      else if (fv === "twice") editSlots = ["08:00", "20:00"];
+      else if (fv === "three") editSlots = ["08:00", "14:00", "20:00"];
+      else if (fv === "four") editSlots = ["08:00", "12:00", "16:00", "20:00"];
+      renderSlotRows();
+    };
+    document.getElementById("mmed-add-slot").onclick = () => {
+      const nextDef = editSlots.includes("08:00") ? (editSlots.includes("20:00") ? "14:00" : "20:00") : "08:00";
+      editSlots.push(nextDef);
+      renderSlotRows();
+    };
+    document.querySelectorAll("[data-mmed-preset]").forEach((btn) => {
+      btn.onclick = () => {
+        editSlots = btn.dataset.mmedPreset.split(",").map(normSlotTime).filter(Boolean);
+        if (editSlots.length === 2 && freqSel.value !== "weekly") freqSel.value = "twice";
+        else if (editSlots.length === 3 && freqSel.value !== "weekly") freqSel.value = "three";
+        else if (editSlots.length === 1 && freqSel.value !== "weekly" && freqSel.value !== "one_time") freqSel.value = "once";
+        renderSlotRows();
+      };
+    });
+    document.querySelectorAll("[data-mmed-day]").forEach((btn) => {
+      btn.onclick = () => {
+        const d = Number(btn.dataset.mmedDay);
+        if (editDays.has(d)) editDays.delete(d); else editDays.add(d);
+        btn.classList.toggle("active", editDays.has(d));
+      };
+    });
+    document.querySelectorAll("[data-mmed-color]").forEach((btn) => {
+      btn.onclick = () => {
+        document.getElementById("mmed-color-val").value = btn.dataset.mmedColor;
+        document.querySelectorAll("[data-mmed-color]").forEach((b) => b.classList.toggle("active", b === btn));
+      };
+    });
+    const cancelBtn = document.getElementById("mmed-cancel");
+    if (cancelBtn) cancelBtn.onclick = closeSheet;
+    const delBtn = document.getElementById("mmed-del");
+    if (delBtn) delBtn.onclick = async () => {
+      if (!confirm(`Delete "${m.name}" and keep past logs?`)) return;
+      const arr = ensureTable("medications");
+      const idx = arr.findIndex((x) => String(x.id) === String(m.id));
+      if (idx >= 0) arr.splice(idx, 1);
+      closeSheet();
+      await commitLocalEdit(`Deleted ${m.name}`);
+    };
     document.getElementById("m-med-form").onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
-      const arr = ensureTable("medications");
-      arr.push({
-        id: nextId(arr), name: f.name.value.trim(), dosage: f.dosage.value.trim(),
-        schedule_type: f.schedule_type.value, is_active: 1,
+      const fv = f.freq_mode.value;
+      const schedType = (fv === "once" || fv === "twice" || fv === "three" || fv === "four") ? "daily" : fv;
+      const cleanSlots = fv === "as_needed" ? [] : [...new Set(editSlots.map(normSlotTime).filter(Boolean))].sort();
+      const doseAmt = f.dosage_amount.value !== "" ? Number(f.dosage_amount.value) : null;
+      const doseUnit = f.dosage_unit.value || "mg";
+      const dosageStr = doseAmt != null ? `${doseAmt} ${doseUnit}` : "";
+      const daysArr = [...editDays].sort((a, b) => a - b);
+      const payload = {
+        name: f.name.value.trim(),
+        med_type: f.med_type.value || "prescription",
+        form: f.form.value || "tablet",
+        dosage_amount: doseAmt,
+        dosage_unit: doseUnit,
+        dosage: dosageStr,
+        schedule_type: schedType,
+        times_json: JSON.stringify(cleanSlots.length ? cleanSlots : (fv === "as_needed" ? [] : ["08:00"])),
+        times_of_day: cleanSlots.join(","),
+        days_json: JSON.stringify(daysArr.length ? daysArr : [0, 1, 2, 3, 4, 5, 6]),
+        start_date: fv === "one_time" ? (f.start_date.value || td) : (m.start_date || td),
+        color_hex: f.color_hex.value || "#0a84ff",
+        icon: m.icon || "💊",
         pills_remaining: f.pills_remaining.value !== "" ? Number(f.pills_remaining.value) : null,
-      });
+        refill_remind_at: f.refill_remind_at.value !== "" ? Number(f.refill_remind_at.value) : 7,
+        purpose: f.purpose.value.trim(),
+        instructions: f.purpose.value.trim(),
+        take_with_food: f.take_with_food.checked ? 1 : 0,
+        with_food: f.take_with_food.checked ? 1 : 0,
+        notes: f.notes.value.trim(),
+        is_active: existing ? (f.is_active && f.is_active.checked ? 1 : 0) : 1,
+      };
+      const arr = ensureTable("medications");
+      if (existing) Object.assign(existing, payload);
+      else arr.push({ id: nextId(arr), ...payload, created_at: new Date().toISOString() });
       closeSheet();
-      await commitLocalEdit("Medication added 💊");
+      await commitLocalEdit(existing ? `Updated ${payload.name} 💊` : `Added ${payload.name} 💊`);
     };
   }
 
@@ -2769,15 +3057,112 @@
     await commitLocalEdit(checked ? "Routine completed! 🎉" : "Routine unchecked");
   }
 
-  async function logMedDose(medId, status) {
+  async function logMedDose(medId, status, slot = "") {
     const med = tbl("medications").find((m) => String(m.id) === String(medId));
     if (!med) return;
     const logs = ensureTable("medication_logs");
-    logs.push({ id: nextId(logs), med_id: Number(medId), log_date: todayISO(), taken_at: new Date().toISOString(), status });
-    if (status === "taken" && med.pills_remaining != null && Number(med.pills_remaining) > 0) {
-      med.pills_remaining = Math.round((Number(med.pills_remaining) - 1) * 100) / 100;
+    const td = todayISO();
+    const now = new Date();
+    const logTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const iso = now.toISOString();
+    const slots = getMedSlots(med);
+    const normSlot = slot ? (slot === "prn" ? "prn" : (normSlotTime(slot) || slot)) : (slots[0] || "");
+
+    const adjustSupply = (delta) => {
+      if (med.pills_remaining == null || med.pills_remaining === "") return;
+      med.pills_remaining = Math.max(0, Math.round((Number(med.pills_remaining) + delta) * 100) / 100);
+    };
+
+    if (status === "prn") {
+      logs.push({
+        id: nextId(logs), med_id: Number(medId), log_date: td, log_time: logTime,
+        scheduled_slot: "prn", status: "taken", dose_taken: 1, notes: "", created_at: iso, taken_at: iso,
+      });
+      adjustSupply(-1);
+      await commitLocalEdit(`Logged ${med.name} (PRN) 💊`);
+      return;
     }
-    await commitLocalEdit(status === "taken" ? `Took ${med.name} 💊` : `Skipped ${med.name}`);
+
+    const matchIdx = logs.findIndex((l) =>
+      String(l.log_date || l.date || "").slice(0, 10) === td &&
+      medLogMatches(l, med) &&
+      (String(l.scheduled_slot || "") === String(normSlot) || (!l.scheduled_slot && slots.length <= 1))
+    );
+    const prev = matchIdx >= 0 ? logs[matchIdx] : null;
+
+    if (status === "undo") {
+      if (normSlot === "prn") {
+        // Remove latest PRN log for today
+        for (let i = logs.length - 1; i >= 0; i--) {
+          const l = logs[i];
+          if (String(l.log_date || l.date || "").slice(0, 10) === td && medLogMatches(l, med) && l.scheduled_slot === "prn") {
+            logs.splice(i, 1);
+            adjustSupply(1);
+            await commitLocalEdit(`Undid ${med.name} PRN dose`);
+            return;
+          }
+        }
+        return;
+      }
+      if (!prev) return;
+      logs.splice(matchIdx, 1);
+      if (prev.status === "taken") adjustSupply(1);
+      await commitLocalEdit(`Reset ${med.name}${normSlot ? " (" + fmtSlotTime(normSlot) + ")" : ""}`);
+      return;
+    }
+
+    if (prev) {
+      if (prev.status === status) {
+        toast(`Already marked ${status} for ${normSlot ? fmtSlotTime(normSlot) : med.name}`);
+        return;
+      }
+      if (prev.status === "taken" && status === "skipped") adjustSupply(1);
+      else if (prev.status !== "taken" && status === "taken") adjustSupply(-1);
+      prev.status = status;
+      prev.scheduled_slot = normSlot;
+      prev.log_time = logTime;
+      prev.taken_at = iso;
+    } else {
+      logs.push({
+        id: nextId(logs), med_id: Number(medId), log_date: td, log_time: logTime,
+        scheduled_slot: normSlot, status, dose_taken: 1, notes: "", created_at: iso, taken_at: iso,
+      });
+      if (status === "taken") adjustSupply(-1);
+    }
+    const label = normSlot ? ` (${fmtSlotTime(normSlot)})` : "";
+    await commitLocalEdit(status === "taken" ? `Took ${med.name}${label} 💊` : `Skipped ${med.name}${label}`);
+  }
+
+  function advanceBillingDate(dateStr, freq) {
+    const base = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(dateStr + "T12:00:00") : new Date();
+    const f = String(freq || "monthly").toLowerCase();
+    if (f.includes("week") && f.includes("bi")) base.setDate(base.getDate() + 14);
+    else if (f.includes("week")) base.setDate(base.getDate() + 7);
+    else if (f.includes("quarter")) base.setMonth(base.getMonth() + 3);
+    else if (f.includes("year") || f.includes("annual")) base.setFullYear(base.getFullYear() + 1);
+    else base.setMonth(base.getMonth() + 1);
+    return `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, "0")}-${String(base.getDate()).padStart(2, "0")}`;
+  }
+
+  async function markBillPaidToday(subId) {
+    const sub = tbl("subscriptions").find((s) => String(s.id) === String(subId));
+    if (!sub) return;
+    const td = todayISO();
+    const txArr = ensureTable("transactions");
+    txArr.push({
+      id: nextId(txArr),
+      date: td,
+      merchant: sub.name || "Bill",
+      description: `Bill paid via Check-In (${sub.frequency || "monthly"})`,
+      amount: Math.abs(Number(sub.amount || 0)),
+      type: "expense",
+      category: sub.category || "Bills & Subscriptions",
+      account_id: sub.account_id || null,
+      created_at: new Date().toISOString(),
+    });
+    sub.last_paid_date = td;
+    sub.next_due_date = advanceBillingDate(sub.next_due_date || td, sub.frequency || sub.billing_cycle || "monthly");
+    await commitLocalEdit(`Marked ${sub.name} paid ✓`);
   }
 
   /* ---------------- View Renderers ---------------- */
@@ -3536,7 +3921,7 @@
       return mMap[state.moreSub] || "More";
     }
     const map = {
-      today: "Today", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Credit", money: "Money", bills: "Bills", goals: "Goals",
+      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Credit", money: "Money", bills: "Bills", goals: "Goals",
       shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
       wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
@@ -3748,10 +4133,16 @@
         <div class="m-card">
           <div class="m-card-title"><span>💊 Medications Today</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="meds">All ›</button></div>
           ${medsAct.slice(0, 4).map((m) => {
-            const taken = medTakenSet.has(String(m.id));
+            const slots = getMedSlots(m);
+            const takenCnt = slots.filter((sl) => {
+              const lg = findSlotLog(medLogsTd, m, sl, slots.length);
+              return lg && lg.status === "taken";
+            }).length;
+            const nextPending = slots.find((sl) => !findSlotLog(medLogsTd, m, sl, slots.length));
+            const allDone = takenCnt >= slots.length;
             return `<div class="m-row">
-              <div class="m-row-main"><div class="m-row-title">${esc(m.name)}</div><div class="m-row-sub">${esc(m.dosage || m.schedule_label || "Daily")}</div></div>
-              ${taken ? `<span class="m-pill green">Taken ✓</span>` : `<button type="button" class="m-btn primary sm" style="min-height:30px;padding:3px 11px;font-size:12px" data-m-med="${m.id}|taken">Take</button>`}
+              <div class="m-row-main"><div class="m-row-title">${esc(m.name)} ${slots.length > 1 ? `<span class="m-pill ${allDone ? "green" : "amber"}" style="font-size:10px">${takenCnt}/${slots.length}</span>` : ""}</div><div class="m-row-sub">${esc(getMedDosageText(m) || "Daily")}${nextPending ? ` • Next ${esc(fmtSlotTime(nextPending))}` : ""}</div></div>
+              ${allDone ? `<span class="m-pill green">Done ✓</span>` : `<button type="button" class="m-btn primary sm" style="min-height:30px;padding:3px 11px;font-size:12px" data-m-med-slot="${esc(m.id)}|taken|${esc(nextPending || slots[0] || "")}">Take${slots.length > 1 && nextPending ? " " + esc(fmtSlotTime(nextPending).replace(":00 ", "")) : ""}</button>`}
             </div>`;
           }).join("")}
         </div>
@@ -4020,26 +4411,368 @@
     `;
   }
 
+  function renderMedSlotRowsHtml(m, tLogs, compact = false) {
+    const slots = getMedSlots(m);
+    if (!slots.length) return "";
+    return `<div class="m-med-slots">${slots.map((slot) => {
+      const lg = findSlotLog(tLogs, m, slot, slots.length);
+      const st = lg ? lg.status : "pending";
+      const lbl = compact ? fmtSlotTime(slot) : getMedSlotLabel(slot);
+      const takenTime = lg && lg.log_time ? ` • Logged ${fmtSlotTime(lg.log_time)}` : "";
+      return `
+        <div class="m-med-slot-row ${st}">
+          <div class="m-med-slot-info">
+            <span class="m-med-slot-time">${esc(lbl)}</span>
+            <span class="m-row-sub">${st === "taken" ? `Taken ✓${esc(takenTime)}` : st === "skipped" ? "Skipped" : (Number(m.take_with_food ?? m.with_food) ? "Take with food" : "Due today")}</span>
+          </div>
+          <div class="m-med-slot-acts">
+            ${st === "pending"
+              ? `<button type="button" class="m-btn primary sm" style="min-height:32px;padding:3px 11px;font-size:12px" data-m-med-slot="${esc(m.id)}|taken|${esc(slot)}">✓ Take</button>
+                 <button type="button" class="m-btn sm" style="min-height:32px;padding:3px 9px;font-size:11.5px" data-m-med-slot="${esc(m.id)}|skipped|${esc(slot)}">Skip</button>`
+              : `<span class="m-pill ${st === "taken" ? "green" : "amber"}">${st === "taken" ? "Taken" : "Skipped"}</span>
+                 <button type="button" class="m-btn sm" style="min-height:30px;padding:2px 8px;font-size:11px" data-m-med-slot="${esc(m.id)}|undo|${esc(slot)}">↺ Undo</button>`}
+          </div>
+        </div>`;
+    }).join("")}</div>`;
+  }
+
   function renderMedsTab() {
-    const meds = tbl("medications").filter((m) => Number(m.is_active) !== 0);
+    const allMeds = tbl("medications");
     const td = todayISO();
-    const tLogs = tbl("medication_logs").filter((l) => l.log_date === td);
+    const tLogs = tbl("medication_logs").filter((l) => String(l.log_date || l.date || "").slice(0, 10) === td);
+    const activeMeds = allMeds.filter((m) => Number(m.is_active ?? m.active ?? 1) !== 0);
+    const dueMeds = activeMeds.filter((m) => isMedDueToday(m, td));
+    const prnMeds = activeMeds.filter((m) => ["as_needed", "prn"].includes(String(m.schedule_type || "").toLowerCase()));
+    const inactiveOrLater = allMeds.filter((m) => !dueMeds.includes(m) && !prnMeds.includes(m));
+
+    let totalDoses = 0;
+    let doneDoses = 0;
+    dueMeds.forEach((m) => {
+      const slots = getMedSlots(m);
+      totalDoses += slots.length;
+      slots.forEach((sl) => {
+        const lg = findSlotLog(tLogs, m, sl, slots.length);
+        if (lg && (lg.status === "taken" || lg.status === "skipped")) doneDoses += 1;
+      });
+    });
+    const pct = totalDoses ? Math.round((doneDoses / totalDoses) * 100) : 0;
+
     return `
-      <div class="m-card">
-        <div class="m-card-title"><span>💊 Medications (${meds.length})</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-med-add">+ Add</button></div>
-        ${meds.length ? meds.map((m) => {
-          const taken = tLogs.filter((l) => String(l.med_id) === String(m.id) && l.status === "taken").length;
-          const low = m.pills_remaining != null && Number(m.pills_remaining) <= 7;
-          return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:8px">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <div><div class="m-row-title">${esc(m.name)} ${taken ? `<span class="m-pill green">Taken ×${taken}</span>` : ""} ${low ? `<span class="m-pill red">Low: ${m.pills_remaining}</span>` : ""}</div><div class="m-row-sub">${esc(m.dosage || "")} • ${esc(m.schedule_type || "daily")}${m.pills_remaining != null ? ` • ${m.pills_remaining} left` : ""}</div></div>
-            </div>
-            <div class="m-btn-row">
-              <button type="button" class="m-btn primary sm" data-m-med="${m.id}|taken">✓ Take</button>
-              <button type="button" class="m-btn sm" data-m-med="${m.id}|skipped">Skip</button>
-            </div>
-          </div>`;
-        }).join("") : `<div class="m-muted" style="font-size:13px">No active medications. Tap + Add to track meds or supplements.</div>`}
+      <div class="m-card m-card-hero">
+        <div class="m-card-title">
+          <span>💊 Today's Medications</span>
+          <button type="button" class="m-btn primary sm" style="min-height:30px;padding:3px 11px;font-size:12px" id="btn-med-add">+ Add</button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline">
+          <div class="m-hero-val" style="font-size:26px">${totalDoses ? `${doneDoses} / ${totalDoses} doses` : `${activeMeds.length} active`}</div>
+          <span class="m-pill ${totalDoses && doneDoses >= totalDoses ? "green" : totalDoses ? "amber" : "neutral"}">${totalDoses ? `${pct}% done` : "No scheduled doses"}</span>
+        </div>
+        ${totalDoses ? `<div class="m-progress"><span style="width:${pct}%"></span></div>` : ""}
+      </div>
+
+      ${dueMeds.length ? `
+        <div class="m-card">
+          <div class="m-card-title"><span>Scheduled Today (${dueMeds.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="checkin">Check-In ›</button></div>
+          <div style="display:flex;flex-direction:column;gap:10px">
+            ${dueMeds.map((m) => {
+              const slots = getMedSlots(m);
+              const takenCnt = slots.filter((sl) => {
+                const lg = findSlotLog(tLogs, m, sl, slots.length);
+                return lg && lg.status === "taken";
+              }).length;
+              const remindAt = m.refill_remind_at != null ? Number(m.refill_remind_at) : 7;
+              const low = m.pills_remaining != null && m.pills_remaining !== "" && Number(m.pills_remaining) <= remindAt;
+              const doseTxt = getMedDosageText(m);
+              return `
+                <div class="m-med-card" style="--med-c:${esc(m.color_hex || "var(--blue)")}">
+                  <div class="m-med-head">
+                    <div style="min-width:0;flex:1">
+                      <div class="m-row-title" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                        <span>${esc(m.icon || "💊")} ${esc(m.name)}</span>
+                        ${doseTxt ? `<span class="m-pill neutral" style="font-size:10px">${esc(doseTxt)}</span>` : ""}
+                        ${slots.length > 1 ? `<span class="m-pill ${takenCnt >= slots.length ? "green" : "blue"}" style="font-size:10px">${takenCnt}/${slots.length} today</span>` : ""}
+                        ${low ? `<span class="m-pill red" style="font-size:10px">Low: ${m.pills_remaining} left</span>` : ""}
+                      </div>
+                      <div class="m-row-sub">${esc(medScheduleSummary(m))}${(m.purpose || m.instructions) ? ` • ${esc(m.purpose || m.instructions)}` : ""}${m.pills_remaining != null && m.pills_remaining !== "" && !low ? ` • ${m.pills_remaining} left` : ""}</div>
+                    </div>
+                    <div style="display:flex;gap:5px;flex-shrink:0">
+                      ${low ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px;color:var(--amber);border-color:var(--amber)" data-m-med-refill="${esc(m.id)}">+30</button>` : ""}
+                      <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-m-med-edit="${esc(m.id)}">Edit</button>
+                    </div>
+                  </div>
+                  ${renderMedSlotRowsHtml(m, tLogs, false)}
+                </div>`;
+            }).join("")}
+          </div>
+        </div>
+      ` : `<div class="m-card" style="text-align:center"><div class="m-muted" style="font-size:13px">No scheduled medications due today. Tap <strong>+ Add</strong> to set up daily, twice-daily (AM/PM), or weekly schedules.</div></div>`}
+
+      ${prnMeds.length ? `
+        <div class="m-card">
+          <div class="m-card-title"><span>⚡ As Needed / PRN (${prnMeds.length})</span></div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${prnMeds.map((m) => {
+              const prnToday = tLogs.filter((l) => medLogMatches(l, m) && l.status === "taken").length;
+              const low = m.pills_remaining != null && m.pills_remaining !== "" && Number(m.pills_remaining) <= Number(m.refill_remind_at ?? 7);
+              return `
+                <div class="m-row" style="gap:8px">
+                  <div class="m-row-main">
+                    <div class="m-row-title">${esc(m.icon || "💊")} ${esc(m.name)} ${prnToday ? `<span class="m-pill green" style="font-size:10px">×${prnToday} today</span>` : ""} ${low ? `<span class="m-pill red" style="font-size:10px">Low: ${m.pills_remaining}</span>` : ""}</div>
+                    <div class="m-row-sub">${esc(getMedDosageText(m) || "As needed")}${m.pills_remaining != null && m.pills_remaining !== "" ? ` • ${m.pills_remaining} left` : ""}</div>
+                  </div>
+                  <div style="display:flex;gap:5px;flex-shrink:0">
+                    ${prnToday ? `<button type="button" class="m-btn sm" style="min-height:30px;padding:2px 8px;font-size:11px" data-m-med-slot="${esc(m.id)}|undo|prn">↺</button>` : ""}
+                    <button type="button" class="m-btn primary sm" style="min-height:30px;padding:3px 10px;font-size:12px" data-m-med-slot="${esc(m.id)}|prn|prn">+ Log</button>
+                    <button type="button" class="m-btn sm" style="min-height:30px;padding:2px 8px;font-size:11px" data-m-med-edit="${esc(m.id)}">Edit</button>
+                  </div>
+                </div>`;
+            }).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      ${inactiveOrLater.length ? `
+        <details class="m-card m-ci-details">
+          <summary><span>Paused / Not Due Today (${inactiveOrLater.length})</span><span class="m-muted" style="font-size:12px">Tap to view</span></summary>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+            ${inactiveOrLater.map((m) => {
+              const paused = Number(m.is_active ?? m.active ?? 1) === 0;
+              return `<div class="m-row">
+                <div class="m-row-main">
+                  <div class="m-row-title">${esc(m.icon || "💊")} ${esc(m.name)} ${paused ? `<span class="m-pill neutral" style="font-size:10px">Paused</span>` : ""}</div>
+                  <div class="m-row-sub">${esc(getMedDosageText(m))}${getMedDosageText(m) ? " • " : ""}${esc(medScheduleSummary(m))}</div>
+                </div>
+                <div style="display:flex;gap:5px">
+                  ${m.pills_remaining != null && Number(m.pills_remaining) <= 7 ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-m-med-refill="${esc(m.id)}">+30</button>` : ""}
+                  <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-m-med-edit="${esc(m.id)}">Edit</button>
+                </div>
+              </div>`;
+            }).join("")}
+          </div>
+        </details>
+      ` : ""}
+    `;
+  }
+
+  function renderCheckinTab() {
+    const td = todayISO();
+    const hr = new Date().getHours();
+    const periodBadge = hr < 12 ? "Morning" : hr < 16 ? "Midday" : "Evening";
+    const sched = getCiSetting("checkin_schedule", "evening");
+    const fields = getCiFieldsSet();
+    const curW = tbl("wellness_daily").find((w) => w.date === td) || {};
+    const curC = tbl("daily_checkins").find((c) => c.date === td) || {};
+    const ciDone = Boolean(curC.completed_at);
+    const isAfternoonOrEve = hr >= 12 || sched === "evening";
+    const sleepMissing = curW.sleep_hours == null || curW.sleep_hours === "";
+    const sleepLabel = isAfternoonOrEve && sleepMissing ? "Sleep — last night (hrs)" : "Sleep (hrs)";
+    const customPrompts = String(readPref("checkin_custom_items", "") || "").split(/\n|,/).map((s) => s.trim()).filter(Boolean);
+
+    const autoMeds = readPref("checkin_auto_meds", "1") === "1";
+    const dueMeds = autoMeds ? tbl("medications").filter((m) => isMedDueToday(m, td)) : [];
+    const mLogsTd = tbl("medication_logs").filter((l) => String(l.log_date || l.date || "").slice(0, 10) === td);
+    let medTot = 0, medDone = 0;
+    dueMeds.forEach((m) => {
+      const slots = getMedSlots(m);
+      medTot += slots.length;
+      slots.forEach((sl) => {
+        const lg = findSlotLog(mLogsTd, m, sl, slots.length);
+        if (lg && (lg.status === "taken" || lg.status === "skipped")) medDone += 1;
+      });
+    });
+
+    const shiftsTd = tbl("work_shifts").filter((s) => String(s.shift_date || s.date || "").slice(0, 10) === td);
+    const shiftsDone = shiftsTd.filter((s) => s.status === "completed" || s.confirmed).length;
+
+    const activeSubs = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.active !== 0 && s.next_due_date);
+    const threeAgo = (() => { const d = new Date(); d.setDate(d.getDate() - 3); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })();
+    const billsTd = activeSubs.filter((s) => s.next_due_date === td || (s.next_due_date < td && s.next_due_date >= threeAgo));
+
+    const asgTd = tbl("assignments").filter((a) => {
+      const dd = String(a.due_date || "").slice(0, 10);
+      return dd === td || (dd && dd < td && a.status !== "completed");
+    });
+    const asgDone = asgTd.filter((a) => a.status === "completed").length;
+
+    const routinesTd = tbl("routines").filter((r) => isRoutineDue(r, td));
+    const rLogsTd = tbl("routine_logs").filter((l) => l.log_date === td);
+    const rDoneMap = {};
+    rLogsTd.forEach((l) => { rDoneMap[l.routine_id] = l.status === "completed"; });
+    const rDone = routinesTd.filter((r) => rDoneMap[r.id]).length;
+
+    const remsTd = tbl("reminders").filter((r) => !Number(r.is_completed) && r.due_date && r.due_date <= td);
+
+    const noWork = state.focus === "no_workout";
+    const wkTd = tbl("wellness_workouts").filter((w) => String(w.date || "").slice(0, 10) === td);
+    const runTd = tbl("runs").filter((r) => String(r.date || r.run_date || "").slice(0, 10) === td);
+    const fitDone = wkTd.length + runTd.length;
+
+    const totItems = medTot + shiftsTd.length + billsTd.length + asgTd.length + routinesTd.length + remsTd.length + 1;
+    const doneItems = medDone + shiftsDone + asgDone + rDone + (ciDone ? 1 : 0);
+    const pct = totItems ? Math.round((doneItems / totItems) * 100) : 0;
+
+    const chips = [];
+    if (medTot) chips.push(["ci-sec-meds", `💊 ${medDone}/${medTot}`, medDone >= medTot]);
+    if (shiftsTd.length) chips.push(["ci-sec-shifts", `💼 ${shiftsDone}/${shiftsTd.length}`, shiftsDone >= shiftsTd.length]);
+    if (billsTd.length) chips.push(["ci-sec-bills", `↻ ${billsTd.length} bill${billsTd.length > 1 ? "s" : ""}`, false]);
+    if (asgTd.length) chips.push(["ci-sec-asg", `🎓 ${asgDone}/${asgTd.length}`, asgDone >= asgTd.length]);
+    if (routinesTd.length) chips.push(["ci-sec-rt", `🔁 ${rDone}/${routinesTd.length}`, rDone >= routinesTd.length]);
+    if (remsTd.length) chips.push(["ci-sec-rem", `☑ ${remsTd.length} due`, false]);
+    if (!noWork && fitDone) chips.push(["ci-sec-fit", `💪 ${fitDone} logged`, true]);
+
+    const vitSummary = [
+      curW.sleep_hours != null && curW.sleep_hours !== "" ? `Sleep ${curW.sleep_hours}h` : "",
+      curW.mood ? `Mood ${curW.mood}/5` : "",
+      curW.water_oz ? `${curW.water_oz}oz` : "",
+    ].filter(Boolean).join(" • ");
+
+    return `
+      <div class="m-card m-card-hero" style="border-color:${ciDone ? "rgba(0,200,5,0.45)" : "var(--border)"}">
+        <div class="m-card-title">
+          <span>✓ ${esc(periodBadge)} Check-In</span>
+          <span class="m-pill ${ciDone && (!medTot || medDone >= medTot) ? "green" : "amber"}">${esc(td)}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
+          <div class="m-hero-val" style="font-size:26px">${doneItems} / ${totItems} done</div>
+          <span class="m-muted" style="font-size:12px;font-weight:700">${pct}%</span>
+        </div>
+        <div class="m-progress"><span style="width:${pct}%"></span></div>
+        ${chips.length ? `<div class="m-ci-chips">${chips.map(([id, lbl, ok]) => `<button type="button" class="m-ci-jump ${ok ? "done" : ""}" data-ci-jump="${id}">${lbl}</button>`).join("")}</div>` : ""}
+      </div>
+
+      ${dueMeds.length ? `
+        <div class="m-card m-ci-sec" id="ci-sec-meds" style="border-left:4px solid #f43f5e">
+          <div class="m-card-title"><span>💊 Medications Due (${medDone}/${medTot})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="meds">All ›</button></div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${dueMeds.map((m) => `
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+                  <strong style="font-size:13.5px">${esc(m.icon || "💊")} ${esc(m.name)}</strong>
+                  <span class="m-muted" style="font-size:11.5px">${esc(getMedDosageText(m))}</span>
+                </div>
+                ${renderMedSlotRowsHtml(m, mLogsTd, true)}
+              </div>`).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      ${shiftsTd.length ? `
+        <div class="m-card m-ci-sec" id="ci-sec-shifts" style="border-left:4px solid var(--blue)">
+          <div class="m-card-title"><span>💼 Work Shifts Today (${shiftsDone}/${shiftsTd.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="work">Work ›</button></div>
+          ${shiftsTd.map((s) => {
+            const done = Boolean(s.status === "completed" || s.confirmed);
+            return `<div class="m-row">
+              <div class="m-row-main">
+                <div class="m-row-title">${esc(s.role || s.title || "Shift")}</div>
+                <div class="m-row-sub">${s.hours ? `${s.hours}h` : "Scheduled"}${s.hourly_rate ? ` • ${money(s.hourly_rate)}/hr` : ""}</div>
+              </div>
+              <button type="button" class="m-btn sm ${done ? "" : "primary"}" style="min-height:32px;padding:3px 11px;font-size:12px" data-ci-shift-tog="${esc(s.id)}">${done ? "✓ Worked" : "Mark Worked"}</button>
+            </div>`;
+          }).join("")}
+        </div>
+      ` : ""}
+
+      ${billsTd.length ? `
+        <div class="m-card m-ci-sec" id="ci-sec-bills" style="border-left:4px solid var(--amber)">
+          <div class="m-card-title"><span>↻ Bills Due (${billsTd.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="bills">Bills ›</button></div>
+          ${billsTd.map((s) => {
+            const overdue = s.next_due_date < td;
+            return `<div class="m-row">
+              <div class="m-row-main">
+                <div class="m-row-title">${esc(s.name)} ${overdue ? `<span class="m-pill red" style="font-size:10px">Overdue</span>` : ""}</div>
+                <div class="m-row-sub">${money(s.amount || 0)} • Due ${esc(s.next_due_date)}</div>
+              </div>
+              <button type="button" class="m-btn primary sm" style="min-height:32px;padding:3px 11px;font-size:12px" data-ci-bill-paid="${esc(s.id)}">Mark Paid</button>
+            </div>`;
+          }).join("")}
+        </div>
+      ` : ""}
+
+      ${asgTd.length ? `
+        <div class="m-card m-ci-sec" id="ci-sec-asg" style="border-left:4px solid #a78bfa">
+          <div class="m-card-title"><span>🎓 Assignments Due (${asgDone}/${asgTd.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="school">School ›</button></div>
+          ${asgTd.map((a) => {
+            const ck = a.status === "completed";
+            return `<label class="m-row" style="cursor:pointer">
+              <input type="checkbox" class="m-row-check" data-asg-tog="${esc(a.id)}" ${ck ? "checked" : ""} />
+              <div class="m-row-main">
+                <div class="m-row-title" style="${ck ? "text-decoration:line-through;opacity:.6" : ""}">${esc(a.title || "Assignment")}</div>
+                <div class="m-row-sub">${esc(a.course || "")}${a.due_date && a.due_date < td && !ck ? " • Overdue" : ""}</div>
+              </div>
+            </label>`;
+          }).join("")}
+        </div>
+      ` : ""}
+
+      ${routinesTd.length ? `
+        <div class="m-card m-ci-sec" id="ci-sec-rt" style="border-left:4px solid var(--green)">
+          <div class="m-card-title"><span>🔁 Routines (${rDone}/${routinesTd.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="routines">All ›</button></div>
+          ${routinesTd.map((r) => `
+            <label class="m-row" style="cursor:pointer">
+              <div class="m-row-main"><div class="m-row-title">${esc(r.icon || "🔁")} ${esc(r.name)}</div></div>
+              <input type="checkbox" class="m-row-check" data-m-rt="${esc(r.id)}" ${rDoneMap[r.id] ? "checked" : ""} />
+            </label>`).join("")}
+        </div>
+      ` : ""}
+
+      ${remsTd.length ? `
+        <div class="m-card m-ci-sec" id="ci-sec-rem" style="border-left:4px solid #06b6d4">
+          <div class="m-card-title"><span>☑ Reminders Due (${remsTd.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="tasks">Tasks ›</button></div>
+          ${remsTd.slice(0, 8).map((r) => `
+            <div class="m-row">
+              <div class="m-row-main" data-m-rem-edit="${esc(r.id)}" style="cursor:pointer">
+                <div class="m-row-title">${esc(r.title)}</div>
+                <div class="m-row-sub">${r.due_date < td ? `Overdue (${esc(r.due_date)})` : "Due today"}${r.due_time ? ` • ${esc(r.due_time)}` : ""}</div>
+              </div>
+              <input type="checkbox" class="m-row-check" data-m-rem="${esc(r.id)}" />
+            </div>`).join("")}
+        </div>
+      ` : ""}
+
+      ${!noWork ? `
+        <div class="m-card m-ci-sec" id="ci-sec-fit">
+          <div class="m-card-title"><span>💪 Workouts &amp; Runs Today</span>${fitDone ? `<span class="m-pill green">${fitDone} logged</span>` : ""}</div>
+          ${fitDone ? `
+            <div style="display:flex;flex-direction:column;gap:6px">
+              ${wkTd.map((w) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">💪 ${esc(w.title || "Workout")}</div><div class="m-row-sub">${esc(w.workout_type || "")}${w.duration_mins ? ` • ${w.duration_mins}m` : ""}</div></div><span class="m-pill green">Done ✓</span></div>`).join("")}
+              ${runTd.map((r) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">🏃 ${esc(r.title || "Run")}</div><div class="m-row-sub">${r.distance_mi || r.distance ? `${r.distance_mi || r.distance} mi` : "Logged"}</div></div><span class="m-pill green">Done ✓</span></div>`).join("")}
+            </div>` : `<div class="m-muted" style="font-size:12.5px">Nothing logged yet today.</div>`}
+          <div class="m-btn-row">
+            <button type="button" class="m-btn sm" id="btn-ci-add-wk">+ Log Workout</button>
+            <button type="button" class="m-btn sm" data-m-tab="run_log">🏃 Running</button>
+          </div>
+        </div>
+      ` : ""}
+
+      <details class="m-card m-ci-details" ${ciDone ? "" : "open"}>
+        <summary>
+          <span>♥ Vitals, Mood &amp; Reflection</span>
+          <span class="m-pill ${ciDone ? "green" : "neutral"}" style="font-size:10.5px">${ciDone ? (vitSummary || "Saved ✓") : "Open"}</span>
+        </summary>
+        <form id="m-ci-tab-form" style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
+          ${isAfternoonOrEve && sleepMissing && fields.has("sleep") ? `<div class="m-muted" style="font-size:11.5px">Enter <strong>last night's</strong> hours slept below.</div>` : ""}
+          ${customPrompts.length ? `<div class="m-field"><label>Custom Prompts</label><div style="display:flex;flex-direction:column;gap:4px">${customPrompts.map((p, i) => `<label class="m-toggle-row" style="padding:5px 8px"><input type="checkbox" class="m-row-check" name="ci_custom_${i}" ${curC["custom_" + i] ? "checked" : ""} /><span>${esc(p)}</span></label>`).join("")}</div></div>` : ""}
+          ${(fields.has("sleep") || fields.has("water")) ? `<div class="m-grid-2">
+            ${fields.has("sleep") ? `<div class="m-field"><label>${esc(sleepLabel)}</label><input class="m-input" type="number" step="0.1" name="sleep_hours" value="${esc(curW.sleep_hours ?? "")}" placeholder="7.5" /></div>` : ""}
+            ${fields.has("water") ? `<div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(curW.water_oz ?? "")}" placeholder="64" /></div>` : ""}
+          </div>` : ""}
+          ${(fields.has("steps") || fields.has("weight") || fields.has("mood")) ? `<div class="m-grid-3">
+            ${fields.has("steps") ? `<div class="m-field"><label>Steps</label><input class="m-input" type="number" name="steps" value="${esc(curW.steps ?? "")}" placeholder="8000" /></div>` : ""}
+            ${fields.has("weight") ? `<div class="m-field"><label>Weight</label><input class="m-input" type="number" step="0.1" name="weight" value="${esc(curW.weight ?? "")}" placeholder="lbs" /></div>` : ""}
+            ${fields.has("mood") ? `<div class="m-field"><label>Mood (1–5)</label><input class="m-input" type="number" min="1" max="5" name="mood" value="${esc(curW.mood ?? "")}" placeholder="4" /></div>` : ""}
+          </div>` : ""}
+          ${fields.has("shift") ? `<div class="m-field"><label>Actual Shift Hours (optional)</label><input class="m-input" type="number" step="0.25" name="actual_hours" value="${esc(curC.actual_shift_hours ?? "")}" placeholder="Leave blank for scheduled" /></div>` : ""}
+          ${fields.has("reflection") ? `<div class="m-field"><label>Reflection / Notes</label><textarea class="m-textarea" name="notes" rows="2" placeholder="How did today go?">${esc(curC.notes || curW.notes || "")}</textarea></div>` : ""}
+          <button type="submit" class="m-btn primary">${ciDone ? "Update Check-In" : "Complete Daily Check-In ✓"}</button>
+        </form>
+      </details>
+
+      <div class="m-card" style="padding:12px">
+        <div class="m-chip-bar" style="padding:0;flex-wrap:wrap">
+          <button type="button" class="m-chip" id="btn-ci-add-rem">+ Reminder</button>
+          <button type="button" class="m-chip" id="btn-ci-add-tx">+ Expense</button>
+          <button type="button" class="m-chip" data-more-sub="checkin_notif">⚙ Customize</button>
+        </div>
       </div>
     `;
   }
@@ -4067,29 +4800,37 @@
 
   function isMedDueToday(m, td) {
     if (!m || m.active === 0 || m.is_active === 0) return false;
+    const dStr = td || todayISO();
+    const stDate = String(m.start_date || "").slice(0, 10);
+    const enDate = String(m.end_date || "").slice(0, 10);
     const st = String(m.schedule_type || "daily").toLowerCase();
     if (st === "as_needed" || st === "prn") return false;
     if (st === "one_time" || st === "once" || st === "specific_date") {
       const target = String(m.start_date || m.due_date || "").slice(0, 10);
-      return !target || target === td;
+      return !target || target === dStr;
     }
+    if (stDate && dStr < stDate) return false;
+    if (enDate && dStr > enDate) return false;
     if (st === "weekly" || st === "days") {
-      const rawDays = m.days_of_week || m.days_json;
-      if (rawDays) {
-        try {
-          const parsed = typeof rawDays === "string" ? (rawDays.trim().startsWith("[") ? JSON.parse(rawDays) : rawDays.split(",").map(Number)) : rawDays;
-          if (Array.isArray(parsed) && parsed.length) {
-            const dow = new Date(td + "T12:00:00").getDay();
-            return parsed.map(Number).includes(dow);
-          }
-        } catch {}
+      const days = parseMedDays(m);
+      if (days.length) {
+        const dow = new Date(dStr + "T12:00:00").getDay();
+        return days.includes(dow);
       }
+    }
+    if (st === "interval" && stDate) {
+      const sd = new Date(stDate + "T12:00:00");
+      const cd = new Date(dStr + "T12:00:00");
+      const diffDays = Math.round((cd - sd) / 86400000);
+      const stepDays = Math.max(1, Math.round(Number(m.interval_hours || 24) / 24));
+      return diffDays >= 0 && diffDays % stepDays === 0;
     }
     return true;
   }
 
   function medLogMatches(l, m) {
-    return String(l.med_id ?? l.medication_id ?? "") === String(m.id);
+    const mid = m && typeof m === "object" ? m.id : m;
+    return String(l.med_id ?? l.medication_id ?? "") === String(mid);
   }
 
   function renderWellnessTab() {
@@ -4140,14 +4881,19 @@
         <div class="m-card-title"><span>💊 Medications Due Today</span><span class="m-pill ${medsDue.length && medsTakenCnt >= medsDue.length ? "green" : "amber"}">${medsTakenCnt}/${medsDue.length}</span></div>
         ${medsDue.length
           ? medsDue.map((m) => {
-              const taken = medLogsTd.some((l) => medLogMatches(l, m));
+              const slots = getMedSlots(m);
+              const takenCnt = slots.filter((sl) => {
+                const lg = findSlotLog(medLogsTd, m, sl, slots.length);
+                return lg && lg.status === "taken";
+              }).length;
+              const nextPending = slots.find((sl) => !findSlotLog(medLogsTd, m, sl, slots.length));
               return `<div class="m-row">
-                <div class="m-row-main"><div class="m-row-title">${esc(m.name)}</div><div class="m-row-sub">${esc(m.dosage || m.schedule_type || "Daily")}</div></div>
-                ${taken ? `<span class="m-pill green">Taken ✓</span>` : `<button type="button" class="m-btn primary sm" style="min-height:30px;padding:3px 11px;font-size:12px" data-m-med="${m.id}|taken">Take</button>`}
+                <div class="m-row-main"><div class="m-row-title">${esc(m.name)} ${slots.length > 1 ? `<span class="m-pill ${takenCnt >= slots.length ? "green" : "amber"}" style="font-size:10px">${takenCnt}/${slots.length}</span>` : ""}</div><div class="m-row-sub">${esc(getMedDosageText(m) || medScheduleSummary(m))}</div></div>
+                ${takenCnt >= slots.length ? `<span class="m-pill green">Done ✓</span>` : `<button type="button" class="m-btn primary sm" style="min-height:30px;padding:3px 11px;font-size:12px" data-m-med-slot="${esc(m.id)}|taken|${esc(nextPending || slots[0] || "")}">Take${slots.length > 1 && nextPending ? " " + esc(fmtSlotTime(nextPending).replace(":00 ", "")) : ""}</button>`}
               </div>`;
             }).join("")
           : `<div class="m-muted" style="font-size:12.5px">No medications due today.</div>`}
-        <button type="button" class="m-btn sm" data-m-tab="meds" style="margin-top:4px">All Medications &amp; As-Needed ›</button>
+        <button type="button" class="m-btn sm" data-m-tab="meds" style="margin-top:4px">All Medications &amp; Schedules ›</button>
       </div>
 
       ${state.focus === "no_workout" ? "" : `
@@ -5727,6 +6473,11 @@
     // Root More tab — Everything else cleanly organized, with Settings pinned at the bottom!
     return `
       <div class="m-menu-group">
+        ${!isTabDisabled("checkin") ? `<button type="button" class="m-menu-row" data-m-tab="checkin">
+          <span class="m-menu-ico">✓</span>
+          <span class="m-menu-main"><div class="m-menu-title">Daily Check-In</div><div class="m-menu-sub">One-stop hub: meds, shifts, bills, assignments, workouts &amp; vitals</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>` : ""}
         ${!isTabDisabled("calendar") ? `<button type="button" class="m-menu-row" data-m-tab="calendar">
           <span class="m-menu-ico">📅</span>
           <span class="m-menu-main"><div class="m-menu-title">Calendar</div><div class="m-menu-sub">Monthly schedule, bills, reminders, shifts &amp; activity</div></span>
@@ -6129,7 +6880,8 @@
     if (state.screen === "app") {
       ensureValidTab();
       const t = state.tab;
-      const body = t === "calendar" ? renderCalendarTab()
+      const body = t === "checkin" ? renderCheckinTab()
+        : t === "calendar" ? renderCalendarTab()
         : t === "planner" ? renderPlannerTab()
         : t === "work" ? renderWorkTab()
         : t === "school" ? renderSchoolTab()
@@ -6448,8 +7200,51 @@
         render();
         return;
       }
-      if (target.closest("#btn-cal-add-rem")) { openReminderSheet(); return; }
-      if (target.closest("#btn-cal-add-tx")) { openTxSheet(); return; }
+      if (target.closest("#btn-cal-add-rem") || target.closest("#btn-ci-add-rem")) { openReminderSheet(); return; }
+      if (target.closest("#btn-cal-add-tx") || target.closest("#btn-ci-add-tx")) { openTxSheet(); return; }
+      if (target.closest("#btn-ci-add-wk")) { openWorkoutSheet(); return; }
+      if (target.closest("#btn-open-ci")) { state.prevTab = state.tab; state.tab = "checkin"; render(); window.scrollTo(0, 0); return; }
+      if (target.closest("#btn-med-add")) { openAddMedSheet(null); return; }
+      const medSlotBtn = target.closest("[data-m-med-slot]");
+      if (medSlotBtn) {
+        const [mid, st, slot] = medSlotBtn.dataset.mMedSlot.split("|");
+        logMedDose(mid, st, slot || "");
+        return;
+      }
+      const medEditBtn = target.closest("[data-m-med-edit]");
+      if (medEditBtn) {
+        const hit = tbl("medications").find((m) => String(m.id) === String(medEditBtn.dataset.mMedEdit));
+        if (hit) openAddMedSheet(hit);
+        return;
+      }
+      const medRefillBtn = target.closest("[data-m-med-refill]");
+      if (medRefillBtn) {
+        const hit = tbl("medications").find((m) => String(m.id) === String(medRefillBtn.dataset.mMedRefill));
+        if (hit) {
+          hit.pills_remaining = Math.round(((Number(hit.pills_remaining || 0)) + 30) * 100) / 100;
+          commitLocalEdit(`Refilled ${hit.name} (+30) 💊`);
+        }
+        return;
+      }
+      const ciShiftBtn = target.closest("[data-ci-shift-tog]");
+      if (ciShiftBtn) {
+        const hit = tbl("work_shifts").find((s) => String(s.id) === String(ciShiftBtn.dataset.ciShiftTog));
+        if (hit) {
+          const done = !(hit.status === "completed" || hit.confirmed);
+          hit.status = done ? "completed" : "scheduled";
+          hit.confirmed = done ? 1 : 0;
+          commitLocalEdit(done ? "Shift marked worked ✓" : "Shift unmarked");
+        }
+        return;
+      }
+      const ciBillBtn = target.closest("[data-ci-bill-paid]");
+      if (ciBillBtn) { markBillPaidToday(ciBillBtn.dataset.ciBillPaid); return; }
+      const ciJump = target.closest("[data-ci-jump]");
+      if (ciJump) {
+        const el = document.getElementById(ciJump.dataset.ciJump);
+        if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
       if (target.closest("#btn-mw-add-shift")) {
         openSheet(`<h3>+ Work Shift</h3><form id="mw-sh-f" style="display:flex;flex-direction:column;gap:9px"><input class="m-input" name="role" required placeholder="Role / Job" /><input class="m-input" type="date" name="shift_date" value="${todayISO()}" /><div class="m-grid-2"><input class="m-input" type="number" step="0.25" name="hours" required placeholder="Hours" /><input class="m-input" type="number" step="0.01" name="hourly_rate" placeholder="$/hr" /></div><button type="submit" class="m-btn primary">Save Shift</button></form>`);
         document.getElementById("mw-sh-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("work_shifts"); arr.push({ id: nextId(arr), role: f.role.value.trim(), shift_date: f.shift_date.value, hours: Number(f.hours.value || 0), hourly_rate: Number(f.hourly_rate.value || 0) }); closeSheet(); await commitLocalEdit("Shift saved 💼"); };
@@ -6586,6 +7381,32 @@
     });
     document.addEventListener("submit", (e) => {
       const form = e.target;
+      if (form && form.id === "m-ci-tab-form") {
+        e.preventDefault();
+        const td = todayISO();
+        const wTbl = ensureTable("wellness_daily");
+        let w = wTbl.find((x) => x.date === td);
+        if (!w) { w = { id: nextId(wTbl), date: td }; wTbl.push(w); }
+        if (form.sleep_hours && form.sleep_hours.value !== "") w.sleep_hours = Number(form.sleep_hours.value);
+        if (form.water_oz && form.water_oz.value !== "") w.water_oz = Number(form.water_oz.value);
+        if (form.steps && form.steps.value !== "") w.steps = Number(form.steps.value);
+        if (form.weight && form.weight.value !== "") w.weight = Number(form.weight.value);
+        if (form.mood && form.mood.value !== "") w.mood = Number(form.mood.value);
+        if (form.notes) w.notes = form.notes.value.trim();
+
+        const cTbl = ensureTable("daily_checkins");
+        let c = cTbl.find((x) => x.date === td);
+        if (!c) { c = { id: nextId(cTbl), date: td }; cTbl.push(c); }
+        c.completed_at = new Date().toISOString();
+        if (form.notes) c.notes = form.notes.value.trim();
+        if (form.actual_hours && form.actual_hours.value !== "") c.actual_shift_hours = Number(form.actual_hours.value);
+        form.querySelectorAll('input[name^="ci_custom_"]').forEach((cb) => {
+          const idx = cb.name.replace("ci_custom_", "");
+          c["custom_" + idx] = cb.checked ? 1 : 0;
+        });
+        commitLocalEdit("Daily Check-In saved! 🎉");
+        return;
+      }
       if (!form || form.id !== "m-ci-cfg-form") return;
       e.preventDefault();
       const fieldsVal = [...form.querySelectorAll(".ci-fld-cb:checked")].map((cb) => cb.value).join(",");
@@ -6887,16 +7708,12 @@
     const updBanner = document.getElementById("btn-apply-pwa-upd");
     if (updBanner) updBanner.onclick = () => window.location.reload();
 
-    const ciBtn = document.getElementById("btn-open-ci");
-    if (ciBtn) ciBtn.onclick = openCheckinSheet;
     const addTxBtn = document.getElementById("btn-money-add-tx");
     if (addTxBtn) addTxBtn.onclick = openTxSheet;
     const qRem = document.getElementById("btn-quick-rem");
     if (qRem) qRem.onclick = () => openReminderSheet();
     const rtNew = document.getElementById("btn-rt-new");
     if (rtNew) rtNew.onclick = openRoutineSheet;
-    const medAdd = document.getElementById("btn-med-add");
-    if (medAdd) medAdd.onclick = openAddMedSheet;
     const wAdd = document.getElementById("btn-w-add");
     if (wAdd) wAdd.onclick = openWorkoutSheet;
     const wVit = document.getElementById("btn-w-vitals");
@@ -7270,9 +8087,7 @@
         render();
       };
     });
-    document.querySelectorAll("[data-m-med]").forEach((b) => {
-      b.onclick = () => { const [mid, st] = b.dataset.mMed.split("|"); logMedDose(mid, st); };
-    });
+    // data-m-med-slot / edit / refill delegated permanently in initDelegatedEvents()
     // Delegated permanently above (avoid double firing)
 
     const mp = document.getElementById("btn-more-pull");
@@ -7344,10 +8159,10 @@
       extras.push(["__tab:run_log", "🏃 Open Running Log"]);
       extras.push(["__tab:wellness", "♥ Health Summary"]);
       extras.push(["__tbl:workouts", "🗂 Inspect Raw Workouts"]);
-    } else if (t === "wellness" || t === "meds" || t === "health") {
+    } else if (t === "wellness" || t === "meds" || t === "health" || t === "checkin") {
+      extras.push(["__tab:checkin", "✓ Daily Check-In Hub"]);
       extras.push(["__tab:meds", "💊 Manage All Medications & PRN"]);
       extras.push(["__tab:routines", "🔁 Routines"]);
-      extras.push(["__checkin", "✓ Open Daily Check-In"]);
       extras.push(["__tbl:wellness_daily", "🗂 Inspect Vitals Table"]);
     } else if (t === "money" || t === "bills" || t === "goals") {
       extras.push(["__imp:bank", "⇪ Import Bank / Credit CSV"]);

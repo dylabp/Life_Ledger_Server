@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "2.10.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v2.10.0 — Bundle Mobile PWA v4.10.0 (Multi-Dose Meds & Check-In Hub)",
+        "highlights": [
+            "Bundled LifeLedger Mobile PWA v4.10.0 (/m/) featuring expanded multi-dose Medications (Twice Daily AM/PM independent slot tracking, Edit/Delete, PRN, +30 refill) and dedicated uncluttered Daily Check-In tab (meds, shifts, bills, assignments, routines, reminders, workouts & vitals).",
+        ],
+    },
+    {
         "version": "2.9.1",
         "date": "2026-12-23",
         "channel": "release",
