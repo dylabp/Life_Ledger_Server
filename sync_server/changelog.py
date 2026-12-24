@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.6.0",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.6.0 — Bundled Mobile PWA v5.7.0 (Mode-Aware Lockdown Messaging)",
+        "highlights": [
+            "Bundled Mobile PWA v5.7.0 with updated Lockdown Ledger Mode A (auto-unlock via Online Account key) vs. Mode B (separate Master Passphrase) security status.",
+        ],
+    },
+    {
         "version": "3.5.0",
         "date": "2026-12-23",
         "channel": "release",

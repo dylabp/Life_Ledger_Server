@@ -565,6 +565,22 @@
     return deriveKey(String(secret || ""), salt, iters); // Non-extractable CryptoKey
   }
 
+  async function encryptLockdownWithKey(cryptoKey, payloadObj, scopes, meta = {}) {
+    if (!isSupported()) throw new Error("Web Crypto API is unavailable in this browser context.");
+    if (!cryptoKey) throw new Error("Online Account vault key is locked.");
+    const enc = await encryptJson(payloadObj, cryptoKey);
+    const uid = meta && meta.user_id != null ? String(meta.user_id) : "local";
+    return {
+      key_source: "account_dek",
+      kdf_iterations: 0,
+      kdf_salt: `account_dek:${uid}`,
+      iv: enc.iv,
+      ciphertext: enc.ciphertext,
+      secret_kind: "account_dek",
+      scopes,
+    };
+  }
+
   async function decryptLockdownWithKey(cryptoKey, container) {
     if (!isSupported()) throw new Error("Web Crypto API is unavailable in this browser context.");
     if (!cryptoKey || !container || !container.iv || !container.ciphertext) {
@@ -587,6 +603,7 @@
     encryptBytes,
     decryptBytes,
     encryptLockdownPayload,
+    encryptLockdownWithKey,
     decryptLockdownPayload,
     deriveLockdownKey,
     decryptLockdownWithKey,

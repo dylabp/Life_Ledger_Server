@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.6.0";
+  const PWA_VERSION = "5.7.0";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -7683,8 +7683,10 @@
         </div>
         ${sAdv ? `
           <details class="m-card m-details-card">
-            <summary><span>🛡 Lockdown Ledger</span><span class="m-pill neutral">Info ▾</span></summary>
-            <div class="m-details-body"><div class="m-row-sub">Lockdown protects your SQLite data at rest with AES-256-GCM. With <strong>Keep me signed in</strong> enabled above, your non-extractable key handle stays saved locally so you won't be prompted on every app start.</div></div>
+            <summary><span>🛡 Lockdown Ledger</span><span class="m-pill neutral">${isSingle ? "Auto" : "Info"} ▾</span></summary>
+            <div class="m-details-body"><div class="m-row-sub">${isSingle
+              ? "<strong>Mode A (Single-Password):</strong> Your Online Account password doubles as your vault key, so account-linked Lockdown Ledger auto-unlocks automatically on desktop &amp; phone sign-in (no separate master passphrase)."
+              : "<strong>Mode B (Two-Password):</strong> Your Online Account password signs you in only. Lockdown Ledger requires your <strong>separate Master Passphrase</strong> unless you opt in to <strong>Keep me signed in</strong> on this device."}</div></div>
           </details>
           ${state.devices.length ? `<details class="m-card m-details-card"><summary><span>📱 Signed-In Devices (${state.devices.filter((d) => d.is_active).length})</span><span class="m-pill neutral">Manage ▾</span></summary><div class="m-details-body">${state.devices.filter((d) => d.is_active).map((d) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(d.device_name || "Device")} ${d.is_current ? `<span class="m-pill green">This phone</span>` : ""}</div><div class="m-row-sub">${esc((d.last_seen_at || "").slice(0, 16).replace("T", " "))}</div></div>${!d.is_current ? `<button type="button" class="m-btn danger sm" data-revoke-dev="${esc(d.id)}">Revoke</button>` : ""}</div>`).join("")}</div></details>` : ""}
           <details class="m-card m-details-card">
