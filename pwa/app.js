@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "5.8.1";
+  const PWA_VERSION = "5.8.2";
   const LOCAL_SCHEMA_VERSION = 26;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -7952,6 +7952,15 @@
               <strong>3.</strong> Your bank appears below! Tap <strong>+ Add Missing</strong> or <strong>✎ Edit</strong> to choose which accounts track in Money.
             </div>
           </details>
+          <details class="m-card">
+            <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">🛠 Server Host Setup Guide (Teller.io)</summary>
+            <div class="m-row-sub" style="margin-top:8px;line-height:1.5">
+              <strong>1.</strong> Create a free app at <code>teller.io</code> → copy <code>app_...</code> and download <code>certificate.pem</code> + <code>private_key.pem</code>.<br/>
+              <strong>2.</strong> Save both files on your server PC (outside git, e.g. <code>C:\lifeledger-server\certs\</code> or mount <code>/certs:ro</code> in Docker).<br/>
+              <strong>3.</strong> Open your <strong>Server Admin Console (<code>/</code>) → Admin → Bank Sync (Teller.io Proxy) Control</strong> (<code>v3.8.0+</code>), paste <code>app_...</code>, pick <code>development</code>, paste both full paths (Windows: Shift + Right-click → Copy as path), and click <strong>Save Teller Settings</strong>.<br/>
+              <strong>4.</strong> Check <code>/api/teller-proxy/config</code> returns <code>"enabled": true</code>. Fixes: <code>403</code> → update Desktop to <code>v5.8.1+</code>; <code>401</code> → sign in first; <code>file not found</code> → check hidden <code>.pem.txt</code>.
+            </div>
+          </details>
           ${enrs.length ? enrs.map((e, ei) => {
             const accs = e.accounts || [];
             const unmap = accs.filter((a) => !a.local_account_id).length;
@@ -7980,6 +7989,14 @@
               <button type="button" class="m-btn sm" id="btn-m-match-transfers">⇄ Match Transfers</button>
             </div>
           </div>
+          <details class="m-card">
+            <summary style="cursor:pointer;font-weight:700;font-size:13px;list-style:none">🛠 Full Teller.io Server &amp; Troubleshooting Guide</summary>
+            <div class="m-row-sub" style="margin-top:8px;line-height:1.5">
+              • <strong>Server (<code>v3.8.0+</code>):</strong> Get <code>app_...</code> + <code>certificate.pem</code> + <code>private_key.pem</code> at <code>teller.io</code> → save files on server → open <strong>Admin Console (<code>/</code>) → Bank Sync Control</strong> → paste ID, pick <code>development</code>, paste paths → Save (no restart).<br/>
+              • <strong>Check:</strong> <code>/api/teller-proxy/config</code> should show <code>"enabled": true</code>.<br/>
+              • <strong>Errors:</strong> <code>403</code> → update Desktop <code>v5.8.1+</code> • <code>401</code> → sign in first • <code>file not found</code> → check hidden <code>.pem.txt</code> • <code>mTLS handshake failed</code> → mismatched cert/key pair.
+            </div>
+          </details>
           ${enrs.length ? enrs.map((e, ei) => `
             <div class="m-card">
               <div class="m-card-title"><span>🏛 ${esc(e.institution_name || "Connected Bank")}</span><span style="display:flex;gap:6px;align-items:center"><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-teller-edit="${ei}">Edit</button><button type="button" class="m-pill red" style="border:none;cursor:pointer" data-m-teller-del="${ei}">Remove</button></span></div>

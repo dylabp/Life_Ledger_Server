@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.8.1",
+        "date": "2026-12-23",
+        "channel": "release",
+        "title": "Server v3.8.1 — Built-In Teller.io Setup Guide in Admin Dashboard",
+        "highlights": [
+            "Added collapsible Step-by-Step Setup & Troubleshooting Guide directly inside Admin Dashboard → Bank Sync (Teller.io Proxy) Control (0 inline styles).",
+            "Bundled Mobile PWA v5.8.2 with built-in Teller.io server & phone setup guides.",
+        ],
+    },
+    {
         "version": "3.8.0",
         "date": "2026-12-23",
         "channel": "release",
