@@ -262,6 +262,7 @@ from . import mailer
 from . import mail_proxy
 from . import plaid_proxy
 from . import totp as totp_mod
+from . import deps as deps_mod
 from . import webpush as webpush_mod
 from .teller_proxy import forward_teller_request, get_proxy_env_config, get_public_proxy_info
 from .db import (
@@ -1381,6 +1382,13 @@ def make_handler(
                     })
                     return
 
+                if path == "/sync/v1/admin/dependencies":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    self._send_json(deps_mod.get_dependency_status())
+                    return
+
                 if path == "/sync/v1/admin/updates/status":
                     adm = self._require_admin(conn)
                     if not adm:
@@ -2232,6 +2240,16 @@ def make_handler(
                         (sess["user_id"], bid, max(1, int(body.get("key_epoch", 1))), iv, aad, ct, actual_sha, size_bytes, now_iso()),
                     )
                     self._send_json({"ok": True, "blob_id": bid, "size_bytes": size_bytes}, 201)
+                    return
+
+                if path == "/sync/v1/admin/dependencies/install":
+                    adm = self._require_admin(conn)
+                    if not adm:
+                        return
+                    target = str(body.get("target") or "all").strip().lower()
+                    res = deps_mod.install_dependency(target)
+                    store.log_event(conn, "admin_dep_install", adm["user_id"], None, f"target={target} ok={res.get('ok')}")
+                    self._send_json(res, 200 if res.get("ok") else 400)
                     return
 
                 # --- ADMIN-ONLY SERVER UPDATER (GIT / DIRECT CLOUD / DROP-IN ZIP / RESTART) ---

@@ -534,6 +534,26 @@
       <div class="card mt-16">
         <div class="card-hdr">
           <div>
+            <h3>System Dependencies &amp; Environment <span class="badge badge-blue" id="adm-deps-badge">Checking…</span></h3>
+            <div class="muted small">Check installation status of Python 3, pip, Git CLI, and optional <code>pywebpush</code> (closed-app iOS push) — install missing items anytime after initial setup.</div>
+          </div>
+          <div class="actions-cell">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-adm-deps-refresh">↻ Recheck</button>
+            <button type="button" class="btn btn-primary btn-sm hidden" id="btn-adm-deps-install-all">⬇ Install Missing</button>
+          </div>
+        </div>
+        <div id="adm-deps-msg" class="banner banner-info hidden"></div>
+        <div class="table-wrap mt-8">
+          <table>
+            <thead><tr><th>Component</th><th>Status</th><th>Version / Detail</th><th class="right">Action</th></tr></thead>
+            <tbody id="adm-deps-tbody"><tr><td colspan="4" class="muted">Loading dependency status…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
             <h3>Auto Updater <span class="badge badge-blue">Admin Only</span></h3>
             <div class="muted small">Update from <code>github.com/dylabp/Life_Ledger_Server</code> via Git, Direct Cloud, or Drop-In ZIP package — always backs up <code>sync_server.db</code> first</div>
           </div>

@@ -642,6 +642,7 @@
     srvNotifBanner: null,
     webPushStatus: null,
     webPushSubscribed: false,
+    serverDeps: null,
     helpSearch: "",
     settingsSearch: "",
     calMonth: todayISO().slice(0, 7),
@@ -4066,6 +4067,33 @@
       }
     } catch (err) {
       toast((err && err.message) || "Server Web Push test failed.", true);
+    }
+  }
+
+  async function fetchMobileServerDeps() {
+    if (!state.auth || !state.auth.token || state.auth.role !== "admin" || !navigator.onLine) return null;
+    try {
+      const res = await api("/sync/v1/admin/dependencies");
+      state.serverDeps = res;
+      return res;
+    } catch {
+      return state.serverDeps;
+    }
+  }
+
+  async function installMobileServerDep(target = "all") {
+    try {
+      toast(`Installing ${target} on server…`);
+      const res = await api("/sync/v1/admin/dependencies/install", {
+        method: "POST",
+        body: JSON.stringify({ target }),
+      });
+      if (res && res.status) state.serverDeps = res.status;
+      await fetchWebPushStatus({ autoSync: false });
+      toast((res && (res.message || res.error)) || "Done!", !(res && res.ok));
+      render();
+    } catch (err) {
+      toast((err && err.message) || "Server install failed.", true);
     }
   }
 
@@ -10175,6 +10203,20 @@
           </div>
           <button type="button" class="m-btn sm" data-more-sub="help">❓ Read Full Push &amp; Privacy Guide</button>
         </div>
+        ${(state.auth && state.auth.role === "admin") ? (() => {
+          const sd = state.serverDeps;
+          const items = (sd && Array.isArray(sd.items)) ? sd.items : [];
+          const miss = items.filter((it) => !it.installed && it.can_install);
+          return `<div class="m-card">
+            <div class="m-card-title"><span>🛠 Server Dependencies (Admin)</span><span class="m-pill ${!sd ? "blue" : miss.length ? "amber" : "green"}">${!sd ? "Tap Check" : miss.length ? `${miss.length} Missing` : "All Ready"}</span></div>
+            <div class="m-row-sub">Check or install Python packages (<code>pip</code>, <code>git</code>, <code>pywebpush</code>) on your sync server right from your phone.</div>
+            ${items.length ? `<div style="display:flex;flex-direction:column;gap:6px;margin-top:4px">${items.map((it) => `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title" style="font-size:13px">${esc(it.label)}</div><div class="m-row-sub">${esc((it.version ? it.version + " • " : "") + (it.detail || ""))}</div></div>${it.installed ? `<span class="m-pill green">OK</span>` : (it.can_install ? `<button type="button" class="m-btn primary sm" data-m-srv-dep-install="${esc(it.id)}">Install</button>` : `<span class="m-pill amber">Manual</span>`)}</div>`).join("")}</div>` : ""}
+            <div class="m-btn-row" style="flex-wrap:wrap;margin-top:6px">
+              <button type="button" class="m-btn sm" id="btn-m-srv-deps-check">↻ Check Server Deps</button>
+              ${miss.length ? `<button type="button" class="m-btn primary sm" id="btn-m-srv-deps-install-all">⬇ Install Missing</button>` : ""}
+            </div>
+          </div>`;
+        })() : ""}
         <div class="m-card">
           <div class="m-card-title"><span>📣 Server Alerts &amp; Broadcasts</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-m-srv-notifs-refresh">↻ Check Now</button></div>
           ${(state.srvNotifications || []).length
@@ -13117,7 +13159,11 @@
       if (target.closest("#btn-m-webpush-enable")) { subscribeMobileWebPush({ silent: false }); return; }
       if (target.closest("#btn-m-webpush-disable")) { unsubscribeMobileWebPush(); return; }
       if (target.closest("#btn-m-webpush-test")) { testMobileWebPush(); return; }
-      if (target.closest("#btn-m-webpush-check")) { fetchWebPushStatus({ autoSync: false }).then(() => { toast("Checked server Web Push status ✓"); render(); }); return; }
+      if (target.closest("#btn-m-webpush-check")) { fetchWebPushStatus({ autoSync: false }).then(() => fetchMobileServerDeps()).then(() => { toast("Checked server Web Push status ✓"); render(); }); return; }
+      if (target.closest("#btn-m-srv-deps-check")) { fetchMobileServerDeps().then(() => { toast("Checked server dependencies ✓"); render(); }); return; }
+      if (target.closest("#btn-m-srv-deps-install-all")) { installMobileServerDep("all"); return; }
+      const mSrvDepBtn = target.closest("[data-m-srv-dep-install]");
+      if (mSrvDepBtn) { installMobileServerDep(mSrvDepBtn.dataset.mSrvDepInstall); return; }
       if (target.closest("#btn-m-notif-test")) { sendMobileNotification("LifeLedger Test Alert", "Notifications are working on this device! 🎉", { force: true, category: "test", nav: "checkin" }); return; }
       if (target.closest("#btn-m-notif-reset")) {
         const defs = { focus_level: "3", notif_delivery: "both", notif_min_sev: "info", notif_admin: "1", notif_security: "1", notif_checkin: "1", notif_meds: "1", notif_reminders: "1", notif_bills: "1", notif_sync: "0", notif_updates: "1", notif_quiet_enabled: "0", notif_quiet_start: "22:00", notif_quiet_end: "07:30", notif_quiet_bypass_crit: "1", notif_vibrate: "1" };

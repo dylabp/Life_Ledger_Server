@@ -476,10 +476,74 @@
     setTimeout(() => { loadHealth(); loadAccount(); }, 2500);
   }
 
+  async function loadAdminDependencies() {
+    const tbody = el("adm-deps-tbody");
+    const badge = el("adm-deps-badge");
+    const allBtn = el("btn-adm-deps-install-all");
+    const msgEl = el("adm-deps-msg");
+    if (!tbody) return;
+    const res = await api("GET", "/sync/v1/admin/dependencies");
+    if (!res.ok) {
+      tbody.innerHTML = '<tr><td colspan="4" class="muted">Could not check server dependencies.</td></tr>';
+      return;
+    }
+    const data = res.data || {};
+    const items = Array.isArray(data.items) ? data.items : [];
+    const missing = items.filter((it) => !it.installed && it.can_install);
+    if (badge) {
+      if (missing.length === 0 && items.every((it) => it.installed)) {
+        badge.className = "badge badge-green";
+        badge.textContent = "All Ready";
+      } else {
+        badge.className = "badge badge-amber";
+        badge.textContent = missing.length + " Missing";
+      }
+    }
+    if (allBtn) {
+      allBtn.classList.toggle("hidden", missing.length === 0);
+    }
+    tbody.innerHTML = items.map((it) => {
+      const bCls = it.installed ? "badge-green" : (it.required ? "badge-red" : "badge-amber");
+      const bTxt = it.installed ? "Installed" : "Missing";
+      const det = (it.version ? it.version + " • " : "") + (it.detail || "");
+      const act = it.installed
+        ? '<span class="muted small">Ready</span>'
+        : (it.can_install
+            ? '<button type="button" class="btn btn-primary btn-xs" data-adm-dep-install="' + esc(it.id) + '">Install</button>'
+            : '<code class="small">' + esc(it.install_cmd || "Manual") + "</code>");
+      return "<tr>" +
+        "<td><strong>" + esc(it.label) + "</strong></td>" +
+        '<td><span class="badge ' + bCls + '">' + bTxt + "</span></td>" +
+        '<td class="small muted">' + esc(det) + "</td>" +
+        '<td class="right">' + act + "</td>" +
+        "</tr>";
+    }).join("");
+    tbody.querySelectorAll("[data-adm-dep-install]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tgt = btn.dataset.admDepInstall;
+        btn.disabled = true;
+        btn.textContent = "Installing…";
+        if (msgEl) {
+          msgEl.className = "banner banner-info";
+          msgEl.textContent = "Installing " + tgt + "… (may take 20–90 seconds)";
+        }
+        const ir = await api("POST", "/sync/v1/admin/dependencies/install", { target: tgt });
+        if (msgEl) {
+          msgEl.className = ir.ok ? "banner banner-secure" : "banner banner-warn";
+          msgEl.textContent = (ir.data && (ir.data.message || ir.data.error)) || (ir.ok ? "Installed!" : "Install failed.");
+        }
+        await loadAdminDependencies();
+        loadAdminNotifications();
+        loadUpdaterStatus(false);
+      });
+    });
+  }
+
   async function loadAdmin() {
     if (!state.token || !state.me || state.me.role !== "admin") return;
     loadUpdaterStatus(false);
     loadAdminNotifications();
+    loadAdminDependencies();
     const [ovRes, uRes, aRes, sRes, mbRes, ipRes, mailAdmRes, tellerAdmRes, plaidAdmRes] = await Promise.all([
       api("GET", "/sync/v1/admin/overview"),
       api("GET", "/sync/v1/admin/users"),
@@ -1538,6 +1602,30 @@
   }
   const _nfRef = el("btn-adm-notif-refresh");
   if (_nfRef) _nfRef.addEventListener("click", loadAdminNotifications);
+  const _depRef = el("btn-adm-deps-refresh");
+  if (_depRef) _depRef.addEventListener("click", () => { loadAdminDependencies(); loadAdminNotifications(); });
+  const _depAll = el("btn-adm-deps-install-all");
+  if (_depAll) {
+    _depAll.addEventListener("click", async () => {
+      const msgEl = el("adm-deps-msg");
+      _depAll.disabled = true;
+      _depAll.textContent = "Installing…";
+      if (msgEl) {
+        msgEl.className = "banner banner-info";
+        msgEl.textContent = "Installing all missing dependencies… (may take 30–120 seconds)";
+      }
+      const ir = await api("POST", "/sync/v1/admin/dependencies/install", { target: "all" });
+      if (msgEl) {
+        msgEl.className = ir.ok ? "banner banner-secure" : "banner banner-warn";
+        msgEl.textContent = (ir.data && (ir.data.message || ir.data.error)) || (ir.ok ? "Done!" : "Install finished with warnings.");
+      }
+      _depAll.disabled = false;
+      _depAll.textContent = "⬇ Install Missing";
+      await loadAdminDependencies();
+      loadAdminNotifications();
+      loadUpdaterStatus(false);
+    });
+  }
   document.querySelectorAll(".adm-ncfg").forEach((cb) => {
     cb.addEventListener("change", async () => {
       const patch = {};
