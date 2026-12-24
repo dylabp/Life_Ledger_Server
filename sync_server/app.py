@@ -63,6 +63,190 @@ PWA_CSP_HEADER = (
 )
 
 
+_BACKUP_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+_BACKUP_CODE_ITERS = 60_000
+_OTP_RESEND_COOLDOWN_S = 60
+_OTP_TTL_MIN = 10
+_OTP_MAX_ATTEMPTS = 5
+_PENDING_2FA_TTL_MIN = 5
+_RESET_TOKEN_TTL_MIN = 15
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _mask_email(email: str) -> str:
+    em = str(email or "").strip()
+    if "@" not in em:
+        return ""
+    local, dom = em.split("@", 1)
+    if len(local) <= 1:
+        masked_local = "*"
+    else:
+        masked_local = local[0] + ("*" * min(4, len(local) - 1))
+    return f"{masked_local}@{dom}"
+
+
+def _gen_backup_codes(count: int = 8) -> list[str]:
+    out = []
+    for _ in range(count):
+        raw = "".join(_BACKUP_ALPHABET[secrets.randbelow(len(_BACKUP_ALPHABET))] for _ in range(8))
+        out.append(f"{raw[:4]}-{raw[4:]}")
+    return out
+
+
+def _norm_backup_code(code: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(code or "").upper())
+
+
+def _store_new_backup_codes(conn, user_id: int, count: int = 8) -> list[str]:
+    codes = _gen_backup_codes(count)
+    ts = now_iso()
+    conn.execute("DELETE FROM backup_codes WHERE user_id = ?", (int(user_id),))
+    for c in codes:
+        salt, h, iters = hash_password(_norm_backup_code(c), iterations=_BACKUP_CODE_ITERS)
+        conn.execute(
+            "INSERT INTO backup_codes (user_id, salt_hex, code_hash, iters, used_at, created_at) VALUES (?, ?, ?, ?, '', ?)",
+            (int(user_id), salt, h, iters, ts),
+        )
+    return codes
+
+
+def _consume_backup_code(conn, user_id: int, raw_code: str) -> bool:
+    norm = _norm_backup_code(raw_code)
+    if len(norm) != 8:
+        return False
+    rows = conn.execute(
+        "SELECT id, salt_hex, code_hash, iters FROM backup_codes WHERE user_id = ? AND (used_at = '' OR used_at IS NULL)",
+        (int(user_id),),
+    ).fetchall()
+    for r in rows:
+        if verify_password(norm, r["salt_hex"], r["code_hash"], int(r["iters"])):
+            cur = conn.execute(
+                "UPDATE backup_codes SET used_at = ? WHERE id = ? AND (used_at = '' OR used_at IS NULL)",
+                (now_iso(), int(r["id"])),
+            )
+            return bool(cur.rowcount == 1)
+    return False
+
+
+def _issue_email_otp(conn, user_id: int, to_email: str, purpose: str = "login") -> tuple[bool, str, int]:
+    """Create & send a 6-digit Email OTP (10m expiry, 60s resend cooldown, max 5 attempts)."""
+    if not mailer.is_smtp_configured():
+        return False, "SMTP email service is not configured on this server.", 503
+    if not to_email or not _EMAIL_RE.match(to_email):
+        return False, "No valid email address is configured for this account.", 400
+    now_dt = dt.datetime.now(dt.timezone.utc)
+    recent = conn.execute(
+        """SELECT id, last_sent_at FROM email_otp_codes
+           WHERE user_id = ? AND purpose = ? AND (consumed_at = '' OR consumed_at IS NULL)
+           ORDER BY id DESC LIMIT 1""",
+        (int(user_id), purpose),
+    ).fetchone()
+    if recent and recent["last_sent_at"]:
+        try:
+            prev_dt = dt.datetime.fromisoformat(str(recent["last_sent_at"]).replace("Z", "+00:00"))
+            elapsed = (now_dt - prev_dt).total_seconds()
+            if elapsed < _OTP_RESEND_COOLDOWN_S:
+                wait_s = max(1, int(_OTP_RESEND_COOLDOWN_S - elapsed))
+                return False, f"Please wait {wait_s}s before requesting another code.", 429
+        except Exception:
+            pass
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    salt, h, iters = hash_password(code, iterations=_BACKUP_CODE_ITERS)
+    ts = now_dt.isoformat(timespec="seconds")
+    exp = (now_dt + dt.timedelta(minutes=_OTP_TTL_MIN)).isoformat(timespec="seconds")
+    # Invalidate earlier unconsumed OTPs for same user & purpose
+    conn.execute(
+        "UPDATE email_otp_codes SET consumed_at = ? WHERE user_id = ? AND purpose = ? AND (consumed_at = '' OR consumed_at IS NULL)",
+        (ts, int(user_id), purpose),
+    )
+    conn.execute(
+        """INSERT INTO email_otp_codes (user_id, purpose, salt_hex, code_hash, iters, attempts, max_attempts, created_at, last_sent_at, expires_at, consumed_at)
+           VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, '')""",
+        (int(user_id), purpose, salt, h, iters, _OTP_MAX_ATTEMPTS, ts, ts, exp),
+    )
+    subj = "Your LifeLedger Verification Code" if purpose == "login" else "Confirm Email 2FA — LifeLedger"
+    body_txt = (
+        f"Your 6-digit LifeLedger verification code is:\n\n"
+        f"    {code}\n\n"
+        f"This code expires in {_OTP_TTL_MIN} minutes and can only be used once.\n"
+        f"If you did not request this code, change your password immediately."
+    )
+    ok, msg = mailer.send_email(to_email, subj, body_txt)
+    if not ok:
+        conn.execute(
+            "UPDATE email_otp_codes SET consumed_at = ? WHERE user_id = ? AND purpose = ? AND created_at = ?",
+            (ts, int(user_id), purpose, ts),
+        )
+        return False, msg, 502
+    return True, "Verification code sent to your email.", 200
+
+
+def _verify_email_otp(conn, user_id: int, raw_code: str, purpose: str = "login") -> tuple[bool, str]:
+    cand = "".join(ch for ch in str(raw_code or "") if ch.isdigit())
+    if len(cand) != 6:
+        return False, "Enter the 6-digit verification code."
+    row = conn.execute(
+        """SELECT * FROM email_otp_codes
+           WHERE user_id = ? AND purpose = ? AND (consumed_at = '' OR consumed_at IS NULL)
+           ORDER BY id DESC LIMIT 1""",
+        (int(user_id), purpose),
+    ).fetchone()
+    if not row:
+        return False, "No active email verification code found. Request a new code."
+    if int(row["attempts"]) >= int(row["max_attempts"]):
+        return False, "Too many wrong attempts for this code. Request a new code."
+    now_dt = dt.datetime.now(dt.timezone.utc)
+    try:
+        exp_dt = dt.datetime.fromisoformat(str(row["expires_at"]).replace("Z", "+00:00"))
+        if now_dt > exp_dt:
+            conn.execute("UPDATE email_otp_codes SET consumed_at = ? WHERE id = ?", (now_iso(), int(row["id"])))
+            return False, "This email code has expired. Request a new code."
+    except Exception:
+        return False, "Invalid email code expiry."
+    if not verify_password(cand, row["salt_hex"], row["code_hash"], int(row["iters"])):
+        conn.execute("UPDATE email_otp_codes SET attempts = attempts + 1 WHERE id = ?", (int(row["id"]),))
+        left = max(0, int(row["max_attempts"]) - (int(row["attempts"]) + 1))
+        return False, f"Incorrect code ({left} attempt(s) remaining)."
+    conn.execute("UPDATE email_otp_codes SET consumed_at = ? WHERE id = ?", (now_iso(), int(row["id"])))
+    return True, "ok"
+
+
+def _issue_session(conn, row, device_id: str, device_name: str, keep_signed_in: bool, ip: str) -> dict[str, Any]:
+    raw_token = secrets.token_urlsafe(32)
+    t_hash = hash_token(raw_token)
+    ts = now_iso()
+    ttl_days = EXTENDED_SESSION_DAYS if keep_signed_in else SESSION_DAYS
+    exp = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=ttl_days)).isoformat(timespec="seconds")
+    cur = conn.execute(
+        """INSERT INTO sessions (user_id, device_id, device_name, token_hash, created_at, last_seen_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (row["id"], device_id, device_name, t_hash, ts, ts, exp),
+    )
+    conn.execute("UPDATE users SET last_login_at = ?, last_ip = ? WHERE id = ?", (ts, ip[:64], row["id"]))
+    store_b_cnt = int(conn.execute("SELECT COUNT(*) FROM backup_codes WHERE user_id = ? AND (used_at = '' OR used_at IS NULL)", (row["id"],)).fetchone()[0])
+    return {
+        "ok": True,
+        "token": raw_token,
+        "session_id": int(cur.lastrowid),
+        "device_id": device_id,
+        "device_name": device_name,
+        "expires_at": exp,
+        "backup_codes_remaining": store_b_cnt,
+        "user": {
+            "user_id": int(row["id"]),
+            "username": row["username"],
+            "role": row["role"],
+            "status": row["status"],
+            "auth_mode": row["auth_mode"] or "two_password",
+            "auth_salt": row["auth_salt"] or "",
+            "auth_iters": int(row["auth_iters"] or 310000),
+            "email": row["email"] or "",
+            "totp_enabled": bool(row["totp_enabled"]),
+            "email_otp_enabled": bool(row["email_otp_enabled"]),
+        },
+    }
+
+
 def _read_pwa_version() -> str:
     vp = PWA_DIR / "pwa_version.json"
     if vp.is_file():
@@ -73,6 +257,8 @@ def _read_pwa_version() -> str:
     return ""
 
 from .changelog import SERVER_CHANGELOG
+from . import mailer
+from . import totp as totp_mod
 from .teller_proxy import forward_teller_request, get_proxy_env_config, get_public_proxy_info
 from .db import (
     DEFAULT_MAX_BACKUPS,
@@ -647,6 +833,75 @@ def make_handler(
                 if path.startswith("/api/teller-proxy/"):
                     self._handle_teller_proxy(conn, parsed, "GET")
                     return
+                if path == "/sync/v1/auth/capabilities":
+                    smtp_on = mailer.is_smtp_configured()
+                    self._send_json({
+                        "ok": True,
+                        "smtp_enabled": smtp_on,
+                        "mailer": mailer.get_mailer_status(),
+                        "totp_supported": True,
+                        "email_otp_supported": smtp_on,
+                        "email_reset_supported": smtp_on,
+                    })
+                    return
+
+                if path == "/sync/v1/auth/password-reset/inspect":
+                    ip = self._client_ip()
+                    allowed_i, _ = general_limiter.allow(f"pri:{ip}")
+                    if not allowed_i:
+                        self._send_error("Too many requests.", 429)
+                        return
+                    raw_tok = str((parse_qs(parsed.query).get("token") or [""])[0]).strip()
+                    if len(raw_tok) < 20:
+                        self._send_json({"ok": False, "valid": False, "error": "Invalid reset token."}, 400)
+                        return
+                    th = hash_token(raw_tok)
+                    trow = conn.execute(
+                        "SELECT rt.*, u.auth_mode, u.auth_salt, u.auth_iters FROM password_reset_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ?",
+                        (th,),
+                    ).fetchone()
+                    if not trow or trow["used_at"]:
+                        self._send_json({"ok": False, "valid": False, "error": "Reset link/token is invalid or already used."}, 400)
+                        return
+                    exp_dt = dt.datetime.fromisoformat(str(trow["expires_at"]).replace("Z", "+00:00"))
+                    if dt.datetime.now(dt.timezone.utc) > exp_dt:
+                        self._send_json({"ok": False, "valid": False, "error": "Reset link/token has expired."}, 400)
+                        return
+                    self._send_json({
+                        "ok": True,
+                        "valid": True,
+                        "auth_mode": trow["auth_mode"] or "two_password",
+                        "auth_salt": trow["auth_salt"] or "",
+                        "auth_iters": int(trow["auth_iters"] or 310000),
+                    })
+                    return
+
+                if path == "/sync/v1/auth/params":
+                    ip = self._client_ip()
+                    allowed_p, _ = general_limiter.allow(f"ap:{ip}")
+                    if not allowed_p:
+                        self._send_error("Too many requests.", 429)
+                        return
+                    uname = str((parse_qs(parsed.query).get("username") or [""])[0]).strip()
+                    row = conn.execute("SELECT auth_mode, auth_salt, auth_iters FROM users WHERE username = ?", (uname,)).fetchone() if uname else None
+                    if row and row["auth_mode"] == "single_password" and row["auth_salt"]:
+                        self._send_json({
+                            "auth_mode": "single_password",
+                            "auth_salt": row["auth_salt"],
+                            "auth_iters": int(row["auth_iters"] or 310000),
+                        })
+                    else:
+                        # Anti-enumeration: return deterministic dummy salt & default mode
+                        import base64 as _b64
+                        dummy_key = str(getattr(store, "db_path", "ll")).encode("utf-8")
+                        ds = _b64.b64encode(hmac.new(dummy_key, uname.lower().encode("utf-8"), hashlib.sha256).digest()[:16]).decode("ascii")
+                        self._send_json({
+                            "auth_mode": "two_password",
+                            "auth_salt": ds,
+                            "auth_iters": 310000,
+                        })
+                    return
+
                 if path == "/sync/v1/changelog":
                     self._send_json({"version": SERVER_VERSION, "entries": SERVER_CHANGELOG})
                     return
@@ -675,6 +930,7 @@ def make_handler(
                         "mobile_blocked": m_blocked,
                         "pwa_version": _read_pwa_version(),
                         "approval_required": not pub_su,
+                        "smtp_enabled": mailer.is_smtp_configured(),
                         "teller_proxy": get_public_proxy_info(),
                     })
                     return
@@ -689,17 +945,44 @@ def make_handler(
                         return
                     used = store.get_user_storage_bytes(conn, sess["user_id"])
                     latest_rev = int(conn.execute("SELECT COALESCE(MAX(rev), 0) FROM sync_blobs WHERE user_id = ?", (sess["user_id"],)).fetchone()[0])
+                    u_row = conn.execute("SELECT auth_mode, auth_salt, auth_iters, email, totp_enabled, email_otp_enabled FROM users WHERE id = ?", (sess["user_id"],)).fetchone()
+                    rem_bc = int(conn.execute("SELECT COUNT(*) FROM backup_codes WHERE user_id = ? AND (used_at = '' OR used_at IS NULL)", (sess["user_id"],)).fetchone()[0])
                     self._send_json({
                         "user_id": sess["user_id"],
                         "username": sess["username"],
                         "role": sess["role"],
                         "status": sess["status"],
+                        "auth_mode": (u_row["auth_mode"] if u_row else "two_password") or "two_password",
+                        "auth_salt": (u_row["auth_salt"] if u_row else "") or "",
+                        "auth_iters": int((u_row["auth_iters"] if u_row else 310000) or 310000),
+                        "email": (u_row["email"] if u_row else "") or "",
+                        "totp_enabled": bool(u_row["totp_enabled"]) if u_row else False,
+                        "email_otp_enabled": bool(u_row["email_otp_enabled"]) if u_row else False,
+                        "backup_codes_remaining": rem_bc,
+                        "smtp_enabled": mailer.is_smtp_configured(),
                         "device_id": sess["device_id"],
                         "device_name": sess["device_name"],
                         "session_id": sess["session_id"],
                         "latest_rev": latest_rev,
                         "storage_bytes": used,
                         "quota_bytes": sess["quota_bytes"],
+                    })
+                    return
+
+                if path == "/sync/v1/me/2fa":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    u_row = conn.execute("SELECT email, totp_enabled, email_otp_enabled FROM users WHERE id = ?", (sess["user_id"],)).fetchone()
+                    rem_bc = int(conn.execute("SELECT COUNT(*) FROM backup_codes WHERE user_id = ? AND (used_at = '' OR used_at IS NULL)", (sess["user_id"],)).fetchone()[0])
+                    smtp_on = mailer.is_smtp_configured()
+                    self._send_json({
+                        "ok": True,
+                        "email": (u_row["email"] if u_row else "") or "",
+                        "totp_enabled": bool(u_row["totp_enabled"]) if u_row else False,
+                        "email_otp_enabled": bool(u_row["email_otp_enabled"]) if u_row else False,
+                        "backup_codes_remaining": rem_bc,
+                        "smtp_enabled": smtp_on,
                     })
                     return
 
@@ -1146,14 +1429,33 @@ def make_handler(
                         self._send_error("Too many registration attempts from this IP. Try again in an hour.", 429)
                         return
                     username = (body.get("username") or "").strip()
-                    password = str(body.get("password") or "")
+                    req_auth_mode = str(body.get("auth_mode") or "two_password").strip().lower()
+                    if req_auth_mode not in ("single_password", "two_password"):
+                        self._send_error("Invalid auth_mode.")
+                        return
+                    email_val = str(body.get("email") or "").strip().lower()[:120]
+                    if email_val and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email_val):
+                        self._send_error("Invalid email address.")
+                        return
                     if not USERNAME_RE.match(username):
                         self._send_error("Username must be 3–32 chars (letters, numbers, ., _, -).")
                         return
-                    if len(password) < 8:
-                        self._send_error("Password must be at least 8 characters.")
-                        return
-                    salt, p_hash, iters = hash_password(password)
+                    if req_auth_mode == "single_password":
+                        # Client derived auth_hash via PBKDF2+HKDF; server NEVER receives plaintext password!
+                        auth_secret = str(body.get("auth_hash") or "").strip()
+                        auth_salt_val = str(body.get("auth_salt") or "").strip()
+                        auth_iters_val = max(100_000, min(1_000_000, int(body.get("auth_iters") or 310_000)))
+                        if len(auth_secret) < 32 or not auth_salt_val:
+                            self._send_error("Single-Password Mode requires client-derived auth_hash and auth_salt.")
+                            return
+                    else:
+                        auth_secret = str(body.get("password") or "")
+                        auth_salt_val = ""
+                        auth_iters_val = 310_000
+                        if len(auth_secret) < 8:
+                            self._send_error("Password must be at least 8 characters.")
+                            return
+                    salt, p_hash, iters = hash_password(auth_secret)
                     ts = now_iso()
                     conn.execute("BEGIN IMMEDIATE")
                     try:
@@ -1180,9 +1482,9 @@ def make_handler(
                         status = "approved" if (is_first_admin or pub_su) else "pending"
                         approved_at = ts if (is_first_admin or pub_su) else ""
                         cur = conn.execute(
-                            """INSERT INTO users (username, password_salt, password_hash, password_iters, role, status, quota_bytes, created_at, approved_at)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                            (username, salt, p_hash, iters, role, status, cfg["default_quota_mb"] * 1024 * 1024, ts, approved_at),
+                            """INSERT INTO users (username, password_salt, password_hash, password_iters, role, status, quota_bytes, created_at, approved_at, auth_mode, auth_salt, auth_iters, email)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (username, salt, p_hash, iters, role, status, cfg["default_quota_mb"] * 1024 * 1024, ts, approved_at, req_auth_mode, auth_salt_val, auth_iters_val, email_val),
                         )
                         uid = int(cur.lastrowid)
                         ev_name = "register_admin_bootstrap" if is_first_admin else ("register_public" if pub_su else "register_pending")
@@ -1232,7 +1534,7 @@ def make_handler(
                         self._send_error("Access denied: this IP address is banned.", 403)
                         return
                     username = (body.get("username") or "").strip()
-                    password = str(body.get("password") or "")
+                    password = str(body.get("auth_hash") or body.get("password") or "")
                     allowed_login, newly_blk = limiter.allow(f"login:{ip}:{username.lower()}", auto_block_strikes=3, block_seconds=900)
                     if not allowed_login:
                         if newly_blk and store.get_notif_settings(conn).get("notif_on_login_abuse", True):
@@ -1271,32 +1573,240 @@ def make_handler(
 
                     device_id = re.sub(r"[^a-zA-Z0-9._-]", "", str(body.get("device_id") or ""))[:48] or secrets.token_hex(8)
                     device_name = str(body.get("device_name") or "Desktop Device").strip()[:64] or "Desktop Device"
-                    raw_token = secrets.token_urlsafe(32)
-                    t_hash = hash_token(raw_token)
-                    ts = now_iso()
                     keep_signed_in = bool(body.get("keep_signed_in"))
-                    ttl_days = EXTENDED_SESSION_DAYS if keep_signed_in else SESSION_DAYS
-                    exp = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=ttl_days)).isoformat(timespec="seconds")
-                    cur = conn.execute(
-                        """INSERT INTO sessions (user_id, device_id, device_name, token_hash, created_at, last_seen_at, expires_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                        (row["id"], device_id, device_name, t_hash, ts, ts, exp),
-                    )
-                    conn.execute("UPDATE users SET last_login_at = ?, last_ip = ? WHERE id = ?", (ts, ip[:64], row["id"]))
+                    # Check if 2FA is active for this account
+                    methods: list[str] = []
+                    if bool(row["totp_enabled"]) and row["totp_secret_enc"]:
+                        methods.append("totp")
+                    smtp_on = mailer.is_smtp_configured()
+                    if bool(row["email_otp_enabled"]) and smtp_on and row["email"]:
+                        methods.append("email")
+                    if methods:
+                        raw_pending = secrets.token_urlsafe(32)
+                        p_hash = hash_token(raw_pending)
+                        now_dt = dt.datetime.now(dt.timezone.utc)
+                        exp_p = (now_dt + dt.timedelta(minutes=_PENDING_2FA_TTL_MIN)).isoformat(timespec="seconds")
+                        conn.execute(
+                            """INSERT INTO pending_auth_tokens (user_id, token_hash, device_id, device_name, keep_signed_in, created_at, expires_at, consumed_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, '')""",
+                            (row["id"], p_hash, device_id, device_name, 1 if keep_signed_in else 0, now_dt.isoformat(timespec="seconds"), exp_p),
+                        )
+                        email_sent = False
+                        if "email" in methods and "totp" not in methods:
+                            email_sent, _, _ = _issue_email_otp(conn, int(row["id"]), str(row["email"]), purpose="login")
+                        has_backup = int(conn.execute("SELECT COUNT(*) FROM backup_codes WHERE user_id = ? AND (used_at = '' OR used_at IS NULL)", (row["id"],)).fetchone()[0]) > 0
+                        if has_backup:
+                            methods.append("backup")
+                        store.log_event(conn, "login_2fa_challenge", int(row["id"]), int(row["id"]), f"methods={','.join(methods)}")
+                        self._send_json({
+                            "ok": True,
+                            "requires_2fa": True,
+                            "pending_token": raw_pending,
+                            "methods": methods,
+                            "email_hint": _mask_email(row["email"]) if "email" in methods else "",
+                            "email_sent": email_sent,
+                            "expires_in_seconds": _PENDING_2FA_TTL_MIN * 60,
+                            "user": {
+                                "user_id": int(row["id"]),
+                                "username": row["username"],
+                                "auth_mode": row["auth_mode"] or "two_password",
+                                "auth_salt": row["auth_salt"] or "",
+                                "auth_iters": int(row["auth_iters"] or 310000),
+                            },
+                        })
+                        return
+                    payload = _issue_session(conn, row, device_id, device_name, keep_signed_in, ip)
                     store.log_event(conn, "login_success", int(row["id"]), int(row["id"]), device_name)
+                    self._send_json(payload)
+                    return
+
+                if path == "/sync/v1/auth/2fa/send-email-otp":
+                    ip = self._client_ip()
+                    allowed_o, _ = limiter.allow(f"otp_send:{ip}", auto_block_strikes=10, block_seconds=900)
+                    if not allowed_o:
+                        self._send_error("Too many OTP requests. Try again later.", 429)
+                        return
+                    raw_p = str(body.get("pending_token") or "").strip()
+                    prow = conn.execute("SELECT * FROM pending_auth_tokens WHERE token_hash = ? AND (consumed_at = '' OR consumed_at IS NULL)", (hash_token(raw_p),)).fetchone() if raw_p else None
+                    if not prow:
+                        self._send_error("Invalid or expired 2FA session.", 401)
+                        return
+                    exp_dt = dt.datetime.fromisoformat(str(prow["expires_at"]).replace("Z", "+00:00"))
+                    if dt.datetime.now(dt.timezone.utc) > exp_dt:
+                        self._send_error("2FA session expired. Please sign in again.", 401)
+                        return
+                    urow = conn.execute("SELECT id, email, email_otp_enabled FROM users WHERE id = ?", (prow["user_id"],)).fetchone()
+                    if not urow or not urow["email_otp_enabled"] or not urow["email"]:
+                        self._send_error("Email OTP is not enabled for this account.", 400)
+                        return
+                    ok, msg, code_st = _issue_email_otp(conn, int(urow["id"]), str(urow["email"]), purpose="login")
+                    if not ok:
+                        self._send_error(msg, code_st)
+                        return
+                    self._send_json({"ok": True, "message": msg, "email_hint": _mask_email(urow["email"])})
+                    return
+
+                if path == "/sync/v1/auth/2fa/verify":
+                    ip = self._client_ip()
+                    allowed_v, _ = limiter.allow(f"2fa_ver:{ip}", auto_block_strikes=8, block_seconds=900)
+                    if not allowed_v:
+                        self._send_error("Too many 2FA verification attempts. Try again later.", 429)
+                        return
+                    raw_p = str(body.get("pending_token") or "").strip()
+                    method = str(body.get("method") or "totp").strip().lower()
+                    code_val = str(body.get("code") or "").strip()
+                    prow = conn.execute("SELECT * FROM pending_auth_tokens WHERE token_hash = ? AND (consumed_at = '' OR consumed_at IS NULL)", (hash_token(raw_p),)).fetchone() if raw_p else None
+                    if not prow:
+                        self._send_error("Invalid or expired 2FA challenge. Please sign in again.", 401)
+                        return
+                    exp_dt = dt.datetime.fromisoformat(str(prow["expires_at"]).replace("Z", "+00:00"))
+                    if dt.datetime.now(dt.timezone.utc) > exp_dt:
+                        conn.execute("UPDATE pending_auth_tokens SET consumed_at = ? WHERE id = ?", (now_iso(), int(prow["id"])))
+                        self._send_error("2FA challenge expired. Please sign in again.", 401)
+                        return
+                    urow = conn.execute("SELECT * FROM users WHERE id = ?", (prow["user_id"],)).fetchone()
+                    if not urow or urow["is_banned"] or urow["status"] != "approved":
+                        self._send_error("Account is not active.", 403)
+                        return
+                    ok_ver = False
+                    err_ver = "Invalid verification code."
+                    if method == "totp":
+                        if not urow["totp_enabled"] or not urow["totp_secret_enc"]:
+                            self._send_error("TOTP is not enabled for this account.", 400)
+                            return
+                        try:
+                            secret_b32 = totp_mod.unseal_secret(urow["totp_secret_enc"], totp_mod.load_or_create_totp_key(store.data_dir))
+                            ok_ver = totp_mod.verify_totp(secret_b32, code_val, window=1)
+                        except Exception:
+                            ok_ver = False
+                    elif method == "email":
+                        if not urow["email_otp_enabled"]:
+                            self._send_error("Email OTP is not enabled for this account.", 400)
+                            return
+                        ok_ver, err_ver = _verify_email_otp(conn, int(urow["id"]), code_val, purpose="login")
+                    elif method == "backup":
+                        ok_ver = _consume_backup_code(conn, int(urow["id"]), code_val)
+                        if not ok_ver:
+                            err_ver = "Invalid or already used backup code."
+                    else:
+                        self._send_error("Unsupported 2FA method.", 400)
+                        return
+                    if not ok_ver:
+                        store.log_event(conn, "login_2fa_failed", None, int(urow["id"]), f"method={method} ip={ip}")
+                        self._send_error(err_ver, 401)
+                        return
+                    conn.execute("UPDATE pending_auth_tokens SET consumed_at = ? WHERE id = ?", (now_iso(), int(prow["id"])))
+                    payload = _issue_session(conn, urow, str(prow["device_id"]), str(prow["device_name"]), bool(prow["keep_signed_in"]), ip)
+                    store.log_event(conn, "login_2fa_success", int(urow["id"]), int(urow["id"]), f"method={method}")
+                    self._send_json(payload)
+                    return
+
+                if path == "/sync/v1/auth/password-reset/request":
+                    ip = self._client_ip()
+                    allowed_pr, _ = reg_limiter.allow(f"pr_req:{ip}", auto_block_strikes=6, block_seconds=3600)
+                    if not allowed_pr:
+                        self._send_error("Too many password reset requests. Try again later.", 429)
+                        return
+                    if not mailer.is_smtp_configured():
+                        self._send_error("Email password reset is disabled (SMTP is not configured on this server).", 503)
+                        return
+                    ident = str(body.get("identifier") or body.get("username") or body.get("email") or "").strip()
+                    generic_msg = "If a matching account with an email address exists, a 15-minute password reset email has been sent."
+                    if not ident:
+                        self._send_json({"ok": True, "message": generic_msg})
+                        return
+                    urow = conn.execute(
+                        "SELECT id, username, email, status, is_banned FROM users WHERE LOWER(username) = LOWER(?) OR (email != '' AND LOWER(email) = LOWER(?)) LIMIT 1",
+                        (ident, ident),
+                    ).fetchone()
+                    if urow and urow["email"] and urow["status"] == "approved" and not urow["is_banned"]:
+                        raw_rt = secrets.token_urlsafe(32)
+                        rt_hash = hash_token(raw_rt)
+                        now_dt = dt.datetime.now(dt.timezone.utc)
+                        exp_rt = (now_dt + dt.timedelta(minutes=_RESET_TOKEN_TTL_MIN)).isoformat(timespec="seconds")
+                        conn.execute(
+                            "INSERT INTO password_reset_tokens (user_id, token_hash, request_ip, created_at, expires_at, used_at) VALUES (?, ?, ?, ?, ?, '')",
+                            (int(urow["id"]), rt_hash, ip[:64], now_dt.isoformat(timespec="seconds"), exp_rt),
+                        )
+                        m_cfg = mailer.get_smtp_config()
+                        link_line = (
+                            f"Reset Link: {m_cfg['public_base']}/m/?reset_token={raw_rt}\n"
+                            if m_cfg.get("public_base")
+                            else ""
+                        )
+                        body_txt = (
+                            f"A password reset was requested for your LifeLedger account '{urow['username']}'.\n\n"
+                            f"{link_line}"
+                            f"Reset Token (valid {_RESET_TOKEN_TTL_MIN} minutes, single use):\n"
+                            f"    {raw_rt}\n\n"
+                            f"IMPORTANT E2EE NOTICE:\n"
+                            f"Resetting your password via email restores account login, but does NOT decrypt your existing vault. "
+                            f"To keep your data, enter your Recovery Key after resetting; otherwise you will need to wipe and recreate your vault.\n\n"
+                            f"If you did not request this, you can safely ignore this email."
+                        )
+                        mailer.send_email(str(urow["email"]), "LifeLedger Password Reset (Single-Use Token)", body_txt)
+                        store.log_event(conn, "password_reset_requested", None, int(urow["id"]), f"ip={ip}")
+                    self._send_json({"ok": True, "message": generic_msg})
+                    return
+
+                if path == "/sync/v1/auth/password-reset/confirm":
+                    ip = self._client_ip()
+                    allowed_pc, _ = limiter.allow(f"pr_conf:{ip}", auto_block_strikes=8, block_seconds=900)
+                    if not allowed_pc:
+                        self._send_error("Too many reset attempts. Try again later.", 429)
+                        return
+                    raw_rt = str(body.get("token") or "").strip()
+                    if len(raw_rt) < 20:
+                        self._send_error("Invalid reset token.", 400)
+                        return
+                    trow = conn.execute(
+                        "SELECT rt.*, u.auth_mode FROM password_reset_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ?",
+                        (hash_token(raw_rt),),
+                    ).fetchone()
+                    if not trow or trow["used_at"]:
+                        self._send_error("Reset token is invalid or already used.", 400)
+                        return
+                    exp_dt = dt.datetime.fromisoformat(str(trow["expires_at"]).replace("Z", "+00:00"))
+                    if dt.datetime.now(dt.timezone.utc) > exp_dt:
+                        self._send_error("Reset token has expired. Request a new one.", 400)
+                        return
+                    auth_mode = str(trow["auth_mode"] or "two_password")
+                    if auth_mode == "single_password":
+                        new_secret = str(body.get("new_auth_hash") or "").strip()
+                        new_salt = str(body.get("new_auth_salt") or "").strip()
+                        new_iters = max(100_000, min(1_000_000, int(body.get("new_auth_iters") or 310_000)))
+                        if len(new_secret) < 32 or not new_salt:
+                            self._send_error("new_auth_hash and new_auth_salt are required in Single-Password Mode.")
+                            return
+                    else:
+                        new_secret = str(body.get("new_password") or "")
+                        new_salt = ""
+                        new_iters = 310_000
+                        if len(new_secret) < 8:
+                            self._send_error("New login password must be at least 8 characters.")
+                            return
+                    ps, ph, pi = hash_password(new_secret)
+                    ts = now_iso()
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        conn.execute(
+                            "UPDATE users SET auth_salt=?, auth_iters=?, password_salt=?, password_hash=?, password_iters=? WHERE id=?",
+                            (new_salt, new_iters, ps, ph, pi, int(trow["user_id"])),
+                        )
+                        # Revoke ALL active sessions and invalidate all pending tokens/reset tokens;
+                        # NEVER touch keystores or encrypted vault blobs!
+                        conn.execute("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND (revoked_at IS NULL OR revoked_at = '')", (ts, int(trow["user_id"])))
+                        conn.execute("UPDATE pending_auth_tokens SET consumed_at = ? WHERE user_id = ? AND (consumed_at = '' OR consumed_at IS NULL)", (ts, int(trow["user_id"])))
+                        conn.execute("UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND (used_at = '' OR used_at IS NULL)", (ts, int(trow["user_id"])))
+                        store.log_event(conn, "password_reset_completed", None, int(trow["user_id"]), "sessions_revoked=all")
+                        conn.execute("COMMIT")
+                    except Exception:
+                        conn.execute("ROLLBACK")
+                        raise
                     self._send_json({
                         "ok": True,
-                        "token": raw_token,
-                        "session_id": int(cur.lastrowid),
-                        "device_id": device_id,
-                        "device_name": device_name,
-                        "expires_at": exp,
-                        "user": {
-                            "user_id": int(row["id"]),
-                            "username": row["username"],
-                            "role": row["role"],
-                            "status": row["status"],
-                        },
+                        "auth_mode": auth_mode,
+                        "message": "Login password reset and all active sessions revoked. Note: your encrypted vault was NOT modified — sign in and enter your Recovery Key to keep your existing data, or wipe & recreate your vault.",
                     })
                     return
 
@@ -1670,6 +2180,284 @@ def make_handler(
                     self._send_json({"ok": bool(bname), "backup_file": bname})
                     return
 
+                if path == "/sync/v1/me/email":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    em = str(body.get("email") or "").strip().lower()[:120]
+                    if em and not _EMAIL_RE.match(em):
+                        self._send_error("Please enter a valid email address.")
+                        return
+                    if not em:
+                        # Clearing email automatically turns off Email OTP so user cannot lock themselves out
+                        conn.execute("UPDATE users SET email = '', email_otp_enabled = 0 WHERE id = ?", (sess["user_id"],))
+                    else:
+                        conn.execute("UPDATE users SET email = ? WHERE id = ?", (em, sess["user_id"]))
+                    store.log_event(conn, "email_updated", sess["user_id"], sess["user_id"], "cleared" if not em else "set")
+                    self._send_json({"ok": True, "email": em})
+                    return
+
+                if path == "/sync/v1/me/2fa/totp/setup":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    secret_b32 = totp_mod.generate_totp_secret()
+                    sealed = totp_mod.seal_secret(secret_b32, totp_mod.load_or_create_totp_key(store.data_dir))
+                    conn.execute("UPDATE users SET totp_pending_enc = ? WHERE id = ?", (sealed, sess["user_id"]))
+                    uri = totp_mod.build_otpauth_uri(sess["username"], secret_b32, issuer="LifeLedger")
+                    qr_uri = totp_mod.qr_svg_data_uri(uri, box_size=5, border=4)
+                    self._send_json({
+                        "ok": True,
+                        "secret": secret_b32,
+                        "otpauth_uri": uri,
+                        "qr_svg_data_uri": qr_uri,
+                    })
+                    return
+
+                if path == "/sync/v1/me/2fa/totp/enable":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    code_val = str(body.get("code") or "").strip()
+                    urow = conn.execute("SELECT totp_pending_enc FROM users WHERE id = ?", (sess["user_id"],)).fetchone()
+                    if not urow or not urow["totp_pending_enc"]:
+                        self._send_error("Start TOTP setup first.")
+                        return
+                    try:
+                        secret_b32 = totp_mod.unseal_secret(urow["totp_pending_enc"], totp_mod.load_or_create_totp_key(store.data_dir))
+                    except Exception:
+                        self._send_error("Could not read pending TOTP secret; restart setup.", 500)
+                        return
+                    if not totp_mod.verify_totp(secret_b32, code_val, window=1):
+                        self._send_error("Invalid 6-digit authenticator code. Check your phone clock and try again.", 400)
+                        return
+                    conn.execute(
+                        "UPDATE users SET totp_enabled = 1, totp_secret_enc = totp_pending_enc, totp_pending_enc = '' WHERE id = ?",
+                        (sess["user_id"],),
+                    )
+                    rem_bc = int(conn.execute("SELECT COUNT(*) FROM backup_codes WHERE user_id = ? AND (used_at = '' OR used_at IS NULL)", (sess["user_id"],)).fetchone()[0])
+                    new_codes = _store_new_backup_codes(conn, sess["user_id"], 8) if rem_bc == 0 else []
+                    store.log_event(conn, "2fa_totp_enabled", sess["user_id"], sess["user_id"], "")
+                    self._send_json({"ok": True, "totp_enabled": True, "backup_codes": new_codes})
+                    return
+
+                if path == "/sync/v1/me/2fa/totp/disable":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    urow = conn.execute("SELECT * FROM users WHERE id = ?", (sess["user_id"],)).fetchone()
+                    cred = str(body.get("auth_hash") or body.get("password") or "")
+                    code_val = str(body.get("code") or "").strip()
+                    authed = False
+                    if cred and verify_password(cred, urow["password_salt"], urow["password_hash"], int(urow["password_iters"])):
+                        authed = True
+                    elif code_val and urow["totp_secret_enc"]:
+                        try:
+                            s = totp_mod.unseal_secret(urow["totp_secret_enc"], totp_mod.load_or_create_totp_key(store.data_dir))
+                            authed = totp_mod.verify_totp(s, code_val, window=1)
+                        except Exception:
+                            authed = False
+                    if not authed:
+                        self._send_error("Verify with your current password or 6-digit authenticator code to disable TOTP.", 403)
+                        return
+                    conn.execute("UPDATE users SET totp_enabled = 0, totp_secret_enc = '', totp_pending_enc = '' WHERE id = ?", (sess["user_id"],))
+                    if not urow["email_otp_enabled"]:
+                        conn.execute("DELETE FROM backup_codes WHERE user_id = ?", (sess["user_id"],))
+                    store.log_event(conn, "2fa_totp_disabled", sess["user_id"], sess["user_id"], "")
+                    self._send_json({"ok": True, "totp_enabled": False})
+                    return
+
+                if path == "/sync/v1/me/2fa/email/send-setup":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    urow = conn.execute("SELECT email FROM users WHERE id = ?", (sess["user_id"],)).fetchone()
+                    em = str(body.get("email") or (urow["email"] if urow else "") or "").strip().lower()[:120]
+                    if not em or not _EMAIL_RE.match(em):
+                        self._send_error("Save a valid email address first.")
+                        return
+                    conn.execute("UPDATE users SET email = ? WHERE id = ?", (em, sess["user_id"]))
+                    ok, msg, code_st = _issue_email_otp(conn, sess["user_id"], em, purpose="setup")
+                    if not ok:
+                        self._send_error(msg, code_st)
+                        return
+                    self._send_json({"ok": True, "message": msg, "email_hint": _mask_email(em)})
+                    return
+
+                if path == "/sync/v1/me/2fa/email/enable":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not mailer.is_smtp_configured():
+                        self._send_error("Email OTP is disabled (SMTP is not configured on this server).", 503)
+                        return
+                    code_val = str(body.get("code") or "").strip()
+                    ok_v, err_v = _verify_email_otp(conn, sess["user_id"], code_val, purpose="setup")
+                    if not ok_v:
+                        self._send_error(err_v, 400)
+                        return
+                    conn.execute("UPDATE users SET email_otp_enabled = 1 WHERE id = ?", (sess["user_id"],))
+                    rem_bc = int(conn.execute("SELECT COUNT(*) FROM backup_codes WHERE user_id = ? AND (used_at = '' OR used_at IS NULL)", (sess["user_id"],)).fetchone()[0])
+                    new_codes = _store_new_backup_codes(conn, sess["user_id"], 8) if rem_bc == 0 else []
+                    store.log_event(conn, "2fa_email_enabled", sess["user_id"], sess["user_id"], "")
+                    self._send_json({"ok": True, "email_otp_enabled": True, "backup_codes": new_codes})
+                    return
+
+                if path == "/sync/v1/me/2fa/email/disable":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    urow = conn.execute("SELECT * FROM users WHERE id = ?", (sess["user_id"],)).fetchone()
+                    cred = str(body.get("auth_hash") or body.get("password") or "")
+                    if not cred or not verify_password(cred, urow["password_salt"], urow["password_hash"], int(urow["password_iters"])):
+                        self._send_error("Verify your current account password to disable Email OTP.", 403)
+                        return
+                    conn.execute("UPDATE users SET email_otp_enabled = 0 WHERE id = ?", (sess["user_id"],))
+                    if not urow["totp_enabled"]:
+                        conn.execute("DELETE FROM backup_codes WHERE user_id = ?", (sess["user_id"],))
+                    store.log_event(conn, "2fa_email_disabled", sess["user_id"], sess["user_id"], "")
+                    self._send_json({"ok": True, "email_otp_enabled": False})
+                    return
+
+                if path == "/sync/v1/me/2fa/backup-codes/regenerate":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    urow = conn.execute("SELECT * FROM users WHERE id = ?", (sess["user_id"],)).fetchone()
+                    if not (urow["totp_enabled"] or urow["email_otp_enabled"]):
+                        self._send_error("Enable TOTP or Email OTP before generating backup codes.", 400)
+                        return
+                    cred = str(body.get("auth_hash") or body.get("password") or "")
+                    if not cred or not verify_password(cred, urow["password_salt"], urow["password_hash"], int(urow["password_iters"])):
+                        self._send_error("Current account password is incorrect.", 403)
+                        return
+                    codes = _store_new_backup_codes(conn, sess["user_id"], 8)
+                    store.log_event(conn, "2fa_backup_codes_regen", sess["user_id"], sess["user_id"], "")
+                    self._send_json({"ok": True, "backup_codes": codes})
+                    return
+
+                if path == "/sync/v1/me/auth-mode":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    u_row = conn.execute("SELECT * FROM users WHERE id = ?", (sess["user_id"],)).fetchone()
+                    if not u_row:
+                        self._send_error("User not found.", 404)
+                        return
+                    cur_secret = str(body.get("current_auth_hash") or body.get("current_password") or "")
+                    if not verify_password(cur_secret, u_row["password_salt"], u_row["password_hash"], int(u_row["password_iters"])):
+                        self._send_error("Current login credential is incorrect.", 401)
+                        return
+                    target_mode = str(body.get("target_mode") or "").strip().lower()
+                    if target_mode not in ("single_password", "two_password"):
+                        self._send_error("target_mode must be 'single_password' or 'two_password'.")
+                        return
+                    ks = body.get("keystore")
+                    if not isinstance(ks, dict):
+                        self._send_error("Re-wrapped keystore is required to switch auth modes atomically.")
+                        return
+                    extra_k = set(ks.keys()) - ALLOWED_KEYSTORE_KEYS
+                    if extra_k:
+                        self._send_error(f"Unexpected keystore fields: {', '.join(sorted(extra_k))}", 400)
+                        return
+                    if target_mode == "single_password":
+                        new_secret = str(body.get("new_auth_hash") or "").strip()
+                        new_salt = str(body.get("new_auth_salt") or "").strip()
+                        new_iters = max(100_000, min(1_000_000, int(body.get("new_auth_iters") or 310_000)))
+                        if len(new_secret) < 32 or not new_salt:
+                            self._send_error("new_auth_hash and new_auth_salt required for single_password mode.")
+                            return
+                    else:
+                        new_secret = str(body.get("new_password") or "")
+                        new_salt = ""
+                        new_iters = 310_000
+                        if len(new_secret) < 8:
+                            self._send_error("New login password must be at least 8 characters.")
+                            return
+                    ps, ph, pi = hash_password(new_secret)
+                    k_alg = str(ks.get("kdf_alg") or ("PBKDF2-HKDF-SHA256" if target_mode == "single_password" else "PBKDF2-SHA256"))
+                    if k_alg not in ("PBKDF2-SHA256", "PBKDF2-HKDF-SHA256"):
+                        k_alg = "PBKDF2-SHA256"
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        conn.execute(
+                            "UPDATE users SET auth_mode=?, auth_salt=?, auth_iters=?, password_salt=?, password_hash=?, password_iters=? WHERE id=?",
+                            (target_mode, new_salt, new_iters, ps, ph, pi, sess["user_id"]),
+                        )
+                        conn.execute(
+                            """INSERT INTO keystores (
+                                   user_id, kdf_alg, kdf_iterations, kdf_salt,
+                                   wrapped_dek_passphrase, wrapped_dek_passphrase_iv,
+                                   recovery_kdf_iterations, recovery_kdf_salt,
+                                   wrapped_dek_recovery, wrapped_dek_recovery_iv,
+                                   key_epoch, updated_at
+                               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               ON CONFLICT(user_id) DO UPDATE SET
+                                   kdf_alg=excluded.kdf_alg, kdf_iterations=excluded.kdf_iterations, kdf_salt=excluded.kdf_salt,
+                                   wrapped_dek_passphrase=excluded.wrapped_dek_passphrase, wrapped_dek_passphrase_iv=excluded.wrapped_dek_passphrase_iv,
+                                   recovery_kdf_iterations=excluded.recovery_kdf_iterations, recovery_kdf_salt=excluded.recovery_kdf_salt,
+                                   wrapped_dek_recovery=excluded.wrapped_dek_recovery, wrapped_dek_recovery_iv=excluded.wrapped_dek_recovery_iv,
+                                   key_epoch=excluded.key_epoch, updated_at=excluded.updated_at""",
+                            (
+                                sess["user_id"], k_alg, max(100_000, int(ks.get("kdf_iterations", 310_000))),
+                                str(ks.get("kdf_salt") or "").strip(), str(ks.get("wrapped_dek_passphrase") or "").strip(),
+                                str(ks.get("wrapped_dek_passphrase_iv") or "").strip(),
+                                max(100_000, int(ks.get("recovery_kdf_iterations", 310_000))),
+                                str(ks.get("recovery_kdf_salt") or "").strip(), str(ks.get("wrapped_dek_recovery") or "").strip(),
+                                str(ks.get("wrapped_dek_recovery_iv") or "").strip(),
+                                max(1, int(ks.get("key_epoch", 1))), now_iso(),
+                            ),
+                        )
+                        store.log_event(conn, "auth_mode_switched", sess["user_id"], sess["user_id"], f"mode={target_mode}")
+                        conn.execute("COMMIT")
+                    except Exception:
+                        conn.execute("ROLLBACK")
+                        raise
+                    self._send_json({"ok": True, "auth_mode": target_mode, "auth_salt": new_salt, "auth_iters": new_iters})
+                    return
+
+                if path == "/sync/v1/me/recovery-update-auth":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    new_auth_hash = str(body.get("new_auth_hash") or "").strip()
+                    new_auth_salt = str(body.get("new_auth_salt") or "").strip()
+                    new_auth_iters = max(100_000, min(1_000_000, int(body.get("new_auth_iters") or 310_000)))
+                    ks = body.get("keystore")
+                    if len(new_auth_hash) < 32 or not new_auth_salt or not isinstance(ks, dict):
+                        self._send_error("new_auth_hash, new_auth_salt, and re-wrapped keystore are required.")
+                        return
+                    extra_k = set(ks.keys()) - ALLOWED_KEYSTORE_KEYS
+                    if extra_k:
+                        self._send_error(f"Unexpected keystore fields: {', '.join(sorted(extra_k))}", 400)
+                        return
+                    ps, ph, pi = hash_password(new_auth_hash)
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        conn.execute(
+                            "UPDATE users SET auth_mode='single_password', auth_salt=?, auth_iters=?, password_salt=?, password_hash=?, password_iters=? WHERE id=?",
+                            (new_auth_salt, new_auth_iters, ps, ph, pi, sess["user_id"]),
+                        )
+                        conn.execute(
+                            """UPDATE keystores SET kdf_alg='PBKDF2-HKDF-SHA256', kdf_iterations=?, kdf_salt=?,
+                                   wrapped_dek_passphrase=?, wrapped_dek_passphrase_iv=?, updated_at=?
+                               WHERE user_id=?""",
+                            (
+                                max(100_000, int(ks.get("kdf_iterations", 310_000))),
+                                str(ks.get("kdf_salt") or "").strip(),
+                                str(ks.get("wrapped_dek_passphrase") or "").strip(),
+                                str(ks.get("wrapped_dek_passphrase_iv") or "").strip(),
+                                now_iso(), sess["user_id"],
+                            ),
+                        )
+                        store.log_event(conn, "recovery_key_auth_reset", sess["user_id"], sess["user_id"], "single_password")
+                        conn.execute("COMMIT")
+                    except Exception:
+                        conn.execute("ROLLBACK")
+                        raise
+                    self._send_json({"ok": True, "auth_mode": "single_password", "auth_salt": new_auth_salt, "auth_iters": new_auth_iters})
+                    return
+
                 if path == "/sync/v1/keystore/reset-archive":
                     sess = self._require_user(conn)
                     if not sess:
@@ -1710,7 +2498,7 @@ def make_handler(
                     sess = self._require_user(conn)
                     if not sess:
                         return
-                    pw = str(body.get("password") or "")
+                    pw = str(body.get("auth_hash") or body.get("password") or "")
                     confirm_user = str(body.get("confirm_username") or "").strip()
                     confirm_txt = str(body.get("confirm_text") or "").strip().upper()
                     include_archives = bool(body.get("include_archives", True))
@@ -1751,7 +2539,7 @@ def make_handler(
                     if not adm:
                         return
                     target_uid = int(m_udel.group(1))
-                    adm_pw = str(body.get("admin_password") or "")
+                    adm_pw = str(body.get("admin_auth_hash") or body.get("admin_password") or "")
                     confirm_user = str(body.get("confirm_username") or "").strip()
                     confirm_txt = str(body.get("confirm_text") or "").strip().upper()
                     include_archives = bool(body.get("include_archives", True))
@@ -1994,7 +2782,7 @@ def make_handler(
                                updated_at=excluded.updated_at""",
                         (
                             sess["user_id"],
-                            "PBKDF2-SHA256",
+                            str(body.get("kdf_alg") or "PBKDF2-SHA256") if str(body.get("kdf_alg") or "") in ("PBKDF2-SHA256", "PBKDF2-HKDF-SHA256") else "PBKDF2-SHA256",
                             max(100_000, int(body.get("kdf_iterations", 310_000))),
                             str(body["kdf_salt"]).strip(),
                             str(body["wrapped_dek_passphrase"]).strip(),

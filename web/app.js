@@ -178,6 +178,11 @@
       el("srv-max-rev").textContent = res.data.max_revisions != null ? String(res.data.max_revisions) : "—";
       el("srv-max-bak").textContent = res.data.max_backups_per_user != null ? String(res.data.max_backups_per_user) : "—";
       el("srv-quota").textContent = res.data.default_quota_mb != null ? (res.data.default_quota_mb >= 1024 ? (res.data.default_quota_mb / 1024).toFixed(res.data.default_quota_mb % 1024 === 0 ? 0 : 1) + " GB" : res.data.default_quota_mb + " MB") : "—";
+      if (el("srv-smtp")) {
+        const smtpOn = Boolean(res.data.smtp_enabled);
+        el("srv-smtp").textContent = smtpOn ? "Configured" : "Off (TOTP Active)";
+        el("srv-smtp").className = "badge " + (smtpOn ? "badge-green" : "badge-neutral");
+      }
       const sp = el("auth-signup-policy");
       if (sp) {
         if (res.data.users_full) sp.textContent = "Server Full — maximum user limit (" + res.data.max_users + ") reached. New sign-ups are paused.";
@@ -1080,6 +1085,20 @@
         });
         if (res.status === 403) return showAlert(res.data.error || "Account not approved.", "warn");
         if (!res.ok) return showAlert(res.data.error || "Sign-in failed.", "danger");
+        if (res.data && res.data.requires_2fa && res.data.pending_token) {
+          window.__pending2fa = { token: res.data.pending_token, keep, username };
+          const ms = el("auth-2fa-method");
+          const methods = Array.isArray(res.data.methods) ? res.data.methods : ["totp"];
+          ms.innerHTML = methods.map((m) => {
+            const lbl = m === "totp" ? "Authenticator App (TOTP)" : m === "email" ? "Email OTP" : "Backup Code";
+            return '<option value="' + esc(m) + '">' + esc(lbl) + "</option>";
+          }).join("");
+          el("btn-auth-2fa-send-email").classList.toggle("hidden", ms.value !== "email");
+          el("auth-form").classList.add("hidden");
+          el("auth-2fa-form").classList.remove("hidden");
+          showAlert("Two-factor verification required.", "warn");
+          return;
+        }
         state.token = res.data.token || "";
         saveLocalToken(state.token, keep);
         el("auth-password").value = "";
@@ -1090,6 +1109,49 @@
       submitBtn.disabled = false;
     }
   });
+
+  if (el("auth-2fa-method")) {
+    el("auth-2fa-method").addEventListener("change", () => {
+      el("btn-auth-2fa-send-email").classList.toggle("hidden", el("auth-2fa-method").value !== "email");
+    });
+  }
+  if (el("btn-auth-2fa-send-email")) {
+    el("btn-auth-2fa-send-email").addEventListener("click", async () => {
+      const p = window.__pending2fa;
+      if (!p) return;
+      const r = await api("POST", "/sync/v1/auth/2fa/send-email-otp", { pending_token: p.token });
+      showAlert(r.ok ? (r.data.message || "Code sent!") : (r.data.error || "Could not send code."), r.ok ? "secure" : "danger");
+    });
+  }
+  if (el("btn-auth-2fa-cancel")) {
+    el("btn-auth-2fa-cancel").addEventListener("click", () => {
+      window.__pending2fa = null;
+      el("auth-2fa-form").classList.add("hidden");
+      el("auth-form").classList.remove("hidden");
+    });
+  }
+  if (el("auth-2fa-form")) {
+    el("auth-2fa-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const p = window.__pending2fa;
+      if (!p) return;
+      const r = await api("POST", "/sync/v1/auth/2fa/verify", {
+        pending_token: p.token,
+        method: el("auth-2fa-method").value,
+        code: (el("auth-2fa-code").value || "").trim(),
+      });
+      if (!r.ok) return showAlert(r.data.error || "Invalid 2FA code.", "danger");
+      window.__pending2fa = null;
+      el("auth-2fa-code").value = "";
+      el("auth-2fa-form").classList.add("hidden");
+      el("auth-form").classList.remove("hidden");
+      state.token = r.data.token || "";
+      saveLocalToken(state.token, p.keep);
+      el("auth-password").value = "";
+      showAlert("Verified & signed in as " + ((r.data.user && r.data.user.username) || p.username) + ".", "secure");
+      await loadAccount();
+    });
+  }
 
   let _clEntries = [];
   let _clFilter = "all";

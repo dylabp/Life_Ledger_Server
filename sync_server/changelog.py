@@ -4,6 +4,35 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "3.2.0-alpha.2",
+        "date": "2026-12-23",
+        "channel": "alpha",
+        "title": "Server v3.2.0-alpha.2 — SMTP Email Service, 2FA (TOTP + Email OTP + Backup Codes) & Password Reset (Phase 2)",
+        "highlights": [
+            "Added pure-stdlib SMTP email sender (sync_server/mailer.py) via SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_USE_SSL, and optional SYNC_PUBLIC_BASE_URL — gracefully disables Email OTP & Email Reset if unset while keeping TOTP fully functional.",
+            "Added pure-stdlib RFC 6238 TOTP module (sync_server/totp.py) with at-rest Encrypt-then-MAC secret sealing (data/.totp_key, chmod 0600) and a built-in pure-Python QR Code SVG data-URI generator (strict CSP 'self' + data:, 0 inline styles).",
+            "Added Email OTP (cryptographically random 6-digit codes stored PBKDF2-hashed, 10-min expiry, max 5 attempts, 60s resend cooldown) and 8 single-use hashed backup codes.",
+            "Added short-lived 5-min pending_auth_tokens 2FA login challenge (/sync/v1/auth/2fa/verify & /send-email-otp) keeping Single-Password Mode vault_key strictly in client RAM until 2FA succeeds.",
+            "Added single-use 15-min Email Password Reset (/sync/v1/auth/password-reset/request, /inspect, /confirm) that updates auth_hash/password and revokes all active sessions without ever touching encrypted vault blobs.",
+            "Added verified wipe cleanup for backup_codes, email_otp_codes, pending_auth_tokens, and password_reset_tokens inside permanently_delete_user().",
+            "Bundled Mobile PWA v5.3.0-alpha.2.",
+        ],
+    },
+    {
+        "version": "3.2.0-alpha.1",
+        "date": "2026-12-23",
+        "channel": "alpha",
+        "title": "Server v3.2.0-alpha.1 — Two-Mode E2EE Auth (Single/Two-Password) & Keystore Wrapping API (Phase 1)",
+        "highlights": [
+            "Added additive users columns (auth_mode, auth_salt, auth_iters, email) with zero-downtime migration; existing users default to two_password mode.",
+            "Added GET /sync/v1/auth/params with HMAC-derived deterministic dummy salt for unknown/Mode B usernames (anti-enumeration).",
+            "Updated /sync/v1/auth/register and /sync/v1/auth/login to support client-derived auth_hash in Mode A (Single-Password Mode) so plaintext passwords are never sent to or stored on the server; auth_hash is double-hashed with PBKDF2 + random salt at rest.",
+            "Added atomic POST /sync/v1/me/auth-mode (switches Mode A ↔ Mode B and updates wrapped keystore in one SQLite transaction) and POST /sync/v1/me/recovery-update-auth.",
+            "Updated PUT /sync/v1/keystore to allow PBKDF2-HKDF-SHA256 alongside PBKDF2-SHA256 and /sync/v1/me/delete to accept auth_hash in Single-Password Mode.",
+            "Bundled Mobile PWA v5.3.0-alpha.1.",
+        ],
+    },
+    {
         "version": "3.1.1",
         "date": "2026-12-23",
         "channel": "release",
