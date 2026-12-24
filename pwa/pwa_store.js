@@ -127,6 +127,9 @@
       return kvSet("mail_keys", cur);
     },
     clearMailKeys: () => kvDel("mail_keys"),
+    getMailCache: async () => (await kvGet("mail_cache")) || null,
+    setMailCache: (obj) => kvSet("mail_cache", obj || null),
+    clearMailCache: () => kvDel("mail_cache"),
     wipeAll: () => kvClear(),
     requestPersistentStorage,
     getStorageEstimate,

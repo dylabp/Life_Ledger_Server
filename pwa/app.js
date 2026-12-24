@@ -11121,18 +11121,59 @@
   };
   const MAIL_CACHE_KEY = "ll_m_mail_cache_v1";
   let _mailPwCache = {}; // RAM ONLY: accountId -> decrypted App Password
+  let _mailCacheMem = null; // Async-hydrated IndexedDB mirror for 0ms reads
+  let _mailCacheReady = false;
+
+  async function hydrateMailCacheFromIdb() {
+    try {
+      if (Store.getMailCache) {
+        const idb = await Store.getMailCache();
+        if (idb && typeof idb === "object") {
+          _mailCacheMem = idb;
+          _mailCacheReady = true;
+          return _mailCacheMem;
+        }
+      }
+    } catch {}
+    // Migrate legacy localStorage cache into IndexedDB once
+    try {
+      const raw = localStorage.getItem(MAIL_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          _mailCacheMem = parsed;
+          if (Store.setMailCache) Store.setMailCache(parsed).catch(() => {});
+          try { localStorage.removeItem(MAIL_CACHE_KEY); } catch {}
+          _mailCacheReady = true;
+          return _mailCacheMem;
+        }
+      }
+    } catch {}
+    _mailCacheMem = { folders: {}, lists: {}, bodies: {}, bodyOrder: [] };
+    _mailCacheReady = true;
+    return _mailCacheMem;
+  }
 
   function isMailCacheEnabled() { return readPref("mail_save_local", "0") === "1"; }
   function isMailAutoImagesEnabled() { return readPref("mail_auto_images", "0") === "1"; }
   function readMailCache() {
-    try { const raw = localStorage.getItem(MAIL_CACHE_KEY); return raw ? JSON.parse(raw) : { folders: {}, lists: {}, bodies: {}, bodyOrder: [] }; }
-    catch { return { folders: {}, lists: {}, bodies: {}, bodyOrder: [] }; }
+    if (_mailCacheMem && typeof _mailCacheMem === "object") return _mailCacheMem;
+    if (!_mailCacheReady) hydrateMailCacheFromIdb().catch(() => {});
+    try { const raw = localStorage.getItem(MAIL_CACHE_KEY); if (raw) { _mailCacheMem = JSON.parse(raw); return _mailCacheMem; } } catch {}
+    return { folders: {}, lists: {}, bodies: {}, bodyOrder: [] };
   }
   function writeMailCache(obj) {
-    try { localStorage.setItem(MAIL_CACHE_KEY, JSON.stringify(obj)); } catch {}
+    _mailCacheMem = obj;
+    if (Store.setMailCache) {
+      Store.setMailCache(obj).catch(() => {});
+    } else {
+      try { localStorage.setItem(MAIL_CACHE_KEY, JSON.stringify(obj)); } catch {}
+    }
   }
   function clearLocalMailCache() {
+    _mailCacheMem = { folders: {}, lists: {}, bodies: {}, bodyOrder: [] };
     try { localStorage.removeItem(MAIL_CACHE_KEY); } catch {}
+    if (Store.clearMailCache) Store.clearMailCache().catch(() => {});
     state.mailShowingCached = false;
   }
   function countLocalCachedMail() {
@@ -11289,7 +11330,7 @@
         const mc = readMailCache();
         mc.folders = mc.folders || {}; mc.lists = mc.lists || {};
         mc.folders[acc.id] = state.mailFolders;
-        mc.lists[`${acc.id}|${state.mailFolder || "INBOX"}`] = state.mailMessages.slice(0, 80);
+        mc.lists[`${acc.id}|${state.mailFolder || "INBOX"}`] = state.mailMessages.slice(0, 120);
         writeMailCache(mc);
       }
     } catch (err) {
@@ -11603,13 +11644,13 @@
           body: JSON.stringify({ ...creds, folder, uid: String(uid) }),
         });
         msg = res.message || {};
-        if (isMailCacheEnabled() && JSON.stringify(msg).length < 180000) {
+        if (isMailCacheEnabled() && JSON.stringify(msg).length < 750000) {
           const mc = readMailCache();
           mc.bodies = mc.bodies || {}; mc.bodyOrder = Array.isArray(mc.bodyOrder) ? mc.bodyOrder : [];
           mc.bodies[bodyKey] = msg;
           mc.bodyOrder = mc.bodyOrder.filter((k) => k !== bodyKey);
           mc.bodyOrder.push(bodyKey);
-          while (mc.bodyOrder.length > 25) {
+          while (mc.bodyOrder.length > 120) {
             const oldest = mc.bodyOrder.shift();
             if (oldest) delete mc.bodies[oldest];
           }
@@ -14757,6 +14798,7 @@
           state.screen = "app"; render();
           setTimeout(() => checkScheduledMobileReminders(), 1200);
           if (navigator.onLine) {
+            hydrateMailCacheFromIdb().catch(() => {});
             pullLatestFromServer({ silent: true }); fetchDevices(); pollServerNotifications(); refreshMobileAuthRole(); fetchWebPushStatus({ autoSync: true });
             if (state.serverHealth && state.serverHealth.pwa_version && state.serverHealth.pwa_version !== PWA_VERSION) {
               state.updateAvailable = true;
