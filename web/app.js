@@ -2258,13 +2258,31 @@
     try { localStorage.setItem("ll_srv_bug_" + k, String(v)); } catch (_) {}
   }
 
+  let _srvBugEnabled = false;
+
   function applySrvBugFab() {
     const fab = el("srv-bug-fab");
     if (!fab) return;
-    const on = _readBugPref("fab", "0") === "1";
+    const on = _srvBugEnabled && _readBugPref("fab", "0") === "1";
     const pos = _readBugPref("fab_pos", "bottom-left");
     fab.classList.toggle("hidden", !on);
     fab.classList.toggle("pos-right", pos === "bottom-right");
+  }
+
+  function applySrvBugEnabledUI() {
+    const badge = el("srv-bug-enabled-badge");
+    if (badge) {
+      badge.textContent = _srvBugEnabled ? "Enabled" : "Disabled";
+      badge.classList.toggle("badge-green", _srvBugEnabled);
+      badge.classList.toggle("badge-neutral", !_srvBugEnabled);
+    }
+    const chk = el("srv-bug-server-enabled");
+    if (chk) chk.checked = _srvBugEnabled;
+    const subBtn = el("srv-bug-submit");
+    if (subBtn) subBtn.disabled = !_srvBugEnabled;
+    const formEl = el("srv-bug-form");
+    if (formEl) formEl.classList.toggle("hidden", !_srvBugEnabled);
+    applySrvBugFab();
   }
 
   function buildSrvTelemetry(level) {
@@ -2359,12 +2377,16 @@
   async function loadBugReports() {
     const box = el("srv-bug-list");
     if (!state.me) {
+      _srvBugEnabled = false;
+      applySrvBugEnabledUI();
       if (box) box.innerHTML = `<div class="muted small">Sign in to load and submit bug reports.</div>`;
       return;
     }
     try {
       const qs = _srvBugFilter ? `?status=${encodeURIComponent(_srvBugFilter)}` : "";
       const res = await api("GET", `/sync/v1/bug-reports${qs}`);
+      _srvBugEnabled = Boolean(res.enabled);
+      applySrvBugEnabledUI();
       renderBugReportsList(res.reports || [], res.counts || {});
     } catch (err) {
       if (box) box.innerHTML = `<div class="muted small">Could not load bug reports: ${esc(err.message)}</div>`;
@@ -2387,6 +2409,20 @@
   if (_bugTelSel) {
     _bugTelSel.value = _readBugPref("tel", "minimal");
     _bugTelSel.addEventListener("change", () => _saveBugPref("tel", _bugTelSel.value));
+  }
+  const _bugSrvEnChk = el("srv-bug-server-enabled");
+  if (_bugSrvEnChk) {
+    _bugSrvEnChk.addEventListener("change", async () => {
+      try {
+        const res = await api("PUT", "/sync/v1/admin/bug-reports/settings", { enabled: _bugSrvEnChk.checked });
+        _srvBugEnabled = Boolean(res.enabled);
+        applySrvBugEnabledUI();
+        showAlert(_srvBugEnabled ? "Bug reporting enabled (admins get push alerts on new reports)." : "Bug reporting disabled.", "secure");
+      } catch (err) {
+        _bugSrvEnChk.checked = _srvBugEnabled;
+        showAlert(err.message, "error");
+      }
+    });
   }
   const _bugFabChk = el("srv-bug-fab-toggle");
   if (_bugFabChk) {
@@ -2442,7 +2478,7 @@
       } catch (err) { showAlert(err.message, "error"); }
     });
   }
-  applySrvBugFab();
+  applySrvBugEnabledUI();
 
   const initKeep = el("auth-keep-signed-in");
   if (initKeep) {

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.4";
+  const PWA_VERSION = "7.10.5";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -12650,6 +12650,7 @@
     }
 
     if (sub === "bug_reporter") {
+      const brEn = readPref("bug_enabled", "0") === "1";
       const brFabOn = readPref("bug_fab_enabled", "0") === "1";
       const brPos = readPref("bug_fab_pos", "bottom-left");
       const brTel = readPref("bug_telemetry", "minimal");
@@ -12657,13 +12658,14 @@
       const localList = readJsonPref("bug_reports_local", []) || [];
       return `${back("Bug Reporter")}
         <div class="m-card">
-          <div class="m-card-title"><span>🐛 Personal Bug Reporter</span><span class="m-pill blue">Personal Log</span></div>
-          <div class="m-row-sub">Reports sync only to <strong>your own</strong> LifeLedger Sync Server (never to third parties). Intended as a personal issue tracker across mobile, desktop &amp; server.</div>
-          <button type="button" class="m-btn primary" id="btn-m-open-bug-rep" style="width:100%">🐛 Report a Bug Now</button>
+          <div class="m-card-title"><span>🐛 Personal Bug Reporter</span><span class="m-pill ${brEn ? "green" : "neutral"}">${brEn ? "Enabled" : "Disabled"}</span></div>
+          <div class="m-row-sub">Personal issue log (disabled by default). When enabled, reports sync only to <strong>your own</strong> LifeLedger Sync Server, which sends admins a push alert.</div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-bug-enabled" ${brEn ? "checked" : ""} /><span><strong>Enable Bug Reporter</strong></span></label>
+          ${brEn ? `<button type="button" class="m-btn primary" id="btn-m-open-bug-rep" style="width:100%">🐛 Report a Bug Now</button>` : ""}
         </div>
-        <div class="m-card">
+        ${brEn ? `<div class="m-card">
           <div class="m-card-title"><span>Settings</span></div>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-bug-fab" ${brFabOn ? "checked" : ""} /><span><strong>Always show corner circle button (🐛)</strong></span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-bug-fab" ${brFabOn ? "checked" : ""} /><span><strong>Always show corner circle button (🐛 — off by default)</strong></span></label>
           <div class="m-field"><label>Corner Position</label>
             <select class="m-select" id="sel-m-bug-pos">
               <option value="bottom-left" ${brPos === "bottom-left" ? "selected" : ""}>Bottom-Left</option>
@@ -12688,7 +12690,7 @@
         <div class="m-card">
           <div class="m-card-title"><span>Recent Reports</span><span class="m-pill neutral">${localList.length}</span></div>
           ${localList.length ? localList.slice(0, 12).map((r) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.title)}</div><div class="m-row-sub">${esc(String(r.created_at || "").slice(0, 16).replace("T", " "))} • ${esc(r.severity || "normal")}</div></div><span class="m-pill ${r.synced ? "green" : "amber"}">${r.synced ? "Synced" : "Local"}</span></div>`).join("") : `<div class="m-muted" style="font-size:12px">No reports yet.</div>`}
-        </div>`;
+        </div>` : ""}`;
     }
 
     if (sub === "about") {
@@ -16491,6 +16493,7 @@
       }
       if (t.id === "sel-notif-min-sev") { savePref("notif_min_sev", t.value); toast("Priority filter saved ✓"); return; }
       if (t.id === "sel-notif-bg-mode") { savePref("notif_bg_mode", t.value); toast("Background alert mode saved ✓"); return; }
+      if (t.id === "chk-m-bug-enabled") { savePref("bug_enabled", t.checked ? "1" : "0"); if (window.LifeLedgerBugReporter) window.LifeLedgerBugReporter.applyFab(); render(); return; }
       if (t.id === "chk-m-bug-fab") { savePref("bug_fab_enabled", t.checked ? "1" : "0"); if (window.LifeLedgerBugReporter) window.LifeLedgerBugReporter.applyFab(); return; }
       if (t.id === "sel-m-bug-pos") { savePref("bug_fab_pos", t.value); if (window.LifeLedgerBugReporter) window.LifeLedgerBugReporter.applyFab(); return; }
       if (t.id === "sel-m-bug-tel") { savePref("bug_telemetry", t.value); return; }
@@ -17532,6 +17535,7 @@
         version: PWA_VERSION,
         getView: () => state.tab || "today",
         getPrefs: () => ({
+          enabled: readPref("bug_enabled", "0") === "1",
           fabEnabled: readPref("bug_fab_enabled", "0") === "1",
           fabPos: readPref("bug_fab_pos", "bottom-left"),
           telemetry: readPref("bug_telemetry", "minimal"),

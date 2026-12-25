@@ -29,7 +29,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.7.12</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.7.13</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -1109,7 +1109,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.7.12</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.7.13</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1201,14 +1201,19 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Bug Reporter Preferences</h3>
-            <div class="muted small">Saved locally in this browser for the server console</div>
+            <h3>Bug Reporter Settings</h3>
+            <div class="muted small">Personal issue log — disabled by default on the server. When enabled, admins receive a push notification whenever a new report arrives.</div>
           </div>
+          <span class="badge badge-neutral" id="srv-bug-enabled-badge">Disabled</span>
         </div>
         <div class="bug-prefs-row">
+          <label class="check-row" id="srv-bug-server-en-row">
+            <input type="checkbox" id="srv-bug-server-enabled" class="check-input" />
+            <span>Enable Bug Reporting on this server (admins only toggle)</span>
+          </label>
           <label class="check-row">
             <input type="checkbox" id="srv-bug-fab-toggle" class="check-input" />
-            <span>Always show corner circle button (🐛)</span>
+            <span>Always show corner circle button (🐛 — off by default)</span>
           </label>
           <label class="field bug-tel-field">
             <span>Corner Position</span>
@@ -1247,7 +1252,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v5.7.12 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v5.7.13 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

@@ -482,9 +482,9 @@ def make_handler(
         payload = {
             "title": str(created.get("title") or "LifeLedger Alert")[:80],
             "body": str(created.get("message") or "Open LifeLedger to view.")[:200],
-            "tab": "checkin" if aud == "all" else "more",
+            "tab": "checkin" if aud == "all" else ("more" if cat != "bug_report" else "more"),
             "url": "/m/",
-            "tag": "ll-sec" if sev in ("security", "critical") else f"ll-{cat}",
+            "tag": "ll-sec" if sev in ("security", "critical") else ("ll-bug" if cat == "bug_report" else f"ll-{cat}"),
             "renotify": True,
         }
         webpush_mod.dispatch_push_async(store, aud, payload, user_id=int(target_uid) if target_uid is not None else None)
@@ -1701,6 +1701,10 @@ def make_handler(
                     })
                     return
 
+                if path == "/sync/v1/bug-reports/status":
+                    self._send_json({"enabled": store.get_bug_reports_enabled(conn)})
+                    return
+
                 if path == "/sync/v1/bug-reports":
                     sess = self._require_user(conn)
                     if not sess:
@@ -1709,7 +1713,11 @@ def make_handler(
                     st_f = str((qs.get("status") or [""])[0] or "")
                     is_adm = str(sess.get("role") or "") == "admin"
                     items = store.list_bug_reports(conn, user_id=None if is_adm else sess["user_id"], status=st_f)
-                    self._send_json({"reports": items, "counts": store.get_bug_report_counts(conn)})
+                    self._send_json({
+                        "enabled": store.get_bug_reports_enabled(conn),
+                        "reports": items,
+                        "counts": store.get_bug_report_counts(conn),
+                    })
                     return
 
                 if path == "/sync/v1/admin/bug-reports":
@@ -3178,6 +3186,9 @@ def make_handler(
                     sess = self._require_user(conn)
                     if not sess:
                         return
+                    if not store.get_bug_reports_enabled(conn):
+                        self._send_error("Bug reporting is currently disabled on this server.", 403)
+                        return
                     try:
                         created = store.create_bug_report(conn, sess["user_id"], str(sess.get("username") or ""), body)
                     except (ValueError, TypeError) as exc:
@@ -3185,11 +3196,13 @@ def make_handler(
                         return
                     store.log_event(conn, "bug_report_created", sess["user_id"], sess["user_id"], f"id={created.get('id')} src={created.get('source')}")
                     try:
+                        sev_in = str(created.get("severity") or "normal").lower()
+                        notif_sev = "critical" if sev_in == "critical" else ("warn" if sev_in == "high" else "info")
                         store.create_notification(
                             conn,
-                            title=f"Bug Report ({created.get('source')}): {created.get('title', '')[:60]}",
-                            message=f"By {created.get('username') or 'user'} • severity={created.get('severity')}",
-                            severity="info",
+                            title=f"🐛 Bug ({created.get('source')}): {created.get('title', '')[:60]}",
+                            message=f"By {created.get('username') or 'user'} • severity={sev_in} • category={created.get('category') or 'general'}",
+                            severity=notif_sev,
                             category="bug_report",
                             audience="admins",
                         )
@@ -3660,6 +3673,16 @@ def make_handler(
                         "schedules": saved,
                         "limits": store.get_push_limits(conn),
                     })
+                    return
+
+                if path == "/sync/v1/admin/bug-reports/settings":
+                    adm = self._require_perm(conn, "manage_notifications")
+                    if not adm:
+                        return
+                    en = body.get("enabled") in (True, 1, "1", "true", "on")
+                    val = store.set_bug_reports_enabled(conn, en)
+                    store.log_event(conn, "bug_reports_toggled", adm["user_id"], adm["user_id"], f"enabled={val}")
+                    self._send_json({"ok": True, "enabled": val})
                     return
 
                 m_brput = re.fullmatch(r"/sync/v1/admin/bug-reports/(\d+)", path)

@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "5.7.12"
+SERVER_VERSION = "5.7.13"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -2200,6 +2200,20 @@ class SyncStore:
         return self._serialize_community_row(row, include_detail=True)
 
     # ---------- Personal Bug Reports (Self-Hosted Only) ----------
+
+    def get_bug_reports_enabled(self, conn: sqlite3.Connection) -> bool:
+        row = conn.execute("SELECT value FROM server_settings WHERE key = 'bug_reports_enabled'").fetchone()
+        if not row:
+            return False
+        return str(row[0] or "").strip().lower() in ("1", "true", "yes", "on")
+
+    def set_bug_reports_enabled(self, conn: sqlite3.Connection, enabled: bool) -> bool:
+        val = "true" if enabled else "false"
+        conn.execute(
+            "INSERT INTO server_settings (key, value) VALUES ('bug_reports_enabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (val,),
+        )
+        return bool(enabled)
 
     def _serialize_bug_report(self, row: sqlite3.Row) -> dict[str, Any]:
         d = dict(row)

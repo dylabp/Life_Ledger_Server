@@ -35,6 +35,7 @@
     version: "",
     getView: () => "",
     getPrefs: () => ({
+      enabled: false,
       fabEnabled: false,
       fabPos: "bottom-left",
       telemetry: "minimal",
@@ -74,7 +75,7 @@
   function applyFab() {
     let fab = document.getElementById("ll-bug-fab");
     const prefs = _cfg.getPrefs() || {};
-    if (!prefs.fabEnabled) {
+    if (!prefs.enabled || !prefs.fabEnabled) {
       if (fab) fab.remove();
       return;
     }
@@ -118,6 +119,10 @@
   function openModal() {
     closeModal();
     const prefs = _cfg.getPrefs() || {};
+    if (!prefs.enabled) {
+      _cfg.toast("Bug reporting is disabled. Enable it in Settings → Bug Reporter first.", true);
+      return;
+    }
     let mode = prefs.defaultMode === "advanced" ? "advanced" : "basic";
     let telLvl = prefs.telemetry || "minimal";
 
