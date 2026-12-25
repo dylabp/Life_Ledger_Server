@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.19";
+  const PWA_VERSION = "7.10.20";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -10297,11 +10297,14 @@
         const c = arr.find((x) => String(x.id) === String(rd.course_id));
         if (!c) return;
         c.holes_count = rd.holes_count;
+        c.layout = c.layout || rd.layout || `Main ${rd.holes_count}`;
+        c.is_active = 1;
         c.hole_pars = rd.hole_pars.join(",");
         c.course_par = rd.hole_pars.reduce((a, b) => a + Number(b || 3), 0);
         if (rd.hole_distances && rd.hole_distances.some((x) => Number(x || 0) > 0)) c.hole_distances = rd.hole_distances.join(",");
         if (rd.hole_labels && rd.hole_labels.some((l, i) => l && l !== String(i + 1))) c.hole_labels = rd.hole_labels.join(",");
         if (rd.hole_notes) c.hole_notes_json = JSON.stringify(rd.hole_notes);
+        if (!c.distance_unit) c.distance_unit = rd.distance_unit || "ft";
         rd.modified_from_preset = false;
         await commitLocalEdit(`Updated preset "${c.name}" 📍`);
       };
@@ -13748,7 +13751,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.27",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.28",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",

@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.28",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.28 — Bundle Mobile PWA v7.10.20 (Disc Golf Schema Fix)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.20 paired with Finance_manager v7.10.20 (auto-migrates legacy disc_golf_courses columns including layout + hardens Mobile preset updates).",
+        ],
+    },
+    {
         "version": "5.7.27",
         "date": "2026-12-25",
         "channel": "release",
