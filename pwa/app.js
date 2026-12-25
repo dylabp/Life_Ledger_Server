@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.8.2";
+  const PWA_VERSION = "7.8.3";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5306,20 +5306,34 @@
     };
   }
 
+  const DISC_CAT_BASIC = ["distance_driver", "fairway_driver", "midrange", "putt_approach", "approach", "putter"];
+  const DISC_CAT_ADVANCED = ["ultra_distance_driver", "control_driver", "utility_driver", "utility_approach", "throwing_putter", "putting_putter", "roller"];
   const DISC_CAT_LABELS = {
+    ultra_distance_driver: "Ultra-Distance Driver",
     distance_driver: "Distance Driver",
+    control_driver: "Control / Hybrid Driver",
     fairway_driver: "Fairway Driver",
+    utility_driver: "Utility Driver",
     midrange: "Midrange",
     approach: "Approach",
+    utility_approach: "Utility / OS Approach",
+    putt_approach: "Putt & Approach",
+    throwing_putter: "Throwing Putter",
+    putting_putter: "Putting Putter",
     putter: "Putter",
+    roller: "Roller",
   };
   function normalizeDiscCat(raw) {
-    const v = String(raw || "").trim().toLowerCase().replace(/\s+/g, "_");
-    if (v === "distance" || v === "distance_driver" || v === "driver") return "distance_driver";
-    if (v === "fairway" || v === "fairway_driver" || v === "control_driver") return "fairway_driver";
-    if (v === "mid" || v === "midrange" || v === "mid_range") return "midrange";
-    if (v === "approach" || v === "putt_approach") return "approach";
-    if (v === "putter" || v === "putt") return "putter";
+    const v = String(raw || "").trim().toLowerCase().replace(/&/g, "and").replace(/[\s-]+/g, "_").replace(/_+/g, "_");
+    if (DISC_CAT_LABELS[v]) return v;
+    if (v === "ultra_distance" || v === "max_distance" || v === "max_distance_driver") return "ultra_distance_driver";
+    if (v === "distance" || v === "driver") return "distance_driver";
+    if (v === "control" || v === "hybrid_driver") return "control_driver";
+    if (v === "fairway") return "fairway_driver";
+    if (v === "utility") return "utility_driver";
+    if (v === "mid" || v === "mid_range") return "midrange";
+    if (v === "putt_and_approach" || v === "p_and_a" || v === "pa") return "putt_approach";
+    if (v === "putt") return "putter";
     return "";
   }
   function autoDiscCategory(speed, glide = 4, turn = 0, fade = 1) {
@@ -5329,7 +5343,7 @@
     if (sp >= 9) return "distance_driver";
     if (sp >= 6) return "fairway_driver";
     if (sp >= 4) return sp < 4.5 && gl <= 3 ? "approach" : "midrange";
-    if (sp >= 3) return fd >= 2 || gl <= 2 ? "approach" : "putter";
+    if (sp >= 3) return fd >= 2 || gl <= 2 ? "putt_approach" : "putter";
     return "putter";
   }
 
@@ -5341,6 +5355,7 @@
     const initFade = existing && existing.fade != null ? existing.fade : 1;
     const initAuto = autoDiscCategory(initSpeed, initGlide, initTurn, initFade);
     const curCatOv = normalizeDiscCat(existing && existing.category_override);
+    const showAdvTypes = (state.mode === "advanced" || state.mode === "analyst" || DISC_CAT_ADVANCED.includes(curCatOv));
     openSheet(`
       <h3>🥏 ${existing ? "Edit Disc" : "Add Disc to Bag"}</h3>
       <form id="m-disc-form" style="display:flex;flex-direction:column;gap:9px">
@@ -5350,7 +5365,7 @@
           <div class="m-field"><label>Plastic</label><input class="m-input" name="plastic" value="${esc((existing && existing.plastic) || "")}" placeholder="Star, ESP…" /></div>
         </div>
         <div class="m-grid-2">
-          <div class="m-field"><label>Type (auto)</label><select class="m-select" name="category_override" id="mdisc-cat-ov"><option value="" ${!curCatOv ? "selected" : ""}>Auto (${esc(DISC_CAT_LABELS[initAuto] || initAuto)})</option>${["distance_driver", "fairway_driver", "midrange", "approach", "putter"].map((c) => `<option value="${c}" ${curCatOv === c ? "selected" : ""}>${DISC_CAT_LABELS[c]}</option>`).join("")}</select></div>
+          <div class="m-field"><label>Type (auto)</label><select class="m-select" name="category_override" id="mdisc-cat-ov"><option value="" ${!curCatOv ? "selected" : ""}>Auto (${esc(DISC_CAT_LABELS[initAuto] || initAuto)})</option>${DISC_CAT_BASIC.map((c) => `<option value="${c}" ${curCatOv === c ? "selected" : ""}>${DISC_CAT_LABELS[c]}</option>`).join("")}${showAdvTypes ? `<optgroup label="Advanced Types">${DISC_CAT_ADVANCED.map((c) => `<option value="${c}" ${curCatOv === c ? "selected" : ""}>${DISC_CAT_LABELS[c]}</option>`).join("")}</optgroup>` : ""}</select></div>
           <div class="m-field"><label>Status</label><select class="m-select" name="status">${["in_bag", "backup", "lost", "retired"].map((s) => `<option value="${s}" ${(existing ? existing.status : "in_bag") === s ? "selected" : ""}>${s.replace("_", " ")}</option>`).join("")}</select></div>
         </div>
         <div class="m-field">
