@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.29",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.29 — Bundle Mobile PWA v7.10.21 (Rotating Pins, GPS & Shots)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.21 paired with Finance_manager v7.10.21 (per-hole rotating A/B/C/D/E pin positions, live pin/tee GPS mapping, disc-to-shot linking, Classic vs Shot-by-Shot modes, and optional Water/Penalty/Mulligan/Provisional rule toggles off by default).",
+        ],
+    },
+    {
         "version": "5.7.28",
         "date": "2026-12-25",
         "channel": "release",

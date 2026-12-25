@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.20";
+  const PWA_VERSION = "7.10.21";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4114,11 +4114,14 @@
           const holeDists = parseCsvInts(c.hole_distances, hCnt, 0);
           const holeLbls = parseCsvStrs(c.hole_labels, hCnt);
           let hn = {}; try { hn = typeof c.hole_notes_json === "string" ? JSON.parse(c.hole_notes_json || "{}") : (c.hole_notes_json || {}); } catch {}
+          let hp = {}; try { hp = typeof c.hole_pins_json === "string" ? JSON.parse(c.hole_pins_json || "{}") : (c.hole_pins_json || {}); } catch {}
           saveDgLiveRound({
             started_at: new Date().toISOString(), date: todayISO(),
             course_id: c.id, course_name: c.name, layout: c.layout || "Main 18",
             holes_count: hCnt, hole_pars: holePars, hole_distances: holeDists,
-            hole_labels: holeLbls, hole_notes: hn || {}, distance_unit: c.distance_unit || "ft",
+            hole_labels: holeLbls, hole_notes: hn || {}, hole_pins: hp || {},
+            shot_log: [], play_mode: isDgOptOn("dg_opt_shot_tracking") ? "shots" : "classic",
+            distance_unit: c.distance_unit || "ft",
             hole_idx: 0, modified_from_preset: false,
             players: [{ name: "You", is_me: true, scores: Array(hCnt).fill(null), obs: Array(hCnt).fill(0) }],
           });
@@ -9888,8 +9891,63 @@
     }
     _dgGpsWatchId = null;
   }
+  function isDgGpsActive() {
+    return readPref("dg_gps_enabled", "1") !== "0" || isDevDgGpsEnabled();
+  }
+  function isDgOptOn(key) {
+    return readPref(key, "0") === "1";
+  }
+  function _dgGetHolePinEntry(rd, hIdx) {
+    const k = String(hIdx + 1);
+    rd.hole_pins = rd.hole_pins && typeof rd.hole_pins === "object" ? rd.hole_pins : {};
+    if (!rd.hole_pins[k] || !rd.hole_pins[k].positions) {
+      rd.hole_pins[k] = {
+        active: "A",
+        tee_lat: null, tee_lng: null,
+        positions: {
+          A: {
+            par: Number((rd.hole_pars && rd.hole_pars[hIdx]) || 3),
+            dist: Number((rd.hole_distances && rd.hole_distances[hIdx]) || 0),
+            note: (rd.hole_notes && rd.hole_notes[k]) || "",
+            lat: null, lng: null,
+          },
+        },
+      };
+    }
+    return rd.hole_pins[k];
+  }
+  function _dgSyncHoleFromActivePin(rd, hIdx) {
+    const k = String(hIdx + 1);
+    const pe = _dgGetHolePinEntry(rd, hIdx);
+    const pos = pe.positions[pe.active] || Object.values(pe.positions)[0];
+    if (!pos) return;
+    rd.hole_pars[hIdx] = Number(pos.par || 3);
+    rd.hole_distances = rd.hole_distances || Array(rd.holes_count).fill(0);
+    rd.hole_distances[hIdx] = Number(pos.dist || 0);
+    rd.hole_notes = rd.hole_notes || {};
+    if (pos.note) rd.hole_notes[k] = pos.note;
+    else delete rd.hole_notes[k];
+  }
+  function _dgSavePinToPreset(rd) {
+    if (rd.course_id == null) return false;
+    const arr = tbl("disc_golf_courses");
+    const c = arr.find((x) => String(x.id) === String(rd.course_id));
+    if (!c) return false;
+    c.holes_count = rd.holes_count;
+    c.layout = c.layout || rd.layout || `Main ${rd.holes_count}`;
+    c.is_active = 1;
+    c.hole_pars = rd.hole_pars.join(",");
+    c.course_par = rd.hole_pars.reduce((a, b) => a + Number(b || 3), 0);
+    if (rd.hole_distances && rd.hole_distances.some((x) => Number(x || 0) > 0)) c.hole_distances = rd.hole_distances.join(",");
+    if (rd.hole_labels && rd.hole_labels.some((l, i) => l && l !== String(i + 1))) c.hole_labels = rd.hole_labels.join(",");
+    if (rd.hole_notes) c.hole_notes_json = JSON.stringify(rd.hole_notes);
+    if (rd.hole_pins) c.hole_pins_json = JSON.stringify(rd.hole_pins);
+    if (!c.distance_unit) c.distance_unit = rd.distance_unit || "ft";
+    markDirty();
+    return true;
+  }
   function ensureDgGpsWatch() {
-    if (!isDevDgGpsEnabled() || !navigator.geolocation || _dgGpsWatchId !== null) return;
+    if (!isDgGpsActive() || !navigator.geolocation || _dgGpsWatchId !== null) return;
     try {
       _dgGpsWatchId = navigator.geolocation.watchPosition(
         (pos) => {
@@ -9910,12 +9968,20 @@
     const box = document.getElementById("dg-gps-live-readout");
     if (!rd || !box) return;
     if (!_dgLastPos) { box.innerHTML = `<span class="m-muted" style="font-size:12px">Acquiring GPS signal…</span>`; return; }
-    const pin = getDgCoursePins(rd.course_name, rd.layout)[String(rd.hole_idx + 1)];
-    const throwLine = _dgThrowStart
-      ? `<div class="m-muted" style="font-size:11.5px">Throw dist: <strong>${_haversineFeet(_dgThrowStart.lat, _dgThrowStart.lng, _dgLastPos.lat, _dgLastPos.lng).feet} ft</strong></div>`
+    const hIdx = Number(rd.hole_idx || 0);
+    const pe = _dgGetHolePinEntry(rd, hIdx);
+    const activePos = pe.positions[pe.active] || {};
+    const legacyPin = getDgCoursePins(rd.course_name, rd.layout)[String(hIdx + 1)];
+    const pin = (activePos.lat != null && activePos.lng != null) ? { lat: activePos.lat, lng: activePos.lng } : legacyPin;
+    const holeShots = (rd.shot_log || []).filter((s) => Number(s.hole) === hIdx + 1 && s.lat != null && s.lng != null);
+    const refStart = holeShots.length
+      ? { lat: holeShots[holeShots.length - 1].lat, lng: holeShots[holeShots.length - 1].lng, lbl: `Shot ${holeShots.length}` }
+      : (pe.tee_lat != null && pe.tee_lng != null ? { lat: pe.tee_lat, lng: pe.tee_lng, lbl: "Tee" } : (_dgThrowStart ? { ..._dgThrowStart, lbl: "Throw" } : null));
+    const throwLine = refStart
+      ? `<div class="m-muted" style="font-size:11.5px">From ${refStart.lbl}: <strong>${_haversineFeet(refStart.lat, refStart.lng, _dgLastPos.lat, _dgLastPos.lng).feet} ft</strong></div>`
       : "";
     if (!pin) {
-      box.innerHTML = `<div class="m-muted" style="font-size:12px">GPS ready (±${_dgLastPos.accFt} ft) • No basket pin mapped for Hole ${rd.hole_idx + 1} yet.</div>${throwLine}`;
+      box.innerHTML = `<div class="m-muted" style="font-size:12px">GPS ready (±${_dgLastPos.accFt} ft) • Pin <strong>${esc(pe.active)}</strong> not mapped yet — walk to basket &amp; tap <strong>🎯 Mark Pin ${esc(pe.active)}</strong>.</div>${throwLine}`;
       return;
     }
     const d = _haversineFeet(_dgLastPos.lat, _dgLastPos.lng, pin.lat, pin.lng);
@@ -9923,7 +9989,7 @@
     box.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
         <div>
-          <div class="dg-gps-dist">${d.feet} <span style="font-size:14px;font-weight:600;color:var(--text-sec)">ft (${Math.round(d.meters)} m)</span></div>
+          <div class="dg-gps-dist">${d.feet} <span style="font-size:14px;font-weight:600;color:var(--text-sec)">ft (${Math.round(d.meters)} m) to Pin ${esc(pe.active)}</span></div>
           <div class="m-muted" style="font-size:11px">Bearing ${brg}° • Accuracy ±${_dgLastPos.accFt} ft</div>
           ${throwLine}
         </div>
@@ -10058,6 +10124,8 @@
         const ls = c && c.hole_labels ? String(c.hole_labels).split(",").map((x) => x.trim()) : [];
         let hn = {};
         try { hn = c && c.hole_notes_json ? (typeof c.hole_notes_json === "string" ? JSON.parse(c.hole_notes_json) : c.hole_notes_json) : {}; } catch {}
+        let hpins = {};
+        try { hpins = c && c.hole_pins_json ? (typeof c.hole_pins_json === "string" ? JSON.parse(c.hole_pins_json) : c.hole_pins_json) : {}; } catch {}
         const holePars = Array.from({ length: hCnt }, (_, i) => ps[i] || 3);
         const holeDists = Array.from({ length: hCnt }, (_, i) => ds[i] || 0);
         const holeLabels = Array.from({ length: hCnt }, (_, i) => ls[i] || String(i + 1));
@@ -10079,6 +10147,9 @@
           hole_distances: holeDists,
           hole_labels: holeLabels,
           hole_notes: hn || {},
+          hole_pins: hpins || {},
+          shot_log: [],
+          play_mode: isDgOptOn("dg_opt_shot_tracking") ? "shots" : "classic",
           distance_unit: (c && c.distance_unit) || "ft",
           modified_from_preset: false,
           hole_idx: 0,
@@ -10122,8 +10193,19 @@
     const me = rd.players.find((p) => p.is_me) || rd.players[0];
     const meSt = statsForPlayer(me);
     const ranked = [...rd.players].map((p) => ({ name: p.name, is_me: p.is_me, ...statsForPlayer(p) })).sort((a, b) => a.rel - b.rel || a.total - b.total);
-    const gpsOn = isDevDgGpsEnabled();
-    const hasPin = Boolean(getDgCoursePins(rd.course_name, rd.layout)[String(hNum)]);
+    const gpsOn = isDgGpsActive();
+    const curPinEntry = _dgGetHolePinEntry(rd, hIdx);
+    const curPinKeys = Object.keys(curPinEntry.positions);
+    const curPinPos = curPinEntry.positions[curPinEntry.active] || {};
+    const hasPin = Boolean((curPinPos.lat != null && curPinPos.lng != null) || getDgCoursePins(rd.course_name, rd.layout)[String(hNum)]);
+    const bagDiscs = tbl("disc_golf_discs");
+    const holeShots = (rd.shot_log || []).filter((s) => Number(s.hole) === hNum);
+    const playMode = rd.play_mode || "classic";
+    const optWater = isDgOptOn("dg_opt_water_hazard");
+    const optAddStroke = isDgOptOn("dg_opt_add_stroke");
+    const optMulligan = isDgOptOn("dg_opt_mulligan");
+    const optProv = isDgOptOn("dg_opt_provisional");
+    const lastDisc = (rd.hole_discs && rd.hole_discs[String(hNum)]) || "";
     const body = _dgViewMode === "scorecard" ? `
       <div class="m-card" style="padding:10px">
         <div class="m-card-title"><span>📋 Live Scorecard</span><button type="button" class="m-btn sm" id="dgl-mode-play">← Hole ${hNum}</button></div>
@@ -10179,15 +10261,59 @@
       </div>
       ${gpsOn ? `
         <div class="m-card" style="padding:10px 12px;gap:8px;border-left:4px solid var(--blue)">
-          <div class="m-card-title"><span>📍 GPS Distance (Dev Beta)</span><span class="m-pill ${hasPin ? "green" : "neutral"}">${hasPin ? "Pin Mapped ✓" : "No Pin"}</span></div>
+          <div class="m-card-title"><span>📍 GPS • Pin ${esc(curPinEntry.active)}</span><span class="m-pill ${hasPin ? "green" : "neutral"}">${hasPin ? "Pin Mapped ✓" : "Tap to Map"}</span></div>
           <div id="dg-gps-live-readout"><span class="m-muted" style="font-size:12px">Acquiring GPS signal…</span></div>
-          <div class="m-btn-row" style="flex-wrap:wrap">
-            <button type="button" class="m-btn sm" id="dgl-save-pin">🎯 Save Basket GPS</button>
-            <button type="button" class="m-btn sm" id="dgl-mark-throw">${_dgThrowStart ? "↺ Reset Throw" : "📍 Mark Tee / Throw"}</button>
-            <button type="button" class="m-btn sm" id="dgl-imp-pins">⇪ Pin CSV</button>
+          <div class="m-btn-row" style="flex-wrap:wrap;gap:5px">
+            <button type="button" class="m-btn sm" id="dgl-save-pin">🎯 Mark Pin ${esc(curPinEntry.active)}</button>
+            <button type="button" class="m-btn sm" id="dgl-save-tee">🏁 Mark Tee</button>
+            <button type="button" class="m-btn sm" id="dgl-mark-throw">${_dgThrowStart ? "↺ Reset Dist" : "📏 Measure"}</button>
+            <button type="button" class="m-btn sm" id="dgl-rules-btn">⚙ Rules</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+            <span class="m-muted" style="font-size:10.5px">Rotating Pin:</span>
+            ${curPinKeys.map((pk) => `<button type="button" class="m-chip ${pk === curPinEntry.active ? "active" : ""}" style="min-height:24px;font-size:10.5px;padding:1px 8px" data-dgl-pin="${esc(pk)}">${esc(pk)}${curPinEntry.positions[pk].lat != null ? "📍" : ""}</button>`).join("")}
+            <button type="button" class="m-chip" style="min-height:24px;font-size:10.5px;padding:1px 8px" id="dgl-add-pin">+ Pin</button>
           </div>
         </div>
-      ` : ""}
+      ` : `<div class="m-btn-row"><button type="button" class="m-btn sm" id="dgl-rules-btn">⚙ Round Rules &amp; Mode</button></div>`}
+
+      <div class="m-card" style="padding:10px 12px;gap:8px;border-left:4px solid #10b981">
+        <div class="m-card-title">
+          <span>${playMode === "shots" ? "🎯 Shot-by-Shot Mode" : "📋 Classic UDisc Mode"}</span>
+          <div class="m-depth-toggle">
+            <button type="button" class="${playMode !== "shots" ? "active" : ""}" data-dgl-pmode="classic">Classic</button>
+            <button type="button" class="${playMode === "shots" ? "active" : ""}" data-dgl-pmode="shots">Shots</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <select class="m-select" id="dgl-disc-sel" style="flex:1;min-height:34px;font-size:12px">
+            <option value="">🥏 Link disc from My Bag (opt)…</option>
+            ${bagDiscs.map((d) => `<option value="${esc(d.name)}" ${lastDisc === d.name ? "selected" : ""}>${esc(d.name)}${d.disc_type ? ` (${esc(d.disc_type)})` : ""}</option>`).join("")}
+          </select>
+        </div>
+        ${playMode === "shots" ? `
+          <div class="m-btn-row" style="flex-wrap:wrap;gap:5px">
+            <button type="button" class="m-btn primary sm" id="dgl-log-shot" style="flex:2">📍 Log Shot #${holeShots.filter((s) => !s.is_mulligan).length + 1}</button>
+            <button type="button" class="m-btn sm" id="dgl-hole-out" style="flex:1">⛳ In Basket</button>
+          </div>
+          ${(optWater || optAddStroke || optMulligan || optProv) ? `<div class="m-btn-row" style="flex-wrap:wrap;gap:5px">
+            ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water (+1)</button>` : ""}
+            ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
+            ${optMulligan ? `<button type="button" class="m-btn sm" id="dgl-shot-mull">🔁 Mulligan</button>` : ""}
+            ${optProv ? `<button type="button" class="m-btn sm" id="dgl-shot-prov">❓ Provisional</button>` : ""}
+          </div>` : ""}
+          ${holeShots.length ? `<div style="display:flex;flex-direction:column;gap:4px">
+            ${holeShots.map((sh, si) => `<div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;padding:4px 7px;background:var(--surface-2);border-radius:7px">
+              <span><strong>#${sh.stroke || si + 1}</strong> ${esc(sh.lie || "Throw")}${sh.disc_name ? ` • 🥏 ${esc(sh.disc_name)}` : ""}${sh.dist_ft ? ` • <strong>${sh.dist_ft} ft</strong>` : ""}${sh.tag ? ` <span class="m-pill amber" style="font-size:9px">${esc(sh.tag)}</span>` : ""}</span>
+              <button type="button" class="m-btn danger sm" style="min-height:20px;padding:0 6px;font-size:10px" data-dgl-delshot="${si}">×</button>
+            </div>`).join("")}
+          </div>` : `<div class="m-muted" style="font-size:11px">Tap <strong>Log Shot</strong> each time you throw to record GPS landing spot, disc &amp; distance.</div>`}
+        ` : (optWater || optAddStroke || optMulligan) ? `<div class="m-btn-row" style="flex-wrap:wrap;gap:5px">
+          ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water (+1)</button>` : ""}
+          ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
+          ${optMulligan ? `<button type="button" class="m-btn sm" id="dgl-shot-mull">🔁 Mulligan</button>` : ""}
+        </div>` : ""}
+      </div>
       ${rd.players.map((p, pi) => {
         const sc = p.scores[hIdx];
         const shown = sc === null || sc === undefined ? hPar : sc;
@@ -10236,7 +10362,7 @@
   function bindDgLiveEvents() {
     const rd = getDgLiveRound();
     if (!rd) return;
-    if (isDevDgGpsEnabled()) _updateDgGpsCardDom();
+    if (isDgGpsActive()) _updateDgGpsCardDom();
     const vib = () => { try { if (navigator.vibrate) navigator.vibrate(10); } catch {} };
     const exBtn = document.getElementById("dgl-exit");
     if (exBtn) exBtn.onclick = () => { stopDgGpsWatch(); state.tab = "dg_rounds"; render(); };
@@ -10380,9 +10506,151 @@
     const spBtn = document.getElementById("dgl-save-pin");
     if (spBtn) spBtn.onclick = () => {
       if (!_dgLastPos) { toast("Waiting for GPS lock…", true); return; }
+      const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
+      pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), par: rd.hole_pars[rd.hole_idx] || 3, lat: _dgLastPos.lat, lng: _dgLastPos.lng };
       saveDgHolePin(rd.course_name, rd.layout, rd.hole_idx + 1, _dgLastPos.lat, _dgLastPos.lng);
-      toast(`Saved basket GPS for Hole ${rd.hole_idx + 1} (±${_dgLastPos.accFt} ft) 📍`);
+      _dgSavePinToPreset(rd);
+      saveDgLiveRound(rd);
+      toast(`Mapped Hole ${rd.hole_idx + 1} Pin ${pe.active} (±${_dgLastPos.accFt} ft) 📍`);
       render();
+    };
+    const stBtn = document.getElementById("dgl-save-tee");
+    if (stBtn) stBtn.onclick = () => {
+      if (!_dgLastPos) { toast("Waiting for GPS lock…", true); return; }
+      const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
+      pe.tee_lat = _dgLastPos.lat; pe.tee_lng = _dgLastPos.lng;
+      _dgSavePinToPreset(rd);
+      saveDgLiveRound(rd);
+      toast(`Mapped Hole ${rd.hole_idx + 1} Tee GPS (±${_dgLastPos.accFt} ft) 🏁`);
+      render();
+    };
+    document.querySelectorAll("[data-dgl-pin]").forEach((b) => {
+      b.onclick = () => {
+        const pk = b.dataset.dglPin;
+        const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
+        pe.active = pk;
+        _dgSyncHoleFromActivePin(rd, rd.hole_idx);
+        rd.modified_from_preset = true;
+        saveDgLiveRound(rd);
+        toast(`Hole ${rd.hole_idx + 1} switched to Pin ${pk} (Par ${rd.hole_pars[rd.hole_idx]})`);
+        render();
+      };
+    });
+    const apBtn = document.getElementById("dgl-add-pin");
+    if (apBtn) apBtn.onclick = () => {
+      const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
+      const existing = new Set(Object.keys(pe.positions));
+      const next = ["A", "B", "C", "D", "E", "F", "G"].find((l) => !existing.has(l)) || `P${existing.size + 1}`;
+      const nm = window.prompt("New pin position (e.g. B, C, D, E):", next);
+      if (!nm) return;
+      const pk = nm.trim().toUpperCase().slice(0, 8);
+      if (!pk) return;
+      pe.positions[pk] = { par: rd.hole_pars[rd.hole_idx] || 3, dist: (rd.hole_distances && rd.hole_distances[rd.hole_idx]) || 0, note: "", lat: null, lng: null };
+      pe.active = pk;
+      saveDgLiveRound(rd);
+      toast(`Added Pin ${pk} for Hole ${rd.hole_idx + 1}!`);
+      render();
+    };
+    document.querySelectorAll("[data-dgl-pmode]").forEach((b) => {
+      b.onclick = () => { rd.play_mode = b.dataset.dglPmode; saveDgLiveRound(rd); render(); };
+    });
+    const discSel = document.getElementById("dgl-disc-sel");
+    if (discSel) discSel.onchange = () => {
+      rd.hole_discs = rd.hole_discs || {};
+      rd.hole_discs[String(rd.hole_idx + 1)] = discSel.value;
+      saveDgLiveRound(rd);
+    };
+    const recordShot = (opts = {}) => {
+      const hNum = rd.hole_idx + 1;
+      rd.shot_log = rd.shot_log || [];
+      const me = rd.players.find((p) => p.is_me) || rd.players[0];
+      const prior = rd.shot_log.filter((s) => Number(s.hole) === hNum);
+      const prevGps = prior.slice().reverse().find((s) => s.lat != null && s.lng != null);
+      const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
+      const refLat = prevGps ? prevGps.lat : pe.tee_lat;
+      const refLng = prevGps ? prevGps.lng : pe.tee_lng;
+      const distFt = (_dgLastPos && refLat != null && refLng != null)
+        ? _haversineFeet(refLat, refLng, _dgLastPos.lat, _dgLastPos.lng).feet
+        : 0;
+      const countedPrior = prior.filter((s) => !s.is_mulligan).length;
+      const discNm = (document.getElementById("dgl-disc-sel") && document.getElementById("dgl-disc-sel").value) || (rd.hole_discs && rd.hole_discs[String(hNum)]) || "";
+      rd.shot_log.push({
+        hole: hNum,
+        stroke: opts.is_mulligan ? countedPrior : countedPrior + 1,
+        disc_name: discNm,
+        lie: opts.lie || (countedPrior === 0 ? "Tee Shot" : "Shot"),
+        tag: opts.tag || "",
+        is_mulligan: Boolean(opts.is_mulligan),
+        penalty: Number(opts.penalty || 0),
+        lat: _dgLastPos ? _dgLastPos.lat : null,
+        lng: _dgLastPos ? _dgLastPos.lng : null,
+        dist_ft: distFt,
+        ts: new Date().toISOString(),
+      });
+      if (!opts.is_mulligan) {
+        const totalForHole = rd.shot_log.filter((s) => Number(s.hole) === hNum && !s.is_mulligan).reduce((acc, s) => acc + 1 + Number(s.penalty || 0), 0);
+        me.scores[rd.hole_idx] = Math.max(1, totalForHole);
+      }
+      vib(); saveDgLiveRound(rd);
+      toast(opts.toastMsg || `Shot #${countedPrior + 1} logged${distFt ? ` (${distFt} ft)` : ""}!`);
+      render();
+    };
+    const logShotBtn = document.getElementById("dgl-log-shot");
+    if (logShotBtn) logShotBtn.onclick = () => recordShot({});
+    const holeOutBtn = document.getElementById("dgl-hole-out");
+    if (holeOutBtn) holeOutBtn.onclick = () => recordShot({ lie: "In Basket ✓", toastMsg: `⛳ Holed out Hole ${rd.hole_idx + 1}!` });
+    const watBtn = document.getElementById("dgl-shot-water");
+    if (watBtn) watBtn.onclick = () => recordShot({ lie: "Water Hazard", tag: "Water +1", penalty: 1, toastMsg: "🌊 Water hazard (+1 penalty)" });
+    const penBtn = document.getElementById("dgl-shot-pen");
+    if (penBtn) penBtn.onclick = () => {
+      const me = rd.players.find((p) => p.is_me) || rd.players[0];
+      const cur = me.scores[rd.hole_idx];
+      me.scores[rd.hole_idx] = (cur == null ? Number(rd.hole_pars[rd.hole_idx] || 3) : cur) + 1;
+      me.obs = me.obs || Array(rd.holes_count).fill(0);
+      me.obs[rd.hole_idx] = Number(me.obs[rd.hole_idx] || 0) + 1;
+      vib(); saveDgLiveRound(rd); toast("➕ Added +1 penalty stroke"); render();
+    };
+    const mullBtn = document.getElementById("dgl-shot-mull");
+    if (mullBtn) mullBtn.onclick = () => recordShot({ lie: "Mulligan", tag: "Mulligan", is_mulligan: true, toastMsg: "🔁 Mulligan logged (no penalty)" });
+    const provBtn = document.getElementById("dgl-shot-prov");
+    if (provBtn) provBtn.onclick = () => recordShot({ lie: "Provisional", tag: "Provisional", is_mulligan: true, toastMsg: "❓ Provisional throw logged" });
+    document.querySelectorAll("[data-dgl-delshot]").forEach((b) => {
+      b.onclick = () => {
+        const hNum = rd.hole_idx + 1;
+        const idxInHole = Number(b.dataset.dglDelshot);
+        let seen = -1;
+        rd.shot_log = (rd.shot_log || []).filter((s) => {
+          if (Number(s.hole) !== hNum) return true;
+          seen += 1;
+          return seen !== idxInHole;
+        });
+        saveDgLiveRound(rd); render();
+      };
+    });
+    const rulesBtn = document.getElementById("dgl-rules-btn");
+    if (rulesBtn) rulesBtn.onclick = () => {
+      openSheet(`
+        <h3>⚙ Disc Golf Rules &amp; GPS</h3>
+        <div class="m-muted" style="font-size:12px">Optional actions are <strong>OFF by default</strong>. Toggle what your group uses:</div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+          <label class="m-toggle-row"><input type="checkbox" id="dgr-gps" ${isDgGpsActive() ? "checked" : ""} /><span>📍 Live GPS Pin &amp; Shot Distance</span></label>
+          <label class="m-toggle-row"><input type="checkbox" id="dgr-shots" ${isDgOptOn("dg_opt_shot_tracking") ? "checked" : ""} /><span>🎯 Default New Rounds to Shot-by-Shot</span></label>
+          <label class="m-toggle-row"><input type="checkbox" id="dgr-water" ${isDgOptOn("dg_opt_water_hazard") ? "checked" : ""} /><span>🌊 Water Hazard (+1 stroke)</span></label>
+          <label class="m-toggle-row"><input type="checkbox" id="dgr-pen" ${isDgOptOn("dg_opt_add_stroke") ? "checked" : ""} /><span>➕ Add Penalty Stroke</span></label>
+          <label class="m-toggle-row"><input type="checkbox" id="dgr-mull" ${isDgOptOn("dg_opt_mulligan") ? "checked" : ""} /><span>🔁 Mulligan (Free Re-Throw)</span></label>
+          <label class="m-toggle-row"><input type="checkbox" id="dgr-prov" ${isDgOptOn("dg_opt_provisional") ? "checked" : ""} /><span>❓ Provisional Throw</span></label>
+        </div>
+        <button type="button" class="m-btn primary" id="dgr-done" style="margin-top:10px">Done</button>
+      `);
+      document.getElementById("dgr-done").onclick = () => {
+        savePref("dg_gps_enabled", document.getElementById("dgr-gps").checked ? "1" : "0");
+        savePref("dg_opt_shot_tracking", document.getElementById("dgr-shots").checked ? "1" : "0");
+        savePref("dg_opt_water_hazard", document.getElementById("dgr-water").checked ? "1" : "0");
+        savePref("dg_opt_add_stroke", document.getElementById("dgr-pen").checked ? "1" : "0");
+        savePref("dg_opt_mulligan", document.getElementById("dgr-mull").checked ? "1" : "0");
+        savePref("dg_opt_provisional", document.getElementById("dgr-prov").checked ? "1" : "0");
+        closeSheet(); toast("Round rules updated!"); render();
+      };
     };
     const mtThrow = document.getElementById("dgl-mark-throw");
     if (mtThrow) mtThrow.onclick = () => {
@@ -10423,6 +10691,8 @@
         course_par: parTot,
         par: parTot,
         hole_pars: rd.hole_pars.join(","),
+        shot_log_json: JSON.stringify(rd.shot_log || []),
+        active_pins_json: JSON.stringify(Object.fromEntries(Object.entries(rd.hole_pins || {}).map(([k, v]) => [k, v.active]))),
         score: meTot,
         total_score: meTot,
         weather: "",
@@ -13751,7 +14021,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.28",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.29",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
