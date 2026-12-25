@@ -23,6 +23,22 @@ _STOP_EVENT = threading.Event()
 _LAST_TICK_AT = ""
 _LAST_TICK_ERROR = ""
 _LAST_SENT_COUNT = 0
+_LAST_FAILED_COUNT = 0
+_LAST_PUSH_ERROR = ""
+
+_CATEGORY_TAB_MAP = {
+    "checkin": "checkin",
+    "meds": "meds",
+    "bills": "bills",
+    "reminders": "tasks",
+    "school": "school",
+    "shifts": "work",
+    "gig": "work",
+    "routines": "routines",
+    "workouts": "workouts",
+    "shopping": "shopping",
+    "appointments": "more",
+}
 
 
 def get_scheduler_meta() -> dict[str, Any]:
@@ -31,6 +47,8 @@ def get_scheduler_meta() -> dict[str, Any]:
         "last_tick_at": _LAST_TICK_AT,
         "last_tick_error": _LAST_TICK_ERROR,
         "last_sent_count": _LAST_SENT_COUNT,
+        "last_failed_count": _LAST_FAILED_COUNT,
+        "last_push_error": _LAST_PUSH_ERROR,
     }
 
 
@@ -41,14 +59,18 @@ def _js_weekday_to_iso_mon0(py_weekday: int) -> int:
 
 def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
     """Evaluate all enabled push_schedules once and dispatch due pings."""
-    global _LAST_TICK_AT, _LAST_TICK_ERROR, _LAST_SENT_COUNT
+    global _LAST_TICK_AT, _LAST_TICK_ERROR, _LAST_SENT_COUNT, _LAST_FAILED_COUNT, _LAST_PUSH_ERROR
     if now_utc is None:
         now_utc = dt.datetime.now(dt.timezone.utc)
     _LAST_TICK_AT = now_utc.isoformat(timespec="seconds")
     if not webpush_mod.is_installed():
         _LAST_SENT_COUNT = 0
+        _LAST_FAILED_COUNT = 0
+        _LAST_PUSH_ERROR = "pywebpush not installed on server"
         return 0
     sent_total = 0
+    failed_total = 0
+    last_err = ""
     try:
         conn = store.connect()
         try:
@@ -84,10 +106,20 @@ def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
                 # tz_offset_min follows JS Date.getTimezoneOffset() (UTC - local, e.g. Denver MST = +420)
                 local_dt = now_utc - dt.timedelta(minutes=tz_off_min)
                 local_date = local_dt.date().isoformat()
-                local_hhmm = local_dt.strftime("%H:%M")
-                if str(row.get("hhmm") or "").strip() != local_hhmm:
-                    continue
                 if str(row.get("last_sent_local_date") or "") == local_date:
+                    continue
+                target_hhmm = str(row.get("hhmm") or "").strip()
+                if len(target_hhmm) != 5 or target_hhmm[2] != ":":
+                    continue
+                try:
+                    t_h, t_m = int(target_hhmm[:2]), int(target_hhmm[3:5])
+                except ValueError:
+                    continue
+                # Fire inside a 5-minute grace window so a brief restart/lag never drops a reminder
+                cur_mins = local_dt.hour * 60 + local_dt.minute
+                tgt_mins = t_h * 60 + t_m
+                delta_mins = cur_mins - tgt_mins
+                if delta_mins < 0 or delta_mins > 5:
                     continue
                 try:
                     days = json.loads(row.get("days_json") or "[]")
@@ -99,29 +131,40 @@ def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
                 if days and js_day not in [int(x) for x in days if str(x).isdigit()]:
                     continue
 
+                cat = str(row.get("category") or "rem").strip().lower()
+                tab = _CATEGORY_TAB_MAP.get(cat, "today")
                 payload = {
                     "title": str(row.get("label") or "LifeLedger Reminder")[:80],
                     "body": str(row.get("body") or "Tap to open LifeLedger.")[:200],
-                    "tab": "checkin" if row.get("category") in ("checkin", "gig", "bills") else ("meds" if row.get("category") == "meds" else "today"),
-                    "url": "/m/#tab=checkin",
-                    "tag": f"ll-sched-{row.get('category') or 'rem'}",
+                    "tab": tab,
+                    "url": f"/m/#tab={tab}",
+                    "tag": f"ll-sched-{cat}",
                     "renotify": True,
                 }
                 res = webpush_mod.send_push_to_user(conn, store.data_dir, uid, payload, max_payload_bytes=max_bytes)
                 sent_n = int(res.get("sent") or 0)
                 fail_n = int(res.get("failed") or 0)
                 wire_b = int(res.get("wire_bytes") or 0)
+                if res.get("last_error"):
+                    last_err = str(res.get("last_error"))[:200]
                 store.record_push_usage(conn, uid, sent_n, fail_n, wire_b, day_utc=day_utc)
-                conn.execute(
-                    "UPDATE push_schedules SET last_sent_local_date = ? WHERE id = ?",
-                    (local_date, int(row["id"])),
-                )
+                # Mark sent for today on success or if user has no active subscriptions (avoids retry storm)
+                if sent_n > 0 or fail_n == 0:
+                    conn.execute(
+                        "UPDATE push_schedules SET last_sent_local_date = ? WHERE id = ?",
+                        (local_date, int(row["id"])),
+                    )
                 if sent_n > 0:
                     sent_total += sent_n
                     global_sent_today += sent_n
                     usage_today[uid] = usage_today.get(uid, 0) + sent_n
+                if fail_n > 0:
+                    failed_total += fail_n
             _LAST_TICK_ERROR = ""
             _LAST_SENT_COUNT = sent_total
+            _LAST_FAILED_COUNT = failed_total
+            if last_err:
+                _LAST_PUSH_ERROR = last_err
         finally:
             conn.close()
     except Exception as exc:

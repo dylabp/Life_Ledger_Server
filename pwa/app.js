@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.2";
+  const PWA_VERSION = "7.10.3";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4429,8 +4429,9 @@
       savePref("notif_bg_mode", "webpush");
       savePref("notif_prompt_dismissed", "1");
       if (!silent) {
-        toast("Closed-app iOS Web Push enabled! Sending real test push… 🔔");
+        toast("Closed-app Web Push enabled! Sending real test push… 🔔");
         render();
+        setTimeout(() => { testMobileWebPush(); }, 400);
       }
       return true;
     } catch (err) {
@@ -4465,9 +4466,13 @@
   function buildMobilePushSchedules(includeTitles) {
     const tzOff = new Date().getTimezoneOffset();
     const out = [];
+    const seen = new Set();
     const add = (label, body, category, hhmm, days) => {
       const t = String(hhmm || "").trim().slice(0, 5);
-      if (t.length !== 5 || t[2] !== ":") return;
+      if (!/^\d{2}:\d{2}$/.test(t)) return;
+      const key = `${category}|${t}|${label}`;
+      if (seen.has(key)) return;
+      seen.add(key);
       out.push({
         label: String(label).slice(0, 80),
         body: String(body).slice(0, 180),
@@ -4478,31 +4483,94 @@
         enabled: true,
       });
     };
-    if (readPref("notif_checkin", "1") === "1") {
-      add(
-        includeTitles ? "Daily Check-In Reminder" : "LifeLedger Check-In",
-        includeTitles ? "Review meds, bills, shifts & daily check-in." : "Open LifeLedger for your scheduled check-in.",
-        "checkin",
-        readPref("checkin_time", "20:00"),
-        [0, 1, 2, 3, 4, 5, 6]
-      );
-    }
+    const td = todayISO();
+    const leadDays = Math.max(0, Number(readPref("notif_bills_lead_days", "1")));
+    const billCut = new Date(); billCut.setDate(billCut.getDate() + leadDays);
+    const billCutIso = billCut.toISOString().slice(0, 10);
+
+    // 1. Medications (highest priority)
     if (readPref("notif_meds", "1") === "1") {
       tbl("medications").filter((m) => Number(m.is_active ?? m.active ?? 1) !== 0).forEach((m) => {
         const slots = getMedSlots(m);
         slots.forEach((sl) => {
-          if (/^\d{2}:\d{2}$/.test(String(sl))) {
+          const pad = String(sl || "").trim();
+          const hhmm = pad.length === 4 ? "0" + pad : pad;
+          if (/^\d{2}:\d{2}$/.test(hhmm)) {
             add(
               includeTitles ? `Take ${m.name}` : "Medication Reminder",
               includeTitles ? `${getMedDosageText(m) || "Scheduled dose"}` : "Time for a scheduled medication.",
               "meds",
-              sl,
+              hhmm,
               [0, 1, 2, 3, 4, 5, 6]
             );
           }
         });
       });
     }
+    // 2. Daily Check-In
+    if (readPref("notif_checkin", "1") === "1") {
+      add(
+        includeTitles ? "Daily Check-In Reminder" : "LifeLedger Check-In",
+        includeTitles ? "Review meds, bills, shifts & daily check-in." : "Open LifeLedger for your scheduled check-in.",
+        "checkin",
+        getCiSetting("checkin_reminder_time", readPref("checkin_time", "20:00")),
+        [0, 1, 2, 3, 4, 5, 6]
+      );
+    }
+    // 3. Upcoming Bills & Subscriptions due soon
+    if (readPref("notif_bills", "1") === "1") {
+      const dueB = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.active !== 0 && s.next_due_date && s.next_due_date <= billCutIso);
+      if (dueB.length) {
+        add(
+          includeTitles ? `${dueB.length} Bill${dueB.length === 1 ? "" : "s"} Due Soon` : "Bills Due Reminder",
+          includeTitles ? dueB.slice(0, 2).map((b) => b.name || b.title || "Bill").join(", ") : "Open LifeLedger to check upcoming bills.",
+          "bills",
+          "09:30",
+          [0, 1, 2, 3, 4, 5, 6]
+        );
+      }
+    }
+    // 4. Reminders & Tasks due today/overdue
+    if (readPref("notif_reminders", "1") === "1") {
+      const dueR = tbl("reminders").filter((r) => !Number(r.is_completed) && r.due_date && String(r.due_date).slice(0, 10) <= td);
+      if (dueR.length) {
+        add(
+          includeTitles ? `${dueR.length} Reminder${dueR.length === 1 ? "" : "s"} Due` : "Reminders Due",
+          includeTitles ? dueR.slice(0, 2).map((r) => r.title || "Task").join(", ") : "You have open reminders due today.",
+          "reminders",
+          "09:00",
+          [0, 1, 2, 3, 4, 5, 6]
+        );
+      }
+    }
+    // 5. School Assignments due soon
+    if (readPref("notif_school", "1") === "1") {
+      const sLead = Math.max(0, Number(readPref("notif_school_lead_days", "1")));
+      const sCut = new Date(); sCut.setDate(sCut.getDate() + sLead);
+      const sCutIso = sCut.toISOString().slice(0, 10);
+      const dueA = tbl("assignments").filter((a) => !["completed", "done", "submitted", "graded"].includes(String(a.status || "").toLowerCase()) && a.due_date && String(a.due_date).slice(0, 10) <= sCutIso);
+      if (dueA.length) {
+        add(
+          includeTitles ? `${dueA.length} Assignment${dueA.length === 1 ? "" : "s"} Due` : "School Reminder",
+          includeTitles ? dueA.slice(0, 2).map((a) => a.title || "Assignment").join(", ") : "Check upcoming school assignments.",
+          "school",
+          "10:00",
+          [0, 1, 2, 3, 4, 5, 6]
+        );
+      }
+    }
+    // 6. Work Shifts
+    const shiftsToday = tbl("work_shifts").filter((s) => String(s.date || "").slice(0, 10) === td && s.start_time);
+    if (shiftsToday.length) {
+      add(
+        includeTitles ? `Shift Today: ${shiftsToday[0].job_name || "Work"}` : "Work Shift Reminder",
+        includeTitles ? `Starts at ${shiftsToday[0].start_time}` : "You have a scheduled shift today.",
+        "shifts",
+        "07:30",
+        [0, 1, 2, 3, 4, 5, 6]
+      );
+    }
+    // 7. Gig Work Platforms
     if (readPref("notif_gig", "1") === "1") {
       getMobileGigPlatforms().filter((g) => g.enabled).forEach((g) => {
         const days = g.schedule === "daily" ? [0, 1, 2, 3, 4, 5, 6]
@@ -4517,30 +4585,47 @@
         );
       });
     }
-    return out;
+    // 8. Daily Routines / Workouts / Shopping
+    if (readPref("notif_routines", "1") === "1" && tbl("routines").some((r) => r.is_active !== 0)) {
+      add("Daily Routines", "Open LifeLedger to check off today's routines.", "routines", readPref("notif_routines_time", "18:30"), [0, 1, 2, 3, 4, 5, 6]);
+    }
+    if (readPref("notif_workouts", "0") === "1") {
+      add("Workout Reminder", "Ready to log today's workout or run?", "workouts", readPref("notif_workouts_time", "17:30"), [0, 1, 2, 3, 4, 5, 6]);
+    }
+    if (readPref("notif_shopping", "0") === "1" && tbl("shopping_items").some((i) => !Number(i.is_checked || i.checked))) {
+      add("Shopping List", "You have unchecked items waiting on your list.", "shopping", "17:00", [0, 1, 2, 3, 4, 5, 6]);
+    }
+    return out.slice(0, 20);
   }
 
-  async function syncMobilePushSchedulesToServer() {
+  let _lastPushSchedSig = "";
+  async function syncMobilePushSchedulesToServer({ silent = false } = {}) {
     if (!state.auth || !state.auth.token) {
-      toast("Sign in to your sync server first.", true);
+      if (!silent) toast("Sign in to your sync server first.", true);
       return;
     }
     if (readPref("push_locked_broadcast_enabled", "0") !== "1") {
-      await clearMobilePushSchedulesFromServer();
+      if (!silent) await clearMobilePushSchedulesFromServer();
       return;
     }
     const incTitles = readPref("push_locked_broadcast_titles", "0") === "1";
     const schedules = buildMobilePushSchedules(incTitles);
+    const sig = JSON.stringify(schedules);
+    if (silent && sig === _lastPushSchedSig) return;
     try {
       const res = await api("/sync/v1/push/schedules", {
         method: "PUT",
         body: JSON.stringify({ schedules }),
       });
-      const lim = (res && res.limits && res.limits.push_max_schedules_per_user) || 20;
-      toast(`Synced ${(res.schedules || []).length}/${lim} locked-screen ping(s) to server ✓`);
-      render();
+      _lastPushSchedSig = sig;
+      state.lastPushScheduleCount = (res.schedules || []).length;
+      if (!silent) {
+        const lim = (res && res.limits && res.limits.push_max_schedules_per_user) || 20;
+        toast(`Synced ${state.lastPushScheduleCount}/${lim} locked-screen ping(s) to server ✓`);
+        render();
+      }
     } catch (err) {
-      toast((err && err.message) || "Could not sync push schedule.", true);
+      if (!silent) toast((err && err.message) || "Could not sync push schedule.", true);
     }
   }
 
@@ -4759,10 +4844,11 @@
       tbl("medications").filter((m) => m.active !== 0 && m.is_active !== 0 && isMedDueToday(m)).forEach((m) => {
         const done = mLogsToday.some((l) => medLogMatches(l, m.id) && (l.status === "taken" || l.status === "skipped"));
         if (done) return;
-        const times = String(m.times_of_day || "").split(",").map((s) => s.trim()).filter((s) => /^\d{1,2}:\d{2}$/.test(s));
-        times.forEach((tm) => {
-          const padTm = tm.length === 4 ? "0" + tm : tm;
-          dispatch(`med_${m.id}_${padTm}`, padTm, `💊 Med Check-In: ${m.name}`, `${m.dosage_display || m.dosage || "Scheduled dose"} due at ${padTm}`, canRepeat, "meds", "checkin");
+        const slots = getMedSlots(m);
+        slots.forEach((tm) => {
+          const padTm = String(tm || "").trim().length === 4 ? "0" + String(tm).trim() : String(tm || "").trim();
+          if (!/^\d{2}:\d{2}$/.test(padTm)) return;
+          dispatch(`med_${m.id}_${padTm}`, padTm, `💊 Med Check-In: ${m.name}`, `${getMedDosageText(m) || m.dosage_display || m.dosage || "Scheduled dose"} due at ${padTm}`, canRepeat, "meds", "meds");
         });
       });
     }
@@ -4792,8 +4878,16 @@
     if (!fCfg.essentialsOnly && readPref("notif_school", "1") === "1") {
       const sLead = Number(readPref("notif_school_lead_days", "1"));
       const sCut = new Date(); sCut.setDate(sCut.getDate() + sLead); const sCutIso = sCut.toISOString().slice(0, 10);
-      const dueA = tbl("assignments").filter((a) => a.status !== "completed" && a.due_date && String(a.due_date).slice(0, 10) <= sCutIso);
+      const dueA = tbl("assignments").filter((a) => !["completed", "done", "submitted", "graded"].includes(String(a.status || "").toLowerCase()) && a.due_date && String(a.due_date).slice(0, 10) <= sCutIso);
       if (dueA.length) dispatch("school_lead", "10:00", `🎓 ${dueA.length} Assignment${dueA.length === 1 ? "" : "s"} Due`, dueA.slice(0, 2).map((a) => a.title).join(", "), false, "school", "school");
+    }
+    if (!fCfg.essentialsOnly && readPref("notif_reminders", "1") === "1") {
+      const dueR = tbl("reminders").filter((r) => !Number(r.is_completed) && r.due_date && String(r.due_date).slice(0, 10) <= td);
+      if (dueR.length) dispatch("reminders_daily", "09:00", `☑ ${dueR.length} Reminder${dueR.length === 1 ? "" : "s"} Due`, dueR.slice(0, 2).map((r) => r.title || "Reminder").join(", "), canRepeat, "reminders", "tasks");
+    }
+    if (!fCfg.essentialsOnly) {
+      const shiftsToday = tbl("work_shifts").filter((s) => String(s.date || "").slice(0, 10) === td && s.start_time);
+      if (shiftsToday.length) dispatch("shift_today", "07:30", `⏰ Shift Today: ${shiftsToday[0].job_name || "Work"}`, `Starts at ${shiftsToday[0].start_time}${shiftsToday[0].end_time ? "–" + shiftsToday[0].end_time : ""}`, false, "shifts", "work");
     }
     if (digestMode && digestItems.length) {
       maybeFire("digest_daily", "18:00", `📋 Daily Digest (${digestItems.length})`, digestItems.slice(0, 3).join(" • "), false, { category: "digest", nav: "checkin" });
@@ -11609,6 +11703,13 @@
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>🌙 Closed-App iOS Push (VAPID Web Push)</span><span class="m-pill ${state.webPushSubscribed ? "green" : (state.webPushStatus && state.webPushStatus.ready) ? "blue" : "amber"}">${state.webPushSubscribed ? "LIVE" : (state.webPushStatus && state.webPushStatus.ready) ? "Ready" : (state.webPushStatus && !state.webPushStatus.installed) ? "Server Setup" : "Check"}</span></div>
+          <div style="display:flex;flex-direction:column;gap:4px;font-size:11.5px;background:var(--m-bg-2, rgba(255,255,255,0.04));border-radius:9px;padding:8px 10px">
+            <div>1. OS Permission: <strong>${("Notification" in window) ? esc(Notification.permission) : "unavailable"}</strong></div>
+            <div>2. Home Screen PWA: <strong>${(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone ? "Standalone ✓" : "Browser Tab (iOS requires Share → Add to Home Screen)"}</strong></div>
+            <div>3. Server <code>pywebpush</code>: <strong>${!state.webPushStatus ? "Tap Check Server" : state.webPushStatus.ready ? "Ready ✓" : state.webPushStatus.installed ? "Key Error" : "Missing — install in Server Deps"}</strong></div>
+            <div>4. This Device: <strong>${state.webPushSubscribed ? "Subscribed ✓" : "Not subscribed yet"}</strong></div>
+            <div>5. Locked-Screen Schedule: <strong>${readPref("push_locked_broadcast_enabled", "0") === "1" ? `ON (${state.lastPushScheduleCount != null ? state.lastPushScheduleCount : buildMobilePushSchedules(readPref("push_locked_broadcast_titles", "0") === "1").length} ping(s))` : "OFF (closed-app reminders won't fire until ON)"}</strong></div>
+          </div>
           <div class="m-row-sub">${
             state.webPushSubscribed
               ? "This device is subscribed to zero-knowledge <strong>W3C Web Push (APNs/FCM)</strong> — server alerts wake your iPhone Lock Screen even when LifeLedger is completely closed!"
@@ -16345,8 +16446,11 @@
       if (t.id === "chk-m-push-locked-bcast") {
         const on = Boolean(t.checked);
         savePref("push_locked_broadcast_enabled", on ? "1" : "0");
-        if (on) { toast("Locked-screen broadcast ON — tap Sync Schedule to upload times."); }
-        else { clearMobilePushSchedulesFromServer(); }
+        if (on) {
+          syncMobilePushSchedulesToServer();
+        } else {
+          clearMobilePushSchedulesFromServer();
+        }
         render();
         return;
       }
@@ -17379,6 +17483,9 @@
           checkScheduledMobileReminders();
           const prev = state.connState;
           await fetchHealth();
+          if (navigator.onLine && state.auth && state.auth.token) {
+            pollServerNotifications().catch(() => {});
+          }
           if (state.connState !== prev) safeBgRender();
         }
       }, 45000);
@@ -17408,7 +17515,7 @@
           setTimeout(() => checkScheduledMobileReminders(), 1200);
           if (navigator.onLine) {
             hydrateMailCacheFromIdb().catch(() => {});
-            pullLatestFromServer({ silent: true }); fetchDevices(); pollServerNotifications(); refreshMobileAuthRole(); fetchWebPushStatus({ autoSync: true });
+            pullLatestFromServer({ silent: true }).then(() => { syncMobilePushSchedulesToServer({ silent: true }); }).catch(() => {}); fetchDevices(); pollServerNotifications(); refreshMobileAuthRole(); fetchWebPushStatus({ autoSync: true }).then(() => { syncMobilePushSchedulesToServer({ silent: true }); });
             if (state.serverHealth && state.serverHealth.pwa_version && state.serverHealth.pwa_version !== PWA_VERSION) {
               state.updateAvailable = true;
               render();
