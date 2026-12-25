@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.17",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.17 — Bundle Mobile PWA v7.10.9",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.9 paired with Finance_manager v7.10.9 (permanent sample_data/ removal across updates).",
+        ],
+    },
+    {
         "version": "5.7.16",
         "date": "2026-12-25",
         "channel": "release",
