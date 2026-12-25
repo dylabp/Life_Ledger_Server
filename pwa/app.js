@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.9.6";
+  const PWA_VERSION = "7.9.7";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -10833,7 +10833,7 @@
       { id: "iface_wiz", attr: 'id="btn-redo-iface-setup"', ico: "🧭", title: "Full Mobile Setup Wizard", sub: "Re-pick layout, sidebar, theme & features (keeps all data)", kws: "redo reset interface setup wizard onboarding preset start over layout theme" },
       { id: "focus", attr: 'data-more-sub="focus"', ico: "📐", title: "Layouts, Sidebars & Bottom Tabs", sub: `${curPreset.label} • Bottom bar, sidebars & hide tabs`, kws: "preset focus layout tabs bottom bar sidebar left right drawer hub launcher reorder hide finance disc golf running health workout everyday essentials all-around fitness mode" },
       { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance & Themes", sub: `${THEMES.length} themes (Light & Dark), card styles & text size`, kws: "mobile layout phone formatting clutter roomy dense clean theme color palette dark light obsidian emerald tokyo sunset mono robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox midnight text size font radius corners gap pad gradient wallpaper pattern custom css layout studio save theme" },
-      { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors & more", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors duplicates bills fees quick pay bank links gig spark wrapped courses people" },
+      { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
       { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account, Sync & Security", sub: sAdv ? "Sync, Face ID, 2FA, devices & backup" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup" },
       { id: "mydata", attr: 'data-m-tab="mydata"', ico: "💽", title: "My Data & Storage", sub: "Breakdown, cache locations, backups & cloud quota", kws: "my data storage indexeddb localstorage cache backups quota space breakdown" },
@@ -10933,6 +10933,11 @@
 
         <div class="m-an-subhdr" style="margin:10px 4px 4px">Highlights &amp; Activities</div>
         <div class="m-menu-group">
+          <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">✨</span>
+            <span class="m-menu-main"><div class="m-menu-title">Always Show Year Wrapped</div><div class="m-menu-sub">Preview anytime outside Dec 1 – Jan 15</div></span>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-wrapped-force" ${readPref("dev_wrapped_force_enabled", "0") === "1" ? "checked" : ""} /></label>
+          </div>
           ${wrShow ? `<button type="button" class="m-menu-row" data-more-sub="wrapped">
             <span class="m-menu-ico">✨</span>
             <span class="m-menu-main"><div class="m-menu-title">${window.LifeLedgerWrapped.getActiveYear()} Year Wrapped</div><div class="m-menu-sub">Spotify Wrapped / Apple Music Replay style story</div></span>
@@ -10978,11 +10983,6 @@
             <span class="m-menu-ico">🔐</span>
             <span class="m-menu-main"><div class="m-menu-title">Legacy Safe &amp; Vault</div><div class="m-menu-sub">OFF by default — data preserved. Use File Cabinet instead (Passwords stays ON).</div></span>
             <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-legacy-vault" ${isDevLegacyVaultEnabled() ? "checked" : ""} /></label>
-          </div>
-          <div class="m-menu-row" style="cursor:default">
-            <span class="m-menu-ico">✨</span>
-            <span class="m-menu-main"><div class="m-menu-title">Force-Show Year Wrapped</div><div class="m-menu-sub">Preview anytime outside Dec 1 – Jan 15</div></span>
-            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-wrapped-force" ${readPref("dev_wrapped_force_enabled", "0") === "1" ? "checked" : ""} /></label>
           </div>
           <button type="button" class="m-menu-row" id="btn-m-dev-sheet">
             <span class="m-menu-ico">🔬</span>
@@ -15702,7 +15702,7 @@
       if (target.closest("#btn-m-exp-loan-toggle")) {
         const next = readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "0" : "1";
         savePref("exp_auto_loan_payment_enabled", next);
-        toast(next === "1" ? "Experimental Auto Loan Payments: ON" : "Auto Loan Payments: OFF");
+        toast(next === "1" ? "Auto-Recognize Loan Payments: ON" : "Auto-Recognize Loan Payments: OFF");
         render();
         return;
       }
