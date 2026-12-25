@@ -682,3 +682,49 @@ html[data-srv-bg="aurora_mesh"] body {
   border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   padding-top: 6px;
 }
+
+/* Polished Server Updater Simple / Advanced Mode */
+.upd-mode-seg {
+  display: inline-flex;
+  background: var(--surface-2, rgba(148, 163, 184, 0.12));
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+.upd-mode-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted, #94a3b8);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.upd-mode-btn.active {
+  background: var(--surface, #1e293b);
+  color: var(--text, #f8fafc);
+}
+.upd-simple-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
+  background: var(--surface-2, rgba(148, 163, 184, 0.08));
+}
+.upd-simple-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.upd-advanced-wrap {
+  margin-top: 12px;
+}

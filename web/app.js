@@ -432,6 +432,28 @@
     el("upd-git-guide").classList.toggle("hidden", Boolean(u.git_available));
     el("btn-upd-git-clean").classList.toggle("hidden", !(u.is_git_repo && u.dirty));
 
+    const heroPill = el("upd-hero-pill");
+    const simpleSum = el("upd-simple-summary");
+    const simpleApply = el("btn-upd-simple-apply");
+    if (heroPill) {
+      if (u.fetch_error) { heroPill.className = "badge badge-red"; heroPill.textContent = "Error"; }
+      else if (u.update_available) { heroPill.className = "badge badge-amber"; heroPill.textContent = "Update Ready"; }
+      else { heroPill.className = "badge badge-green"; heroPill.textContent = "Up to Date ✓"; }
+    }
+    if (simpleSum) {
+      const brLabel = u.branch || u.default_branch || "master";
+      if (u.update_available) {
+        simpleSum.textContent = "Update available on " + brLabel + (u.tip_subject ? " — " + u.tip_subject : "") + ". Backups run automatically before applying.";
+      } else if (u.fetch_error) {
+        simpleSum.textContent = "Could not check GitHub right now. Switch to Advanced for details.";
+      } else {
+        simpleSum.textContent = "Running latest " + brLabel + (u.head_short ? " (" + u.head_short + ")" : "") + ". All data and .env remain safe.";
+      }
+    }
+    if (simpleApply) {
+      simpleApply.classList.toggle("hidden", !u.update_available || Boolean(u.in_docker));
+    }
+
     if (u.in_docker) {
       box.className = "banner banner-warn";
       box.textContent = "Running inside Docker — updating files in-place works, but pulling the latest image & restarting the container is recommended for persistent upgrades.";
@@ -1384,6 +1406,34 @@
   el("btn-adm-refresh").addEventListener("click", () => loadAdmin());
 
   // Admin-only Updater bindings
+  const applySrvUpdMode = (mode) => {
+    const adv = mode === "advanced";
+    try { localStorage.setItem("ll_srv_upd_mode", adv ? "advanced" : "simple"); } catch {}
+    const bS = el("btn-upd-mode-simple");
+    const bA = el("btn-upd-mode-adv");
+    const sBar = el("upd-simple-bar");
+    const aWrap = el("upd-advanced-wrap");
+    if (bS) bS.classList.toggle("active", !adv);
+    if (bA) bA.classList.toggle("active", adv);
+    if (sBar) sBar.classList.toggle("hidden", adv);
+    if (aWrap) aWrap.classList.toggle("hidden", !adv);
+  };
+  const savedSrvMode = (() => { try { return localStorage.getItem("ll_srv_upd_mode") || "simple"; } catch { return "simple"; } })();
+  applySrvUpdMode(savedSrvMode);
+  const btnModeS = el("btn-upd-mode-simple");
+  const btnModeA = el("btn-upd-mode-adv");
+  const btnSimpleAdv = el("btn-upd-simple-adv");
+  const btnSimpleApply = el("btn-upd-simple-apply");
+  if (btnModeS) btnModeS.addEventListener("click", () => applySrvUpdMode("simple"));
+  if (btnModeA) btnModeA.addEventListener("click", () => applySrvUpdMode("advanced"));
+  if (btnSimpleAdv) btnSimpleAdv.addEventListener("click", () => applySrvUpdMode("advanced"));
+  if (btnSimpleApply) btnSimpleApply.addEventListener("click", () => {
+    if (latestUpdaterStatus && latestUpdaterStatus.is_git_repo) {
+      el("btn-upd-git-pull").click();
+    } else {
+      el("btn-upd-cloud").click();
+    }
+  });
   const updBranchSel = el("upd-branch-sel");
   if (updBranchSel) {
     updBranchSel.addEventListener("change", () => {

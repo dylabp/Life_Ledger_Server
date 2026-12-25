@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.9.2";
+  const PWA_VERSION = "7.9.3";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -10612,7 +10612,7 @@
       { id: "iface_wiz", attr: 'id="btn-redo-iface-setup"', ico: "🧭", title: "Full Mobile Setup Wizard", sub: "Re-pick layout, sidebar, theme & features (keeps all data)", kws: "redo reset interface setup wizard onboarding preset start over layout theme" },
       { id: "focus", attr: 'data-more-sub="focus"', ico: "📐", title: "Layouts, Sidebars & Bottom Tabs", sub: `${curPreset.label} • Bottom bar, sidebars & hide tabs`, kws: "preset focus layout tabs bottom bar sidebar left right drawer hub launcher reorder hide finance disc golf running health workout everyday essentials all-around fitness mode" },
       { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance & Themes", sub: `${THEMES.length} themes (Light & Dark), card styles & text size`, kws: "mobile layout phone formatting clutter roomy dense clean theme color palette dark light obsidian emerald tokyo sunset mono robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox midnight text size font radius corners gap pad gradient wallpaper pattern custom css layout studio save theme" },
-      { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Smart Detectors, Quick-Pay, Gig Work & Wrapped", kws: "features modules optional toggle cycle period tracker smart detectors duplicates bills fees quick pay bank links gig spark wrapped courses people" },
+      { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors & more", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors duplicates bills fees quick pay bank links gig spark wrapped courses people" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
       { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account, Sync & Security", sub: sAdv ? "Sync, Face ID, 2FA, devices & backup" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup" },
       { id: "mydata", attr: 'data-m-tab="mydata"', ico: "💽", title: "My Data & Storage", sub: "Breakdown, cache locations, backups & cloud quota", kws: "my data storage indexeddb localstorage cache backups quota space breakdown" },
@@ -10638,6 +10638,7 @@
       const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
       const dietOn = readPref("feature_diet_tracker_enabled", "0") === "1";
       const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
+      const loanOn = readPref("exp_auto_loan_payment_enabled", "0") === "1";
       const qlOn = readPref("exp_quick_links_enabled", "0") === "1";
       const wrShow = window.LifeLedgerWrapped && window.LifeLedgerWrapped.shouldShowTab({ dev_wrapped_force_enabled: readPref("dev_wrapped_force_enabled", "0"), wrapped_dismissed_year: readPref("wrapped_dismissed_year", "") });
       return `${backToSettings}
@@ -10680,6 +10681,16 @@
           ${sdOn ? `<button type="button" class="m-menu-row" data-more-sub="smart_detectors">
             <span class="m-menu-ico">🔎</span>
             <span class="m-menu-main"><div class="m-menu-title">Open Smart Detectors</div><div class="m-menu-sub">Review detected bills, duplicates, fee alerts &amp; life watchers</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
+          <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">🏦</span>
+            <span class="m-menu-main"><div class="m-menu-title">Auto-Recognize Loan Payments</div><div class="m-menu-sub">Tag synced outflows matching an active loan's monthly payment</div></span>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-auto-loan" ${loanOn ? "checked" : ""} /></label>
+          </div>
+          ${loanOn ? `<button type="button" class="m-menu-row" id="btn-m-feat-loan-scan">
+            <span class="m-menu-ico">⚡</span>
+            <span class="m-menu-main"><div class="m-menu-title">Scan Existing Transactions</div><div class="m-menu-sub">Match past loan payments without altering synced balances</div></span>
             <span class="m-menu-chev">›</span>
           </button>` : ""}
           <div class="m-menu-row" style="cursor:default">
@@ -12000,12 +12011,20 @@
         else if (u.message) { bannerCls = "blue"; bannerTxt = u.message; }
         else { bannerCls = "green"; bannerTxt = `Up to date on ${u.branch || u.default_branch || "master"}${u.head_short ? ` (${u.head_short})` : ""}.`; }
       }
+      const srvUpdAdv = readPref("srv_upd_mode", "simple") === "advanced";
+      const srvHeroCls = sa.err ? "is-offline" : (u && u.update_available ? "is-behind" : "");
       const updatesHtml = `
-        <div class="m-card">
-          <div class="m-card-title"><span>🛠 Server Updater</span><span class="m-pill ${sa.busy ? "amber" : "green"}">v${esc(srvVer)}</span></div>
-          <div class="m-row-sub">
-            Host: <code>${esc(window.location.host)}</code>
-            ${u && u.is_git_repo ? ` • Branch: <strong>${esc(u.branch)}</strong> • HEAD: <code>${esc(u.head_short)}</code>` : ""}
+        <div class="m-card m-upd-hero ${srvHeroCls}">
+          <div class="m-upd-hero-top">
+            <div class="m-upd-hero-ico">${sa.err ? "⚠️" : (u && u.update_available ? "🚀" : "🛠")}</div>
+            <div class="m-upd-hero-main">
+              <div class="m-upd-hero-title"><span>Server Updater</span><span class="m-pill ${sa.busy ? "amber" : (u && u.update_available ? "amber" : "green")}">v${esc(srvVer)}</span></div>
+              <div class="m-upd-hero-sub">${esc(window.location.host)}${u && u.is_git_repo ? ` • ${esc(u.branch)}` : ""}${u && u.head_short ? ` • <code>${esc(u.head_short)}</code>` : ""}</div>
+            </div>
+          </div>
+          <div class="m-upd-mode-seg" role="tablist" aria-label="Server updater detail mode">
+            <button type="button" class="${!srvUpdAdv ? "active" : ""}" data-m-srv-upd-mode="simple">Simple</button>
+            <button type="button" class="${srvUpdAdv ? "active" : ""}" data-m-srv-upd-mode="advanced">Advanced</button>
           </div>
           <div class="m-pill ${bannerCls}" style="white-space:normal;text-align:left;line-height:1.35;padding:8px 10px;border-radius:10px;font-weight:600">${esc(bannerTxt)}</div>
           ${sa.lastMsg ? `<div class="m-pill green" style="white-space:normal;text-align:left;line-height:1.35;padding:7px 10px;border-radius:10px">${esc(sa.lastMsg)}</div>` : ""}
@@ -12013,6 +12032,10 @@
             <button type="button" class="m-btn primary sm" id="btn-m-srv-check" ${busyDis}>↻ Check Updates</button>
             <button type="button" class="m-btn sm" id="btn-m-srv-restart" ${busyDis}>⟳ Restart</button>
           </div>
+          ${!srvUpdAdv ? `
+          ${u && u.update_available ? `<button type="button" class="m-btn primary sm" id="${u.is_git_repo ? "btn-m-srv-git-pull" : "btn-m-srv-cloud"}" ${busyDis}>⬇ Update Now (${esc(targetBr)})</button>` : ""}
+          <div class="m-muted" style="font-size:11px;line-height:1.35">Your <code>data/</code>, DB, and <code>.env</code> stay safe. Switch to <strong>Advanced</strong> for branches, Cloud/ZIP packages, and rollbacks.</div>
+          ` : `
           ${tips.length ? `
           <div class="m-an-subhdr" style="margin-top:4px">Branch Channel</div>
           <div class="m-branch-grid">
@@ -12047,8 +12070,9 @@
             <input type="file" id="m-srv-zip-input" accept=".zip,application/zip" style="display:none" />
           </div>
           <div class="m-muted" style="font-size:11px;line-height:1.35">Your <code>data/</code>, SQLite DB, and <code>.env</code> are never overwritten. A consistent DB backup runs before every update. Restart after applying code updates.</div>
+          `}
         </div>
-        ${commits.length ? `
+        ${srvUpdAdv && commits.length ? `
         <details class="m-card m-details-card">
           <summary><span>↩ Recent Commits &amp; Rollback (${commits.length})</span><span class="m-pill neutral">Expand ▾</span></summary>
           <div class="m-details-body">
@@ -12214,44 +12238,67 @@
         : cmp > 0 ? `<span class="m-pill blue">Ahead</span>`
         : `<span class="m-pill green">Up to Date ✓</span>`;
       const cl = Array.isArray(state.mChangelog) ? state.mChangelog : null;
+      const mUpdAdv = readPref("upd_mode", "simple") === "advanced";
+      const isBehindAny = (srvCmp !== null && srvCmp < 0) || (ghCmp !== null && ghCmp < 0);
+      const heroCls = state.connState !== "online" ? "is-offline" : isBehindAny ? "is-behind" : "";
+      const heroPill = isBehindAny ? `<span class="m-pill amber">Update Available</span>`
+        : (srvCmp === 0 || ghCmp === 0) ? `<span class="m-pill green">Up to Date ✓</span>`
+        : state.connState === "online" ? `<span class="m-pill neutral">Online</span>` : `<span class="m-pill neutral">Offline</span>`;
       return `
-        <div class="m-card">
-          <div class="m-card-title"><span>🔄 Mobile Updates &amp; Version Status</span>${srvCmp !== null ? statusPill(srvCmp) : `<span class="m-pill neutral">${state.connState === "online" ? "Online" : "Offline"}</span>`}</div>
-          <div class="m-row"><div class="m-row-main"><div class="m-row-title">This Phone (Installed PWA)</div><div class="m-row-sub">${isStandaloneIOS() ? "Home Screen App (Standalone)" : "Browser Tab"} • Data stays safe on refresh</div></div><strong>v${esc(PWA_VERSION)}</strong></div>
-          <div class="m-row"><div class="m-row-main"><div class="m-row-title">Connected Sync Server</div><div class="m-row-sub">${srvVer ? `Server v${esc(srvVer)} • Bundles PWA v${esc(srvPwa || "?")}` : "Not reachable / offline"}</div></div>${statusPill(srvCmp)}</div>
-          <div class="m-row"><div class="m-row-main"><div class="m-row-title">Latest on GitHub (<code>${esc(ghBranch)}</code>)</div><div class="m-row-sub">${gh && gh.pwa_version ? `v${esc(gh.pwa_version)} • checked ${esc(String(gh.checked_at || "").slice(11, 16))} UTC` : (state.updCheckErr ? esc(state.updCheckErr) : "Tap Check Now to compare")}</div></div>${statusPill(ghCmp)}</div>
+        <div class="m-card m-upd-hero ${heroCls}">
+          <div class="m-upd-hero-top">
+            <div class="m-upd-hero-ico">${isBehindAny ? "🚀" : state.connState === "online" ? "✓" : "○"}</div>
+            <div class="m-upd-hero-main">
+              <div class="m-upd-hero-title"><span>LifeLedger Mobile</span>${heroPill}</div>
+              <div class="m-upd-hero-sub">v${esc(PWA_VERSION)} • ${isStandaloneIOS() ? "Home Screen App" : "Browser Tab"}${srvVer ? ` • Server v${esc(srvVer)}` : ""}</div>
+            </div>
+          </div>
+          <div class="m-upd-mode-seg" role="tablist" aria-label="Mobile updater detail mode">
+            <button type="button" class="${!mUpdAdv ? "active" : ""}" data-m-upd-mode="simple">Simple</button>
+            <button type="button" class="${mUpdAdv ? "active" : ""}" data-m-upd-mode="advanced">Advanced</button>
+          </div>
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" id="btn-m-upd-check" ${state.updCheckBusy ? "disabled" : ""}>${state.updCheckBusy ? "Checking…" : "↻ Check Now"}</button>
             <button type="button" class="m-btn sm" id="btn-m-upd-refresh">⚡ Refresh App Shell</button>
           </div>
-          ${state.lastUpdCheckAt ? `<div class="m-muted" style="font-size:11px">Last checked: ${esc(String(state.lastUpdCheckAt).slice(0, 16).replace("T", " "))} UTC</div>` : ""}
+          ${!mUpdAdv && isBehindAny ? `<div class="m-muted" style="font-size:12px">A newer version is ready. Tap <strong>Refresh App Shell</strong> to load it safely without touching your data.</div>` : ""}
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-title"><span>📊 Version Status</span></div>
+          <div class="m-row"><div class="m-row-main"><div class="m-row-title">This Phone</div><div class="m-row-sub">Installed PWA</div></div><strong>v${esc(PWA_VERSION)}</strong></div>
+          <div class="m-row"><div class="m-row-main"><div class="m-row-title">Sync Server</div><div class="m-row-sub">${srvVer ? `Server v${esc(srvVer)}${mUpdAdv ? ` • Bundles PWA v${esc(srvPwa || "?")}` : ""}` : "Offline"}</div></div>${statusPill(srvCmp)}</div>
+          <div class="m-row"><div class="m-row-main"><div class="m-row-title">GitHub (<code>${esc(ghBranch)}</code>)</div><div class="m-row-sub">${gh && gh.pwa_version ? `v${esc(gh.pwa_version)}${mUpdAdv ? ` • checked ${esc(String(gh.checked_at || "").slice(11, 16))} UTC` : ""}` : (state.updCheckErr ? esc(state.updCheckErr) : "Tap Check Now")}</div></div>${statusPill(ghCmp)}</div>
+          ${mUpdAdv && state.lastUpdCheckAt ? `<div class="m-muted" style="font-size:11px">Last checked: ${esc(String(state.lastUpdCheckAt).slice(0, 16).replace("T", " "))} UTC</div>` : ""}
         </div>
 
         <div class="m-card">
           <div class="m-card-title"><span>⚙ Update Preferences</span></div>
+          ${mUpdAdv ? `
           <div class="m-field">
             <label>Compare against GitHub branch</label>
             <select class="m-select" id="sel-m-upd-branch">
               ${[["main", "Main (Stable Releases)"], ["Beta", "Beta (Testing)"], ["ALPHA", "ALPHA (Bleeding Edge)"]].map(([v, l]) => `<option value="${v}" ${ghBranch === v ? "selected" : ""}>${l}</option>`).join("")}
             </select>
-          </div>
+          </div>` : ""}
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-upd-10m" ${isAutoUpdateCheck10mEnabled() ? "checked" : ""} /><span>Auto-check server version every 10 minutes</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_update_popup" ${readPref("hide_update_popup", "0") === "1" ? "checked" : ""} /><span>Mute launch update pop-up</span></label>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="notif_updates" ${readPref("notif_updates", "1") === "1" ? "checked" : ""} /><span>Show notification when an update is available</span></label>
+          ${mUpdAdv ? `<label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="notif_updates" ${readPref("notif_updates", "1") === "1" ? "checked" : ""} /><span>Show notification when an update is available</span></label>` : ""}
         </div>
 
         ${isServerAdmin() ? `
         <div class="m-card">
           <div class="m-card-title"><span>🛠 Admin: Update the Sync Server</span></div>
-          <div class="m-muted" style="font-size:12px">Since you're an admin, you can pull the latest Server &amp; bundled Mobile PWA directly from your phone.</div>
+          <div class="m-muted" style="font-size:12px">Pull the latest Server &amp; bundled Mobile PWA directly from your phone.</div>
           <button type="button" class="m-btn primary sm" data-more-sub="server_admin">Open Server Updates &amp; Admin →</button>
         </div>` : ""}
 
         <div class="m-card">
           <div class="m-card-title"><span>📜 Recent Changes</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-m-upd-cl">${state.mClBusy ? "…" : (cl ? "↻" : "Load")}</button></div>
-          ${cl && cl.length ? `<div style="display:flex;flex-direction:column;gap:8px">${cl.map((e) => `<div style="border-top:1px solid var(--border);padding-top:6px"><div style="display:flex;justify-content:space-between;font-size:12.5px"><strong>v${esc(e.version || "")}</strong><span class="m-muted">${esc(e.date || "")}</span></div><div class="m-row-sub">${esc(e.title || "")}</div></div>`).join("")}</div>` : `<div class="m-muted" style="font-size:12px">Tap <strong>Load</strong> to view recent server &amp; mobile release notes.</div>`}
+          ${cl && cl.length ? `<div style="display:flex;flex-direction:column;gap:8px">${cl.map((e) => `<div style="border-top:1px solid var(--border);padding-top:6px"><div style="display:flex;justify-content:space-between;font-size:12.5px"><strong>v${esc(e.version || "")}</strong><span class="m-muted">${esc(e.date || "")}</span></div><div class="m-row-sub">${esc(e.title || "")}</div></div>`).join("")}</div>` : `<div class="m-muted" style="font-size:12px">Tap <strong>Load</strong> to view recent release notes.</div>`}
         </div>
 
+        ${mUpdAdv ? `
         <div class="m-card">
           <div class="m-card-title"><span>ℹ How Mobile Updates &amp; Rollbacks Work</span></div>
           <div class="m-muted" style="font-size:12px;line-height:1.45">
@@ -12262,7 +12309,7 @@
             <a class="m-btn sm" href="https://github.com/dylabp/Life_Ledger_Server/releases" target="_blank" rel="noopener">Server Releases ↗</a>
             <a class="m-btn sm" href="https://github.com/dylabp/Finance_manager/releases" target="_blank" rel="noopener">Desktop Releases ↗</a>
           </div>
-        </div>
+        </div>` : ""}
       `;
     }
 
@@ -15503,6 +15550,16 @@
       if (target.closest("#btn-m-mail-add-acc")) { openMailAccountSheet(null); return; }
       if (target.closest("#btn-m-mail-edit-acc")) { openMailAccountSheet(getActiveMailAccount()); return; }
       if (target.closest("#btn-m-mail-unlock")) { openMailUnlockSheet(() => refreshMobileMail()); return; }
+      const mUpdModeBtn = target.closest("[data-m-upd-mode]");
+      if (mUpdModeBtn) { savePref("upd_mode", mUpdModeBtn.dataset.mUpdMode === "advanced" ? "advanced" : "simple"); safeBgRender(); return; }
+      const mSrvUpdModeBtn = target.closest("[data-m-srv-upd-mode]");
+      if (mSrvUpdModeBtn) { savePref("srv_upd_mode", mSrvUpdModeBtn.dataset.mSrvUpdMode === "advanced" ? "advanced" : "simple"); safeBgRender(); return; }
+      if (target.closest("#btn-m-feat-loan-scan")) {
+        const matched = runAutoMatchLoanPayments(false);
+        if (matched > 0) commitLocalEdit(`Matched ${matched} loan payment(s) ✓`);
+        else toast("No unambiguous loan payment matches found.");
+        return;
+      }
       if (target.closest("#btn-m-upd-check")) { checkMobileUpdatesFull({ checkGithub: true }); return; }
       if (target.closest("#btn-m-upd-refresh")) { refreshMobileAppShell(); return; }
       if (target.closest("#btn-m-upd-cl")) { loadMobileChangelog(); return; }
@@ -15620,6 +15677,12 @@
       if (t && t.id === "chk-m-smart-detectors") {
         savePref("exp_smart_detectors_enabled", t.checked ? "1" : "0");
         toast(t.checked ? "🛰️ Smart Detectors enabled!" : "Smart Detectors hidden.");
+        safeBgRender();
+        return;
+      }
+      if (t && t.id === "chk-m-auto-loan") {
+        savePref("exp_auto_loan_payment_enabled", t.checked ? "1" : "0");
+        toast(t.checked ? "🏦 Auto-Recognize Loan Payments enabled!" : "Auto-Recognize Loan Payments turned off.");
         safeBgRender();
         return;
       }

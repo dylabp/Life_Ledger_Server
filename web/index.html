@@ -29,7 +29,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.6.9</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.7.0</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -608,62 +608,78 @@
       <div class="card mt-16">
         <div class="card-hdr">
           <div>
-            <h3>Auto Updater <span class="badge badge-blue">Admin Only</span></h3>
-            <div class="muted small">Update from <code>github.com/dylabp/Life_Ledger_Server</code> via Git, Direct Cloud, or Drop-In ZIP package — always backs up <code>sync_server.db</code> first</div>
+            <h3>Auto Updater <span class="badge badge-blue">Admin Only</span> <span class="badge badge-neutral" id="upd-hero-pill">Ready</span></h3>
+            <div class="muted small">Keep LifeLedger Sync Server up to date safely — backs up <code>sync_server.db</code> before every update</div>
           </div>
           <div class="actions-cell">
+            <div class="upd-mode-seg" role="tablist" aria-label="Updater detail mode">
+              <button type="button" class="upd-mode-btn active" id="btn-upd-mode-simple">Simple</button>
+              <button type="button" class="upd-mode-btn" id="btn-upd-mode-adv">Advanced</button>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-upd-check">↻ Check for Updates</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-upd-restart">↻ Restart</button>
+          </div>
+        </div>
+        <div id="upd-status-box" class="banner banner-info hidden"></div>
+        <div class="upd-simple-bar" id="upd-simple-bar">
+          <div class="muted small" id="upd-simple-summary">Click <strong>Check for Updates</strong> to check GitHub for the latest server release.</div>
+          <div class="upd-simple-actions">
+            <button type="button" class="btn btn-primary btn-sm hidden" id="btn-upd-simple-apply">⬇ Update Now</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-upd-simple-adv">Details →</button>
+          </div>
+        </div>
+        <div class="upd-advanced-wrap hidden" id="upd-advanced-wrap">
+          <div class="actions-cell mb-8">
+            <label class="muted small" for="upd-branch-sel">Channel:</label>
             <select id="upd-branch-sel" aria-label="Update channel branch">
               <option value="master">Stable (master)</option>
               <option value="Beta">Beta (testing)</option>
               <option value="ALPHA">Alpha (unstable)</option>
             </select>
-            <button type="button" class="btn btn-primary btn-sm" id="btn-upd-check">↻ Check for Updates</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-upd-restart">↻ Restart Server</button>
           </div>
-        </div>
-        <div id="upd-status-box" class="banner banner-info hidden"></div>
-        <div class="upd-auto-restart-row">
-          <label class="checkbox-row">
-            <input type="checkbox" id="chk-dev-auto-restart" />
-            <span>🧪 Experimental: Auto-Restart Server After Auto-Update</span>
-          </label>
-          <button type="button" class="btn btn-ghost btn-xs hidden" id="btn-srv-reset-rp">↺ Re-Enable Restart Popup</button>
-        </div>
-        <div class="upd-branches-bar hidden" id="upd-branches-bar"></div>
-        <div class="muted small mb-8" id="upd-teller-meta"></div>
-        <div class="muted small mb-8" id="upd-mail-meta"></div>
-        <div class="grid-2">
-          <div class="subcard">
-            <div class="subcard-title">Git &amp; Direct Cloud Update</div>
-            <div class="muted small" id="upd-git-meta">Click Check for Updates to inspect repository status.</div>
-            <div class="actions-row mt-8" id="upd-actions">
-              <button type="button" class="btn btn-primary btn-sm hidden" id="btn-upd-git-pull">⬇ Update via Git</button>
-              <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-upd-git-init">🔗 Connect to GitHub</button>
-              <button type="button" class="btn btn-primary btn-sm hidden" id="btn-upd-install-git">⬇ Auto-Install Git (Windows)</button>
-              <button type="button" class="btn btn-danger btn-sm hidden" id="btn-upd-git-clean">Reset Local Code</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-upd-cloud">☁ Direct Cloud Update</button>
-            </div>
-            <div class="banner banner-info hidden mt-8" id="upd-git-guide">
-              <strong>Install &amp; Link Git on Windows:</strong>
-              1) Click <strong>Auto-Install Git (Windows)</strong> above or run <code>winget install --id Git.Git -e --source winget</code> (or download from <code>git-scm.com/download/win</code> with default options).
-              2) Click <strong>↻ Check for Updates</strong> (or restart the server).
-              3) Click <strong>🔗 Connect to GitHub</strong> — <code>data/</code> &amp; <code>.env</code> stay untouched.
-            </div>
+          <div class="upd-auto-restart-row">
+            <label class="checkbox-row">
+              <input type="checkbox" id="chk-dev-auto-restart" />
+              <span>🧪 Experimental: Auto-Restart Server After Auto-Update</span>
+            </label>
+            <button type="button" class="btn btn-ghost btn-xs hidden" id="btn-srv-reset-rp">↺ Re-Enable Restart Popup</button>
           </div>
-          <div class="subcard">
-            <div class="subcard-title">Drop-In ZIP Package Updater</div>
-            <div class="dropzone" id="upd-dropzone">
-              <div><strong>Drop <code>.zip</code> update package here</strong> or click to browse</div>
-              <div class="muted small">Safely skips <code>data/</code>, <code>.env</code>, <code>*.db*</code>, and <code>*.log</code></div>
-              <input type="file" id="upd-zip-input" accept=".zip" class="hidden" />
+          <div class="upd-branches-bar hidden" id="upd-branches-bar"></div>
+          <div class="muted small mb-8" id="upd-teller-meta"></div>
+          <div class="muted small mb-8" id="upd-mail-meta"></div>
+          <div class="grid-2">
+            <div class="subcard">
+              <div class="subcard-title">Git &amp; Direct Cloud Update</div>
+              <div class="muted small" id="upd-git-meta">Click Check for Updates to inspect repository status.</div>
+              <div class="actions-row mt-8" id="upd-actions">
+                <button type="button" class="btn btn-primary btn-sm hidden" id="btn-upd-git-pull">⬇ Update via Git</button>
+                <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-upd-git-init">🔗 Connect to GitHub</button>
+                <button type="button" class="btn btn-primary btn-sm hidden" id="btn-upd-install-git">⬇ Auto-Install Git (Windows)</button>
+                <button type="button" class="btn btn-danger btn-sm hidden" id="btn-upd-git-clean">Reset Local Code</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-upd-cloud">☁ Direct Cloud Update</button>
+              </div>
+              <div class="banner banner-info hidden mt-8" id="upd-git-guide">
+                <strong>Install &amp; Link Git on Windows:</strong>
+                1) Click <strong>Auto-Install Git (Windows)</strong> above or run <code>winget install --id Git.Git -e --source winget</code> (or download from <code>git-scm.com/download/win</code> with default options).
+                2) Click <strong>↻ Check for Updates</strong> (or restart the server).
+                3) Click <strong>🔗 Connect to GitHub</strong> — <code>data/</code> &amp; <code>.env</code> stay untouched.
+              </div>
+            </div>
+            <div class="subcard">
+              <div class="subcard-title">Drop-In ZIP Package Updater</div>
+              <div class="dropzone" id="upd-dropzone">
+                <div><strong>Drop <code>.zip</code> update package here</strong> or click to browse</div>
+                <div class="muted small">Safely skips <code>data/</code>, <code>.env</code>, <code>*.db*</code>, and <code>*.log</code></div>
+                <input type="file" id="upd-zip-input" accept=".zip" class="hidden" />
+              </div>
             </div>
           </div>
-        </div>
-        <div class="table-wrap scroll-y mt-16 hidden" id="upd-commits-wrap">
-          <table>
-            <thead><tr><th>Commit</th><th>Message</th><th>Date</th><th class="right">Action</th></tr></thead>
-            <tbody id="upd-commits-tbody"></tbody>
-          </table>
+          <div class="table-wrap scroll-y mt-16 hidden" id="upd-commits-wrap">
+            <table>
+              <thead><tr><th>Commit</th><th>Message</th><th>Date</th><th class="right">Action</th></tr></thead>
+              <tbody id="upd-commits-tbody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -1088,7 +1104,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.6.9</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.7.0</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1109,7 +1125,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v5.6.9 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v5.7.0 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 
