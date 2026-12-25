@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.4.1";
+  const PWA_VERSION = "7.5.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -8745,7 +8745,8 @@
       </div>
       <div class="m-card">
         ${wks.length ? wks.map((w) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(w.title)}</div><div class="m-row-sub">${esc(w.date)} • ${esc(w.workout_type)} • ${esc(w.intensity)}</div></div><strong>${w.duration_mins}m</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No workouts logged yet. Tap + Log Workout to start!</div>`}
-      </div>`;
+      </div>
+      ${window.MobileWorkoutPlans ? window.MobileWorkoutPlans.renderPlansSection({ tbl, state }) : ""}`;
   }
 
   function isMedDueToday(m, td) {
@@ -16083,6 +16084,9 @@
     if (rtNew) rtNew.onclick = openRoutineSheet;
     const wAdd = document.getElementById("btn-w-add");
     if (wAdd) wAdd.onclick = openWorkoutSheet;
+    if (window.MobileWorkoutPlans && document.getElementById("btn-mwp-import")) {
+      window.MobileWorkoutPlans.wireEvents({ tbl, ensureTable, nextId, todayISO, state, openSheet, closeSheet, commitLocalEdit, toast, rerender: render });
+    }
     const wVit = document.getElementById("btn-w-vitals");
     if (wVit) wVit.onclick = openVitalsSheet;
     const dgLiveStart = document.getElementById("btn-dg-live-start");
