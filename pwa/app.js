@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.8.1";
+  const PWA_VERSION = "7.8.2";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5306,8 +5306,41 @@
     };
   }
 
+  const DISC_CAT_LABELS = {
+    distance_driver: "Distance Driver",
+    fairway_driver: "Fairway Driver",
+    midrange: "Midrange",
+    approach: "Approach",
+    putter: "Putter",
+  };
+  function normalizeDiscCat(raw) {
+    const v = String(raw || "").trim().toLowerCase().replace(/\s+/g, "_");
+    if (v === "distance" || v === "distance_driver" || v === "driver") return "distance_driver";
+    if (v === "fairway" || v === "fairway_driver" || v === "control_driver") return "fairway_driver";
+    if (v === "mid" || v === "midrange" || v === "mid_range") return "midrange";
+    if (v === "approach" || v === "putt_approach") return "approach";
+    if (v === "putter" || v === "putt") return "putter";
+    return "";
+  }
+  function autoDiscCategory(speed, glide = 4, turn = 0, fade = 1) {
+    const sp = speed === "" || speed == null ? 5 : Number(speed);
+    const gl = glide === "" || glide == null ? 4 : Number(glide);
+    const fd = fade === "" || fade == null ? 1 : Number(fade);
+    if (sp >= 9) return "distance_driver";
+    if (sp >= 6) return "fairway_driver";
+    if (sp >= 4) return sp < 4.5 && gl <= 3 ? "approach" : "midrange";
+    if (sp >= 3) return fd >= 2 || gl <= 2 ? "approach" : "putter";
+    return "putter";
+  }
+
   function openDiscSheet(existing = null) {
     let photoVal = String((existing && existing.photo_data) || "");
+    const initSpeed = existing && existing.speed != null ? existing.speed : 5;
+    const initGlide = existing && existing.glide != null ? existing.glide : 4;
+    const initTurn = existing && existing.turn != null ? existing.turn : 0;
+    const initFade = existing && existing.fade != null ? existing.fade : 1;
+    const initAuto = autoDiscCategory(initSpeed, initGlide, initTurn, initFade);
+    const curCatOv = normalizeDiscCat(existing && existing.category_override);
     openSheet(`
       <h3>🥏 ${existing ? "Edit Disc" : "Add Disc to Bag"}</h3>
       <form id="m-disc-form" style="display:flex;flex-direction:column;gap:9px">
@@ -5317,7 +5350,7 @@
           <div class="m-field"><label>Plastic</label><input class="m-input" name="plastic" value="${esc((existing && existing.plastic) || "")}" placeholder="Star, ESP…" /></div>
         </div>
         <div class="m-grid-2">
-          <div class="m-field"><label>Category</label><select class="m-select" name="category">${["putter", "approach", "midrange", "fairway", "distance"].map((c) => `<option value="${c}" ${(existing && (existing.category || existing.disc_type)) === c ? "selected" : ""}>${c[0].toUpperCase() + c.slice(1)}</option>`).join("")}</select></div>
+          <div class="m-field"><label>Type (auto)</label><select class="m-select" name="category_override" id="mdisc-cat-ov"><option value="" ${!curCatOv ? "selected" : ""}>Auto (${esc(DISC_CAT_LABELS[initAuto] || initAuto)})</option>${["distance_driver", "fairway_driver", "midrange", "approach", "putter"].map((c) => `<option value="${c}" ${curCatOv === c ? "selected" : ""}>${DISC_CAT_LABELS[c]}</option>`).join("")}</select></div>
           <div class="m-field"><label>Status</label><select class="m-select" name="status">${["in_bag", "backup", "lost", "retired"].map((s) => `<option value="${s}" ${(existing ? existing.status : "in_bag") === s ? "selected" : ""}>${s.replace("_", " ")}</option>`).join("")}</select></div>
         </div>
         <div class="m-field">
@@ -5350,14 +5383,28 @@
       closeSheet();
       await commitLocalEdit("Disc deleted");
     };
-    document.getElementById("m-disc-form").onsubmit = async (e) => {
+    const mDiscForm = document.getElementById("m-disc-form");
+    const syncMAutoCat = () => {
+      const sel = document.getElementById("mdisc-cat-ov");
+      if (!sel || !mDiscForm) return;
+      const ac = autoDiscCategory(mDiscForm.speed.value, mDiscForm.glide.value, mDiscForm.turn.value, mDiscForm.fade.value);
+      const opt0 = sel.querySelector('option[value=""]');
+      if (opt0) opt0.textContent = `Auto (${DISC_CAT_LABELS[ac] || ac})`;
+    };
+    ["speed", "glide", "turn", "fade"].forEach((k) => mDiscForm && mDiscForm[k] && mDiscForm[k].addEventListener("input", syncMAutoCat));
+    mDiscForm.onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
+      const spV = Number(f.speed.value || 5);
+      const glV = Number(f.glide.value || 4);
+      const tnV = Number(f.turn.value || 0);
+      const fdV = Number(f.fade.value || 1);
+      const catOv = normalizeDiscCat(f.category_override.value);
+      const effCat = catOv || autoDiscCategory(spV, glV, tnV, fdV);
       const rec = {
         name: f.name.value.trim(), brand: f.brand.value.trim(), plastic: f.plastic.value.trim(),
-        category: f.category.value, disc_type: f.category.value, status: f.status.value,
-        speed: Number(f.speed.value || 5), glide: Number(f.glide.value || 4),
-        turn: Number(f.turn.value || 0), fade: Number(f.fade.value || 1),
+        category: effCat, disc_type: effCat, category_override: catOv, status: f.status.value,
+        speed: spV, glide: glV, turn: tnV, fade: fdV,
         weight_g: f.weight_g.value ? Number(f.weight_g.value) : null,
         aces: Number(f.aces.value || 0),
         price: f.price.value ? Number(f.price.value) : null,
@@ -9407,6 +9454,15 @@
     const rounds = [...tbl("disc_golf_rounds")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
     const allScores = tbl("disc_golf_scores");
     const discs = tbl("disc_golf_discs");
+    // Auto-apply flight-number category to existing discs unless manually overridden
+    discs.forEach((d) => {
+      const ov = normalizeDiscCat(d.category_override);
+      if (!ov) {
+        const ac = autoDiscCategory(d.speed, d.glide, d.turn, d.fade);
+        if (d.category !== ac) d.category = ac;
+        if (d.disc_type !== ac) d.disc_type = ac;
+      }
+    });
     const courses = getKnownCourses();
     const people = getKnownPlayers("disc_golf");
     const scoresFor = (rid) => allScores.filter((s) => String(s.round_id) === String(rid));
@@ -9461,7 +9517,7 @@
                 <div class="m-row-title">${esc(d.name || d.mold || "Disc")}${d.brand ? ` <span class="m-muted" style="font-size:11px">(${esc(d.brand)})</span>` : ""}</div>
                 <div class="m-row-sub">${esc(d.plastic || "")}${dgCfg.show_flight !== false && d.speed != null ? ` • ${d.speed}/${d.glide}/${d.turn}/${d.fade}` : ""}${d.weight_g ? ` • ${d.weight_g}g` : ""}${d.aces ? ` • ${d.aces} ace` : ""}</div>
               </div>
-              <span class="m-pill ${(d.status || "in_bag") === "in_bag" ? "green" : "neutral"}">${esc((d.category || d.disc_type || "disc").replace("_", " "))}</span>
+              <span class="m-pill ${(d.status || "in_bag") === "in_bag" ? "green" : "neutral"}">${esc((DISC_CAT_LABELS[normalizeDiscCat(d.category_override) || autoDiscCategory(d.speed, d.glide, d.turn, d.fade)] || d.category || d.disc_type || "disc").replace(/_/g, " "))}${normalizeDiscCat(d.category_override) ? " *" : ""}</span>
             </div>`).join("") : `<div class="m-muted" style="font-size:13px">No discs in bag yet — tap + Disc!</div>`}
         </div>`;
     }
