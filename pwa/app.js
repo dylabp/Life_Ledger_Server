@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.24.0";
+  const PWA_VERSION = "6.25.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -10095,6 +10095,16 @@
             <span class="m-menu-main"><div class="m-menu-title">Force-Show Year Wrapped (Dev)</div><div class="m-menu-sub">Preview anytime outside Dec 1 – Jan 15</div></span>
             <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-wrapped-force" ${readPref("dev_wrapped_force_enabled", "0") === "1" ? "checked" : ""} /></label>
           </div>
+          <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">🔗</span>
+            <span class="m-menu-main"><div class="m-menu-title">Quick-Pay / Bank App Links (Exp.)</div><div class="m-menu-sub">Phase 1: deep links (<code>chase://</code>, <code>venmo://</code>, portals) on accounts &amp; bills</div></span>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-quick-links" ${readPref("exp_quick_links_enabled", "0") === "1" ? "checked" : ""} /></label>
+          </div>
+          ${readPref("exp_quick_links_enabled", "0") === "1" ? `<button type="button" class="m-menu-row" data-more-sub="quick_links">
+            <span class="m-menu-ico">↗</span>
+            <span class="m-menu-main"><div class="m-menu-title">Manage Quick-Pay Links</div><div class="m-menu-sub">Assign app deep links or web URLs to any account or bill</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
           <button type="button" class="m-menu-row" data-more-sub="shortcuts">
             <span class="m-menu-ico">⚡</span>
             <span class="m-menu-main"><div class="m-menu-title">iPhone Shortcuts &amp; Apple Health</div><div class="m-menu-sub">Sync Health, Apple Pay, Siri, Shifts &amp; import export.xml</div></span>
@@ -11022,6 +11032,47 @@
             <button type="button" class="m-btn danger sm" id="btn-more-del-account">⚠ Delete Account &amp; Wipe Sync Data</button>
           </div>
         </details>`;
+    }
+
+    if (sub === "quick_links") {
+      const accs = tbl("accounts");
+      const subs = tbl("subscriptions");
+      const safeHref = (u) => {
+        const s = String(u || "").trim();
+        if (/^(https?|chase|capitalone|amex|discover|bofa|wellsfargo|citi|sofi|usbank|paypal|venmo|cashapp|shoebox):\/\//i.test(s)) return s;
+        return "";
+      };
+      return `${backToSettings}
+        <div class="m-card">
+          <div class="m-card-title"><span>🔗 Quick-Pay &amp; Bank App Links</span><span class="m-pill amber">Phase 1 Exp.</span></div>
+          <div class="m-row-sub">Assign a web portal (<code>https://...</code>) or iPhone app link (<code>chase://</code>, <code>venmo://</code>, <code>capitalone://</code>, <code>shoebox://</code>) to jump straight to paying a bill or opening an account.</div>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🏦 Accounts (${accs.length})</span></div>
+          ${accs.map((a) => {
+            const href = safeHref(a.pay_url);
+            return `<div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--m-border);padding:8px 0;gap:6px">
+              <div style="min-width:0"><strong>${esc(a.name)}</strong><div class="m-row-sub" style="overflow:hidden;text-overflow:ellipsis">${esc(a.pay_url || "No link set")}</div></div>
+              <div style="display:flex;gap:6px;white-space:nowrap">
+                ${href ? `<a class="m-btn primary sm" href="${esc(href)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">↗ ${esc(a.pay_label || "Open")}</a>` : ""}
+                <button type="button" class="m-btn sm" data-m-ql-set="accounts:${a.id}" data-m-ql-name="${esc(a.name)}" data-m-ql-url="${esc(a.pay_url || "")}" data-m-ql-lbl="${esc(a.pay_label || "")}">Edit</button>
+              </div>
+            </div>`;
+          }).join("") || `<div class="m-row-sub">No accounts yet.</div>`}
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🧾 Bills &amp; Subscriptions (${subs.length})</span></div>
+          ${subs.map((sb) => {
+            const href = safeHref(sb.pay_url);
+            return `<div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--m-border);padding:8px 0;gap:6px">
+              <div style="min-width:0"><strong>${esc(sb.name)}</strong><div class="m-row-sub" style="overflow:hidden;text-overflow:ellipsis">${esc(sb.pay_url || "No link set")}</div></div>
+              <div style="display:flex;gap:6px;white-space:nowrap">
+                ${href ? `<a class="m-btn primary sm" href="${esc(href)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">↗ Pay</a>` : ""}
+                <button type="button" class="m-btn sm" data-m-ql-set="subscriptions:${sb.id}" data-m-ql-name="${esc(sb.name)}" data-m-ql-url="${esc(sb.pay_url || "")}" data-m-ql-lbl="${esc(sb.pay_label || "")}">Edit</button>
+              </div>
+            </div>`;
+          }).join("") || `<div class="m-row-sub">No bills yet.</div>`}
+        </div>`;
     }
 
     if (sub === "wrapped") {
@@ -13860,6 +13911,20 @@
         loadMobileServerAdmin(false);
         return;
       }
+      const qlSet = target.closest("[data-m-ql-set]");
+      if (qlSet) {
+        const [tblNm, rid] = String(qlSet.dataset.mQlSet || "").split(":");
+        const url = prompt(`Set Pay / App link for "${qlSet.dataset.mQlName}"\n(e.g. https://chase.com, chase://, venmo://, capitalone://, cashapp://):`, qlSet.dataset.mQlUrl || "");
+        if (url === null) return;
+        const cleanU = url.trim();
+        if (cleanU && !/^[a-z][a-z0-9+.-]{1,31}:\/\//i.test(cleanU)) { toast("Use https://... or an app scheme like chase://", true); return; }
+        if (/^(javascript|data|vbscript|file):/i.test(cleanU)) { toast("Blocked unsafe link scheme.", true); return; }
+        const lbl = cleanU ? (prompt("Short button label (optional):", qlSet.dataset.mQlLbl || "Open App") || "") : "";
+        const arr = ensureTable(tblNm);
+        const row = arr.find((r) => String(r.id) === String(rid));
+        if (row) { row.pay_url = cleanU; row.pay_label = lbl.slice(0, 40); commitLocalEdit(`Updated link for ${qlSet.dataset.mQlName}`); }
+        return;
+      }
       if (window.LifeLedgerWrapped && state.moreSub === "wrapped") {
         if (!state.mWrapUi) state.mWrapUi = { idx: 0, grid: false, playing: false, year: window.LifeLedgerWrapped.getActiveYear() };
         const stopW = () => { if (window.__llMWrTimer) { clearInterval(window.__llMWrTimer); window.__llMWrTimer = null; } state.mWrapUi.playing = false; };
@@ -14304,6 +14369,12 @@
       const t = e.target;
       if (window.MobileServerAdmin && t && window.MobileServerAdmin.handleChange(t, { state, api, toast, rerender: safeBgRender })) return;
       if (t && t.id === "sel-m-mail-folder") { state.mailFolder = t.value; refreshMobileMail(); return; }
+      if (t && t.id === "chk-m-quick-links") {
+        savePref("exp_quick_links_enabled", t.checked ? "1" : "0");
+        toast(t.checked ? "🔗 Quick-Pay / App Links enabled!" : "Quick-Pay Links hidden.");
+        safeBgRender();
+        return;
+      }
       if (t && t.id === "chk-m-wrapped-force") {
         savePref("dev_wrapped_force_enabled", t.checked ? "1" : "0");
         if (t.checked) savePref("wrapped_dismissed_year", "");
