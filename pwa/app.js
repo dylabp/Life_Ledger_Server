@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.5";
+  const PWA_VERSION = "7.10.6";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1575,6 +1575,13 @@
         state.snapshot = m.merged;
         if (isMobilePlaidSyncEnabled() || getMobileSetting("plaid_sync_keys_e2ee", "0") === "true") {
           try { const rb = _getMobileSnapSetting(dec, "plaid_e2ee_bundle"); if (rb) mergeMobilePlaidSyncBundle(JSON.parse(rb)); } catch {}
+        }
+        if (readPref("theme_sync_enabled", "0") === "1") {
+          const rTh = _getMobileSnapSetting(dec, "theme");
+          const rMd = _getMobileSnapSetting(dec, "theme_mode");
+          if (rTh) { state.theme = String(rTh); savePref("theme", state.theme); }
+          if (rMd === "light" || rMd === "dark") { state.themeMode = rMd; savePref("theme_mode", rMd); }
+          if (typeof applyAppearancePrefs === "function") applyAppearancePrefs();
         }
         state.localRev = remoteRev;
         await saveEncryptedLocalSnapshot();
@@ -11488,6 +11495,40 @@
           </div>
         </div>
         <div class="m-card">
+          <div class="m-card-title"><span>📱 PWA App Icon &amp; Theme Sync</span><span class="m-pill neutral">Phone</span></div>
+          <label class="m-toggle-row" style="padding:0 0 8px"><input type="checkbox" class="m-row-check" id="chk-m-theme-sync" ${readPref("theme_sync_enabled", "0") === "1" ? "checked" : ""} /><span><strong>Sync Theme with Desktop</strong> (when ON, pulls Desktop's theme &amp; light/dark mode on sync)</span></label>
+          <div class="m-row-sub" style="margin-bottom:6px">Choose a matching LifeLedger icon or upload a custom PNG/SVG:</div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px">
+            ${[
+              ["default", "Emerald", "#0d1115", "#00C805"],
+              ["catppuccin", "Catppuccin", "#1e1e2e", "#cba6f7"],
+              ["tokyo_night", "Tokyo", "#1a1b26", "#7aa2f7"],
+              ["nord", "Nord", "#2e3440", "#88c0d0"],
+              ["dracula", "Dracula", "#282a36", "#ff79c6"],
+              ["gruvbox", "Gruvbox", "#282828", "#fabd2f"],
+              ["rose_pine", "Rosé", "#191724", "#ebbcba"],
+              ["ocean_breeze", "Ocean", "#0c1b2a", "#38bdf8"],
+              ["cyber_mint", "Mint", "#0a191b", "#2dd4bf"],
+              ["sunset_amber", "Amber", "#1c1412", "#fb923c"],
+              ["mono_pro", "Mono", "#111317", "#f8fafc"],
+              ["light_mint", "Light", "#f1f5f9", "#059669"],
+            ].map(([id, lbl, bg, ac]) => {
+              const act = readPref("pwa_icon_preset", "default") === id;
+              return `<button type="button" class="m-focus-card ${act ? "active" : ""}" style="padding:7px;align-items:center;gap:4px" data-m-pwa-icon="${id}">
+                <span style="width:26px;height:26px;border-radius:7px;background:${bg};display:inline-flex;align-items:center;justify-content:center;border:1px solid ${ac}"><span style="width:12px;height:3px;background:${ac};border-radius:2px;transform:rotate(-28deg)"></span></span>
+                <span style="font-size:11px;font-weight:600">${lbl}</span>
+              </button>`;
+            }).join("")}
+          </div>
+          <label class="m-btn sm" style="width:100%;justify-content:center;cursor:pointer">⬆ Upload Custom Phone Icon (PNG/SVG)<input type="file" id="inp-m-custom-icon" accept="image/png,image/svg+xml,image/jpeg,image/webp" style="display:none" /></label>
+          <div class="m-muted" style="font-size:11px;line-height:1.45;margin-top:8px">
+            <strong>How to apply on Home Screen:</strong><br/>
+            • <strong>iPhone (iOS):</strong> iOS caches Home Screen icons when added. After picking an icon above, delete the old LifeLedger Home Screen icon, open this site in Safari, then tap <strong>Share → Add to Home Screen</strong>.<br/>
+            • <strong>Android (Chrome):</strong> Remove old shortcut and tap <strong>⋮ → Add to Home Screen</strong>.<br/>
+            • <em>Note:</em> LifeLedger Sync Server now uses a distinct <strong>blue server-rack icon</strong> so you can tell them apart immediately!
+          </div>
+        </div>
+        <div class="m-card">
           <div class="m-card-title"><span>🧩 App Layout</span></div>
           <div class="m-row-sub" style="margin-bottom:8px">Switch between <strong>Bottom Bars</strong>, <strong>Left / Right Sidebars</strong>, <strong>Zero-Bar Slide Drawers</strong>, or the bar-free <strong>App Launcher Hub</strong>.</div>
           ${[
@@ -15594,6 +15635,20 @@
         }
         return;
       }
+      const mIconBtn = target.closest("[data-m-pwa-icon]");
+      if (mIconBtn) {
+        const pid = mIconBtn.dataset.mPwaIcon;
+        const map = { default: ["#0d1115", "#00C805"], catppuccin: ["#1e1e2e", "#cba6f7"], tokyo_night: ["#1a1b26", "#7aa2f7"], nord: ["#2e3440", "#88c0d0"], dracula: ["#282a36", "#ff79c6"], gruvbox: ["#282828", "#fabd2f"], rose_pine: ["#191724", "#ebbcba"], ocean_breeze: ["#0c1b2a", "#38bdf8"], cyber_mint: ["#0a191b", "#2dd4bf"], sunset_amber: ["#1c1412", "#fb923c"], mono_pro: ["#111317", "#f8fafc"], light_mint: ["#f1f5f9", "#059669"] };
+        const [bg, ac] = map[pid] || map.default;
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect x="6" y="6" width="116" height="116" rx="28" fill="${bg}"/><path d="M22 84 L46 58 L64 73 L96 34 L106 42" fill="none" stroke="${ac}" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/><circle cx="96" cy="34" r="9.5" fill="${ac}"/></svg>`;
+        const dataUrl = "data:image/svg+xml;base64," + btoa(svg);
+        savePref("pwa_icon_preset", pid);
+        savePref("pwa_icon_custom", dataUrl);
+        document.querySelectorAll('link[rel="apple-touch-icon"], link[rel="icon"]').forEach((l) => { l.href = dataUrl; });
+        toast("PWA icon updated! Re-add to Home Screen on iOS to refresh the shortcut icon.");
+        render();
+        return;
+      }
       if (target.closest("#btn-m-open-bug-rep")) { if (window.LifeLedgerBugReporter) window.LifeLedgerBugReporter.openModal(); return; }
       if (target.closest("#btn-m-webpush-enable")) { subscribeMobileWebPush({ silent: false }); return; }
       if (target.closest("#btn-m-webpush-disable")) { unsubscribeMobileWebPush(); return; }
@@ -16493,6 +16548,22 @@
       }
       if (t.id === "sel-notif-min-sev") { savePref("notif_min_sev", t.value); toast("Priority filter saved ✓"); return; }
       if (t.id === "sel-notif-bg-mode") { savePref("notif_bg_mode", t.value); toast("Background alert mode saved ✓"); return; }
+      if (t.id === "chk-m-theme-sync") { savePref("theme_sync_enabled", t.checked ? "1" : "0"); toast(t.checked ? "Theme sync with Desktop enabled ✓" : "Mobile theme stays independent."); return; }
+      if (t.id === "inp-m-custom-icon") {
+        const f = t.files && t.files[0];
+        if (!f) return;
+        const rd = new FileReader();
+        rd.onload = () => {
+          const url = String(rd.result || "");
+          savePref("pwa_icon_preset", "custom");
+          savePref("pwa_icon_custom", url);
+          document.querySelectorAll('link[rel="apple-touch-icon"], link[rel="icon"]').forEach((l) => { l.href = url; });
+          toast("Custom phone icon saved! Re-add to Home Screen on iOS to apply.");
+          render();
+        };
+        rd.readAsDataURL(f);
+        return;
+      }
       if (t.id === "chk-m-bug-enabled") { savePref("bug_enabled", t.checked ? "1" : "0"); if (window.LifeLedgerBugReporter) window.LifeLedgerBugReporter.applyFab(); render(); return; }
       if (t.id === "chk-m-bug-fab") { savePref("bug_fab_enabled", t.checked ? "1" : "0"); if (window.LifeLedgerBugReporter) window.LifeLedgerBugReporter.applyFab(); return; }
       if (t.id === "sel-m-bug-pos") { savePref("bug_fab_pos", t.value); if (window.LifeLedgerBugReporter) window.LifeLedgerBugReporter.applyFab(); return; }
