@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.25.0";
+  const PWA_VERSION = "6.26.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -10105,6 +10105,16 @@
             <span class="m-menu-main"><div class="m-menu-title">Manage Quick-Pay Links</div><div class="m-menu-sub">Assign app deep links or web URLs to any account or bill</div></span>
             <span class="m-menu-chev">›</span>
           </button>` : ""}
+          <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">🛰️</span>
+            <span class="m-menu-main"><div class="m-menu-title">Smart Detectors &amp; Automations (Exp.)</div><div class="m-menu-sub">On-device recurring bills, duplicates, fees, credit, meds &amp; budget alerts</div></span>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-smart-detectors" ${readPref("exp_smart_detectors_enabled", "0") === "1" ? "checked" : ""} /></label>
+          </div>
+          ${readPref("exp_smart_detectors_enabled", "0") === "1" ? `<button type="button" class="m-menu-row" data-more-sub="smart_detectors">
+            <span class="m-menu-ico">🔎</span>
+            <span class="m-menu-main"><div class="m-menu-title">Open Smart Detectors</div><div class="m-menu-sub">Review detected bills, duplicates, fee alerts &amp; life watchers</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
           <button type="button" class="m-menu-row" data-more-sub="shortcuts">
             <span class="m-menu-ico">⚡</span>
             <span class="m-menu-main"><div class="m-menu-title">iPhone Shortcuts &amp; Apple Health</div><div class="m-menu-sub">Sync Health, Apple Pay, Siri, Shifts &amp; import export.xml</div></span>
@@ -11032,6 +11042,154 @@
             <button type="button" class="m-btn danger sm" id="btn-more-del-account">⚠ Delete Account &amp; Wipe Sync Data</button>
           </div>
         </details>`;
+    }
+
+    if (sub === "smart_detectors") {
+      const txns = tbl("transactions").filter((t) => !t.is_transfer);
+      const subs = tbl("subscriptions");
+      const accs = tbl("accounts").filter((a) => Number(a.is_active) !== 0);
+      const meds = tbl("medications").filter((m) => Number(m.is_active) !== 0 && m.pills_remaining != null);
+      const goals = tbl("goals").filter((g) => Number(g.target_amount) > 0);
+      const normM = (t) => String(t.merchant || t.description || "").toLowerCase().replace(/#\d+|\b\d{4,}\b|[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 48);
+      const todayMs = Date.now();
+      const dayMs = 86400000;
+      const disKey = "ll_m_sd_dismissed";
+      let disSet = new Set();
+      try { disSet = new Set(JSON.parse(localStorage.getItem(disKey) || "[]")); } catch {}
+
+      // 1. Recurring bills detector (on-device)
+      const groups = new Map();
+      txns.forEach((t) => {
+        if (String(t.type || "").toLowerCase() !== "expense") return;
+        const amt = Math.abs(Number(t.amount || 0));
+        const dMs = Date.parse(String(t.date || "").slice(0, 10));
+        const k = normM(t);
+        if (!amt || !dMs || k.length < 3) return;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push({ dMs, date: String(t.date || "").slice(0, 10), amt, disp: String(t.merchant || t.description || k).slice(0, 42), cat: t.category || "Phone & Subscriptions", accId: t.account_id || null });
+      });
+      const recBills = [];
+      groups.forEach((arr, k) => {
+        arr.sort((a, b) => a.dMs - b.dMs);
+        const dedup = [];
+        arr.forEach((it) => { if (!dedup.length || (it.dMs - dedup[dedup.length - 1].dMs) / dayMs > 2) dedup.push(it); });
+        if (dedup.length < 2) return;
+        const gaps = [];
+        for (let i = 1; i < dedup.length; i++) gaps.push((dedup[i].dMs - dedup[i - 1].dMs) / dayMs);
+        gaps.sort((a, b) => a - b);
+        const medGap = gaps[Math.floor(gaps.length / 2)];
+        let freq = ""; let step = 30;
+        if (medGap >= 5 && medGap <= 9 && dedup.length >= 3) { freq = "weekly"; step = 7; }
+        else if (medGap >= 12 && medGap <= 17) { freq = "biweekly"; step = 14; }
+        else if (medGap >= 25 && medGap <= 36) { freq = "monthly"; step = 30; }
+        else if (medGap >= 80 && medGap <= 102) { freq = "quarterly"; step = 91; }
+        else if (medGap >= 345 && medGap <= 385) { freq = "annual"; step = 365; }
+        if (!freq) return;
+        const last = dedup[dedup.length - 1];
+        if ((todayMs - last.dMs) / dayMs > Math.max(45, step * 2.2)) return;
+        const already = subs.some((s) => {
+          const sn = String(s.name || s.vendor || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+          const kn = k.replace(/[^a-z0-9]/g, "");
+          return sn && kn && (sn === kn || (sn.length >= 4 && kn.length >= 4 && (sn.includes(kn) || kn.includes(sn))));
+        });
+        if (already) return;
+        const fp = `rec:${k}:${freq}`;
+        if (disSet.has(fp)) return;
+        const avg = dedup.reduce((s, x) => s + x.amt, 0) / dedup.length;
+        const minA = Math.min(...dedup.map((x) => x.amt));
+        const maxA = Math.max(...dedup.map((x) => x.amt));
+        const nextDue = new Date(last.dMs + step * dayMs).toISOString().slice(0, 10);
+        recBills.push({ fp, name: last.disp, freq, amount: Number(avg.toFixed(2)), isVar: (maxA - minA) / Math.max(avg, 0.01) > 0.15, count: dedup.length, cat: last.cat, accId: last.accId, nextDue });
+      });
+
+      // 2. Duplicate detector (within 2 days, exact amount & same account)
+      const dups = [];
+      const recentTx = txns.filter((t) => { const ms = Date.parse(String(t.date || "").slice(0, 10)); return ms && (todayMs - ms) / dayMs <= 120; });
+      const bk = new Map();
+      recentTx.forEach((t) => {
+        const key = `${t.account_id || ""}|${t.type || "expense"}|${Math.round(Math.abs(Number(t.amount || 0)) * 100)}`;
+        if (!bk.has(key)) bk.set(key, []);
+        bk.get(key).push(t);
+      });
+      bk.forEach((arr) => {
+        if (arr.length < 2) return;
+        for (let i = 0; i < arr.length; i++) {
+          for (let j = i + 1; j < arr.length; j++) {
+            const a = arr[i], b = arr[j];
+            const da = Date.parse(String(a.date || "").slice(0, 10)), db = Date.parse(String(b.date || "").slice(0, 10));
+            if (Math.abs(da - db) / dayMs > 2) continue;
+            const ka = normM(a), kb = normM(b);
+            if (ka && kb && ka !== kb && !ka.includes(kb) && !kb.includes(ka)) continue;
+            const fp = `dup:${Math.min(Number(a.id || 0), Number(b.id || 0))}:${Math.max(Number(a.id || 0), Number(b.id || 0))}`;
+            if (disSet.has(fp)) continue;
+            dups.push({ fp, a, b, amt: Math.abs(Number(a.amount || 0)) });
+          }
+        }
+      });
+
+      // 3. Fee alerts (last 60 days)
+      const feeRe = /\b(overdraft|nsf\s*fee|late\s*fee|atm\s*fee|maintenance\s*fee|annual\s*fee|wire\s*fee|foreign\s*transaction\s*fee)\b/i;
+      const fees = recentTx.filter((t) => String(t.type || "") === "expense" && feeRe.test(`${t.merchant || ""} ${t.description || ""}`) && !disSet.has(`fee:${t.id}`)).slice(0, 15);
+
+      // 4. Cross-app life alerts (credit utilization, low meds, goals near target)
+      const life = [];
+      accs.forEach((a) => {
+        if (a.type === "credit_card" && Number(a.credit_limit) > 0 && Number(a.balance) > 0) {
+          const util = (Number(a.balance) / Number(a.credit_limit)) * 100;
+          if (util >= 30) life.push({ sev: util >= 70 ? "red" : "amber", title: `${a.name} utilization ${Math.round(util)}%`, sub: `$${Number(a.balance).toFixed(2)} of $${Number(a.credit_limit).toFixed(2)} limit` });
+        }
+      });
+      meds.forEach((m) => {
+        const thr = m.refill_remind_at != null ? Number(m.refill_remind_at) : 7;
+        if (Number(m.pills_remaining) <= thr) life.push({ sev: Number(m.pills_remaining) <= 2 ? "red" : "amber", title: `Refill soon: ${m.name}`, sub: `${m.pills_remaining} left (threshold ${thr})` });
+      });
+      goals.forEach((g) => {
+        const pct = (Number(g.current_amount || 0) / Number(g.target_amount)) * 100;
+        if (pct >= 85 && pct < 100) life.push({ sev: "green", title: `Almost there: ${g.name} (${Math.round(pct)}%)`, sub: `$${Number(g.current_amount || 0).toFixed(2)} of $${Number(g.target_amount).toFixed(2)}` });
+      });
+
+      return `${backToSettings}
+        <div class="m-card">
+          <div class="m-card-title"><span>🛰️ Smart Detectors &amp; Automations</span><span class="m-pill amber">Experimental</span></div>
+          <div class="m-row-sub">100% on-device scan across <strong>${txns.length}</strong> synced transactions. Nothing is deleted or overwritten automatically.</div>
+          ${disSet.size ? `<button type="button" class="m-btn sm" id="btn-m-sd-restore" style="margin-top:8px">↺ Restore Dismissed (${disSet.size})</button>` : ""}
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🔄 Recurring Bills / Subs (${recBills.length})</span></div>
+          ${recBills.map((b, i) => `<div style="border-top:1px solid var(--m-border);padding:8px 0">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><strong>${esc(b.name)}</strong><span class="m-pill">${esc(b.freq)}</span></div>
+            <div class="m-row-sub">${b.count} charges • $${b.amount.toFixed(2)}${b.isVar ? " (var)" : ""} • Next est. ${esc(b.nextDue)}</div>
+            <div style="display:flex;gap:6px;margin-top:6px">
+              <button type="button" class="m-btn primary sm" data-m-sd-add-sub="${encodeURIComponent(JSON.stringify(b))}">+ Track Bill</button>
+              <button type="button" class="m-btn sm" data-m-sd-dis="${esc(b.fp)}">Dismiss</button>
+            </div>
+          </div>`).join("") || `<div class="m-row-sub">No untracked recurring bills detected.</div>`}
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>👯 Possible Duplicates (${dups.length})</span></div>
+          ${dups.slice(0, 20).map((d) => `<div style="border-top:1px solid var(--m-border);padding:8px 0">
+            <strong>$${d.amt.toFixed(2)}</strong>
+            <div class="m-row-sub">${esc(d.a.date)} ${esc(d.a.merchant || d.a.description)}</div>
+            <div class="m-row-sub">${esc(d.b.date)} ${esc(d.b.merchant || d.b.description)}</div>
+            <div style="display:flex;gap:6px;margin-top:6px">
+              <button type="button" class="m-btn sm" data-m-sd-dis="${esc(d.fp)}">Keep Both</button>
+            </div>
+          </div>`).join("") || `<div class="m-row-sub">No duplicate pairs detected.</div>`}
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🚨 Fee Alerts (${fees.length})</span></div>
+          ${fees.map((f) => `<div style="border-top:1px solid var(--m-border);padding:8px 0;display:flex;justify-content:space-between;align-items:center;gap:6px">
+            <div><strong>${esc(f.merchant || f.description)}</strong><div class="m-row-sub">${esc(f.date)} • $${Math.abs(Number(f.amount || 0)).toFixed(2)}</div></div>
+            <button type="button" class="m-btn sm" data-m-sd-dis="fee:${f.id}">Dismiss</button>
+          </div>`).join("") || `<div class="m-row-sub">No bank/penalty fees detected recently.</div>`}
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🧠 Life &amp; Account Watchers (${life.length})</span></div>
+          ${life.map((l) => `<div style="border-top:1px solid var(--m-border);padding:8px 0">
+            <span class="m-pill ${l.sev}">${esc(l.title)}</span>
+            <div class="m-row-sub" style="margin-top:2px">${esc(l.sub)}</div>
+          </div>`).join("") || `<div class="m-row-sub">All clear across credit cards, meds &amp; goals!</div>`}
+        </div>`;
     }
 
     if (sub === "quick_links") {
@@ -13925,6 +14083,51 @@
         if (row) { row.pay_url = cleanU; row.pay_label = lbl.slice(0, 40); commitLocalEdit(`Updated link for ${qlSet.dataset.mQlName}`); }
         return;
       }
+      const sdDis = target.closest("[data-m-sd-dis]");
+      if (sdDis) {
+        try {
+          const arr = JSON.parse(localStorage.getItem("ll_m_sd_dismissed") || "[]");
+          if (!arr.includes(sdDis.dataset.mSdDis)) arr.push(sdDis.dataset.mSdDis);
+          localStorage.setItem("ll_m_sd_dismissed", JSON.stringify(arr));
+        } catch {}
+        toast("Dismissed.");
+        safeBgRender();
+        return;
+      }
+      if (target.closest("#btn-m-sd-restore")) {
+        try { localStorage.removeItem("ll_m_sd_dismissed"); } catch {}
+        toast("Dismissed detections restored.");
+        safeBgRender();
+        return;
+      }
+      const sdAddSub = target.closest("[data-m-sd-add-sub]");
+      if (sdAddSub) {
+        try {
+          const b = JSON.parse(decodeURIComponent(sdAddSub.dataset.mSdAddSub || "{}"));
+          const subs = ensureTable("subscriptions");
+          const nextId = subs.reduce((m, r) => Math.max(m, Number(r.id || 0)), 0) + 1;
+          subs.push({
+            id: nextId,
+            name: b.name,
+            vendor: b.name,
+            category: b.cat || "Phone & Subscriptions",
+            sub_type: b.isVar ? "bill" : "subscription",
+            amount: Number(b.amount || 0),
+            is_variable: b.isVar ? 1 : 0,
+            frequency: b.freq || "monthly",
+            next_due_date: b.nextDue || todayISO(),
+            account_id: b.accId || null,
+            tx_type: "expense",
+            auto_deduct: 0,
+            status: "active",
+            notes: "Added via Mobile Smart Detector",
+          });
+          const dis = JSON.parse(localStorage.getItem("ll_m_sd_dismissed") || "[]");
+          if (b.fp && !dis.includes(b.fp)) { dis.push(b.fp); localStorage.setItem("ll_m_sd_dismissed", JSON.stringify(dis)); }
+          commitLocalEdit(`Added detected bill "${b.name}"`);
+        } catch (err) { toast(err.message || "Could not add bill", true); }
+        return;
+      }
       if (window.LifeLedgerWrapped && state.moreSub === "wrapped") {
         if (!state.mWrapUi) state.mWrapUi = { idx: 0, grid: false, playing: false, year: window.LifeLedgerWrapped.getActiveYear() };
         const stopW = () => { if (window.__llMWrTimer) { clearInterval(window.__llMWrTimer); window.__llMWrTimer = null; } state.mWrapUi.playing = false; };
@@ -14372,6 +14575,12 @@
       if (t && t.id === "chk-m-quick-links") {
         savePref("exp_quick_links_enabled", t.checked ? "1" : "0");
         toast(t.checked ? "🔗 Quick-Pay / App Links enabled!" : "Quick-Pay Links hidden.");
+        safeBgRender();
+        return;
+      }
+      if (t && t.id === "chk-m-smart-detectors") {
+        savePref("exp_smart_detectors_enabled", t.checked ? "1" : "0");
+        toast(t.checked ? "🛰️ Smart Detectors enabled!" : "Smart Detectors hidden.");
         safeBgRender();
         return;
       }
