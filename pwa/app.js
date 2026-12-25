@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.9.9";
+  const PWA_VERSION = "7.9.10";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2694,6 +2694,8 @@
   function isDevEverythingTabEnabled() { return _readDevFlag("dev_everything_tab_enabled", false); }
   function isDevLegacyVaultEnabled() { return _readDevFlag("dev_legacy_vault_enabled", false); }
   function isDevDgGpsEnabled() { return _readDevFlag("dev_dg_gps_enabled", false); }
+  function isDevAngerEnabled() { return _readDevFlag("anger_mgmt_enabled", false); }
+  function isDevHunterEnabled() { return _readDevFlag("hunter_tracker_enabled", false); }
   function compareSemver(a, b) {
     const parse = (v) => {
       const s = String(v || "").trim().replace(/^v/i, "");
@@ -10477,11 +10479,11 @@
       <div class="m-card" style="padding:10px;gap:8px">
         <div class="m-card-title" style="font-size:13px"><span>🧪 Hidden &amp; Joke Tabs</span><span class="m-pill neutral">Off by default</span></div>
         <div class="m-grid-2">
-          <button type="button" class="m-btn sm ${readPref("anger_mgmt_enabled", "false") === "true" ? "primary" : ""}" id="dev-toggle-anger">🧘 Anger Mgmt: ${readPref("anger_mgmt_enabled", "false") === "true" ? "ON" : "OFF"}</button>
-          <button type="button" class="m-btn sm ${readPref("hunter_tracker_enabled", "false") === "true" ? "primary" : ""}" id="dev-toggle-hunter">🕵️ Hunter: ${readPref("hunter_tracker_enabled", "false") === "true" ? "ON" : "OFF"}</button>
+          <button type="button" class="m-btn sm ${isDevAngerEnabled() ? "primary" : ""}" id="dev-toggle-anger">🧘 Anger Mgmt: ${isDevAngerEnabled() ? "ON" : "OFF"}</button>
+          <button type="button" class="m-btn sm ${isDevHunterEnabled() ? "primary" : ""}" id="dev-toggle-hunter">🕵️ Hunter: ${isDevHunterEnabled() ? "ON" : "OFF"}</button>
         </div>
-        ${readPref("anger_mgmt_enabled", "false") === "true" ? `<button type="button" class="m-btn sm" id="dev-open-anger">🧘 Open Anger Management →</button>` : ""}
-        ${readPref("hunter_tracker_enabled", "false") === "true" ? `<button type="button" class="m-btn sm" id="dev-open-hunter">🕵️ Open Hunter Tracker (Joke) →</button>` : ""}
+        ${isDevAngerEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-anger">🧘 Open Anger Management →</button>` : ""}
+        ${isDevHunterEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-hunter">🕵️ Open Hunter Tracker (Joke) →</button>` : ""}
       </div>
       <div class="m-field">
         <label>Raw Snapshot Tables (${tableKeys.length})</label>
@@ -10529,16 +10531,18 @@
     if (devUpd10Btn) devUpd10Btn.onclick = async () => { await setDevFlag("auto_update_check_10m", !isAutoUpdateCheck10mEnabled()); scheduleMobileAutoUpdate10m(); openDevModeSheet(); };
     const devOwBtn = document.getElementById("dev-toggle-sync-ow");
     if (devOwBtn) devOwBtn.onclick = async () => { await setDevFlag("dev_sync_allow_overwrite_manual", !isDevSyncOverwriteManual()); openDevModeSheet(); };
-    document.getElementById("dev-toggle-anger").onclick = () => {
-      const next = readPref("anger_mgmt_enabled", "false") === "true" ? "false" : "true";
-      savePref("anger_mgmt_enabled", next);
-      toast(next === "true" ? "Anger Management enabled!" : "Anger Management disabled.");
+    document.getElementById("dev-toggle-anger").onclick = async () => {
+      const next = !isDevAngerEnabled();
+      await setDevFlag("anger_mgmt_enabled", next);
+      toast(next ? "Anger Management enabled!" : "Anger Management disabled.");
+      render();
       openDevModeSheet();
     };
-    document.getElementById("dev-toggle-hunter").onclick = () => {
-      const next = readPref("hunter_tracker_enabled", "false") === "true" ? "false" : "true";
-      savePref("hunter_tracker_enabled", next);
-      toast(next === "true" ? "Hunter Tracker enabled (Dev Mode only)!" : "Hunter Tracker disabled.");
+    document.getElementById("dev-toggle-hunter").onclick = async () => {
+      const next = !isDevHunterEnabled();
+      await setDevFlag("hunter_tracker_enabled", next);
+      toast(next ? "Hunter Tracker enabled (Dev Settings only)!" : "Hunter Tracker disabled.");
+      render();
       openDevModeSheet();
     };
     const oa = document.getElementById("dev-open-anger");
@@ -12685,8 +12689,7 @@
     const moreView = readPref("more_view", "list") === "grid" ? "grid" : "list";
     const openZones = new Set(readJsonPref("more_open_zones", ["daily", "money", "tools"]) || []);
     const showJoint = sFlag("feature_joint_enabled") !== "false";
-    const angerOn = readPref("anger_enabled", "0") === "1" || sFlag("feature_anger_enabled") === "true";
-    const hunterOn = readPref("hunter_enabled", "0") === "1" || sFlag("feature_hunter_enabled") === "true";
+    const angerOn = isDevAngerEnabled();
     const fm = getFitnessMode();
     const noWork = state.focus === "no_workout";
     const moreZones = [
@@ -12741,7 +12744,6 @@
           !noWork && !isTabDisabled("run_log") && fm !== "workouts_only" && fm !== "combined" && { ico: "🏃", title: "Running Log", sub: "Runs, shoes, buddies & PBs", attr: 'data-m-tab="run_log"', kws: "running run log pace miles strava garmin shoes" },
           !noWork && !isTabDisabled("dg_rounds") && { ico: "🥏", title: "Disc Golf", sub: "Rounds, courses, bag & stats", attr: 'data-m-tab="dg_rounds"', kws: "disc golf rounds udisc courses bag scorecards" },
           angerOn && { ico: "🧘", title: "Anger Management", sub: "Pause timer, reframe & logs", attr: 'data-more-open-anger="1"', kws: "anger management breathing calm log" },
-          hunterOn && { ico: "🕵️", title: "Hunter Tracker", sub: "Lore, ETA translator & chaos log", attr: 'data-more-open-hunter="1"', kws: "hunter tracker lore chaos spark electrician" },
         ].filter(Boolean),
       },
       {
@@ -15961,8 +15963,7 @@
       const moreVaultBtn = inRoot("[data-more-open-vault]");
       if (moreVaultBtn) { openVaultSheet(moreVaultBtn.dataset.moreOpenVault); return; }
       if (inRoot("[data-more-open-tax]")) { openMobileTaxSummarySheet(); return; }
-      if (inRoot("[data-more-open-anger]")) { openAngerSheet(); return; }
-      if (inRoot("[data-more-open-hunter]")) { openHunterSheet(); return; }
+      if (inRoot("[data-more-open-anger]")) { if (isDevAngerEnabled()) openAngerSheet(); return; }
       const moreTblBtn = inRoot("[data-more-open-tbl]");
       if (moreTblBtn) { openTableInspectorSheet(moreTblBtn.dataset.moreOpenTbl, moreTblBtn.dataset.moreOpenTblLbl || moreTblBtn.dataset.moreOpenTbl); return; }
       if (target.closest("#btn-m-ev-enable-dev")) { setDevFlag("dev_everything_tab_enabled", true).then(() => render()); return; }
