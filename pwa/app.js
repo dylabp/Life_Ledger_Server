@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.3.1";
+  const PWA_VERSION = "7.3.2";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1082,10 +1082,11 @@
     if (xBtn) xBtn.onclick = closeSheet;
     host.onclick = (e) => { if (e.target === host) closeSheet(); };
     const sForm = host.querySelector("form");
-    // Universal Basic / Advanced / + (All Fields) toggle on every add/edit sheet form
+    // Universal Basic / Advanced toggle (+ All Fields only when a form has type-conditional fields)
     if (sForm && !opts.skipAutoMode && !host.querySelector("#m-fp-basic") && !host.querySelector("#mv-safe-all-tog")) {
       const mFields = Array.from(sForm.querySelectorAll(".m-field"));
-      const hasAdv = Boolean(sForm.querySelector(".m-adv-only, [data-mv-f], [data-fp-field], [data-vault-field], [data-acc-field], [data-tx-field]"));
+      const hasTypeFields = Boolean(sForm.querySelector("[data-mv-f], [data-fp-field], [data-vault-field], [data-acc-field], [data-tx-field], [data-sub-field], #mtx-to-wrap, #mtx-ed-cat-wrap, #m-acc-limit-wrap"));
+      const hasAdv = hasTypeFields || Boolean(sForm.querySelector(".m-adv-only"));
       if (hasAdv || mFields.length >= 4) {
         if (!hasAdv) {
           let kept = 0;
@@ -1096,19 +1097,24 @@
         }
         const bar = document.createElement("div");
         bar.className = "m-sheet-mode-bar";
-        bar.innerHTML = `<div class="m-seg-row" style="min-width:190px">
+        bar.innerHTML = `<div class="m-seg-row" style="min-width:${hasTypeFields ? "190px" : "140px"}">
           <button type="button" data-m-sheet-mode="basic">Basic</button>
           <button type="button" data-m-sheet-mode="advanced">Advanced</button>
-          <button type="button" data-m-sheet-mode="all" title="Show every field regardless of type">+</button>
+          ${hasTypeFields ? `<button type="button" data-m-sheet-mode="all" title="Show every field regardless of type">+</button>` : ""}
         </div><span class="m-sheet-mode-hint"></span>`;
         sForm.parentNode.insertBefore(bar, sForm);
         const applyMMode = (m) => {
+          if (!hasTypeFields && m === "all") m = "advanced";
           sForm.dataset.sheetMode = m;
           sForm.classList.toggle("m-mode-basic", m === "basic");
-          sForm.classList.toggle("m-mode-all", m === "all");
+          sForm.classList.toggle("m-mode-all", hasTypeFields && m === "all");
           bar.querySelectorAll("[data-m-sheet-mode]").forEach((b) => b.classList.toggle("active", b.dataset.mSheetMode === m));
           bar.querySelector(".m-sheet-mode-hint").textContent =
-            m === "all" ? "All fields open (ignoring type)" : m === "basic" ? "Essential fields" : "Type-smart advanced";
+            m === "all"
+              ? "All fields open (ignoring type)"
+              : m === "basic"
+                ? "Essential fields"
+                : (hasTypeFields ? "Type-smart advanced" : "All fields");
           sForm.dispatchEvent(new CustomEvent("ll-sheet-mode", { detail: { mode: m } }));
         };
         bar.querySelectorAll("[data-m-sheet-mode]").forEach((b) => { b.onclick = () => applyMMode(b.dataset.mSheetMode); });
