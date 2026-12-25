@@ -1,6 +1,6 @@
 {
-  "pwa_version": "7.7.1",
-  "bundled_at": "2026-12-25T03:30:36+00:00",
+  "pwa_version": "7.8.0",
+  "bundled_at": "2026-12-25T03:35:00+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "about_catalog.js",
@@ -8,6 +8,7 @@
     "app.js",
     "apple-touch-icon.png",
     "cycle_tracker_mobile.js",
+    "diet_tracker_mobile.js",
     "feature_wizards.js",
     "file_cabinet_mobile.js",
     "financial_plans_calc.js",

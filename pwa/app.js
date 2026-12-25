@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.7.1";
+  const PWA_VERSION = "7.8.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -7404,6 +7404,7 @@
       file_cabinet: "File Cabinet",
       shortcuts: "iPhone Shortcuts",
       cycle_tracker: "Cycle Tracker",
+      diet_tracker: "Diet Tracker",
       wrapped: "Year Wrapped",
         adv_prefs: "Advanced Preferences",
         help: "Help & Import Guides",
@@ -7524,6 +7525,7 @@
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="quickLinks" ${readPref("exp_quick_links_enabled", "0") === "1" ? "checked" : ""} /><span>🔗 Quick-Pay / Bank App Deep Links</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="autoLoan" ${readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "checked" : ""} /><span>🏦 Auto-Recognize Loan Payments</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="cycleTrk" ${readPref("feature_cycle_tracker_enabled", "0") === "1" ? "checked" : ""} /><span>🌸 Cycle &amp; Period Tracker (private)</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="dietTrk" ${readPref("feature_diet_tracker_enabled", "0") === "1" ? "checked" : ""} /><span>🥗 Diet &amp; Nutrition Tracker (off by default)</span></label>
           </div>
         </div>
         <div class="m-field"><label>6. Household Mode</label>
@@ -7559,6 +7561,7 @@
       savePref("exp_quick_links_enabled", f.quickLinks.checked ? "1" : "0");
       savePref("exp_auto_loan_payment_enabled", f.autoLoan.checked ? "1" : "0");
       savePref("feature_cycle_tracker_enabled", f.cycleTrk.checked ? "1" : "0");
+      savePref("feature_diet_tracker_enabled", f.dietTrk.checked ? "1" : "0");
       savePref("theme_mode", newThemeMode); state.themeMode = newThemeMode;
       state.theme = applyTheme(newTheme, newThemeMode); savePref("theme", state.theme);
       state.mDrawerOpen = false;
@@ -8698,6 +8701,7 @@
         </div>
       ` : ""}
 
+      ${readPref("feature_diet_tracker_enabled", "0") === "1" && window.MobileDietTracker ? window.MobileDietTracker.renderCheckinSummary(tbl, td) : ""}
       ${!noWork ? `
         <div class="m-card m-ci-sec" id="ci-sec-fit">
           <div class="m-card-title"><span>💪 Workouts &amp; Runs Today</span>${fitDone ? `<span class="m-pill green">${fitDone} logged</span>` : ""}</div>
@@ -10514,6 +10518,7 @@
 
     if (sub === "features") {
       const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
+      const dietOn = readPref("feature_diet_tracker_enabled", "0") === "1";
       const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
       const qlOn = readPref("exp_quick_links_enabled", "0") === "1";
       const wrShow = window.LifeLedgerWrapped && window.LifeLedgerWrapped.shouldShowTab({ dev_wrapped_force_enabled: readPref("dev_wrapped_force_enabled", "0"), wrapped_dismissed_year: readPref("wrapped_dismissed_year", "") });
@@ -10533,6 +10538,16 @@
           ${cycOn ? `<button type="button" class="m-menu-row" data-more-sub="cycle_tracker">
             <span class="m-menu-ico">🩸</span>
             <span class="m-menu-main"><div class="m-menu-title">Open Cycle Tracker</div><div class="m-menu-sub">Predictions, symptoms, intimacy, IUD &amp; linked meds</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
+          <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">🥗</span>
+            <span class="m-menu-main"><div class="m-menu-title">Diet &amp; Nutrition Tracker</div><div class="m-menu-sub">Calories, macros, water, offline foods &amp; fasting timer (off by default)</div></span>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-diet-enabled" ${dietOn ? "checked" : ""} /></label>
+          </div>
+          ${dietOn ? `<button type="button" class="m-menu-row" data-more-sub="diet_tracker">
+            <span class="m-menu-ico">🍳</span>
+            <span class="m-menu-main"><div class="m-menu-title">Open Diet Tracker</div><div class="m-menu-sub">Meals, macros, hydration, offline food library &amp; fasting</div></span>
             <span class="m-menu-chev">›</span>
           </button>` : ""}
         </div>
@@ -11814,6 +11829,13 @@
         return `${backToSettings}${window.MobileCycleTracker.render(state, tbl, readPref)}`;
       }
       return `${backToSettings}<div class="m-card"><div class="m-row-sub">Cycle Tracker unavailable.</div></div>`;
+    }
+
+    if (sub === "diet_tracker") {
+      if (window.MobileDietTracker) {
+        return `${backToSettings}${window.MobileDietTracker.render({ tbl, state })}`;
+      }
+      return `${backToSettings}<div class="m-card"><div class="m-row-sub">Diet Tracker unavailable.</div></div>`;
     }
 
     if (sub === "file_cabinet") {
@@ -13689,6 +13711,7 @@
         `).join("")}
         ${sdOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="smart_detectors" style="--tile-col:#f59e0b"><span class="m-hub-ico">🛰️</span><span class="m-hub-lbl">Detectors</span></button>` : ""}
         ${cycOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="cycle_tracker" style="--tile-col:#ec4899"><span class="m-hub-ico">🌸</span><span class="m-hub-lbl">Cycle</span></button>` : ""}
+        ${readPref("feature_diet_tracker_enabled", "0") === "1" ? `<button type="button" class="m-hub-tile" data-m-jump-more="diet_tracker" style="--tile-col:#10b981"><span class="m-hub-ico">🥗</span><span class="m-hub-lbl">Diet</span></button>` : ""}
       </div>
       <button type="button" class="m-btn sm" data-m-jump-more="appearance" style="margin-top:4px;align-self:center">🎨 Switch Layout or Theme</button>
     `;
@@ -13716,6 +13739,7 @@
             ${extras.map(([k, ico, lbl]) => `<button type="button" class="m-drawer-item ${state.tab === k ? "active" : ""}" data-m-tab="${k}"><span class="ico">${ico}</span><span>${esc(lbl)}</span></button>`).join("")}
             ${sdOn ? `<button type="button" class="m-drawer-item" data-m-jump-more="smart_detectors"><span class="ico">🛰️</span><span>Smart Detectors</span></button>` : ""}
             ${cycOn ? `<button type="button" class="m-drawer-item" data-m-jump-more="cycle_tracker"><span class="ico">🌸</span><span>Cycle Tracker</span></button>` : ""}
+            ${readPref("feature_diet_tracker_enabled", "0") === "1" ? `<button type="button" class="m-drawer-item" data-m-jump-more="diet_tracker"><span class="ico">🥗</span><span>Diet Tracker</span></button>` : ""}
           </div>
           <div class="m-drawer-foot">
             <button type="button" class="m-btn sm" data-m-jump-more="appearance" style="width:100%">🎨 Appearance &amp; Layout</button>
@@ -14891,6 +14915,7 @@
         if (jmp) { state.mWrapUi.idx = Number(jmp.dataset.wrJump); state.mWrapUi.grid = false; safeBgRender(); return; }
       }
       if (window.MobileCycleTracker && window.MobileCycleTracker.handleClick(target, { state, tbl, ensureTable, readPref, savePref, commit: commitLocalEdit, toast, rerender: safeBgRender })) return;
+      if (window.MobileDietTracker && window.MobileDietTracker.handleClick(target, { ensureTable, nextId, commitLocalEdit, openSheet, closeSheet, toast, render: safeBgRender })) return;
       if (window.MobileShortcutsHub && window.MobileShortcutsHub.handleClick(target, {
         state,
         api,
@@ -15252,6 +15277,10 @@
         e.preventDefault();
         return;
       }
+      if (window.MobileDietTracker && e.target && window.MobileDietTracker.handleSubmit(e.target, { ensureTable, commitLocalEdit })) {
+        e.preventDefault();
+        return;
+      }
       if (window.MobileServerAdmin && e.target && window.MobileServerAdmin.handleSubmit(e.target, { state, api, toast, rerender: safeBgRender })) {
         e.preventDefault();
         return;
@@ -15336,6 +15365,12 @@
       if (t && t.id === "chk-m-cycle-enabled") {
         savePref("feature_cycle_tracker_enabled", t.checked ? "1" : "0");
         toast(t.checked ? "🌸 Cycle & Period Tracker enabled!" : "Cycle Tracker hidden (data preserved).");
+        safeBgRender();
+        return;
+      }
+      if (t && t.id === "chk-m-diet-enabled") {
+        savePref("feature_diet_tracker_enabled", t.checked ? "1" : "0");
+        toast(t.checked ? "🥗 Diet & Nutrition Tracker enabled!" : "Diet Tracker hidden (data preserved).");
         safeBgRender();
         return;
       }
@@ -15610,6 +15645,7 @@
         if (t.value !== "") savePartialMobileCheckin(todayISO(), { sleep_hours: t.value }, { statusEl: document.getElementById("m-ci-sleep-status") });
         return;
       }
+      if (window.MobileDietTracker && window.MobileDietTracker.handleChange(t, { render: safeBgRender })) return;
       const f = t.closest && t.closest("#m-ci-tab-form");
       if (f && t.name) {
         clearTimeout(state._mCiTabTimer);
@@ -16706,6 +16742,7 @@
         notes: [], shopping_lists: [], shopping_items: [], medications: [],
         medication_logs: [], vehicles: [], runs: [], disc_golf_rounds: [],
         settings: [], email_accounts: [], mail_cache: [],
+        diet_entries: [], diet_foods: [], diet_goals: [], diet_fasts: [],
       },
     };
     applyAppearancePrefs();
