@@ -29,7 +29,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.7.11</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.7.12</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -61,6 +61,7 @@
       <button type="button" class="tab-btn hidden" data-tab="security" id="tab-btn-security">Security</button>
       <button type="button" class="tab-btn" data-tab="setup" id="tab-btn-setup">Connect &amp; Info</button>
       <button type="button" class="tab-btn" data-tab="changelog" id="tab-btn-changelog">Changelog</button>
+      <button type="button" class="tab-btn" data-tab="bugs" id="tab-btn-bugs">Bug Reports</button>
       <button type="button" class="tab-btn" data-tab="about" id="tab-btn-about">About</button>
     </nav>
 
@@ -1108,7 +1109,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.7.11</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.7.12</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1123,15 +1124,134 @@
       </div>
     </section>
 
+    <!-- Tab: Bug Reports (Personal Self-Hosted Log) -->
+    <section id="panel-bugs" class="panel hidden">
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <h3>🐛 Personal Bug &amp; Issue Log</h3>
+            <div class="muted small">Reports stay strictly on your own LifeLedger Sync Server (never sent to third parties) — intended as a personal issue tracker across desktop, mobile &amp; server.</div>
+          </div>
+          <div class="bug-mode-switch">
+            <button type="button" class="btn btn-sm btn-primary" id="srv-bug-mode-basic">Basic</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="srv-bug-mode-adv">Advanced</button>
+          </div>
+        </div>
+        <form id="srv-bug-form" class="form">
+          <label class="field">
+            <span>Issue Title</span>
+            <input type="text" id="srv-bug-title" required maxlength="160" placeholder="Short description of what went wrong…" />
+          </label>
+          <div id="srv-bug-adv-fields" class="hidden form">
+            <div class="bug-grid-2">
+              <label class="field">
+                <span>Severity</span>
+                <select id="srv-bug-severity">
+                  <option value="low">Low</option>
+                  <option value="normal" selected>Normal</option>
+                  <option value="high">High</option>
+                  <option value="critical">Critical</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Category</span>
+                <select id="srv-bug-category">
+                  <option value="general">General</option>
+                  <option value="ui">UI / Layout</option>
+                  <option value="sync">Sync</option>
+                  <option value="notifications">Notifications</option>
+                  <option value="finance">Finance</option>
+                  <option value="mail">Mail</option>
+                  <option value="widgets">Widgets</option>
+                  <option value="importer">Importer</option>
+                  <option value="performance">Performance</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">
+              <span>Steps to Reproduce (Optional)</span>
+              <textarea id="srv-bug-steps" rows="2" maxlength="3000" placeholder="1. Go to… 2. Click…"></textarea>
+            </label>
+            <div class="bug-grid-2">
+              <label class="field">
+                <span>Expected Behavior (Optional)</span>
+                <input type="text" id="srv-bug-expected" maxlength="1500" placeholder="What should have happened" />
+              </label>
+              <label class="field">
+                <span>Actual Behavior (Optional)</span>
+                <input type="text" id="srv-bug-actual" maxlength="1500" placeholder="What actually happened" />
+              </label>
+            </div>
+          </div>
+          <div class="bug-actions-row">
+            <label class="field bug-tel-field">
+              <span>Telemetry Attached</span>
+              <select id="srv-bug-tel-level">
+                <option value="none">None (zero telemetry)</option>
+                <option value="minimal" selected>Minimal (version, source, tab)</option>
+                <option value="standard">Standard (+ screen, OS, theme)</option>
+                <option value="detailed">Detailed (+ recent JS errors)</option>
+              </select>
+            </label>
+            <button type="submit" class="btn btn-primary" id="srv-bug-submit">Submit Report</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <h3>Bug Reporter Preferences</h3>
+            <div class="muted small">Saved locally in this browser for the server console</div>
+          </div>
+        </div>
+        <div class="bug-prefs-row">
+          <label class="check-row">
+            <input type="checkbox" id="srv-bug-fab-toggle" class="check-input" />
+            <span>Always show corner circle button (🐛)</span>
+          </label>
+          <label class="field bug-tel-field">
+            <span>Corner Position</span>
+            <select id="srv-bug-fab-pos">
+              <option value="bottom-left">Bottom-Left</option>
+              <option value="bottom-right">Bottom-Right</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <h3>Synced Bug Reports <span class="badge badge-blue" id="srv-bug-count-badge">0</span></h3>
+            <div class="muted small">Sign in to view, triage, or delete reports synced from Desktop, Mobile &amp; Server</div>
+          </div>
+          <div class="cl-filters">
+            <button type="button" class="btn btn-sm btn-primary" data-bug-filter="">All</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-bug-filter="open">Open</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-bug-filter="triaged">Triaged</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-bug-filter="fixed">Fixed</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-bug-filter="closed">Closed</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="srv-bug-refresh">↻</button>
+          </div>
+        </div>
+        <div id="srv-bug-list" class="bug-list">
+          <div class="muted small">Sign in to load bug reports.</div>
+        </div>
+      </div>
+    </section>
+
     <!-- Tab: About -->
     <section id="panel-about" class="panel hidden">
       <div id="srv-about-root"></div>
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v5.7.11 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v5.7.12 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
+
+  <button type="button" id="srv-bug-fab" class="srv-bug-fab hidden" title="Report a Bug" aria-label="Report a Bug">🐛</button>
 
   <!-- v5.3.0 Theme & Appearance Drawer Modal (CSP-safe) -->
   <div id="srv-theme-modal" class="srv-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Server Appearance">

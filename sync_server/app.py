@@ -1701,6 +1701,29 @@ def make_handler(
                     })
                     return
 
+                if path == "/sync/v1/bug-reports":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    qs = parse_qs(parsed.query)
+                    st_f = str((qs.get("status") or [""])[0] or "")
+                    is_adm = str(sess.get("role") or "") == "admin"
+                    items = store.list_bug_reports(conn, user_id=None if is_adm else sess["user_id"], status=st_f)
+                    self._send_json({"reports": items, "counts": store.get_bug_report_counts(conn)})
+                    return
+
+                if path == "/sync/v1/admin/bug-reports":
+                    adm = self._require_perm(conn, "view_audit")
+                    if not adm:
+                        return
+                    qs = parse_qs(parsed.query)
+                    st_f = str((qs.get("status") or [""])[0] or "")
+                    self._send_json({
+                        "reports": store.list_bug_reports(conn, user_id=None, status=st_f),
+                        "counts": store.get_bug_report_counts(conn),
+                    })
+                    return
+
                 if path == "/sync/v1/admin/push-usage":
                     adm = self._require_perm(conn, "manage_notifications")
                     if not adm:
@@ -3151,6 +3174,30 @@ def make_handler(
                     self._send_json({"ok": True, "removed": removed, "status": st})
                     return
 
+                if path == "/sync/v1/bug-reports":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    try:
+                        created = store.create_bug_report(conn, sess["user_id"], str(sess.get("username") or ""), body)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "bug_report_created", sess["user_id"], sess["user_id"], f"id={created.get('id')} src={created.get('source')}")
+                    try:
+                        store.create_notification(
+                            conn,
+                            title=f"Bug Report ({created.get('source')}): {created.get('title', '')[:60]}",
+                            message=f"By {created.get('username') or 'user'} • severity={created.get('severity')}",
+                            severity="info",
+                            category="bug_report",
+                            audience="admins",
+                        )
+                    except Exception:
+                        pass
+                    self._send_json({"ok": True, "report": created}, 201)
+                    return
+
                 if path == "/sync/v1/shortcuts/tokens":
                     sess = self._require_user(conn)
                     if not sess:
@@ -3615,6 +3662,18 @@ def make_handler(
                     })
                     return
 
+                m_brput = re.fullmatch(r"/sync/v1/admin/bug-reports/(\d+)", path)
+                if m_brput:
+                    adm = self._require_perm(conn, "view_audit")
+                    if not adm:
+                        return
+                    updated = store.update_bug_report(conn, int(m_brput.group(1)), body)
+                    if not updated:
+                        self._send_error("Bug report not found.", 404)
+                        return
+                    self._send_json({"ok": True, "report": updated})
+                    return
+
                 if path == "/sync/v1/admin/push-limits":
                     adm = self._require_perm(conn, "manage_notifications")
                     if not adm:
@@ -3729,6 +3788,25 @@ def make_handler(
                         return
                     rc = conn.execute("DELETE FROM push_schedules WHERE user_id = ?", (int(sess["user_id"]),)).rowcount
                     self._send_json({"ok": True, "removed": int(rc or 0)})
+                    return
+                m_brdel = re.fullmatch(r"/sync/v1/bug-reports/(\d+)", path)
+                if m_brdel:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    bid = int(m_brdel.group(1))
+                    is_adm = str(sess.get("role") or "") == "admin"
+                    ok = store.delete_bug_report(conn, bid, user_id=None if is_adm else sess["user_id"])
+                    self._send_json({"ok": ok, "deleted_id": bid}, 200 if ok else 404)
+                    return
+                m_abrdel = re.fullmatch(r"/sync/v1/admin/bug-reports/(\d+)", path)
+                if m_abrdel:
+                    adm = self._require_perm(conn, "view_audit")
+                    if not adm:
+                        return
+                    bid = int(m_abrdel.group(1))
+                    ok = store.delete_bug_report(conn, bid, user_id=None)
+                    self._send_json({"ok": ok, "deleted_id": bid}, 200 if ok else 404)
                     return
                 m_bak = re.fullmatch(r"/sync/v1/backups/(\d+)", path)
                 if m_bak:

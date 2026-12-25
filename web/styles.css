@@ -728,3 +728,32 @@ html[data-srv-bg="aurora_mesh"] body {
 .upd-advanced-wrap {
   margin-top: 12px;
 }
+
+/* ---- Bug Reporter (Server Admin Console, CSP-safe) ---- */
+.bug-mode-switch { display: flex; gap: 6px; }
+.bug-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.bug-actions-row { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px; }
+.bug-tel-field { min-width: 220px; max-width: 320px; }
+.bug-prefs-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.bug-list { display: flex; flex-direction: column; gap: 10px; }
+.bug-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--surface-2); display: flex; flex-direction: column; gap: 6px; }
+.bug-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.bug-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bug-detail { font-size: 12px; opacity: 0.88; white-space: pre-wrap; }
+.bug-tel-pre { font-size: 11px; overflow-x: auto; padding: 8px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); }
+.srv-bug-fab {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--accent, #22c55e);
+  color: #09110d;
+  font-size: 20px;
+  cursor: pointer;
+  z-index: 950;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
+}
+.srv-bug-fab.pos-right { left: auto; right: 20px; }

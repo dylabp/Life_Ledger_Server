@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "5.7.11"
+SERVER_VERSION = "5.7.12"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -440,6 +440,29 @@ class SyncStore:
                     PRIMARY KEY (day, user_id)
                 )"""
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS bug_reports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER,
+                    username TEXT NOT NULL DEFAULT '',
+                    source TEXT NOT NULL DEFAULT 'mobile',
+                    title TEXT NOT NULL,
+                    severity TEXT NOT NULL DEFAULT 'normal',
+                    category TEXT NOT NULL DEFAULT 'general',
+                    steps TEXT NOT NULL DEFAULT '',
+                    expected TEXT NOT NULL DEFAULT '',
+                    actual TEXT NOT NULL DEFAULT '',
+                    telemetry_level TEXT NOT NULL DEFAULT 'minimal',
+                    telemetry_json TEXT NOT NULL DEFAULT '{}',
+                    status TEXT NOT NULL DEFAULT 'open',
+                    admin_notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+                )"""
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_bug_reports_status ON bug_reports(status)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_bug_reports_user ON bug_reports(user_id)")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS roles (
                     slug TEXT PRIMARY KEY,
@@ -2175,3 +2198,111 @@ class SyncStore:
         if int(target_user_id) != int(viewer_user_id) and not bool(row["is_public"]):
             return None
         return self._serialize_community_row(row, include_detail=True)
+
+    # ---------- Personal Bug Reports (Self-Hosted Only) ----------
+
+    def _serialize_bug_report(self, row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        try:
+            d["telemetry"] = json.loads(d.pop("telemetry_json", "{}") or "{}")
+        except Exception:
+            d["telemetry"] = {}
+        return d
+
+    def create_bug_report(
+        self,
+        conn: sqlite3.Connection,
+        user_id: int | None,
+        username: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        title = str(payload.get("title") or "").strip()[:160]
+        if not title:
+            raise ValueError("Bug report title is required.")
+        source = str(payload.get("source") or "mobile").strip().lower()
+        if source not in ("desktop", "mobile", "server"):
+            source = "mobile"
+        severity = str(payload.get("severity") or "normal").strip().lower()
+        if severity not in ("low", "normal", "high", "critical"):
+            severity = "normal"
+        category = str(payload.get("category") or "general").strip().lower()[:32]
+        tel_lvl = str(payload.get("telemetry_level") or "minimal").strip().lower()
+        if tel_lvl not in ("none", "minimal", "standard", "detailed"):
+            tel_lvl = "minimal"
+        tel_raw = payload.get("telemetry") if isinstance(payload.get("telemetry"), dict) else {}
+        if tel_lvl == "none":
+            tel_raw = {}
+        tel_json = json.dumps(tel_raw)[:16000]
+        ts = now_iso()
+        cur = conn.execute(
+            """INSERT INTO bug_reports (
+                user_id, username, source, title, severity, category,
+                steps, expected, actual, telemetry_level, telemetry_json,
+                status, admin_notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', '', ?, ?)""",
+            (
+                int(user_id) if user_id is not None else None,
+                str(username or "")[:64],
+                source,
+                title,
+                severity,
+                category,
+                str(payload.get("steps") or "").strip()[:3000],
+                str(payload.get("expected") or "").strip()[:1500],
+                str(payload.get("actual") or "").strip()[:1500],
+                tel_lvl,
+                tel_json,
+                ts,
+                ts,
+            ),
+        )
+        row = conn.execute("SELECT * FROM bug_reports WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+        return self._serialize_bug_report(row) if row else {}
+
+    def list_bug_reports(self, conn: sqlite3.Connection, user_id: int | None = None, status: str = "", limit: int = 100) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if user_id is not None:
+            clauses.append("user_id = ?")
+            params.append(int(user_id))
+        st = str(status or "").strip().lower()
+        if st in ("open", "triaged", "fixed", "closed"):
+            clauses.append("status = ?")
+            params.append(st)
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        params.append(max(1, min(250, int(limit))))
+        rows = conn.execute(f"SELECT * FROM bug_reports {where} ORDER BY id DESC LIMIT ?", params).fetchall()
+        return [self._serialize_bug_report(r) for r in rows]
+
+    def get_bug_report_counts(self, conn: sqlite3.Connection) -> dict[str, int]:
+        counts = {"all": 0, "open": 0, "triaged": 0, "fixed": 0, "closed": 0}
+        for r in conn.execute("SELECT status, COUNT(*) AS cnt FROM bug_reports GROUP BY status").fetchall():
+            st = str(r["status"] or "")
+            c = int(r["cnt"] or 0)
+            counts["all"] += c
+            if st in counts:
+                counts[st] = c
+        return counts
+
+    def update_bug_report(self, conn: sqlite3.Connection, report_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+        row = conn.execute("SELECT * FROM bug_reports WHERE id = ?", (int(report_id),)).fetchone()
+        if not row:
+            return None
+        cur = dict(row)
+        status = str(payload.get("status") or cur["status"]).strip().lower()
+        if status not in ("open", "triaged", "fixed", "closed"):
+            status = cur["status"]
+        notes = str(payload.get("admin_notes") if "admin_notes" in payload else cur["admin_notes"]).strip()[:2000]
+        conn.execute(
+            "UPDATE bug_reports SET status = ?, admin_notes = ?, updated_at = ? WHERE id = ?",
+            (status, notes, now_iso(), int(report_id)),
+        )
+        updated = conn.execute("SELECT * FROM bug_reports WHERE id = ?", (int(report_id),)).fetchone()
+        return self._serialize_bug_report(updated) if updated else None
+
+    def delete_bug_report(self, conn: sqlite3.Connection, report_id: int, user_id: int | None = None) -> bool:
+        if user_id is not None:
+            rc = conn.execute("DELETE FROM bug_reports WHERE id = ? AND user_id = ?", (int(report_id), int(user_id))).rowcount
+        else:
+            rc = conn.execute("DELETE FROM bug_reports WHERE id = ?", (int(report_id),)).rowcount
+        return bool(rc and rc > 0)

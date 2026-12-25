@@ -106,6 +106,8 @@
     el("panel-setup").classList.toggle("hidden", name !== "setup");
     const pcl = el("panel-changelog");
     if (pcl) pcl.classList.toggle("hidden", name !== "changelog");
+    const pbug = el("panel-bugs");
+    if (pbug) pbug.classList.toggle("hidden", name !== "bugs");
     const pab = el("panel-about");
     if (pab) pab.classList.toggle("hidden", name !== "about");
     const _me = state.me || {};
@@ -121,6 +123,8 @@
       loadSecurityPage();
     } else if (name === "changelog") {
       loadChangelog();
+    } else if (name === "bugs") {
+      loadBugReports();
     } else if (name === "about") {
       renderServerAbout();
     }
@@ -2235,6 +2239,210 @@
   if (_simWizBtn) _simWizBtn.addEventListener("click", () => enterSrvFreshSim("wizard"));
   if (_simUserBtn) _simUserBtn.addEventListener("click", () => enterSrvFreshSim("newuser"));
   if (_simExitBtn) _simExitBtn.addEventListener("click", exitSrvFreshSim);
+
+  // ---------- Personal Bug Reports (Server Console, CSP-safe) ----------
+  let _srvBugFilter = "";
+  let _srvBugAdv = false;
+  const _srvErrBuf = [];
+  window.addEventListener("error", (ev) => {
+    try {
+      _srvErrBuf.push(String((ev && ev.message) || "Error").slice(0, 140));
+      if (_srvErrBuf.length > 10) _srvErrBuf.shift();
+    } catch (_) {}
+  });
+
+  function _readBugPref(k, def) {
+    try { const v = localStorage.getItem("ll_srv_bug_" + k); return v !== null ? v : def; } catch (_) { return def; }
+  }
+  function _saveBugPref(k, v) {
+    try { localStorage.setItem("ll_srv_bug_" + k, String(v)); } catch (_) {}
+  }
+
+  function applySrvBugFab() {
+    const fab = el("srv-bug-fab");
+    if (!fab) return;
+    const on = _readBugPref("fab", "0") === "1";
+    const pos = _readBugPref("fab_pos", "bottom-left");
+    fab.classList.toggle("hidden", !on);
+    fab.classList.toggle("pos-right", pos === "bottom-right");
+  }
+
+  function buildSrvTelemetry(level) {
+    if (level === "none") return {};
+    const out = {
+      source: "server",
+      app_version: (el("cl-ver-badge") && el("cl-ver-badge").textContent) || "",
+      tab: state.activeTab || "bugs",
+      ts: new Date().toISOString(),
+    };
+    if (level === "standard" || level === "detailed") {
+      out.screen = window.innerWidth + "x" + window.innerHeight;
+      out.online = navigator.onLine;
+      out.platform = (navigator.platform || "").slice(0, 40);
+    }
+    if (level === "detailed") {
+      out.recent_errors = _srvErrBuf.slice(-10);
+    }
+    return out;
+  }
+
+  function renderBugReportsList(reports, counts) {
+    const badge = el("srv-bug-count-badge");
+    if (badge) badge.textContent = String((counts && counts.all) != null ? counts.all : reports.length);
+    const box = el("srv-bug-list");
+    if (!box) return;
+    if (!reports.length) {
+      box.innerHTML = `<div class="muted small">No bug reports match this filter.</div>`;
+      return;
+    }
+    const isAdmin = Boolean(state.me && (state.me.role === "admin" || state.me.is_full_admin));
+    box.innerHTML = reports.map((r) => {
+      const telStr = r.telemetry && Object.keys(r.telemetry).length ? JSON.stringify(r.telemetry, null, 2) : "";
+      const detParts = [];
+      if (r.steps) detParts.push("Steps:\n" + r.steps);
+      if (r.expected) detParts.push("Expected: " + r.expected);
+      if (r.actual) detParts.push("Actual: " + r.actual);
+      return `<div class="bug-card">
+        <div class="bug-card-top">
+          <strong>#${r.id} ${esc(r.title)}</strong>
+          <div class="bug-badges">
+            <span class="badge badge-blue">${esc(r.source)}</span>
+            <span class="badge badge-neutral">${esc(r.category || "general")}</span>
+            <span class="badge ${r.severity === "critical" || r.severity === "high" ? "badge-red" : "badge-neutral"}">${esc(r.severity)}</span>
+            <span class="badge ${r.status === "fixed" ? "badge-green" : r.status === "open" ? "badge-amber" : "badge-neutral"}">${esc(r.status)}</span>
+          </div>
+        </div>
+        <div class="muted small">${esc(r.username || "user")} • ${esc(String(r.created_at || "").slice(0, 16).replace("T", " "))} • telemetry: ${esc(r.telemetry_level || "minimal")}</div>
+        ${detParts.length ? `<div class="bug-detail">${esc(detParts.join("\n"))}</div>` : ""}
+        ${telStr ? `<details><summary class="muted small">Telemetry JSON</summary><pre class="bug-tel-pre">${esc(telStr)}</pre></details>` : ""}
+        ${isAdmin ? `<div class="bug-actions-row">
+          <select class="btn btn-sm" data-bug-status="${r.id}">
+            ${["open", "triaged", "fixed", "closed"].map((st) => `<option value="${st}"${r.status === st ? " selected" : ""}>${st}</option>`).join("")}
+          </select>
+          <input type="text" placeholder="Admin notes…" value="${esc(r.admin_notes || "")}" data-bug-note="${r.id}" />
+          <button type="button" class="btn btn-sm btn-primary" data-bug-save="${r.id}">Save</button>
+          <button type="button" class="btn btn-sm btn-danger" data-bug-del="${r.id}">Delete</button>
+        </div>` : `<div class="bug-actions-row">
+          <span class="muted small">${r.admin_notes ? "Note: " + esc(r.admin_notes) : ""}</span>
+          <button type="button" class="btn btn-sm btn-danger" data-bug-del="${r.id}">Delete</button>
+        </div>`}
+      </div>`;
+    }).join("");
+
+    box.querySelectorAll("[data-bug-save]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.bugSave;
+        const stEl = box.querySelector(`[data-bug-status="${id}"]`);
+        const ntEl = box.querySelector(`[data-bug-note="${id}"]`);
+        try {
+          await api("PUT", `/sync/v1/admin/bug-reports/${id}`, {
+            status: stEl ? stEl.value : "open",
+            admin_notes: ntEl ? ntEl.value : "",
+          });
+          showAlert("Bug report updated.", "secure");
+          loadBugReports();
+        } catch (err) { showAlert(err.message, "error"); }
+      });
+    });
+    box.querySelectorAll("[data-bug-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.bugDel;
+        if (!confirm(`Delete bug report #${id}?`)) return;
+        try {
+          await api("DELETE", `/sync/v1/bug-reports/${id}`);
+          loadBugReports();
+        } catch (err) { showAlert(err.message, "error"); }
+      });
+    });
+  }
+
+  async function loadBugReports() {
+    const box = el("srv-bug-list");
+    if (!state.me) {
+      if (box) box.innerHTML = `<div class="muted small">Sign in to load and submit bug reports.</div>`;
+      return;
+    }
+    try {
+      const qs = _srvBugFilter ? `?status=${encodeURIComponent(_srvBugFilter)}` : "";
+      const res = await api("GET", `/sync/v1/bug-reports${qs}`);
+      renderBugReportsList(res.reports || [], res.counts || {});
+    } catch (err) {
+      if (box) box.innerHTML = `<div class="muted small">Could not load bug reports: ${esc(err.message)}</div>`;
+    }
+  }
+
+  const _bugModeBasic = el("srv-bug-mode-basic");
+  const _bugModeAdv = el("srv-bug-mode-adv");
+  const _bugAdvWrap = el("srv-bug-adv-fields");
+  const _setBugMode = (adv) => {
+    _srvBugAdv = Boolean(adv);
+    if (_bugAdvWrap) _bugAdvWrap.classList.toggle("hidden", !_srvBugAdv);
+    if (_bugModeBasic) { _bugModeBasic.classList.toggle("btn-primary", !_srvBugAdv); _bugModeBasic.classList.toggle("btn-ghost", _srvBugAdv); }
+    if (_bugModeAdv) { _bugModeAdv.classList.toggle("btn-primary", _srvBugAdv); _bugModeAdv.classList.toggle("btn-ghost", !_srvBugAdv); }
+  };
+  if (_bugModeBasic) _bugModeBasic.addEventListener("click", () => _setBugMode(false));
+  if (_bugModeAdv) _bugModeAdv.addEventListener("click", () => _setBugMode(true));
+
+  const _bugTelSel = el("srv-bug-tel-level");
+  if (_bugTelSel) {
+    _bugTelSel.value = _readBugPref("tel", "minimal");
+    _bugTelSel.addEventListener("change", () => _saveBugPref("tel", _bugTelSel.value));
+  }
+  const _bugFabChk = el("srv-bug-fab-toggle");
+  if (_bugFabChk) {
+    _bugFabChk.checked = _readBugPref("fab", "0") === "1";
+    _bugFabChk.addEventListener("change", () => { _saveBugPref("fab", _bugFabChk.checked ? "1" : "0"); applySrvBugFab(); });
+  }
+  const _bugFabPos = el("srv-bug-fab-pos");
+  if (_bugFabPos) {
+    _bugFabPos.value = _readBugPref("fab_pos", "bottom-left");
+    _bugFabPos.addEventListener("change", () => { _saveBugPref("fab_pos", _bugFabPos.value); applySrvBugFab(); });
+  }
+  const _bugFabBtn = el("srv-bug-fab");
+  if (_bugFabBtn) _bugFabBtn.addEventListener("click", () => { switchTab("bugs"); const ti = el("srv-bug-title"); if (ti) ti.focus(); });
+
+  const _bugRefresh = el("srv-bug-refresh");
+  if (_bugRefresh) _bugRefresh.addEventListener("click", loadBugReports);
+  document.querySelectorAll("[data-bug-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      _srvBugFilter = btn.dataset.bugFilter || "";
+      document.querySelectorAll("[data-bug-filter]").forEach((b) => {
+        b.classList.toggle("btn-primary", b === btn);
+        b.classList.toggle("btn-ghost", b !== btn);
+      });
+      loadBugReports();
+    });
+  });
+
+  const _bugForm = el("srv-bug-form");
+  if (_bugForm) {
+    _bugForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.me) { showAlert("Sign in first to save a bug report to this server.", "error"); return; }
+      const title = (el("srv-bug-title").value || "").trim();
+      if (!title) return;
+      const telLvl = _bugTelSel ? _bugTelSel.value : "minimal";
+      const body = {
+        source: "server",
+        title,
+        severity: _srvBugAdv ? el("srv-bug-severity").value : "normal",
+        category: _srvBugAdv ? el("srv-bug-category").value : "general",
+        steps: _srvBugAdv ? el("srv-bug-steps").value : "",
+        expected: _srvBugAdv ? el("srv-bug-expected").value : "",
+        actual: _srvBugAdv ? el("srv-bug-actual").value : "",
+        telemetry_level: telLvl,
+        telemetry: buildSrvTelemetry(telLvl),
+      };
+      try {
+        await api("POST", "/sync/v1/bug-reports", body);
+        _bugForm.reset();
+        if (_bugTelSel) _bugTelSel.value = telLvl;
+        showAlert("Bug report saved to your sync server.", "secure");
+        loadBugReports();
+      } catch (err) { showAlert(err.message, "error"); }
+    });
+  }
+  applySrvBugFab();
 
   const initKeep = el("auth-keep-signed-in");
   if (initKeep) {

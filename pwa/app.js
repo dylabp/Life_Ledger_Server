@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.3";
+  const PWA_VERSION = "7.10.4";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -11272,6 +11272,11 @@
             <span class="m-menu-main"><div class="m-menu-title">Help &amp; Import Guides</div><div class="m-menu-sub">CSVs, app passwords, push alerts &amp; FAQ</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+          <button type="button" class="m-menu-row" data-more-sub="bug_reporter">
+            <span class="m-menu-ico">🐛</span>
+            <span class="m-menu-main"><div class="m-menu-title">Bug Reporter</div><div class="m-menu-sub">Personal issue log, corner button &amp; telemetry</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
           <button type="button" class="m-menu-row" data-more-sub="about">
             <span class="m-menu-ico">ℹ</span>
             <span class="m-menu-main"><div class="m-menu-title">About &amp; Full Feature List</div><div class="m-menu-sub">Version, architecture, security &amp; all features</div></span>
@@ -12642,6 +12647,48 @@
           </div>
         </div>` : ""}
       `;
+    }
+
+    if (sub === "bug_reporter") {
+      const brFabOn = readPref("bug_fab_enabled", "0") === "1";
+      const brPos = readPref("bug_fab_pos", "bottom-left");
+      const brTel = readPref("bug_telemetry", "minimal");
+      const brMode = readPref("bug_default_mode", "basic");
+      const localList = readJsonPref("bug_reports_local", []) || [];
+      return `${back("Bug Reporter")}
+        <div class="m-card">
+          <div class="m-card-title"><span>🐛 Personal Bug Reporter</span><span class="m-pill blue">Personal Log</span></div>
+          <div class="m-row-sub">Reports sync only to <strong>your own</strong> LifeLedger Sync Server (never to third parties). Intended as a personal issue tracker across mobile, desktop &amp; server.</div>
+          <button type="button" class="m-btn primary" id="btn-m-open-bug-rep" style="width:100%">🐛 Report a Bug Now</button>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>Settings</span></div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-bug-fab" ${brFabOn ? "checked" : ""} /><span><strong>Always show corner circle button (🐛)</strong></span></label>
+          <div class="m-field"><label>Corner Position</label>
+            <select class="m-select" id="sel-m-bug-pos">
+              <option value="bottom-left" ${brPos === "bottom-left" ? "selected" : ""}>Bottom-Left</option>
+              <option value="bottom-right" ${brPos === "bottom-right" ? "selected" : ""}>Bottom-Right</option>
+            </select>
+          </div>
+          <div class="m-field"><label>Telemetry Level</label>
+            <select class="m-select" id="sel-m-bug-tel">
+              <option value="none" ${brTel === "none" ? "selected" : ""}>None — zero telemetry</option>
+              <option value="minimal" ${brTel === "minimal" ? "selected" : ""}>Minimal — version, source, tab</option>
+              <option value="standard" ${brTel === "standard" ? "selected" : ""}>Standard — + screen, OS, theme</option>
+              <option value="detailed" ${brTel === "detailed" ? "selected" : ""}>Detailed — + recent JS errors</option>
+            </select>
+          </div>
+          <div class="m-field"><label>Default Form Mode</label>
+            <select class="m-select" id="sel-m-bug-mode">
+              <option value="basic" ${brMode === "basic" ? "selected" : ""}>Basic (just Title)</option>
+              <option value="advanced" ${brMode === "advanced" ? "selected" : ""}>Advanced (severity, steps, expected/actual)</option>
+            </select>
+          </div>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>Recent Reports</span><span class="m-pill neutral">${localList.length}</span></div>
+          ${localList.length ? localList.slice(0, 12).map((r) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.title)}</div><div class="m-row-sub">${esc(String(r.created_at || "").slice(0, 16).replace("T", " "))} • ${esc(r.severity || "normal")}</div></div><span class="m-pill ${r.synced ? "green" : "amber"}">${r.synced ? "Synced" : "Local"}</span></div>`).join("") : `<div class="m-muted" style="font-size:12px">No reports yet.</div>`}
+        </div>`;
     }
 
     if (sub === "about") {
@@ -15545,6 +15592,7 @@
         }
         return;
       }
+      if (target.closest("#btn-m-open-bug-rep")) { if (window.LifeLedgerBugReporter) window.LifeLedgerBugReporter.openModal(); return; }
       if (target.closest("#btn-m-webpush-enable")) { subscribeMobileWebPush({ silent: false }); return; }
       if (target.closest("#btn-m-webpush-disable")) { unsubscribeMobileWebPush(); return; }
       if (target.closest("#btn-m-webpush-test")) { testMobileWebPush(); return; }
@@ -16443,6 +16491,10 @@
       }
       if (t.id === "sel-notif-min-sev") { savePref("notif_min_sev", t.value); toast("Priority filter saved ✓"); return; }
       if (t.id === "sel-notif-bg-mode") { savePref("notif_bg_mode", t.value); toast("Background alert mode saved ✓"); return; }
+      if (t.id === "chk-m-bug-fab") { savePref("bug_fab_enabled", t.checked ? "1" : "0"); if (window.LifeLedgerBugReporter) window.LifeLedgerBugReporter.applyFab(); return; }
+      if (t.id === "sel-m-bug-pos") { savePref("bug_fab_pos", t.value); if (window.LifeLedgerBugReporter) window.LifeLedgerBugReporter.applyFab(); return; }
+      if (t.id === "sel-m-bug-tel") { savePref("bug_telemetry", t.value); return; }
+      if (t.id === "sel-m-bug-mode") { savePref("bug_default_mode", t.value); return; }
       if (t.id === "chk-m-push-locked-bcast") {
         const on = Boolean(t.checked);
         savePref("push_locked_broadcast_enabled", on ? "1" : "0");
@@ -17474,6 +17526,36 @@
 
   async function boot() {
     registerSW();
+    if (window.LifeLedgerBugReporter) {
+      window.LifeLedgerBugReporter.init({
+        source: "mobile",
+        version: PWA_VERSION,
+        getView: () => state.tab || "today",
+        getPrefs: () => ({
+          fabEnabled: readPref("bug_fab_enabled", "0") === "1",
+          fabPos: readPref("bug_fab_pos", "bottom-left"),
+          telemetry: readPref("bug_telemetry", "minimal"),
+          defaultMode: readPref("bug_default_mode", "basic"),
+          autoSync: true,
+        }),
+        submitReport: async (payload) => {
+          let synced = false;
+          let rec = { ...payload, created_at: new Date().toISOString(), synced: false };
+          if (state.auth && state.auth.token && navigator.onLine) {
+            try {
+              const res = await api("/sync/v1/bug-reports", { method: "POST", body: JSON.stringify(payload) });
+              if (res && res.report) { rec = { ...res.report, synced: true }; synced = true; }
+            } catch {}
+          }
+          const arr = readJsonPref("bug_reports_local", []) || [];
+          arr.unshift(rec);
+          saveJsonPref("bug_reports_local", arr.slice(0, 50));
+          if (state.moreSub === "bug_reporter") render();
+          return { ok: true, synced, report: rec };
+        },
+        toast,
+      });
+    }
     await checkOfflineReadiness();
     await fetchHealth();
     scheduleMobileAutoUpdate10m();
