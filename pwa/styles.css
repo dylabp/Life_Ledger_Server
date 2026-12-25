@@ -19,6 +19,8 @@
   --radius: 16px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bot: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -3297,4 +3299,127 @@ html[data-app-layout="gallery_wide"] .m-card { border-radius: 12px; }
 .m-upd-mode-seg button.active {
   background: var(--surface); color: var(--text);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+/* ---- iPadOS / Tablet Responsive PWA Layout (Portrait 768px+ & Landscape 1080px+) ---- */
+html, body {
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (min-width: 768px) {
+  .m-app {
+    max-width: 880px;
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
+  }
+  .m-header {
+    padding-left: max(22px, var(--safe-left));
+    padding-right: max(22px, var(--safe-right));
+  }
+  .m-main {
+    padding-left: max(22px, var(--safe-left));
+    padding-right: max(22px, var(--safe-right));
+    padding-bottom: calc(var(--safe-bot) + 102px);
+  }
+  .m-nav {
+    padding-left: max(16px, var(--safe-left));
+    padding-right: max(16px, var(--safe-right));
+  }
+  .m-nav-inner {
+    max-width: 820px;
+  }
+  /* Center modals cleanly like native iPadOS sheets instead of full-width bottom drawers */
+  .m-modal-host {
+    align-items: center;
+    padding: max(24px, var(--safe-top)) max(24px, var(--safe-right)) max(24px, var(--safe-bot)) max(24px, var(--safe-left));
+  }
+  .m-sheet {
+    max-width: 680px;
+    max-height: 84dvh;
+    border-radius: 22px;
+    padding: 18px 22px 22px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  }
+  /* Keep Zen/Editorial layouts comfortably readable on iPad */
+  html[data-app-layout="zen_focus"] .m-app,
+  html[data-app-layout="zen_focus"] .m-main { max-width: 620px; }
+  html[data-app-layout="editorial"] .m-app { max-width: 780px; }
+  html[data-app-layout="sidebar_left"] .m-app,
+  html[data-app-layout="sidebar_right"] .m-app { max-width: 960px; }
+  html[data-app-layout="bento"] .m-app,
+  html[data-app-layout="bento"] .m-main { max-width: 1080px; }
+  /* Sidebar & floating controls respect safe-area insets on iPad */
+  html[data-app-layout="sidebar_left"] .m-header,
+  html[data-app-layout="sidebar_left"] .m-main {
+    padding-left: calc(74px + var(--safe-left) + 18px);
+    padding-right: max(22px, var(--safe-right));
+  }
+  html[data-app-layout="sidebar_right"] .m-header,
+  html[data-app-layout="sidebar_right"] .m-main {
+    padding-right: calc(74px + var(--safe-right) + 18px);
+    padding-left: max(22px, var(--safe-left));
+  }
+  html[data-app-layout="dock_left_pill"] .m-header,
+  html[data-app-layout="dock_left_pill"] .m-main {
+    padding-left: calc(70px + var(--safe-left) + 18px);
+    padding-right: max(22px, var(--safe-right));
+  }
+  html[data-app-layout="dock_right_pill"] .m-header,
+  html[data-app-layout="dock_right_pill"] .m-main {
+    padding-right: calc(70px + var(--safe-right) + 18px);
+    padding-left: max(22px, var(--safe-left));
+  }
+  html[data-app-layout="dock_left_pill"] .m-nav.m-nav-side { left: max(12px, var(--safe-left)); }
+  html[data-app-layout="dock_right_pill"] .m-nav.m-nav-side { right: max(12px, var(--safe-right)); }
+  html[data-app-layout="two_col"] .m-main,
+  html[data-app-layout="bento"] .m-main {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  .m-fab {
+    right: max(24px, var(--safe-right));
+    bottom: calc(var(--safe-bot) + 86px);
+  }
+  html[data-app-layout="dock_right_pill"] .m-fab {
+    right: calc(84px + var(--safe-right));
+    bottom: calc(var(--safe-bot) + 24px);
+  }
+  .m-toast-host {
+    left: max(24px, var(--safe-left));
+    right: max(24px, var(--safe-right));
+    bottom: calc(var(--safe-bot) + 84px);
+  }
+  .m-card { min-width: 0; }
+  .m-grid-2 { gap: 12px; }
+  .m-grid-3 { gap: 12px; }
+  .m-grid-4 { gap: 10px; }
+  /* Full-screen Notes editor stays spacious and centered on iPad */
+  .m-sheet.m-note-fullscreen {
+    max-width: 900px;
+    max-height: 92dvh;
+    border-radius: 20px;
+  }
+}
+
+@media (min-width: 1080px) {
+  .m-app { max-width: 1120px; }
+  .m-nav-inner { max-width: 980px; }
+  html[data-app-layout="sidebar_left"] .m-app,
+  html[data-app-layout="sidebar_right"] .m-app { max-width: 1180px; }
+  html[data-app-layout="bento"] .m-app,
+  html[data-app-layout="bento"] .m-main { max-width: 1240px; }
+  html[data-app-layout="bento"] .m-main {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* iPad Split View / Slide Over narrow safety */
+@media (max-width: 520px) {
+  .m-main {
+    padding-left: max(12px, var(--safe-left));
+    padding-right: max(12px, var(--safe-right));
+  }
 }

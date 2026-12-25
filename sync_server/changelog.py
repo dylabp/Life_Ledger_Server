@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.23",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.23 — Bundle Mobile PWA v7.10.15 (iPadOS PWA Layout)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.15 paired with Finance_manager v7.10.15 (iPadOS rotation, safe areas, centered modals, tablet/landscape responsive layouts).",
+        ],
+    },
+    {
         "version": "5.7.22",
         "date": "2026-12-25",
         "channel": "release",

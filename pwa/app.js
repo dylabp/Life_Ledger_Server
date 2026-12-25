@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.14";
+  const PWA_VERSION = "7.10.15";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -942,10 +942,26 @@
     return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}:${String(r).padStart(2, "0")}`;
   }
 
+  function isIPadOS() {
+    const ua = navigator.userAgent || "";
+    return /iPad/i.test(ua) || (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1);
+  }
+
+  function applyViewportTraits() {
+    const root = document.documentElement;
+    if (!root) return;
+    root.setAttribute("data-device", isIPadOS() ? "ipad" : (/iPhone|iPod/i.test(navigator.userAgent || "") ? "iphone" : "other"));
+    root.setAttribute("data-orientation", window.innerWidth >= window.innerHeight ? "landscape" : "portrait");
+    root.setAttribute("data-standalone", isStandaloneIOS() ? "1" : "0");
+  }
+  applyViewportTraits();
+  window.addEventListener("resize", applyViewportTraits, { passive: true });
+  window.addEventListener("orientationchange", () => setTimeout(applyViewportTraits, 120), { passive: true });
+
   function detectDeviceName() {
     const ua = navigator.userAgent || "";
+    if (isIPadOS()) return "iPad PWA";
     if (/iPhone/i.test(ua)) return "iPhone PWA";
-    if (/iPad/i.test(ua)) return "iPad PWA";
     if (/Android/i.test(ua)) return "Android PWA";
     return "Mobile Browser PWA";
   }
@@ -6787,7 +6803,7 @@
         <div class="m-banner warn" style="font-size:12px;line-height:1.45">
           <strong>🌐 External Server &amp; Privacy Notice:</strong> This mobile web app loads from and connects to <code>${esc(window.location.host)}</code>. Your data stays <strong>local on this device</strong> except when syncing. Whether you know the server admin or not, syncing sends data to an external server — it is <strong>ALWAYS encrypted on your phone (AES-256-GCM)</strong> before upload (the server never sees plaintext or keys, only metadata like username, IP, timestamps &amp; size).
         </div>
-        ${!isStandaloneIOS() ? `<div class="m-card" style="font-size:12.5px"><div class="m-card-title">📲 Install on iPhone</div><div class="m-sec">Open in Safari → <strong>Share</strong> → <strong>Add to Home Screen</strong> for persistent encrypted offline storage.</div></div>` : ""}
+        ${!isStandaloneIOS() ? `<div class="m-card" style="font-size:12.5px"><div class="m-card-title">📲 Install on ${isIPadOS() ? "iPad" : "iPhone"}</div><div class="m-sec">Open in Safari → <strong>Share</strong> → <strong>Add to Home Screen</strong> for persistent encrypted offline storage.</div></div>` : ""}
         <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong></div>
       </div>
     `;
@@ -13064,7 +13080,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.22",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.23",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",

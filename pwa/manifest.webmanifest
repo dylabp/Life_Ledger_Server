@@ -1,11 +1,11 @@
 {
-  "name": "LifeLedger Mobile",
+  "name": "LifeLedger",
   "short_name": "LifeLedger",
-  "description": "Zero-knowledge encrypted personal life hub for iPhone",
+  "description": "Zero-knowledge encrypted personal life hub for iPhone & iPad",
   "start_url": "/m/",
   "scope": "/m/",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
   "background_color": "#0b0f14",
   "theme_color": "#0b0f14",
   "icons": [
