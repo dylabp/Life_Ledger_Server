@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.8.0";
+  const PWA_VERSION = "7.8.1";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5320,13 +5320,18 @@
           <div class="m-field"><label>Category</label><select class="m-select" name="category">${["putter", "approach", "midrange", "fairway", "distance"].map((c) => `<option value="${c}" ${(existing && (existing.category || existing.disc_type)) === c ? "selected" : ""}>${c[0].toUpperCase() + c.slice(1)}</option>`).join("")}</select></div>
           <div class="m-field"><label>Status</label><select class="m-select" name="status">${["in_bag", "backup", "lost", "retired"].map((s) => `<option value="${s}" ${(existing ? existing.status : "in_bag") === s ? "selected" : ""}>${s.replace("_", " ")}</option>`).join("")}</select></div>
         </div>
-        <div class="m-grid-2">
-          <div class="m-field"><label>Speed / Glide</label><div style="display:flex;gap:6px"><input class="m-input" type="number" step="0.5" name="speed" value="${esc(existing && existing.speed != null ? existing.speed : 5)}" /><input class="m-input" type="number" step="0.5" name="glide" value="${esc(existing && existing.glide != null ? existing.glide : 4)}" /></div></div>
-          <div class="m-field"><label>Turn / Fade</label><div style="display:flex;gap:6px"><input class="m-input" type="number" step="0.5" name="turn" value="${esc(existing && existing.turn != null ? existing.turn : 0)}" /><input class="m-input" type="number" step="0.5" name="fade" value="${esc(existing && existing.fade != null ? existing.fade : 1)}" /></div></div>
+        <div class="m-field">
+          <label>Flight Numbers (Speed | Glide | Turn | Fade)</label>
+          <div class="m-grid-4">
+            <div class="m-field"><label style="font-size:10px;text-align:center">Speed</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="speed" value="${esc(existing && existing.speed != null ? existing.speed : 5)}" aria-label="Speed" /></div>
+            <div class="m-field"><label style="font-size:10px;text-align:center">Glide</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="glide" value="${esc(existing && existing.glide != null ? existing.glide : 4)}" aria-label="Glide" /></div>
+            <div class="m-field"><label style="font-size:10px;text-align:center">Turn</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="turn" value="${esc(existing && existing.turn != null ? existing.turn : 0)}" aria-label="Turn" /></div>
+            <div class="m-field"><label style="font-size:10px;text-align:center">Fade</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="fade" value="${esc(existing && existing.fade != null ? existing.fade : 1)}" aria-label="Fade" /></div>
+          </div>
         </div>
         <div class="m-grid-2">
           <div class="m-field"><label>Weight (g)</label><input class="m-input" type="number" name="weight_g" value="${esc((existing && existing.weight_g) || "")}" placeholder="175" /></div>
-          <div class="m-field"><label>Aces / Price ($)</label><div style="display:flex;gap:6px"><input class="m-input" type="number" name="aces" value="${esc((existing && existing.aces) || 0)}" title="Aces" /><input class="m-input" type="number" step="0.01" name="price" value="${esc((existing && existing.price) || "")}" placeholder="$" /></div></div>
+          <div class="m-field"><label>Aces / Price ($)</label><div class="m-grid-2" style="gap:6px"><input class="m-input" type="number" name="aces" value="${esc((existing && existing.aces) || 0)}" title="Aces" style="padding:10px 6px;text-align:center" /><input class="m-input" type="number" step="0.01" inputmode="decimal" name="price" value="${esc((existing && existing.price) || "")}" placeholder="$" style="padding:10px 6px;text-align:center" /></div></div>
         </div>
         ${mGearPhotoFieldHtml("mdisc")}
         <div class="m-btn-row">

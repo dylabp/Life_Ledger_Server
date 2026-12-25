@@ -367,6 +367,8 @@ html[data-theme="warm_sand"] .m-row-check:checked {
   position: relative;
   z-index: 2;
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   min-height: 46px;
   padding: 11px 13px;
   border-radius: 12px;
@@ -655,7 +657,9 @@ html[data-theme="warm_sand"] .m-row-check:checked {
   width: 100%;
   max-width: 520px;
   max-height: 86dvh;
+  overflow-x: hidden;
   overflow-y: auto;
+  box-sizing: border-box;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   background: var(--surface);
@@ -722,6 +726,8 @@ html[data-theme="warm_sand"] .m-row-check:checked {
   position: relative;
   z-index: 2;
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   min-height: 46px;
   padding: 10px 12px;
   border-radius: 12px;
@@ -745,9 +751,18 @@ html[data-theme="warm_sand"] .m-row-check:checked {
   grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
   gap: 8px;
 }
-.m-grid-2 > *, .m-grid-3 > *, .m-field, .m-input, .m-select {
+.m-grid-2 > *, .m-grid-3 > *, .m-grid-4 > *, .m-field, .m-input, .m-select {
   min-width: 0;
   max-width: 100%;
+}
+.m-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.m-grid-4 .m-input {
+  padding: 10px 4px;
+  text-align: center;
 }
 
 .m-mode-bar {
