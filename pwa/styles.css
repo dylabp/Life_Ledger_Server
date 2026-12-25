@@ -3239,3 +3239,33 @@ html[data-app-layout="ultra_dense"] .m-card { padding: 8px 10px; gap: 5px; borde
 html[data-app-layout="ultra_dense"] .m-main { gap: 7px; padding: 8px 8px calc(var(--safe-bot) + 84px); }
 html[data-app-layout="gallery_wide"] .m-main { padding-left: 6px; padding-right: 6px; }
 html[data-app-layout="gallery_wide"] .m-card { border-radius: 12px; }
+
+/* Saved Input Suggestions (brands, plastics, categories, courses, etc.) */
+.ll-sug-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+}
+.ll-sug-chip {
+  appearance: none;
+  border: 1px solid var(--border-subtle, rgba(148,163,184,0.3));
+  background: var(--surface-2, rgba(148,163,184,0.12));
+  color: var(--text-sec, #94a3b8);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.ll-sug-chip.active {
+  background: rgba(0, 200, 5, 0.16);
+  border-color: var(--green, #00c805);
+  color: var(--text, #f1f5f9);
+}

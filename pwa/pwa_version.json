@@ -1,6 +1,6 @@
 {
-  "pwa_version": "7.9.1",
-  "bundled_at": "2026-12-25T04:43:11+00:00",
+  "pwa_version": "7.9.2",
+  "bundled_at": "2026-12-25T04:47:44+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "about_catalog.js",
@@ -19,6 +19,7 @@
     "manifest.webmanifest",
     "med_catalog.js",
     "pwa_store.js",
+    "saved_suggestions.js",
     "server_admin_mobile.js",
     "shortcuts_hub.js",
     "starter.js",

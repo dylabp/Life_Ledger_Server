@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.9.1";
+  const PWA_VERSION = "7.9.2";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1075,6 +1075,42 @@
   document.addEventListener("change", (e) => { const f = e.target && e.target.closest && e.target.closest("#m-modal-host form"); if (f) _saveMDraft(f); }, true);
   document.addEventListener("submit", (e) => { const f = e.target && e.target.closest && e.target.closest("#m-modal-host form"); if (f && f.id) _lastMSheetSubmit = { id: f.id, ts: Date.now() }; }, true);
 
+  if (window.LifeLedgerSavedSuggestions) {
+    window.LifeLedgerSavedSuggestions.configure({
+      isEnabled: () => readPref("smart_saved_suggestions_enabled", "1") !== "0",
+      getRecords: () => {
+        const t = (state.snapshot && state.snapshot.tables) || {};
+        return {
+          disc_golf_discs: t.disc_golf_discs || [],
+          disc_golf_rounds: t.disc_golf_rounds || [],
+          disc_golf_course_presets: t.disc_golf_course_presets || [],
+          disc_cat_labels: typeof DISC_CAT_LABELS !== "undefined" ? DISC_CAT_LABELS : {},
+          running_shoes: t.running_shoes || [],
+          runs: t.runs || [],
+          transactions: t.transactions || [],
+          categories: t.categories || [],
+          bills: t.bills || t.recurring_bills || [],
+          subscriptions: t.subscriptions || [],
+          goals: t.goals || [],
+          medications: t.medications || [],
+          vehicles: t.vehicles || [],
+          vehicle_maintenance: t.vehicle_maintenance || [],
+          upkeep_tasks: t.upkeep_tasks || [],
+          assignments: t.assignments || [],
+          courses: t.courses || [],
+          notes: t.notes || [],
+          note_folders: t.note_folders || [],
+          file_cabinet_items: t.file_cabinet_items || [],
+          workouts: t.workouts || [],
+          diet_foods: t.diet_foods || [],
+          diet_entries: t.diet_entries || [],
+          spark_entries: t.spark_entries || [],
+          reminders: t.reminders || [],
+        };
+      },
+    });
+  }
+
   function openSheet(html, opts = {}) {
     const host = document.getElementById("m-modal-host");
     if (!host) return;
@@ -1123,7 +1159,11 @@
         applyMMode(state.mode === "basic" || state.mode === "simple" ? "basic" : "advanced");
       }
     }
-    if (sForm) queueMicrotask(() => { if (document.body.contains(sForm)) _restoreMDraft(sForm); });
+    if (sForm) queueMicrotask(() => {
+      if (!document.body.contains(sForm)) return;
+      _restoreMDraft(sForm);
+      if (window.LifeLedgerSavedSuggestions) window.LifeLedgerSavedSuggestions.attach(host);
+    });
   }
 
   function isTextInputFocused() {
@@ -12065,6 +12105,10 @@
             </select>
           </div>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="confirm_delete" ${readPref("confirm_delete", "1") === "1" ? "checked" : ""} /><span>Confirm before deleting items</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="smart_saved_suggestions_enabled" ${readPref("smart_saved_suggestions_enabled", "1") !== "0" ? "checked" : ""} /><span>Remember &amp; suggest saved brands, plastics, categories &amp; more across modules</span></label>
+          <div class="m-btn-row" style="margin-top:2px">
+            <button type="button" class="m-btn sm" id="btn-adv-clear-sug">Clear Saved Input History</button>
+          </div>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom navigation bar</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_fab" ${readPref("hide_fab", "0") === "1" ? "checked" : ""} /><span>Hide floating + quick-add button</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-adv-fw-auto" ${getMobileSetting("wizard_auto_prompt_enabled", "1") !== "0" ? "checked" : ""} /><span>Auto-prompt Guided Setup on first visit to each feature</span></label>
@@ -14957,6 +15001,12 @@
         return;
       }
       if (target.closest("#btn-m-export-ics")) { exportCheckinIcsAlarms(); return; }
+      if (target.closest("#btn-adv-clear-sug")) {
+        if (!window.LifeLedgerSavedSuggestions) return;
+        const n = window.LifeLedgerSavedSuggestions.clearHistory();
+        toast(`Cleared ${n} extra saved suggestion(s) ✓`);
+        return;
+      }
       if (target.closest("#btn-adv-clear-q")) {
         if (!confirm("Clear the pending offline sync queue? Only do this if a queued edit is stuck.")) return;
         clearPendingOps().then(() => { state.dirty = false; toast("Sync queue cleared."); render(); });
