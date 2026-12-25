@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.27",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.27 — Bundle Mobile PWA v7.10.19 (Disc Golf Course Presets & Live Adjust)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.19 paired with Finance_manager v7.10.19 (hole-by-hole Advanced course preset editor, Edit/Duplicate/Play presets, and mid-round on-the-fly par/distance/hole adjustments with optional preset update).",
+        ],
+    },
+    {
         "version": "5.7.26",
         "date": "2026-12-25",
         "channel": "release",

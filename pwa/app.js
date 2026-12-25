@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.18";
+  const PWA_VERSION = "7.10.19";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -3963,58 +3963,218 @@
     };
   }
 
-  function openCourseManagerSheet(onCloseRefresh = null) {
+  function openCourseManagerSheet(onCloseRefresh = null, editingCourse = null, startAdv = false) {
     const courses = tbl("disc_golf_courses").filter((c) => c.is_active !== 0);
-    openSheet(`
-      <h3>📍 Course Presets</h3>
-      <div class="m-muted" style="font-size:12px">Save your favorite courses once — tap a course pill while logging a round to auto-fill holes &amp; pars!</div>
-      <div style="max-height:34dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
-        ${courses.length ? courses.map((c) => `
-          <div class="m-row" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;border:none">
-            <div class="m-row-main">
-              <div class="m-row-title">${esc(c.name)}</div>
-              <div class="m-row-sub">${esc(c.layout || "Main 18")} • ${c.holes_count || 18} holes • Par ${c.course_par || 54}${c.location ? ` • ${esc(c.location)}` : ""}</div>
-            </div>
-            <button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 9px" data-del-course="${c.id}">✕</button>
-          </div>`).join("") : `<div class="m-muted" style="font-size:12.5px;text-align:center;padding:10px">No saved course presets yet — add one below!</div>`}
-      </div>
-      <form id="m-add-course-form" style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--border-subtle);padding-top:10px">
-        <div class="m-field"><label>Course Name</label><input class="m-input" name="name" required placeholder="e.g. Jackson Park" /></div>
-        <div class="m-grid-2">
-          <div class="m-field"><label>Layout</label><input class="m-input" name="layout" value="Main 18" /></div>
-          <div class="m-field"><label>Location (opt)</label><input class="m-input" name="location" placeholder="City / Park" /></div>
-        </div>
-        <div class="m-grid-2">
-          <div class="m-field"><label>Holes</label><select class="m-select" name="holes_count"><option value="9">9</option><option value="18" selected>18</option><option value="24">24</option><option value="27">27</option></select></div>
-          <div class="m-field"><label>Course Par</label><input class="m-input" type="number" name="course_par" value="54" /></div>
-        </div>
-        <div class="m-field"><label>Custom Hole Pars (comma-sep, optional)</label><input class="m-input" name="hole_pars" placeholder="3,3,4,3,3,3,..." /></div>
-        <div class="m-btn-row">
-          <button type="button" class="m-btn" id="mc-close">Done</button>
-          <button type="submit" class="m-btn primary">+ Save Course</button>
-        </div>
-      </form>
-    `);
-    document.getElementById("mc-close").onclick = () => { closeSheet(); if (onCloseRefresh) onCloseRefresh(); else render(); };
-    document.querySelectorAll("[data-del-course]").forEach((b) => {
-      b.onclick = async () => {
-        state.snapshot.tables.disc_golf_courses = tbl("disc_golf_courses").filter((x) => String(x.id) !== b.dataset.delCourse);
-        await commitLocalEdit("Course preset removed");
-        openCourseManagerSheet(onCloseRefresh);
-      };
-    });
-    document.getElementById("m-add-course-form").onsubmit = async (e) => {
-      e.preventDefault();
-      const f = e.target;
-      const hc = Number(f.holes_count.value || 18);
-      const hpStr = f.hole_pars.value.trim();
-      const parsedPars = hpStr ? hpStr.split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0) : [];
-      const cp = parsedPars.length ? parsedPars.reduce((a, b) => a + b, 0) : Number(f.course_par.value || hc * 3);
-      const arr = ensureTable("disc_golf_courses");
-      arr.push({ id: nextId(arr), name: f.name.value.trim(), layout: f.layout.value.trim() || "Main 18", holes_count: hc, course_par: cp, hole_pars: parsedPars.join(","), location: f.location.value.trim(), notes: "", is_active: 1 });
-      await commitLocalEdit(`Saved course "${f.name.value.trim()}" 📍`);
-      openCourseManagerSheet(onCloseRefresh);
+    const parseCsvInts = (s, len, fb = 3) => {
+      const arr = String(s || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => !isNaN(n) && n >= 0);
+      return Array.from({ length: len }, (_, i) => (arr[i] != null && (fb === 0 ? arr[i] >= 0 : arr[i] > 0) ? arr[i] : fb));
     };
+    const parseCsvStrs = (s, len) => {
+      const arr = String(s || "").split(",").map((x) => x.trim());
+      return Array.from({ length: len }, (_, i) => arr[i] || String(i + 1));
+    };
+    let mode = startAdv ? "adv" : "basic";
+    let init = editingCourse ? { ...editingCourse } : {
+      name: "", layout: "Main 18", pin_config: "", holes_count: 18, course_par: 54,
+      hole_pars: "", hole_distances: "", hole_labels: "", hole_notes_json: "{}", distance_unit: "ft",
+      location: "", notes: "",
+    };
+    let holesCount = Math.max(1, Math.min(36, Number(init.holes_count || 18)));
+    let pars = parseCsvInts(init.hole_pars, holesCount, 3);
+    let dists = parseCsvInts(init.hole_distances, holesCount, 0);
+    let labels = parseCsvStrs(init.hole_labels, holesCount);
+    let distUnit = (init.distance_unit || "ft").toLowerCase() === "m" ? "m" : "ft";
+    let notesMap = {};
+    try { notesMap = typeof init.hole_notes_json === "string" ? JSON.parse(init.hole_notes_json || "{}") : (init.hole_notes_json || {}); } catch {}
+    if (!notesMap || typeof notesMap !== "object") notesMap = {};
+
+    const resizeHoles = (nextLen) => {
+      const n = Math.max(1, Math.min(36, Number(nextLen || 18)));
+      while (pars.length < n) pars.push(3);
+      while (dists.length < n) dists.push(0);
+      while (labels.length < n) labels.push(String(labels.length + 1));
+      pars = pars.slice(0, n);
+      dists = dists.slice(0, n);
+      labels = labels.slice(0, n);
+      holesCount = n;
+    };
+
+    const renderSheet = () => {
+      const totalPar = pars.reduce((a, b) => a + Number(b || 3), 0);
+      const totalDist = dists.reduce((a, b) => a + (Number(b || 0) > 0 ? Number(b) : 0), 0);
+      const editorBody = mode === "adv" ? `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:5px">
+          <span class="m-pill green">${holesCount} holes • Par ${totalPar}${totalDist ? ` • ${totalDist.toLocaleString()} ${distUnit}` : ""}</span>
+          <div style="display:flex;gap:4px;flex-wrap:wrap">
+            <button type="button" class="m-btn sm" id="mc-all3" style="min-height:26px;font-size:10.5px;padding:2px 7px">All 3</button>
+            <button type="button" class="m-btn sm" id="mc-rem-h" style="min-height:26px;font-size:10.5px;padding:2px 7px">−H</button>
+            <button type="button" class="m-btn sm" id="mc-add-h" style="min-height:26px;font-size:10.5px;padding:2px 7px">+H</button>
+            <button type="button" class="m-btn sm" id="mc-unit" style="min-height:26px;font-size:10.5px;padding:2px 7px">${distUnit}</button>
+          </div>
+        </div>
+        <div style="max-height:34dvh;overflow-y:auto;display:flex;flex-direction:column;gap:5px">
+          ${Array.from({ length: holesCount }, (_, i) => {
+            const pVal = Number(pars[i] || 3);
+            const dVal = Number(dists[i] || 0);
+            return `<div class="m-card" style="padding:7px 8px;gap:5px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+                <input value="${esc(labels[i] || String(i + 1))}" data-mc-lbl="${i}" class="m-input" style="width:56px;min-height:28px;padding:2px 5px;font-size:12px;font-weight:700;text-align:center" />
+                <div style="display:flex;gap:3px">
+                  ${[2, 3, 4, 5, 6].map((pv) => `<button type="button" class="m-btn ${pVal === pv ? "primary" : ""} sm" data-mc-par="${i}:${pv}" style="min-height:28px;min-width:28px;padding:2px 6px;font-size:11.5px">${pv}</button>`).join("")}
+                </div>
+                <input type="number" min="0" max="2000" value="${dVal > 0 ? dVal : ""}" placeholder="${distUnit}" data-mc-dist="${i}" class="m-input" style="width:62px;min-height:28px;padding:2px 5px;font-size:11.5px" />
+              </div>
+              <input value="${esc(notesMap[String(i + 1)] || "")}" placeholder="OB / mando / pin note (optional)" data-mc-note="${i}" class="m-input" style="min-height:26px;padding:2px 7px;font-size:11px" />
+            </div>`;
+          }).join("")}
+        </div>` : `
+        <div class="m-card" style="padding:9px 10px;flex-direction:row;align-items:center;justify-content:space-between">
+          <div style="font-size:12px"><strong>${holesCount} holes • Par ${totalPar}</strong>${totalDist ? ` • ${totalDist.toLocaleString()} ${distUnit}` : ""}</div>
+          <button type="button" class="m-btn primary sm" id="mc-go-adv" style="min-height:28px;font-size:11px">⚙ Edit Holes →</button>
+        </div>`;
+
+      openSheet(`
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h3 style="margin:0">📍 Course Presets</h3>
+          <div class="m-depth-toggle">
+            <button type="button" class="${mode === "basic" ? "active" : ""}" id="mc-mode-basic">Basic</button>
+            <button type="button" class="${mode === "adv" ? "active" : ""}" id="mc-mode-adv">⚙ Holes</button>
+          </div>
+        </div>
+        <div style="max-height:24dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+          ${courses.length ? courses.map((c) => `
+            <div class="m-row" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;border:none;gap:6px">
+              <div class="m-row-main">
+                <div class="m-row-title">${esc(c.name)}${c.pin_config ? ` <span class="m-pill blue" style="font-size:9px">${esc(c.pin_config)}</span>` : ""}</div>
+                <div class="m-row-sub">${esc(c.layout || "Main 18")} • ${c.holes_count || 18}H • Par ${c.course_par || 54}</div>
+              </div>
+              <button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-play-course="${c.id}">▶</button>
+              <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-edit-course="${c.id}">Edit</button>
+              <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-dup-course="${c.id}">⧉</button>
+              <button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 8px" data-del-course="${c.id}">✕</button>
+            </div>`).join("") : `<div class="m-muted" style="font-size:12px;text-align:center;padding:8px">No saved course presets yet — add one below!</div>`}
+        </div>
+        <form id="m-add-course-form" style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--border-subtle);padding-top:8px">
+          <div class="m-grid-2" style="gap:6px">
+            <div class="m-field"><label>Course Name</label><input class="m-input" id="mc-name" name="name" required value="${esc(init.name || "")}" placeholder="Jackson Park" /></div>
+            <div class="m-field"><label>Layout</label><input class="m-input" id="mc-layout" name="layout" value="${esc(init.layout || "Main 18")}" /></div>
+          </div>
+          <div class="m-grid-3" style="gap:6px">
+            <div class="m-field"><label>Holes</label><input class="m-input" type="number" min="1" max="36" id="mc-holes" value="${holesCount}" /></div>
+            <div class="m-field"><label>Pin Config</label><input class="m-input" id="mc-pin" value="${esc(init.pin_config || "")}" placeholder="Short/Long" /></div>
+            <div class="m-field"><label>City/Park</label><input class="m-input" id="mc-loc" value="${esc(init.location || "")}" placeholder="Opt." /></div>
+          </div>
+          ${editorBody}
+          <div class="m-btn-row">
+            ${editingCourse && editingCourse.id ? `<button type="button" class="m-btn sm" id="mc-cancel-edit">Cancel</button>` : `<button type="button" class="m-btn sm" id="mc-close">Done</button>`}
+            <button type="submit" class="m-btn primary sm">${editingCourse && editingCourse.id ? "Save Changes" : "+ Save Course"}</button>
+          </div>
+        </form>
+      `);
+
+      const syncMeta = () => {
+        const g = (id) => (document.getElementById(id) ? document.getElementById(id).value : undefined);
+        if (g("mc-name") !== undefined) init.name = g("mc-name");
+        if (g("mc-layout") !== undefined) init.layout = g("mc-layout");
+        if (g("mc-pin") !== undefined) init.pin_config = g("mc-pin");
+        if (g("mc-loc") !== undefined) init.location = g("mc-loc");
+      };
+
+      const closeBtn = document.getElementById("mc-close");
+      if (closeBtn) closeBtn.onclick = () => { closeSheet(); if (onCloseRefresh) onCloseRefresh(); else render(); };
+      const ceBtn = document.getElementById("mc-cancel-edit");
+      if (ceBtn) ceBtn.onclick = () => openCourseManagerSheet(onCloseRefresh, null, false);
+      document.getElementById("mc-mode-basic").onclick = () => { syncMeta(); mode = "basic"; renderSheet(); };
+      document.getElementById("mc-mode-adv").onclick = () => { syncMeta(); mode = "adv"; renderSheet(); };
+      const ga = document.getElementById("mc-go-adv");
+      if (ga) ga.onclick = () => { syncMeta(); mode = "adv"; renderSheet(); };
+      document.getElementById("mc-holes").onchange = (ev) => { syncMeta(); resizeHoles(ev.target.value); renderSheet(); };
+      const a3 = document.getElementById("mc-all3"); if (a3) a3.onclick = () => { syncMeta(); pars = Array(holesCount).fill(3); renderSheet(); };
+      const ah = document.getElementById("mc-add-h"); if (ah) ah.onclick = () => { syncMeta(); resizeHoles(holesCount + 1); renderSheet(); };
+      const rh = document.getElementById("mc-rem-h"); if (rh) rh.onclick = () => { syncMeta(); resizeHoles(holesCount - 1); renderSheet(); };
+      const un = document.getElementById("mc-unit"); if (un) un.onclick = () => { syncMeta(); distUnit = distUnit === "ft" ? "m" : "ft"; renderSheet(); };
+      document.querySelectorAll("[data-mc-par]").forEach((b) => {
+        b.onclick = () => { syncMeta(); const [i, v] = b.dataset.mcPar.split(":").map(Number); pars[i] = v; renderSheet(); };
+      });
+      document.querySelectorAll("[data-mc-dist]").forEach((inp) => { inp.oninput = () => { dists[Number(inp.dataset.mcDist)] = Math.max(0, Number(inp.value || 0)); }; });
+      document.querySelectorAll("[data-mc-lbl]").forEach((inp) => { inp.oninput = () => { labels[Number(inp.dataset.mcLbl)] = inp.value.trim(); }; });
+      document.querySelectorAll("[data-mc-note]").forEach((inp) => {
+        inp.oninput = () => {
+          const k = String(Number(inp.dataset.mcNote) + 1);
+          if (inp.value.trim()) notesMap[k] = inp.value.trim(); else delete notesMap[k];
+        };
+      });
+
+      document.querySelectorAll("[data-play-course]").forEach((b) => {
+        b.onclick = () => {
+          const c = courses.find((x) => String(x.id) === b.dataset.playCourse);
+          if (!c) return;
+          const hCnt = Number(c.holes_count || 18);
+          const holePars = parseCsvInts(c.hole_pars, hCnt, 3);
+          const holeDists = parseCsvInts(c.hole_distances, hCnt, 0);
+          const holeLbls = parseCsvStrs(c.hole_labels, hCnt);
+          let hn = {}; try { hn = typeof c.hole_notes_json === "string" ? JSON.parse(c.hole_notes_json || "{}") : (c.hole_notes_json || {}); } catch {}
+          saveDgLiveRound({
+            started_at: new Date().toISOString(), date: todayISO(),
+            course_id: c.id, course_name: c.name, layout: c.layout || "Main 18",
+            holes_count: hCnt, hole_pars: holePars, hole_distances: holeDists,
+            hole_labels: holeLbls, hole_notes: hn || {}, distance_unit: c.distance_unit || "ft",
+            hole_idx: 0, modified_from_preset: false,
+            players: [{ name: "You", is_me: true, scores: Array(hCnt).fill(null), obs: Array(hCnt).fill(0) }],
+          });
+          _dgViewMode = "play"; _dgThrowStart = null; closeSheet(); state.tab = "dg_live"; render(); window.scrollTo(0, 0);
+        };
+      });
+      document.querySelectorAll("[data-edit-course]").forEach((b) => {
+        b.onclick = () => {
+          const hit = courses.find((x) => String(x.id) === b.dataset.editCourse);
+          if (hit) openCourseManagerSheet(onCloseRefresh, hit, true);
+        };
+      });
+      document.querySelectorAll("[data-dup-course]").forEach((b) => {
+        b.onclick = () => {
+          const hit = courses.find((x) => String(x.id) === b.dataset.dupCourse);
+          if (hit) openCourseManagerSheet(onCloseRefresh, { ...hit, id: null, layout: `${hit.layout || "Main 18"} (Copy)` }, true);
+        };
+      });
+      document.querySelectorAll("[data-del-course]").forEach((b) => {
+        b.onclick = async () => {
+          state.snapshot.tables.disc_golf_courses = tbl("disc_golf_courses").filter((x) => String(x.id) !== b.dataset.delCourse);
+          await commitLocalEdit("Course preset removed");
+          openCourseManagerSheet(onCloseRefresh, null, mode === "adv");
+        };
+      });
+      document.getElementById("m-add-course-form").onsubmit = async (e) => {
+        e.preventDefault();
+        syncMeta();
+        const rec = {
+          name: (init.name || "").trim(),
+          layout: (init.layout || "Main 18").trim(),
+          pin_config: (init.pin_config || "").trim(),
+          holes_count: holesCount,
+          course_par: pars.reduce((a, b) => a + Number(b || 3), 0),
+          hole_pars: pars.join(","),
+          hole_distances: dists.some((x) => x > 0) ? dists.join(",") : "",
+          hole_labels: labels.some((l, i) => l && l !== String(i + 1)) ? labels.join(",") : "",
+          hole_notes_json: JSON.stringify(notesMap),
+          distance_unit: distUnit,
+          location: (init.location || "").trim(),
+          notes: (init.notes || "").trim(),
+          is_active: 1,
+        };
+        const arr = ensureTable("disc_golf_courses");
+        if (editingCourse && editingCourse.id) {
+          const idx = arr.findIndex((x) => String(x.id) === String(editingCourse.id));
+          if (idx >= 0) arr[idx] = { ...arr[idx], ...rec };
+          await commitLocalEdit(`Updated "${rec.name}" 📍`);
+        } else {
+          arr.push({ id: nextId(arr), ...rec });
+          await commitLocalEdit(`Saved "${rec.name}" (${holesCount}H • Par ${rec.course_par}) 📍`);
+        }
+        openCourseManagerSheet(onCloseRefresh, null, false);
+      };
+    };
+    renderSheet();
   }
 
   function openTxSheet() {
@@ -9894,7 +10054,13 @@
         if (!cName) { toast("Pick a course or enter a name.", true); return; }
         const hCnt = c ? Number(c.holes_count || 18) : customHoles;
         const ps = c && c.hole_pars ? String(c.hole_pars).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0) : [];
+        const ds = c && c.hole_distances ? String(c.hole_distances).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => !isNaN(n) && n >= 0) : [];
+        const ls = c && c.hole_labels ? String(c.hole_labels).split(",").map((x) => x.trim()) : [];
+        let hn = {};
+        try { hn = c && c.hole_notes_json ? (typeof c.hole_notes_json === "string" ? JSON.parse(c.hole_notes_json) : c.hole_notes_json) : {}; } catch {}
         const holePars = Array.from({ length: hCnt }, (_, i) => ps[i] || 3);
+        const holeDists = Array.from({ length: hCnt }, (_, i) => ds[i] || 0);
+        const holeLabels = Array.from({ length: hCnt }, (_, i) => ls[i] || String(i + 1));
         const players = Array.from(selectedNames).map((nm) => ({
           name: nm,
           is_me: nm.toLowerCase() === "you",
@@ -9905,10 +10071,16 @@
         const live = {
           started_at: new Date().toISOString(),
           date: todayISO(),
+          course_id: c ? c.id : null,
           course_name: cName,
           layout: c ? (c.layout || "Main 18") : `Main ${hCnt}`,
           holes_count: hCnt,
           hole_pars: holePars,
+          hole_distances: holeDists,
+          hole_labels: holeLabels,
+          hole_notes: hn || {},
+          distance_unit: (c && c.distance_unit) || "ft",
+          modified_from_preset: false,
           hole_idx: 0,
           players,
         };
@@ -9992,8 +10164,9 @@
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
           <button type="button" class="m-btn sm" id="dgl-prev" ${hIdx === 0 ? "disabled" : ""}>← Prev</button>
           <div style="text-align:center">
-            <div style="font-size:20px;font-weight:800;line-height:1.1">HOLE ${hNum}</div>
-            <button type="button" class="m-pill neutral" id="dgl-par-cycle" style="border:none;cursor:pointer;margin-top:3px">Par ${hPar} (tap to change)</button>
+            <div style="font-size:20px;font-weight:800;line-height:1.1">HOLE ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)}${rd.modified_from_preset ? ` <span class="m-pill amber" style="font-size:9px;vertical-align:middle">Adjusted</span>` : ""}</div>
+            <button type="button" class="m-pill neutral" id="dgl-par-cycle" style="border:none;cursor:pointer;margin-top:3px">Par ${hPar}${rd.hole_distances && Number(rd.hole_distances[hIdx] || 0) > 0 ? ` • ${rd.hole_distances[hIdx]} ${rd.distance_unit || "ft"}` : ""} ⚙</button>
+            ${rd.hole_notes && rd.hole_notes[String(hNum)] ? `<div class="m-muted" style="font-size:10.5px;margin-top:2px">📌 ${esc(rd.hole_notes[String(hNum)])}</div>` : ""}
           </div>
           <button type="button" class="m-btn sm" id="dgl-next" ${hIdx >= rd.holes_count - 1 ? "disabled" : ""}>Next →</button>
         </div>
@@ -10076,7 +10249,102 @@
     const nx = document.getElementById("dgl-next");
     if (nx) nx.onclick = () => { rd.hole_idx = Math.min(rd.holes_count - 1, rd.hole_idx + 1); _dgThrowStart = null; saveDgLiveRound(rd); render(); };
     const pc = document.getElementById("dgl-par-cycle");
-    if (pc) pc.onclick = () => { rd.hole_pars[rd.hole_idx] = rd.hole_pars[rd.hole_idx] >= 5 ? 3 : rd.hole_pars[rd.hole_idx] + 1; saveDgLiveRound(rd); render(); };
+    if (pc) pc.onclick = () => {
+      const hIdx = rd.hole_idx;
+      const hNum = hIdx + 1;
+      const curPar = Number(rd.hole_pars[hIdx] || 3);
+      const curDist = rd.hole_distances ? Number(rd.hole_distances[hIdx] || 0) : 0;
+      const curNote = (rd.hole_notes && rd.hole_notes[String(hNum)]) || "";
+      const curLbl = (rd.hole_labels && rd.hole_labels[hIdx]) || String(hNum);
+      const dUnit = rd.distance_unit || "ft";
+      const hasPreset = rd.course_id != null && tbl("disc_golf_courses").some((x) => String(x.id) === String(rd.course_id));
+      let nextPar = curPar;
+      openSheet(`
+        <h3>⚙ Adjust Hole ${esc(curLbl)}</h3>
+        <div class="m-muted" style="font-size:12px">Temporary pin moved or par changed? Adjust on the fly — for this round only, or save back to your course preset!</div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
+          <div class="m-field"><label>Hole Par</label>
+            <div style="display:flex;gap:6px">
+              ${[2, 3, 4, 5, 6].map((pv) => `<button type="button" class="m-btn ${nextPar === pv ? "primary" : ""} sm" data-dgl-setpar="${pv}" style="flex:1">${pv}</button>`).join("")}
+            </div>
+          </div>
+          <div class="m-grid-2" style="gap:6px">
+            <div class="m-field"><label>Label</label><input class="m-input" id="dgl-adj-lbl" value="${esc(curLbl)}" /></div>
+            <div class="m-field"><label>Distance (${dUnit})</label><input class="m-input" type="number" min="0" max="2000" id="dgl-adj-dist" value="${curDist > 0 ? curDist : ""}" placeholder="Optional" /></div>
+          </div>
+          <div class="m-field"><label>OB / Mando / Pin Note</label><input class="m-input" id="dgl-adj-note" value="${esc(curNote)}" placeholder="e.g. Basket moved to long pin, mando left" /></div>
+          ${hasPreset ? `<label class="m-toggle-row"><input type="checkbox" id="dgl-adj-save-preset" /><span>Also update saved preset “${esc(rd.course_name)}”</span></label>` : ""}
+          <div class="m-btn-row">
+            <button type="button" class="m-btn sm" id="dgl-adj-addhole">+ Add Hole After</button>
+            ${rd.holes_count > 1 ? `<button type="button" class="m-btn danger sm" id="dgl-adj-remhole">− Remove Hole</button>` : ""}
+          </div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn" id="dgl-adj-cancel">Cancel</button>
+            <button type="button" class="m-btn primary" id="dgl-adj-apply">Apply</button>
+          </div>
+        </div>
+      `);
+      document.querySelectorAll("[data-dgl-setpar]").forEach((b) => {
+        b.onclick = () => {
+          nextPar = Number(b.dataset.dglSetpar);
+          document.querySelectorAll("[data-dgl-setpar]").forEach((x) => x.classList.toggle("primary", Number(x.dataset.dglSetpar) === nextPar));
+        };
+      });
+      const persistPresetIfChecked = async () => {
+        const cb = document.getElementById("dgl-adj-save-preset");
+        if (!cb || !cb.checked || rd.course_id == null) return;
+        const arr = tbl("disc_golf_courses");
+        const c = arr.find((x) => String(x.id) === String(rd.course_id));
+        if (!c) return;
+        c.holes_count = rd.holes_count;
+        c.hole_pars = rd.hole_pars.join(",");
+        c.course_par = rd.hole_pars.reduce((a, b) => a + Number(b || 3), 0);
+        if (rd.hole_distances && rd.hole_distances.some((x) => Number(x || 0) > 0)) c.hole_distances = rd.hole_distances.join(",");
+        if (rd.hole_labels && rd.hole_labels.some((l, i) => l && l !== String(i + 1))) c.hole_labels = rd.hole_labels.join(",");
+        if (rd.hole_notes) c.hole_notes_json = JSON.stringify(rd.hole_notes);
+        rd.modified_from_preset = false;
+        await commitLocalEdit(`Updated preset "${c.name}" 📍`);
+      };
+      document.getElementById("dgl-adj-cancel").onclick = closeSheet;
+      document.getElementById("dgl-adj-addhole").onclick = async () => {
+        const ins = hIdx + 1;
+        rd.hole_pars.splice(ins, 0, 3);
+        rd.hole_distances = rd.hole_distances || Array(rd.holes_count).fill(0);
+        rd.hole_distances.splice(ins, 0, 0);
+        rd.hole_labels = rd.hole_labels || Array.from({ length: rd.holes_count }, (_, i) => String(i + 1));
+        rd.hole_labels.splice(ins, 0, `${ins + 1}`);
+        rd.players.forEach((p) => { p.scores.splice(ins, 0, null); if (p.obs) p.obs.splice(ins, 0, 0); });
+        rd.holes_count += 1;
+        rd.modified_from_preset = true;
+        await persistPresetIfChecked();
+        saveDgLiveRound(rd); closeSheet(); toast(`Added Hole ${ins + 1} (${rd.holes_count} total)`); render();
+      };
+      const remH = document.getElementById("dgl-adj-remhole");
+      if (remH) remH.onclick = async () => {
+        rd.hole_pars.splice(hIdx, 1);
+        if (rd.hole_distances) rd.hole_distances.splice(hIdx, 1);
+        if (rd.hole_labels) rd.hole_labels.splice(hIdx, 1);
+        rd.players.forEach((p) => { p.scores.splice(hIdx, 1); if (p.obs) p.obs.splice(hIdx, 1); });
+        rd.holes_count -= 1;
+        rd.hole_idx = Math.max(0, Math.min(rd.holes_count - 1, rd.hole_idx));
+        rd.modified_from_preset = true;
+        await persistPresetIfChecked();
+        saveDgLiveRound(rd); closeSheet(); toast(`Removed hole (${rd.holes_count} total)`); render();
+      };
+      document.getElementById("dgl-adj-apply").onclick = async () => {
+        rd.hole_pars[hIdx] = nextPar;
+        rd.hole_distances = rd.hole_distances || Array(rd.holes_count).fill(0);
+        rd.hole_distances[hIdx] = Math.max(0, Number(document.getElementById("dgl-adj-dist").value || 0));
+        rd.hole_labels = rd.hole_labels || Array.from({ length: rd.holes_count }, (_, i) => String(i + 1));
+        rd.hole_labels[hIdx] = document.getElementById("dgl-adj-lbl").value.trim() || String(hNum);
+        rd.hole_notes = rd.hole_notes || {};
+        const nt = document.getElementById("dgl-adj-note").value.trim();
+        if (nt) rd.hole_notes[String(hNum)] = nt; else delete rd.hole_notes[String(hNum)];
+        rd.modified_from_preset = true;
+        await persistPresetIfChecked();
+        saveDgLiveRound(rd); closeSheet(); toast(`Hole ${rd.hole_labels[hIdx]} set to Par ${nextPar}`); render();
+      };
+    };
     document.querySelectorAll("[data-dgl-jump]").forEach((b) => {
       b.onclick = () => { rd.hole_idx = Number(b.dataset.dglJump); _dgViewMode = "play"; _dgThrowStart = null; saveDgLiveRound(rd); render(); };
     });
@@ -13480,7 +13748,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.26",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.27",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
