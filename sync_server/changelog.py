@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.22",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.22 — Bundle Mobile PWA v7.10.14 (Dev-Gated Anger/Hunter & Mood Est.)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.14 paired with Finance_manager v7.10.14 (Mobile Anger/Hunter tabs off by default in Dev Settings, Hunter Anger Counter + Reason, Estimated Current Mood & extra fields).",
+        ],
+    },
+    {
         "version": "5.7.21",
         "date": "2026-12-25",
         "channel": "release",
