@@ -14,6 +14,11 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <div id="srv-sim-exit-bar" class="srv-sim-exit-bar hidden" role="status" aria-live="polite">
+    <span class="srv-sim-dot"></span>
+    <span>Fresh Sim Active</span>
+    <button type="button" class="srv-sim-exit-btn" id="btn-srv-sim-exit">✕ Exit Sim</button>
+  </div>
   <div class="shell">
     <header class="topbar">
       <div class="brand">
@@ -24,7 +29,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.0.0</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.1.0</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -201,6 +206,19 @@
       <div class="banner banner-info">
         <span class="banner-icon">🛡️</span>
         <div><strong>Metadata-Only Admin Console:</strong> You can approve/reject sign-ups, monitor encrypted storage usage, disable accounts, and revoke sessions. You have <strong>zero access</strong> to any user's plaintext data, decryption keys, or ciphertext contents.</div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>🧪 Fresh Experience Simulator</h3>
+            <div class="muted small">Preview a brand-new server setup wizard &amp; new-user sign-up screen safely in your browser. Zero real DB, user, mail, or key changes are ever sent.</div>
+          </div>
+          <div class="srv-wiz-actions-r">
+            <button type="button" class="btn btn-sm btn-primary" id="btn-srv-sim-wizard">🧪 Simulate First-Run</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="btn-srv-sim-newuser">🧪 New User View</button>
+          </div>
+        </div>
       </div>
 
       <div class="grid-4 mt-16">
@@ -1062,7 +1080,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.0.0</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.1.0</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1083,11 +1101,11 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v5.0.0 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v5.1.0 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 
-  <!-- v5.0.0 Theme & Appearance Drawer Modal (CSP-safe) -->
+  <!-- v5.1.0 Theme & Appearance Drawer Modal (CSP-safe) -->
   <div id="srv-theme-modal" class="srv-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Server Appearance">
     <div class="srv-modal-card">
       <div class="srv-modal-hdr">
@@ -1157,7 +1175,7 @@
     </div>
   </div>
 
-  <!-- v5.0.0 Comprehensive 6-Step Server Setup Wizard (CSP-safe) -->
+  <!-- v5.1.0 Comprehensive 6-Step Server Setup Wizard (CSP-safe) -->
   <div id="srv-wizard-modal" class="srv-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Server Setup Wizard">
     <div class="srv-modal-card srv-wiz-card">
       <div class="srv-modal-hdr">

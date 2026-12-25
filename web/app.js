@@ -68,7 +68,13 @@
     box.textContent = msg;
   }
 
+  let _srvSimMode = false;
+  let _srvSimStash = null;
+
   async function api(method, path, body) {
+    if (_srvSimMode && String(method || "GET").toUpperCase() !== "GET") {
+      return { ok: false, status: 403, data: { error: "Paused in Fresh Experience Simulator — real server data is protected." } };
+    }
     const headers = {};
     if (state.token) headers["Authorization"] = "Bearer " + state.token;
     if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -2042,6 +2048,65 @@
     if (_srvWizIdx < SRV_WIZ_STEPS.length - 1) { _srvWizIdx++; renderSrvWizStep(); }
     else closeSrvWiz(true);
   });
+
+  // ---- v5.1.0: Safe Client-Side Fresh Experience Simulator (Server Console) ----
+  function enterSrvFreshSim(kind) {
+    if (_srvSimMode) return;
+    const authCard = el("auth-card");
+    const acctCard = el("account-card");
+    _srvSimStash = {
+      theme: { ..._srvTheme },
+      authHidden: authCard ? authCard.classList.contains("hidden") : true,
+      acctHidden: acctCard ? acctCard.classList.contains("hidden") : false,
+      activeTab: (document.querySelector(".tab-btn.active") && document.querySelector(".tab-btn.active").getAttribute("data-tab")) || "admin",
+      wizDone: (() => { try { return localStorage.getItem(SRV_WIZ_DONE_KEY); } catch (_) { return null; } })(),
+    };
+    _srvSimMode = true;
+    const bar = el("srv-sim-exit-bar");
+    if (bar) bar.classList.remove("hidden");
+    _srvTheme = { ...SRV_THEME_DEFAULTS };
+    applySrvThemePrefs(_srvTheme);
+    showAlert("Fresh Experience Simulator active — mutating server actions are paused. Click ✕ Exit Sim (top-right) to restore.", "warn");
+    if (kind === "newuser") {
+      switchTab("account");
+      if (authCard) authCard.classList.remove("hidden");
+      if (acctCard) acctCard.classList.add("hidden");
+      const regBtn = el("btn-mode-register");
+      if (regBtn) regBtn.click();
+    } else if (_wizModal) {
+      _srvWizIdx = 0;
+      renderSrvWizStep();
+      _wizModal.classList.remove("hidden");
+    }
+  }
+  function exitSrvFreshSim() {
+    if (!_srvSimMode || !_srvSimStash) return;
+    const st = _srvSimStash;
+    _srvSimStash = null;
+    _srvSimMode = false;
+    const bar = el("srv-sim-exit-bar");
+    if (bar) bar.classList.add("hidden");
+    _srvTheme = { ...st.theme };
+    applySrvThemePrefs(_srvTheme);
+    syncSrvThemeForm(_srvTheme);
+    try {
+      if (st.wizDone) localStorage.setItem(SRV_WIZ_DONE_KEY, st.wizDone);
+      else localStorage.removeItem(SRV_WIZ_DONE_KEY);
+    } catch (_) {}
+    if (_wizModal) _wizModal.classList.add("hidden");
+    const authCard = el("auth-card");
+    const acctCard = el("account-card");
+    if (authCard) authCard.classList.toggle("hidden", st.authHidden);
+    if (acctCard) acctCard.classList.toggle("hidden", st.acctHidden);
+    switchTab(st.activeTab || "admin");
+    showAlert("Exited simulation — real server session & theme restored.", "secure");
+  }
+  const _simWizBtn = el("btn-srv-sim-wizard");
+  const _simUserBtn = el("btn-srv-sim-newuser");
+  const _simExitBtn = el("btn-srv-sim-exit");
+  if (_simWizBtn) _simWizBtn.addEventListener("click", () => enterSrvFreshSim("wizard"));
+  if (_simUserBtn) _simUserBtn.addEventListener("click", () => enterSrvFreshSim("newuser"));
+  if (_simExitBtn) _simExitBtn.addEventListener("click", exitSrvFreshSim);
 
   const initKeep = el("auth-keep-signed-in");
   if (initKeep) {

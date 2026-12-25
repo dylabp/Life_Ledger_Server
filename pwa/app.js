@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.0.0";
+  const PWA_VERSION = "7.1.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1132,6 +1132,7 @@
   }
 
   async function saveEncryptedLocalSnapshot() {
+    if (state.simMode) return;
     if (!state.snapshot || !Crypto.isUnlocked() || !state.auth) return;
     const enc = await Crypto.encryptBlob(state.snapshot, {
       user_id: state.auth.user_id,
@@ -1400,6 +1401,7 @@
   }
 
   async function pullLatestFromServer({ force = false, silent = false } = {}) {
+    if (state.simMode) { if (!silent) toast("Fresh Sim active — real server pull paused."); return false; }
     if (!state.auth || !state.auth.token || !Crypto.isUnlocked()) return false;
     state.syncBusy = true;
     state.syncState = "busy";
@@ -1503,6 +1505,7 @@
   }
 
   async function pushLocalToServer({ overwrite = false, silent = false } = {}) {
+    if (state.simMode) { if (!silent) toast("Fresh Sim active — real cloud push paused."); return false; }
     if (!state.auth || !state.auth.token || !Crypto.isUnlocked() || !state.snapshot) return false;
     state.syncBusy = true;
     state.syncState = "busy";
@@ -1576,6 +1579,11 @@
   }
 
   async function commitLocalEdit(msg) {
+    if (state.simMode) {
+      if (msg) toast(`[Sim] ${msg}`);
+      render();
+      return;
+    }
     state.dirty = true;
     await enqueuePendingOp(msg || "Local change");
     await saveEncryptedLocalSnapshot();
@@ -10147,6 +10155,14 @@
             <span class="m-menu-main"><div class="m-menu-title">Force-Show Year Wrapped (Dev)</div><div class="m-menu-sub">Preview anytime outside Dec 1 – Jan 15</div></span>
             <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-wrapped-force" ${readPref("dev_wrapped_force_enabled", "0") === "1" ? "checked" : ""} /></label>
           </div>
+          <div class="m-card" style="margin:6px 0;border:1.5px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.08)">
+            <div class="m-card-title"><span>🧪 Fresh Experience Simulator</span><span class="m-pill amber">Safe In-Memory</span></div>
+            <div class="m-row-sub">Test a brand-new user account, empty app, onboarding, mail &amp; layouts safely. Real synced data, IndexedDB &amp; cloud server stay 100% untouched — tap <strong>✕ Exit Sim</strong> (top-right) anytime to restore everything.</div>
+            <div class="m-btn-row" style="margin-top:6px;flex-wrap:wrap">
+              <button type="button" class="m-btn primary sm" id="btn-m-sim-blank">🧪 Blank New-User Sim</button>
+              <button type="button" class="m-btn sm" id="btn-m-sim-auth">🧪 New Account Screen</button>
+            </div>
+          </div>
           <div class="m-menu-row" style="cursor:default">
             <span class="m-menu-ico">🔗</span>
             <span class="m-menu-main"><div class="m-menu-title">Quick-Pay / Bank App Links</div><div class="m-menu-sub">Deep links (<code>chase://</code>, <code>venmo://</code>, portals) on accounts &amp; bills</div></span>
@@ -14267,6 +14283,8 @@
         })();
         return;
       }
+      if (target.closest("#btn-m-sim-blank")) { enterMobileFreshSim("blank"); return; }
+      if (target.closest("#btn-m-sim-auth")) { enterMobileFreshSim("auth"); return; }
       const srvBrBtn = target.closest("[data-m-srv-branch]");
       if (srvBrBtn && isServerAdmin()) {
         const pick = normalizeSrvBranch(srvBrBtn.dataset.mSrvBranch);
@@ -16056,6 +16074,126 @@
       }
     });
   }
-  window.addEventListener("online", () => { if (state.screen === "app") syncNow().catch(() => {}); });
+  // ---- v7.1.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  let _mSimStash = null;
+  function updateMobileSimBar() {
+    const bar = document.getElementById("m-sim-exit-bar");
+    const lbl = document.getElementById("m-sim-exit-label");
+    if (!bar) return;
+    bar.classList.toggle("hidden", !state.simMode);
+    if (lbl && state.simMode) lbl.textContent = state.simKind === "auth" ? "🧪 New Account Sim" : "🧪 Fresh Sim";
+  }
+  function enterMobileFreshSim(kind = "blank") {
+    if (state.simMode) return;
+    const savedPrefs = {};
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith("ll_m_")) savedPrefs[k] = localStorage.getItem(k);
+      }
+    } catch {}
+    _mSimStash = {
+      snapshot: state.snapshot,
+      auth: state.auth,
+      focus: state.focus,
+      mode: state.mode,
+      theme: state.theme,
+      themeMode: state.themeMode,
+      tab: state.tab,
+      prevTab: state.prevTab,
+      moreSub: state.moreSub,
+      screen: state.screen,
+      dirty: state.dirty,
+      localRev: state.localRev,
+      syncState: state.syncState,
+      syncMsg: state.syncMsg,
+      mailMessages: state.mailMessages,
+      mailAccounts: state.mailAccounts,
+      prefs: savedPrefs,
+    };
+    state.simMode = true;
+    state.simKind = kind;
+    state.dirty = false;
+    state.localRev = 0;
+    state.syncState = "ok";
+    state.syncMsg = "Simulated (offline sandbox)";
+    state.mailMessages = [];
+    state.mailAccounts = [];
+    try {
+      Object.keys(savedPrefs).forEach((k) => localStorage.removeItem(k));
+    } catch {}
+    state.focus = "daily";
+    state.mode = "basic";
+    state.themeMode = "dark";
+    state.theme = applyTheme("obsidian", "dark");
+    state.moreSub = "";
+    state.tab = "today";
+    state.snapshot = {
+      app: "LifeLedger",
+      schema_version: LOCAL_SCHEMA_VERSION,
+      tables: {
+        accounts: [], transactions: [], subscriptions: [], goals: [], reminders: [],
+        notes: [], shopping_lists: [], shopping_items: [], medications: [],
+        medication_logs: [], vehicles: [], runs: [], disc_golf_rounds: [],
+        settings: [], email_accounts: [], mail_cache: [],
+      },
+    };
+    applyAppearancePrefs();
+    updateMobileSimBar();
+    if (kind === "auth") {
+      state.auth = null;
+      state.screen = "auth";
+      render();
+      toast("🧪 New Account Sim active! Tap ✕ Exit Sim (top-right) to return.");
+    } else {
+      state.auth = { username: "new_user_sim", user_id: "sim", role: "user", token: "" };
+      state.screen = "app";
+      render();
+      toast("🧪 Blank New-User Sim active! Tap ✕ Exit Sim (top-right) to return.");
+      setTimeout(() => { if (state.simMode) openInterfaceSetupWizard(); }, 250);
+    }
+  }
+  function exitMobileFreshSim() {
+    if (!state.simMode || !_mSimStash) return;
+    const st = _mSimStash;
+    _mSimStash = null;
+    try {
+      const toRm = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith("ll_m_")) toRm.push(k);
+      }
+      toRm.forEach((k) => localStorage.removeItem(k));
+      Object.entries(st.prefs || {}).forEach(([k, v]) => {
+        if (v !== null && v !== undefined) localStorage.setItem(k, v);
+      });
+    } catch {}
+    state.simMode = false;
+    state.simKind = "";
+    state.snapshot = st.snapshot;
+    state.auth = st.auth;
+    state.focus = st.focus;
+    state.mode = st.mode;
+    state.themeMode = st.themeMode;
+    state.theme = applyTheme(st.theme, st.themeMode);
+    state.tab = st.tab;
+    state.prevTab = st.prevTab;
+    state.moreSub = st.moreSub;
+    state.screen = st.screen;
+    state.dirty = st.dirty;
+    state.localRev = st.localRev;
+    state.syncState = st.syncState;
+    state.syncMsg = st.syncMsg;
+    state.mailMessages = st.mailMessages;
+    state.mailAccounts = st.mailAccounts;
+    applyAppearancePrefs();
+    updateMobileSimBar();
+    render();
+    toast("Exited simulation — real data, mail & sync restored ✓");
+  }
+  const _mSimExitBtn = document.getElementById("btn-m-sim-exit");
+  if (_mSimExitBtn) _mSimExitBtn.addEventListener("click", exitMobileFreshSim);
+
+  window.addEventListener("online", () => { if (state.screen === "app" && !state.simMode) syncNow().catch(() => {}); });
   boot();
 })();
