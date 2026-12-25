@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.6.1";
+  const PWA_VERSION = "7.7.1";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4707,10 +4707,11 @@
     const sleepLabel = isAfternoonOrEve && sleepMissing ? "Sleep — last night (hrs)" : "Sleep (hrs)";
     const periodBadge = hr < 12 ? "Morning" : hr < 16 ? "Midday / Lunch" : "Evening";
     const autoMeds = readPref("checkin_auto_meds", "1") === "1";
-    const dueMeds = autoMeds ? tbl("medications").filter((m) => m.active !== 0 && m.is_active !== 0 && isMedDueToday(m)) : [];
+    const allActiveMeds = tbl("medications").filter((m) => String(m.active ?? 1) !== "0" && String(m.is_active ?? 1) !== "0");
+    const dueMeds = autoMeds ? allActiveMeds.filter((m) => isMedDueToday(m)) : [];
     const mLogsTd = tbl("medication_logs").filter((l) => String(l.log_date || l.date || "").slice(0, 10) === td);
     const customPrompts = String(readPref("checkin_custom_items", "") || "").split(/\n|,/).map((s) => s.trim()).filter(Boolean);
-    const medsCiHtml = dueMeds.length
+    const medsCiHtml = !autoMeds ? "" : dueMeds.length
       ? `<div class="m-card" style="padding:10px;gap:6px">
           <div style="font-size:12px;font-weight:700">💊 Medications Due Today (${dueMeds.length})</div>
           ${dueMeds.map((m) => {
@@ -4728,7 +4729,12 @@
             }).join("");
           }).join("")}
         </div>`
-      : "";
+      : `<div class="m-card" style="padding:10px;gap:4px;border-left:3px solid #f43f5e">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px">
+            <strong>💊 Medications</strong>
+            <span class="m-muted">${allActiveMeds.length ? `${allActiveMeds.length} active (none due today)` : "No meds added yet"}</span>
+          </div>
+        </div>`;
     openSheet(`
       <h3>✓ Daily Check-In <span class="m-pill neutral" style="font-size:10px;vertical-align:middle">${esc(periodBadge)}</span></h3>
       <div class="m-banner ok">Today's spending so far: <strong>${money(spent)}</strong></div>
@@ -8487,7 +8493,9 @@
     const customPrompts = String(readPref("checkin_custom_items", "") || "").split(/\n|,/).map((s) => s.trim()).filter(Boolean);
 
     const autoMeds = readPref("checkin_auto_meds", "1") === "1";
-    const dueMeds = autoMeds ? tbl("medications").filter((m) => isMedDueToday(m, td)) : [];
+    const showTxAdderMob = readPref("checkin_show_tx_adder", "0") === "1";
+    const allActiveMeds = tbl("medications").filter((m) => String(m.active ?? 1) !== "0" && String(m.is_active ?? 1) !== "0");
+    const dueMeds = autoMeds ? allActiveMeds.filter((m) => isMedDueToday(m, td)) : [];
     const mLogsTd = tbl("medication_logs").filter((l) => String(l.log_date || l.date || "").slice(0, 10) === td);
     let medTot = 0, medDone = 0;
     dueMeds.forEach((m) => {
@@ -8581,9 +8589,10 @@
         </div>
       ` : ""}
 
-      ${dueMeds.length ? `
+      ${autoMeds ? `
         <div class="m-card m-ci-sec" id="ci-sec-meds" style="border-left:4px solid #f43f5e">
-          <div class="m-card-title"><span>💊 Medications Due (${medDone}/${medTot})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="meds">All ›</button></div>
+          <div class="m-card-title"><span>💊 Medications ${dueMeds.length ? `Due (${medDone}/${medTot})` : ""}</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="meds">All ›</button></div>
+          ${dueMeds.length ? `
           <div style="display:flex;flex-direction:column;gap:8px">
             ${dueMeds.map((m) => `
               <div>
@@ -8593,7 +8602,11 @@
                 </div>
                 ${renderMedSlotRowsHtml(m, mLogsTd, true)}
               </div>`).join("")}
-          </div>
+          </div>` : `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="m-muted" style="font-size:12px">${allActiveMeds.length ? `✓ No scheduled meds due today (${allActiveMeds.length} active/PRN in Medications).` : "No medications added yet — add them in Medications to track here."}</span>
+            <button type="button" class="m-chip" data-m-tab="meds">Open Meds</button>
+          </div>`}
         </div>
       ` : ""}
 
@@ -8722,7 +8735,7 @@
       <div class="m-card" style="padding:12px">
         <div class="m-chip-bar" style="padding:0;flex-wrap:wrap">
           <button type="button" class="m-chip" id="btn-ci-add-rem">+ Reminder</button>
-          <button type="button" class="m-chip" id="btn-ci-add-tx">+ Expense</button>
+          ${showTxAdderMob ? `<button type="button" class="m-chip" id="btn-ci-add-tx">+ Expense</button>` : ""}
           <button type="button" class="m-chip" data-more-sub="checkin_notif">⚙ Customize</button>
         </div>
       </div>
@@ -8752,11 +8765,11 @@
   }
 
   function isMedDueToday(m, td) {
-    if (!m || m.active === 0 || m.is_active === 0) return false;
+    if (!m || String(m.active ?? 1) === "0" || String(m.is_active ?? 1) === "0") return false;
     const dStr = td || todayISO();
     const stDate = String(m.start_date || "").slice(0, 10);
     const enDate = String(m.end_date || "").slice(0, 10);
-    const st = String(m.schedule_type || "daily").toLowerCase();
+    const st = String(m.schedule_type || "daily").trim().toLowerCase() || "daily";
     if (st === "as_needed" || st === "prn") return false;
     if (st === "one_time" || st === "once" || st === "specific_date") {
       const target = String(m.start_date || m.due_date || "").slice(0, 10);
@@ -11137,6 +11150,7 @@
               </div>
             </div>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="checkin_auto_meds" ${readPref("checkin_auto_meds", "1") === "1" ? "checked" : ""} /><span>Auto-create Medication Check-Ins (even if it's the only item at that time)</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="checkin_show_tx_adder" ${readPref("checkin_show_tx_adder", "0") === "1" ? "checked" : ""} /><span>Show Quick Transaction Adder in Check-In (off by default — bank sync imports transactions automatically)</span></label>
             <div class="m-field"><label>Custom Check-In Questions (comma or newline separated)</label>
               <input class="m-input" name="checkin_custom_items" id="inp-ci-custom" value="${esc(readPref("checkin_custom_items", ""))}" placeholder="e.g. Took creatine?, Stretched today?, Highlight?" />
             </div>
