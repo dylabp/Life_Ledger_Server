@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.1.0";
+  const PWA_VERSION = "7.1.1";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -7031,7 +7031,9 @@
     if (t === "more") {
       const mMap = {
         settings: "Settings",
-        more_settings: "Advanced & More",
+        features: "Features & Modules",
+        more_settings: "Advanced Settings",
+        dev_settings: "Developer Settings",
         regional: "Region & Setup Studio",
         updates: "Updates & Version",
         about: "About & Features",
@@ -10097,20 +10099,24 @@
       </div>`;
 
     const MOBILE_SETTINGS_SEARCH_ITEMS = [
-      { id: "iface_wiz", attr: 'id="btn-redo-iface-setup"', ico: "🧭", title: "Redo Interface Setup", sub: "Re-pick layout, depth, theme & household (keeps all data)", kws: "redo reset interface setup wizard onboarding preset start over layout theme" },
-      { id: "focus", attr: 'data-more-sub="focus"', ico: "📐", title: "Layouts & Bottom Tabs", sub: `${curPreset.label} • Bottom bar & hide tabs`, kws: "preset focus layout tabs bottom bar reorder hide finance disc golf running health workout everyday essentials all-around fitness mode" },
-      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance & Themes", sub: `${THEMES.length} themes (Light & Dark), phone layout & text size`, kws: "mobile layout phone formatting clutter roomy dense clean theme color palette dark light obsidian robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox tokyo midnight text size font radius corners gap pad gradient wallpaper custom css layout studio save theme" },
+      { id: "iface_wiz", attr: 'id="btn-redo-iface-setup"', ico: "🧭", title: "Full Mobile Setup Wizard", sub: "Re-pick layout, sidebar, theme & features (keeps all data)", kws: "redo reset interface setup wizard onboarding preset start over layout theme" },
+      { id: "focus", attr: 'data-more-sub="focus"', ico: "📐", title: "Layouts, Sidebars & Bottom Tabs", sub: `${curPreset.label} • Bottom bar, sidebars & hide tabs`, kws: "preset focus layout tabs bottom bar sidebar left right drawer hub launcher reorder hide finance disc golf running health workout everyday essentials all-around fitness mode" },
+      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance & Themes", sub: `${THEMES.length} themes (Light & Dark), card styles & text size`, kws: "mobile layout phone formatting clutter roomy dense clean theme color palette dark light obsidian emerald tokyo sunset mono robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox midnight text size font radius corners gap pad gradient wallpaper pattern custom css layout studio save theme" },
+      { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Smart Detectors, Quick-Pay, Gig Work & Wrapped", kws: "features modules optional toggle cycle period tracker smart detectors duplicates bills fees quick pay bank links gig spark wrapped courses people" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
-      { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account, Sync & Security", sub: sAdv ? "Sync, Face ID, 2FA, devices & dev tools" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup developer mode sample packs sql" },
+      { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account, Sync & Security", sub: sAdv ? "Sync, Face ID, 2FA, devices & backup" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup" },
       { id: "mydata", attr: 'data-m-tab="mydata"', ico: "💽", title: "My Data & Storage", sub: "Breakdown, cache locations, backups & cloud quota", kws: "my data storage indexeddb localstorage cache backups quota space breakdown" },
       { id: "household", attr: 'id="btn-more-joint"', ico: "👥", title: "Household & Shared", sub: "Solo / Local members / Linked online accounts", kws: "household joint shared family partner split linked accounts same server" },
-      { id: "more_settings", attr: 'data-more-sub="more_settings"', ico: "⚙", title: "Advanced & More Settings", sub: "All deeper controls, Plaid, Gig presets, Courses & Admin", kws: "advanced more settings developer admin plaid gig spark courses people start fresh" },
-      ...(isServerAdmin() ? [{ id: "server_admin", attr: 'data-more-sub="server_admin"', ico: "🛠", title: "Server Updates & Admin", sub: "Update server, branches, restart & relay", kws: "admin server update updater git pull branch beta alpha master cloud zip package restart rollback mail relay mobile access block roles permissions mod" }] : []),
+      { id: "more_settings", attr: 'data-more-sub="more_settings"', ico: "🛠️", title: "Advanced Settings", sub: "App behavior, setup reset, sample data & power options", kws: "advanced more settings behavior preferences reset start fresh sample data" },
+      { id: "dev_settings", attr: 'data-more-sub="dev_settings"', ico: "🧑‍💻", title: "Developer Settings", sub: "Fresh Experience Simulator, Force Wrapped, raw inspector & admin", kws: "developer dev simulator fresh sim new user test raw sql table inspector force wrapped reset wizards beta alpha" },
+      ...(isServerAdmin() ? [{ id: "server_admin", attr: 'data-more-sub="server_admin"', ico: "🛡", title: "Server Updates & Admin", sub: "Update server, branches, restart & relay", kws: "admin server update updater git pull branch beta alpha master cloud zip package restart rollback mail relay mobile access block roles permissions mod" }] : []),
       { id: "shortcuts", attr: 'data-more-sub="shortcuts"', ico: "⚡", title: "iPhone Shortcuts & Apple Health", sub: "Auto-sync Health, Apple Pay, Siri & XML import", kws: "ios iphone shortcuts apple health healthkit export xml apple pay wallet transaction siri action button webhook token automation sleep steps weight workouts shift gig" },
-      ...(readPref("feature_cycle_tracker_enabled", "0") === "1" ? [{ id: "cycle_tracker", attr: 'data-more-sub="cycle_tracker"', ico: "🌸", title: "Cycle & Period Tracker", sub: "Period, fertility, symptoms, intimacy, IUD & meds", kws: "period cycle tracker ovulation fertility iud contraception mirena kyleena paragard birth control pill intimacy sex cramps symptoms" }] : []),
+      { id: "cycle_tracker", attr: 'data-more-sub="features"', ico: "🌸", title: "Cycle & Period Tracker", sub: "Toggle & open in Features & Modules (off by default)", kws: "period cycle tracker ovulation fertility iud contraception mirena kyleena paragard birth control pill intimacy sex cramps symptoms" },
+      { id: "smart_detectors", attr: 'data-more-sub="features"', ico: "🛰️", title: "Smart Detectors & Automations", sub: "Toggle & open recurring bills, dupes, fees & watchers", kws: "smart detectors automations duplicate recurring bill subscription fee spike alert" },
+      { id: "quick_links", attr: 'data-more-sub="features"', ico: "🔗", title: "Quick-Pay / Bank App Links", sub: "Toggle & manage bank deep links on accounts & bills", kws: "quick pay bank app deep link chase venmo capitalone url portal" },
       { id: "wrapped", attr: 'data-more-sub="wrapped"', ico: "✨", title: "Year in Review (Wrapped)", sub: "Spotify Wrapped / Replay style summary of your year", kws: "wrapped replay year in review summary stats spotify apple music 2026" },
       { id: "gig_work", attr: 'data-more-sub="gig_work"', ico: "🚗", title: "Gig Work & Presets", sub: `${getMobileGigPlatforms().filter((p) => p.enabled).length} platform(s) • Spark, DoorDash, Instacart…`, kws: "gig spark walmart doordash instacart uber lyft grubhub amazon flex shipt stride mileage pay tips preset sunday daily custom days reminder" },
-      { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Free • Plaid)", sub: "Free auto bank sync ($0/mo, no certs) & transfers", kws: "plaid bank sync automatic free trial proxy access token connect bank chase capital one amex credit card pending posted transfer matching teller deprecated" },
+      { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Free • Plaid)", sub: "Free auto bank sync ($0/mo, no certs) & loan payment match", kws: "plaid bank sync automatic free trial proxy access token connect bank chase capital one amex credit card pending posted transfer matching loan payment" },
       { id: "adv_prefs", attr: 'data-more-sub="adv_prefs"', ico: "🎛", title: "App Behavior & Preferences", sub: "Startup tab, currency, privacy mask & reset", kws: "startup default tab currency privacy mask hide balances auto push auto sync resume fab header nav labels spark reminder reset" },
       { id: "help", attr: 'data-more-sub="help"', ico: "❓", title: "Help & Import Guides", sub: "CSVs, email app passwords, privacy & FAQ", kws: "help guide faq csv import chase bank apple card amex udisc stride garmin email app password gmail icloud yahoo outlook microsoft 365 proton bridge fastmail zoho push closed app privacy offline backup safari" },
       { id: "people", attr: 'data-m-open-sheet="people"', ico: "🏃", title: "People & Teammates", sub: `${tbl("saved_people").length} saved for Disc Golf & Running`, kws: "people teammates friends disc golf running" },
@@ -10118,93 +10124,67 @@
     ];
     window.__llSettingsSearchItems = MOBILE_SETTINGS_SEARCH_ITEMS;
 
-    if (sub === "more_settings") {
-      return `${backToSettings}${depthBar}
+    if (sub === "features") {
+      const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
+      const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
+      const qlOn = readPref("exp_quick_links_enabled", "0") === "1";
+      const wrShow = window.LifeLedgerWrapped && window.LifeLedgerWrapped.shouldShowTab({ dev_wrapped_force_enabled: readPref("dev_wrapped_force_enabled", "0"), wrapped_dismissed_year: readPref("wrapped_dismissed_year", "") });
+      return `${backToSettings}
         <div class="m-card" style="padding:12px 14px">
-          <div class="m-card-title"><span>⚙ Advanced &amp; More Settings</span><span class="m-pill neutral">All Tools</span></div>
-          <div class="m-muted" style="font-size:12px">Power controls, specialized integrations, and setup tools — always reachable here regardless of Basic/Advanced mode.</div>
+          <div class="m-card-title"><span>🧩 Features &amp; Modules</span><span class="m-pill green">Optional</span></div>
+          <div class="m-muted" style="font-size:12px">Turn optional modules on or off cleanly without cluttering your main screens or losing saved data.</div>
         </div>
+
+        <div class="m-an-subhdr" style="margin:8px 4px 4px">Health &amp; Personal</div>
         <div class="m-menu-group">
-          <button type="button" class="m-menu-row" data-more-sub="adv_prefs">
-            <span class="m-menu-ico">🎛</span>
-            <span class="m-menu-main"><div class="m-menu-title">App Behavior &amp; Preferences</div><div class="m-menu-sub">Startup tab, currency, privacy mask, sync behavior &amp; reset</div></span>
+          <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">🌸</span>
+            <span class="m-menu-main"><div class="m-menu-title">Cycle &amp; Period Tracker</div><div class="m-menu-sub">Private local-first period, fertility, IUD, intimacy &amp; med tie-ins (off by default)</div></span>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-cycle-enabled" ${cycOn ? "checked" : ""} /></label>
+          </div>
+          ${cycOn ? `<button type="button" class="m-menu-row" data-more-sub="cycle_tracker">
+            <span class="m-menu-ico">🩸</span>
+            <span class="m-menu-main"><div class="m-menu-title">Open Cycle Tracker</div><div class="m-menu-sub">Predictions, symptoms, intimacy, IUD &amp; linked meds</div></span>
             <span class="m-menu-chev">›</span>
-          </button>
+          </button>` : ""}
+        </div>
+
+        <div class="m-an-subhdr" style="margin:10px 4px 4px">Money &amp; Automations</div>
+        <div class="m-menu-group">
+          <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">🛰️</span>
+            <span class="m-menu-main"><div class="m-menu-title">Smart Detectors &amp; Automations</div><div class="m-menu-sub">On-device recurring bills, duplicates, fees, credit, meds &amp; budget watchers</div></span>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-smart-detectors" ${sdOn ? "checked" : ""} /></label>
+          </div>
+          ${sdOn ? `<button type="button" class="m-menu-row" data-more-sub="smart_detectors">
+            <span class="m-menu-ico">🔎</span>
+            <span class="m-menu-main"><div class="m-menu-title">Open Smart Detectors</div><div class="m-menu-sub">Review detected bills, duplicates, fee alerts &amp; life watchers</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
+          <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">🔗</span>
+            <span class="m-menu-main"><div class="m-menu-title">Quick-Pay / Bank App Links</div><div class="m-menu-sub">Deep links (<code>chase://</code>, <code>venmo://</code>, portals) on accounts &amp; bills</div></span>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-quick-links" ${qlOn ? "checked" : ""} /></label>
+          </div>
+          ${qlOn ? `<button type="button" class="m-menu-row" data-more-sub="quick_links">
+            <span class="m-menu-ico">↗</span>
+            <span class="m-menu-main"><div class="m-menu-title">Manage Quick-Pay Links</div><div class="m-menu-sub">Assign app deep links or web URLs to any account or bill</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
           <button type="button" class="m-menu-row" data-more-sub="gig_work">
             <span class="m-menu-ico">🚗</span>
             <span class="m-menu-main"><div class="m-menu-title">Gig Work &amp; Presets</div><div class="m-menu-sub">${getMobileGigPlatforms().filter((p) => p.enabled).length} platform(s) • Spark, DoorDash, Instacart &amp; schedules</div></span>
             <span class="m-menu-chev">›</span>
           </button>
-          <button type="button" class="m-menu-row" data-more-sub="updates">
-            <span class="m-menu-ico">🔄</span>
-            <span class="m-menu-main"><div class="m-menu-title">Updates &amp; Version Status</div><div class="m-menu-sub">Running v${esc(PWA_VERSION)} • Check if behind Server or GitHub</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="bank_sync">
-            <span class="m-menu-ico">🏦</span>
-            <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Free • Plaid)</div><div class="m-menu-sub">$0/mo Plaid Trial Plan • Connect banks &amp; cards</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          ${window.LifeLedgerWrapped && window.LifeLedgerWrapped.shouldShowTab({ dev_wrapped_force_enabled: readPref("dev_wrapped_force_enabled", "0"), wrapped_dismissed_year: readPref("wrapped_dismissed_year", "") }) ? `<button type="button" class="m-menu-row" data-more-sub="wrapped">
+        </div>
+
+        <div class="m-an-subhdr" style="margin:10px 4px 4px">Highlights &amp; Activities</div>
+        <div class="m-menu-group">
+          ${wrShow ? `<button type="button" class="m-menu-row" data-more-sub="wrapped">
             <span class="m-menu-ico">✨</span>
             <span class="m-menu-main"><div class="m-menu-title">${window.LifeLedgerWrapped.getActiveYear()} Year Wrapped</div><div class="m-menu-sub">Spotify Wrapped / Apple Music Replay style story</div></span>
             <span class="m-menu-chev">›</span>
           </button>` : ""}
-          <div class="m-menu-row" style="cursor:default">
-            <span class="m-menu-ico">✨</span>
-            <span class="m-menu-main"><div class="m-menu-title">Force-Show Year Wrapped (Dev)</div><div class="m-menu-sub">Preview anytime outside Dec 1 – Jan 15</div></span>
-            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-wrapped-force" ${readPref("dev_wrapped_force_enabled", "0") === "1" ? "checked" : ""} /></label>
-          </div>
-          <div class="m-card" style="margin:6px 0;border:1.5px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.08)">
-            <div class="m-card-title"><span>🧪 Fresh Experience Simulator</span><span class="m-pill amber">Safe In-Memory</span></div>
-            <div class="m-row-sub">Test a brand-new user account, empty app, onboarding, mail &amp; layouts safely. Real synced data, IndexedDB &amp; cloud server stay 100% untouched — tap <strong>✕ Exit Sim</strong> (top-right) anytime to restore everything.</div>
-            <div class="m-btn-row" style="margin-top:6px;flex-wrap:wrap">
-              <button type="button" class="m-btn primary sm" id="btn-m-sim-blank">🧪 Blank New-User Sim</button>
-              <button type="button" class="m-btn sm" id="btn-m-sim-auth">🧪 New Account Screen</button>
-            </div>
-          </div>
-          <div class="m-menu-row" style="cursor:default">
-            <span class="m-menu-ico">🔗</span>
-            <span class="m-menu-main"><div class="m-menu-title">Quick-Pay / Bank App Links</div><div class="m-menu-sub">Deep links (<code>chase://</code>, <code>venmo://</code>, portals) on accounts &amp; bills</div></span>
-            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-quick-links" ${readPref("exp_quick_links_enabled", "0") === "1" ? "checked" : ""} /></label>
-          </div>
-          ${readPref("exp_quick_links_enabled", "0") === "1" ? `<button type="button" class="m-menu-row" data-more-sub="quick_links">
-            <span class="m-menu-ico">↗</span>
-            <span class="m-menu-main"><div class="m-menu-title">Manage Quick-Pay Links</div><div class="m-menu-sub">Assign app deep links or web URLs to any account or bill</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
-          <div class="m-menu-row" style="cursor:default">
-            <span class="m-menu-ico">🛰️</span>
-            <span class="m-menu-main"><div class="m-menu-title">Smart Detectors &amp; Automations</div><div class="m-menu-sub">On-device recurring bills, duplicates, fees, credit, meds &amp; budget alerts</div></span>
-            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-smart-detectors" ${readPref("exp_smart_detectors_enabled", "0") === "1" ? "checked" : ""} /></label>
-          </div>
-          ${readPref("exp_smart_detectors_enabled", "0") === "1" ? `<button type="button" class="m-menu-row" data-more-sub="smart_detectors">
-            <span class="m-menu-ico">🔎</span>
-            <span class="m-menu-main"><div class="m-menu-title">Open Smart Detectors</div><div class="m-menu-sub">Review detected bills, duplicates, fee alerts &amp; life watchers</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
-          <button type="button" class="m-menu-row" data-more-sub="shortcuts">
-            <span class="m-menu-ico">⚡</span>
-            <span class="m-menu-main"><div class="m-menu-title">iPhone Shortcuts &amp; Apple Health</div><div class="m-menu-sub">Sync Health, Apple Pay, Siri, Shifts &amp; import export.xml</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <div class="m-menu-row" style="cursor:default">
-            <span class="m-menu-ico">🌸</span>
-            <span class="m-menu-main"><div class="m-menu-title">Cycle &amp; Period Tracker</div><div class="m-menu-sub">Optional (off by default) — IUD, meds, reminders &amp; logs</div></span>
-            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-cycle-enabled" ${readPref("feature_cycle_tracker_enabled", "0") === "1" ? "checked" : ""} /></label>
-          </div>
-          ${readPref("feature_cycle_tracker_enabled", "0") === "1" ? `<button type="button" class="m-menu-row" data-more-sub="cycle_tracker">
-            <span class="m-menu-ico">🩸</span>
-            <span class="m-menu-main"><div class="m-menu-title">Open Cycle Tracker</div><div class="m-menu-sub">Predictions, symptoms, intimacy, IUD &amp; linked meds</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
-          ${isServerAdmin() ? `<button type="button" class="m-menu-row" data-more-sub="server_admin">
-            <span class="m-menu-ico">🛠</span>
-            <span class="m-menu-main"><div class="m-menu-title">Server Updates &amp; Admin</div><div class="m-menu-sub">Git / Cloud / ZIP updater, restart &amp; live toggles</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
-        </div>
-        <div class="m-menu-group">
           <button type="button" class="m-menu-row" id="btn-more-people">
             <span class="m-menu-ico">🏃</span>
             <span class="m-menu-main"><div class="m-menu-title">People &amp; Teammates</div><div class="m-menu-sub">${tbl("saved_people").length} saved for Disc Golf &amp; Running</div></span>
@@ -10215,12 +10195,78 @@
             <span class="m-menu-main"><div class="m-menu-title">Disc Golf Courses</div><div class="m-menu-sub">${tbl("disc_golf_courses").length} saved course preset(s)</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+        </div>`;
+    }
+
+    if (sub === "dev_settings") {
+      return `${backToSettings}
+        <div class="m-card" style="padding:12px 14px;border-left:4px solid var(--amber)">
+          <div class="m-card-title"><span>🧑‍💻 Developer Settings</span><span class="m-pill amber">Power / Testing</span></div>
+          <div class="m-muted" style="font-size:12px">Simulators, raw data inspectors, forced previews &amp; server admin tools — isolated cleanly from everyday Settings.</div>
+        </div>
+
+        <div class="m-card" style="border:1.5px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.08)">
+          <div class="m-card-title"><span>🧪 Fresh Experience Simulator</span><span class="m-pill amber">Safe In-Memory</span></div>
+          <div class="m-row-sub">Test a brand-new user account, empty app, onboarding, mail &amp; layouts safely. Real synced data, IndexedDB &amp; cloud server stay 100% untouched — tap <strong>✕ Exit Sim</strong> (top-right) anytime to restore everything.</div>
+          <div class="m-btn-row" style="margin-top:6px;flex-wrap:wrap">
+            <button type="button" class="m-btn primary sm" id="btn-m-sim-blank">🧪 Blank New-User Sim</button>
+            <button type="button" class="m-btn sm" id="btn-m-sim-auth">🧪 New Account Screen</button>
+          </div>
+        </div>
+
+        <div class="m-an-subhdr" style="margin:8px 4px 4px">Overrides &amp; Previews</div>
+        <div class="m-menu-group">
+          <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">✨</span>
+            <span class="m-menu-main"><div class="m-menu-title">Force-Show Year Wrapped</div><div class="m-menu-sub">Preview anytime outside Dec 1 – Jan 15</div></span>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-wrapped-force" ${readPref("dev_wrapped_force_enabled", "0") === "1" ? "checked" : ""} /></label>
+          </div>
+          <button type="button" class="m-menu-row" id="btn-m-dev-sheet">
+            <span class="m-menu-ico">🔬</span>
+            <span class="m-menu-main"><div class="m-menu-title">Developer Mode &amp; Raw Tools</div><div class="m-menu-sub">Raw inspector, lore tabs, debug helpers &amp; toggles</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" id="btn-m-dev-reset-wiz">
+            <span class="m-menu-ico">↺</span>
+            <span class="m-menu-main"><div class="m-menu-title">Reset Feature Wizard Prompts</div><div class="m-menu-sub">Re-trigger first-time walkthrough banners without deleting data</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          ${isServerAdmin() ? `<button type="button" class="m-menu-row" data-more-sub="server_admin">
+            <span class="m-menu-ico">🛡</span>
+            <span class="m-menu-main"><div class="m-menu-title">Server Updates &amp; Admin</div><div class="m-menu-sub">Git / Cloud / ZIP updater, roles, restart &amp; live toggles</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
+        </div>`;
+    }
+
+    if (sub === "more_settings") {
+      return `${backToSettings}${depthBar}
+        <div class="m-card" style="padding:12px 14px">
+          <div class="m-card-title"><span>🛠️ Advanced Settings</span><span class="m-pill neutral">Power Controls</span></div>
+          <div class="m-muted" style="font-size:12px">Deeper app behavior, startup defaults &amp; data reset tools. Optional feature toggles live in <strong>Features &amp; Modules</strong>; simulators &amp; debug tools live in <strong>Developer Settings</strong>.</div>
+        </div>
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="adv_prefs">
+            <span class="m-menu-ico">🎛</span>
+            <span class="m-menu-main"><div class="m-menu-title">App Behavior &amp; Preferences</div><div class="m-menu-sub">Startup tab, currency, privacy mask, sync behavior &amp; reset</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="features">
+            <span class="m-menu-ico">🧩</span>
+            <span class="m-menu-main"><div class="m-menu-title">Features &amp; Modules</div><div class="m-menu-sub">Cycle Tracker, Smart Detectors, Quick-Pay &amp; Gig presets</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="dev_settings">
+            <span class="m-menu-ico">🧑‍💻</span>
+            <span class="m-menu-main"><div class="m-menu-title">Developer Settings</div><div class="m-menu-sub">Fresh Simulator, Force Wrapped, raw inspector &amp; admin</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>🚀 Setup &amp; Sample Data</span>${Starter && Starter.hasSampleData(state.snapshot) ? `<span class="m-pill amber">Sample Active</span>` : ""}</div>
-          <div class="m-muted" style="font-size:12px">Use <strong>Redo Interface Setup</strong> to change look/layout safely, or Start Fresh to create a brand-new starter dataset.</div>
+          <div class="m-muted" style="font-size:12px">Use <strong>Full Setup Wizard</strong> to change look/layout safely, or Start Fresh to create a brand-new starter dataset.</div>
           <div class="m-btn-row" style="flex-wrap:wrap">
-            <button type="button" class="m-btn primary sm" id="btn-redo-iface-setup">🧭 Redo Interface Setup</button>
+            <button type="button" class="m-btn primary sm" id="btn-redo-iface-setup">🧭 Full Setup Wizard</button>
             <button type="button" class="m-btn sm" id="btn-more-wizard">🚀 Start Fresh Data</button>
             <button type="button" class="m-btn sm" id="btn-more-sample">🧪 Load Sample</button>
           </div>
@@ -10233,6 +10279,11 @@
       const sTerms = sq ? sq.split(/\s+/).filter(Boolean) : [];
       const curHh = sFlag("feature_joint_enabled") === "false" ? "Solo (Off)" : (sFlag("household_mode", "local") === "online" ? "Online Linked" : sFlag("household_mode", "local") === "both" ? "Local + Online" : "Local");
       const curTm = (state.themeMode || "dark") === "light" ? "Light" : "Dark";
+      const enabledFeatCount = [
+        readPref("feature_cycle_tracker_enabled", "0") === "1",
+        readPref("exp_smart_detectors_enabled", "0") === "1",
+        readPref("exp_quick_links_enabled", "0") === "1",
+      ].filter(Boolean).length;
       const renderSearchRes = () => {
         if (!sq) return "";
         const hits = MOBILE_SETTINGS_SEARCH_ITEMS.filter((it) => {
@@ -10255,7 +10306,7 @@
       };
       return `${backToMore}
         <div class="m-card" style="padding:10px 12px;gap:6px">
-          <input class="m-input" type="search" id="m-settings-search" placeholder="Search any setting (theme, backup, plaid, gmail…)" value="${esc(state.settingsSearch || "")}" style="min-height:40px" autocomplete="off" />
+          <input class="m-input" type="search" id="m-settings-search" placeholder="Search settings (theme, cycle, detectors, dev, sim, plaid…)" value="${esc(state.settingsSearch || "")}" style="min-height:40px" autocomplete="off" />
         </div>
         <div id="m-settings-search-results">${renderSearchRes()}</div>
         <div id="m-settings-default-lists" style="${sq ? "display:none" : ""}">
@@ -10265,38 +10316,47 @@
             <button type="button" class="m-pill neutral" id="btn-settings-quick-mode" style="border:none;cursor:pointer">${curTm === "Dark" ? "☀ Switch to Light" : "☾ Switch to Dark"}</button>
           </div>
           <div class="m-muted" style="font-size:12px">${esc(curPreset.label)} • ${esc(getMobileThemeLabel(state.theme))} (${curTm}) • ${state.mode[0].toUpperCase() + state.mode.slice(1)} • ${esc(curHh)}</div>
-          <button type="button" class="m-btn primary sm" id="btn-redo-iface-setup">🧭 Redo Interface Setup (keeps all data)</button>
+          <button type="button" class="m-btn primary sm" id="btn-redo-iface-setup">🧙 Full Setup Wizard (keeps all data)</button>
         </div>
 
-        <div class="m-an-subhdr" style="margin:6px 4px 4px">Look &amp; Feel</div>
+        <div class="m-an-subhdr" style="margin:8px 4px 4px">Personalization &amp; Layout</div>
         <div class="m-menu-group">
-          <button type="button" class="m-menu-row" data-more-sub="focus">
-            <span class="m-menu-ico">📐</span>
-            <span class="m-menu-main"><div class="m-menu-title">Layouts &amp; Bottom Tabs</div><div class="m-menu-sub">${esc(curPreset.label)} • Pick tabs &amp; hide sections</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
           <button type="button" class="m-menu-row" data-more-sub="appearance">
             <span class="m-menu-ico">🎨</span>
-            <span class="m-menu-main"><div class="m-menu-title">Appearance &amp; Themes</div><div class="m-menu-sub">${esc(getMobileThemeLabel(state.theme))} (${curTm}) • ${THEMES.length} themes &amp; text size</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Appearance &amp; Themes</div><div class="m-menu-sub">${esc(getMobileThemeLabel(state.theme))} (${curTm}) • ${THEMES.length} themes, layouts &amp; styles</div></span>
             <span class="m-menu-chev">›</span>
           </button>
-          <button type="button" class="m-menu-row" data-more-sub="checkin_notif">
-            <span class="m-menu-ico">🔔</span>
-            <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Notifications</div><div class="m-menu-sub">Focus Lv ${getFocusLevel()} (${esc(getFocusLevelCfg().label)}) • Schedule &amp; alarms</div></span>
+          <button type="button" class="m-menu-row" data-more-sub="focus">
+            <span class="m-menu-ico">📐</span>
+            <span class="m-menu-main"><div class="m-menu-title">Layouts, Sidebars &amp; Bottom Tabs</div><div class="m-menu-sub">${esc(curPreset.label)} • Pick tabs &amp; hide sections</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="regional">
+            <span class="m-menu-ico">🌍</span>
+            <span class="m-menu-main"><div class="m-menu-title">Region, Units &amp; Setup Studio</div><div class="m-menu-sub">Locale, units &amp; per-section layout/colors</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
 
-        <div class="m-an-subhdr" style="margin:10px 4px 4px">Account, Data &amp; Sharing</div>
+        <div class="m-an-subhdr" style="margin:10px 4px 4px">Features &amp; Modules</div>
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="features">
+            <span class="m-menu-ico">🧩</span>
+            <span class="m-menu-main"><div class="m-menu-title">Features &amp; Modules</div><div class="m-menu-sub">Cycle Tracker, Smart Detectors, Quick-Pay, Gig Work${enabledFeatCount ? ` • ${enabledFeatCount} active` : ""}</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+        </div>
+
+        <div class="m-an-subhdr" style="margin:10px 4px 4px">Connections &amp; Sync</div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="account">
             <span class="m-menu-ico">🔒</span>
             <span class="m-menu-main"><div class="m-menu-title">Account, Sync &amp; Security</div><div class="m-menu-sub">Sign-in, Face ID, 2FA, recovery &amp; backup</div></span>
             <span class="m-menu-chev">›</span>
           </button>
-          <button type="button" class="m-menu-row" id="btn-open-mydata">
-            <span class="m-menu-ico">💽</span>
-            <span class="m-menu-main"><div class="m-menu-title">My Data &amp; Storage</div><div class="m-menu-sub">Breakdown, cache locations, backups &amp; quota</div></span>
+          <button type="button" class="m-menu-row" data-more-sub="bank_sync">
+            <span class="m-menu-ico">🏦</span>
+            <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Free • Plaid)</div><div class="m-menu-sub">$0/mo Plaid Trial Plan • Connect banks &amp; loan matcher</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" id="btn-more-joint">
@@ -10304,28 +10364,51 @@
             <span class="m-menu-main"><div class="m-menu-title">Household &amp; Shared</div><div class="m-menu-sub">${esc(curHh)} • Local members or linked online accounts</div></span>
             <span class="m-menu-chev">›</span>
           </button>
-        </div>
-
-        <div class="m-an-subhdr" style="margin:10px 4px 4px">More &amp; Help</div>
-        <div class="m-menu-group">
-          <button type="button" class="m-menu-row" data-more-sub="regional">
-            <span class="m-menu-ico">🌍</span>
-            <span class="m-menu-main"><div class="m-menu-title">Region, Units &amp; Setup Studio</div><div class="m-menu-sub">Full guided tour, locale/units &amp; per-section layout/colors</div></span>
+          <button type="button" class="m-menu-row" data-more-sub="shortcuts">
+            <span class="m-menu-ico">⚡</span>
+            <span class="m-menu-main"><div class="m-menu-title">iPhone Shortcuts &amp; Apple Health</div><div class="m-menu-sub">Health, Apple Pay, Siri, Shifts &amp; export.xml</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+        </div>
+
+        <div class="m-an-subhdr" style="margin:10px 4px 4px">Notifications &amp; Data</div>
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="checkin_notif">
+            <span class="m-menu-ico">🔔</span>
+            <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Notifications</div><div class="m-menu-sub">Focus Lv ${getFocusLevel()} (${esc(getFocusLevelCfg().label)}) • Schedule &amp; alarms</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" id="btn-open-mydata">
+            <span class="m-menu-ico">💽</span>
+            <span class="m-menu-main"><div class="m-menu-title">My Data &amp; Storage</div><div class="m-menu-sub">Breakdown, cache locations, backups &amp; quota</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+        </div>
+
+        <div class="m-an-subhdr" style="margin:10px 4px 4px">Advanced &amp; Developer</div>
+        <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="more_settings">
-            <span class="m-menu-ico">⚙</span>
-            <span class="m-menu-main"><div class="m-menu-title">Advanced &amp; More Settings</div><div class="m-menu-sub">Behavior, Plaid bank sync, Gig presets, Courses &amp; Admin</div></span>
+            <span class="m-menu-ico">🛠️</span>
+            <span class="m-menu-main"><div class="m-menu-title">Advanced Settings</div><div class="m-menu-sub">App behavior, defaults, sample data &amp; reset tools</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="dev_settings">
+            <span class="m-menu-ico">🧑‍💻</span>
+            <span class="m-menu-main"><div class="m-menu-title">Developer Settings</div><div class="m-menu-sub">Fresh Simulator, Force Wrapped, raw tools${isServerAdmin() ? " & Server Admin" : ""}</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+        </div>
+
+        <div class="m-an-subhdr" style="margin:10px 4px 4px">Support &amp; Info</div>
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="updates">
+            <span class="m-menu-ico">🔄</span>
+            <span class="m-menu-main"><div class="m-menu-title">Updates &amp; Version</div><div class="m-menu-sub">v${esc(PWA_VERSION)}${state.updateAvailable ? " • Update available!" : " • Check Server & GitHub"}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="help">
             <span class="m-menu-ico">❓</span>
             <span class="m-menu-main"><div class="m-menu-title">Help &amp; Import Guides</div><div class="m-menu-sub">CSVs, app passwords, push alerts &amp; FAQ</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="updates">
-            <span class="m-menu-ico">🔄</span>
-            <span class="m-menu-main"><div class="m-menu-title">Updates &amp; Version</div><div class="m-menu-sub">v${esc(PWA_VERSION)}${state.updateAvailable ? " • Update available!" : " • Check Server & GitHub"}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="about">
@@ -14285,6 +14368,19 @@
       }
       if (target.closest("#btn-m-sim-blank")) { enterMobileFreshSim("blank"); return; }
       if (target.closest("#btn-m-sim-auth")) { enterMobileFreshSim("auth"); return; }
+      if (target.closest("#btn-m-dev-sheet")) { openDevModeSheet(); return; }
+      if (target.closest("#btn-m-dev-reset-wiz")) {
+        const FW = window.LifeLedgerFeatureWizards;
+        if (FW && FW.resetAllDonePatch) {
+          const p = FW.resetAllDonePatch("mobile");
+          Object.keys(p).forEach((k) => setMobileSetting(k, p[k]));
+          _mFwAutoSeenThisSession.clear();
+          toast("Feature walkthrough prompts reset!");
+        } else {
+          toast("Reset complete.");
+        }
+        return;
+      }
       const srvBrBtn = target.closest("[data-m-srv-branch]");
       if (srvBrBtn && isServerAdmin()) {
         const pick = normalizeSrvBranch(srvBrBtn.dataset.mSrvBranch);
