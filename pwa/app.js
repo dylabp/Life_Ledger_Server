@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.8.3";
+  const PWA_VERSION = "7.9.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -14126,6 +14126,158 @@
     renderTour();
   }
 
+  function renderMobileAnalystBanner(tab) {
+    if (!isAnalyst()) return "";
+    const _mean = (a) => (a.length ? a.reduce((t, x) => t + x, 0) / a.length : 0);
+    const _med = (a) => {
+      if (!a.length) return 0;
+      const s = [...a].sort((x, y) => x - y);
+      const m = Math.floor(s.length / 2);
+      return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+    };
+    const _std = (a) => {
+      if (a.length < 2) return 0;
+      const mu = _mean(a);
+      return Math.sqrt(a.reduce((t, x) => t + (x - mu) ** 2, 0) / (a.length - 1));
+    };
+    const tile = (k, v, sub = "") => `<div class="m-kpi-mini"><span>${esc(k)}</span><strong>${esc(v)}</strong>${sub ? `<span style="font-size:9.5px;opacity:.75">${esc(sub)}</span>` : ""}</div>`;
+    const box = (title, tiles, extra = "") => `
+      <div class="m-card" style="border:1px solid rgba(56,189,248,0.4);background:rgba(56,189,248,0.06);gap:8px;padding:11px 12px">
+        <div class="m-card-title" style="font-size:12px;color:#38bdf8"><span>📊 Analyst Telemetry • ${esc(title)}</span><span class="m-pill blue" style="font-size:9.5px">Analyst</span></div>
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">${tiles.join("")}</div>
+        ${extra}
+      </div>`;
+
+    if (tab && tab.startsWith("dg_")) {
+      const discs = tbl("disc_golf_discs");
+      const inBag = discs.filter((d) => (d.status || "in_bag") === "in_bag");
+      const rounds = tbl("disc_golf_rounds");
+      const sc = tbl("disc_golf_scores");
+      const meSc = sc.filter((x) => x.is_me);
+      const diffs = meSc.map((x) => {
+        const r = rounds.find((rr) => String(rr.id) === String(x.round_id));
+        const par = Number((r && (r.course_par || r.par)) || ((r && r.holes_count) || 18) * 3);
+        return Number(x.total_score || 0) - par;
+      }).filter((v) => Number.isFinite(v));
+      const rds = Math.max(1, meSc.length || rounds.length);
+      const birdies = meSc.reduce((s, x) => s + Number(x.birdies || 0), 0);
+      const obs = meSc.reduce((s, x) => s + Number(x.obs || 0), 0);
+      const aces = discs.reduce((s, d) => s + Number(d.aces || 0), 0) + meSc.reduce((s, x) => s + Number(x.aces || 0), 0);
+      const bagVal = inBag.reduce((s, d) => s + Number(d.price || 0), 0);
+      const wtArr = inBag.map((d) => Number(d.weight_g || 0)).filter((x) => x > 0);
+      let over = 0, under = 0;
+      const catCounts = {};
+      inBag.forEach((d) => {
+        const net = Number(d.turn || 0) + Number(d.fade || 0);
+        if (net >= 2) over++; else if (net <= -0.5) under++;
+        const ct = DISC_CAT_LABELS[normalizeDiscCat(d.category_override) || autoDiscCategory(d.speed, d.glide, d.turn, d.fade)] || "Other";
+        catCounts[ct] = (catCounts[ct] || 0) + 1;
+      });
+      const catStr = Object.entries(catCounts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `${k}: ${v}`).join(" • ");
+      return box("Disc Golf", [
+        tile("Mean +/-", diffs.length ? `${_mean(diffs) > 0 ? "+" : ""}${_mean(diffs).toFixed(1)}` : "—", `σ ${_std(diffs).toFixed(1)}`),
+        tile("Med / Best", diffs.length ? `${_med(diffs).toFixed(1)}` : "—", diffs.length ? `Best ${Math.min(...diffs)}` : ""),
+        tile("Birdies/Rd", (birdies / rds).toFixed(2), `${birdies} tot`),
+        tile("OBs/Rd", (obs / rds).toFixed(2), `${obs} tot`),
+        tile("Bag Value", money(bagVal), `${inBag.length} in bag`),
+        tile("Avg Wt", wtArr.length ? `${Math.round(_mean(wtArr))}g` : "—", `${aces} aces`),
+        tile("Over/Under", `${Math.round((over / Math.max(1, inBag.length)) * 100)}%/${Math.round((under / Math.max(1, inBag.length)) * 100)}%`),
+        tile("Rounds", `${rounds.length}`, `${new Set(rounds.map((r) => r.course_name || "")).size} courses`),
+        tile("Total Discs", `${discs.length}`),
+      ], catStr ? `<div class="m-muted" style="font-size:10.5px">${esc(catStr)}</div>` : "");
+    }
+    if (tab && tab.startsWith("run_")) {
+      const runs = tbl("runs");
+      const dists = runs.map((r) => Number(r.distance_mi || r.distance || 0)).filter((x) => x > 0);
+      const elev = runs.reduce((s, r) => s + Number(r.elevation_gain_ft || 0), 0);
+      const totMi = dists.reduce((s, x) => s + x, 0);
+      const hrs = runs.map((r) => Number(r.avg_hr || 0)).filter((x) => x > 0);
+      return box("Running", [
+        tile("Total Mi", `${totMi.toFixed(1)}`, `${runs.length} runs`),
+        tile("Mean / Med", `${_mean(dists).toFixed(2)}`, `Med ${_med(dists).toFixed(2)}`),
+        tile("StdDev", `${_std(dists).toFixed(2)} mi`),
+        tile("Elev / Mi", totMi > 0 ? `${Math.round(elev / totMi)} ft` : "—"),
+        tile("Avg HR", hrs.length ? `${Math.round(_mean(hrs))}` : "—", "bpm"),
+        tile("Active Shoes", `${tbl("running_shoes").filter((s) => (s.status || "active") === "active").length}`),
+      ]);
+    }
+    if (tab === "wellness" || tab === "workouts" || tab === "health") {
+      const wks = tbl("wellness_workouts");
+      const daily = tbl("wellness_daily");
+      const sleeps = daily.map((d) => Number(d.sleep_hours || 0)).filter((x) => x > 0);
+      const waters = daily.map((d) => Number(d.water_oz || 0)).filter((x) => x > 0);
+      const steps = daily.map((d) => Number(d.steps || 0)).filter((x) => x > 0);
+      const mins = wks.reduce((s, w) => s + Number(w.duration_mins || 0), 0);
+      return box("Wellness", [
+        tile("Workouts", `${wks.length}`, `${mins} min`),
+        tile("Avg Sleep", sleeps.length ? `${_mean(sleeps).toFixed(1)}h` : "—", `σ ${_std(sleeps).toFixed(1)}`),
+        tile("Avg Water", waters.length ? `${Math.round(_mean(waters))}oz` : "—"),
+        tile("Avg Steps", steps.length ? `${Math.round(_mean(steps)).toLocaleString()}` : "—"),
+        tile("Med Sleep", sleeps.length ? `${_med(sleeps).toFixed(1)}h` : "—"),
+        tile("Daily Logs", `${daily.length}`),
+      ]);
+    }
+    if (tab === "meds") {
+      const meds = tbl("medications");
+      const active = meds.filter((m) => String(m.is_active ?? m.active ?? 1) !== "0");
+      const logs = tbl("medication_logs");
+      const td30 = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+      const recent = logs.filter((l) => String(l.log_date || l.date || "").slice(0, 10) >= td30);
+      const taken = recent.filter((l) => l.status === "taken").length;
+      const skipped = recent.filter((l) => l.status === "skipped").length;
+      return box("Medications", [
+        tile("Active", `${active.length}`, `${meds.length} tot`),
+        tile("30d Taken", `${taken}`),
+        tile("30d Skip", `${skipped}`),
+        tile("Take Rate", `${recent.length ? Math.round((taken / recent.length) * 100) : 0}%`),
+        tile("Low Supply", `${active.filter((m) => m.pills_remaining != null && Number(m.pills_remaining) <= Number(m.refill_remind_at || 7)).length}`),
+        tile("Plans", `${tbl("medication_plans").filter((p) => Number(p.is_active ?? 1) !== 0).length}`),
+      ]);
+    }
+    if (tab === "bills") {
+      const subs = tbl("subscriptions").filter((s) => (s.status || "active") === "active");
+      const amts = subs.map((s) => Number(s.amount || 0));
+      const mo = amts.reduce((a, b) => a + b, 0);
+      return box("Bills & Subs", [
+        tile("Monthly", money(mo), `${money(mo / 30)}/d`),
+        tile("Annual", money(mo * 12)),
+        tile("Mean / Med", money(_mean(amts)), `Med ${money(_med(amts))}`),
+        tile("Auto-Pay", `${Math.round((subs.filter((s) => s.auto_deduct).length / Math.max(1, subs.length)) * 100)}%`),
+        tile("Active", `${subs.length}`),
+        tile("Variable", `${subs.filter((s) => s.is_variable).length}`),
+      ]);
+    }
+    if (tab === "goals") {
+      const gs = tbl("goals");
+      const saved = gs.reduce((a, g) => a + Number(g.current_amount || 0), 0);
+      const tgt = gs.reduce((a, g) => a + Number(g.target_amount || 0), 0);
+      const pcts = gs.map((g) => Math.min(100, Math.max(0, (Number(g.current_amount || 0) / Math.max(1, Number(g.target_amount || 1))) * 100)));
+      return box("Goals", [
+        tile("Overall %", `${tgt > 0 ? Math.round((saved / tgt) * 100) : 0}%`),
+        tile("Saved", money(saved)),
+        tile("Remaining", money(Math.max(0, tgt - saved))),
+        tile("Mean %", pcts.length ? `${Math.round(_mean(pcts))}%` : "—"),
+        tile("Med %", pcts.length ? `${Math.round(_med(pcts))}%` : "—"),
+        tile("Count", `${gs.length}`),
+      ]);
+    }
+    if (tab === "school") {
+      const asg = tbl("assignments");
+      const done = asg.filter((a) => a.status === "completed").length;
+      const td = todayISO();
+      const ov = asg.filter((a) => a.status !== "completed" && a.due_date && a.due_date < td).length;
+      return box("School", [
+        tile("Completion", `${asg.length ? Math.round((done / asg.length) * 100) : 0}%`, `${done}/${asg.length}`),
+        tile("Open", `${asg.length - done}`),
+        tile("Overdue", `${ov}`),
+        tile("Courses", `${tbl("school_courses").length}`),
+        tile("Semesters", `${tbl("school_semesters").length}`),
+        tile("Credits", `${tbl("school_courses").reduce((s, c) => s + Number(c.credits || 0), 0)}`),
+      ]);
+    }
+    return "";
+  }
+
   function render() {
     const root = document.getElementById("app");
     if (!root) return;
@@ -14152,7 +14304,7 @@
         bindDgLiveEvents();
         return;
       }
-      const body = t === "hub" ? renderHomeHubTab()
+      const rawBody = t === "hub" ? renderHomeHubTab()
         : t === "checkin" ? renderCheckinTab()
         : t === "calendar" ? renderCalendarTab()
         : t === "planner" ? renderPlannerTab()
@@ -14181,6 +14333,7 @@
         : t.startsWith("run_") ? renderRunningTab(t)
         : t === "more" ? renderMoreTab()
         : renderTodayTab();
+      const body = `${renderMobileAnalystBanner(t)}${rawBody}`;
       const hideFab = ["hub", "more", "everything", "data", "mydata", "analytics"].includes(t);
       const curLayMode = readPref("app_layout", "airy_cards");
       const inBottomBar = curLayMode === "home_hub"
