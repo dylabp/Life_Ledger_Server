@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.1.1";
+  const PWA_VERSION = "7.2.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -294,6 +294,7 @@
         ["money", "⇄", "Accounts"],
         ["bills", "↻", "Bills"],
         ["goals", "◎", "Goals"],
+        ["plans", "🗺️", "Plans"],
         ["more", "⋯", "More"],
       ],
     },
@@ -388,6 +389,7 @@
     ["money", "◈", "Money"],
     ["bills", "↻", "Bills"],
     ["goals", "◎", "Goals"],
+    ["plans", "🗺️", "Plans"],
     ["shopping", "🛒", "Shop"],
     ["tasks", "☑", "Tasks"],
     ["routines", "🔁", "Routines"],
@@ -849,7 +851,7 @@
   }
 
   function ensureValidTab() {
-    if (["hub", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
+    if (["hub", "plans", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -7027,6 +7029,7 @@
   function headerTitleForState() {
     const t = state.tab;
     if (t === "hub") return "LifeLedger Hub";
+    if (t === "plans") return "Financial Plans";
     if (t === "divisions") return state.activeDivision ? state.activeDivision : "Home";
     if (t === "more") {
       const mMap = {
@@ -9330,7 +9333,7 @@
     const totalAll = DESKTOP_SECTIONS.reduce((sum, g) => sum + g.items.reduce((s, [t]) => s + tbl(t).length, 0), 0);
 
     const DIVISIONS = [
-      { key: "Finance", icon: "◈", grad: "linear-gradient(135deg,#22c55e,#15803d)", stat: money(net.netWorth), meta: "Accounts, spending, bills, goals", links: [["money", "Accounts & Tx"], ["bills", "Bills & Subs"], ["goals", "Savings Goals"]] },
+      { key: "Finance", icon: "◈", grad: "linear-gradient(135deg,#22c55e,#15803d)", stat: money(net.netWorth), meta: "Accounts, spending, bills, goals & plans", links: [["money", "Accounts & Tx"], ["bills", "Bills & Subs"], ["goals", "Savings Goals"], ["plans", "🗺️ Financial Plans"]] },
       { key: "Disc Golf", icon: "🥏", grad: "linear-gradient(135deg,#84cc16,#4d7c0f)", stat: `${dgRounds.length} rounds`, meta: "Scoring, courses, teammates & bag", links: [["dg_rounds", "Rounds & Score"], ["dg_bag", "My Bag"], ["dg_pbs", "Stats & PBs"], ["__courses", "📍 Course Presets"], ["__dg_people", "👥 Teammates"]] },
       { key: "Running", icon: "🏃", grad: "linear-gradient(135deg,#fc4c02,#c23b00)", stat: `${runs.reduce((a, r) => a + Number(r.distance_mi || 0), 0).toFixed(1)} mi`, meta: "Runs, shoes, pace, buddies & PBs", links: [["run_log", "Runs Log"], ["run_shoes", "Shoes"], ["run_pbs", "PBs & Charts"], ["__run_people", "👥 Buddies"]] },
       { key: "Health & Routines", icon: "♥", grad: "linear-gradient(135deg,#f43f5e,#be123c)", stat: `${medsAct} active meds`, meta: "Routines, timers, meds & wellness", links: [["routines", "Routines"], ["meds", "Medications"], ["wellness", "Wellness & Workouts"], ["__checkin", "✓ Daily Check-In"]] },
@@ -9520,7 +9523,7 @@
       ["planner_blocks", "🗓", "Planner Blocks"], ["planner_daily", "📋", "Planner Daily"], ["appointments", "📅", "Appointments"],
       ["calendar_feeds", "🔗", "Calendar Feeds"], ["external_events", "📆", "Synced Events"], ["reminders", "☑", "Reminders"],
       ["reminder_lists", "📑", "Reminder Lists"], ["shopping_lists", "🛒", "Shopping Lists"], ["shopping_items", "🧺", "Shopping Items"],
-      ["goals", "◎", "Goals"], ["daily_checkins", "✓", "Daily Check-Ins"],
+      ["goals", "◎", "Goals"], ["financial_plans", "🗺️", "Financial Plans"], ["financial_plan_items", "📋", "Plan Items"], ["daily_checkins", "✓", "Daily Check-Ins"],
       ["notes", "✎", "Notes"], ["note_folders", "📁", "Note Folders"],
     ]},
     { group: "Health & Fitness", items: [
@@ -13233,6 +13236,7 @@
       ["money", "🏦", "Accounts", "#10b981"],
       ["bills", "↻", "Bills & Subs", "#ec4899"],
       ["goals", "🎯", "Goals", "#06b6d4"],
+      ["plans", "🗺️", "Plans", "#10b981"],
       ["invest", "📈", "Investments", "#3b82f6"],
       ["tasks", "📝", "Reminders", "#a855f7"],
       ["calendar", "📅", "Calendar", "#f97316"],
@@ -13664,6 +13668,7 @@
         : t === "shopping" ? renderShoppingTab()
         : t === "bills" ? renderBillsTab()
         : t === "goals" ? renderGoalsTab()
+        : t === "plans" ? (window.MobileFinancialPlans ? window.MobileFinancialPlans.renderTab({ ensureTable, tbl }) : `<div class="m-card"><div class="m-row-sub">Financial Plans unavailable.</div></div>`)
         : t === "tasks" ? renderTasksTab()
         : t === "health" ? `${renderRoutinesTab()}${renderMedsTab()}${renderWellnessTab()}`
         : t === "routines" ? renderRoutinesTab()
@@ -14366,6 +14371,7 @@
         })();
         return;
       }
+      if (window.MobileFinancialPlans && state.tab === "plans" && window.MobileFinancialPlans.handleClick(target, { ensureTable, tbl, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast })) return;
       if (target.closest("#btn-m-sim-blank")) { enterMobileFreshSim("blank"); return; }
       if (target.closest("#btn-m-sim-auth")) { enterMobileFreshSim("auth"); return; }
       if (target.closest("#btn-m-dev-sheet")) { openDevModeSheet(); return; }
@@ -14891,6 +14897,7 @@
     document.addEventListener("change", (e) => {
       const t = e.target;
       if (window.MobileServerAdmin && t && window.MobileServerAdmin.handleChange(t, { state, api, toast, rerender: safeBgRender })) return;
+      if (window.MobileFinancialPlans && state.tab === "plans" && window.MobileFinancialPlans.handleChange(t, { ensureTable, tbl, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast })) return;
       if (t && t.id === "sel-m-mail-folder") { state.mailFolder = t.value; refreshMobileMail(); return; }
       if (t && t.id === "chk-m-quick-links") {
         savePref("exp_quick_links_enabled", t.checked ? "1" : "0");
