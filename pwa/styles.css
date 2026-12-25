@@ -3037,3 +3037,71 @@ html[data-theme="light"] .m-hub-tile,
 html[data-theme="light"] .m-hub-kpi {
   background: #ffffff;
 }
+
+/* ---- v7.0.0: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
+html[data-card-style="elevated"] .m-card { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28); border-color: transparent; }
+html[data-card-style="tinted"] .m-card { background: color-mix(in srgb, var(--green) 7%, var(--surface)); }
+html[data-card-style="glass"] .m-card {
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-color: color-mix(in srgb, var(--text) 16%, transparent);
+}
+html[data-card-style="outline"] .m-card { background: transparent; box-shadow: none; border: 1.5px solid var(--border); }
+html[data-border-style="subtle"] .m-card { border-color: color-mix(in srgb, var(--border) 42%, transparent); }
+html[data-border-style="bold"] .m-card { border-width: 2px; border-color: var(--border); }
+html[data-border-style="neon_accent"] .m-card {
+  border-color: color-mix(in srgb, var(--green) 55%, var(--border));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--green) 16%, transparent);
+}
+html[data-bg-pattern="subtle_grid"] body {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--text) 4%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--text) 4%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+html[data-bg-pattern="dots"] body {
+  background-image: radial-gradient(color-mix(in srgb, var(--text) 9%, transparent) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+html[data-bg-pattern="radial_glow"] body {
+  background-image: radial-gradient(ellipse 90% 45% at 50% -6%, color-mix(in srgb, var(--green) 18%, transparent), transparent);
+}
+html[data-bg-pattern="aurora_mesh"] body {
+  background-image:
+    radial-gradient(at 10% 8%, color-mix(in srgb, var(--green) 16%, transparent) 0, transparent 50%),
+    radial-gradient(at 90% 24%, color-mix(in srgb, var(--blue, #3b82f6) 15%, transparent) 0, transparent 48%),
+    radial-gradient(at 50% 92%, color-mix(in srgb, #a855f7 11%, transparent) 0, transparent 52%);
+}
+html[data-theme="emerald_ledger"] {
+  --bg: #07120e; --surface: #0e1f18; --surface-2: #142c22; --border: #1e4234; --border-subtle: #153126;
+  --text: #ebf9f2; --text-muted: #5d8f79; --green: #10b981; --green-soft: rgba(16,185,129,0.16);
+}
+html[data-theme="emerald_ledger"][data-mode="light"] {
+  --bg: #f1f8f5; --surface: #ffffff; --surface-2: #e3f2eb; --border: #b9dccb; --border-subtle: #d5ece1;
+  --text: #0c261c; --text-muted: #5d8776; --green: #047857; --green-soft: rgba(4,120,87,0.12);
+}
+html[data-theme="tokyo_storm"] {
+  --bg: #161822; --surface: #1e2230; --surface-2: #282e42; --border: #333c57; --border-subtle: #252b40;
+  --text: #dce3ff; --text-muted: #66729e; --green: #7dcfff; --green-soft: rgba(125,207,255,0.16);
+}
+html[data-theme="tokyo_storm"][data-mode="light"] {
+  --bg: #eef1fa; --surface: #ffffff; --surface-2: #e2e7f5; --border: #c5cde6; --border-subtle: #dde2f2;
+  --text: #1c2238; --text-muted: #6e7aa3; --green: #2563eb; --green-soft: rgba(37,99,235,0.12);
+}
+html[data-theme="sunset_amber"] {
+  --bg: #140f0c; --surface: #201712; --surface-2: #2c2019; --border: #473226; --border-subtle: #33231a;
+  --text: #fff3e8; --text-muted: #947158; --green: #f59e0b; --green-soft: rgba(245,158,11,0.16);
+}
+html[data-theme="sunset_amber"][data-mode="light"] {
+  --bg: #fbf5ef; --surface: #ffffff; --surface-2: #f4e8dc; --border: #e3ccb6; --border-subtle: #efe0d1;
+  --text: #2a180c; --text-muted: #937059; --green: #d97706; --green-soft: rgba(217,119,6,0.13);
+}
+html[data-theme="mono_pro"] {
+  --bg: #080808; --surface: #121212; --surface-2: #1c1c1c; --border: #2e2e2e; --border-subtle: #202020;
+  --text: #fafafa; --text-muted: #787878; --green: #f4f4f5; --green-soft: rgba(244,244,245,0.14);
+}
+html[data-theme="mono_pro"][data-mode="light"] {
+  --bg: #f7f7f7; --surface: #ffffff; --surface-2: #ececec; --border: #d0d0d0; --border-subtle: #e4e4e4;
+  --text: #0a0a0a; --text-muted: #6e6e6e; --green: #18181b; --green-soft: rgba(24,24,27,0.1);
+}

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.27.0";
+  const PWA_VERSION = "7.0.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -42,6 +42,10 @@
     ["cyber_mint", "Cyber Mint", "#00f5d4", "#009c88", "dark", "core"],
     ["slate_indigo", "Slate Indigo", "#818cf8", "#4f46e5", "dark", "core"],
     ["warm_sand", "Warm Sand", "#69b88d", "#2d6a4f", "light", "core"],
+    ["emerald_ledger", "Emerald Ledger", "#10b981", "#047857", "dark", "core"],
+    ["tokyo_storm", "Tokyo Storm", "#7dcfff", "#2563eb", "dark", "core"],
+    ["sunset_amber", "Sunset Amber", "#f59e0b", "#d97706", "dark", "core"],
+    ["mono_pro", "Monochrome Pro", "#f4f4f5", "#18181b", "dark", "core"],
     ["win11", "Windows 11", "#60cdff", "#0067c0", "light", "windows"],
     ["win10", "Windows 10", "#0078d4", "#0078d4", "dark", "windows"],
     ["win8", "Windows 8", "#00aba9", "#00aba9", "dark", "windows"],
@@ -124,6 +128,9 @@
     root.setAttribute("data-dev-layout", readPref("dev_layout", "standard"));
     root.setAttribute("data-app-layout", readPref("app_layout", "airy_cards"));
     root.setAttribute("data-mobile-layout", readPref("mobile_layout", "clean"));
+    root.setAttribute("data-card-style", readPref("card_style", "solid"));
+    root.setAttribute("data-border-style", readPref("border_style", "default"));
+    root.setAttribute("data-bg-pattern", readPref("bg_pattern", "none"));
     const rawGap = readPref("card_gap", "");
     const rawPad = readPref("card_pad", "");
     if (rawGap) root.style.setProperty("--m-card-gap", `${Math.max(4, Math.min(28, Number(rawGap) || 16))}px`);
@@ -7093,22 +7100,24 @@
   function openInterfaceSetupWizard() {
     const curMode = state.themeMode || "dark";
     const curHh = sFlag("feature_joint_enabled") === "false" ? "off" : sFlag("household_mode", "local");
-    const themeChoices = [
-      ["obsidian", "Clean"], ["robinhood", "Robinhood"], ["apple_frosted", "Apple Frosted"],
-      ["catppuccin", "Catppuccin"], ["nord", "Nord Calm"], ["tokyo_night", "Tokyo Night"],
-      ["win11", "Windows 11"], ["win10", "Windows 10"], ["win8", "Windows 8"],
-      ["win7", "Windows 7 Aero"], ["vista", "Vista Aero"], ["winxp", "Windows XP"], ["win98", "Windows 98"],
-    ];
+    const curLay = readPref("app_layout", "airy_cards");
+    const curCard = readPref("card_style", "solid");
+    const curBg = readPref("bg_pattern", "none");
     openSheet(`
-      <h3>🧭 Redo Interface Setup</h3>
-      <div class="m-muted" style="font-size:12px">Pick how LifeLedger looks &amp; feels. <strong>All your accounts, bills, and history stay 100% untouched.</strong></div>
-      <form id="m-iface-wiz-form" style="display:flex;flex-direction:column;gap:11px">
-        <div class="m-field"><label>1. Home Layout / Focus</label>
+      <h3>🧙 Full Mobile Setup Wizard (v7.0)</h3>
+      <div class="m-muted" style="font-size:12px">Pick your home focus, navigation style (bars, sidebars, drawers, or App Launcher Hub), theme &amp; v7.0 features. <strong>All existing data stays 100% untouched.</strong></div>
+      <form id="m-iface-wiz-form" style="display:flex;flex-direction:column;gap:11px;max-height:68dvh;overflow-y:auto;padding-right:2px">
+        <div class="m-field"><label>1. Home Focus Preset</label>
           <select class="m-select" name="focus">
             ${Object.entries(FOCUS_PRESETS).map(([k, p]) => `<option value="${k}" ${state.focus === k ? "selected" : ""}>${esc(p.icon || "")} ${esc(p.label)} — ${esc(p.desc || "")}</option>`).join("")}
           </select>
         </div>
-        <div class="m-field"><label>2. Data Depth (How Much Detail Shows)</label>
+        <div class="m-field"><label>2. Navigation Layout (Bars, Sidebars &amp; Zero-Bar)</label>
+          <select class="m-select" name="appLayout">
+            ${APP_LAYOUTS.map(([k, lbl, lbSub]) => `<option value="${k}" ${curLay === k ? "selected" : ""}>${esc(lbl)} — ${esc(lbSub)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="m-field"><label>3. Data Depth</label>
           <select class="m-select" name="depth">
             <option value="simple" ${state.mode === "simple" ? "selected" : ""}>Simple — Big buttons, calm essentials</option>
             <option value="basic" ${state.mode === "basic" ? "selected" : ""}>Basic — Clean everyday view (Recommended)</option>
@@ -7117,9 +7126,9 @@
           </select>
         </div>
         <div class="m-grid-2">
-          <div class="m-field"><label>3. Theme</label>
+          <div class="m-field"><label>4. Theme (${THEMES.length})</label>
             <select class="m-select" name="theme">
-              ${themeChoices.map(([k, lbl]) => `<option value="${k}" ${state.theme === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+              ${THEMES.map(([k, lbl]) => `<option value="${k}" ${state.theme === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
             </select>
           </div>
           <div class="m-field"><label>Light / Dark</label>
@@ -7129,7 +7138,27 @@
             </select>
           </div>
         </div>
-        <div class="m-field"><label>4. Household Mode</label>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Card Style</label>
+            <select class="m-select" name="cardStyle">
+              ${[["solid", "Solid"], ["elevated", "Elevated Shadow"], ["tinted", "Accent Tinted"], ["glass", "Frosted Glass"], ["outline", "Minimal Outline"]].map(([k, lbl]) => `<option value="${k}" ${curCard === k ? "selected" : ""}>${lbl}</option>`).join("")}
+            </select>
+          </div>
+          <div class="m-field"><label>Background Pattern</label>
+            <select class="m-select" name="bgPattern">
+              ${[["none", "Clean Solid"], ["subtle_grid", "Subtle Grid"], ["dots", "Dot Matrix"], ["radial_glow", "Top Glow"], ["aurora_mesh", "Aurora Mesh"]].map(([k, lbl]) => `<option value="${k}" ${curBg === k ? "selected" : ""}>${lbl}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div class="m-field"><label>5. v7.0 Features &amp; Modules</label>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="smartDet" ${readPref("exp_smart_detectors_enabled", "0") === "1" ? "checked" : ""} /><span>🛰️ Smart Detectors (bills, dupes, fees, meds)</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="quickLinks" ${readPref("exp_quick_links_enabled", "0") === "1" ? "checked" : ""} /><span>🔗 Quick-Pay / Bank App Deep Links</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="autoLoan" ${readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "checked" : ""} /><span>🏦 Auto-Recognize Loan Payments</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="cycleTrk" ${readPref("feature_cycle_tracker_enabled", "0") === "1" ? "checked" : ""} /><span>🌸 Cycle &amp; Period Tracker (private)</span></label>
+          </div>
+        </div>
+        <div class="m-field"><label>6. Household Mode</label>
           <select class="m-select" name="householdMode">
             <option value="off" ${curHh === "off" ? "selected" : ""}>Solo (Household Off)</option>
             <option value="local" ${curHh === "local" ? "selected" : ""}>Local Members (Same Account)</option>
@@ -7139,7 +7168,7 @@
         </div>
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="miw-cancel">Cancel</button>
-          <button type="submit" class="m-btn primary">Apply Interface</button>
+          <button type="submit" class="m-btn primary">Apply Full Setup ✓</button>
         </div>
       </form>
     `);
@@ -7151,19 +7180,30 @@
       const newDepth = MODE_LIST.includes(f.depth.value) ? f.depth.value : "basic";
       const newTheme = f.theme.value;
       const newThemeMode = f.themeMode.value === "light" ? "light" : "dark";
+      const newLay = f.appLayout.value;
       const newHh = f.householdMode.value;
       state.focus = newFocus; savePref("focus", newFocus);
       state.mode = newDepth; savePref("mode", newDepth);
+      savePref("app_layout", newLay);
+      savePref("card_style", f.cardStyle.value);
+      savePref("bg_pattern", f.bgPattern.value);
+      savePref("exp_smart_detectors_enabled", f.smartDet.checked ? "1" : "0");
+      savePref("exp_quick_links_enabled", f.quickLinks.checked ? "1" : "0");
+      savePref("exp_auto_loan_payment_enabled", f.autoLoan.checked ? "1" : "0");
+      savePref("feature_cycle_tracker_enabled", f.cycleTrk.checked ? "1" : "0");
       savePref("theme_mode", newThemeMode); state.themeMode = newThemeMode;
       state.theme = applyTheme(newTheme, newThemeMode); savePref("theme", state.theme);
+      state.mDrawerOpen = false;
+      if (newLay === "home_hub") state.tab = "hub";
+      applyAppearancePrefs();
       if (state.snapshot) {
         const st = ensureTable("settings");
         const setKV = (k, v) => { const idx = st.findIndex((r) => r.key === k); if (idx >= 0) st[idx].value = v; else st.push({ key: k, value: v }); };
         setKV("household_mode", newHh);
         setKV("feature_joint_enabled", newHh === "off" ? "false" : "true");
-        await commitLocalEdit(`Interface updated: ${FOCUS_PRESETS[newFocus].label} • ${getMobileThemeLabel(state.theme)} (${newThemeMode}) ✓`);
+        await commitLocalEdit(`Full setup updated: ${FOCUS_PRESETS[newFocus].label} • ${getMobileThemeLabel(state.theme)} (${newThemeMode}) ✓`);
       } else {
-        toast(`Interface updated: ${FOCUS_PRESETS[newFocus].label} ✓`);
+        toast(`Full setup updated: ${FOCUS_PRESETS[newFocus].label} ✓`);
       }
       closeSheet();
       render();
@@ -10109,7 +10149,7 @@
           </div>
           <div class="m-menu-row" style="cursor:default">
             <span class="m-menu-ico">🔗</span>
-            <span class="m-menu-main"><div class="m-menu-title">Quick-Pay / Bank App Links (Exp.)</div><div class="m-menu-sub">Phase 1: deep links (<code>chase://</code>, <code>venmo://</code>, portals) on accounts &amp; bills</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Quick-Pay / Bank App Links</div><div class="m-menu-sub">Deep links (<code>chase://</code>, <code>venmo://</code>, portals) on accounts &amp; bills</div></span>
             <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-quick-links" ${readPref("exp_quick_links_enabled", "0") === "1" ? "checked" : ""} /></label>
           </div>
           ${readPref("exp_quick_links_enabled", "0") === "1" ? `<button type="button" class="m-menu-row" data-more-sub="quick_links">
@@ -10119,7 +10159,7 @@
           </button>` : ""}
           <div class="m-menu-row" style="cursor:default">
             <span class="m-menu-ico">🛰️</span>
-            <span class="m-menu-main"><div class="m-menu-title">Smart Detectors &amp; Automations (Exp.)</div><div class="m-menu-sub">On-device recurring bills, duplicates, fees, credit, meds &amp; budget alerts</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Smart Detectors &amp; Automations</div><div class="m-menu-sub">On-device recurring bills, duplicates, fees, credit, meds &amp; budget alerts</div></span>
             <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-smart-detectors" ${readPref("exp_smart_detectors_enabled", "0") === "1" ? "checked" : ""} /></label>
           </div>
           ${readPref("exp_smart_detectors_enabled", "0") === "1" ? `<button type="button" class="m-menu-row" data-more-sub="smart_detectors">
@@ -10537,6 +10577,9 @@
             </div>
             <div class="m-field"><label>Corners</label><div class="m-seg-row">${[["6", "Sharp"], ["12", "Soft"], ["16", "Round"], ["24", "Pill"]].map(([v, lbl]) => `<button type="button" class="${readPref("radius", "16") === v ? "active" : ""}" data-pref-radius="${v}">${lbl}</button>`).join("")}</div></div>
             <div class="m-field"><label>Font</label><div class="m-seg-row">${[["system", "Sans"], ["rounded", "Round"], ["serif", "Serif"], ["mono", "Mono"]].map(([v, lbl]) => `<button type="button" class="${readPref("font_family", "system") === v ? "active" : ""}" data-pref-font="${v}">${lbl}</button>`).join("")}</div></div>
+            <div class="m-field"><label>Card Style</label><div class="m-seg-row">${[["solid", "Solid"], ["elevated", "Shadow"], ["tinted", "Tint"], ["glass", "Glass"], ["outline", "Line"]].map(([v, lbl]) => `<button type="button" class="${readPref("card_style", "solid") === v ? "active" : ""}" data-pref-card-style="${v}">${lbl}</button>`).join("")}</div></div>
+            <div class="m-field"><label>Borders</label><div class="m-seg-row">${[["default", "Normal"], ["subtle", "Subtle"], ["bold", "Bold"], ["neon_accent", "Glow"]].map(([v, lbl]) => `<button type="button" class="${readPref("border_style", "default") === v ? "active" : ""}" data-pref-border-style="${v}">${lbl}</button>`).join("")}</div></div>
+            <div class="m-field"><label>Background Pattern</label><div class="m-seg-row">${[["none", "Solid"], ["subtle_grid", "Grid"], ["dots", "Dots"], ["radial_glow", "Glow"], ["aurora_mesh", "Mesh"]].map(([v, lbl]) => `<button type="button" class="${readPref("bg_pattern", "none") === v ? "active" : ""}" data-pref-bg-pattern="${v}">${lbl}</button>`).join("")}</div></div>
             <div class="m-muted" style="font-size:11px">Header, FAB &amp; nav-label visibility toggles live cleanly in <strong>Advanced Preferences</strong> (no duplicates).</div>
             <div class="m-field"><label>Background Gradient / Image URL</label><input class="m-input" id="m-bg-image" value="${esc(readPref("bg_image", ""))}" placeholder="e.g. linear-gradient(#0b1e13, #070a0f)" /></div>
             <div class="m-field"><label>Custom CSS Override</label><textarea class="m-textarea" id="m-custom-css" style="font-family:ui-monospace,monospace;font-size:12px;min-height:66px">${esc(readPref("custom_css", ""))}</textarea></div>
@@ -10846,7 +10889,7 @@
           </div>
         </div>
         <div class="m-card" style="padding:12px 14px">
-          <div class="m-card-title"><span>🧪 Auto-Recognize Loan Payments</span><span class="m-pill amber">Experimental</span></div>
+          <div class="m-card-title"><span>🏦 Auto-Recognize Loan Payments</span><span class="m-pill green">v7.0 Release</span></div>
           <div class="m-row-sub">When OFF (default), nothing is auto-retagged. When ON, synced outflows matching a loan's <strong>Monthly Payment</strong> (e.g. $260 car loan) are tagged as a Loan Payment without altering synced loan balances.</div>
           <div class="m-btn-row">
             <button type="button" class="m-btn ${readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "primary" : ""} sm" id="btn-m-exp-loan-toggle">${readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "Auto Loan Payments: ON" : "Auto Loan Payments: OFF"}</button>
@@ -11173,7 +11216,7 @@
 
       return `${backToSettings}
         <div class="m-card">
-          <div class="m-card-title"><span>🛰️ Smart Detectors &amp; Automations</span><span class="m-pill amber">Experimental</span></div>
+          <div class="m-card-title"><span>🛰️ Smart Detectors &amp; Automations</span><span class="m-pill green">v7.0 Release</span></div>
           <div class="m-row-sub">100% on-device scan across <strong>${txns.length}</strong> synced transactions. Nothing is deleted or overwritten automatically.</div>
           ${disSet.size ? `<button type="button" class="m-btn sm" id="btn-m-sd-restore" style="margin-top:8px">↺ Restore Dismissed (${disSet.size})</button>` : ""}
         </div>
@@ -11225,7 +11268,7 @@
       };
       return `${backToSettings}
         <div class="m-card">
-          <div class="m-card-title"><span>🔗 Quick-Pay &amp; Bank App Links</span><span class="m-pill amber">Phase 1 Exp.</span></div>
+          <div class="m-card-title"><span>🔗 Quick-Pay &amp; Bank App Links</span><span class="m-pill green">v7.0 Release</span></div>
           <div class="m-row-sub">Assign a web portal (<code>https://...</code>) or iPhone app link (<code>chase://</code>, <code>venmo://</code>, <code>capitalone://</code>, <code>shoebox://</code>) to jump straight to paying a bill or opening an account.</div>
         </div>
         <div class="m-card">
@@ -14018,6 +14061,12 @@
       if (sclBtn) { savePref("font_scale", sclBtn.dataset.prefScale); applyAppearancePrefs(); render(); return; }
       const fntBtn = inRoot("button[data-pref-font]");
       if (fntBtn) { savePref("font_family", fntBtn.dataset.prefFont); applyAppearancePrefs(); render(); return; }
+      const csBtn = inRoot("button[data-pref-card-style]");
+      if (csBtn) { savePref("card_style", csBtn.dataset.prefCardStyle); applyAppearancePrefs(); render(); return; }
+      const bsBtn = inRoot("button[data-pref-border-style]");
+      if (bsBtn) { savePref("border_style", bsBtn.dataset.prefBorderStyle); applyAppearancePrefs(); render(); return; }
+      const bpBtn = inRoot("button[data-pref-bg-pattern]");
+      if (bpBtn) { savePref("bg_pattern", bpBtn.dataset.prefBgPattern); applyAppearancePrefs(); render(); return; }
       const layBtn = inRoot("button[data-app-layout]");
       if (layBtn) {
         const pickedLay = layBtn.dataset.appLayout;

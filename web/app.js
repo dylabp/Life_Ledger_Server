@@ -1879,6 +1879,170 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   });
 
+  // ---- v5.0.0: CSP-Safe Theme Customizer & 6-Step Server Setup Wizard ----
+  const SRV_THEME_KEY = "ll_srv_theme_prefs_v1";
+  const SRV_WIZ_DONE_KEY = "ll_srv_setup_wiz_done_v5";
+  const SRV_THEME_DEFAULTS = { theme: "obsidian", mode: "dark", card: "solid", bg: "none", density: "standard", border: "default" };
+  function readSrvThemePrefs() {
+    try { return { ...SRV_THEME_DEFAULTS, ...(JSON.parse(localStorage.getItem(SRV_THEME_KEY) || "{}") || {}) }; }
+    catch (_) { return { ...SRV_THEME_DEFAULTS }; }
+  }
+  function applySrvThemePrefs(p) {
+    const r = document.documentElement;
+    r.setAttribute("data-srv-theme", p.theme || "obsidian");
+    r.setAttribute("data-srv-mode", p.mode || "dark");
+    r.setAttribute("data-srv-card", p.card || "solid");
+    r.setAttribute("data-srv-bg", p.bg || "none");
+    r.setAttribute("data-srv-density", p.density || "standard");
+    r.setAttribute("data-srv-border", p.border || "default");
+  }
+  function syncSrvThemeForm(p) {
+    const map = [["sel-srv-theme", p.theme], ["sel-srv-mode", p.mode], ["sel-srv-card-style", p.card], ["sel-srv-bg-pattern", p.bg], ["sel-srv-density", p.density], ["sel-srv-border-style", p.border]];
+    map.forEach(([id, val]) => { const node = el(id); if (node) node.value = val; });
+  }
+  let _srvTheme = readSrvThemePrefs();
+  applySrvThemePrefs(_srvTheme);
+
+  const _thModal = el("srv-theme-modal");
+  const _thOpen = el("btn-srv-theme-open");
+  const _thClose = el("btn-srv-theme-close");
+  const _thDone = el("btn-srv-theme-done");
+  const _thReset = el("btn-srv-theme-reset");
+  if (_thOpen && _thModal) _thOpen.addEventListener("click", () => { syncSrvThemeForm(_srvTheme); _thModal.classList.remove("hidden"); });
+  if (_thClose && _thModal) _thClose.addEventListener("click", () => _thModal.classList.add("hidden"));
+  if (_thDone && _thModal) _thDone.addEventListener("click", () => _thModal.classList.add("hidden"));
+  if (_thReset) _thReset.addEventListener("click", () => {
+    _srvTheme = { ...SRV_THEME_DEFAULTS };
+    try { localStorage.setItem(SRV_THEME_KEY, JSON.stringify(_srvTheme)); } catch (_) {}
+    applySrvThemePrefs(_srvTheme);
+    syncSrvThemeForm(_srvTheme);
+  });
+  [["sel-srv-theme", "theme"], ["sel-srv-mode", "mode"], ["sel-srv-card-style", "card"], ["sel-srv-bg-pattern", "bg"], ["sel-srv-density", "density"], ["sel-srv-border-style", "border"]].forEach(([id, key]) => {
+    const node = el(id);
+    if (!node) return;
+    node.addEventListener("change", () => {
+      _srvTheme[key] = node.value;
+      try { localStorage.setItem(SRV_THEME_KEY, JSON.stringify(_srvTheme)); } catch (_) {}
+      applySrvThemePrefs(_srvTheme);
+    });
+  });
+
+  const SRV_WIZ_STEPS = [
+    { label: "1. Identity", render: () => `
+      <strong>Welcome to LifeLedger Sync Server v5.0.0</strong>
+      <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
+      <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
+      <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>
+      <p class="muted small">Copy that origin URL into LifeLedger Desktop → Settings → Sync or open <code>/m/</code> in Safari on iPhone and tap <em>Add to Home Screen</em>.</p>
+    ` },
+    { label: "2. Theme", render: () => `
+      <strong>Choose Your Server Console Look</strong>
+      <p class="muted small">Customizations apply immediately and stay stored strictly in this browser.</p>
+      <div class="srv-theme-grid">
+        <label class="field"><span>Theme</span>
+          <select id="srv-wiz-theme">
+            <option value="obsidian">Obsidian</option>
+            <option value="emerald_ledger">Emerald Ledger</option>
+            <option value="tokyo_storm">Tokyo Storm</option>
+            <option value="sunset_amber">Sunset Amber</option>
+            <option value="nord">Nord Calm</option>
+            <option value="mono_pro">Monochrome Pro</option>
+          </select>
+        </label>
+        <label class="field"><span>Polarity</span>
+          <select id="srv-wiz-mode">
+            <option value="dark">☾ Dark</option>
+            <option value="light">☀ Light</option>
+          </select>
+        </label>
+      </div>
+      <button type="button" class="btn btn-sm btn-ghost" id="btn-srv-wiz-more-theme">Open Full Theme Customizer →</button>
+    ` },
+    { label: "3. Access & Roles", render: () => `
+      <strong>Accounts, Approval &amp; Custom RBAC Roles</strong>
+      <ul class="srv-wiz-list">
+        <li>Create your admin account first — it gets the full <strong>admin</strong> role automatically.</li>
+        <li>Under <strong>Admin Console → Roles</strong>, grant friends partial permissions (Mod, Backup Manager, Viewer, or custom 12-permission roles).</li>
+        <li>Control sign-up mode (Open / Approval Queue / Disabled), per-user storage quotas (up to 100 GB), and session revocation.</li>
+      </ul>
+    ` },
+    { label: "4. Banks & Email", render: () => `
+      <strong>Bank Sync (Free Plaid Relay) &amp; SMTP Email</strong>
+      <ul class="srv-wiz-list">
+        <li><strong>Plaid Per-User Relay:</strong> ON by default with zero server storage — each friend brings their own free Plaid key (10 free banks per key!).</li>
+        <li><strong>Email / SMTP (.env):</strong> Set <code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code>, and <code>SMTP_FROM</code> to enable Email OTP 2FA and password reset emails.</li>
+        <li>TOTP Authenticator 2FA works even without SMTP configured.</li>
+      </ul>
+    ` },
+    { label: "5. Push & Updates", render: () => `
+      <strong>iOS Web Push, Backups &amp; Auto-Updates</strong>
+      <ul class="srv-wiz-list">
+        <li><strong>Closed-App iOS Push:</strong> Install optional <code>pywebpush</code> inside <strong>Admin Console → Dependencies</strong> and verify your VAPID subject (valid <code>mailto:</code> email, auto-detected from SMTP if set).</li>
+        <li><strong>Automatic Backups:</strong> Configure scheduled SQLite backups and retention under <strong>Admin Console → Backups</strong>.</li>
+        <li><strong>Auto-Updater:</strong> Main branch auto-updates are opt-in (OFF by default); Beta and Alpha auto-updates live strictly under Dev settings.</li>
+      </ul>
+    ` },
+    { label: "6. Checklist", render: () => `
+      <strong>Launch Security Checklist</strong>
+      <div class="srv-wiz-check"><span>✅</span><span>Serve over HTTPS (e.g. Cloudflare Tunnel or Caddy) for iOS Web Push &amp; WebCrypto</span></div>
+      <div class="srv-wiz-check"><span>✅</span><span>Enable 2FA (TOTP or Email OTP) on your Admin account</span></div>
+      <div class="srv-wiz-check"><span>✅</span><span>Keep <code>data/</code> &amp; <code>.env</code> backed up off-server</span></div>
+      <div class="srv-wiz-check"><span>✅</span><span>Save your client E2EE Recovery Key in a safe place (server can never recover it)</span></div>
+      <p class="muted small">You can re-open this wizard anytime from the <strong>🧙 Setup Wizard</strong> button in the top bar.</p>
+    ` },
+  ];
+  let _srvWizIdx = 0;
+  const _wizModal = el("srv-wizard-modal");
+  function renderSrvWizStep() {
+    const step = SRV_WIZ_STEPS[_srvWizIdx];
+    const meta = el("srv-wiz-step-meta");
+    const dots = el("srv-wiz-dots");
+    const body = el("srv-wiz-body");
+    const prev = el("btn-srv-wiz-prev");
+    const next = el("btn-srv-wiz-next");
+    if (meta) meta.textContent = "Step " + (_srvWizIdx + 1) + " of " + SRV_WIZ_STEPS.length + " — " + step.label;
+    if (dots) {
+      dots.innerHTML = SRV_WIZ_STEPS.map((s, i) => '<button type="button" class="srv-wiz-dot' + (i === _srvWizIdx ? " active" : "") + '" data-srv-wiz-jump="' + i + '">' + esc(s.label) + "</button>").join("");
+      dots.querySelectorAll("[data-srv-wiz-jump]").forEach((b) => {
+        b.addEventListener("click", () => { _srvWizIdx = Number(b.getAttribute("data-srv-wiz-jump")) || 0; renderSrvWizStep(); });
+      });
+    }
+    if (body) {
+      body.innerHTML = step.render();
+      const wt = el("srv-wiz-theme");
+      const wm = el("srv-wiz-mode");
+      if (wt) {
+        wt.value = _srvTheme.theme;
+        wt.addEventListener("change", () => { _srvTheme.theme = wt.value; try { localStorage.setItem(SRV_THEME_KEY, JSON.stringify(_srvTheme)); } catch (_) {} applySrvThemePrefs(_srvTheme); });
+      }
+      if (wm) {
+        wm.value = _srvTheme.mode;
+        wm.addEventListener("change", () => { _srvTheme.mode = wm.value; try { localStorage.setItem(SRV_THEME_KEY, JSON.stringify(_srvTheme)); } catch (_) {} applySrvThemePrefs(_srvTheme); });
+      }
+      const moreBtn = el("btn-srv-wiz-more-theme");
+      if (moreBtn && _thModal) moreBtn.addEventListener("click", () => { syncSrvThemeForm(_srvTheme); _thModal.classList.remove("hidden"); });
+    }
+    if (prev) prev.disabled = _srvWizIdx === 0;
+    if (next) next.textContent = _srvWizIdx === SRV_WIZ_STEPS.length - 1 ? "Finish ✓" : "Next ›";
+  }
+  const _wizOpen = el("btn-srv-wizard-open");
+  const _wizClose = el("btn-srv-wiz-close");
+  const _wizSkip = el("btn-srv-wiz-skip");
+  const _wizPrev = el("btn-srv-wiz-prev");
+  const _wizNext = el("btn-srv-wiz-next");
+  if (_wizOpen && _wizModal) _wizOpen.addEventListener("click", () => { _srvWizIdx = 0; renderSrvWizStep(); _wizModal.classList.remove("hidden"); });
+  const closeSrvWiz = (markDone) => {
+    if (markDone) { try { localStorage.setItem(SRV_WIZ_DONE_KEY, "1"); } catch (_) {} }
+    if (_wizModal) _wizModal.classList.add("hidden");
+  };
+  if (_wizClose) _wizClose.addEventListener("click", () => closeSrvWiz(false));
+  if (_wizSkip) _wizSkip.addEventListener("click", () => closeSrvWiz(true));
+  if (_wizPrev) _wizPrev.addEventListener("click", () => { if (_srvWizIdx > 0) { _srvWizIdx--; renderSrvWizStep(); } });
+  if (_wizNext) _wizNext.addEventListener("click", () => {
+    if (_srvWizIdx < SRV_WIZ_STEPS.length - 1) { _srvWizIdx++; renderSrvWizStep(); }
+    else closeSrvWiz(true);
+  });
+
   const initKeep = el("auth-keep-signed-in");
   if (initKeep) {
     try { initKeep.checked = localStorage.getItem(KEEP_PREF_KEY) === "1" || Boolean(readSavedToken()); } catch (_) {}

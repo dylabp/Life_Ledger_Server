@@ -24,11 +24,13 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v4.21.5</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.0.0</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
       <div class="topbar-right">
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-srv-theme-open">🎨 Theme</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-srv-wizard-open">🧙 Setup Wizard</button>
         <a href="/m/" class="pwa-link">📱 iPhone App (/m/)</a>
         <div class="status-pill" id="server-status-pill">
           <span class="dot"></span>
@@ -1060,7 +1062,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v4.21.5</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.0.0</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1081,8 +1083,100 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v4.21.5 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v5.0.0 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
+  </div>
+
+  <!-- v5.0.0 Theme & Appearance Drawer Modal (CSP-safe) -->
+  <div id="srv-theme-modal" class="srv-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Server Appearance">
+    <div class="srv-modal-card">
+      <div class="srv-modal-hdr">
+        <h3>🎨 Server Console Theme &amp; Appearance</h3>
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-srv-theme-close">Close</button>
+      </div>
+      <div class="srv-theme-grid">
+        <label class="field">
+          <span>Theme Preset</span>
+          <select id="sel-srv-theme">
+            <option value="obsidian">Obsidian (Default)</option>
+            <option value="emerald_ledger">Emerald Ledger</option>
+            <option value="tokyo_storm">Tokyo Storm</option>
+            <option value="sunset_amber">Sunset Amber</option>
+            <option value="nord">Nord Calm</option>
+            <option value="mono_pro">Monochrome Pro</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Light / Dark Mode</span>
+          <select id="sel-srv-mode">
+            <option value="dark">☾ Dark</option>
+            <option value="light">☀ Light</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Card Style</span>
+          <select id="sel-srv-card-style">
+            <option value="solid">Solid</option>
+            <option value="elevated">Elevated Shadow</option>
+            <option value="tinted">Accent Tinted</option>
+            <option value="glass">Frosted Glass</option>
+            <option value="outline">Outline Minimal</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Background Pattern</span>
+          <select id="sel-srv-bg-pattern">
+            <option value="none">Clean Solid</option>
+            <option value="subtle_grid">Subtle Grid</option>
+            <option value="dots">Dot Matrix</option>
+            <option value="radial_glow">Top Accent Glow</option>
+            <option value="aurora_mesh">Aurora Color Mesh</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Density</span>
+          <select id="sel-srv-density">
+            <option value="standard">Comfortable (Default)</option>
+            <option value="compact">Compact</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Border Style</span>
+          <select id="sel-srv-border-style">
+            <option value="default">Default</option>
+            <option value="subtle">Subtle Hairline</option>
+            <option value="bold">Bold Crisp</option>
+            <option value="neon_accent">Accent Glow Rim</option>
+          </select>
+        </label>
+      </div>
+      <div class="srv-modal-ftr">
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-srv-theme-reset">↺ Reset Defaults</button>
+        <button type="button" class="btn btn-sm btn-primary" id="btn-srv-theme-done">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- v5.0.0 Comprehensive 6-Step Server Setup Wizard (CSP-safe) -->
+  <div id="srv-wizard-modal" class="srv-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Server Setup Wizard">
+    <div class="srv-modal-card srv-wiz-card">
+      <div class="srv-modal-hdr">
+        <div>
+          <h3>🧙 LifeLedger Server Setup Wizard</h3>
+          <div class="muted small" id="srv-wiz-step-meta">Step 1 of 6</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-srv-wiz-close">Close</button>
+      </div>
+      <div class="srv-wiz-dots" id="srv-wiz-dots"></div>
+      <div class="srv-wiz-body" id="srv-wiz-body"></div>
+      <div class="srv-modal-ftr">
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-srv-wiz-prev">‹ Back</button>
+        <div class="srv-wiz-actions-r">
+          <button type="button" class="btn btn-sm btn-ghost" id="btn-srv-wiz-skip">Skip</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-srv-wiz-next">Next ›</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script src="/about_catalog.js"></script>
