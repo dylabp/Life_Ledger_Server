@@ -23,7 +23,15 @@ from .updater import get_updater_status, pull_latest, sync_from_github_zip
 CHECK_INTERVAL_SECONDS = 900  # 15 minutes
 _STARTED = False
 _LOCK = threading.Lock()
-_META: dict[str, Any] = {"running": False, "last_check_at": "", "last_action": "", "last_error": ""}
+_META: dict[str, Any] = {
+    "running": False,
+    "last_check_at": "",
+    "last_action": "",
+    "last_error": "",
+    "pending_restart": False,
+    "pending_version": "",
+    "pending_branch": "",
+}
 
 
 def get_meta() -> dict[str, Any]:
@@ -105,11 +113,18 @@ def check_and_apply_once(store, *, allow_restart: bool = True) -> dict[str, Any]
             store.log_event(c2, "auto_update_applied", None, None, f"{active_branch} -> {res.get('head_short') or res.get('updated_count') or 'ok'}")
         finally:
             c2.close()
-        _META["last_action"] = f"updated {active_branch} -> {res.get('head_short') or 'latest'}"
+        ver_str = str(res.get("head_short") or res.get("updated_count") or "latest")
+        _META["last_action"] = f"updated {active_branch} -> {ver_str}"
         _META["last_error"] = ""
-        if allow_restart:
+        auto_restart_on = bool(cfg.get("dev_auto_restart_after_update", False))
+        if allow_restart and auto_restart_on:
+            _META["pending_restart"] = False
             threading.Timer(1.0, _restart_process).start()
-        return {"checked": True, "updated": True, "branch": active_branch, "result": res}
+        else:
+            _META["pending_restart"] = True
+            _META["pending_version"] = ver_str
+            _META["pending_branch"] = active_branch
+        return {"checked": True, "updated": True, "branch": active_branch, "restarting": auto_restart_on, "result": res}
     except Exception as exc:
         _META["last_error"] = str(exc)[:180]
         return {"checked": True, "updated": False, "error": str(exc)}

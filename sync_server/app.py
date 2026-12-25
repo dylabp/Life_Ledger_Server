@@ -1505,6 +1505,7 @@ def make_handler(
                     req_br = str(qs.get("branch", [""])[0] or "").strip()
                     res_u = get_updater_status(store, fetch=do_fetch, target_branch=req_br)
                     res_u["auto_updater"] = auto_updater_mod.get_meta()
+                    res_u["settings"] = store.get_settings(conn)
                     self._send_json(res_u)
                     return
 

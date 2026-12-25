@@ -29,7 +29,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.6.0</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.6.1</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -622,6 +622,13 @@
           </div>
         </div>
         <div id="upd-status-box" class="banner banner-info hidden"></div>
+        <div class="upd-auto-restart-row">
+          <label class="checkbox-row">
+            <input type="checkbox" id="chk-dev-auto-restart" />
+            <span>🧪 Experimental: Auto-Restart Server After Auto-Update</span>
+          </label>
+          <button type="button" class="btn btn-ghost btn-xs hidden" id="btn-srv-reset-rp">↺ Re-Enable Restart Popup</button>
+        </div>
         <div class="upd-branches-bar hidden" id="upd-branches-bar"></div>
         <div class="muted small mb-8" id="upd-teller-meta"></div>
         <div class="muted small mb-8" id="upd-mail-meta"></div>
@@ -1081,7 +1088,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.6.0</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.6.1</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1102,7 +1109,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v5.6.0 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v5.6.1 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 
@@ -1195,6 +1202,23 @@
           <button type="button" class="btn btn-sm btn-primary" id="btn-srv-wiz-next">Next ›</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- CSP-safe corner restart prompt after auto-update -->
+  <div id="srv-upd-restart-popup" class="srv-rp-toast hidden" role="status" aria-live="polite">
+    <div>
+      <strong id="srv-rp-title">🔄 Update Ready to Apply</strong>
+      <div class="muted small" id="srv-rp-desc">An auto-update finished downloading. Restart the server now?</div>
+    </div>
+    <div class="srv-rp-actions">
+      <button type="button" class="btn btn-primary btn-xs" id="btn-srv-rp-now">↻ Restart Now</button>
+      <input type="number" min="1" max="1440" value="15" id="inp-srv-rp-mins" class="srv-rp-mins" aria-label="Minutes to wait" />
+      <button type="button" class="btn btn-ghost btn-xs" id="btn-srv-rp-wait">Wait (min)</button>
+    </div>
+    <div class="srv-rp-footer">
+      <button type="button" class="btn btn-ghost btn-xs" id="btn-srv-rp-never">Don't ask again</button>
+      <button type="button" class="btn btn-ghost btn-xs" id="btn-srv-rp-close">Dismiss</button>
     </div>
   </div>
 

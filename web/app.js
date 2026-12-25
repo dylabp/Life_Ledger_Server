@@ -415,6 +415,17 @@
     }
     const box = el("upd-status-box");
     const meta = el("upd-git-meta");
+    if (u.auto_updater && u.auto_updater.pending_restart) {
+      showServerRestartPopup(u.auto_updater, u.settings || {});
+    }
+    const arChk = el("chk-dev-auto-restart");
+    if (arChk && u.settings) {
+      arChk.checked = Boolean(u.settings.dev_auto_restart_after_update);
+    }
+    const rstRpBtn = el("btn-srv-reset-rp");
+    if (rstRpBtn && u.settings) {
+      rstRpBtn.classList.toggle("hidden", !u.settings.update_restart_prompt_dismissed);
+    }
     el("btn-upd-git-pull").classList.toggle("hidden", !u.is_git_repo);
     el("btn-upd-git-init").classList.toggle("hidden", !(u.git_available && !u.is_git_repo));
     el("btn-upd-install-git").classList.toggle("hidden", Boolean(u.git_available));
@@ -522,8 +533,22 @@
     reader.readAsDataURL(file);
   }
 
-  async function triggerServerRestart() {
-    if (!window.confirm("Restart the LifeLedger Sync Server now? Connected clients will reconnect automatically in ~2 seconds.")) return;
+  let _srvRpSnoozeTimer = null;
+  function showServerRestartPopup(au, settings = {}) {
+    const popup = el("srv-upd-restart-popup");
+    if (!popup || !au || !au.pending_restart) return;
+    if (localStorage.getItem("ll_srv_rp_dismissed") === "1" || settings.update_restart_prompt_dismissed) return;
+    const desc = el("srv-rp-desc");
+    if (desc) {
+      desc.textContent = "Downloaded " + (au.pending_branch || "master") + " @ " + (au.pending_version || "latest") + ". Restart the server to apply?";
+    }
+    popup.classList.remove("hidden");
+  }
+
+  async function triggerServerRestart(skipConfirm = false) {
+    if (!skipConfirm && !window.confirm("Restart the LifeLedger Sync Server now? Connected clients will reconnect automatically in ~2 seconds.")) return;
+    const popup = el("srv-upd-restart-popup");
+    if (popup) popup.classList.add("hidden");
     const r = await api("POST", "/sync/v1/admin/updates/restart", {});
     if (!r.ok) return showAlert(r.data.error || "Restart failed.", "danger");
     showAlert("Restarting server... refreshing status shortly.", "info");
@@ -1377,6 +1402,43 @@
     }
   });
   el("btn-upd-restart").addEventListener("click", () => triggerServerRestart());
+  const _rpNow = el("btn-srv-rp-now");
+  if (_rpNow) _rpNow.addEventListener("click", () => triggerServerRestart(true));
+  const _rpWait = el("btn-srv-rp-wait");
+  if (_rpWait) _rpWait.addEventListener("click", () => {
+    const mins = Math.max(1, Math.min(1440, Number((el("inp-srv-rp-mins") && el("inp-srv-rp-mins").value) || 15)));
+    const popup = el("srv-upd-restart-popup");
+    if (popup) popup.classList.add("hidden");
+    showAlert("Will remind you to restart in " + mins + " minute(s).", "info");
+    if (_srvRpSnoozeTimer) clearTimeout(_srvRpSnoozeTimer);
+    _srvRpSnoozeTimer = setTimeout(() => loadUpdaterStatus(false), mins * 60 * 1000);
+  });
+  const _rpNever = el("btn-srv-rp-never");
+  if (_rpNever) _rpNever.addEventListener("click", async () => {
+    localStorage.setItem("ll_srv_rp_dismissed", "1");
+    const popup = el("srv-upd-restart-popup");
+    if (popup) popup.classList.add("hidden");
+    try { await api("POST", "/sync/v1/admin/settings", { update_restart_prompt_dismissed: true }); } catch {}
+    showAlert("Restart popup disabled (re-enable in Auto Updater).", "info");
+  });
+  const _rpClose = el("btn-srv-rp-close");
+  if (_rpClose) _rpClose.addEventListener("click", () => {
+    const popup = el("srv-upd-restart-popup");
+    if (popup) popup.classList.add("hidden");
+  });
+  const _rpReset = el("btn-srv-reset-rp");
+  if (_rpReset) _rpReset.addEventListener("click", async () => {
+    localStorage.removeItem("ll_srv_rp_dismissed");
+    try { await api("POST", "/sync/v1/admin/settings", { update_restart_prompt_dismissed: false }); } catch {}
+    _rpReset.classList.add("hidden");
+    showAlert("Restart popup re-enabled.", "secure");
+  });
+  const _arChk = el("chk-dev-auto-restart");
+  if (_arChk) _arChk.addEventListener("change", async () => {
+    const r = await api("POST", "/sync/v1/admin/settings", { dev_auto_restart_after_update: _arChk.checked });
+    if (r.ok) showAlert("Experimental auto-restart " + (_arChk.checked ? "ENABLED" : "disabled") + ".", "info");
+    else showAlert((r.data && r.data.error) || "Could not save setting.", "danger");
+  });
   el("btn-upd-git-pull").addEventListener("click", async () => {
     const isDirty = Boolean(latestUpdaterStatus && latestUpdaterStatus.dirty);
     const isSwitch = Boolean(latestUpdaterStatus && latestUpdaterStatus.is_branch_switch);

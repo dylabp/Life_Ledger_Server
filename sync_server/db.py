@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "5.6.0"
+SERVER_VERSION = "5.6.1"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -1208,6 +1208,8 @@ class SyncStore:
                 "auto_update_main_enabled": _gb("auto_update_main_enabled", False),
                 "dev_auto_update_beta_enabled": _gb("dev_auto_update_beta_enabled", False),
                 "dev_auto_update_alpha_enabled": _gb("dev_auto_update_alpha_enabled", False),
+                "dev_auto_restart_after_update": _gb("dev_auto_restart_after_update", False),
+                "update_restart_prompt_dismissed": _gb("update_restart_prompt_dismissed", False),
             }
         finally:
             if own:
@@ -1244,7 +1246,13 @@ class SyncStore:
                 "INSERT INTO server_settings (key, value) VALUES ('public_signup_enabled', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 ("1" if pb else "0",),
             )
-        for bk in ("auto_update_main_enabled", "dev_auto_update_beta_enabled", "dev_auto_update_alpha_enabled"):
+        for bk in (
+            "auto_update_main_enabled",
+            "dev_auto_update_beta_enabled",
+            "dev_auto_update_alpha_enabled",
+            "dev_auto_restart_after_update",
+            "update_restart_prompt_dismissed",
+        ):
             if bk in updates:
                 bv = bool(updates[bk] in (True, 1, "1", "true", "on"))
                 cur[bk] = bv
