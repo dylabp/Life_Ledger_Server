@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.15";
+  const PWA_VERSION = "7.10.16";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -10730,13 +10730,13 @@
         <button type="button" class="m-btn primary sm" id="dev-open-packs">⬇ Browse GitHub Sample Packs</button>
       </div>
       <div class="m-card" style="padding:10px;gap:8px">
-        <div class="m-card-title" style="font-size:13px"><span>🧪 Hidden &amp; Joke Tabs</span><span class="m-pill neutral">Off by default</span></div>
+        <div class="m-card-title" style="font-size:13px"><span>🥚 Easter Egg Tabs</span><span class="m-pill neutral">Off by default</span></div>
         <div class="m-grid-2">
           <button type="button" class="m-btn sm ${isDevAngerEnabled() ? "primary" : ""}" id="dev-toggle-anger">🧘 Anger Mgmt: ${isDevAngerEnabled() ? "ON" : "OFF"}</button>
           <button type="button" class="m-btn sm ${isDevHunterEnabled() ? "primary" : ""}" id="dev-toggle-hunter">🕵️ Hunter: ${isDevHunterEnabled() ? "ON" : "OFF"}</button>
         </div>
         ${isDevAngerEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-anger">🧘 Open Anger Management →</button>` : ""}
-        ${isDevHunterEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-hunter">🕵️ Open Hunter Tracker (Joke) →</button>` : ""}
+        ${isDevHunterEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-hunter">🕵️ Open Hunter Tracker →</button>` : ""}
       </div>
       <div class="m-field">
         <label>Raw Snapshot Tables (${tableKeys.length})</label>
@@ -11029,111 +11029,215 @@
     return { score: sc, label: lbl, badge: bdg, basis: `Last ${recent.length} log(s) • ${angToday} anger today` };
   }
 
-  function openHunterSheet(filterMode = "all") {
+  function openHunterSheet(activeTab = "overview") {
     const logs = tbl("hunter_logs").slice().reverse();
-    const angLogs = logs.filter((r) => Number(r.is_anger || 0) === 1 || (r.category || "") === "crashout");
     const today = todayISO();
+    const classifyTopic = (r) => {
+      const exp = String(r.crashout_topic || "").trim();
+      if (exp) return exp;
+      const hay = `${r.trigger_source || ""} ${r.anger_reason || ""} ${r.activity || ""} ${r.notes || ""}`.toLowerCase();
+      if (/disc\s*golf|putt|tree kick|lost disc|bogey/.test(hay)) return "Disc Golf";
+      if (/tarin/.test(hay)) return "Tarin";
+      if (/bed\s*war/.test(hay)) return "Bed Wars";
+      if (/spark|walmart/.test(hay)) return "Spark";
+      if (/electric|trade school|breaker|codebook/.test(hay)) return "Electrician School";
+      if (/traffic|driving|red light/.test(hay)) return "Driving / Traffic";
+      return String(r.trigger_source || "").trim() || "Other";
+    };
+    const angLogs = logs.filter((r) => Number(r.is_anger || 0) === 1 || (r.category || "") === "crashout");
+    const crashLogs = logs.filter((r) => (r.category || "") === "crashout" || String(r.crashout_topic || "").trim() !== "");
+    const lateLogs = logs.filter((r) => ["late", "showed_up"].includes(r.category || "") || Number(r.actual_delay_mins || 0) > 0);
+    const lateHits = lateLogs.filter((r) => Number(r.actual_delay_mins || 0) > Number(r.promised_mins || 0));
+    const latePct = lateLogs.length ? Math.round((lateHits.length / lateLogs.length) * 1000) / 10 : 0;
+    const avgOverage = lateHits.length ? Math.round((lateHits.reduce((s, r) => s + (Number(r.actual_delay_mins || 0) - Number(r.promised_mins || 0)), 0) / lateHits.length) * 10) / 10 : 0;
     const angToday = angLogs.filter((r) => String(r.date || "") === today).length;
     const unresCnt = angLogs.filter((r) => Number(r.resolved || 0) !== 1).length;
     const mood = computeHunterMood(logs);
+    const coTopicMap = {};
+    crashLogs.forEach((r) => { const tp = classifyTopic(r); coTopicMap[tp] = (coTopicMap[tp] || 0) + 1; });
+    const coTopics = Object.entries(coTopicMap).sort((a, b) => b[1] - a[1]);
     const reasonMap = {};
     angLogs.forEach((r) => { const k = String(r.anger_reason || r.excuse || r.activity || "").trim(); if (k) reasonMap[k] = (reasonMap[k] || 0) + 1; });
     const topReasons = Object.entries(reasonMap).sort((a, b) => b[1] - a[1]).slice(0, 4);
-    const shownLogs = filterMode === "anger" ? angLogs : logs;
     const status = readPref("hunter_status", 'Definitely "5 minutes away"');
-    const cLabel = { late: "⏰ Late", spark: "⚡ Spark", electrician: "🔌 Elec.", crashout: "🤬 Crashout", smoke: "🌿 Smoke", party: "🍺 Party", unhinged: "🤪 Unhinged", showed_up: "🏆 Showed" };
+    const cLabel = { late: "⏰ Late", spark: "⚡ Spark", electrician: "🔌 Elec.", crashout: "💥 Crash Out", smoke: "🌿 Smoke", party: "🍺 Party", unhinged: "🤪 Unhinged", showed_up: "🏆 Showed" };
+    const CRASH_TOPICS = [["Disc Golf", "🥏"], ["Tarin", "👤"], ["Bed Wars", "🛏️"], ["Spark", "⚡"], ["Electrician School", "🔌"], ["Driving / Traffic", "🚗"], ["Other", "🎲"]];
+
+    let tabHtml = "";
+    if (activeTab === "crashouts") {
+      tabHtml = `
+        <div class="m-card" style="padding:10px;font-size:12px;gap:6px;border-left:3px solid var(--red)">
+          <div style="display:flex;justify-content:space-between;align-items:center"><strong>💥 Crash Outs (${crashLogs.length})</strong><span class="m-pill red">${unresCnt} open</span></div>
+          ${coTopics.length ? `<div class="m-muted" style="font-size:11px">Top: ${coTopics.slice(0, 4).map(([k, v]) => `${esc(k)} (${v})`).join(" • ")}</div>` : ""}
+          <form id="m-hun-co-form" style="display:flex;flex-direction:column;gap:6px;margin-top:4px">
+            <select class="m-select" name="crashout_topic" style="min-height:36px;font-size:12.5px">
+              ${CRASH_TOPICS.map(([tp, ico]) => `<option value="${esc(tp)}">${ico} ${esc(tp)}</option>`).join("")}
+            </select>
+            <input class="m-input" name="anger_reason" required placeholder="What caused the crash out?" style="min-height:36px;font-size:12.5px" />
+            <input class="m-input" name="quote_said" placeholder="Quote said (optional)" style="min-height:34px;font-size:12px" />
+            <div class="m-grid-2" style="gap:6px">
+              <input class="m-input" type="number" name="anger_intensity" min="1" max="10" value="8" placeholder="Int 1–10" style="min-height:34px;font-size:12px" />
+              <input class="m-input" type="number" name="duration_mins" min="0" value="15" placeholder="Mins" style="min-height:34px;font-size:12px" />
+            </div>
+            <button type="submit" class="m-btn danger sm" style="width:100%">💥 Log Crash Out</button>
+          </form>
+        </div>
+        <div style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+          ${crashLogs.slice(0, 25).map((r) => {
+            const tp = classifyTopic(r);
+            const isR = Number(r.resolved || 0) === 1;
+            return `<div class="m-card" style="padding:8px;font-size:12px">
+              <div style="display:flex;justify-content:space-between;gap:6px"><strong>${esc(tp)}</strong><span class="m-pill ${isR ? "green" : "red"}" style="font-size:9px">${isR ? "✓ Resolved" : `${esc(r.anger_intensity || r.chaos_level || 7)}/10`}</span></div>
+              <div>${esc(r.anger_reason || r.activity)}</div>
+              ${r.quote_said ? `<div style="font-size:11px;font-style:italic;color:var(--amber)">“${esc(r.quote_said)}”</div>` : ""}
+              <div class="m-muted" style="font-size:11px">${esc(r.date)}${Number(r.duration_mins || 0) > 0 ? ` • ${esc(r.duration_mins)}m` : ""}</div>
+              <button type="button" class="m-btn sm" data-mh-res="${esc(r.id)}" style="margin-top:4px;min-height:28px;font-size:11px">${isR ? "Reopen" : "✓ Mark Resolved"}</button>
+            </div>`;
+          }).join("") || `<div class="m-muted" style="font-size:12px">No crash outs logged yet.</div>`}
+        </div>`;
+    } else if (activeTab === "late") {
+      tabHtml = `
+        <div class="m-card" style="padding:10px;font-size:12px;gap:6px;border-left:3px solid var(--amber)">
+          <div style="display:flex;justify-content:space-between;align-items:center"><strong>⏰ Late Tracker</strong><span class="m-pill amber">${latePct}% late</span></div>
+          <div class="m-muted">Avg overage: <strong>+${avgOverage}m</strong> • Reliability: <strong>${lateLogs.length ? Math.round((100 - latePct) * 10) / 10 : 100}%</strong></div>
+          <form id="m-hun-late-form" style="display:flex;flex-direction:column;gap:6px;margin-top:4px">
+            <input class="m-input" name="activity" required placeholder="Plan / event" style="min-height:36px;font-size:12.5px" />
+            <div class="m-grid-2" style="gap:6px">
+              <input class="m-input" type="number" name="promised_mins" min="0" value="5" placeholder="Promised min" style="min-height:34px;font-size:12px" />
+              <input class="m-input" type="number" name="actual_delay_mins" min="0" value="30" placeholder="Actual min" style="min-height:34px;font-size:12px" />
+            </div>
+            <input class="m-input" name="excuse" placeholder="Excuse used (optional)" style="min-height:34px;font-size:12px" />
+            <button type="submit" class="m-btn primary sm" style="width:100%">⏰ Save Late Log</button>
+          </form>
+        </div>
+        <div style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+          ${lateLogs.slice(0, 25).map((r) => {
+            const diff = Number(r.actual_delay_mins || 0) - Number(r.promised_mins || 0);
+            return `<div class="m-card" style="padding:8px;font-size:12px">
+              <div style="display:flex;justify-content:space-between;gap:6px"><strong>${esc(r.activity)}</strong><span class="m-pill ${diff > 0 ? "amber" : "green"}" style="font-size:9px">${diff > 0 ? `+${diff}m late` : "On Time ✓"}</span></div>
+              <div class="m-muted" style="font-size:11px">${esc(r.date)} • ${esc(r.promised_mins || 0)}m → ${esc(r.actual_delay_mins || 0)}m${r.excuse ? ` • ${esc(r.excuse)}` : ""}</div>
+            </div>`;
+          }).join("") || `<div class="m-muted" style="font-size:12px">No arrival records yet.</div>`}
+        </div>`;
+    } else if (activeTab === "log") {
+      tabHtml = `
+        <div style="max-height:320px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+          ${logs.slice(0, 35).map((r) => {
+            const isA = Number(r.is_anger || 0) === 1 || (r.category || "") === "crashout";
+            const isR = Number(r.resolved || 0) === 1;
+            return `<div class="m-card" style="padding:8px;font-size:12px">
+              <div style="display:flex;justify-content:space-between;gap:6px"><strong>${esc(r.activity)}</strong><span class="m-pill ${isA ? (isR ? "green" : "red") : "neutral"}" style="font-size:9px">${isA ? (isR ? "✓ Resolved" : "💥 Anger") : esc(cLabel[r.category || "late"] || "⏰ Late")}</span></div>
+              ${r.anger_reason ? `<div style="font-size:11px;color:#fca5a5"><strong>Why:</strong> ${esc(r.anger_reason)}</div>` : ""}
+              ${r.quote_said ? `<div style="font-size:11px;font-style:italic;color:var(--amber)">“${esc(r.quote_said)}”</div>` : ""}
+              <div class="m-muted" style="font-size:11px">${esc(r.date)} • Mood ${esc(r.mood_rating ?? 5)}/10 • Chaos ${esc(r.chaos_level ?? 5)}/10</div>
+              ${isA ? `<button type="button" class="m-btn sm" data-mh-res="${esc(r.id)}" style="margin-top:4px;min-height:28px;font-size:11px">${isR ? "Reopen" : "✓ Mark Resolved"}</button>` : ""}
+            </div>`;
+          }).join("") || `<div class="m-muted" style="font-size:12px">No entries logged yet.</div>`}
+        </div>`;
+    } else {
+      tabHtml = `
+        <div class="m-card" style="padding:10px;font-size:12px;gap:6px">
+          <div style="display:flex;justify-content:space-between;align-items:center"><strong>🧠 Est. Mood: ${esc(mood.label)}</strong><span class="m-pill ${mood.badge}">${mood.score}/10</span></div>
+          <div class="m-muted">${esc(mood.basis)} • Status: <strong>${esc(status)}</strong></div>
+        </div>
+        <div class="m-grid-2" style="gap:6px">
+          <div class="m-card" style="padding:10px;font-size:12px;border-left:3px solid var(--red)" id="m-hun-jump-co"><strong>💥 ${crashLogs.length} Crash Outs</strong><div class="m-muted" style="font-size:11px">${coTopics[0] ? `Top: ${esc(coTopics[0][0])}` : "Tap to log →"}</div></div>
+          <div class="m-card" style="padding:10px;font-size:12px;border-left:3px solid var(--amber)" id="m-hun-jump-late"><strong>⏰ ${latePct}% Late</strong><div class="m-muted" style="font-size:11px">Avg +${avgOverage}m →</div></div>
+        </div>
+        <div class="m-card" style="padding:10px;font-size:12px;gap:6px">
+          <div class="m-muted" style="font-size:11px">Quick Crash Out / Event</div>
+          <div class="m-grid-2">
+            <button type="button" class="m-btn danger sm" data-mh-co="Disc Golf">🥏 Disc Golf</button>
+            <button type="button" class="m-btn danger sm" data-mh-co="Tarin">👤 Tarin</button>
+            <button type="button" class="m-btn danger sm" data-mh-co="Bed Wars">🛏️ Bed Wars</button>
+            <button type="button" class="m-btn sm" data-mh-q="late">⏰ "5 min away"</button>
+            <button type="button" class="m-btn sm" data-mh-q="spark">⚡ Spark</button>
+            <button type="button" class="m-btn primary sm" data-mh-q="showed_up">🏆 Showed Up!</button>
+          </div>
+          <button type="button" class="m-btn sm" id="m-hun-exc" style="margin-top:4px">🎲 Random Excuse / Quote</button>
+          <div class="m-muted" id="m-hun-exc-out" style="margin-top:4px;font-style:italic"></div>
+        </div>
+        ${topReasons.length ? `<div class="m-muted" style="font-size:11px">Top anger reasons: ${topReasons.map(([k, v]) => `${esc(k)} (${v})`).join(" • ")}</div>` : ""}`;
+    }
+
     openSheet(`
       <div style="display:flex;justify-content:space-between;align-items:center">
         <h3 style="margin:0">🕵️ Hunter Tracker</h3>
-        <span class="m-pill amber">Dev • Lore</span>
+        <span class="m-pill amber">🥚 Easter Egg</span>
       </div>
-      <div class="m-card" style="padding:10px;font-size:12px;gap:6px">
-        <div style="display:flex;justify-content:space-between;align-items:center"><strong>🧠 Est. Mood: ${esc(mood.label)}</strong><span class="m-pill ${mood.badge}">${mood.score}/10</span></div>
-        <div class="m-muted">${esc(mood.basis)} • Status: <strong>${esc(status)}</strong></div>
+      <div class="m-chip-row" style="gap:5px">
+        <button type="button" class="m-chip ${activeTab === "overview" ? "active" : ""}" data-mh-tab="overview">Overview</button>
+        <button type="button" class="m-chip ${activeTab === "crashouts" ? "active" : ""}" data-mh-tab="crashouts">💥 Crash Outs</button>
+        <button type="button" class="m-chip ${activeTab === "late" ? "active" : ""}" data-mh-tab="late">⏰ Late</button>
+        <button type="button" class="m-chip ${activeTab === "log" ? "active" : ""}" data-mh-tab="log">📜 Log</button>
       </div>
-      <div class="m-card" style="padding:10px;font-size:12px;gap:6px;border-left:3px solid var(--red)">
-        <div style="display:flex;justify-content:space-between;align-items:center"><strong>🤬 Anger Counter</strong><span class="m-pill red">${angLogs.length} total • ${angToday} today • ${unresCnt} open</span></div>
-        ${topReasons.length ? `<div class="m-muted" style="font-size:11px">Top: ${topReasons.map(([k, v]) => `${esc(k)} (${v})`).join(" • ")}</div>` : ""}
-        <form id="m-hun-ang-form" style="display:flex;flex-direction:column;gap:6px;margin-top:4px">
-          <input class="m-input" name="anger_reason" required placeholder="Why is he mad?" style="min-height:36px;font-size:12.5px" />
-          <div class="m-grid-2" style="gap:6px">
-            <select class="m-select" name="trigger_source" style="min-height:34px;font-size:12px">
-              <option value="Spark">⚡ Spark</option><option value="Electrician School">🔌 School</option><option value="Driving / Traffic">🚗 Traffic</option><option value="Games">🎮 Games</option><option value="Money / Bills">💸 Money</option><option value="People">👥 People</option><option value="Sleep / Hangry">😴 Tired</option><option value="Random">🎲 Random</option>
-            </select>
-            <input class="m-input" type="number" name="anger_intensity" min="1" max="10" value="7" placeholder="Int 1–10" style="min-height:34px;font-size:12px" />
-          </div>
-          <div class="m-grid-2" style="gap:6px">
-            <input class="m-input" type="number" name="mood_rating" min="1" max="10" value="3" placeholder="Mood 1–10" style="min-height:34px;font-size:12px" />
-            <input class="m-input" type="number" name="energy_level" min="1" max="10" value="5" placeholder="Energy 1–10" style="min-height:34px;font-size:12px" />
-          </div>
-          <input class="m-input" name="with_who" placeholder="With who? (optional)" style="min-height:34px;font-size:12px" />
-          <button type="submit" class="m-btn danger sm" style="width:100%">🤬 +1 Anger Log</button>
-        </form>
-      </div>
-      <div class="m-card" style="padding:10px;font-size:12px">
-        <div class="m-grid-2">
-          <button type="button" class="m-btn sm" data-mh-q="late">⏰ "5 min away"</button>
-          <button type="button" class="m-btn sm" data-mh-q="spark">⚡ Spark</button>
-          <button type="button" class="m-btn sm" data-mh-q="electrician">🔌 Electrician</button>
-          <button type="button" class="m-btn sm" data-mh-q="smoke">🌿 Smoke Sesh</button>
-          <button type="button" class="m-btn sm" data-mh-q="party">🍺 Drinks/Party</button>
-          <button type="button" class="m-btn primary sm" data-mh-q="showed_up">🏆 Showed Up!</button>
-        </div>
-        <button type="button" class="m-btn sm" id="m-hun-exc" style="margin-top:6px">🎲 Random Excuse / Quote</button>
-        <div class="m-muted" id="m-hun-exc-out" style="margin-top:4px;font-style:italic"></div>
-      </div>
-      <div class="m-btn-row">
-        <button type="button" class="m-btn sm ${filterMode === "all" ? "primary" : ""}" id="m-hun-f-all">All (${logs.length})</button>
-        <button type="button" class="m-btn sm ${filterMode === "anger" ? "primary" : ""}" id="m-hun-f-ang">🤬 Anger (${angLogs.length})</button>
-      </div>
-      <div style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
-        ${shownLogs.slice(0, 25).map((r) => {
-          const isA = Number(r.is_anger || 0) === 1 || (r.category || "") === "crashout";
-          const isR = Number(r.resolved || 0) === 1;
-          return `<div class="m-card" style="padding:8px;font-size:12px">
-            <div style="display:flex;justify-content:space-between;gap:6px"><strong>${esc(r.activity)}</strong><span class="m-pill ${isA ? (isR ? "green" : "red") : "neutral"}" style="font-size:9px">${isA ? (isR ? "✓ Resolved" : "🤬 Anger") : esc(cLabel[r.category || "late"] || "⏰ Late")}</span></div>
-            ${r.anger_reason ? `<div style="font-size:11px;color:#fca5a5"><strong>Why:</strong> ${esc(r.anger_reason)}</div>` : ""}
-            <div class="m-muted" style="font-size:11px">${esc(r.date)} • Mood ${esc(r.mood_rating ?? 5)}/10 • Energy ${esc(r.energy_level ?? 5)}/10 • Chaos ${esc(r.chaos_level ?? 5)}/10${r.trigger_source ? ` • ${esc(r.trigger_source)}` : ""}</div>
-            ${isA ? `<button type="button" class="m-btn sm" data-mh-res="${esc(r.id)}" style="margin-top:4px;min-height:28px;font-size:11px">${isR ? "Reopen" : "✓ Mark Resolved"}</button>` : ""}
-          </div>`;
-        }).join("") || `<div class="m-muted" style="font-size:12px">No lore logged yet.</div>`}
-      </div>
+      ${tabHtml}
       <button type="button" class="m-btn sm" id="m-hun-back">← Dev Mode</button>
     `);
     document.getElementById("m-hun-back").onclick = openDevModeSheet;
-    document.getElementById("m-hun-f-all").onclick = () => openHunterSheet("all");
-    document.getElementById("m-hun-f-ang").onclick = () => openHunterSheet("anger");
-    document.getElementById("m-hun-ang-form").onsubmit = (e) => {
+    document.querySelectorAll("[data-mh-tab]").forEach((b) => { b.onclick = () => openHunterSheet(b.dataset.mhTab); });
+    const jc = document.getElementById("m-hun-jump-co"); if (jc) jc.onclick = () => openHunterSheet("crashouts");
+    const jl = document.getElementById("m-hun-jump-late"); if (jl) jl.onclick = () => openHunterSheet("late");
+    const coForm = document.getElementById("m-hun-co-form");
+    if (coForm) coForm.onsubmit = (e) => {
       e.preventDefault();
       const f = e.target;
+      const tp = f.crashout_topic.value || "Other";
       const rsn = f.anger_reason.value.trim();
       if (!rsn) return;
-      const inten = Math.max(1, Math.min(10, Number(f.anger_intensity.value || 7)));
+      const inten = Math.max(1, Math.min(10, Number(f.anger_intensity.value || 8)));
       const arr = ensureTable("hunter_logs");
       arr.push({
         id: nextId(arr), date: todayISO(), time: new Date().toTimeString().slice(0, 5),
-        activity: `Anger: ${rsn}`, category: "crashout", is_anger: 1, anger_reason: rsn,
-        anger_intensity: inten, chaos_level: inten, mood_rating: Number(f.mood_rating.value || 3),
-        energy_level: Number(f.energy_level.value || 5), trigger_source: f.trigger_source.value,
-        with_who: f.with_who.value.trim(), resolved: 0, location: "",
+        activity: `Crash Out (${tp}): ${rsn}`, category: "crashout", crashout_topic: tp,
+        trigger_source: tp, is_anger: 1, anger_reason: rsn, anger_intensity: inten,
+        chaos_level: inten, duration_mins: Number(f.duration_mins.value || 0),
+        quote_said: f.quote_said.value.trim(), mood_rating: 2, energy_level: 6, resolved: 0,
       });
-      savePref("hunter_status", "Full Crashout / Freakout Mode");
-      markDirty(); toast("🤬 +1 Anger logged!"); openHunterSheet(filterMode);
+      savePref("hunter_status", "Full Crash Out Mode");
+      markDirty(); toast(`💥 Crash Out (${tp}) logged!`); openHunterSheet("crashouts");
     };
+    const lateForm = document.getElementById("m-hun-late-form");
+    if (lateForm) lateForm.onsubmit = (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const prom = Number(f.promised_mins.value || 0);
+      const act = Number(f.actual_delay_mins.value || 0);
+      const arr = ensureTable("hunter_logs");
+      arr.push({
+        id: nextId(arr), date: todayISO(), time: new Date().toTimeString().slice(0, 5),
+        activity: f.activity.value.trim(), category: act <= prom ? "showed_up" : "late",
+        promised_mins: prom, actual_delay_mins: act, actually_showed: 1,
+        excuse: f.excuse.value.trim(), chaos_level: Math.max(1, Math.min(10, Math.round((act - prom) / 6) + 2)),
+      });
+      markDirty(); toast(act <= prom ? "🏆 On time!" : `⏰ Logged +${act - prom}m late!`); openHunterSheet("late");
+    };
+    document.querySelectorAll("[data-mh-co]").forEach((b) => {
+      b.onclick = () => {
+        const tp = b.dataset.mhCo;
+        const arr = ensureTable("hunter_logs");
+        arr.push({
+          id: nextId(arr), date: todayISO(), time: new Date().toTimeString().slice(0, 5),
+          activity: `Crash Out (${tp})`, category: "crashout", crashout_topic: tp,
+          trigger_source: tp, is_anger: 1, anger_reason: `${tp} crash out`,
+          anger_intensity: 8, chaos_level: 8, mood_rating: 2, energy_level: 6, resolved: 0,
+        });
+        savePref("hunter_status", "Full Crash Out Mode");
+        markDirty(); toast(`💥 Logged ${tp} crash out!`); openHunterSheet("crashouts");
+      };
+    });
     document.querySelectorAll("[data-mh-res]").forEach((b) => {
       b.onclick = () => {
         const hit = tbl("hunter_logs").find((x) => String(x.id) === String(b.dataset.mhRes));
-        if (hit) { hit.resolved = Number(hit.resolved || 0) === 1 ? 0 : 1; markDirty(); openHunterSheet(filterMode); }
+        if (hit) { hit.resolved = Number(hit.resolved || 0) === 1 ? 0 : 1; markDirty(); openHunterSheet(activeTab); }
       };
     });
     const QM = {
       late: ['Claimed "5 minutes away"', "Probably Taco Bell", 5, 32, 0, 4, 'Definitely "5 minutes away"'],
       spark: ["Spark delivery shift chaos", "Walmart lot", 10, 35, 0, 6, "Doing a Spark Run (Allegedly)"],
       electrician: ["Electrician school session", "Trade school lab", 5, 20, 1, 5, "In Electrician School (Barely Awake)"],
-      crashout: ["Full crashout / freakout", "Blast zone", 0, 0, 1, 9, "Full Crashout / Freakout Mode"],
       smoke: ["Smoke sesh / baked", "Couch HQ", 5, 45, 0, 5, "Baked on the Couch"],
       party: ["Drinks / party mode", "Somewhere loud", 10, 40, 1, 8, "Drinks / Party Mode"],
-      unhinged: ["Unhinged lore moment", "Unknown", 5, 30, 1, 10, "Unhinged Side Quest"],
       showed_up: ["Actually showed up! (Historic)", "IRL", 5, 5, 1, 1, "Actually On Time (RARE)"],
     };
     document.querySelectorAll("[data-mh-q]").forEach((b) => {
@@ -11142,11 +11246,12 @@
         const arr = ensureTable("hunter_logs");
         arr.push({ id: nextId(arr), date: todayISO(), activity: p[0], category: k, location: p[1], promised_mins: p[2], actual_delay_mins: p[3], actually_showed: p[4], chaos_level: p[5] });
         savePref("hunter_status", p[6]);
-        markDirty(); toast(`Logged: ${p[0]}`); openHunterSheet();
+        markDirty(); toast(`Logged: ${p[0]}`); openHunterSheet(activeTab);
       };
     });
-    const exc = ['"Walking out the door rn"', '"Spark sent me 20 miles for $9"', '"Tripped the breaker in class"', '"Phone died"', '"Just one drink bro"', '"Forgot what day it was"', '"Thought we said 8?"'];
-    document.getElementById("m-hun-exc").onclick = () => { document.getElementById("m-hun-exc-out").textContent = exc[Math.floor(Math.random() * exc.length)]; };
+    const excBtn = document.getElementById("m-hun-exc");
+    const exc = ['"Walking out the door rn"', '"That tree shouldn\'t even be there"', '"Tarin sold that round"', '"Our Bed Wars teammate sold"', '"Spark sent me 20 miles for $9"', '"Tripped the breaker in class"', '"Phone died"'];
+    if (excBtn) excBtn.onclick = () => { document.getElementById("m-hun-exc-out").textContent = exc[Math.floor(Math.random() * exc.length)]; };
   }
 
   function renderMoreTab() {
@@ -13080,7 +13185,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.23",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.24",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
@@ -13275,8 +13380,8 @@
           !noWork && fm !== "running_only" && { ico: "💪", title: fm === "combined" ? "Workouts & Running" : "Workouts", sub: fm === "combined" ? "Strength, cardio, runs, shoes & PBs" : "Strength & cardio logs", attr: 'data-m-tab="workouts"', kws: "workouts gym lifting cardio exercise" },
           !noWork && !isTabDisabled("run_log") && fm !== "workouts_only" && fm !== "combined" && { ico: "🏃", title: "Running Log", sub: "Runs, shoes, buddies & PBs", attr: 'data-m-tab="run_log"', kws: "running run log pace miles strava garmin shoes" },
           !noWork && !isTabDisabled("dg_rounds") && { ico: "🥏", title: "Disc Golf", sub: "Rounds, courses, bag & stats", attr: 'data-m-tab="dg_rounds"', kws: "disc golf rounds udisc courses bag scorecards" },
-          angerOn && { ico: "🧘", title: "Anger Management", sub: "Pause timer, reframe & logs", attr: 'data-more-open-anger="1"', kws: "anger management breathing calm log" },
-          hunterOn && { ico: "🕵️", title: "Hunter Tracker", sub: "Anger counter, mood est. & lore", attr: 'data-more-open-hunter="1"', kws: "hunter tracker anger counter mood lore" },
+          angerOn && { ico: "🧘", title: "Anger Management", sub: "🥚 Easter Egg • Pause timer & logs", attr: 'data-more-open-anger="1"', kws: "anger management breathing calm log easter egg" },
+          hunterOn && { ico: "🕵️", title: "Hunter Tracker", sub: "🥚 Easter Egg • Crash outs, late & mood", attr: 'data-more-open-hunter="1"', kws: "hunter tracker crash outs late tarin disc golf bed wars mood easter egg" },
         ].filter(Boolean),
       },
       {

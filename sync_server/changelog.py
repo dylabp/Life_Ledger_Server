@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.24",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.24 — Bundle Mobile PWA v7.10.16 (Easter Egg, Crash Outs & Late Tracker)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.16 paired with Finance_manager v7.10.16 (renamed Anger Management & Hunter Tracker to Easter Egg features, added Crash Outs tab with Disc Golf / Tarin / Bed Wars presets, and added Late Tracker tab with % late & avg overage).",
+        ],
+    },
+    {
         "version": "5.7.23",
         "date": "2026-12-25",
         "channel": "release",
