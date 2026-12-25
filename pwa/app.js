@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.9.4";
+  const PWA_VERSION = "7.9.5";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -14698,17 +14698,217 @@
       ${to.length ? `<div class="m-card"><div class="m-card-title"><span>🏖 Time Off</span></div>${to.slice(0, 6).map((o) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(o.reason || "Time off")}</div><div class="m-row-sub">${esc(o.start_date || "")} → ${esc(o.end_date || o.start_date || "")}</div></div><span class="m-pill ${o.status === "approved" ? "green" : o.status === "declined" ? "red" : "amber"}">${esc(o.status || "pending")}</span></div>`).join("")}</div>` : ""}`;
   }
 
+  function getMobileSemNotifyStatus() {
+    const enabled = readPref("school_sem_notify_enabled", "1") !== "0";
+    const daysBefore = Math.max(1, Math.min(90, Number(readPref("school_sem_notify_days_before", "14")) || 14));
+    const dismissed = readPref("school_sem_notify_dismissed", "");
+    const td = (window.LifeLedgerSyllabusParser && window.LifeLedgerSyllabusParser.DEFAULT_TERM_START_MMDD) || { Spring: "01-13", Summer: "05-18", Fall: "08-24", Winter: "01-05" };
+    const now = new Date();
+    const todayMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const sems = tbl("school_semesters");
+    let up = null;
+    sems.forEach((s) => {
+      if (!s || !s.start_date || up) return;
+      const dt = new Date(String(s.start_date).slice(0, 10) + "T00:00:00Z");
+      if (Number.isNaN(dt.getTime())) return;
+      const diff = Math.round((dt.getTime() - todayMs) / 86400000);
+      if (diff >= -7 && diff <= daysBefore) {
+        up = { key: `sem:${s.id}:${String(s.start_date).slice(0, 10)}`, name: s.name || `${s.term} ${s.year}`, term: s.term, year: s.year, start_date: String(s.start_date).slice(0, 10), days_until: diff, semester_id: s.id };
+      }
+    });
+    if (!up) {
+      for (const yr of [now.getFullYear(), now.getFullYear() + 1]) {
+        for (const [term, mmdd] of Object.entries(td)) {
+          const dt = new Date(`${yr}-${mmdd}T00:00:00Z`);
+          const diff = Math.round((dt.getTime() - todayMs) / 86400000);
+          if (diff >= -5 && diff <= daysBefore) {
+            up = { key: `term:${term}:${yr}:${yr}-${mmdd}`, name: `${term} ${yr}`, term, year: yr, start_date: `${yr}-${mmdd}`, days_until: diff, semester_id: null };
+            break;
+          }
+        }
+        if (up) break;
+      }
+    }
+    return { enabled, daysBefore, dismissed, upcoming: up, shouldPrompt: Boolean(enabled && up && up.key !== dismissed) };
+  }
+
+  function openMobileSemNotifySheet() {
+    openSheet(`
+      <h3>🔔 Semester Prep Alerts</h3>
+      <div class="m-muted" style="font-size:12.5px;margin-bottom:10px">Automatically get notified before each semester starts so you can add classes and import syllabi.</div>
+      <form id="m-sem-notif-form" style="display:flex;flex-direction:column;gap:10px">
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="enabled" ${readPref("school_sem_notify_enabled", "1") !== "0" ? "checked" : ""} /><span>Enable start-of-semester alerts</span></label>
+        <div class="m-field"><label>Days Before Term Starts</label>
+          <select class="m-select" name="days_before">${[3, 7, 14, 21, 30].map((d) => `<option value="${d}" ${readPref("school_sem_notify_days_before", "14") === String(d) ? "selected" : ""}>${d} days before</option>`).join("")}</select>
+        </div>
+        <div class="m-field"><label>Alert Time</label><input class="m-input" type="time" name="notify_time" value="${esc(readPref("school_sem_notify_time", "09:00"))}" /></div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="msnt-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">Save Alerts</button>
+        </div>
+      </form>
+    `, { skipAutoMode: true });
+    document.getElementById("msnt-cancel").onclick = closeSheet;
+    document.getElementById("m-sem-notif-form").onsubmit = (e) => {
+      e.preventDefault();
+      const f = e.target;
+      savePref("school_sem_notify_enabled", f.enabled.checked ? "1" : "0");
+      savePref("school_sem_notify_days_before", f.days_before.value);
+      savePref("school_sem_notify_time", f.notify_time.value || "09:00");
+      savePref("school_sem_notify_dismissed", "");
+      closeSheet();
+      toast(f.enabled.checked ? "Semester alerts saved ✓" : "Semester alerts disabled.");
+      render();
+    };
+  }
+
+  function openMobileSyllabusSheet() {
+    const P = window.LifeLedgerSyllabusParser;
+    if (!P) return toast("Syllabus parser not loaded.", true);
+    let parsedItems = [];
+    let cMeta = { code: "", name: "", credits: 3 };
+    let pasteText = "";
+    const draw = () => {
+      openSheet(`
+        <h3>📄 Import Syllabus</h3>
+        <div class="m-muted" style="font-size:12px;margin-bottom:8px">Upload <code>.ics</code> (Canvas/Blackboard), <code>.csv</code>, <code>.txt</code>, or <code>.md</code> — or paste text below. (For PDFs, use Desktop or paste text.)</div>
+        <input type="file" id="msyi-file" accept=".ics,.csv,.txt,.md,text/plain,text/csv,text/calendar" class="m-input" style="margin-bottom:8px" />
+        <textarea class="m-textarea" id="msyi-txt" rows="3" placeholder="Paste syllabus text or schedule…">${esc(pasteText)}</textarea>
+        <div class="m-btn-row" style="margin:8px 0">
+          <button type="button" class="m-btn sm" id="btn-msyi-parse">✨ Extract Dates</button>
+          <button type="button" class="m-btn sm" id="btn-msyi-add">+ Add Row</button>
+        </div>
+        <div class="m-grid-2" style="margin-bottom:8px">
+          <div class="m-field"><label>Code</label><input class="m-input" id="msyi-code" value="${esc(cMeta.code || "")}" placeholder="CS 101" /></div>
+          <div class="m-field"><label>Class Name</label><input class="m-input" id="msyi-name" value="${esc(cMeta.name || "")}" placeholder="Course name" /></div>
+        </div>
+        <div style="max-height:28dvh;overflow-y:auto;display:flex;flex-direction:column;gap:5px;margin-bottom:10px">
+          ${parsedItems.length ? parsedItems.map((it, i) => `<label class="m-row" style="padding:6px 4px"><input type="checkbox" class="m-row-check" data-msyi-sel="${i}" ${it.selected !== false ? "checked" : ""} /><div class="m-row-main"><div class="m-row-title">${esc(it.title)}</div><div class="m-row-sub">${esc(it.assignment_type)} • Due ${esc(it.due_date || "TBD")}</div></div></label>`).join("") : `<div class="m-muted" style="font-size:12px">No assignments extracted yet.</div>`}
+        </div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="btn-msyi-cancel">Cancel</button>
+          <button type="button" class="m-btn primary" id="btn-msyi-save">Import (${parsedItems.filter((x) => x.selected !== false).length})</button>
+        </div>
+      `, { skipAutoMode: true });
+      document.getElementById("msyi-txt").oninput = (e) => { pasteText = e.target.value; };
+      document.getElementById("msyi-code").oninput = (e) => { cMeta.code = e.target.value; };
+      document.getElementById("msyi-name").oninput = (e) => { cMeta.name = e.target.value; };
+      document.getElementById("msyi-file").onchange = (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        const fr = new FileReader();
+        fr.onload = () => {
+          pasteText = String(fr.result || "");
+          const r = P.parseSyllabus(pasteText, { default_year: new Date().getFullYear() });
+          if (r.course) cMeta = Object.assign(cMeta, r.course);
+          parsedItems = (r.items || []).map((x) => Object.assign({ selected: true }, x));
+          toast(`Extracted ${parsedItems.length} item(s) ✓`);
+          draw();
+        };
+        fr.readAsText(f);
+      };
+      document.getElementById("btn-msyi-parse").onclick = () => {
+        const r = P.parseSyllabus(pasteText, { default_year: new Date().getFullYear() });
+        if (r.course) cMeta = Object.assign(cMeta, r.course);
+        parsedItems = (r.items || []).map((x) => Object.assign({ selected: true }, x));
+        toast(`Extracted ${parsedItems.length} item(s) ✓`);
+        draw();
+      };
+      document.getElementById("btn-msyi-add").onclick = () => { parsedItems.push({ selected: true, title: "New Assignment", assignment_type: "homework", priority: "medium", due_date: todayISO() }); draw(); };
+      document.querySelectorAll("[data-msyi-sel]").forEach((cb) => { cb.onchange = () => { parsedItems[Number(cb.dataset.msyiSel)].selected = cb.checked; }; });
+      document.getElementById("btn-msyi-cancel").onclick = closeSheet;
+      document.getElementById("btn-msyi-save").onclick = async () => {
+        const sems = ensureTable("school_semesters");
+        const curSem = sems[0] || { id: nextId(sems), name: `Fall ${new Date().getFullYear()}`, term: "Fall", year: new Date().getFullYear(), status: "active" };
+        if (!sems.length) sems.push(curSem);
+        const crs = ensureTable("school_courses");
+        let cid = null;
+        const lbl = (cMeta.code || cMeta.name || "Class").trim();
+        if (cMeta.name || cMeta.code) {
+          cid = nextId(crs);
+          crs.push({ id: cid, semester_id: curSem.id, code: (cMeta.code || "").toUpperCase(), name: cMeta.name || cMeta.code, credits: Number(cMeta.credits || 3), grade: "", book_cost: 0, notes: "" });
+        }
+        const asg = ensureTable("assignments");
+        let added = 0;
+        parsedItems.filter((x) => x.selected !== false && x.title).forEach((it) => {
+          asg.push({ id: nextId(asg), semester_id: curSem.id, course_id: cid, course_label: lbl, course: lbl, title: it.title, assignment_type: it.assignment_type || "homework", priority: it.priority || "medium", due_date: it.due_date || null, due_time: it.due_time || "", status: "todo", weight_pct: it.weight_pct || null });
+          added += 1;
+        });
+        closeSheet();
+        await commitLocalEdit(`Imported ${added} assignment(s) from syllabus ✓`);
+      };
+    };
+    draw();
+  }
+
+  function openMobileSemesterWizardSheet() {
+    const yr = new Date().getFullYear();
+    const defTerm = new Date().getMonth() >= 9 || new Date().getMonth() <= 1 ? "Spring" : new Date().getMonth() <= 4 ? "Summer" : "Fall";
+    const defYr = new Date().getMonth() >= 9 ? yr + 1 : yr;
+    openSheet(`
+      <h3>🎓 Semester Setup Wizard</h3>
+      <div class="m-muted" style="font-size:12px;margin-bottom:10px">Quickly create your term, add your classes (one per line), and turn on start-of-semester alerts.</div>
+      <form id="m-swz-form" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-grid-2">
+          <div class="m-field"><label>Term</label><select class="m-select" name="term">${["Spring", "Summer", "Fall", "Winter"].map((t) => `<option value="${t}" ${defTerm === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+          <div class="m-field"><label>Year</label><input class="m-input" type="number" name="year" value="${defYr}" /></div>
+        </div>
+        <div class="m-field"><label>Start Date</label><input class="m-input" type="date" name="start_date" value="${defYr}-${defTerm === "Spring" ? "01-13" : defTerm === "Summer" ? "05-18" : "08-24"}" /></div>
+        <div class="m-field"><label>Classes (one per line, e.g. <code>CS 101 - Intro to CS</code>)</label><textarea class="m-textarea" name="classes_txt" rows="4" placeholder="CS 101 - Intro to CS\nMATH 201 - Calculus II\nENG 110 - Writing"></textarea></div>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="alerts" ${readPref("school_sem_notify_enabled", "1") !== "0" ? "checked" : ""} /><span>Auto-notify before future semesters begin</span></label>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="mswz-cancel">Cancel</button>
+          <button type="submit" class="m-btn primary">🚀 Launch Semester</button>
+        </div>
+      </form>
+    `, { skipAutoMode: true });
+    document.getElementById("mswz-cancel").onclick = closeSheet;
+    document.getElementById("m-swz-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const sems = ensureTable("school_semesters");
+      const sid = nextId(sems);
+      const tName = `${f.term.value} ${f.year.value}`;
+      sems.push({ id: sid, name: tName, term: f.term.value, year: Number(f.year.value || defYr), start_date: f.start_date.value || "", status: "active", credits: 12 });
+      const crs = ensureTable("school_courses");
+      let cCount = 0;
+      String(f.classes_txt.value || "").split("\n").map((x) => x.trim()).filter(Boolean).forEach((ln) => {
+        const parts = ln.split(/\s*[-–:]\s*/, 2);
+        crs.push({ id: nextId(crs), semester_id: sid, code: parts.length > 1 ? parts[0].toUpperCase() : "", name: parts.length > 1 ? parts[1] : parts[0], credits: 3, grade: "", book_cost: 0 });
+        cCount += 1;
+      });
+      savePref("school_sem_notify_enabled", f.alerts.checked ? "1" : "0");
+      closeSheet();
+      await commitLocalEdit(`🚀 ${tName} created with ${cCount} class(es)!`);
+    };
+  }
+
   function renderSchoolTab() {
     const classes = tbl("school_courses");
     const assigns = tbl("assignments").slice().sort((a, b) => String(a.due_date || "9999").localeCompare(String(b.due_date || "9999")));
+    const sn = getMobileSemNotifyStatus();
     return `
+      ${sn.shouldPrompt && sn.upcoming ? `
+      <div class="m-card" style="border-left:4px solid var(--blue)">
+        <div class="m-card-title"><span>🎓 ${esc(sn.upcoming.name)} ${sn.upcoming.days_until > 0 ? `in ${sn.upcoming.days_until}d` : sn.upcoming.days_until === 0 ? "starts today!" : "just started"}</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-dismiss-sem="${esc(sn.upcoming.key)}">Dismiss</button></div>
+        <div class="m-muted" style="font-size:12px">Prep your classes and import syllabi in seconds.</div>
+        <div class="m-btn-row"><button type="button" class="m-btn primary sm" id="btn-msch-wizard">🚀 Setup Wizard</button><button type="button" class="m-btn sm" id="btn-msch-alerts">⚙ Alerts</button></div>
+      </div>` : ""}
       <div class="m-card">
-        <div class="m-card-title"><span>🎓 Assignments (${assigns.filter((a) => a.status !== "completed").length} open)</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-msch-add-asg">+ Add</button></div>
-        ${assigns.slice(0, 15).map((a) => `<label class="m-row" style="cursor:pointer"><input type="checkbox" class="m-row-check" data-asg-tog="${esc(a.id)}" ${a.status === "completed" ? "checked" : ""} /><div class="m-row-main"><div class="m-row-title" style="${a.status === "completed" ? "text-decoration:line-through;opacity:.6" : ""}">${esc(a.title || "Assignment")}</div><div class="m-row-sub">${esc(a.course || "")} • Due ${esc(a.due_date || "—")}</div></div></label>`).join("") || `<div class="m-muted" style="font-size:12px">No assignments yet.</div>`}
+        <div class="m-card-title"><span>🎓 Semester Tools</span></div>
+        <div class="m-btn-row" style="flex-wrap:wrap">
+          <button type="button" class="m-btn primary sm" id="btn-msch-wizard-top">🎓 Setup Wizard</button>
+          <button type="button" class="m-btn sm" id="btn-msch-syllabus">📄 Import Syllabus</button>
+          <button type="button" class="m-btn sm" id="btn-msch-alerts-top">🔔 Alerts</button>
+        </div>
+      </div>
+      <div class="m-card">
+        <div class="m-card-title"><span>📝 Assignments (${assigns.filter((a) => a.status !== "completed").length} open)</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-msch-add-asg">+ Add</button></div>
+        ${assigns.slice(0, 15).map((a) => `<label class="m-row" style="cursor:pointer"><input type="checkbox" class="m-row-check" data-asg-tog="${esc(a.id)}" ${a.status === "completed" ? "checked" : ""} /><div class="m-row-main"><div class="m-row-title" style="${a.status === "completed" ? "text-decoration:line-through;opacity:.6" : ""}">${esc(a.title || "Assignment")}</div><div class="m-row-sub">${esc(a.course || a.course_label || "")} • Due ${esc(a.due_date || "—")}</div></div></label>`).join("") || `<div class="m-muted" style="font-size:12px">No assignments yet.</div>`}
       </div>
       <div class="m-card">
         <div class="m-card-title"><span>📚 Classes (${classes.length})</span></div>
-        ${classes.map((c) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(c.name || c.code || "Class")}</div><div class="m-row-sub">${esc(c.instructor || "")} ${c.credits ? `• ${c.credits} cr` : ""}</div></div></div>`).join("") || `<div class="m-muted" style="font-size:12px">No classes added yet (add on Desktop or via Sample Pack).</div>`}
+        ${classes.map((c) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc((c.code ? c.code + " — " : "") + (c.name || "Class"))}</div><div class="m-row-sub">${esc(c.instructor || "")} ${c.credits ? `• ${c.credits} cr` : ""}</div></div></div>`).join("") || `<div class="m-muted" style="font-size:12px">No classes added yet — tap <strong>Setup Wizard</strong> above!</div>`}
       </div>`;
   }
 
@@ -15212,6 +15412,11 @@
       if (target.closest("#btn-more-dis-tabs")) { openDisableTabsSheet(); return; }
       if (target.closest("#btn-more-people")) { openPeopleManagerSheet("disc_golf"); return; }
       if (target.closest("#btn-more-community")) { openCommunitySheet(); return; }
+      if (target.closest("#btn-msch-wizard") || target.closest("#btn-msch-wizard-top")) { openMobileSemesterWizardSheet(); return; }
+      if (target.closest("#btn-msch-syllabus")) { openMobileSyllabusSheet(); return; }
+      if (target.closest("#btn-msch-alerts") || target.closest("#btn-msch-alerts-top")) { openMobileSemNotifySheet(); return; }
+      const dSemBtn = target.closest("[data-m-dismiss-sem]");
+      if (dSemBtn) { savePref("school_sem_notify_dismissed", dSemBtn.dataset.mDismissSem || ""); toast("Alert dismissed."); render(); return; }
       if (target.closest("#btn-more-courses")) { openCourseManagerSheet(); return; }
       if (target.closest("#btn-open-dev-mode")) { openDevModeSheet(); return; }
       if (target.closest("#btn-more-sync")) { syncNow(); return; }

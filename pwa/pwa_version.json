@@ -1,6 +1,6 @@
 {
-  "pwa_version": "7.9.4",
-  "bundled_at": "2026-12-25T04:54:51+00:00",
+  "pwa_version": "7.9.5",
+  "bundled_at": "2026-12-25T05:03:00+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "about_catalog.js",
@@ -26,6 +26,7 @@
     "starter.js",
     "styles.css",
     "sw.js",
+    "syllabus_parser.js",
     "sync_crypto.js",
     "vault_crypto.js",
     "workout_plans_mobile.js",
