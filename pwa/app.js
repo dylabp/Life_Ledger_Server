@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.9.0";
+  const PWA_VERSION = "7.9.1";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -6165,22 +6165,24 @@
           const lateLabel = lateMins >= 60 ? `${Math.floor(lateMins / 60)}h ${lateMins % 60}m` : `${lateMins}m`;
           const picked = await new Promise((resolve) => {
             openSheet(`
-              <h3>💊 Taken Later Than Scheduled?</h3>
+              <h3>💊 When Did You Take It?</h3>
               <div class="m-muted" style="font-size:13px;line-height:1.45;margin-bottom:10px">
                 <strong>${esc(med.name)}</strong> was scheduled for <strong>${esc(fmtSlotTime(slotHHMM))}</strong> (${lateLabel} ago).
-                Did you actually take it at a later (or different) time?
+                Choose the time to log:
               </div>
               <div style="display:flex;flex-direction:column;gap:8px">
-                <button type="button" class="m-btn primary" id="mmed-late-yes">Yes — Enter Actual Time</button>
-                <button type="button" class="m-btn" id="mmed-late-now">No — Log Current Time (${esc(fmtSlotTime(nowHHMM))})</button>
-                <button type="button" class="m-btn" id="mmed-late-ontime">Log On Time (${esc(fmtSlotTime(slotHHMM))})</button>
+                <button type="button" class="m-btn primary" id="mmed-late-now">Log Now (${esc(fmtSlotTime(nowHHMM))})</button>
+                <button type="button" class="m-btn" id="mmed-late-ontime">Log Scheduled Time (${esc(fmtSlotTime(slotHHMM))})</button>
+                <button type="button" class="m-btn" id="mmed-late-yes">Pick a Different Time…</button>
               </div>
               <div id="mmed-late-picker" class="hidden" style="border-top:1px solid var(--border-subtle);margin-top:12px;padding-top:12px;display:flex;flex-direction:column;gap:8px">
                 <div class="m-field"><label>Actual time taken</label><input type="time" class="m-input" id="mmed-late-time-inp" value="${nowHHMM}" /></div>
                 <div class="m-btn-row">
-                  <button type="button" class="m-btn" id="mmed-late-cancel">Cancel</button>
-                  <button type="button" class="m-btn primary" id="mmed-late-save">Save Time</button>
+                  <button type="button" class="m-btn primary" id="mmed-late-save">Log Selected Time</button>
                 </div>
+              </div>
+              <div style="border-top:1px solid var(--border-subtle);margin-top:12px;padding-top:10px">
+                <button type="button" class="m-btn" id="mmed-late-cancel">Cancel — Don't Log Yet</button>
               </div>
             `, { skipAutoMode: true });
             const finish = (val) => { closeSheet(); resolve(val); };
