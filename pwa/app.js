@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.4.0";
+  const PWA_VERSION = "7.4.1";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4633,6 +4633,66 @@
     }
   }
 
+  let _mCiSaveTimer = null;
+  function savePartialMobileCheckin(td, patch, opts = {}) {
+    const dStr = td || todayISO();
+    const wKeys = ["sleep_hours", "water_oz", "steps", "weight", "mood"];
+    let touched = false;
+    if (wKeys.some((k) => Object.prototype.hasOwnProperty.call(patch, k))) {
+      const wTbl = ensureTable("wellness_daily");
+      let w = wTbl.find((x) => x.date === dStr);
+      if (!w) { w = { id: nextId(wTbl), date: dStr }; wTbl.push(w); }
+      wKeys.forEach((k) => {
+        if (!Object.prototype.hasOwnProperty.call(patch, k)) return;
+        const v = patch[k];
+        if (v !== "" && v !== null && v !== undefined && Number.isFinite(Number(v))) {
+          w[k] = Number(v);
+          touched = true;
+        }
+      });
+      if (Object.prototype.hasOwnProperty.call(patch, "notes")) {
+        w.notes = String(patch.notes || "").trim();
+        touched = true;
+      }
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(patch, "notes") ||
+      Object.prototype.hasOwnProperty.call(patch, "actual_shift_hours") ||
+      Object.keys(patch).some((k) => k.startsWith("custom_"))
+    ) {
+      const cTbl = ensureTable("daily_checkins");
+      let c = cTbl.find((x) => x.date === dStr);
+      if (!c) { c = { id: nextId(cTbl), date: dStr }; cTbl.push(c); }
+      if (Object.prototype.hasOwnProperty.call(patch, "notes")) {
+        c.notes = String(patch.notes || "").trim();
+        touched = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, "actual_shift_hours")) {
+        const hv = patch.actual_shift_hours;
+        if (hv !== "" && hv !== null && hv !== undefined && Number.isFinite(Number(hv))) {
+          c.actual_shift_hours = Number(hv);
+          touched = true;
+        }
+      }
+      Object.keys(patch).forEach((k) => {
+        if (k.startsWith("custom_")) { c[k] = patch[k] ? 1 : 0; touched = true; }
+      });
+    }
+    if (!touched) return false;
+    state.dirty = true;
+    saveEncryptedLocalSnapshot().catch(() => {});
+    if (opts.statusEl) {
+      const sl = patch.sleep_hours;
+      opts.statusEl.className = "m-pill green";
+      opts.statusEl.textContent = (sl !== undefined && sl !== "" && Number.isFinite(Number(sl))) ? `Saved ✓ (${Number(sl)}h)` : "Saved ✓";
+    }
+    if (navigator.onLine && state.syncState !== "quota" && state.auth && state.auth.token && !state.simMode) {
+      clearTimeout(_mCiSaveTimer);
+      _mCiSaveTimer = setTimeout(() => { pushLocalToServer({ silent: true }).catch(() => {}); }, 900);
+    }
+    return true;
+  }
+
   function openCheckinSheet() {
     const td = todayISO();
     const curW = tbl("wellness_daily").find((w) => w.date === td) || {};
@@ -4692,15 +4752,46 @@
         </div>
       </form>
     `);
+    const _ciSheetForm = document.getElementById("m-ci-form");
+    let _ciSheetTimer = null;
+    const _flushCiSheet = () => {
+      if (!_ciSheetForm) return;
+      const patch = {};
+      if (_ciSheetForm.sleep_hours && _ciSheetForm.sleep_hours.value !== "") patch.sleep_hours = _ciSheetForm.sleep_hours.value;
+      if (_ciSheetForm.water_oz && _ciSheetForm.water_oz.value !== "") patch.water_oz = _ciSheetForm.water_oz.value;
+      if (_ciSheetForm.steps && _ciSheetForm.steps.value !== "") patch.steps = _ciSheetForm.steps.value;
+      if (_ciSheetForm.weight && _ciSheetForm.weight.value !== "") patch.weight = _ciSheetForm.weight.value;
+      if (_ciSheetForm.mood && _ciSheetForm.mood.value !== "") patch.mood = _ciSheetForm.mood.value;
+      if (_ciSheetForm.actual_hours && _ciSheetForm.actual_hours.value !== "") patch.actual_shift_hours = _ciSheetForm.actual_hours.value;
+      if (_ciSheetForm.notes && _ciSheetForm.notes.value.trim()) patch.notes = _ciSheetForm.notes.value.trim();
+      _ciSheetForm.querySelectorAll('input[name^="ci_custom_"]').forEach((cb) => {
+        if (cb.checked) patch["custom_" + cb.name.replace("ci_custom_", "")] = 1;
+      });
+      if (Object.keys(patch).length) savePartialMobileCheckin(td, patch);
+    };
+    if (_ciSheetForm) {
+      _ciSheetForm.addEventListener("input", () => {
+        clearTimeout(_ciSheetTimer);
+        _ciSheetTimer = setTimeout(_flushCiSheet, 550);
+      });
+      _ciSheetForm.addEventListener("change", _flushCiSheet);
+      const xBtn = document.getElementById("m-sheet-x-close");
+      if (xBtn) xBtn.onclick = () => { clearTimeout(_ciSheetTimer); _flushCiSheet(); closeSheet(); };
+      const host = document.getElementById("m-modal-host");
+      if (host) host.onclick = (ev) => { if (ev.target === host) { clearTimeout(_ciSheetTimer); _flushCiSheet(); closeSheet(); } };
+    }
     document.getElementById("mci-cancel").onclick = closeSheet;
     document.querySelectorAll("[data-ci-med]").forEach((btn) => {
       btn.onclick = async () => {
+        clearTimeout(_ciSheetTimer);
+        _flushCiSheet();
         const [mid, st, slot] = btn.dataset.ciMed.split("|");
         await logMedDose(mid, st, slot || "");
         openCheckinSheet();
       };
     });
-    document.getElementById("m-ci-form").onsubmit = async (e) => {
+    _ciSheetForm.onsubmit = async (e) => {
+      clearTimeout(_ciSheetTimer);
       e.preventDefault();
       const f = e.target;
       const wTbl = ensureTable("wellness_daily");
@@ -8471,6 +8562,23 @@
         ${chips.length ? `<div class="m-ci-chips">${chips.map(([id, lbl, ok]) => `<button type="button" class="m-ci-jump ${ok ? "done" : ""}" data-ci-jump="${id}">${lbl}</button>`).join("")}</div>` : ""}
       </div>
 
+      ${fields.has("sleep") ? `
+        <div class="m-card m-ci-sec" id="ci-sec-sleep" style="border-left:4px solid var(--purple,#a78bfa)">
+          <div class="m-card-title">
+            <span>🌙 ${isAfternoonOrEve || sched === "evening" ? "Previous Night's Sleep" : "Last Night's Sleep"}</span>
+            <span id="m-ci-sleep-status" class="m-pill ${!sleepMissing ? "green" : "neutral"}" style="font-size:10.5px">${!sleepMissing ? `Saved ✓ (${esc(curW.sleep_hours)}h)` : "Not logged"}</span>
+          </div>
+          <div class="m-row-sub" style="font-size:11.5px;margin-top:-4px">Saved separately as soon as you enter it — no need to finish the rest of Check-In first.</div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
+            <input class="m-input" type="number" step="0.1" min="0" max="24" id="m-ci-sleep-quick" inputmode="decimal" value="${esc(curW.sleep_hours ?? "")}" placeholder="Hours slept (e.g. 7.5)" style="flex:1" />
+            <button type="button" class="m-btn primary sm" id="btn-ci-sleep-save" style="flex-shrink:0">Save</button>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+            <button type="button" class="m-chip" data-more-sub="shortcuts" style="font-size:11px">🍎 Apple Health Sleep Sync (Shortcuts)</button>
+          </div>
+        </div>
+      ` : ""}
+
       ${dueMeds.length ? `
         <div class="m-card m-ci-sec" id="ci-sec-meds" style="border-left:4px solid #f43f5e">
           <div class="m-card-title"><span>💊 Medications Due (${medDone}/${medTot})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="meds">All ›</button></div>
@@ -8596,12 +8704,8 @@
           <span class="m-pill ${ciDone ? "green" : "neutral"}" style="font-size:10.5px">${ciDone ? (vitSummary || "Saved ✓") : "Open"}</span>
         </summary>
         <form id="m-ci-tab-form" style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
-          ${isAfternoonOrEve && sleepMissing && fields.has("sleep") ? `<div class="m-muted" style="font-size:11.5px">Enter <strong>last night's</strong> hours slept below.</div>` : ""}
           ${customPrompts.length ? `<div class="m-field"><label>Custom Prompts</label><div style="display:flex;flex-direction:column;gap:4px">${customPrompts.map((p, i) => `<label class="m-toggle-row" style="padding:5px 8px"><input type="checkbox" class="m-row-check" name="ci_custom_${i}" ${curC["custom_" + i] ? "checked" : ""} /><span>${esc(p)}</span></label>`).join("")}</div></div>` : ""}
-          ${(fields.has("sleep") || fields.has("water")) ? `<div class="m-grid-2">
-            ${fields.has("sleep") ? `<div class="m-field"><label>${esc(sleepLabel)}</label><input class="m-input" type="number" step="0.1" name="sleep_hours" value="${esc(curW.sleep_hours ?? "")}" placeholder="7.5" /></div>` : ""}
-            ${fields.has("water") ? `<div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(curW.water_oz ?? "")}" placeholder="64" /></div>` : ""}
-          </div>` : ""}
+          ${fields.has("water") ? `<div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(curW.water_oz ?? "")}" placeholder="64" /></div>` : ""}
           ${(fields.has("steps") || fields.has("weight") || fields.has("mood")) ? `<div class="m-grid-3">
             ${fields.has("steps") ? `<div class="m-field"><label>Steps</label><input class="m-input" type="number" name="steps" value="${esc(curW.steps ?? "")}" placeholder="8000" /></div>` : ""}
             ${fields.has("weight") ? `<div class="m-field"><label>Weight</label><input class="m-input" type="number" step="0.1" name="weight" value="${esc(curW.weight ?? "")}" placeholder="lbs" /></div>` : ""}
@@ -15432,6 +15536,58 @@
           render();
         }
       }, 150);
+    });
+    document.addEventListener("input", (e) => {
+      const t = e.target;
+      if (!t) return;
+      if (t.id === "m-ci-sleep-quick") {
+        const stEl = document.getElementById("m-ci-sleep-status");
+        if (stEl) { stEl.className = "m-pill amber"; stEl.textContent = "Saving…"; }
+        clearTimeout(state._mSleepInpTimer);
+        state._mSleepInpTimer = setTimeout(() => {
+          if (t.value !== "") savePartialMobileCheckin(todayISO(), { sleep_hours: t.value }, { statusEl: stEl });
+        }, 450);
+        return;
+      }
+      const f = t.closest && t.closest("#m-ci-tab-form");
+      if (f && t.name) {
+        clearTimeout(state._mCiTabTimer);
+        state._mCiTabTimer = setTimeout(() => {
+          const patch = {};
+          if (t.name.startsWith("ci_custom_")) patch["custom_" + t.name.replace("ci_custom_", "")] = t.checked ? 1 : 0;
+          else if (t.name === "actual_hours") patch.actual_shift_hours = t.value;
+          else patch[t.name] = t.value;
+          savePartialMobileCheckin(todayISO(), patch);
+        }, 550);
+      }
+    });
+    document.addEventListener("change", (e) => {
+      const t = e.target;
+      if (!t) return;
+      if (t.id === "m-ci-sleep-quick") {
+        clearTimeout(state._mSleepInpTimer);
+        if (t.value !== "") savePartialMobileCheckin(todayISO(), { sleep_hours: t.value }, { statusEl: document.getElementById("m-ci-sleep-status") });
+        return;
+      }
+      const f = t.closest && t.closest("#m-ci-tab-form");
+      if (f && t.name) {
+        clearTimeout(state._mCiTabTimer);
+        const patch = {};
+        if (t.name.startsWith("ci_custom_")) patch["custom_" + t.name.replace("ci_custom_", "")] = t.checked ? 1 : 0;
+        else if (t.name === "actual_hours") patch.actual_shift_hours = t.value;
+        else patch[t.name] = t.value;
+        savePartialMobileCheckin(todayISO(), patch);
+      }
+    });
+    document.addEventListener("click", (e) => {
+      if (e.target && e.target.closest && e.target.closest("#btn-ci-sleep-save")) {
+        const inp = document.getElementById("m-ci-sleep-quick");
+        const stEl = document.getElementById("m-ci-sleep-status");
+        if (!inp || inp.value === "") return toast("Enter hours slept first.", true);
+        clearTimeout(state._mSleepInpTimer);
+        savePartialMobileCheckin(todayISO(), { sleep_hours: inp.value }, { statusEl: stEl });
+        toast(`Saved sleep (${Number(inp.value)}h) ✓`);
+      }
     });
     document.addEventListener("submit", (e) => {
       const form = e.target;
