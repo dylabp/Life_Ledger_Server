@@ -3141,3 +3141,32 @@ html[data-theme="mono_pro"][data-mode="light"] {
   font-weight: 800;
   cursor: pointer;
 }
+
+/* ---- v7.2.1: Universal Mobile Sheet Basic / Advanced / + (All Fields) Bar ---- */
+.m-sheet-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 8px;
+  flex-wrap: wrap;
+}
+.m-sheet-mode-hint {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+form.m-mode-basic .m-adv-only,
+form.m-mode-basic .m-field-opt {
+  display: none !important;
+}
+form.m-mode-all .m-adv-only,
+form.m-mode-all .m-field-opt,
+form.m-mode-all .m-field,
+form.m-mode-all .m-field.hidden,
+form.m-mode-all [data-mv-f],
+form.m-mode-all [data-fp-field],
+form.m-mode-all [data-vault-field],
+form.m-mode-all [data-acc-field],
+form.m-mode-all [data-tx-field] {
+  display: flex !important;
+}

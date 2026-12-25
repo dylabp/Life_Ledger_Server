@@ -126,20 +126,26 @@
       down_payment: "", trade_in_value: "", loan_term_months: 60, linked_account_ids: "[]", auto_sync_balances: 1,
     };
     const linkedSet = new Set(C.parseAccountIds(p.linked_account_ids));
-    let isAdv = p.depth_mode === "advanced";
+    let formMode = p.depth_mode === "advanced" ? "advanced" : "basic";
     const accounts = tbl("accounts").filter((a) => Number(a.is_active) !== 0);
 
     const drawSheet = () => {
-      const showDown = p.plan_type === "car_purchase" || p.plan_type === "home_purchase";
-      const showCar = p.plan_type === "car_purchase";
-      const showDebt = p.plan_type === "debt_payoff";
+      const isAll = formMode === "all";
+      const isAdv = formMode === "advanced" || isAll;
+      const showDown = isAll || p.plan_type === "car_purchase" || p.plan_type === "home_purchase";
+      const showCar = isAll || p.plan_type === "car_purchase";
+      const showDebt = isAll || p.plan_type === "debt_payoff";
+      const showLoan = isAll || showCar || p.plan_type === "school_financing" || p.plan_type === "home_purchase";
+      const showInfl = isAll || p.plan_type !== "car_purchase";
       openSheet(`
         <h3>${existing ? "Edit Financial Plan" : "New Financial Plan"}</h3>
-        <div class="m-seg-row" style="margin-bottom:8px">
-          <button type="button" id="m-fp-basic" class="${!isAdv ? "active" : ""}">Basic</button>
-          <button type="button" id="m-fp-adv" class="${isAdv ? "active" : ""}">Advanced</button>
+        <div class="m-seg-row" style="margin-bottom:4px">
+          <button type="button" id="m-fp-basic" class="${formMode === "basic" ? "active" : ""}">Basic</button>
+          <button type="button" id="m-fp-adv" class="${formMode === "advanced" ? "active" : ""}">Advanced</button>
+          <button type="button" id="m-fp-all" class="${formMode === "all" ? "active" : ""}" title="Show every field regardless of plan type">+</button>
         </div>
-        <form id="m-fp-form" style="display:flex;flex-direction:column;gap:9px;max-height:64dvh;overflow-y:auto">
+        <div class="m-muted" style="font-size:10.5px;margin-bottom:6px">${isAll ? "All fields open (ignoring plan type)" : isAdv ? "Type-smart advanced fields" : "Quick setup — tap Advanced or + for more"}</div>
+        <form id="m-fp-form" style="display:flex;flex-direction:column;gap:9px;max-height:62dvh;overflow-y:auto">
           <div class="m-field"><label>Plan Type</label>
             <select class="m-select" name="plan_type" id="m-fp-type">
               ${C.PLAN_TYPES.map((t) => `<option value="${t.id}" ${p.plan_type === t.id ? "selected" : ""}>${t.icon} ${esc(t.label)}</option>`).join("")}
@@ -147,40 +153,50 @@
           </div>
           <div class="m-field"><label>Name</label><input class="m-input" name="name" value="${esc(p.name)}" placeholder="e.g. Debt Free 2028" required /></div>
           <div class="m-grid-2">
-            <div class="m-field"><label>${showCar ? "Car Price ($)" : "Target ($)"}</label><input class="m-input" type="number" step="0.01" name="target_amount" value="${p.target_amount ?? ""}" /></div>
-            <div class="m-field"><label>${showDebt ? "Extra/Mo ($)" : "Monthly ($)"}</label><input class="m-input" type="number" step="0.01" name="monthly_contribution" value="${p.monthly_contribution ?? ""}" /></div>
+            <div class="m-field"><label>${p.plan_type === "car_purchase" ? "Car Price ($)" : "Target ($)"}</label><input class="m-input" type="number" step="0.01" name="target_amount" value="${p.target_amount ?? ""}" /></div>
+            <div class="m-field"><label>${p.plan_type === "debt_payoff" ? "Extra/Mo ($)" : "Monthly ($)"}</label><input class="m-input" type="number" step="0.01" name="monthly_contribution" value="${p.monthly_contribution ?? ""}" /></div>
           </div>
           <div class="m-grid-2">
-            <div class="m-field"><label>${showDown ? "Down Saved ($)" : "Starting ($)"}</label><input class="m-input" type="number" step="0.01" name="starting_amount" value="${p.starting_amount ?? ""}" /></div>
+            <div class="m-field"><label>${p.plan_type === "car_purchase" || p.plan_type === "home_purchase" ? "Down Saved ($)" : "Starting ($)"}</label><input class="m-input" type="number" step="0.01" name="starting_amount" value="${p.starting_amount ?? ""}" /></div>
             <div class="m-field"><label>Months</label><input class="m-input" type="number" min="1" max="480" name="horizon_months" value="${p.horizon_months || 36}" /></div>
           </div>
-          ${showDebt ? `<div class="m-field"><label>Strategy</label><select class="m-select" name="payoff_strategy"><option value="avalanche" ${p.payoff_strategy !== "snowball" ? "selected" : ""}>Avalanche (Highest APR first)</option><option value="snowball" ${p.payoff_strategy === "snowball" ? "selected" : ""}>Snowball (Smallest balance first)</option></select></div>` : ""}
+          ${showDebt ? `<div class="m-field"><label>Payoff Strategy</label><select class="m-select" name="payoff_strategy"><option value="avalanche" ${p.payoff_strategy !== "snowball" ? "selected" : ""}>Avalanche (Highest APR first)</option><option value="snowball" ${p.payoff_strategy === "snowball" ? "selected" : ""}>Snowball (Smallest balance first)</option></select></div>` : ""}
           ${showDown ? `<div class="m-field"><label>Down Payment ($)</label><input class="m-input" type="number" step="0.01" name="down_payment" value="${p.down_payment ?? ""}" /></div>` : ""}
-          ${showCar ? `<div class="m-field"><label>Trade-In ($)</label><input class="m-input" type="number" step="0.01" name="trade_in_value" value="${p.trade_in_value ?? ""}" /></div>` : ""}
+          ${showCar ? `<div class="m-field"><label>Trade-In Value ($)</label><input class="m-input" type="number" step="0.01" name="trade_in_value" value="${p.trade_in_value ?? ""}" /></div>` : ""}
           ${isAdv ? `
             <div class="m-grid-2">
               <div class="m-field"><label>APR / APY (%)</label><input class="m-input" type="number" step="0.01" name="apr_pct" value="${p.apr_pct ?? 0}" /></div>
-              <div class="m-field"><label>${showCar ? "Tax & Fees (%)" : "Inflation (%)"}</label><input class="m-input" type="number" step="0.1" name="${showCar ? "tax_fees_pct" : "inflation_pct"}" value="${showCar ? (p.tax_fees_pct ?? 7) : (p.inflation_pct ?? 0)}" /></div>
+              ${showLoan ? `<div class="m-field"><label>Loan Term (mo)</label><input class="m-input" type="number" min="12" max="480" name="loan_term_months" value="${p.loan_term_months || 60}" /></div>` : `<div></div>`}
+            </div>
+            <div class="m-grid-2">
+              ${showCar ? `<div class="m-field"><label>Tax &amp; Fees (%)</label><input class="m-input" type="number" step="0.1" name="tax_fees_pct" value="${p.tax_fees_pct ?? 7}" /></div>` : ""}
+              ${showInfl ? `<div class="m-field"><label>Inflation (%)</label><input class="m-input" type="number" step="0.1" name="inflation_pct" value="${p.inflation_pct ?? 0}" /></div>` : ""}
+            </div>
+            <div class="m-grid-2">
+              <div class="m-field"><label>Status</label><select class="m-select" name="status"><option value="active" ${p.status === "active" ? "selected" : ""}>Active</option><option value="draft" ${p.status === "draft" ? "selected" : ""}>Draft</option><option value="paused" ${p.status === "paused" ? "selected" : ""}>Paused</option><option value="completed" ${p.status === "completed" ? "selected" : ""}>Completed</option></select></div>
+              <div class="m-field"><label>Target Date</label><input class="m-input" type="date" name="target_date" value="${esc(p.target_date || "")}" /></div>
             </div>
             ${accounts.length ? `<div class="m-field"><label>Link Live Synced Accounts</label><div class="m-chip-bar" style="flex-wrap:wrap;overflow:visible">${accounts.map((a) => `<label class="m-chip"><input type="checkbox" data-m-fp-acc="${a.id}" ${linkedSet.has(String(a.id)) ? "checked" : ""} /> ${esc(a.name)}</label>`).join("")}</div></div>` : ""}
+            <div class="m-field"><label>Notes / Strategy</label><textarea class="m-textarea" name="notes" rows="2" placeholder="Rules, target triggers...">${esc(p.notes || "")}</textarea></div>
           ` : ""}
           <div class="m-btn-row">
             <button type="button" class="m-btn" id="m-fp-cancel">Cancel</button>
             <button type="submit" class="m-btn primary">${existing ? "Save" : "Create"}</button>
           </div>
-        </form>`);
+        </form>`, { skipAutoMode: true });
       const syncTmp = () => {
         const f = document.getElementById("m-fp-form");
         if (!f) return;
         new FormData(f).forEach((v, k) => { p[k] = v; });
-        p.depth_mode = isAdv ? "advanced" : "basic";
+        p.depth_mode = formMode === "basic" ? "basic" : "advanced";
         if (f.querySelector("[data-m-fp-acc]")) {
           linkedSet.clear();
           f.querySelectorAll("[data-m-fp-acc]:checked").forEach((c) => linkedSet.add(String(c.dataset.mFpAcc)));
         }
       };
-      document.getElementById("m-fp-basic").onclick = () => { syncTmp(); isAdv = false; drawSheet(); };
-      document.getElementById("m-fp-adv").onclick = () => { syncTmp(); isAdv = true; drawSheet(); };
+      document.getElementById("m-fp-basic").onclick = () => { syncTmp(); formMode = "basic"; drawSheet(); };
+      document.getElementById("m-fp-adv").onclick = () => { syncTmp(); formMode = "advanced"; drawSheet(); };
+      document.getElementById("m-fp-all").onclick = () => { syncTmp(); formMode = "all"; drawSheet(); };
       document.getElementById("m-fp-type").onchange = () => { syncTmp(); drawSheet(); };
       document.getElementById("m-fp-cancel").onclick = closeSheet;
       document.getElementById("m-fp-form").onsubmit = async (ev) => {
@@ -192,10 +208,11 @@
           ...(existing || {}),
           name: String(p.name || "").trim(),
           plan_type: p.plan_type,
-          depth_mode: isAdv ? "advanced" : "basic",
+          depth_mode: formMode === "basic" ? "basic" : "advanced",
           status: p.status || "active",
           horizon_months: Math.max(1, Number(p.horizon_months || 36)),
           start_date: p.start_date || new Date().toISOString().slice(0, 10),
+          target_date: p.target_date || "",
           target_amount: Math.max(0, Number(p.target_amount || 0)),
           starting_amount: Math.max(0, Number(p.starting_amount || 0)),
           monthly_contribution: Math.max(0, Number(p.monthly_contribution || 0)),
@@ -207,6 +224,7 @@
           trade_in_value: Math.max(0, Number(p.trade_in_value || 0)),
           loan_term_months: Math.max(12, Number(p.loan_term_months || 60)),
           linked_account_ids: JSON.stringify(Array.from(linkedSet).map(Number)),
+          notes: String(p.notes || "").trim(),
           auto_sync_balances: 1,
           color_hex: tM.color,
           icon: tM.icon,

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.2.0";
+  const PWA_VERSION = "7.2.1";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1059,7 +1059,7 @@
   document.addEventListener("change", (e) => { const f = e.target && e.target.closest && e.target.closest("#m-modal-host form"); if (f) _saveMDraft(f); }, true);
   document.addEventListener("submit", (e) => { const f = e.target && e.target.closest && e.target.closest("#m-modal-host form"); if (f && f.id) _lastMSheetSubmit = { id: f.id, ts: Date.now() }; }, true);
 
-  function openSheet(html) {
+  function openSheet(html, opts = {}) {
     const host = document.getElementById("m-modal-host");
     if (!host) return;
     host.innerHTML = `<div class="m-sheet" role="dialog" aria-modal="true"><div class="m-sheet-close-bar"><button type="button" class="m-sheet-x" id="m-sheet-x-close" aria-label="Close">×</button></div>${html}</div>`;
@@ -1068,6 +1068,39 @@
     if (xBtn) xBtn.onclick = closeSheet;
     host.onclick = (e) => { if (e.target === host) closeSheet(); };
     const sForm = host.querySelector("form");
+    // Universal Basic / Advanced / + (All Fields) toggle on every add/edit sheet form
+    if (sForm && !opts.skipAutoMode && !host.querySelector("#m-fp-basic") && !host.querySelector("#mv-safe-all-tog")) {
+      const mFields = Array.from(sForm.querySelectorAll(".m-field"));
+      const hasAdv = Boolean(sForm.querySelector(".m-adv-only, [data-mv-f], [data-fp-field], [data-vault-field], [data-acc-field], [data-tx-field]"));
+      if (hasAdv || mFields.length >= 4) {
+        if (!hasAdv) {
+          let kept = 0;
+          mFields.forEach((el) => {
+            if (el.querySelector("[required]") || kept < 3) kept++;
+            else el.classList.add("m-field-opt");
+          });
+        }
+        const bar = document.createElement("div");
+        bar.className = "m-sheet-mode-bar";
+        bar.innerHTML = `<div class="m-seg-row" style="min-width:190px">
+          <button type="button" data-m-sheet-mode="basic">Basic</button>
+          <button type="button" data-m-sheet-mode="advanced">Advanced</button>
+          <button type="button" data-m-sheet-mode="all" title="Show every field regardless of type">+</button>
+        </div><span class="m-sheet-mode-hint"></span>`;
+        sForm.parentNode.insertBefore(bar, sForm);
+        const applyMMode = (m) => {
+          sForm.dataset.sheetMode = m;
+          sForm.classList.toggle("m-mode-basic", m === "basic");
+          sForm.classList.toggle("m-mode-all", m === "all");
+          bar.querySelectorAll("[data-m-sheet-mode]").forEach((b) => b.classList.toggle("active", b.dataset.mSheetMode === m));
+          bar.querySelector(".m-sheet-mode-hint").textContent =
+            m === "all" ? "All fields open (ignoring type)" : m === "basic" ? "Essential fields" : "Type-smart advanced";
+          sForm.dispatchEvent(new CustomEvent("ll-sheet-mode", { detail: { mode: m } }));
+        };
+        bar.querySelectorAll("[data-m-sheet-mode]").forEach((b) => { b.onclick = () => applyMMode(b.dataset.mSheetMode); });
+        applyMMode(state.mode === "basic" || state.mode === "simple" ? "basic" : "advanced");
+      }
+    }
     if (sForm) queueMicrotask(() => { if (document.body.contains(sForm)) _restoreMDraft(sForm); });
   }
 
