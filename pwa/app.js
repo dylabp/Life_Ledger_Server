@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.3.2";
+  const PWA_VERSION = "7.3.3";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5840,16 +5840,78 @@
     await commitLocalEdit(checked ? "Routine completed! 🎉" : "Routine unchecked");
   }
 
-  async function logMedDose(medId, status, slot = "") {
+  async function logMedDose(medId, status, slot = "", customTime = null) {
     const med = tbl("medications").find((m) => String(m.id) === String(medId));
     if (!med) return;
     const logs = ensureTable("medication_logs");
     const td = todayISO();
     const now = new Date();
-    const logTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-    const iso = now.toISOString();
+    const nowHHMM = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     const slots = getMedSlots(med);
     const normSlot = slot ? (slot === "prn" ? "prn" : (normSlotTime(slot) || slot)) : (slots[0] || "");
+
+    // If marking a scheduled dose taken 45+ min after its scheduled slot, ask if taken at a different time
+    if (status === "taken" && customTime === null) {
+      const slotM = String(normSlot || "").match(/^(\d{1,2}):(\d{2})$/);
+      if (slotM) {
+        const slotHHMM = `${String(slotM[1]).padStart(2, "0")}:${slotM[2]}`;
+        const lateMins = (now.getHours() * 60 + now.getMinutes()) - (Number(slotM[1]) * 60 + Number(slotM[2]));
+        if (lateMins >= 45) {
+          const lateLabel = lateMins >= 60 ? `${Math.floor(lateMins / 60)}h ${lateMins % 60}m` : `${lateMins}m`;
+          const picked = await new Promise((resolve) => {
+            openSheet(`
+              <h3>💊 Taken Later Than Scheduled?</h3>
+              <div class="m-muted" style="font-size:13px;line-height:1.45;margin-bottom:10px">
+                <strong>${esc(med.name)}</strong> was scheduled for <strong>${esc(fmtSlotTime(slotHHMM))}</strong> (${lateLabel} ago).
+                Did you actually take it at a later (or different) time?
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px">
+                <button type="button" class="m-btn primary" id="mmed-late-yes">Yes — Enter Actual Time</button>
+                <button type="button" class="m-btn" id="mmed-late-now">No — Log Current Time (${esc(fmtSlotTime(nowHHMM))})</button>
+                <button type="button" class="m-btn" id="mmed-late-ontime">Log On Time (${esc(fmtSlotTime(slotHHMM))})</button>
+              </div>
+              <div id="mmed-late-picker" class="hidden" style="border-top:1px solid var(--border-subtle);margin-top:12px;padding-top:12px;display:flex;flex-direction:column;gap:8px">
+                <div class="m-field"><label>Actual time taken</label><input type="time" class="m-input" id="mmed-late-time-inp" value="${nowHHMM}" /></div>
+                <div class="m-btn-row">
+                  <button type="button" class="m-btn" id="mmed-late-cancel">Cancel</button>
+                  <button type="button" class="m-btn primary" id="mmed-late-save">Save Time</button>
+                </div>
+              </div>
+            `, { skipAutoMode: true });
+            const finish = (val) => { closeSheet(); resolve(val); };
+            const xBtn = document.getElementById("m-sheet-x-close");
+            if (xBtn) xBtn.onclick = () => finish("__cancel__");
+            const host = document.getElementById("m-modal-host");
+            if (host) host.onclick = (e) => { if (e.target === host) finish("__cancel__"); };
+            document.getElementById("mmed-late-yes").onclick = () => {
+              const pkr = document.getElementById("mmed-late-picker");
+              if (pkr) pkr.classList.remove("hidden");
+              document.getElementById("mmed-late-time-inp")?.focus();
+            };
+            document.getElementById("mmed-late-now").onclick = () => finish(nowHHMM);
+            document.getElementById("mmed-late-ontime").onclick = () => finish(slotHHMM);
+            document.getElementById("mmed-late-cancel").onclick = () => finish("__cancel__");
+            document.getElementById("mmed-late-save").onclick = () => {
+              const val = (document.getElementById("mmed-late-time-inp")?.value || "").trim();
+              if (!val) return toast("Please enter the time you took it.", true);
+              finish(val);
+            };
+          });
+          if (!picked || picked === "__cancel__") return;
+          customTime = picked;
+        }
+      }
+    }
+
+    const logTime = (customTime && /^\d{1,2}:\d{2}$/.test(customTime))
+      ? customTime.padStart(5, "0")
+      : nowHHMM;
+    let takenDate = now;
+    if (customTime && /^\d{1,2}:\d{2}$/.test(customTime)) {
+      const [ch, cm] = customTime.split(":").map(Number);
+      takenDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), ch, cm, 0, 0);
+    }
+    const iso = takenDate.toISOString();
 
     const adjustSupply = (delta) => {
       if (med.pills_remaining == null || med.pills_remaining === "") return;
@@ -5913,7 +5975,8 @@
       if (status === "taken") adjustSupply(-1);
     }
     const label = normSlot ? ` (${fmtSlotTime(normSlot)})` : "";
-    await commitLocalEdit(status === "taken" ? `Took ${med.name}${label} 💊` : `Skipped ${med.name}${label}`);
+    const timeNote = (status === "taken" && customTime) ? ` at ${fmtSlotTime(logTime)}` : "";
+    await commitLocalEdit(status === "taken" ? `Took ${med.name}${label}${timeNote} 💊` : `Skipped ${med.name}${label}`);
   }
 
   function advanceBillingDate(dateStr, freq) {
