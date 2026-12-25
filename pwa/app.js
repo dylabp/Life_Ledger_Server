@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.9.7";
+  const PWA_VERSION = "7.9.8";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2689,7 +2689,7 @@
   }
   function isDevShowAllFormFields() { return _readDevFlag("dev_show_all_form_fields", false); }
   function isDevSyncOverwriteManual() { return _readDevFlag("dev_sync_allow_overwrite_manual", false); }
-  function isDevMobileMailEnabled() { return _readDevFlag("dev_mobile_mail_enabled", false); }
+  function isDevMobileMailEnabled() { return true; }
   function isDevCreditHelperEnabled() { return _readDevFlag("dev_credit_sync_helper_enabled", false); }
   function isDevEverythingTabEnabled() { return _readDevFlag("dev_everything_tab_enabled", false); }
   function isDevLegacyVaultEnabled() { return _readDevFlag("dev_legacy_vault_enabled", false); }
@@ -2907,7 +2907,7 @@
       const msg = key === "dev_show_all_form_fields"
         ? (val ? "Show all form fields: ON" : "Smart form fields restored")
         : key === "dev_mobile_mail_enabled"
-          ? (val ? "Mobile Mail Client enabled (Dev Mode) ✉" : "Mobile Mail Client hidden.")
+          ? (val ? "Mobile Mail enabled ✉" : "Mobile Mail hidden.")
           : key === "dev_credit_sync_helper_enabled"
             ? (val ? "Credit Monitoring Helper enabled (Dev Beta) ★" : "Credit Monitoring Helper hidden.")
             : key === "dev_everything_tab_enabled"
@@ -10428,12 +10428,12 @@
         <button type="button" class="m-btn sm" id="dev-flush-sw">Flush SW Cache</button>
         <button type="button" class="m-btn danger sm" id="dev-reset-ui">↺ Reset Experimental &amp; UI</button>
       </div>
-      <div class="m-card" style="padding:10px;gap:8px">
-        <div class="m-card-title" style="font-size:13px"><span>✉ Mobile Mail Client (Beta)</span><span class="m-pill ${state.mailProxyInfo && state.mailProxyInfo.enabled ? "green" : "amber"}">${state.mailProxyInfo === undefined || state.mailProxyInfo === null ? "Relay…" : state.mailProxyInfo.enabled ? "Relay ON ✓" : "Relay Off"}</span></div>
-        <div class="m-row-sub">Zero-storage IMAP/SMTP mail client (AES-256-GCM App Passwords, read/compose/reply, HTML sandbox, opt-in phone cache). Requires <strong>Mobile Mail Relay Control</strong> enabled in Server Admin Console (<code>/</code>).</div>
+      <div class="m-card" style="padding:10px;gap:6px">
+        <div class="m-card-title" style="font-size:13px"><span>✉ Mobile Mail</span><span class="m-pill green">Main Feature</span></div>
+        <div class="m-row-sub">Mail is now a full main feature (no longer Beta/Dev). Open it anytime from <strong>More → Daily Hub</strong> or your bottom tabs. Relay: <strong>${state.mailProxyInfo === undefined || state.mailProxyInfo === null ? "Checking…" : state.mailProxyInfo.enabled ? "ON ✓" : "Off"}</strong></div>
         <div class="m-grid-2">
-          <button type="button" class="m-btn sm ${isDevMobileMailEnabled() ? "primary" : ""}" id="dev-toggle-mail">Mail Client: ${isDevMobileMailEnabled() ? "ON" : "OFF"}</button>
-          ${isDevMobileMailEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-mail">✉ Open Mail →</button>` : `<button type="button" class="m-btn sm" id="dev-mail-chk-relay">↻ Check Relay</button>`}
+          <button type="button" class="m-btn primary sm" id="dev-open-mail">✉ Open Mail →</button>
+          <button type="button" class="m-btn sm" id="dev-mail-chk-relay">↻ Check Relay</button>
         </div>
       </div>
       <div class="m-card" style="padding:10px;gap:8px">
@@ -12701,7 +12701,7 @@
           !isTabDisabled("routines") && { ico: "🔁", title: "Routines", sub: "Chores, habits & timers", attr: 'data-m-tab="routines"', kws: "routines habits chores timers" },
           !isTabDisabled("shopping") && { ico: "🛒", title: "Shopping List", sub: "Aisles, checklist & checkout", attr: 'data-m-tab="shopping"', kws: "shopping grocery list buy" },
           { ico: "✎", title: "Notes", sub: `${tbl("notes").length} saved note(s)`, attr: 'data-more-sub="notes"', kws: "notes scratchpad journal memos" },
-          isDevMobileMailEnabled() && !isTabDisabled("mail") && { ico: "✉", title: "Mail (Dev Beta)", sub: `${tbl("email_accounts").length} account(s) • Stateless relay`, attr: 'data-m-tab="mail"', kws: "mail email inbox send compose reply imap smtp gmail icloud" },
+          !isTabDisabled("mail") && { ico: "✉", title: "Mail", sub: `${tbl("email_accounts").length} account(s) • IMAP/SMTP inbox`, attr: 'data-m-tab="mail"', kws: "mail email inbox send compose reply imap smtp gmail icloud" },
         ].filter(Boolean),
       },
       {
@@ -13467,17 +13467,6 @@
   }
 
   function renderMailTab() {
-    if (!isDevMobileMailEnabled()) {
-      return `
-        <div class="m-card" style="gap:10px">
-          <div class="m-card-title"><span>✉ Mobile Mail Client</span><span class="m-pill amber">Developer Mode</span></div>
-          <div class="m-row-sub">The Mobile Mail client (IMAP/SMTP read, compose, reply, HTML sandbox, opt-in phone cache) is currently tucked inside <strong>Developer Mode</strong> while we test it. Enable it below to add it to <strong>More → Daily Hub</strong> and jump right in.</div>
-          <div class="m-btn-row">
-            <button type="button" class="m-btn primary" id="btn-m-mail-enable-dev">Enable Mail (Dev Mode)</button>
-            <button type="button" class="m-btn" id="btn-m-mail-open-dev">🛠 Developer Mode</button>
-          </div>
-        </div>`;
-    }
     if (state.mailProxyInfo === undefined) {
       state.mailProxyInfo = null;
       fetchMailProxyConfig().then(() => { if (state.tab === "mail") safeBgRender(); });
