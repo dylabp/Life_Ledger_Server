@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.23.0";
+  const PWA_VERSION = "6.24.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -7023,6 +7023,7 @@
         server_admin: "Server Admin",
       shortcuts: "iPhone Shortcuts",
       cycle_tracker: "Cycle Tracker",
+      wrapped: "Year Wrapped",
         adv_prefs: "Advanced Preferences",
         help: "Help & Import Guides",
         notes: "Notes",
@@ -10047,6 +10048,7 @@
       ...(isServerAdmin() ? [{ id: "server_admin", attr: 'data-more-sub="server_admin"', ico: "🛠", title: "Server Updates & Admin", sub: "Update server, branches, restart & relay", kws: "admin server update updater git pull branch beta alpha master cloud zip package restart rollback mail relay mobile access block roles permissions mod" }] : []),
       { id: "shortcuts", attr: 'data-more-sub="shortcuts"', ico: "⚡", title: "iPhone Shortcuts & Apple Health", sub: "Auto-sync Health, Apple Pay, Siri & XML import", kws: "ios iphone shortcuts apple health healthkit export xml apple pay wallet transaction siri action button webhook token automation sleep steps weight workouts shift gig" },
       ...(readPref("feature_cycle_tracker_enabled", "0") === "1" ? [{ id: "cycle_tracker", attr: 'data-more-sub="cycle_tracker"', ico: "🌸", title: "Cycle & Period Tracker", sub: "Period, fertility, symptoms, intimacy, IUD & meds", kws: "period cycle tracker ovulation fertility iud contraception mirena kyleena paragard birth control pill intimacy sex cramps symptoms" }] : []),
+      { id: "wrapped", attr: 'data-more-sub="wrapped"', ico: "✨", title: "Year in Review (Wrapped)", sub: "Spotify Wrapped / Replay style summary of your year", kws: "wrapped replay year in review summary stats spotify apple music 2026" },
       { id: "gig_work", attr: 'data-more-sub="gig_work"', ico: "🚗", title: "Gig Work & Presets", sub: `${getMobileGigPlatforms().filter((p) => p.enabled).length} platform(s) • Spark, DoorDash, Instacart…`, kws: "gig spark walmart doordash instacart uber lyft grubhub amazon flex shipt stride mileage pay tips preset sunday daily custom days reminder" },
       { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Free • Plaid)", sub: "Free auto bank sync ($0/mo, no certs) & transfers", kws: "plaid bank sync automatic free trial proxy access token connect bank chase capital one amex credit card pending posted transfer matching teller deprecated" },
       { id: "adv_prefs", attr: 'data-more-sub="adv_prefs"', ico: "🎛", title: "App Behavior & Preferences", sub: "Startup tab, currency, privacy mask & reset", kws: "startup default tab currency privacy mask hide balances auto push auto sync resume fab header nav labels spark reminder reset" },
@@ -10083,6 +10085,16 @@
             <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Free • Plaid)</div><div class="m-menu-sub">$0/mo Plaid Trial Plan • Connect banks &amp; cards</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+          ${window.LifeLedgerWrapped && window.LifeLedgerWrapped.shouldShowTab({ dev_wrapped_force_enabled: readPref("dev_wrapped_force_enabled", "0"), wrapped_dismissed_year: readPref("wrapped_dismissed_year", "") }) ? `<button type="button" class="m-menu-row" data-more-sub="wrapped">
+            <span class="m-menu-ico">✨</span>
+            <span class="m-menu-main"><div class="m-menu-title">${window.LifeLedgerWrapped.getActiveYear()} Year Wrapped</div><div class="m-menu-sub">Spotify Wrapped / Apple Music Replay style story</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
+          <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">✨</span>
+            <span class="m-menu-main"><div class="m-menu-title">Force-Show Year Wrapped (Dev)</div><div class="m-menu-sub">Preview anytime outside Dec 1 – Jan 15</div></span>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-wrapped-force" ${readPref("dev_wrapped_force_enabled", "0") === "1" ? "checked" : ""} /></label>
+          </div>
           <button type="button" class="m-menu-row" data-more-sub="shortcuts">
             <span class="m-menu-ico">⚡</span>
             <span class="m-menu-main"><div class="m-menu-title">iPhone Shortcuts &amp; Apple Health</div><div class="m-menu-sub">Sync Health, Apple Pay, Siri, Shifts &amp; import export.xml</div></span>
@@ -11010,6 +11022,18 @@
             <button type="button" class="m-btn danger sm" id="btn-more-del-account">⚠ Delete Account &amp; Wipe Sync Data</button>
           </div>
         </details>`;
+    }
+
+    if (sub === "wrapped") {
+      const LW = window.LifeLedgerWrapped;
+      if (!LW) return `${backToSettings}<div class="m-card"><div class="m-row-sub">Wrapped unavailable.</div></div>`;
+      if (!state.mWrapUi) state.mWrapUi = { idx: 0, grid: false, playing: false, year: LW.getActiveYear() };
+      const data = LW.computeFromSnapshot(state.snapshot, state.mWrapUi.year, {
+        feature_cycle_tracker_enabled: readPref("feature_cycle_tracker_enabled", "0"),
+        cycle_privacy_discreet: readPref("cycle_privacy_discreet", "1"),
+      });
+      state._lastMWrapped = data;
+      return `${backToSettings}<div style="padding:4px 0">${LW.render(data, state.mWrapUi)}</div>`;
     }
 
     if (sub === "cycle_tracker") {
@@ -13836,6 +13860,40 @@
         loadMobileServerAdmin(false);
         return;
       }
+      if (window.LifeLedgerWrapped && state.moreSub === "wrapped") {
+        if (!state.mWrapUi) state.mWrapUi = { idx: 0, grid: false, playing: false, year: window.LifeLedgerWrapped.getActiveYear() };
+        const stopW = () => { if (window.__llMWrTimer) { clearInterval(window.__llMWrTimer); window.__llMWrTimer = null; } state.mWrapUi.playing = false; };
+        if (target.closest("#btn-wr-prev")) { stopW(); state.mWrapUi.idx = Math.max(0, state.mWrapUi.idx - 1); safeBgRender(); return; }
+        if (target.closest("#btn-wr-next")) { stopW(); state.mWrapUi.idx++; safeBgRender(); return; }
+        if (target.closest("#btn-wr-grid")) { stopW(); state.mWrapUi.grid = !state.mWrapUi.grid; safeBgRender(); return; }
+        if (target.closest("#btn-wr-play")) {
+          if (state.mWrapUi.playing) { stopW(); safeBgRender(); return; }
+          state.mWrapUi.playing = true;
+          const mx = window.LifeLedgerWrapped.buildSlides(state._lastMWrapped || {}).length - 1;
+          window.__llMWrTimer = setInterval(() => {
+            if (state.moreSub !== "wrapped") { stopW(); return; }
+            if (state.mWrapUi.idx < mx) { state.mWrapUi.idx++; safeBgRender(); }
+            else { stopW(); safeBgRender(); }
+          }, 4500);
+          safeBgRender(); return;
+        }
+        if (target.closest("#btn-wr-copy")) {
+          const txt = window.LifeLedgerWrapped.formatShareText(state._lastMWrapped || {});
+          navigator.clipboard && navigator.clipboard.writeText(txt).then(() => toast("Copied Wrapped summary! ✨")).catch(() => toast("Copy unavailable", true));
+          return;
+        }
+        if (target.closest("#btn-wr-dismiss")) {
+          stopW();
+          const ys = String((state._lastMWrapped && state._lastMWrapped.year) || window.LifeLedgerWrapped.getActiveYear());
+          savePref("wrapped_dismissed_year", ys);
+          savePref("dev_wrapped_force_enabled", "0");
+          state.moreSub = "";
+          toast(`Hid ${ys} Wrapped (re-enable anytime in Advanced Settings).`);
+          safeBgRender(); return;
+        }
+        const jmp = target.closest("[data-wr-jump]");
+        if (jmp) { state.mWrapUi.idx = Number(jmp.dataset.wrJump); state.mWrapUi.grid = false; safeBgRender(); return; }
+      }
       if (window.MobileCycleTracker && window.MobileCycleTracker.handleClick(target, { state, tbl, ensureTable, readPref, savePref, commit: commitLocalEdit, toast, rerender: safeBgRender })) return;
       if (window.MobileShortcutsHub && window.MobileShortcutsHub.handleClick(target, {
         state,
@@ -14246,6 +14304,19 @@
       const t = e.target;
       if (window.MobileServerAdmin && t && window.MobileServerAdmin.handleChange(t, { state, api, toast, rerender: safeBgRender })) return;
       if (t && t.id === "sel-m-mail-folder") { state.mailFolder = t.value; refreshMobileMail(); return; }
+      if (t && t.id === "chk-m-wrapped-force") {
+        savePref("dev_wrapped_force_enabled", t.checked ? "1" : "0");
+        if (t.checked) savePref("wrapped_dismissed_year", "");
+        toast(t.checked ? "✨ Year Wrapped forced ON!" : "Year Wrapped back on seasonal schedule.");
+        safeBgRender();
+        return;
+      }
+      if (t && t.id === "wr-year-sel" && state.mWrapUi) {
+        state.mWrapUi.year = Number(t.value);
+        state.mWrapUi.idx = 0;
+        safeBgRender();
+        return;
+      }
       if (t && t.id === "chk-m-cycle-enabled") {
         savePref("feature_cycle_tracker_enabled", t.checked ? "1" : "0");
         toast(t.checked ? "🌸 Cycle & Period Tracker enabled!" : "Cycle Tracker hidden (data preserved).");

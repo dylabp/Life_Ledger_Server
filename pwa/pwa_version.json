@@ -1,6 +1,6 @@
 {
-  "pwa_version": "6.23.0",
-  "bundled_at": "2026-12-25T00:02:38+00:00",
+  "pwa_version": "6.24.0",
+  "bundled_at": "2026-12-25T00:05:59+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "about_catalog.js",
@@ -21,6 +21,7 @@
     "styles.css",
     "sw.js",
     "sync_crypto.js",
-    "vault_crypto.js"
+    "vault_crypto.js",
+    "wrapped.js"
   ]
 }
