@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.22.0";
+  const PWA_VERSION = "6.23.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -7022,6 +7022,7 @@
         gig_work: "Gig Work",
         server_admin: "Server Admin",
       shortcuts: "iPhone Shortcuts",
+      cycle_tracker: "Cycle Tracker",
         adv_prefs: "Advanced Preferences",
         help: "Help & Import Guides",
         notes: "Notes",
@@ -10045,6 +10046,7 @@
       { id: "more_settings", attr: 'data-more-sub="more_settings"', ico: "⚙", title: "Advanced & More Settings", sub: "All deeper controls, Plaid, Gig presets, Courses & Admin", kws: "advanced more settings developer admin plaid gig spark courses people start fresh" },
       ...(isServerAdmin() ? [{ id: "server_admin", attr: 'data-more-sub="server_admin"', ico: "🛠", title: "Server Updates & Admin", sub: "Update server, branches, restart & relay", kws: "admin server update updater git pull branch beta alpha master cloud zip package restart rollback mail relay mobile access block roles permissions mod" }] : []),
       { id: "shortcuts", attr: 'data-more-sub="shortcuts"', ico: "⚡", title: "iPhone Shortcuts & Apple Health", sub: "Auto-sync Health, Apple Pay, Siri & XML import", kws: "ios iphone shortcuts apple health healthkit export xml apple pay wallet transaction siri action button webhook token automation sleep steps weight workouts shift gig" },
+      ...(readPref("feature_cycle_tracker_enabled", "0") === "1" ? [{ id: "cycle_tracker", attr: 'data-more-sub="cycle_tracker"', ico: "🌸", title: "Cycle & Period Tracker", sub: "Period, fertility, symptoms, intimacy, IUD & meds", kws: "period cycle tracker ovulation fertility iud contraception mirena kyleena paragard birth control pill intimacy sex cramps symptoms" }] : []),
       { id: "gig_work", attr: 'data-more-sub="gig_work"', ico: "🚗", title: "Gig Work & Presets", sub: `${getMobileGigPlatforms().filter((p) => p.enabled).length} platform(s) • Spark, DoorDash, Instacart…`, kws: "gig spark walmart doordash instacart uber lyft grubhub amazon flex shipt stride mileage pay tips preset sunday daily custom days reminder" },
       { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Free • Plaid)", sub: "Free auto bank sync ($0/mo, no certs) & transfers", kws: "plaid bank sync automatic free trial proxy access token connect bank chase capital one amex credit card pending posted transfer matching teller deprecated" },
       { id: "adv_prefs", attr: 'data-more-sub="adv_prefs"', ico: "🎛", title: "App Behavior & Preferences", sub: "Startup tab, currency, privacy mask & reset", kws: "startup default tab currency privacy mask hide balances auto push auto sync resume fab header nav labels spark reminder reset" },
@@ -10086,6 +10088,16 @@
             <span class="m-menu-main"><div class="m-menu-title">iPhone Shortcuts &amp; Apple Health</div><div class="m-menu-sub">Sync Health, Apple Pay, Siri, Shifts &amp; import export.xml</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+          <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">🌸</span>
+            <span class="m-menu-main"><div class="m-menu-title">Cycle &amp; Period Tracker</div><div class="m-menu-sub">Optional (off by default) — IUD, meds, reminders &amp; logs</div></span>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-cycle-enabled" ${readPref("feature_cycle_tracker_enabled", "0") === "1" ? "checked" : ""} /></label>
+          </div>
+          ${readPref("feature_cycle_tracker_enabled", "0") === "1" ? `<button type="button" class="m-menu-row" data-more-sub="cycle_tracker">
+            <span class="m-menu-ico">🩸</span>
+            <span class="m-menu-main"><div class="m-menu-title">Open Cycle Tracker</div><div class="m-menu-sub">Predictions, symptoms, intimacy, IUD &amp; linked meds</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
           ${isServerAdmin() ? `<button type="button" class="m-menu-row" data-more-sub="server_admin">
             <span class="m-menu-ico">🛠</span>
             <span class="m-menu-main"><div class="m-menu-title">Server Updates &amp; Admin</div><div class="m-menu-sub">Git / Cloud / ZIP updater, restart &amp; live toggles</div></span>
@@ -10998,6 +11010,13 @@
             <button type="button" class="m-btn danger sm" id="btn-more-del-account">⚠ Delete Account &amp; Wipe Sync Data</button>
           </div>
         </details>`;
+    }
+
+    if (sub === "cycle_tracker") {
+      if (window.MobileCycleTracker) {
+        return `${backToSettings}${window.MobileCycleTracker.render(state, tbl, readPref)}`;
+      }
+      return `${backToSettings}<div class="m-card"><div class="m-row-sub">Cycle Tracker unavailable.</div></div>`;
     }
 
     if (sub === "shortcuts") {
@@ -13817,6 +13836,7 @@
         loadMobileServerAdmin(false);
         return;
       }
+      if (window.MobileCycleTracker && window.MobileCycleTracker.handleClick(target, { state, tbl, ensureTable, readPref, savePref, commit: commitLocalEdit, toast, rerender: safeBgRender })) return;
       if (window.MobileShortcutsHub && window.MobileShortcutsHub.handleClick(target, {
         state,
         api,
@@ -14174,6 +14194,10 @@
       }
     }, true);
     document.addEventListener("submit", (e) => {
+      if (window.MobileCycleTracker && e.target && window.MobileCycleTracker.handleSubmit(e.target, { state, ensureTable, commit: commitLocalEdit })) {
+        e.preventDefault();
+        return;
+      }
       if (window.MobileServerAdmin && e.target && window.MobileServerAdmin.handleSubmit(e.target, { state, api, toast, rerender: safeBgRender })) {
         e.preventDefault();
         return;
@@ -14222,6 +14246,17 @@
       const t = e.target;
       if (window.MobileServerAdmin && t && window.MobileServerAdmin.handleChange(t, { state, api, toast, rerender: safeBgRender })) return;
       if (t && t.id === "sel-m-mail-folder") { state.mailFolder = t.value; refreshMobileMail(); return; }
+      if (t && t.id === "chk-m-cycle-enabled") {
+        savePref("feature_cycle_tracker_enabled", t.checked ? "1" : "0");
+        toast(t.checked ? "🌸 Cycle & Period Tracker enabled!" : "Cycle Tracker hidden (data preserved).");
+        safeBgRender();
+        return;
+      }
+      if (t && t.id === "mcy-date-pick") {
+        state.mCycleDate = t.value;
+        safeBgRender();
+        return;
+      }
       if (t && t.id === "m-srv-zip-input" && t.files && t.files[0]) { handleMobileServerZipUpload(t.files[0]); return; }
       if (t && t.id === "inp-m-health-xml" && t.files && t.files[0] && window.MobileShortcutsHub) {
         window.MobileShortcutsHub.importAppleHealthXml(
