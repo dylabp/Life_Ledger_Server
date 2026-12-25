@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.9.5";
+  const PWA_VERSION = "7.9.6";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -867,7 +867,7 @@
   }
 
   function ensureValidTab() {
-    if (["hub", "plans", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
+    if (["hub", "plans", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "dg_social", "dg_live", "run_log", "run_shoes", "run_pbs", "run_social", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -5485,6 +5485,7 @@
 
   const DISC_CAT_BASIC = ["distance_driver", "fairway_driver", "midrange", "putt_approach", "approach", "putter"];
   const DISC_CAT_ADVANCED = ["ultra_distance_driver", "control_driver", "utility_driver", "utility_approach", "throwing_putter", "putting_putter", "roller"];
+  const DISC_CAT_GEAR = ["mini_marker", "towel", "retriever", "grip_bag", "rangefinder", "umbrella", "stool", "accessory"];
   const DISC_CAT_LABELS = {
     ultra_distance_driver: "Ultra-Distance Driver",
     distance_driver: "Distance Driver",
@@ -5499,6 +5500,14 @@
     putting_putter: "Putting Putter",
     putter: "Putter",
     roller: "Roller",
+    mini_marker: "Mini Marker (Spot)",
+    towel: "Towel",
+    retriever: "Disc Retriever",
+    grip_bag: "Grip / Chalk Bag",
+    rangefinder: "Rangefinder",
+    umbrella: "Umbrella",
+    stool: "Stool / Seat",
+    accessory: "Other Accessory",
   };
   function normalizeDiscCat(raw) {
     const v = String(raw || "").trim().toLowerCase().replace(/&/g, "and").replace(/[\s-]+/g, "_").replace(/_+/g, "_");
@@ -5511,6 +5520,10 @@
     if (v === "mid" || v === "mid_range") return "midrange";
     if (v === "putt_and_approach" || v === "p_and_a" || v === "pa") return "putt_approach";
     if (v === "putt") return "putter";
+    if (v === "mini" || v === "marker" || v === "mini_disc" || v === "spot_marker") return "mini_marker";
+    if (v === "chalk" || v === "whale_sac" || v === "chalk_bag" || v === "grip") return "grip_bag";
+    if (v === "disc_retriever") return "retriever";
+    if (v === "gear" || v === "other_accessory") return "accessory";
     return "";
   }
   function autoDiscCategory(speed, glide = 4, turn = 0, fade = 1) {
@@ -5542,10 +5555,10 @@
           <div class="m-field"><label>Plastic</label><input class="m-input" name="plastic" value="${esc((existing && existing.plastic) || "")}" placeholder="Star, ESP…" /></div>
         </div>
         <div class="m-grid-2">
-          <div class="m-field"><label>Type (auto)</label><select class="m-select" name="category_override" id="mdisc-cat-ov"><option value="" ${!curCatOv ? "selected" : ""}>Auto (${esc(DISC_CAT_LABELS[initAuto] || initAuto)})</option>${DISC_CAT_BASIC.map((c) => `<option value="${c}" ${curCatOv === c ? "selected" : ""}>${DISC_CAT_LABELS[c]}</option>`).join("")}${showAdvTypes ? `<optgroup label="Advanced Types">${DISC_CAT_ADVANCED.map((c) => `<option value="${c}" ${curCatOv === c ? "selected" : ""}>${DISC_CAT_LABELS[c]}</option>`).join("")}</optgroup>` : ""}</select></div>
+          <div class="m-field"><label>Type (auto)</label><select class="m-select" name="category_override" id="mdisc-cat-ov"><option value="" ${!curCatOv ? "selected" : ""}>Auto (${esc(DISC_CAT_LABELS[initAuto] || initAuto)})</option>${DISC_CAT_BASIC.map((c) => `<option value="${c}" ${curCatOv === c ? "selected" : ""}>${DISC_CAT_LABELS[c]}</option>`).join("")}${showAdvTypes ? `<optgroup label="Advanced Types">${DISC_CAT_ADVANCED.map((c) => `<option value="${c}" ${curCatOv === c ? "selected" : ""}>${DISC_CAT_LABELS[c]}</option>`).join("")}</optgroup>` : ""}<optgroup label="Minis &amp; Bag Gear">${DISC_CAT_GEAR.map((c) => `<option value="${c}" ${curCatOv === c ? "selected" : ""}>${DISC_CAT_LABELS[c]}</option>`).join("")}</optgroup></select></div>
           <div class="m-field"><label>Status</label><select class="m-select" name="status">${["in_bag", "backup", "lost", "retired"].map((s) => `<option value="${s}" ${(existing ? existing.status : "in_bag") === s ? "selected" : ""}>${s.replace("_", " ")}</option>`).join("")}</select></div>
         </div>
-        <div class="m-field">
+        <div class="m-field" id="mdisc-flight-wrap">
           <label>Flight Numbers (Speed | Glide | Turn | Fade)</label>
           <div class="m-grid-4">
             <div class="m-field"><label style="font-size:10px;text-align:center">Speed</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="speed" value="${esc(existing && existing.speed != null ? existing.speed : 5)}" aria-label="Speed" /></div>
@@ -5582,7 +5595,12 @@
       const ac = autoDiscCategory(mDiscForm.speed.value, mDiscForm.glide.value, mDiscForm.turn.value, mDiscForm.fade.value);
       const opt0 = sel.querySelector('option[value=""]');
       if (opt0) opt0.textContent = `Auto (${DISC_CAT_LABELS[ac] || ac})`;
+      const fw = document.getElementById("mdisc-flight-wrap");
+      if (fw) fw.classList.toggle("hidden", DISC_CAT_GEAR.includes(sel.value));
     };
+    const mCatSel = document.getElementById("mdisc-cat-ov");
+    if (mCatSel) mCatSel.addEventListener("change", syncMAutoCat);
+    syncMAutoCat();
     ["speed", "glide", "turn", "fade"].forEach((k) => mDiscForm && mDiscForm[k] && mDiscForm[k].addEventListener("input", syncMAutoCat));
     mDiscForm.onsubmit = async (e) => {
       e.preventDefault();
@@ -7662,8 +7680,8 @@
       today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Credit", mail: "Mail", money: "Money", bills: "Bills", goals: "Goals",
       shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
       wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf",
-      dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
-      run_shoes: "Shoes", run_pbs: "Run PBs", data: "All Categories",
+      dg_bag: "Disc Bag", dg_pbs: "DG Stats", dg_social: "DG Social", run_log: "Running",
+      run_shoes: "Shoes", run_pbs: "Run PBs", run_social: "Run Social", data: "All Categories",
       analytics: "Analytics", mydata: "My Data & Storage", everything: "Everything",
     };
     return map[t] || "LifeLedger";
@@ -9669,6 +9687,7 @@
             <button type="button" class="m-chip ${sub === "dg_rounds" ? "active" : ""}" data-m-tab="dg_rounds">Rounds</button>
             <button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>
             <button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>
+            <button type="button" class="m-chip ${sub === "dg_social" ? "active" : ""}" data-m-tab="dg_social">🌐 Social</button>
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -9680,8 +9699,40 @@
       </div>
     `;
 
+    if (sub === "dg_social") {
+      const comm = state.mCommunity || null;
+      if (!comm && !state._mCommLoading) {
+        state._mCommLoading = true;
+        api("/sync/v1/community/status").then(async (sr) => {
+          const en = Boolean(sr && sr.enabled);
+          let members = [];
+          if (en) { try { const mr = await api("/sync/v1/community/members"); members = (mr && mr.members) || []; } catch {} }
+          state.mCommunity = { enabled: en, my_profile: (sr && sr.my_profile) || {}, members };
+        }).catch(() => { state.mCommunity = { error: true, enabled: false, members: [] }; }).finally(() => { state._mCommLoading = false; safeBgRender(); });
+      }
+      const Comm = window.LifeLedgerCommunity;
+      const list = (comm && Array.isArray(comm.members)) ? comm.members.filter((m) => m.share_disc_golf) : [];
+      return `${headerStrip}
+        <div class="m-card">
+          <div class="m-card-title"><span>🌐 Disc Golf Social</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-m-soc-manage">Privacy &amp; Members</button></div>
+          ${!comm ? `<div class="m-muted" style="font-size:12px">Loading server members…</div>`
+            : comm.error ? `<div class="m-muted" style="font-size:12px">Sign in to your sync server to view public members.</div>`
+            : !comm.enabled ? `<div class="m-muted" style="font-size:12px">Member Profiles are disabled on this sync server. Ask your admin to enable them.</div>`
+            : list.length ? list.map((m) => {
+                const dg = (m.summary && m.summary.disc_golf) || {};
+                const lk = Comm ? Comm.getLinkedPlayersForUser(m.user_id) : [];
+                return `<button type="button" class="m-menu-row" data-m-soc-cmp="${m.user_id}">
+                  <span class="m-menu-ico">${esc(m.avatar_emoji || "👤")}</span>
+                  <span class="m-menu-main"><div class="m-menu-title">${esc(m.display_name || m.username)}</div><div class="m-menu-sub">🥏 ${dg.rounds_count || 0} rds • ${dg.aces || 0} ace${(dg.aces || 0) === 1 ? "" : "s"}${lk.length ? ` • Linked: ${esc(lk.join(", "))}` : ""}</div></span>
+                  <span class="m-menu-chev">Compare ›</span>
+                </button>`;
+              }).join("")
+            : `<div class="m-muted" style="font-size:12px">No public Disc Golf profiles yet — tap <strong>Privacy &amp; Members</strong> to opt in!</div>`}
+        </div>`;
+    }
+
     if (sub === "dg_bag") {
-      const inBag = discs.filter((d) => (d.status || "in_bag") === "in_bag");
+      const inBag = discs.filter((d) => (d.status || "in_bag") === "in_bag" && !DISC_CAT_GEAR.includes(normalizeDiscCat(d.category_override)));
       const stab = { Overstable: 0, Neutral: 0, Understable: 0 };
       const spd = { "1–4 Putt/App": 0, "5–6 Mid": 0, "7–9 Fairway": 0, "10+ Dist": 0 };
       inBag.forEach((d) => {
@@ -9709,7 +9760,7 @@
               ${d.photo_data && String(d.photo_data).startsWith("data:image/") ? `<img src="${esc(d.photo_data)}" alt="${esc(d.name || "Disc")}" style="width:42px;height:42px;object-fit:cover;border-radius:8px;border:1px solid var(--border-subtle);flex-shrink:0" />` : ""}
               <div class="m-row-main">
                 <div class="m-row-title">${esc(d.name || d.mold || "Disc")}${d.brand ? ` <span class="m-muted" style="font-size:11px">(${esc(d.brand)})</span>` : ""}</div>
-                <div class="m-row-sub">${esc(d.plastic || "")}${dgCfg.show_flight !== false && d.speed != null ? ` • ${d.speed}/${d.glide}/${d.turn}/${d.fade}` : ""}${d.weight_g ? ` • ${d.weight_g}g` : ""}${d.aces ? ` • ${d.aces} ace` : ""}</div>
+                <div class="m-row-sub">${DISC_CAT_GEAR.includes(normalizeDiscCat(d.category_override)) ? `${normalizeDiscCat(d.category_override) === "mini_marker" ? "📍 Spot Marker" : "🎒 Bag Gear"}${d.price ? ` • $${Number(d.price).toFixed(2)}` : ""}` : `${esc(d.plastic || "")}${dgCfg.show_flight !== false && d.speed != null ? ` • ${d.speed}/${d.glide}/${d.turn}/${d.fade}` : ""}${d.weight_g ? ` • ${d.weight_g}g` : ""}${d.aces ? ` • ${d.aces} ace` : ""}`}</div>
               </div>
               <span class="m-pill ${(d.status || "in_bag") === "in_bag" ? "green" : "neutral"}">${esc((DISC_CAT_LABELS[normalizeDiscCat(d.category_override) || autoDiscCategory(d.speed, d.glide, d.turn, d.fade)] || d.category || d.disc_type || "disc").replace(/_/g, " "))}${normalizeDiscCat(d.category_override) ? " *" : ""}</span>
             </div>`).join("") : `<div class="m-muted" style="font-size:13px">No discs in bag yet — tap + Disc!</div>`}
@@ -9849,6 +9900,7 @@
             <button type="button" class="m-chip ${sub === "run_log" ? "active" : ""}" data-m-tab="run_log">Runs</button>
             <button type="button" class="m-chip ${sub === "run_shoes" ? "active" : ""}" data-m-tab="run_shoes">Shoes (${shoes.length})</button>
             <button type="button" class="m-chip ${sub === "run_pbs" ? "active" : ""}" data-m-tab="run_pbs">PBs</button>
+            <button type="button" class="m-chip ${sub === "run_social" ? "active" : ""}" data-m-tab="run_social">🌐 Social</button>
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -9858,6 +9910,38 @@
         </div>
       </div>
     `;
+
+    if (sub === "run_social") {
+      const comm = state.mCommunity || null;
+      if (!comm && !state._mCommLoading) {
+        state._mCommLoading = true;
+        api("/sync/v1/community/status").then(async (sr) => {
+          const en = Boolean(sr && sr.enabled);
+          let members = [];
+          if (en) { try { const mr = await api("/sync/v1/community/members"); members = (mr && mr.members) || []; } catch {} }
+          state.mCommunity = { enabled: en, my_profile: (sr && sr.my_profile) || {}, members };
+        }).catch(() => { state.mCommunity = { error: true, enabled: false, members: [] }; }).finally(() => { state._mCommLoading = false; safeBgRender(); });
+      }
+      const Comm = window.LifeLedgerCommunity;
+      const list = (comm && Array.isArray(comm.members)) ? comm.members.filter((m) => m.share_running) : [];
+      return `${headerStrip}
+        <div class="m-card">
+          <div class="m-card-title"><span>🌐 Running Social</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-m-soc-manage">Privacy &amp; Members</button></div>
+          ${!comm ? `<div class="m-muted" style="font-size:12px">Loading server members…</div>`
+            : comm.error ? `<div class="m-muted" style="font-size:12px">Sign in to your sync server to view public members.</div>`
+            : !comm.enabled ? `<div class="m-muted" style="font-size:12px">Member Profiles are disabled on this sync server. Ask your admin to enable them.</div>`
+            : list.length ? list.map((m) => {
+                const rn = (m.summary && m.summary.running) || {};
+                const lk = Comm ? Comm.getLinkedPlayersForUser(m.user_id) : [];
+                return `<button type="button" class="m-menu-row" data-m-soc-cmp="${m.user_id}">
+                  <span class="m-menu-ico">${esc(m.avatar_emoji || "👤")}</span>
+                  <span class="m-menu-main"><div class="m-menu-title">${esc(m.display_name || m.username)}</div><div class="m-menu-sub">🏃 ${rn.total_miles || 0} mi • ${rn.runs_count || 0} runs • Avg ${esc(rn.avg_pace_str || "—")}${lk.length ? ` • Linked: ${esc(lk.join(", "))}` : ""}</div></span>
+                  <span class="m-menu-chev">Compare ›</span>
+                </button>`;
+              }).join("")
+            : `<div class="m-muted" style="font-size:12px">No public Running profiles yet — tap <strong>Privacy &amp; Members</strong> to opt in!</div>`}
+        </div>`;
+    }
 
     if (sub === "run_shoes") {
       return `${headerStrip}
@@ -15411,7 +15495,9 @@
       if (target.closest("#btn-more-nav-edit")) { openNavEditorSheet(); return; }
       if (target.closest("#btn-more-dis-tabs")) { openDisableTabsSheet(); return; }
       if (target.closest("#btn-more-people")) { openPeopleManagerSheet("disc_golf"); return; }
-      if (target.closest("#btn-more-community")) { openCommunitySheet(); return; }
+      if (target.closest("#btn-more-community") || target.closest("#btn-m-soc-manage")) { openCommunitySheet(); return; }
+      const mSocCmp = target.closest("[data-m-soc-cmp]");
+      if (mSocCmp) { openCommunitySheet(Number(mSocCmp.dataset.mSocCmp)); return; }
       if (target.closest("#btn-msch-wizard") || target.closest("#btn-msch-wizard-top")) { openMobileSemesterWizardSheet(); return; }
       if (target.closest("#btn-msch-syllabus")) { openMobileSyllabusSheet(); return; }
       if (target.closest("#btn-msch-alerts") || target.closest("#btn-msch-alerts-top")) { openMobileSemNotifySheet(); return; }
