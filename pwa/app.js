@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.2.3";
+  const PWA_VERSION = "7.3.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -91,6 +91,20 @@
     ["bento", "Wide Bento", "iPad / Tablet Grid", "grid"],
     ["compact_list", "Compact List", "Ultra Tight Rows", "grid"],
     ["terminal", "Terminal", "Mono Dashed Style", "grid"],
+    ["topbar_pill", "Top Pill Ribbon", "Floating Rounded Top Nav", "nobar"],
+    ["bottom_sharp", "Sharp Bottom Bar", "0px Square Tab Bar", "bar"],
+    ["dock_left_pill", "Left Pill Dock", "Floating Left Capsule Rail", "sidebar"],
+    ["dock_right_pill", "Right Pill Dock", "Floating Right Capsule Rail", "sidebar"],
+    ["magazine", "Magazine Spread", "Large Editorial Hierarchy", "grid"],
+    ["newspaper", "Newspaper Sheet", "Hairline-Ruled Broadsheet", "grid"],
+    ["zen_focus", "Zen Focus Column", "Calm Zero-Bar Reader", "nobar"],
+    ["glass_cards", "Frosted Glass", "Translucent Glass Cards", "grid"],
+    ["brutalist", "Sharp Brutalist", "0px Bold 2px Borders", "grid"],
+    ["bubble_soft", "Soft Bubble", "Ultra-Rounded 26px Cards", "grid"],
+    ["ledger_rows", "Paper Ledger", "Ruled Accounting Rows", "grid"],
+    ["kiosk_big", "Kiosk Big Touch", "Oversized Cards & Buttons", "grid"],
+    ["ultra_dense", "Ultra Dense", "Max Info Per Screen", "grid"],
+    ["gallery_wide", "Gallery Wide", "Edge-to-Edge Card Strips", "grid"],
   ];
 
   function readJsonPref(k, fallback) {
@@ -7117,7 +7131,7 @@
         </div>`
       : "";
     const curLay = readPref("app_layout", "airy_cards");
-    const isDrawerL = curLay === "drawer_left";
+    const isDrawerL = curLay === "drawer_left" || curLay === "zen_focus";
     const isDrawerR = curLay === "drawer_right";
     const isHub = curLay === "home_hub";
     return `
@@ -13358,12 +13372,12 @@
 
   function renderNav() {
     const curLay = readPref("app_layout", "airy_cards");
-    if (curLay === "drawer_left" || curLay === "drawer_right" || curLay === "home_hub") {
+    if (curLay === "drawer_left" || curLay === "drawer_right" || curLay === "zen_focus" || curLay === "home_hub") {
       return curLay === "home_hub" ? "" : renderDrawerHtml(curLay === "drawer_right" ? "right" : "left");
     }
     const navTabs = getActiveNavTabs(state.focus);
     const cols = navTabs.length;
-    const isSide = curLay === "sidebar_left" || curLay === "sidebar_right";
+    const isSide = curLay === "sidebar_left" || curLay === "sidebar_right" || curLay === "dock_left_pill" || curLay === "dock_right_pill";
     return `
       <nav class="m-nav ${isSide ? "m-nav-side" : ""}" data-nav-count="${cols}">
         <div class="m-nav-inner" ${isSide ? "" : `style="grid-template-columns:repeat(${cols},minmax(0,1fr))"`}>
@@ -13716,7 +13730,7 @@
       const curLayMode = readPref("app_layout", "airy_cards");
       const inBottomBar = curLayMode === "home_hub"
         ? t === "hub"
-        : (curLayMode === "drawer_left" || curLayMode === "drawer_right")
+        : (curLayMode === "drawer_left" || curLayMode === "drawer_right" || curLayMode === "zen_focus")
           ? true
           : getActiveNavTabs(state.focus).some(([k]) => k === t);
       const needsBackBar = !inBottomBar;

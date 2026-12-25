@@ -3170,3 +3170,57 @@ form.m-mode-all [data-acc-field],
 form.m-mode-all [data-tx-field] {
   display: flex !important;
 }
+
+/* ---- v7.3.0: 14 New Distinct Mobile Layouts (32 Total = Theme Parity) ---- */
+html[data-app-layout="topbar_pill"] .m-nav {
+  position: sticky; top: calc(var(--safe-top) + 60px); bottom: auto;
+  margin: 4px 10px; border-radius: 999px; border: 1px solid var(--border);
+  padding: 4px 8px; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25); z-index: 19;
+}
+html[data-app-layout="topbar_pill"] .m-main { padding-bottom: calc(var(--safe-bot) + 28px); }
+html[data-app-layout="bottom_sharp"] .m-nav,
+html[data-app-layout="bottom_sharp"] .m-nav-btn { border-radius: 0 !important; }
+html[data-app-layout="dock_left_pill"] .m-header { padding-left: calc(66px + env(safe-area-inset-left, 0px) + 10px); }
+html[data-app-layout="dock_left_pill"] .m-main { padding-left: calc(66px + env(safe-area-inset-left, 0px) + 10px); padding-bottom: calc(var(--safe-bot) + 26px); }
+html[data-app-layout="dock_left_pill"] .m-nav.m-nav-side {
+  top: calc(var(--safe-top) + 14px); bottom: calc(var(--safe-bot) + 14px); left: 8px; right: auto;
+  width: 58px; border-radius: 999px; border: 1px solid var(--border); padding: 10px 3px;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.36); overflow-y: auto; scrollbar-width: none;
+}
+html[data-app-layout="dock_right_pill"] .m-header { padding-right: calc(66px + env(safe-area-inset-right, 0px) + 10px); }
+html[data-app-layout="dock_right_pill"] .m-main { padding-right: calc(66px + env(safe-area-inset-right, 0px) + 10px); padding-bottom: calc(var(--safe-bot) + 26px); }
+html[data-app-layout="dock_right_pill"] .m-nav.m-nav-side {
+  top: calc(var(--safe-top) + 14px); bottom: calc(var(--safe-bot) + 14px); right: 8px; left: auto;
+  width: 58px; border-radius: 999px; border: 1px solid var(--border); padding: 10px 3px;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.36); overflow-y: auto; scrollbar-width: none;
+}
+html[data-app-layout="dock_left_pill"] .m-nav-side .m-nav-inner,
+html[data-app-layout="dock_right_pill"] .m-nav-side .m-nav-inner { display: flex; flex-direction: column; gap: 5px; width: 100%; }
+html[data-app-layout="dock_left_pill"] .m-nav-side .m-nav-btn,
+html[data-app-layout="dock_right_pill"] .m-nav-side .m-nav-btn { min-height: 46px; border-radius: 999px; }
+html[data-app-layout="dock_left_pill"] .m-nav-side .m-nav-btn span:not(.ico),
+html[data-app-layout="dock_right_pill"] .m-nav-side .m-nav-btn span:not(.ico) { display: none; }
+html[data-app-layout="dock_right_pill"] .m-fab { right: 76px; bottom: calc(var(--safe-bot) + 18px); }
+html[data-app-layout="dock_left_pill"] .m-fab,
+html[data-app-layout="zen_focus"] .m-fab { bottom: calc(var(--safe-bot) + 18px); }
+html[data-app-layout="magazine"] .m-card { padding: 22px 20px; border-radius: 18px; }
+html[data-app-layout="magazine"] .m-card-title { font-size: 17px; }
+html[data-app-layout="newspaper"] .m-card { border-radius: 0; border: none; border-bottom: 1px solid var(--border); background: transparent; padding: 12px 2px; }
+html[data-app-layout="zen_focus"] .m-main { max-width: 480px; margin: 0 auto; padding: 22px 20px calc(var(--safe-bot) + 32px); }
+html[data-app-layout="glass_cards"] .m-card,
+html[data-app-layout="glass_cards"] .m-nav {
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+}
+html[data-app-layout="brutalist"] .m-card,
+html[data-app-layout="brutalist"] .m-btn,
+html[data-app-layout="brutalist"] .m-input { border-radius: 0 !important; border-width: 2px !important; }
+html[data-app-layout="bubble_soft"] .m-card { border-radius: 26px; padding: 20px; }
+html[data-app-layout="bubble_soft"] .m-btn { border-radius: 999px; }
+html[data-app-layout="ledger_rows"] .m-card { border-radius: 4px; border-left: none; border-right: none; padding: 10px 12px; }
+html[data-app-layout="kiosk_big"] .m-card { padding: 24px 20px; border-radius: 22px; }
+html[data-app-layout="kiosk_big"] .m-btn { min-height: 52px; font-size: 15px; }
+html[data-app-layout="ultra_dense"] .m-card { padding: 8px 10px; gap: 5px; border-radius: 8px; }
+html[data-app-layout="ultra_dense"] .m-main { gap: 7px; padding: 8px 8px calc(var(--safe-bot) + 84px); }
+html[data-app-layout="gallery_wide"] .m-main { padding-left: 6px; padding-right: 6px; }
+html[data-app-layout="gallery_wide"] .m-card { border-radius: 12px; }
