@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.17";
+  const PWA_VERSION = "7.10.18";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -9427,6 +9427,144 @@
     });
   }
 
+  function openSupplementsSheet(tab = "stack", dbQuery = "", dbCat = "All") {
+    const td = todayISO();
+    const supps = tbl("supplements");
+    const logs = tbl("supplement_logs").slice().reverse();
+    const todayLogs = logs.filter((l) => String(l.date || "").slice(0, 10) === td);
+    const takenSet = new Set(todayLogs.map((l) => String(l.supplement_id)));
+    const catObj = window.LifeLedgerSupplementCatalog;
+    const dbCount = catObj ? catObj.count : 0;
+
+    let bodyHtml = "";
+    if (tab === "database") {
+      const cats = ["All", ...((catObj && catObj.CATEGORIES) || [])];
+      const results = catObj ? catObj.search(dbQuery, dbCat, 40) : [];
+      bodyHtml = `
+        <input class="m-input" type="search" id="ms-db-q" value="${esc(dbQuery)}" placeholder="Search bicarb, beetroot, creatine…" style="min-height:36px;font-size:13px" />
+        <div class="m-chip-row" style="gap:4px">
+          ${cats.slice(0, 5).map((c) => `<button type="button" class="m-chip ${dbCat === c ? "active" : ""}" data-ms-cat="${esc(c)}" style="font-size:11px;min-height:28px">${esc(c.split(" ")[0])}</button>`).join("")}
+        </div>
+        <div style="max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+          ${results.map((it) => `<div class="m-card" style="padding:9px;gap:4px;font-size:12px">
+            <div style="display:flex;justify-content:space-between;gap:6px"><strong>${esc(it.name)}</strong><span class="m-pill neutral" style="font-size:9px">${esc(it.category.split(" ")[0])}</span></div>
+            <div class="m-muted" style="font-size:11px">${esc(it.commonDoses)} • ${esc(it.timing)}</div>
+            <div style="font-size:11px">${esc(it.useFor)}</div>
+            ${it.caution ? `<div style="font-size:10.5px;color:var(--amber)">⚠ ${esc(it.caution)}</div>` : ""}
+            <button type="button" class="m-btn primary sm" data-ms-add-cat="${esc(it.id)}" style="align-self:flex-start;margin-top:3px;min-height:28px;font-size:11px">+ Add to Stack</button>
+          </div>`).join("") || `<div class="m-muted" style="font-size:12px">No matches.</div>`}
+        </div>`;
+    } else if (tab === "history") {
+      bodyHtml = `
+        <div style="max-height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+          ${logs.slice(0, 30).map((l) => {
+            const sp = supps.find((x) => String(x.id) === String(l.supplement_id));
+            return `<div class="m-card" style="padding:8px 10px;font-size:12px">
+              <div style="display:flex;justify-content:space-between"><strong>${esc((sp && sp.name) || l.supplement_name || "Supplement")}</strong><span class="m-muted" style="font-size:10.5px">${esc(l.date)} ${esc(l.time || "")}</span></div>
+              <div class="m-muted" style="font-size:11px">${esc(l.dose_taken || "")}${l.context ? ` • ${esc(l.context)}` : ""}${l.side_effects ? ` • ⚠ ${esc(l.side_effects)}` : ""}</div>
+              <button type="button" class="m-btn danger sm" data-ms-log-del="${esc(l.id)}" style="align-self:flex-start;min-height:24px;padding:1px 8px;font-size:10.5px;margin-top:3px">Undo</button>
+            </div>`;
+          }).join("") || `<div class="m-muted" style="font-size:12px">No logs yet.</div>`}
+        </div>`;
+    } else {
+      bodyHtml = `
+        <form id="ms-quick-add" style="display:flex;gap:6px">
+          <input class="m-input" name="name" required placeholder="Add custom supplement…" style="flex:1;min-height:36px;font-size:12.5px" />
+          <input class="m-input" name="dosage" placeholder="Dose" style="width:76px;min-height:36px;font-size:12.5px" />
+          <button type="submit" class="m-btn primary sm" style="min-height:36px">+</button>
+        </form>
+        <div style="max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+          ${supps.map((s) => {
+            const done = takenSet.has(String(s.id));
+            return `<div class="m-card" style="padding:9px;font-size:12px;border-left:3px solid ${done ? "var(--green)" : "var(--border-subtle)"}">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <div><strong>${esc(s.name)}</strong>${s.dosage ? ` <span class="m-muted">${esc(s.dosage)}</span>` : ""}</div>
+                <button type="button" class="m-btn ${done ? "" : "primary"} sm" data-ms-take="${esc(s.id)}" style="min-height:28px;padding:2px 10px;font-size:11px">${done ? "Take +" : "✓ Take"}</button>
+              </div>
+              <div class="m-muted" style="font-size:11px">${esc(s.category || "Supplement")} • ${esc(s.timing_slot || "daily")}${s.servings_remaining != null ? ` • ${s.servings_remaining} left` : ""}</div>
+              ${s.protocol_notes ? `<div style="font-size:10.5px;color:var(--text-secondary)">${esc(s.protocol_notes)}</div>` : ""}
+              <div style="display:flex;gap:6px;margin-top:3px">
+                <button type="button" class="m-btn danger sm" data-ms-del="${esc(s.id)}" style="min-height:24px;padding:1px 8px;font-size:10.5px">Delete</button>
+              </div>
+            </div>`;
+          }).join("") || `<div class="m-muted" style="font-size:12px">Stack is empty — switch to <strong>Database (${dbCount})</strong> to add Bicarb, Beetroot, Creatine, or Electrolytes!</div>`}
+        </div>`;
+    }
+
+    openSheet(`
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 style="margin:0">🧪 Supplements</h3>
+        <span class="m-pill green">Separate from Meds</span>
+      </div>
+      <div class="m-chip-row" style="gap:5px">
+        <button type="button" class="m-chip ${tab === "stack" ? "active" : ""}" data-ms-tab="stack">✅ Stack (${supps.length})</button>
+        <button type="button" class="m-chip ${tab === "database" ? "active" : ""}" data-ms-tab="database">📚 DB (${dbCount})</button>
+        <button type="button" class="m-chip ${tab === "history" ? "active" : ""}" data-ms-tab="history">📜 Log (${logs.length})</button>
+      </div>
+      ${bodyHtml}
+      <button type="button" class="m-btn sm" id="ms-close">Close</button>
+    `);
+    document.getElementById("ms-close").onclick = closeSheet;
+    document.querySelectorAll("[data-ms-tab]").forEach((b) => { b.onclick = () => openSupplementsSheet(b.dataset.msTab, dbQuery, dbCat); });
+    document.querySelectorAll("[data-ms-cat]").forEach((b) => { b.onclick = () => openSupplementsSheet("database", dbQuery, b.dataset.msCat); });
+    const qInp = document.getElementById("ms-db-q");
+    if (qInp) {
+      qInp.oninput = () => openSupplementsSheet("database", qInp.value, dbCat);
+      qInp.focus();
+      try { qInp.setSelectionRange(dbQuery.length, dbQuery.length); } catch {}
+    }
+    const qAdd = document.getElementById("ms-quick-add");
+    if (qAdd) qAdd.onsubmit = (e) => {
+      e.preventDefault();
+      const nm = qAdd.name.value.trim();
+      if (!nm) return;
+      const arr = ensureTable("supplements");
+      arr.push({ id: nextId(arr), name: nm, dosage: qAdd.dosage.value.trim(), category: "General", timing_slot: "morning", frequency: "daily", is_active: 1 });
+      markDirty(); toast(`🧪 Added ${nm}!`); openSupplementsSheet("stack");
+    };
+    document.querySelectorAll("[data-ms-add-cat]").forEach((b) => {
+      b.onclick = () => {
+        const it = catObj && catObj.getById(b.dataset.msAddCat);
+        if (!it) return;
+        const arr = ensureTable("supplements");
+        arr.push({
+          id: nextId(arr), name: it.name, category: it.category, form: it.form,
+          dosage: String(it.commonDoses || "").split(",")[0].trim(),
+          timing_slot: it.category === "Running & Endurance" ? "pre_run" : "morning",
+          frequency: it.category === "Running & Endurance" ? "run_days" : "daily",
+          purpose: it.useFor, protocol_notes: `${it.timing}${it.caution ? " — " + it.caution : ""}`,
+          is_active: 1,
+        });
+        markDirty(); toast(`🧪 Added ${it.name}!`); openSupplementsSheet("stack");
+      };
+    });
+    document.querySelectorAll("[data-ms-take]").forEach((b) => {
+      b.onclick = () => {
+        const s = supps.find((x) => String(x.id) === String(b.dataset.msTake));
+        if (!s) return;
+        const la = ensureTable("supplement_logs");
+        la.push({ id: nextId(la), supplement_id: s.id, date: todayISO(), time: new Date().toTimeString().slice(0, 5), dose_taken: s.dosage || "", timing_slot: s.timing_slot || "" });
+        if (s.servings_remaining != null) s.servings_remaining = Math.max(0, Number(s.servings_remaining) - 1);
+        markDirty(); toast(`✓ Took ${s.name}!`); openSupplementsSheet("stack");
+      };
+    });
+    document.querySelectorAll("[data-ms-del]").forEach((b) => {
+      b.onclick = () => {
+        const sid = b.dataset.msDel;
+        state.snapshot.tables.supplements = tbl("supplements").filter((x) => String(x.id) !== String(sid));
+        state.snapshot.tables.supplement_logs = tbl("supplement_logs").filter((x) => String(x.supplement_id) !== String(sid));
+        markDirty(); openSupplementsSheet("stack");
+      };
+    });
+    document.querySelectorAll("[data-ms-log-del]").forEach((b) => {
+      b.onclick = () => {
+        const lid = b.dataset.msLogDel;
+        state.snapshot.tables.supplement_logs = tbl("supplement_logs").filter((x) => String(x.id) !== String(lid));
+        markDirty(); openSupplementsSheet("history");
+      };
+    });
+  }
+
   function renderWellnessTab() {
     const td = todayISO();
     const daily = tbl("wellness_daily").find((w) => w.date === td) || {};
@@ -9493,6 +9631,15 @@
       ${moodOn ? `<div class="m-card" style="border-left:3px solid var(--green)">
         <div class="m-card-title"><span>🙂 Mind &amp; Mood</span><span class="m-pill neutral">${daily.mood ? `${daily.mood}/5` : "—"}</span></div>
         <div class="m-row-sub">${ciToday.notes ? esc(ciToday.notes) : "Log mood, energy & reflection in Daily Check-In."}</div>
+      </div>` : ""}
+
+      ${isWellnessMetricOn("supplements") ? `<div class="m-card" style="border-left:3px solid #10b981">
+        <div class="m-card-title"><span>🧪 Supplements (Separate from Meds)</span><span class="m-pill green">${tbl("supplements").filter((s) => Number(s.is_active ?? 1) === 1).length} active</span></div>
+        <div class="m-row-sub">Bicarb, beetroot, electrolytes, creatine, vitamins &amp; 60+ offline database.</div>
+        <div class="m-btn-row" style="margin-top:4px">
+          <button type="button" class="m-btn primary sm" id="btn-m-open-supps">Open Stack</button>
+          <button type="button" class="m-btn sm" id="btn-m-open-supps-db">📚 Browse Database</button>
+        </div>
       </div>` : ""}
 
       <div class="m-card" style="border-left:3px solid #f43f5e">
@@ -11493,6 +11640,7 @@
           <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">👣</span><span class="m-menu-main"><div class="m-menu-title">Steps</div><div class="m-menu-sub">Daily step count</div></span><label><input type="checkbox" data-m-well-toggle="steps" ${isWellnessMetricOn("steps") ? "checked" : ""} /></label></div>
           <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">⚖️</span><span class="m-menu-main"><div class="m-menu-title">Body / Weight</div><div class="m-menu-sub">Weight check-ins</div></span><label><input type="checkbox" data-m-well-toggle="weight" ${isWellnessMetricOn("weight") ? "checked" : ""} /></label></div>
           <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">🙂</span><span class="m-menu-main"><div class="m-menu-title">Mind &amp; Mood</div><div class="m-menu-sub">Mood &amp; energy rating</div></span><label><input type="checkbox" data-m-well-toggle="mood" ${isWellnessMetricOn("mood") ? "checked" : ""} /></label></div>
+          <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">🧪</span><span class="m-menu-main"><div class="m-menu-title">Supplements</div><div class="m-menu-sub">Separate from Meds (Bicarb, Beetroot, Creatine &amp; 60+ DB)</div></span><label><input type="checkbox" data-m-well-toggle="supplements" ${isWellnessMetricOn("supplements") ? "checked" : ""} /></label></div>
         </div>
 
         <div class="m-an-subhdr" style="margin:10px 4px 4px">Money &amp; Automations</div>
@@ -13332,7 +13480,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.25",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.26",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
@@ -17779,6 +17927,10 @@
     if (mwPre) mwPre.onclick = openHydrationPresetsSheet;
     const mwPreFeat = document.getElementById("btn-m-feat-water-presets");
     if (mwPreFeat && mwPreFeat !== mwPre) mwPreFeat.onclick = openHydrationPresetsSheet;
+    const msOpen = document.getElementById("btn-m-open-supps");
+    if (msOpen) msOpen.onclick = () => openSupplementsSheet("stack");
+    const msOpenDb = document.getElementById("btn-m-open-supps-db");
+    if (msOpenDb) msOpenDb.onclick = () => openSupplementsSheet("database");
     const dgLiveStart = document.getElementById("btn-dg-live-start");
     if (dgLiveStart) dgLiveStart.onclick = () => { if (getDgLiveRound()) { state.tab = "dg_live"; render(); window.scrollTo(0, 0); } else openDgStartLiveSheet(); };
     const dgLiveResume = document.getElementById("btn-resume-dg-live");

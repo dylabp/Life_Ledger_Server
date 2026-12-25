@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.26",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.26 — Bundle Mobile PWA v7.10.18 (Supplements & 64-Item DB)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.18 paired with Finance_manager v7.10.18 (dedicated Supplements Tracker separate from Medications + 64-item offline catalog including Sodium Bicarbonate / Bicarb, Beetroot, Electrolytes, Creatine & more).",
+        ],
+    },
+    {
         "version": "5.7.25",
         "date": "2026-12-25",
         "channel": "release",
