@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LL Server" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=5.7.14" />
-  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=5.7.14" />
-  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=5.7.14" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=5.7.15" />
+  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=5.7.15" />
+  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=5.7.15" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>LifeLedger Sync Server (E2EE)</title>
   <link rel="stylesheet" href="/styles.css" />
@@ -30,7 +30,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.7.14</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.7.15</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -478,6 +478,9 @@
             <input type="number" id="adm-max-users" min="0" max="10000" step="1" value="10" />
             <div class="muted small">Stops new sign-ups once this many accounts exist.</div>
           </label>
+          <div class="field-full">
+            <div class="muted small"><strong>Privacy &amp; Sign-Up Visibility</strong></div>
+          </div>
           <div class="field-full">
             <label class="check-row"><input type="checkbox" id="adm-public-signup" class="check-input" /> Allow <strong>public sign-up</strong> (auto-approve without admin approval)</label>
             <p class="risk-inline-note">Risk: when ON, anyone who finds your server URL can create an active account immediately (until Max Users is hit). Leave OFF for private use.</p>
@@ -1110,7 +1113,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.7.14</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.7.15</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1253,7 +1256,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v5.7.14 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v5.7.15 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.6";
+  const PWA_VERSION = "7.10.7";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -10940,6 +10940,7 @@
       { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance & Themes", sub: `${THEMES.length} themes (Light & Dark), card styles & text size`, kws: "mobile layout phone formatting clutter roomy dense clean theme color palette dark light obsidian emerald tokyo sunset mono robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox midnight text size font radius corners gap pad gradient wallpaper pattern custom css layout studio save theme" },
       { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
+      { id: "privacy", attr: 'data-more-sub="privacy"', ico: "🕵️", title: "Privacy Center", sub: "Profile visibility, mask, push pings, mail cache & telemetry", kws: "privacy private visibility public profile community social blur mask hide balances lockdown cycle discreet push locked screen unencrypted broadcast mail remote images tracking pixels local cache bug telemetry zero knowledge e2ee data controls" },
       { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account, Sync & Security", sub: sAdv ? "Sync, Face ID, 2FA, devices & backup" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup" },
       { id: "mydata", attr: 'data-m-tab="mydata"', ico: "💽", title: "My Data & Storage", sub: "Breakdown, cache locations, backups & cloud quota", kws: "my data storage indexeddb localstorage cache backups quota space breakdown" },
       { id: "household", attr: 'id="btn-more-joint"', ico: "👥", title: "Household & Shared", sub: "Solo / Local members / Linked online accounts", kws: "household joint shared family partner split linked accounts same server" },
@@ -11211,6 +11212,15 @@
           <button type="button" class="m-menu-row" data-more-sub="features">
             <span class="m-menu-ico">🧩</span>
             <span class="m-menu-main"><div class="m-menu-title">Features &amp; Modules</div><div class="m-menu-sub">Cycle Tracker, Smart Detectors, Quick-Pay, Gig Work${enabledFeatCount ? ` • ${enabledFeatCount} active` : ""}</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+        </div>
+
+        <div class="m-an-subhdr" style="margin:10px 4px 4px">Privacy</div>
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="privacy">
+            <span class="m-menu-ico">🕵️</span>
+            <span class="m-menu-main"><div class="m-menu-title">Privacy Center</div><div class="m-menu-sub">Profile visibility, mask, lock-screen pings, mail cache &amp; telemetry</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
@@ -12688,6 +12698,84 @@
           </div>
         </div>` : ""}
       `;
+    }
+
+    if (sub === "privacy") {
+      const blurOn = readPref("privacy_blur", "0") === "1";
+      const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
+      const cycDisc = readPref("cycle_privacy_discreet", "1") === "1";
+      const bcastOn = readPref("push_locked_broadcast_enabled", "0") === "1";
+      const bcastTitles = readPref("push_locked_broadcast_titles", "0") === "1";
+      const autoImgs = readPref("mail_auto_images", "0") === "1";
+      const cacheOn = readPref("mail_save_local", "0") === "1";
+      const cacheStats = typeof countLocalCachedMail === "function" ? countLocalCachedMail() : { listsCnt: 0, bodyCnt: 0 };
+      const brEn = readPref("bug_enabled", "0") === "1";
+      const brTel = readPref("bug_telemetry", "minimal");
+      const commProf = (state.communityStatus && state.communityStatus.my_profile) || null;
+      return `${backToSettings}
+        <div class="m-card" style="padding:12px 14px;gap:8px">
+          <div class="m-card-title"><span>🕵️ Privacy Center</span><span class="m-pill green">Zero-Knowledge</span></div>
+          <div class="m-muted" style="font-size:12px;line-height:1.45">Every visibility, masking, tracking, cache, telemetry, and unencrypted-ping control in one easy-to-find place.</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            <span class="m-pill ${commProf && commProf.is_public ? "amber" : "green"}">Profile: ${commProf && commProf.is_public ? "Public" : "Private"}</span>
+            <span class="m-pill ${bcastOn ? (bcastTitles ? "red" : "amber") : "green"}">Push Pings: ${bcastOn ? (bcastTitles ? "Titles Plain" : "Generic") : "Off"}</span>
+            <span class="m-pill ${!brEn || brTel === "none" ? "green" : "neutral"}">Telemetry: ${!brEn ? "Off" : esc(brTel)}</span>
+            <span class="m-pill ${cacheOn ? "amber" : "green"}">Mail Cache: ${cacheOn ? "Local" : "RAM"}</span>
+          </div>
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-title"><span>👁 Screen &amp; Discreet Mode</span></div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="privacy_blur" ${blurOn ? "checked" : ""} /><span><strong>Privacy Mask</strong> (hide all balances as ••••)</span></label>
+          ${cycOn ? `<label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="cycle_privacy_discreet" ${cycDisc ? "checked" : ""} /><span><strong>Discreet Cycle Labels</strong> (hide explicit terms in reminders)</span></label>` : ""}
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-title"><span>👥 Community &amp; Member Profile</span></div>
+          <div class="m-row-sub">You stay <strong>100% private by default</strong>. Only optional Disc Golf, Running &amp; Workout summaries are ever shared. Financial, vault, note, mail, med &amp; cycle data are never shared.</div>
+          <button type="button" class="m-btn primary sm" id="btn-more-community" style="width:100%">Manage Profile Visibility →</button>
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-title"><span>🌙 Lock-Screen &amp; Closed-App Push</span></div>
+          <div class="m-row-sub" style="color:var(--amber)"><strong>⚠ Unencrypted Ping Warning:</strong> Enabling closed-app reminders sends clock times, days, and short labels outside E2EE so iOS/APNs can wake your locked phone.</div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-push-locked-bcast" ${bcastOn ? "checked" : ""} /><span><strong>Broadcast reminders when locked/closed</strong></span></label>
+          ${bcastOn ? `<div class="m-field"><label>Label Mode</label>
+            <select class="m-select" id="sel-m-push-bcast-titles">
+              <option value="0" ${!bcastTitles ? "selected" : ""}>Generic labels only (Recommended)</option>
+              <option value="1" ${bcastTitles ? "selected" : ""}>Include reminder titles (leaves encryption!)</option>
+            </select>
+          </div>` : ""}
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-title"><span>✉ Mail Privacy &amp; Local Cache</span></div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="mail_auto_images" ${autoImgs ? "checked" : ""} /><span><strong>Auto-load remote images</strong> <span class="m-muted">(off = blocks tracking pixels)</span></span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="mail_save_local" ${cacheOn ? "checked" : ""} /><span><strong>Save mail locally on this phone</strong> <span class="m-muted">(unencrypted local cache; never synced)</span></span></label>
+          <button type="button" class="m-btn sm" id="btn-m-mail-clear-cache" style="width:100%">🗑 Clear Local Mail Cache (${cacheStats.listsCnt} hdr / ${cacheStats.bodyCnt} body)</button>
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-title"><span>🐛 Bug Reporter &amp; Telemetry</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-more-sub="bug_reporter">Full Settings ›</button></div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-bug-enabled" ${brEn ? "checked" : ""} /><span><strong>Enable Personal Bug Reporter</strong> (off by default)</span></label>
+          ${brEn ? `<div class="m-field"><label>Telemetry Sent With Reports</label>
+            <select class="m-select" id="sel-m-bug-tel">
+              <option value="none" ${brTel === "none" ? "selected" : ""}>None — zero telemetry</option>
+              <option value="minimal" ${brTel === "minimal" ? "selected" : ""}>Minimal — version, source, tab</option>
+              <option value="standard" ${brTel === "standard" ? "selected" : ""}>Standard — + screen, OS, theme</option>
+              <option value="detailed" ${brTel === "detailed" ? "selected" : ""}>Detailed — + recent JS errors</option>
+            </select>
+          </div>` : ""}
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-title"><span>🔐 Related Security &amp; Data</span></div>
+          <div class="m-menu-group">
+            <button type="button" class="m-menu-row" data-more-sub="account"><span class="m-menu-ico">🔒</span><span class="m-menu-main"><div class="m-menu-title">Account, Sync &amp; Security</div><div class="m-menu-sub">Face ID, 2FA, recovery key &amp; E2EE backup</div></span><span class="m-menu-chev">›</span></button>
+            <button type="button" class="m-menu-row" id="btn-open-mydata"><span class="m-menu-ico">💽</span><span class="m-menu-main"><div class="m-menu-title">My Data &amp; Storage</div><div class="m-menu-sub">Local cache breakdown, backups &amp; cloud quota</div></span><span class="m-menu-chev">›</span></button>
+            <button type="button" class="m-menu-row" data-more-sub="help"><span class="m-menu-ico">❓</span><span class="m-menu-main"><div class="m-menu-title">E2EE &amp; Metadata Privacy Guide</div><div class="m-menu-sub">What leaves your phone vs. what stays encrypted</div></span><span class="m-menu-chev">›</span></button>
+          </div>
+        </div>`;
     }
 
     if (sub === "bug_reporter") {
