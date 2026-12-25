@@ -91,7 +91,13 @@
 
 ## Recent Releases
 
-- **`v4.10.0` (Current)** — Bundled Mobile PWA **`v6.10.0`** (overhauled Settings with always-visible **Advanced & More Settings** hub & non-destructive **Redo Interface Setup** wizard).
+- **`v5.7.16` (Current)** — Toggleable metadata-only **Audit Log (ON by default)** + clear endpoint (`POST /sync/v1/admin/audit/toggle`, `/clear`) and bundled Mobile PWA **`v7.10.8`**.
+- **`v5.7.15`** — **Privacy & Sign-Up Visibility** section header in Admin Console and bundled Mobile PWA **`v7.10.7`** (dedicated Privacy section & Privacy Center).
+- **`v5.7.14`** — Distinct sky-blue server-rack icon suite (`electron/icon.*`, `web/server-icon.svg`) & bundled Mobile PWA **`v7.10.6`** (dynamic icons & Theme Sync).
+- **`v5.7.12`–`v5.7.13`** — Built-in **Bug Reports** tab & API (disabled by default; sends admin push alert on submission) & bundled Mobile PWA **`v7.10.4`–`v7.10.5`**.
+- **`v5.7.11`** — Closed-app push scheduler 5-min grace window, `/m/#tab=...` routing & retry logic; bundled Mobile PWA **`v7.10.3`**.
+- **`v5.7.1`–`v5.7.10`** — Opt-in **Member Profiles & Compare API** (`/sync/v1/community/*`), polished **Simple/Advanced Server Updater**, and bundled Mobile PWA **`v7.9.4`–`v7.10.2`**.
+- **`v4.10.0`** — Bundled Mobile PWA **`v6.10.0`** (overhauled Settings with always-visible **Advanced & More Settings** hub & non-destructive **Redo Interface Setup** wizard).
 - **`v4.9.1`** — Bundled Mobile PWA **`v6.9.1`** (fixed `applyTheme()` Temporal Dead Zone startup hang).
 - **`v4.9.0`** — Bundled Mobile PWA **`v6.9.0`** (reworked Household & Shared hub: Solo / Local / Online / Both, member edit/delete, Decline on linked account requests).
 - **`v4.8.0`** — Bundled Mobile PWA **`v6.8.0`** (**My Data & Storage** page for all users) + Windows Git path discovery, `winget` **Auto-Install Git (Windows)** button (`POST /sync/v1/admin/updates/install-git`), and setup guide.
@@ -157,7 +163,9 @@ package_clean.py  # Builds lifeledger-server-portable.zip (excludes data/, *.db,
 | `GET`/`POST` | `/sync/v1/devices`, `/{id}/revoke` | User | List/revoke active sessions |
 | `GET`/`POST` | `/sync/v1/links`, `/request`, `/{id}/accept\|reject\|revoke`, `/blobs` | User | E2EE Linked Online Accounts relay |
 | `GET` | `/sync/v1/notifications` | User | Server broadcasts & security alerts for user |
-| `GET`/`POST`/`PUT`/`DELETE` | `/sync/v1/admin/*` | Admin | Overview, users, bans, IP bans, quotas, DB stats, backups, notifications, security logs, `mail-proxy`, `plaid-proxy`, `mobile-access`, `updates/*` (incl. `install-git`) |
+| `GET`/`POST`/`PUT`/`DELETE` | `/sync/v1/admin/*` | Admin | Overview, users, roles/perms, bans, IP bans, quotas, DB stats, backups, notifications, security logs, `audit` (`toggle`/`clear`), `bug-reports`, `push-limits`, `mail-proxy`, `plaid-proxy`, `mobile-access`, `updates/*` |
+| `GET`/`PUT` | `/sync/v1/community/*` | User (opt-in) | Server-gated opt-in Member Profiles & Compare (non-financial stats only) |
+| `GET`/`POST` | `/sync/v1/bug-reports` | User (opt-in) | Personal bug reports (disabled by default; notifies admins on submit) |
 | `*` | `/api/mail-proxy/*` | User (opt-in) | Stateless TLS-only SSRF-protected IMAP/SMTP relay |
 | `*` | `/api/plaid-proxy/*` | User (opt-in) | Stateless Plaid Free Tier relay (per-user keys or permitted shared host key) |
 | `*` | `/api/teller-proxy/*` | User (legacy) | Deprecated stateless mTLS Teller.io relay |

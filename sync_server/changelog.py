@@ -4,6 +4,90 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.16",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v5.7.16 — Toggleable Audit Log (ON by Default) & PWA v7.10.8",
+        "highlights": [
+            "Added `audit_log_enabled` server setting (ON by default), `is_audit_log_enabled()` check in `log_event()` (with `force=True` for pause/resume transitions), and `clear_audit_log()`.",
+            "Added `POST /sync/v1/admin/audit/toggle`, `POST /sync/v1/admin/audit/clear`, and included `enabled` in `GET /sync/v1/admin/audit`.",
+            "Added live Recording/Paused badge, Record Audit Log checkbox, and Clear Log button in the Admin Console Audit Log card (0 inline styles). Bundled Mobile PWA v7.10.8.",
+        ],
+    },
+    {
+        "version": "5.7.15",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v5.7.15 — Privacy Subheader & PWA v7.10.7 (Privacy Center)",
+        "highlights": [
+            "Added Privacy & Sign-Up Visibility section header in Admin Console settings (CSP-safe, 0 inline styles).",
+            "Bundled Mobile PWA v7.10.7 with dedicated Privacy section & Privacy Center.",
+        ],
+    },
+    {
+        "version": "5.7.14",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v5.7.14 — Distinct Server Icon Suite & PWA v7.10.6",
+        "highlights": [
+            "Added distinct sky-blue server-rack icon suite (`electron/icon.{svg,png,ico}`, `web/server-icon.svg`, `web/apple-touch-icon.png`) differentiating Sync Server from main LifeLedger app.",
+            "Bundled Mobile PWA v7.10.6 (dynamic icon picker + opt-in Theme Sync).",
+        ],
+    },
+    {
+        "version": "5.7.13",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v5.7.13 — Bug Reports Disabled by Default + Admin Push Alert & PWA v7.10.5",
+        "highlights": [
+            "Disabled Bug Reports by default (`bug_reports_enabled=False`; returns `403` when off) and wired `category='bug_report'` admin push notifications on new submissions.",
+            "Bundled Mobile PWA v7.10.5.",
+        ],
+    },
+    {
+        "version": "5.7.12",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v5.7.12 — Personal Bug Reports Tab/API & PWA v7.10.4",
+        "highlights": [
+            "Added `bug_reports` SQLite table, `/sync/v1/bug-reports` & `/sync/v1/admin/bug-reports/*` endpoints, and CSP-safe Bug Reports tab in Admin Console.",
+            "Bundled Mobile PWA v7.10.4.",
+        ],
+    },
+    {
+        "version": "5.7.11",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v5.7.11 — Push Scheduler Grace Window, Tab Routing & PWA v7.10.3",
+        "highlights": [
+            "Updated `sync_server/push_scheduler.py` with 5-minute grace window, exact `/m/#tab=...` deep-link routing, retry on transient failure, and `last_push_error` diagnostics.",
+            "Bundled Mobile PWA v7.10.3 (comprehensive mobile notification fixes).",
+        ],
+    },
+    {
+        "version": "5.7.6–5.7.10",
+        "date": "2026-12-24",
+        "channel": "release",
+        "title": "Releases v5.7.6–v5.7.10 — Bundled PWA Sync Releases",
+        "highlights": [
+            "Bundled Mobile PWA v7.9.9–v7.10.2: OFX/BHFCU parser overhaul & import batch delete, Hunter/Anger Dev gating, 3-mode Autostart, KDE Plasma 6 suite & Rainmeter skins, and Global Search bar.",
+        ],
+    },
+    {
+        "version": "5.7.0–5.7.5",
+        "date": "2026-12-24",
+        "channel": "release",
+        "title": "Releases v5.7.0–v5.7.5 — Server Members API, Updater Polish & PWA v7.9.3–v7.9.8",
+        "highlights": [
+            "v5.7.5: Bundled PWA v7.9.8 (Mobile Mail promoted to main feature).",
+            "v5.7.4: Bundled PWA v7.9.7 (promoted normal Settings & search indexing).",
+            "v5.7.3: Bundled PWA v7.9.6 (Disc Golf & Running Social tabs, Mini Markers/Gear).",
+            "v5.7.2: Bundled PWA v7.9.5 (Syllabus Importer & Semester Prep Setup Wizard).",
+            "v5.7.1: Added server-gated opt-in Member Profiles & Compare API (`/sync/v1/community/*`, zero financial/private data shared).",
+            "v5.7.0: Polished Server Updater with Simple/Advanced mode and bundled PWA v7.9.3.",
+        ],
+    },
+    {
         "version": "4.18.0",
         "date": "2026-12-24",
         "channel": "release",
