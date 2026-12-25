@@ -2319,23 +2319,33 @@ html[data-app-layout="power_8"] .m-nav-btn { padding: 6px 2px; font-size: 9px; }
   text-overflow: ellipsis;
 }
 
-/* Disc Golf Live Round Mode (full-focus scorecard + optional Dev GPS) */
-.dg-live-shell { display: flex; flex-direction: column; gap: 10px; padding: 12px 12px calc(24px + env(safe-area-inset-bottom, 0px)); max-width: 680px; margin: 0 auto; min-height: 100dvh; }
-.dg-live-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.dg-hole-strip { display: flex; gap: 6px; overflow-x: auto; padding: 2px 1px 6px; -webkit-overflow-scrolling: touch; }
-.dg-hole-pill { min-width: 38px; height: 34px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-weight: 700; font-size: 12.5px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer; }
+/* Disc Golf Live Round Mode (full-focus scorecard + rotating pins + GPS) */
+.dg-live-shell { display: flex; flex-direction: column; gap: 9px; padding: 10px 10px calc(28px + env(safe-area-inset-bottom, 0px)); width: 100%; max-width: 680px; min-width: 0; margin: 0 auto; min-height: 100dvh; box-sizing: border-box; overflow-x: hidden; }
+.dg-live-shell > *, .dg-live-shell .m-card, .dg-live-shell .dg-player-card { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.dg-live-shell .m-card-title { flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.dg-live-shell .m-btn-row { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; min-width: 0; }
+.dg-live-shell .m-btn-row > .m-btn { flex: 1 1 0; min-width: 0; padding: 8px 10px; font-size: 12.5px; min-height: 38px; white-space: nowrap; }
+.dg-live-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; width: 100%; min-width: 0; }
+.dg-live-top .m-btn { min-height: 34px; padding: 4px 10px; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
+.dg-hole-strip { display: flex; gap: 5px; width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; padding: 2px 1px 6px; -webkit-overflow-scrolling: touch; box-sizing: border-box; }
+.dg-hole-nav { display: grid; grid-template-columns: 74px minmax(0, 1fr) 74px; align-items: center; gap: 6px; width: 100%; min-width: 0; }
+.dg-hole-nav .m-btn { min-height: 38px; padding: 4px 8px; font-size: 12px; white-space: nowrap; width: 100%; justify-content: center; }
+.dg-action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; width: 100%; min-width: 0; }
+.dg-action-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dg-action-grid .m-btn { width: 100%; min-width: 0; min-height: 36px; padding: 6px 6px; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; justify-content: center; }
+.dg-hole-pill { min-width: 36px; height: 34px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-weight: 700; font-size: 12.5px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer; }
 .dg-hole-pill.cur { outline: 2px solid var(--green); border-color: var(--green); background: color-mix(in srgb, var(--green-soft) 65%, var(--surface-2)); }
 .dg-hole-pill.bird { background: rgba(0,200,5,0.2); border-color: rgba(0,200,5,0.55); color: #4ade80; }
 .dg-hole-pill.bog { background: rgba(245,158,11,0.2); border-color: rgba(245,158,11,0.55); color: #fbbf24; }
 .dg-hole-pill.dbl { background: rgba(239,68,68,0.22); border-color: rgba(239,68,68,0.55); color: #f87171; }
-.dg-player-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-.dg-score-ctl { display: grid; grid-template-columns: 60px 1fr 60px; align-items: center; gap: 10px; }
-.dg-pm-btn { height: 52px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 26px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+.dg-player-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.dg-score-ctl { display: grid; grid-template-columns: 58px minmax(0, 1fr) 58px; align-items: center; gap: 8px; }
+.dg-pm-btn { height: 50px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 26px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
 .dg-pm-btn.plus { background: color-mix(in srgb, var(--green-soft) 40%, var(--surface-2)); border-color: color-mix(in srgb, var(--green) 45%, var(--border)); }
 .dg-pm-btn:active { transform: scale(0.95); }
 .dg-score-mid { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .dg-score-big { font-size: 32px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
-.dg-sc-grid-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.dg-sc-grid-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
 .dg-sc-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .dg-sc-table th, .dg-sc-table td { padding: 6px 5px; border-bottom: 1px solid var(--border); text-align: center; white-space: nowrap; }
 .dg-sc-table td.name, .dg-sc-table th.name { text-align: left; font-weight: 700; }
@@ -2344,8 +2354,8 @@ html[data-app-layout="power_8"] .m-nav-btn { padding: 6px 2px; font-size: 9px; }
 .dg-mark.birdie { border: 2px solid #22c55e; border-radius: 999px; color: #4ade80; }
 .dg-mark.bogey { border: 2px solid #f59e0b; border-radius: 4px; color: #fbbf24; }
 .dg-mark.double { border: 2px solid #ef4444; border-radius: 4px; background: rgba(239,68,68,0.16); color: #f87171; }
-.dg-gps-dist { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.05; }
-.dg-gps-arrow { display: inline-flex; width: 34px; height: 34px; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 18px; }
+.dg-gps-dist { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
  * v6.7.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)

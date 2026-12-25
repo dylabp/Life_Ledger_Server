@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.31",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.31 — Bundle Mobile PWA v7.10.23 (Live Round Layout & GPS Fix)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.23 paired with Finance_manager v7.10.23 (zero-overflow responsive live disc golf scorecard, always-visible Prev/Next hole nav, 2-col action grids, one-shot GPS pin/tee fix with error messages/retry & manual lat/lng fallback).",
+        ],
+    },
+    {
         "version": "5.7.30",
         "date": "2026-12-25",
         "channel": "release",

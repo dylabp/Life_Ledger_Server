@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.22";
+  const PWA_VERSION = "7.10.23";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -10002,11 +10002,63 @@
     markDirty();
     return true;
   }
+  let _dgGpsErrMsg = "";
+  function _dgFormatGpsErr(err) {
+    if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+      return "GPS requires HTTPS (open via your https:// server URL).";
+    }
+    if (!navigator.geolocation) return "GPS not supported on this device.";
+    if (!err) return "";
+    if (err.code === 1) return "Location denied — allow in Safari/Chrome Settings.";
+    if (err.code === 2) return "GPS signal unavailable — step outdoors & retry.";
+    if (err.code === 3) return "GPS timed out — tap Retry GPS.";
+    return err.message || "Could not get GPS fix.";
+  }
+  function requestDgGpsFix(onPos, showToast = true) {
+    if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+      _dgGpsErrMsg = "GPS requires HTTPS (open via your https:// server URL).";
+      if (showToast) toast(_dgGpsErrMsg, true);
+      if (state.tab === "dg_live") _updateDgGpsCardDom();
+      return;
+    }
+    if (!navigator.geolocation) {
+      _dgGpsErrMsg = "GPS not supported on this device.";
+      if (showToast) toast(_dgGpsErrMsg, true);
+      if (state.tab === "dg_live") _updateDgGpsCardDom();
+      return;
+    }
+    if (showToast) toast("📡 Getting GPS fix…");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        _dgGpsErrMsg = "";
+        _dgLastPos = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accFt: Math.round((pos.coords.accuracy || 0) * 3.28084),
+        };
+        if (state.tab === "dg_live") _updateDgGpsCardDom();
+        if (onPos) onPos(_dgLastPos);
+      },
+      (err) => {
+        _dgGpsErrMsg = _dgFormatGpsErr(err);
+        if (showToast) toast(_dgGpsErrMsg, true);
+        if (state.tab === "dg_live") _updateDgGpsCardDom();
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+    );
+  }
   function ensureDgGpsWatch() {
-    if (!isDgGpsActive() || !navigator.geolocation || _dgGpsWatchId !== null) return;
+    if (!isDgGpsActive()) return;
+    if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+      _dgGpsErrMsg = "GPS requires HTTPS (open via your https:// server URL).";
+      return;
+    }
+    if (!navigator.geolocation) { _dgGpsErrMsg = "GPS not supported on this device."; return; }
+    if (_dgGpsWatchId !== null) return;
     try {
       _dgGpsWatchId = navigator.geolocation.watchPosition(
         (pos) => {
+          _dgGpsErrMsg = "";
           _dgLastPos = {
             lat: pos.coords.latitude,
             lng: pos.coords.longitude,
@@ -10014,16 +10066,28 @@
           };
           if (state.tab === "dg_live") _updateDgGpsCardDom();
         },
-        () => {},
-        { enableHighAccuracy: true, maximumAge: 3000, timeout: 12000 }
+        (err) => {
+          _dgGpsErrMsg = _dgFormatGpsErr(err);
+          if (state.tab === "dg_live") _updateDgGpsCardDom();
+        },
+        { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
       );
-    } catch {}
+    } catch (e) {
+      _dgGpsErrMsg = _dgFormatGpsErr(e);
+    }
   }
   function _updateDgGpsCardDom() {
     const rd = getDgLiveRound();
     const box = document.getElementById("dg-gps-live-readout");
     if (!rd || !box) return;
-    if (!_dgLastPos) { box.innerHTML = `<span class="m-muted" style="font-size:12px">Acquiring GPS signal…</span>`; return; }
+    if (!_dgLastPos) {
+      box.innerHTML = _dgGpsErrMsg
+        ? `<div style="font-size:11.5px;color:#fbbf24;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap"><span>⚠ ${esc(_dgGpsErrMsg)}</span><button type="button" class="m-chip" id="dgl-gps-retry" style="min-height:24px;font-size:10.5px">↻ Retry</button></div>`
+        : `<div style="font-size:11.5px;display:flex;justify-content:space-between;align-items:center;gap:6px"><span class="m-muted">Acquiring GPS signal…</span><button type="button" class="m-chip" id="dgl-gps-retry" style="min-height:24px;font-size:10.5px">Retry</button></div>`;
+      const rb = document.getElementById("dgl-gps-retry");
+      if (rb) rb.onclick = () => requestDgGpsFix(null, true);
+      return;
+    }
     const hIdx = Number(rd.hole_idx || 0);
     const pe = _dgGetHolePinEntry(rd, hIdx);
     const activePos = pe.positions[pe.active] || {};
@@ -10298,15 +10362,15 @@
           return `<button type="button" class="dg-hole-pill ${stCls} ${i === hIdx ? "cur" : ""}" data-dgl-jump="${i}">${i + 1}</button>`;
         }).join("")}
       </div>
-      <div class="m-card" style="padding:11px 13px;gap:8px">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-          <button type="button" class="m-btn sm" id="dgl-prev" ${hIdx === 0 ? "disabled" : ""}>← Prev</button>
-          <div style="text-align:center">
-            <div style="font-size:20px;font-weight:800;line-height:1.1">HOLE ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)}${rd.modified_from_preset ? ` <span class="m-pill amber" style="font-size:9px;vertical-align:middle">Adjusted</span>` : ""}</div>
-            <button type="button" class="m-pill neutral" id="dgl-par-cycle" style="border:none;cursor:pointer;margin-top:3px">Par ${hPar}${rd.hole_distances && Number(rd.hole_distances[hIdx] || 0) > 0 ? ` • ${rd.hole_distances[hIdx]} ${rd.distance_unit || "ft"}` : ""} ⚙</button>
-            ${rd.hole_notes && rd.hole_notes[String(hNum)] ? `<div class="m-muted" style="font-size:10.5px;margin-top:2px">📌 ${esc(rd.hole_notes[String(hNum)])}</div>` : ""}
+      <div class="m-card" style="padding:10px 12px;gap:8px">
+        <div class="dg-hole-nav">
+          <button type="button" class="m-btn sm" id="dgl-prev" ${hIdx === 0 ? "disabled" : ""}>‹ Prev</button>
+          <div style="text-align:center;min-width:0">
+            <div style="font-size:19px;font-weight:800;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">HOLE ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)}${rd.modified_from_preset ? ` <span class="m-pill amber" style="font-size:8.5px;vertical-align:middle">Adj</span>` : ""}</div>
+            <button type="button" class="m-pill neutral" id="dgl-par-cycle" style="border:none;cursor:pointer;margin-top:3px;max-width:100%">Par ${hPar}${rd.hole_distances && Number(rd.hole_distances[hIdx] || 0) > 0 ? ` • ${rd.hole_distances[hIdx]}${rd.distance_unit || "ft"}` : ""} ⚙</button>
+            ${rd.hole_notes && rd.hole_notes[String(hNum)] ? `<div class="m-muted" style="font-size:10.5px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📌 ${esc(rd.hole_notes[String(hNum)])}</div>` : ""}
           </div>
-          <button type="button" class="m-btn sm" id="dgl-next" ${hIdx >= rd.holes_count - 1 ? "disabled" : ""}>Next →</button>
+          <button type="button" class="m-btn sm primary" id="dgl-next" ${hIdx >= rd.holes_count - 1 ? "disabled" : ""}>Next ›</button>
         </div>
         <div class="m-hstrip" style="margin-top:2px">
           <div class="m-hstat"><div class="m-hstat-lbl">Score</div><div class="m-hstat-val" style="color:${meSt.rel < 0 ? "#4ade80" : meSt.rel > 0 ? "#fbbf24" : "inherit"}">${meSt.played ? fmtR(meSt.rel) : "E"}</div></div>
@@ -10317,55 +10381,54 @@
       </div>
       ${gpsOn ? `
         <div class="m-card" style="padding:10px 12px;gap:8px;border-left:4px solid var(--blue)">
-          <div class="m-card-title"><span>📍 GPS • Pin ${esc(curPinEntry.active)}</span><span class="m-pill ${hasPin ? "green" : "neutral"}">${hasPin ? "Pin Mapped ✓" : "Tap to Map"}</span></div>
-          <div id="dg-gps-live-readout"><span class="m-muted" style="font-size:12px">Acquiring GPS signal…</span></div>
-          <div class="m-btn-row" style="flex-wrap:wrap;gap:5px">
+          <div class="m-card-title"><span>📍 GPS • Pin ${esc(curPinEntry.active)}</span><span class="m-pill ${hasPin ? "green" : "neutral"}">${hasPin ? "Mapped ✓" : "Unmapped"}</span></div>
+          <div id="dg-gps-live-readout"><span class="m-muted" style="font-size:11.5px">Acquiring GPS signal…</span></div>
+          <div class="dg-action-grid">
             <button type="button" class="m-btn sm" id="dgl-save-pin">🎯 Mark Pin ${esc(curPinEntry.active)}</button>
             <button type="button" class="m-btn sm" id="dgl-save-tee">🏁 Mark Tee</button>
             <button type="button" class="m-btn sm" id="dgl-mark-throw">${_dgThrowStart ? "↺ Reset Dist" : "📏 Measure"}</button>
             <button type="button" class="m-btn sm" id="dgl-rules-btn">⚙ Rules</button>
           </div>
           <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
-            <span class="m-muted" style="font-size:10.5px">Rotating Pin:</span>
-            ${curPinKeys.map((pk) => `<button type="button" class="m-chip ${pk === curPinEntry.active ? "active" : ""}" style="min-height:24px;font-size:10.5px;padding:1px 8px" data-dgl-pin="${esc(pk)}">${esc(pk)}${curPinEntry.positions[pk].lat != null ? "📍" : ""}</button>`).join("")}
-            <button type="button" class="m-chip" style="min-height:24px;font-size:10.5px;padding:1px 8px" id="dgl-add-pin">+ Pin</button>
+            <span class="m-muted" style="font-size:10.5px">Pin:</span>
+            ${curPinKeys.map((pk) => `<button type="button" class="m-chip ${pk === curPinEntry.active ? "active" : ""}" style="min-height:26px;font-size:11px;padding:1px 9px" data-dgl-pin="${esc(pk)}">${esc(pk)}${curPinEntry.positions[pk].lat != null ? "📍" : ""}</button>`).join("")}
+            <button type="button" class="m-chip" style="min-height:26px;font-size:11px;padding:1px 9px" id="dgl-add-pin">+ Pin</button>
+            <button type="button" class="m-chip" style="min-height:26px;font-size:10.5px;padding:1px 8px;margin-left:auto" id="dgl-manual-pin">Manual</button>
           </div>
         </div>
-      ` : `<div class="m-btn-row"><button type="button" class="m-btn sm" id="dgl-rules-btn">⚙ Round Rules &amp; Mode</button></div>`}
+      ` : `<div class="dg-action-grid"><button type="button" class="m-btn sm" id="dgl-rules-btn" style="grid-column:1/-1">⚙ Round Rules &amp; GPS</button></div>`}
 
       <div class="m-card" style="padding:10px 12px;gap:8px;border-left:4px solid #10b981">
         <div class="m-card-title">
-          <span>${playMode === "shots" ? "🎯 Shot-by-Shot Mode" : "📋 Classic UDisc Mode"}</span>
+          <span>${playMode === "shots" ? "🎯 Shot-by-Shot" : "📋 Classic Mode"}</span>
           <div class="m-depth-toggle">
             <button type="button" class="${playMode !== "shots" ? "active" : ""}" data-dgl-pmode="classic">Classic</button>
             <button type="button" class="${playMode === "shots" ? "active" : ""}" data-dgl-pmode="shots">Shots</button>
           </div>
         </div>
-        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-          <select class="m-select" id="dgl-disc-sel" style="flex:1;min-height:34px;font-size:12px">
-            <option value="">🥏 Link disc from My Bag (opt)…</option>
-            ${bagDiscs.map((d) => `<option value="${esc(d.name)}" ${lastDisc === d.name ? "selected" : ""}>${esc(d.name)}${d.disc_type ? ` (${esc(d.disc_type)})` : ""}</option>`).join("")}
-          </select>
-        </div>
+        <select class="m-select" id="dgl-disc-sel" style="width:100%;min-height:36px;font-size:12.5px">
+          <option value="">🥏 Link disc from My Bag (optional)…</option>
+          ${bagDiscs.map((d) => `<option value="${esc(d.name)}" ${lastDisc === d.name ? "selected" : ""}>${esc(d.name)}${d.disc_type ? ` (${esc(d.disc_type)})` : ""}</option>`).join("")}
+        </select>
         ${playMode === "shots" ? `
-          <div class="m-btn-row" style="flex-wrap:wrap;gap:5px">
-            <button type="button" class="m-btn primary sm" id="dgl-log-shot" style="flex:2">📍 Log Shot #${holeShots.filter((s) => !s.is_mulligan).length + 1}</button>
-            <button type="button" class="m-btn sm" id="dgl-hole-out" style="flex:1">⛳ In Basket</button>
+          <div class="dg-action-grid">
+            <button type="button" class="m-btn primary sm" id="dgl-log-shot">📍 Shot #${holeShots.filter((s) => !s.is_mulligan).length + 1}</button>
+            <button type="button" class="m-btn sm" id="dgl-hole-out">⛳ In Basket</button>
           </div>
-          ${(optWater || optAddStroke || optMulligan || optProv) ? `<div class="m-btn-row" style="flex-wrap:wrap;gap:5px">
-            ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water (+1)</button>` : ""}
+          ${(optWater || optAddStroke || optMulligan || optProv) ? `<div class="dg-action-grid">
+            ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water +1</button>` : ""}
             ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
             ${optMulligan ? `<button type="button" class="m-btn sm" id="dgl-shot-mull">🔁 Mulligan</button>` : ""}
             ${optProv ? `<button type="button" class="m-btn sm" id="dgl-shot-prov">❓ Provisional</button>` : ""}
           </div>` : ""}
           ${holeShots.length ? `<div style="display:flex;flex-direction:column;gap:4px">
-            ${holeShots.map((sh, si) => `<div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;padding:4px 7px;background:var(--surface-2);border-radius:7px">
-              <span><strong>#${sh.stroke || si + 1}</strong> ${esc(sh.lie || "Throw")}${sh.disc_name ? ` • 🥏 ${esc(sh.disc_name)}` : ""}${sh.dist_ft ? ` • <strong>${sh.dist_ft} ft</strong>` : ""}${sh.tag ? ` <span class="m-pill amber" style="font-size:9px">${esc(sh.tag)}</span>` : ""}</span>
-              <button type="button" class="m-btn danger sm" style="min-height:20px;padding:0 6px;font-size:10px" data-dgl-delshot="${si}">×</button>
+            ${holeShots.map((sh, si) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;padding:4px 7px;background:var(--surface-2);border-radius:7px">
+              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis"><strong>#${sh.stroke || si + 1}</strong> ${esc(sh.lie || "Throw")}${sh.disc_name ? ` • 🥏 ${esc(sh.disc_name)}` : ""}${sh.dist_ft ? ` • <strong>${sh.dist_ft}ft</strong>` : ""}${sh.tag ? ` <span class="m-pill amber" style="font-size:9px">${esc(sh.tag)}</span>` : ""}</span>
+              <button type="button" class="m-btn danger sm" style="min-height:22px;padding:0 7px;font-size:10px;flex-shrink:0" data-dgl-delshot="${si}">×</button>
             </div>`).join("")}
-          </div>` : `<div class="m-muted" style="font-size:11px">Tap <strong>Log Shot</strong> each time you throw to record GPS landing spot, disc &amp; distance.</div>`}
-        ` : (optWater || optAddStroke || optMulligan) ? `<div class="m-btn-row" style="flex-wrap:wrap;gap:5px">
-          ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water (+1)</button>` : ""}
+          </div>` : `<div class="m-muted" style="font-size:11px">Tap <strong>Shot #1</strong> each time you throw to record GPS spot, disc &amp; distance.</div>`}
+        ` : (optWater || optAddStroke || optMulligan) ? `<div class="dg-action-grid">
+          ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water +1</button>` : ""}
           ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
           ${optMulligan ? `<button type="button" class="m-btn sm" id="dgl-shot-mull">🔁 Mulligan</button>` : ""}
         </div>` : ""}
@@ -10419,6 +10482,8 @@
     const rd = getDgLiveRound();
     if (!rd) return;
     if (isDgGpsActive()) _updateDgGpsCardDom();
+    const curPill = document.querySelector("#dgl-hole-strip .dg-hole-pill.cur");
+    if (curPill && curPill.scrollIntoView) { try { curPill.scrollIntoView({ inline: "center", block: "nearest" }); } catch {} }
     const vib = () => { try { if (navigator.vibrate) navigator.vibrate(10); } catch {} };
     const exBtn = document.getElementById("dgl-exit");
     if (exBtn) exBtn.onclick = () => { stopDgGpsWatch(); state.tab = "dg_rounds"; render(); };
@@ -10559,26 +10624,42 @@
         vib(); saveDgLiveRound(rd); render();
       };
     });
-    const spBtn = document.getElementById("dgl-save-pin");
-    if (spBtn) spBtn.onclick = () => {
-      if (!_dgLastPos) { toast("Waiting for GPS lock…", true); return; }
+    const doSavePin = (pos) => {
       const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
-      pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), par: rd.hole_pars[rd.hole_idx] || 3, lat: _dgLastPos.lat, lng: _dgLastPos.lng };
-      saveDgHolePin(rd.course_name, rd.layout, rd.hole_idx + 1, _dgLastPos.lat, _dgLastPos.lng);
+      pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), par: rd.hole_pars[rd.hole_idx] || 3, lat: pos.lat, lng: pos.lng };
+      saveDgHolePin(rd.course_name, rd.layout, rd.hole_idx + 1, pos.lat, pos.lng);
       _dgSavePinToPreset(rd);
       saveDgLiveRound(rd);
-      toast(`Mapped Hole ${rd.hole_idx + 1} Pin ${pe.active} (±${_dgLastPos.accFt} ft) 📍`);
+      toast(`Mapped Hole ${rd.hole_idx + 1} Pin ${pe.active} (±${pos.accFt || 0} ft) 📍`);
+      render();
+    };
+    const spBtn = document.getElementById("dgl-save-pin");
+    if (spBtn) spBtn.onclick = () => {
+      if (_dgLastPos) doSavePin(_dgLastPos);
+      else requestDgGpsFix(doSavePin, true);
+    };
+    const doSaveTee = (pos) => {
+      const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
+      pe.tee_lat = pos.lat; pe.tee_lng = pos.lng;
+      _dgSavePinToPreset(rd);
+      saveDgLiveRound(rd);
+      toast(`Mapped Hole ${rd.hole_idx + 1} Tee GPS (±${pos.accFt || 0} ft) 🏁`);
       render();
     };
     const stBtn = document.getElementById("dgl-save-tee");
     if (stBtn) stBtn.onclick = () => {
-      if (!_dgLastPos) { toast("Waiting for GPS lock…", true); return; }
+      if (_dgLastPos) doSaveTee(_dgLastPos);
+      else requestDgGpsFix(doSaveTee, true);
+    };
+    const manPinBtn = document.getElementById("dgl-manual-pin");
+    if (manPinBtn) manPinBtn.onclick = () => {
       const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
-      pe.tee_lat = _dgLastPos.lat; pe.tee_lng = _dgLastPos.lng;
-      _dgSavePinToPreset(rd);
-      saveDgLiveRound(rd);
-      toast(`Mapped Hole ${rd.hole_idx + 1} Tee GPS (±${_dgLastPos.accFt} ft) 🏁`);
-      render();
+      const cur = pe.positions[pe.active] || {};
+      const raw = window.prompt(`Enter lat,lng for Hole ${rd.hole_idx + 1} Pin ${pe.active}:`, cur.lat != null ? `${cur.lat},${cur.lng}` : "");
+      if (!raw) return;
+      const parts = raw.split(",").map((x) => Number(x.trim()));
+      if (parts.length !== 2 || isNaN(parts[0]) || isNaN(parts[1])) { toast("Enter valid lat,lng (e.g. 41.7712,-87.5812)", true); return; }
+      doSavePin({ lat: parts[0], lng: parts[1], accFt: 0 });
     };
     document.querySelectorAll("[data-dgl-pin]").forEach((b) => {
       b.onclick = () => {
@@ -10710,10 +10791,10 @@
     };
     const mtThrow = document.getElementById("dgl-mark-throw");
     if (mtThrow) mtThrow.onclick = () => {
-      if (_dgThrowStart) { _dgThrowStart = null; toast("Throw marker cleared."); }
-      else if (!_dgLastPos) { toast("Waiting for GPS lock…", true); return; }
-      else { _dgThrowStart = { ..._dgLastPos }; toast("Throw start marked — walk to your disc! 🥏"); }
-      render();
+      if (_dgThrowStart) { _dgThrowStart = null; toast("Measure marker cleared."); render(); return; }
+      const setStart = (pos) => { _dgThrowStart = { ...pos }; toast("Start marked — walk to your disc! 📏"); render(); };
+      if (_dgLastPos) setStart(_dgLastPos);
+      else requestDgGpsFix(setStart, true);
     };
     const impPin = document.getElementById("dgl-imp-pins");
     if (impPin) impPin.onclick = () => openDgImportPinsSheet(rd.course_name, rd.layout, () => render());
@@ -14077,7 +14158,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.30",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.31",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
