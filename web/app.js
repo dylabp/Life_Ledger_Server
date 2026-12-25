@@ -280,8 +280,22 @@
     el("me-rev").textContent = "rev " + String(meRes.data.latest_rev || 0);
     const used = Number(meRes.data.storage_bytes || 0);
     const quota = Math.max(1, Number(meRes.data.quota_bytes || 1));
-    el("me-storage").textContent = fmtBytes(used) + " / " + fmtBytes(quota);
-    el("me-storage-bar").style.width = Math.min(100, (used / quota) * 100).toFixed(1) + "%";
+    const qPct = (used / quota) * 100;
+    el("me-storage").textContent = fmtBytes(used) + " / " + fmtBytes(quota) + " (" + qPct.toFixed(1) + "%)";
+    el("me-storage-bar").style.width = Math.min(100, qPct).toFixed(1) + "%";
+    const qw = el("me-quota-warn");
+    if (qw) {
+      if (qPct >= 100) {
+        qw.className = "banner banner-danger";
+        qw.textContent = "OVER SYNC STORAGE LIMIT: New uploads exceeding your quota will be safely denied without erasing your server or device data. Remove large attachments (like disc/shoe photos), delete old backups, or ask an admin to raise your quota.";
+      } else if (qPct >= 80) {
+        qw.className = "banner banner-warn";
+        qw.textContent = "Approaching sync storage limit (" + qPct.toFixed(1) + "% used). Large photo attachments and extra backups use more server space.";
+      } else {
+        qw.className = "banner hidden";
+        qw.textContent = "";
+      }
+    }
 
     const _p = Array.isArray(meRes.data.permissions) ? meRes.data.permissions : [];
     const isAdmin = meRes.data.role === "admin" || Boolean(meRes.data.is_full_admin);

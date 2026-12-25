@@ -1175,6 +1175,9 @@ def make_handler(
                     latest_rev = int(conn.execute("SELECT COALESCE(MAX(rev), 0) FROM sync_blobs WHERE user_id = ?", (sess["user_id"],)).fetchone()[0])
                     u_row = conn.execute("SELECT auth_mode, auth_salt, auth_iters, email, totp_enabled, email_otp_enabled FROM users WHERE id = ?", (sess["user_id"],)).fetchone()
                     rem_bc = int(conn.execute("SELECT COUNT(*) FROM backup_codes WHERE user_id = ? AND (used_at = '' OR used_at IS NULL)", (sess["user_id"],)).fetchone()[0])
+                    _q_bytes = max(1, int(sess["quota_bytes"]))
+                    _q_pct = round((used / _q_bytes) * 100.0, 1)
+                    _q_status = "over" if used >= _q_bytes else ("critical" if _q_pct >= 95 else ("warning" if _q_pct >= 80 else "ok"))
                     self._send_json({
                         "user_id": sess["user_id"],
                         "username": sess["username"],
@@ -1200,6 +1203,8 @@ def make_handler(
                         "latest_rev": latest_rev,
                         "storage_bytes": used,
                         "quota_bytes": sess["quota_bytes"],
+                        "quota_pct": _q_pct,
+                        "quota_status": _q_status,
                     })
                     return
 
@@ -2236,9 +2241,24 @@ def make_handler(
                             )
                             return
                         used = store.get_user_storage_bytes(conn, sess["user_id"])
-                        if used + size_bytes > int(sess["quota_bytes"]):
+                        q_bytes = max(1, int(sess["quota_bytes"]))
+                        if used + size_bytes > q_bytes:
                             conn.execute("ROLLBACK")
-                            self._send_error("Storage quota exceeded.", 413, {"storage_bytes": used, "quota_bytes": int(sess["quota_bytes"])})
+                            over_by = (used + size_bytes) - q_bytes
+                            self._send_error(
+                                "Sync storage quota exceeded. This push was denied — your existing server data and local device data were NOT erased.",
+                                413,
+                                {
+                                    "code": "quota_exceeded",
+                                    "storage_bytes": used,
+                                    "attempted_bytes": size_bytes,
+                                    "projected_bytes": used + size_bytes,
+                                    "quota_bytes": q_bytes,
+                                    "remaining_bytes": max(0, q_bytes - used),
+                                    "over_by_bytes": max(0, over_by),
+                                    "device_data_preserved": True,
+                                },
+                            )
                             return
                         new_rev = cur_rev + 1
                         ts = now_iso()
@@ -2251,29 +2271,42 @@ def make_handler(
                         live_max_rev = store.get_settings(conn)["max_revisions"]
                         store.prune_user_revisions(conn, sess["user_id"], live_max_rev)
                         conn.execute("UPDATE users SET last_sync_at = ? WHERE id = ?", (ts, sess["user_id"]))
+                        new_used = store.get_user_storage_bytes(conn, sess["user_id"])
                         conn.execute("COMMIT")
                     except Exception:
                         conn.execute("ROLLBACK")
                         raise
                     try:
                         q_bytes = max(1, int(sess["quota_bytes"]))
-                        if (used + size_bytes) >= int(q_bytes * 0.85) and store.get_notif_settings(conn).get("notif_on_quota_warn", True):
-                            pct = min(100, int(((used + size_bytes) / q_bytes) * 100))
+                        if new_used >= int(q_bytes * 0.80) and store.get_notif_settings(conn).get("notif_on_quota_warn", True):
+                            pct = min(100, int((new_used / q_bytes) * 100))
                             q_title = f"Storage Quota Warning: {sess['username']}"
                             if not conn.execute("SELECT 1 FROM admin_notifications WHERE title = ? AND created_at >= ? LIMIT 1", (q_title, ts[:10])).fetchone():
                                 store.create_notification(
                                     conn,
                                     q_title,
-                                    f"User '{sess['username']}' reached {pct}% of their storage quota ({(used + size_bytes) // (1024 * 1024)} MB used).",
-                                    severity="warn",
+                                    f"User '{sess['username']}' reached {pct}% of their storage quota ({round(new_used / (1024 * 1024), 1)} MB used).",
+                                    severity="danger" if pct >= 95 else "warn",
                                     category="system",
                                     audience="admins",
                                     expires_hours=72,
                                 )
                     except Exception:
                         pass
+                    _q_pct_after = round((new_used / max(1, int(sess["quota_bytes"]))) * 100.0, 1)
+                    _q_stat_after = "over" if new_used >= int(sess["quota_bytes"]) else ("critical" if _q_pct_after >= 95 else ("warning" if _q_pct_after >= 80 else "ok"))
                     self._send_json(
-                        {"ok": True, "rev": new_rev, "size_bytes": size_bytes, "ciphertext_sha256": actual_sha, "created_at": ts},
+                        {
+                            "ok": True,
+                            "rev": new_rev,
+                            "size_bytes": size_bytes,
+                            "ciphertext_sha256": actual_sha,
+                            "created_at": ts,
+                            "storage_bytes": new_used,
+                            "quota_bytes": int(sess["quota_bytes"]),
+                            "quota_pct": _q_pct_after,
+                            "quota_status": _q_stat_after,
+                        },
                         201,
                     )
                     return
@@ -2328,9 +2361,23 @@ def make_handler(
                             for dr in existing_rows[:drop_n]:
                                 conn.execute("DELETE FROM sync_backups WHERE id = ? AND user_id = ?", (dr["id"], sess["user_id"]))
                         used = max(0, store.get_user_storage_bytes(conn, sess["user_id"]))
-                        if used + size_bytes > int(sess["quota_bytes"]):
+                        q_bytes = max(1, int(sess["quota_bytes"]))
+                        if used + size_bytes > q_bytes:
                             conn.execute("ROLLBACK")
-                            self._send_error("Storage quota exceeded.", 413, {"storage_bytes": used, "quota_bytes": int(sess["quota_bytes"])})
+                            self._send_error(
+                                "Sync storage quota exceeded. Backup upload was denied — your existing backups and local data were NOT erased.",
+                                413,
+                                {
+                                    "code": "quota_exceeded",
+                                    "storage_bytes": used,
+                                    "attempted_bytes": size_bytes,
+                                    "projected_bytes": used + size_bytes,
+                                    "quota_bytes": q_bytes,
+                                    "remaining_bytes": max(0, q_bytes - used),
+                                    "over_by_bytes": max(0, (used + size_bytes) - q_bytes),
+                                    "device_data_preserved": True,
+                                },
+                            )
                             return
                         ts = now_iso()
                         cur = conn.execute(
@@ -2372,20 +2419,48 @@ def make_handler(
                         self._send_error("Attachment SHA-256 mismatch.", 400)
                         return
                     size_bytes = len(ct.encode("utf-8"))
-                    used = store.get_user_storage_bytes(conn, sess["user_id"])
-                    if used + size_bytes > int(sess["quota_bytes"]):
-                        self._send_error("Storage quota exceeded.", 413)
-                        return
-                    conn.execute(
-                        """INSERT INTO sync_attachments (user_id, blob_id, key_epoch, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                           ON CONFLICT(user_id, blob_id) DO UPDATE SET
-                             key_epoch=excluded.key_epoch, iv=excluded.iv, aad=excluded.aad,
-                             ciphertext=excluded.ciphertext, ciphertext_sha256=excluded.ciphertext_sha256,
-                             size_bytes=excluded.size_bytes, created_at=excluded.created_at""",
-                        (sess["user_id"], bid, max(1, int(body.get("key_epoch", 1))), iv, aad, ct, actual_sha, size_bytes, now_iso()),
-                    )
-                    self._send_json({"ok": True, "blob_id": bid, "size_bytes": size_bytes}, 201)
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        used = store.get_user_storage_bytes(conn, sess["user_id"])
+                        old_row = conn.execute(
+                            "SELECT size_bytes FROM sync_attachments WHERE user_id = ? AND blob_id = ?",
+                            (sess["user_id"], bid),
+                        ).fetchone()
+                        old_size = int(old_row["size_bytes"] or 0) if old_row else 0
+                        projected = max(0, used - old_size) + size_bytes
+                        q_bytes = max(1, int(sess["quota_bytes"]))
+                        if projected > q_bytes:
+                            conn.execute("ROLLBACK")
+                            self._send_error(
+                                "Sync storage quota exceeded. Attachment upload was denied — existing server data and local device data were NOT erased.",
+                                413,
+                                {
+                                    "code": "quota_exceeded",
+                                    "storage_bytes": used,
+                                    "attempted_bytes": size_bytes,
+                                    "projected_bytes": projected,
+                                    "quota_bytes": q_bytes,
+                                    "remaining_bytes": max(0, q_bytes - used),
+                                    "over_by_bytes": max(0, projected - q_bytes),
+                                    "device_data_preserved": True,
+                                },
+                            )
+                            return
+                        conn.execute(
+                            """INSERT INTO sync_attachments (user_id, blob_id, key_epoch, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               ON CONFLICT(user_id, blob_id) DO UPDATE SET
+                                 key_epoch=excluded.key_epoch, iv=excluded.iv, aad=excluded.aad,
+                                 ciphertext=excluded.ciphertext, ciphertext_sha256=excluded.ciphertext_sha256,
+                                 size_bytes=excluded.size_bytes, created_at=excluded.created_at""",
+                            (sess["user_id"], bid, max(1, int(body.get("key_epoch", 1))), iv, aad, ct, actual_sha, size_bytes, now_iso()),
+                        )
+                        new_used = store.get_user_storage_bytes(conn, sess["user_id"])
+                        conn.execute("COMMIT")
+                    except Exception:
+                        conn.execute("ROLLBACK")
+                        raise
+                    self._send_json({"ok": True, "blob_id": bid, "size_bytes": size_bytes, "storage_bytes": new_used, "quota_bytes": q_bytes}, 201)
                     return
 
                 if path == "/sync/v1/admin/dependencies/install":

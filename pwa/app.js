@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.3.3";
+  const PWA_VERSION = "7.4.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -729,6 +729,8 @@
         let changed = false;
         if (u.role && u.role !== state.auth.role) { state.auth.role = u.role; changed = true; }
         if (u.role_name !== undefined && u.role_name !== state.auth.role_name) { state.auth.role_name = u.role_name; changed = true; }
+        if (u.storage_bytes != null && u.storage_bytes !== state.auth.storage_bytes) { state.auth.storage_bytes = Number(u.storage_bytes); changed = true; }
+        if (u.quota_bytes != null && u.quota_bytes !== state.auth.quota_bytes) { state.auth.quota_bytes = Number(u.quota_bytes); changed = true; }
         if (u.role_color !== undefined && u.role_color !== state.auth.role_color) { state.auth.role_color = u.role_color; changed = true; }
         if (Array.isArray(u.permissions) && JSON.stringify(u.permissions) !== JSON.stringify(state.auth.permissions || [])) { state.auth.permissions = u.permissions; changed = true; }
         if (typeof u.is_staff === "boolean" && u.is_staff !== state.auth.is_staff) { state.auth.is_staff = u.is_staff; changed = true; }
@@ -1131,11 +1133,42 @@
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el.isContentEditable);
   }
 
+  function getMobileQuotaInfo() {
+    const a = state.auth || {};
+    const d = state.quotaDeniedDetails || null;
+    const used = Number((d && d.storage_bytes != null) ? d.storage_bytes : (a.storage_bytes || 0));
+    const quota = Number((d && d.quota_bytes != null) ? d.quota_bytes : (a.quota_bytes || 0));
+    if (!(quota > 0)) return null;
+    const pct = (used / quota) * 100;
+    const status = (state.syncState === "quota" || d || pct >= 100) ? "over" : (pct >= 80 ? "warning" : "ok");
+    return { used, quota, pct, status, denied: d };
+  }
+
+  function fmtQuotaBytesM(n) {
+    const b = Math.max(0, Number(n || 0));
+    if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+    return `${b} B`;
+  }
+
+  function renderMobileQuotaBanner() {
+    const q = getMobileQuotaInfo();
+    if (!q || q.status === "ok") return "";
+    if (q.status === "over") {
+      const extra = q.denied && q.denied.attempted_bytes
+        ? ` Push (${fmtQuotaBytesM(q.denied.attempted_bytes)}) went over by ${fmtQuotaBytesM(q.denied.over_by_bytes || 0)}.`
+        : "";
+      return `<div class="m-banner err" style="cursor:pointer;flex-direction:column;align-items:flex-start;gap:3px" data-more-sub="data"><strong>⛔ OVER SYNC STORAGE LIMIT (${fmtQuotaBytesM(q.used)} / ${fmtQuotaBytesM(q.quota)} • ${q.pct.toFixed(1)}%)</strong><span style="font-size:12px">Sync push denied — your device data and server backups were NOT erased.${extra} Remove large photos or ask an admin to raise your quota.</span></div>`;
+    }
+    return `<div class="m-banner warn" style="cursor:pointer;flex-direction:column;align-items:flex-start;gap:2px" data-more-sub="data"><strong>⚠ Approaching Sync Limit (${q.pct.toFixed(1)}% used)</strong><span style="font-size:12px">${fmtQuotaBytesM(q.used)} of ${fmtQuotaBytesM(q.quota)}. Disc/shoe photos use extra server space.</span></div>`;
+  }
+
   function updateSyncChipInPlace() {
     const chip = document.getElementById("btn-top-sync");
     if (!chip) return;
-    const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict") ? "err" : "";
-    const chipTxt = state.syncBusy ? "…" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
+    const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict" || state.syncState === "quota") ? "err" : "";
+    const chipTxt = state.syncBusy ? "…" : state.syncState === "quota" ? "Quota!" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
     chip.innerHTML = `<span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span>`;
   }
 
@@ -1596,17 +1629,39 @@
       });
       state.localRev = Number(res.rev || nextRev);
       state.dirty = false;
+      state.quotaDeniedDetails = null;
       await clearPendingOps();
       state.auth.last_rev = state.localRev;
       state.auth.last_sync_at = new Date().toISOString();
+      if (res.storage_bytes != null) state.auth.storage_bytes = Number(res.storage_bytes);
+      if (res.quota_bytes != null) state.auth.quota_bytes = Number(res.quota_bytes);
       await Store.setAuth(state.auth);
       await saveEncryptedLocalSnapshot();
       state.syncState = "ok";
       state.syncMsg = `Pushed r${state.localRev}`;
-      if (!silent) toast(`Saved & synced (r${state.localRev})`);
+      if (res.quota_bytes > 0 && (Number(res.storage_bytes || 0) / Number(res.quota_bytes)) >= 0.8) {
+        const qp = ((Number(res.storage_bytes || 0) / Number(res.quota_bytes)) * 100).toFixed(0);
+        if (!silent) toast(`Synced (r${state.localRev}) — ⚠ ${qp}% of sync storage used.`);
+      } else if (!silent) {
+        toast(`Saved & synced (r${state.localRev})`);
+      }
       return true;
     } catch (err) {
       if (err.status === 401) { await handleRevokedSession(); return false; }
+      if (err.status === 413) {
+        const d = (err.data && typeof err.data === "object") ? err.data : {};
+        state.quotaDeniedDetails = d;
+        if (state.auth) {
+          if (d.storage_bytes != null) state.auth.storage_bytes = Number(d.storage_bytes);
+          if (d.quota_bytes != null) state.auth.quota_bytes = Number(d.quota_bytes);
+          await Store.setAuth(state.auth).catch(() => {});
+        }
+        state.dirty = true;
+        state.syncState = "quota";
+        state.syncMsg = "Over sync quota — push denied. Local device data & server backups were NOT erased.";
+        toast("⛔ Over server sync limit — push denied. Your device data is safe!", true);
+        return false;
+      }
       if (err.status === 409) {
         const remoteRev = Number((err.data && err.data.latest_rev) || 0);
         // Attempt smart auto-merge before bothering the user!
@@ -1645,7 +1700,7 @@
     if (msg) toast(msg);
     render();
     if (readPref("auto_push_edits", "1") !== "1") return;
-    if (navigator.onLine) pushLocalToServer({ silent: true }).catch(() => {});
+    if (navigator.onLine && state.syncState !== "quota") pushLocalToServer({ silent: true }).catch(() => {});
     else { state.connState = "offline"; state.syncState = "offline"; state.syncMsg = "Saved locally (offline)"; render(); }
   }
 
@@ -5027,7 +5082,87 @@
     renderRunForm();
   }
 
+  async function compressMGearPhoto(file, maxDim = 420, quality = 0.72) {
+    return new Promise((resolve, reject) => {
+      if (!file || !String(file.type || "").startsWith("image/")) {
+        return reject(new Error("Please choose an image file."));
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Could not read image."));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Could not decode image."));
+        img.onload = () => {
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.max(1, Math.round((h * maxDim) / w)); w = maxDim; }
+            else { w = Math.max(1, Math.round((w * maxDim) / h)); h = maxDim; }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function mGearPhotoFieldHtml(prefix) {
+    return `<div class="m-field">
+      <label>Photo (optional)</label>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <img id="${prefix}-photo-prev" class="hidden" alt="Preview" style="width:52px;height:52px;object-fit:cover;border-radius:10px;border:1px solid var(--border-subtle)" />
+        <div style="flex:1;min-width:170px;display:flex;flex-direction:column;gap:4px">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <input type="file" id="${prefix}-photo-file" accept="image/*" style="font-size:11.5px;max-width:210px" />
+            <button type="button" class="m-btn sm hidden" style="min-height:28px;padding:2px 8px" id="${prefix}-photo-rm">Remove</button>
+          </div>
+          <span id="${prefix}-photo-meta" class="m-muted" style="font-size:10.5px">Compressed thumbnail (~15–45 KB).</span>
+          <span style="font-size:10.5px;color:var(--amber,#f5b942)">⚠ Syncing photos uses more server storage space.</span>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function bindMGearPhotoField(prefix, existingVal, onChange) {
+    const inp = document.getElementById(`${prefix}-photo-file`);
+    const prev = document.getElementById(`${prefix}-photo-prev`);
+    const meta = document.getElementById(`${prefix}-photo-meta`);
+    const rmBtn = document.getElementById(`${prefix}-photo-rm`);
+    const draw = (val) => {
+      const ok = Boolean(val && String(val).startsWith("data:image/"));
+      if (prev) { prev.src = ok ? val : ""; prev.classList.toggle("hidden", !ok); }
+      if (rmBtn) rmBtn.classList.toggle("hidden", !ok);
+      if (meta) {
+        const kb = ok ? Math.max(1, Math.round((val.length * 0.75) / 1024)) : 0;
+        meta.textContent = ok ? `Ready (~${kb} KB — encrypted when synced).` : "Compressed thumbnail (~15–45 KB).";
+      }
+    };
+    draw(existingVal || "");
+    if (rmBtn) rmBtn.onclick = () => { onChange(""); draw(""); if (inp) inp.value = ""; };
+    if (inp) inp.onchange = async () => {
+      const file = inp.files && inp.files[0];
+      if (!file) return;
+      try {
+        const url = await compressMGearPhoto(file);
+        if (url.length > 440000) throw new Error("Image too large even after compression.");
+        onChange(url);
+        draw(url);
+        const qp = getMobileQuotaInfo();
+        if (qp && qp.pct >= 100) toast("Over sync quota — photo saved locally, sync will be denied until space is freed.", true);
+        else if (qp && qp.pct >= 80) toast(`Sync storage is at ${qp.pct.toFixed(0)}%. Photos use more server space.`);
+      } catch (err) {
+        toast(err.message || "Could not process photo.", true);
+      }
+    };
+  }
+
   function openShoeSheet(existing = null) {
+    let photoVal = String((existing && existing.photo_data) || "");
     openSheet(`
       <h3>👟 ${existing ? "Edit Shoe" : "Add Running Shoe"}</h3>
       <form id="m-shoe-form" style="display:flex;flex-direction:column;gap:9px">
@@ -5040,12 +5175,14 @@
           <div class="m-field"><label>Initial Miles</label><input class="m-input" type="number" step="0.1" name="initial_miles" value="${esc((existing && existing.initial_miles) || 0)}" /></div>
           <div class="m-field"><label>Max Miles</label><input class="m-input" type="number" step="10" name="max_miles" value="${esc((existing && existing.max_miles) || 400)}" /></div>
         </div>
+        ${mGearPhotoFieldHtml("mshoe")}
         <div class="m-btn-row">
           ${existing ? `<button type="button" class="m-btn danger" id="msh-del">Delete</button>` : `<button type="button" class="m-btn" id="msh-cancel">Cancel</button>`}
           <button type="submit" class="m-btn primary">Save Shoe</button>
         </div>
       </form>
     `);
+    bindMGearPhotoField("mshoe", photoVal, (v) => { photoVal = v; });
     const cancel = document.getElementById("msh-cancel");
     if (cancel) cancel.onclick = closeSheet;
     const del = document.getElementById("msh-del");
@@ -5058,7 +5195,7 @@
     document.getElementById("m-shoe-form").onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
-      const rec = { name: f.name.value.trim(), brand: f.brand.value.trim(), status: f.status.value, initial_miles: Number(f.initial_miles.value || 0), max_miles: Number(f.max_miles.value || 400), color_hex: (existing && existing.color_hex) || "#ff5000", notes: "" };
+      const rec = { name: f.name.value.trim(), brand: f.brand.value.trim(), status: f.status.value, initial_miles: Number(f.initial_miles.value || 0), max_miles: Number(f.max_miles.value || 400), color_hex: (existing && existing.color_hex) || "#ff5000", notes: (existing && existing.notes) || "", photo_data: photoVal };
       const arr = ensureTable("running_shoes");
       if (existing) {
         const hit = arr.find((x) => String(x.id) === String(existing.id));
@@ -5072,6 +5209,7 @@
   }
 
   function openDiscSheet(existing = null) {
+    let photoVal = String((existing && existing.photo_data) || "");
     openSheet(`
       <h3>🥏 ${existing ? "Edit Disc" : "Add Disc to Bag"}</h3>
       <form id="m-disc-form" style="display:flex;flex-direction:column;gap:9px">
@@ -5092,12 +5230,14 @@
           <div class="m-field"><label>Weight (g)</label><input class="m-input" type="number" name="weight_g" value="${esc((existing && existing.weight_g) || "")}" placeholder="175" /></div>
           <div class="m-field"><label>Aces / Price ($)</label><div style="display:flex;gap:6px"><input class="m-input" type="number" name="aces" value="${esc((existing && existing.aces) || 0)}" title="Aces" /><input class="m-input" type="number" step="0.01" name="price" value="${esc((existing && existing.price) || "")}" placeholder="$" /></div></div>
         </div>
+        ${mGearPhotoFieldHtml("mdisc")}
         <div class="m-btn-row">
           ${existing ? `<button type="button" class="m-btn danger" id="mdisc-del">Delete</button>` : `<button type="button" class="m-btn" id="mdisc-cancel">Cancel</button>`}
           <button type="submit" class="m-btn primary">Save Disc</button>
         </div>
       </form>
     `);
+    bindMGearPhotoField("mdisc", photoVal, (v) => { photoVal = v; });
     const cancel = document.getElementById("mdisc-cancel");
     if (cancel) cancel.onclick = closeSheet;
     const del = document.getElementById("mdisc-del");
@@ -5118,7 +5258,7 @@
         weight_g: f.weight_g.value ? Number(f.weight_g.value) : null,
         aces: Number(f.aces.value || 0),
         price: f.price.value ? Number(f.price.value) : null,
-        color_hex: (existing && existing.color_hex) || "#3b82f6", notes: "",
+        color_hex: (existing && existing.color_hex) || "#3b82f6", notes: (existing && existing.notes) || "", photo_data: photoVal,
       };
       const arr = ensureTable("disc_golf_discs");
       if (existing) {
@@ -7185,8 +7325,8 @@
 
   function renderHeader(showBack = false) {
     const title = headerTitleForState();
-    const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict") ? "err" : "";
-    const chipTxt = state.syncBusy ? "…" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
+    const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict" || state.syncState === "quota") ? "err" : "";
+    const chipTxt = state.syncBusy ? "…" : state.syncState === "quota" ? "Quota!" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
     const connBanner = state.connState === "offline"
       ? `<div class="m-banner warn" style="margin:0 16px 8px"><strong>📡 Offline:</strong> Working from your local cache. Changes are queued (${state.pendingQueue.length}) and will sync when you reconnect.</div>`
       : state.connState === "server_down"
@@ -7458,6 +7598,7 @@
     const liveRd = getDgLiveRound();
     return `
       ${liveRd ? `<div class="m-banner ok" id="btn-resume-dg-live" style="cursor:pointer">🥏 <strong>Live round in progress:</strong> ${esc(liveRd.course_name)} • Hole ${Number(liveRd.hole_idx || 0) + 1}/${liveRd.holes_count} — Tap to resume!</div>` : ""}
+      ${renderMobileQuotaBanner()}
       ${state.syncState === "conflict" ? `<div class="m-banner err" id="btn-open-conflict" style="cursor:pointer">⚠ <strong>Sync conflict detected.</strong> Tap to resolve.</div>` : ""}
       ${state.updateAvailable ? `<div class="m-banner ok" id="btn-apply-pwa-upd" style="cursor:pointer">✨ <strong>New app version ready.</strong> Tap to reload.</div>` : ""}
       ${relinkBanks.length ? `<div class="m-banner warn" data-more-sub="bank_sync" style="cursor:pointer">🏦 <strong>Bank needs reconnect:</strong> ${esc(relinkBanks.map((b) => b.institution_name || "Bank").join(", "))}. Tap to edit &amp; relink.</div>` : ""}
@@ -9185,7 +9326,8 @@
         <div class="m-card">
           <div class="m-card-title"><span>🎒 Disc Bag (${discs.length})</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-dg-add-disc">+ Disc</button></div>
           ${discs.length ? discs.map((d) => `
-            <div class="m-row" data-dg-edit-disc="${d.id}" style="cursor:pointer">
+            <div class="m-row" data-dg-edit-disc="${d.id}" style="cursor:pointer;gap:10px">
+              ${d.photo_data && String(d.photo_data).startsWith("data:image/") ? `<img src="${esc(d.photo_data)}" alt="${esc(d.name || "Disc")}" style="width:42px;height:42px;object-fit:cover;border-radius:8px;border:1px solid var(--border-subtle);flex-shrink:0" />` : ""}
               <div class="m-row-main">
                 <div class="m-row-title">${esc(d.name || d.mold || "Disc")}${d.brand ? ` <span class="m-muted" style="font-size:11px">(${esc(d.brand)})</span>` : ""}</div>
                 <div class="m-row-sub">${esc(d.plastic || "")}${dgCfg.show_flight !== false && d.speed != null ? ` • ${d.speed}/${d.glide}/${d.turn}/${d.fade}` : ""}${d.weight_g ? ` • ${d.weight_g}g` : ""}${d.aces ? ` • ${d.aces} ace` : ""}</div>
@@ -9347,7 +9489,13 @@
             const max = Number(s.max_miles || 400);
             const p = Math.min(100, Math.round((used / max) * 100));
             return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px;cursor:pointer" data-run-edit-shoe="${s.id}">
-              <div style="display:flex;justify-content:space-between;align-items:center"><strong>${esc(s.name || s.model || "Shoe")} ${s.status === "retired" ? `<span class="m-pill neutral" style="font-size:9px">Retired</span>` : (runCfg.show_shoe_alerts !== false && p >= 85 ? `<span class="m-pill red" style="font-size:9px">Replace soon</span>` : "")}</strong><span class="m-num m-sec">${used.toFixed(1)} / ${max} mi (${p}%)</span></div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                  ${s.photo_data && String(s.photo_data).startsWith("data:image/") ? `<img src="${esc(s.photo_data)}" alt="${esc(s.name || "Shoe")}" style="width:38px;height:38px;object-fit:cover;border-radius:8px;border:1px solid var(--border-subtle);flex-shrink:0" />` : ""}
+                  <strong>${esc(s.name || s.model || "Shoe")} ${s.status === "retired" ? `<span class="m-pill neutral" style="font-size:9px">Retired</span>` : (runCfg.show_shoe_alerts !== false && p >= 85 ? `<span class="m-pill red" style="font-size:9px">Replace soon</span>` : "")}</strong>
+                </div>
+                <span class="m-num m-sec">${used.toFixed(1)} / ${max} mi (${p}%)</span>
+              </div>
               <div class="m-progress"><span style="width:${p}%;background:${p > 85 ? "var(--red)" : "var(--green)"}"></span></div>
             </div>`;
           }).join("") : `<div class="m-muted" style="font-size:13px">No shoes added yet — tap + Shoe!</div>`}
