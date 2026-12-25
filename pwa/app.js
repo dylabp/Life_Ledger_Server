@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.16";
+  const PWA_VERSION = "7.10.17";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -9243,11 +9243,11 @@
         </summary>
         <form id="m-ci-tab-form" style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
           ${customPrompts.length ? `<div class="m-field"><label>Custom Prompts</label><div style="display:flex;flex-direction:column;gap:4px">${customPrompts.map((p, i) => `<label class="m-toggle-row" style="padding:5px 8px"><input type="checkbox" class="m-row-check" name="ci_custom_${i}" ${curC["custom_" + i] ? "checked" : ""} /><span>${esc(p)}</span></label>`).join("")}</div></div>` : ""}
-          ${fields.has("water") ? `<div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(curW.water_oz ?? "")}" placeholder="64" /></div>` : ""}
-          ${(fields.has("steps") || fields.has("weight") || fields.has("mood")) ? `<div class="m-grid-3">
-            ${fields.has("steps") ? `<div class="m-field"><label>Steps</label><input class="m-input" type="number" name="steps" value="${esc(curW.steps ?? "")}" placeholder="8000" /></div>` : ""}
-            ${fields.has("weight") ? `<div class="m-field"><label>Weight</label><input class="m-input" type="number" step="0.1" name="weight" value="${esc(curW.weight ?? "")}" placeholder="lbs" /></div>` : ""}
-            ${fields.has("mood") ? `<div class="m-field"><label>Mood (1–5)</label><input class="m-input" type="number" min="1" max="5" name="mood" value="${esc(curW.mood ?? "")}" placeholder="4" /></div>` : ""}
+          ${fields.has("water") && isWellnessMetricOn("hydration") ? `<div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(curW.water_oz ?? "")}" placeholder="${getHydrationGoalOz()}" /><div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px">${getHydrationPresets().map((p) => { const u = (p.unit || "oz").toLowerCase() === "ml" ? "ml" : "oz"; const dz = u === "ml" ? Number(p.amount || 0) * 0.033814 : Number(p.amount || 0); return `<button type="button" class="m-chip" style="min-height:28px;font-size:11px" data-m-water-add="${dz.toFixed(2)}" data-m-water-lbl="${esc(p.name)}">${esc(p.icon || "💧")} +${esc(p.name)}</button>`; }).join("")}</div></div>` : ""}
+          ${((fields.has("steps") && isWellnessMetricOn("steps")) || (fields.has("weight") && isWellnessMetricOn("weight")) || (fields.has("mood") && isWellnessMetricOn("mood"))) ? `<div class="m-grid-3">
+            ${fields.has("steps") && isWellnessMetricOn("steps") ? `<div class="m-field"><label>Steps</label><input class="m-input" type="number" name="steps" value="${esc(curW.steps ?? "")}" placeholder="8000" /></div>` : ""}
+            ${fields.has("weight") && isWellnessMetricOn("weight") ? `<div class="m-field"><label>Weight</label><input class="m-input" type="number" step="0.1" name="weight" value="${esc(curW.weight ?? "")}" placeholder="lbs" /></div>` : ""}
+            ${fields.has("mood") && isWellnessMetricOn("mood") ? `<div class="m-field"><label>Mood (1–5)</label><input class="m-input" type="number" min="1" max="5" name="mood" value="${esc(curW.mood ?? "")}" placeholder="4" /></div>` : ""}
           </div>` : ""}
           ${fields.has("shift") ? `<div class="m-field"><label>Actual Shift Hours (optional)</label><input class="m-input" type="number" step="0.25" name="actual_hours" value="${esc(curC.actual_shift_hours ?? "")}" placeholder="Leave blank for scheduled" /></div>` : ""}
           ${fields.has("reflection") ? `<div class="m-field"><label>Reflection / Notes</label><textarea class="m-textarea" name="notes" rows="2" placeholder="How did today go?">${esc(curC.notes || curW.notes || "")}</textarea></div>` : ""}
@@ -9322,6 +9322,111 @@
     return String(l.med_id ?? l.medication_id ?? "") === String(mid);
   }
 
+  const DEFAULT_HYDRATION_PRESETS = [
+    { id: "glass", name: "Glass", icon: "🥛", amount: 8, unit: "oz" },
+    { id: "can", name: "Can", icon: "🥤", amount: 12, unit: "oz" },
+    { id: "bottle_sm", name: "Water Bottle", icon: "🧴", amount: 16.9, unit: "oz" },
+    { id: "bottle_lg", name: "Big Bottle", icon: "💧", amount: 32, unit: "oz" },
+  ];
+  function isWellnessMetricOn(key) {
+    return readPref(`wellness_${key}_enabled`, "1") !== "0";
+  }
+  function getHydrationPresets() {
+    try {
+      const raw = readPref("hydration_presets_json", "");
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr) && arr.length) return arr;
+      }
+    } catch {}
+    return DEFAULT_HYDRATION_PRESETS.slice();
+  }
+  function saveHydrationPresets(list) {
+    savePref("hydration_presets_json", JSON.stringify(list));
+  }
+  function getHydrationGoalOz() {
+    return Math.max(8, Number(readPref("checkin_water_goal_oz", "80")) || 80);
+  }
+  function getHydrationUnit() {
+    return readPref("hydration_unit", "oz") === "ml" ? "ml" : "oz";
+  }
+  function fmtWaterOz(oz) {
+    return getHydrationUnit() === "ml" ? `${Math.round(Number(oz || 0) * 29.5735)} mL` : `${Math.round(Number(oz || 0) * 10) / 10} oz`;
+  }
+  async function addMobileWater(deltaOz, label = "Drink") {
+    const td = todayISO();
+    const arr = ensureTable("wellness_daily");
+    let row = arr.find((w) => w.date === td);
+    if (!row) { row = { id: nextId(arr), date: td, water_oz: 0 }; arr.push(row); }
+    const nextVal = Math.max(0, Math.round((Number(row.water_oz || 0) + Number(deltaOz || 0)) * 10) / 10);
+    row.water_oz = nextVal;
+    if (deltaOz > 0) state.lastWaterUndo = { date: td, delta_oz: deltaOz, label };
+    const goal = getHydrationGoalOz();
+    const pct = Math.min(100, Math.round((nextVal / goal) * 100));
+    await commitLocalEdit(deltaOz >= 0 ? `💧 +1 ${label} → ${fmtWaterOz(nextVal)} (${pct}%)` : `↩ Undid → ${fmtWaterOz(nextVal)}`);
+  }
+  function openHydrationPresetsSheet() {
+    let presets = getHydrationPresets();
+    const goalOz = getHydrationGoalOz();
+    const unit = getHydrationUnit();
+    const hydOn = isWellnessMetricOn("hydration");
+    openSheet(`
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 style="margin:0">💧 Hydration Presets &amp; Goal</h3>
+        <span class="m-pill blue">${presets.length} presets</span>
+      </div>
+      <form id="m-hp-goal-form" style="display:flex;flex-direction:column;gap:8px">
+        <div class="m-grid-2" style="gap:8px">
+          <div class="m-field"><label>Daily Goal (oz)</label><input class="m-input" type="number" name="goal_oz" min="8" max="400" value="${goalOz}" /></div>
+          <div class="m-field"><label>Unit</label><select class="m-select" name="unit"><option value="oz" ${unit === "oz" ? "selected" : ""}>oz</option><option value="ml" ${unit === "ml" ? "selected" : ""}>mL</option></select></div>
+        </div>
+        <label class="m-toggle-row"><input type="checkbox" name="enabled" ${hydOn ? "checked" : ""} /><span>Show Hydration in Wellness &amp; Check-In</span></label>
+        <button type="submit" class="m-btn primary sm">Save Goal &amp; Unit</button>
+      </form>
+      <div style="display:flex;flex-direction:column;gap:6px;max-height:170px;overflow-y:auto">
+        ${presets.map((p, idx) => `<div class="m-card" style="padding:8px 10px;flex-direction:row;align-items:center;justify-content:space-between">
+          <div style="font-size:13px">${esc(p.icon || "💧")} <strong>${esc(p.name)}</strong> <span class="m-pill neutral">${esc(p.amount)} ${(p.unit || "oz").toLowerCase() === "ml" ? "mL" : "oz"}</span></div>
+          <button type="button" class="m-btn danger sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-mhp-del="${idx}">✕</button>
+        </div>`).join("") || `<div class="m-muted" style="font-size:12px">No presets yet.</div>`}
+      </div>
+      <form id="m-hp-add-form" style="display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--border-subtle);padding-top:8px">
+        <div class="m-grid-2" style="gap:6px">
+          <input class="m-input" name="name" required placeholder="Water Bottle" />
+          <input class="m-input" name="icon" value="🧴" maxlength="4" placeholder="Icon" />
+        </div>
+        <div class="m-grid-2" style="gap:6px">
+          <input class="m-input" type="number" step="0.1" min="0.5" max="2000" name="amount" required placeholder="24" />
+          <select class="m-select" name="unit"><option value="oz">oz</option><option value="ml">mL</option></select>
+        </div>
+        <div class="m-btn-row"><button type="button" class="m-btn sm" id="m-hp-close">Done</button><button type="submit" class="m-btn primary sm">+ Add Preset</button></div>
+      </form>
+    `);
+    document.getElementById("m-hp-close").onclick = closeSheet;
+    document.getElementById("m-hp-goal-form").onsubmit = (e) => {
+      e.preventDefault();
+      const f = e.target;
+      savePref("checkin_water_goal_oz", String(Math.max(8, Number(f.goal_oz.value || 80))));
+      savePref("hydration_unit", f.unit.value || "oz");
+      savePref("wellness_hydration_enabled", f.enabled.checked ? "1" : "0");
+      closeSheet(); toast("Hydration settings saved!"); render();
+    };
+    document.getElementById("m-hp-add-form").onsubmit = (e) => {
+      e.preventDefault();
+      const f = e.target;
+      presets.push({ id: "p_" + Date.now(), name: f.name.value.trim(), icon: f.icon.value.trim() || "💧", amount: Math.max(0.5, Number(f.amount.value || 16)), unit: f.unit.value || "oz" });
+      saveHydrationPresets(presets);
+      toast(`Added ${f.name.value.trim()}!`);
+      openHydrationPresetsSheet();
+    };
+    document.querySelectorAll("[data-mhp-del]").forEach((b) => {
+      b.onclick = () => {
+        presets.splice(Number(b.dataset.mhpDel), 1);
+        saveHydrationPresets(presets);
+        openHydrationPresetsSheet();
+      };
+    });
+  }
+
   function renderWellnessTab() {
     const td = todayISO();
     const daily = tbl("wellness_daily").find((w) => w.date === td) || {};
@@ -9332,39 +9437,63 @@
     const ciToday = tbl("daily_checkins").find((c) => c.date === td) || {};
     const wkCount = tbl("wellness_workouts").length;
     const runCount = tbl("runs").length;
+    const hydOn = isWellnessMetricOn("hydration");
+    const slpOn = isWellnessMetricOn("sleep");
+    const stpOn = isWellnessMetricOn("steps");
+    const wgtOn = isWellnessMetricOn("weight");
+    const moodOn = isWellnessMetricOn("mood");
+    const waterGoalOz = getHydrationGoalOz();
+    const waterOz = Number(daily.water_oz || 0);
+    const waterPct = Math.min(100, Math.round((waterOz / Math.max(1, waterGoalOz)) * 100));
+    const presets = getHydrationPresets();
+    const undo = state.lastWaterUndo && state.lastWaterUndo.date === td ? state.lastWaterUndo : null;
     return `
       <div class="m-card m-card-hero">
         <div class="m-card-title"><span>♥ Health Summary</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-w-vitals">Update</button></div>
-        <div class="m-muted" style="font-size:12px">Organized like Apple Health — only medications due today appear here.</div>
+        <div class="m-muted" style="font-size:12px">Toggle metrics anytime in <strong>Settings → Features &amp; Modules</strong>.</div>
       </div>
 
+      ${hydOn ? `<div class="m-card" style="border-left:3px solid #06b6d4;padding:12px;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div><div class="m-kpi-lbl">💧 Hydration</div><div class="m-kpi-val" style="font-size:22px">${fmtWaterOz(waterOz)} <span class="m-muted" style="font-size:12px;font-weight:500">/ ${fmtWaterOz(waterGoalOz)}</span></div></div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <span class="m-pill blue">${waterPct}%</span>
+            <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" id="btn-m-water-presets">⚙</button>
+          </div>
+        </div>
+        <div style="height:6px;background:var(--surface-2);border-radius:99px;overflow:hidden"><div style="height:100%;width:${waterPct}%;background:#06b6d4;border-radius:99px"></div></div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          ${presets.map((p) => {
+            const u = (p.unit || "oz").toLowerCase() === "ml" ? "ml" : "oz";
+            const dOz = u === "ml" ? Number(p.amount || 0) * 0.033814 : Number(p.amount || 0);
+            return `<button type="button" class="m-chip" data-m-water-add="${dOz.toFixed(2)}" data-m-water-lbl="${esc(p.name)}">${esc(p.icon || "💧")} +${esc(p.name)} (${p.amount}${u === "ml" ? "mL" : "oz"})</button>`;
+          }).join("")}
+          ${undo ? `<button type="button" class="m-chip" id="btn-m-water-undo" style="color:var(--amber)">↩ Undo</button>` : ""}
+        </div>
+      </div>` : ""}
+
       <div class="m-grid-2">
-        <div class="m-card" style="border-left:3px solid #a78bfa;padding:12px">
+        ${slpOn ? `<div class="m-card" style="border-left:3px solid #a78bfa;padding:12px">
           <div class="m-kpi-lbl">😴 Sleep (last night)</div>
           <div class="m-kpi-val" style="font-size:22px">${daily.sleep_hours != null ? `${daily.sleep_hours}h` : "—"}</div>
           <div class="m-row-sub">${daily.sleep_hours != null ? "Logged today" : "Tap Update to log"}</div>
-        </div>
-        <div class="m-card" style="border-left:3px solid #06b6d4;padding:12px">
-          <div class="m-kpi-lbl">💧 Hydration</div>
-          <div class="m-kpi-val" style="font-size:22px">${daily.water_oz != null ? `${daily.water_oz} oz` : "—"}</div>
-          <div class="m-row-sub">Today's water</div>
-        </div>
-        <div class="m-card" style="border-left:3px solid var(--blue);padding:12px">
+        </div>` : ""}
+        ${stpOn ? `<div class="m-card" style="border-left:3px solid var(--blue);padding:12px">
           <div class="m-kpi-lbl">👣 Steps</div>
           <div class="m-kpi-val" style="font-size:22px">${daily.steps != null ? Number(daily.steps).toLocaleString() : "—"}</div>
           <div class="m-row-sub">Daily activity</div>
-        </div>
-        <div class="m-card" style="border-left:3px solid var(--amber);padding:12px">
+        </div>` : ""}
+        ${wgtOn ? `<div class="m-card" style="border-left:3px solid var(--amber);padding:12px">
           <div class="m-kpi-lbl">⚖️ Body / Weight</div>
           <div class="m-kpi-val" style="font-size:22px">${daily.weight != null ? `${daily.weight}` : "—"}</div>
           <div class="m-row-sub">Latest check-in</div>
-        </div>
+        </div>` : ""}
       </div>
 
-      <div class="m-card" style="border-left:3px solid var(--green)">
+      ${moodOn ? `<div class="m-card" style="border-left:3px solid var(--green)">
         <div class="m-card-title"><span>🙂 Mind &amp; Mood</span><span class="m-pill neutral">${daily.mood ? `${daily.mood}/5` : "—"}</span></div>
         <div class="m-row-sub">${ciToday.notes ? esc(ciToday.notes) : "Log mood, energy & reflection in Daily Check-In."}</div>
-      </div>
+      </div>` : ""}
 
       <div class="m-card" style="border-left:3px solid #f43f5e">
         <div class="m-card-title"><span>💊 Medications Due Today</span><span class="m-pill ${medsDue.length && medsTakenCnt >= medsDue.length ? "green" : "amber"}">${medsTakenCnt}/${medsDue.length}</span></div>
@@ -11348,6 +11477,24 @@
           </button>` : ""}
         </div>
 
+        <div class="m-an-subhdr" style="margin:10px 4px 4px">Wellness Tracking Metrics</div>
+        <div class="m-menu-group">
+          <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">💧</span>
+            <span class="m-menu-main"><div class="m-menu-title">Hydration / Water</div><div class="m-menu-sub">Quick-tap bottle presets &amp; daily water goal</div></span>
+            <label style="display:flex;align-items:center"><input type="checkbox" data-m-well-toggle="hydration" ${isWellnessMetricOn("hydration") ? "checked" : ""} /></label>
+          </div>
+          ${isWellnessMetricOn("hydration") ? `<button type="button" class="m-menu-row" id="btn-m-feat-water-presets">
+            <span class="m-menu-ico">🧴</span>
+            <span class="m-menu-main"><div class="m-menu-title">Hydration Presets &amp; Goal</div><div class="m-menu-sub">${getHydrationPresets().length} preset(s) • Goal ${fmtWaterOz(getHydrationGoalOz())}</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
+          <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">😴</span><span class="m-menu-main"><div class="m-menu-title">Sleep</div><div class="m-menu-sub">Last night's sleep tracking</div></span><label><input type="checkbox" data-m-well-toggle="sleep" ${isWellnessMetricOn("sleep") ? "checked" : ""} /></label></div>
+          <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">👣</span><span class="m-menu-main"><div class="m-menu-title">Steps</div><div class="m-menu-sub">Daily step count</div></span><label><input type="checkbox" data-m-well-toggle="steps" ${isWellnessMetricOn("steps") ? "checked" : ""} /></label></div>
+          <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">⚖️</span><span class="m-menu-main"><div class="m-menu-title">Body / Weight</div><div class="m-menu-sub">Weight check-ins</div></span><label><input type="checkbox" data-m-well-toggle="weight" ${isWellnessMetricOn("weight") ? "checked" : ""} /></label></div>
+          <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">🙂</span><span class="m-menu-main"><div class="m-menu-title">Mind &amp; Mood</div><div class="m-menu-sub">Mood &amp; energy rating</div></span><label><input type="checkbox" data-m-well-toggle="mood" ${isWellnessMetricOn("mood") ? "checked" : ""} /></label></div>
+        </div>
+
         <div class="m-an-subhdr" style="margin:10px 4px 4px">Money &amp; Automations</div>
         <div class="m-menu-group">
           <div class="m-menu-row" style="cursor:default">
@@ -13185,7 +13332,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.24",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.25",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
@@ -16797,6 +16944,12 @@
         safeBgRender();
         return;
       }
+      if (t && t.dataset && t.dataset.mWellToggle) {
+        savePref(`wellness_${t.dataset.mWellToggle}_enabled`, t.checked ? "1" : "0");
+        toast(t.checked ? "Wellness metric enabled!" : "Wellness metric hidden (data preserved).");
+        safeBgRender();
+        return;
+      }
       if (t && t.id === "mcy-date-pick") {
         state.mCycleDate = t.value;
         safeBgRender();
@@ -17615,6 +17768,17 @@
     }
     const wVit = document.getElementById("btn-w-vitals");
     if (wVit) wVit.onclick = openVitalsSheet;
+    document.querySelectorAll("[data-m-water-add]").forEach((b) => {
+      b.onclick = () => addMobileWater(Number(b.dataset.mWaterAdd || 0), b.dataset.mWaterLbl || "Drink");
+    });
+    const mwUndo = document.getElementById("btn-m-water-undo");
+    if (mwUndo && state.lastWaterUndo) {
+      mwUndo.onclick = () => { const u = state.lastWaterUndo; state.lastWaterUndo = null; addMobileWater(-Math.abs(Number(u.delta_oz || 0)), "Undo"); };
+    }
+    const mwPre = document.getElementById("btn-m-water-presets") || document.getElementById("btn-m-feat-water-presets");
+    if (mwPre) mwPre.onclick = openHydrationPresetsSheet;
+    const mwPreFeat = document.getElementById("btn-m-feat-water-presets");
+    if (mwPreFeat && mwPreFeat !== mwPre) mwPreFeat.onclick = openHydrationPresetsSheet;
     const dgLiveStart = document.getElementById("btn-dg-live-start");
     if (dgLiveStart) dgLiveStart.onclick = () => { if (getDgLiveRound()) { state.tab = "dg_live"; render(); window.scrollTo(0, 0); } else openDgStartLiveSheet(); };
     const dgLiveResume = document.getElementById("btn-resume-dg-live");

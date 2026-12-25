@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.25",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.25 — Bundle Mobile PWA v7.10.17 (Hydration Presets & Switches)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.17 paired with Finance_manager v7.10.17 (1-tap custom water bottle/drink presets with oz/mL & Undo, plus individual Hydration/Sleep/Steps/Weight/Mood enable/disable toggles).",
+        ],
+    },
+    {
         "version": "5.7.24",
         "date": "2026-12-25",
         "channel": "release",
