@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.23";
+  const PWA_VERSION = "7.10.24";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -10367,16 +10367,16 @@
           <button type="button" class="m-btn sm" id="dgl-prev" ${hIdx === 0 ? "disabled" : ""}>‹ Prev</button>
           <div style="text-align:center;min-width:0">
             <div style="font-size:19px;font-weight:800;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">HOLE ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)}${rd.modified_from_preset ? ` <span class="m-pill amber" style="font-size:8.5px;vertical-align:middle">Adj</span>` : ""}</div>
-            <button type="button" class="m-pill neutral" id="dgl-par-cycle" style="border:none;cursor:pointer;margin-top:3px;max-width:100%">Par ${hPar}${rd.hole_distances && Number(rd.hole_distances[hIdx] || 0) > 0 ? ` • ${rd.hole_distances[hIdx]}${rd.distance_unit || "ft"}` : ""} ⚙</button>
+            <button type="button" class="m-pill neutral" id="dgl-par-cycle" style="border:none;cursor:pointer;margin-top:3px;max-width:100%;white-space:normal">Par ${hPar}${rd.hole_distances && Number(rd.hole_distances[hIdx] || 0) > 0 ? ` • ${rd.hole_distances[hIdx]}${rd.distance_unit || "ft"}` : ""} ⚙</button>
             ${rd.hole_notes && rd.hole_notes[String(hNum)] ? `<div class="m-muted" style="font-size:10.5px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📌 ${esc(rd.hole_notes[String(hNum)])}</div>` : ""}
           </div>
           <button type="button" class="m-btn sm primary" id="dgl-next" ${hIdx >= rd.holes_count - 1 ? "disabled" : ""}>Next ›</button>
         </div>
-        <div class="m-hstrip" style="margin-top:2px">
-          <div class="m-hstat"><div class="m-hstat-lbl">Score</div><div class="m-hstat-val" style="color:${meSt.rel < 0 ? "#4ade80" : meSt.rel > 0 ? "#fbbf24" : "inherit"}">${meSt.played ? fmtR(meSt.rel) : "E"}</div></div>
-          <div class="m-hstat"><div class="m-hstat-lbl">Thru</div><div class="m-hstat-val">${meSt.played}/${rd.holes_count}</div></div>
-          <div class="m-hstat"><div class="m-hstat-lbl">Birdies</div><div class="m-hstat-val">${meSt.birdies + meSt.aces}</div></div>
-          <div class="m-hstat"><div class="m-hstat-lbl">Bogeys+</div><div class="m-hstat-val">${meSt.bogeys}</div></div>
+        <div class="dg-stats-4">
+          <div class="dg-stat-box"><div class="dg-stat-lbl">Score</div><div class="dg-stat-val" style="color:${meSt.rel < 0 ? "#4ade80" : meSt.rel > 0 ? "#fbbf24" : "inherit"}">${meSt.played ? fmtR(meSt.rel) : "E"}</div></div>
+          <div class="dg-stat-box"><div class="dg-stat-lbl">Thru</div><div class="dg-stat-val">${meSt.played}/${rd.holes_count}</div></div>
+          <div class="dg-stat-box"><div class="dg-stat-lbl">Birdies</div><div class="dg-stat-val">${meSt.birdies + meSt.aces}</div></div>
+          <div class="dg-stat-box"><div class="dg-stat-lbl">Bogeys+</div><div class="dg-stat-val">${meSt.bogeys}</div></div>
         </div>
       </div>
       ${gpsOn ? `
@@ -10440,14 +10440,14 @@
         const st = statsForPlayer(p);
         const obVal = Number((p.obs && p.obs[hIdx]) || 0);
         return `<div class="dg-player-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <div>
-              <strong style="font-size:15px">${esc(p.name)}${p.is_me ? " (You)" : ""}</strong>
+          <div class="dg-player-head">
+            <div style="min-width:0;flex:1">
+              <strong style="font-size:15px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}${p.is_me ? " (You)" : ""}</strong>
               <div class="m-muted" style="font-size:11.5px">${st.played ? `${fmtR(st.rel)} (${st.total} thru ${st.played})` : "Not started"}</div>
             </div>
-            <div style="display:flex;gap:6px;align-items:center">
+            <div style="display:flex;gap:5px;align-items:center;flex-shrink:0">
               <button type="button" class="m-pill ${obVal ? "red" : "neutral"}" style="border:none;cursor:pointer" data-dgl-ob="${pi}">OB${obVal ? ` ×${obVal}` : ""}</button>
-              <span class="m-pill ${lb.pill}">${lb.lbl}</span>
+              <span class="m-pill ${lb.pill}" style="font-size:10px">${lb.lbl}</span>
             </div>
           </div>
           <div class="dg-score-ctl">
@@ -10474,7 +10474,7 @@
         ${body}
         <div class="m-btn-row" style="margin-top:4px">
           <button type="button" class="m-btn danger sm" id="dgl-discard">Discard</button>
-          <button type="button" class="m-btn primary" id="dgl-finish">✓ Finish &amp; Save Round</button>
+          <button type="button" class="m-btn primary" id="dgl-finish">✓ Finish &amp; Save</button>
         </div>
       </div>`;
   }
@@ -14158,7 +14158,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.31",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.32",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",

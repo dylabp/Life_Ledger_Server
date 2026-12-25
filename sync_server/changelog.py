@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.32",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.32 — Bundle Mobile PWA v7.10.24 (Eliminate Live Round Overflow)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.24 paired with Finance_manager v7.10.24 (replaced 520px-wide .m-hstat bar with 4-col .dg-stats-4 grid, added html/body overflow-x:clip, WebKit flex-scroll containment, and !important mobile layout overrides).",
+        ],
+    },
+    {
         "version": "5.7.31",
         "date": "2026-12-25",
         "channel": "release",
