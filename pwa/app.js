@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.5.1";
+  const PWA_VERSION = "7.6.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2652,6 +2652,7 @@
   function isDevMobileMailEnabled() { return _readDevFlag("dev_mobile_mail_enabled", false); }
   function isDevCreditHelperEnabled() { return _readDevFlag("dev_credit_sync_helper_enabled", false); }
   function isDevEverythingTabEnabled() { return _readDevFlag("dev_everything_tab_enabled", false); }
+  function isDevLegacyVaultEnabled() { return _readDevFlag("dev_legacy_vault_enabled", false); }
   function isDevDgGpsEnabled() { return _readDevFlag("dev_dg_gps_enabled", false); }
   function compareSemver(a, b) {
     const parse = (v) => {
@@ -7394,6 +7395,7 @@
         account: "Account & Security",
         gig_work: "Gig Work",
         server_admin: "Server Admin",
+      file_cabinet: "File Cabinet",
       shortcuts: "iPhone Shortcuts",
       cycle_tracker: "Cycle Tracker",
       wrapped: "Year Wrapped",
@@ -10006,11 +10008,12 @@
           </div>`;
       }).join("")}
       <div class="m-card" style="font-size:12px">
-        <div class="m-row-sub"><strong>Need Passwords / Warranties?</strong> Tap below (separate Vault passphrase required).</div>
+        <div class="m-row-sub"><strong>Need Files or Passwords?</strong> File Cabinet stores scans locally (sync OFF by default). Passwords stays separate.</div>
         <div class="m-grid-2">
+          <button type="button" class="m-btn sm" data-more-sub="file_cabinet">🗄 File Cabinet</button>
           <button type="button" class="m-btn sm" data-open-vault="password">🔑 Passwords</button>
-          <button type="button" class="m-btn sm" data-open-vault="safe">🗄 Safe Items</button>
         </div>
+        ${isDevLegacyVaultEnabled() ? `<button type="button" class="m-btn sm" style="margin-top:6px" data-open-vault="safe">🔐 Legacy Vault (Dev)</button>` : ""}
       </div>
     `;
   }
@@ -10589,6 +10592,11 @@
         <div class="m-an-subhdr" style="margin:8px 4px 4px">Overrides &amp; Previews</div>
         <div class="m-menu-group">
           <div class="m-menu-row" style="cursor:default">
+            <span class="m-menu-ico">🔐</span>
+            <span class="m-menu-main"><div class="m-menu-title">Legacy Safe &amp; Vault</div><div class="m-menu-sub">OFF by default — data preserved. Use File Cabinet instead (Passwords stays ON).</div></span>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-legacy-vault" ${isDevLegacyVaultEnabled() ? "checked" : ""} /></label>
+          </div>
+          <div class="m-menu-row" style="cursor:default">
             <span class="m-menu-ico">✨</span>
             <span class="m-menu-main"><div class="m-menu-title">Force-Show Year Wrapped</div><div class="m-menu-sub">Preview anytime outside Dec 1 – Jan 15</div></span>
             <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-wrapped-force" ${readPref("dev_wrapped_force_enabled", "0") === "1" ? "checked" : ""} /></label>
@@ -10887,16 +10895,21 @@
           <div class="m-row-sub">Your main synced data (accounts, bills, notes, reminders) stays easy to reach without extra prompts. <strong>Vault &amp; Passwords</strong> below are optional and use a separate passphrase only if you open them.</div>
         </div>` : ""}
         <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="file_cabinet">
+            <span class="m-menu-ico">🗄</span>
+            <span class="m-menu-main"><div class="m-menu-title">File Cabinet <span class="m-pill neutral" style="font-size:9.5px">${readPref("cabinet_sync_enabled", "0") === "1" ? "Sync ON" : "Local Only"}</span></div><div class="m-menu-sub">Drawers, scans, PDFs &amp; optional 2× encryption</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
           <button type="button" class="m-menu-row" data-open-vault="password">
             <span class="m-menu-ico">🔑</span>
-            <span class="m-menu-main"><div class="m-menu-title">Passwords <span class="m-pill neutral" style="font-size:9.5px">Optional</span></div><div class="m-menu-sub">Uses a separate Vault passphrase</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Passwords</div><div class="m-menu-sub">Encrypted login manager (Vault passphrase)</div></span>
             <span class="m-menu-chev">›</span>
           </button>
-          <button type="button" class="m-menu-row" data-open-vault="safe">
-            <span class="m-menu-ico">🗄</span>
-            <span class="m-menu-main"><div class="m-menu-title">Safe &amp; Vault <span class="m-pill neutral" style="font-size:9.5px">Optional</span></div><div class="m-menu-sub">Private IDs, warranties &amp; secure notes</div></span>
+          ${isDevLegacyVaultEnabled() ? `<button type="button" class="m-menu-row" data-open-vault="safe">
+            <span class="m-menu-ico">🔐</span>
+            <span class="m-menu-main"><div class="m-menu-title">Legacy Vault <span class="m-pill amber" style="font-size:9.5px">Dev</span></div><div class="m-menu-sub">Legacy safe items (data preserved)</div></span>
             <span class="m-menu-chev">›</span>
-          </button>
+          </button>` : ""}
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>⇪ Import Files</span></div>
@@ -11789,6 +11802,11 @@
       return `${backToSettings}<div class="m-card"><div class="m-row-sub">Cycle Tracker unavailable.</div></div>`;
     }
 
+    if (sub === "file_cabinet") {
+      if (window.MobileFileCabinet) return window.MobileFileCabinet.renderPage({ state, readPref, tbl, backToMore });
+      return `${backToMore}<div class="m-card"><div class="m-row-sub">File Cabinet module loading…</div></div>`;
+    }
+
     if (sub === "shortcuts") {
       if (window.MobileShortcutsHub) {
         window._llRefreshShortcuts = () => window.MobileShortcutsHub.refresh(state, api, safeBgRender);
@@ -12298,8 +12316,9 @@
       {
         id: "tools", ico: "🔐", label: "Tools & Security",
         items: [
-          { ico: "🔐", title: "Safe & Vault", sub: "Encrypted notes, docs & warranties", attr: 'data-more-open-vault="safe"', kws: "safe vault encrypted documents ids warranties" },
+          { ico: "🗄", title: "File Cabinet", sub: "Drawers, scans, PDFs, themes & optional 2× encryption", attr: 'data-more-sub="file_cabinet"', kws: "file cabinet scans pdf documents receipts warranties ids drawers" },
           { ico: "🔑", title: "Passwords", sub: "Encrypted login manager", attr: 'data-more-open-vault="password"', kws: "passwords logins vault keychain" },
+          isDevLegacyVaultEnabled() && { ico: "🔐", title: "Legacy Vault (Dev)", sub: "Legacy encrypted safe items", attr: 'data-more-open-vault="safe"', kws: "legacy safe vault encrypted documents" },
           { ico: "💽", title: "My Data & Storage", sub: "Exact breakdown, cache locations, backups & quota", attr: 'data-m-tab="mydata"', kws: "my data storage cache indexeddb localstorage backups quota space breakdown" },
           !isTabDisabled("analytics") && { ico: "📊", title: "Analytics & Insights", sub: "Charts, trends & storage usage", attr: 'data-m-tab="analytics"', kws: "analytics charts reports trends storage" },
           { ico: "🗂", title: "Data & CSV Imports", sub: "Browse tables & import files", attr: 'data-more-sub="data"', kws: "data import csv json backup udisc stride" },
@@ -15280,6 +15299,13 @@
         safeBgRender();
         return;
       }
+      if (t && t.id === "chk-m-legacy-vault") {
+        setDevFlag("dev_legacy_vault_enabled", t.checked ? "true" : "false").then(() => {
+          toast(t.checked ? "Legacy Vault enabled (Developer Mode)." : "Legacy Vault hidden (all legacy data preserved).");
+          render();
+        });
+        return;
+      }
       if (t && t.id === "chk-m-wrapped-force") {
         savePref("dev_wrapped_force_enabled", t.checked ? "1" : "0");
         if (t.checked) savePref("wrapped_dismissed_year", "");
@@ -16086,6 +16112,9 @@
     if (wAdd) wAdd.onclick = openWorkoutSheet;
     if (window.MobileWorkoutPlans && document.getElementById("btn-mwp-import")) {
       window.MobileWorkoutPlans.wireEvents({ tbl, ensureTable, nextId, todayISO, state, openSheet, closeSheet, commitLocalEdit, toast, rerender: render });
+    }
+    if (window.MobileFileCabinet && document.getElementById("btn-mcab-add")) {
+      window.MobileFileCabinet.wireEvents({ state, readPref, savePref, tbl, ensureTable, saveLocal: saveEncryptedLocalSnapshot, openSheet, closeSheet, toast, rerender: render });
     }
     const wVit = document.getElementById("btn-w-vitals");
     if (wVit) wVit.onclick = openVitalsSheet;
