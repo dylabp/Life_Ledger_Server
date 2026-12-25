@@ -18,7 +18,7 @@ window.MobileWorkoutPlans = (function () {
     if (r.includes("amrap") || r.includes("failure")) return "RPE 9–10 (Max)";
     const mRng = r.match(/(\d+)\s*[-–]\s*(\d+)/);
     const mNum = r.match(/(\d+)/);
-    if ((r.includes("s") || r.includes("sec")) && mNum) return Number(mNum[1]) >= 60 ? "RPE 7–8 (Endurance)" : "RPE 6–7 (Hold)";
+    if (/\b(?:s|sec|secs|second|seconds)\b/.test(r) && mNum) return Number(mNum[1]) >= 60 ? "RPE 7–8 (Endurance)" : "RPE 6–7 (Hold)";
     if (durMins > 0 && !r) return wtype === "hiit" ? "RPE 8–9 (Intervals)" : durMins >= 45 ? "RPE 6–7 (Steady)" : "RPE 5–6 (Moderate)";
     if (mRng || mNum) {
       const avg = mRng ? (Number(mRng[1]) + Number(mRng[2])) / 2 : Number(mNum[1]);
@@ -146,6 +146,7 @@ window.MobileWorkoutPlans = (function () {
           </div>
           <div class="m-row-sub">${sel.schedule_days ? `Schedule: ${esc(sel.schedule_days)} • ` : ""}${items.length} exercises ${sel.intensity_mode ? "• 🧪 Intensity Scale" : ""}</div>
           <div class="m-btn-row" style="flex-wrap:wrap;margin-top:6px">
+            ${sel.source_pdf_base64 ? `<button type="button" class="m-btn sm" id="btn-mwp-open-pdf">📄 View PDF</button>` : ""}
             <button type="button" class="m-btn primary sm" id="btn-mwp-add-it">+ Exercise</button>
             <button type="button" class="m-btn sm" id="btn-mwp-rt">${sel.routine_id ? "🔁 Sync Routine" : "🔁 To Routine"}</button>
             <button type="button" class="m-btn danger sm" id="btn-mwp-del">Del</button>
@@ -156,10 +157,11 @@ window.MobileWorkoutPlans = (function () {
                 <strong style="font-size:13px">${esc(dl)}</strong>
                 <button type="button" class="m-pill green" style="border:none;cursor:pointer" data-mwp-log="${esc(dl)}">✓ Log Day</button>
               </div>
-              ${list.map((it) => `<div class="m-row" style="padding:6px 0">
+              ${list.map((it) => `<div class="m-row" style="padding:6px 0;align-items:flex-start">
                 <div class="m-row-main">
-                  <div class="m-row-title" style="font-size:13px">${esc(it.exercise)}</div>
-                  <div class="m-row-sub">${it.sets || it.reps ? `${it.sets ? it.sets + "×" : ""}${esc(it.reps || "")}` : ""}${it.duration_mins ? ` • ${it.duration_mins}m` : ""}${it.intensity_scale ? ` • 🧪 ${esc(it.intensity_scale)}` : ""}</div>
+                  <div class="m-row-title" style="font-size:13px">${esc(it.exercise)}${it.target_weight ? ` <span class="m-muted" style="font-size:11px;font-weight:400">(${esc(it.target_weight)})</span>` : ""}</div>
+                  <div class="m-row-sub">${it.sets || it.reps ? `${it.sets ? it.sets + "×" : ""}${esc(it.reps || "")}` : ""}${it.duration_mins ? ` • ${it.duration_mins}m` : ""}${it.rest_sec ? ` • ${it.rest_sec}s rest` : ""}${it.intensity_scale ? ` • 🧪 ${esc(it.intensity_scale)}` : ""}</div>
+                  ${it.notes ? `<details style="margin-top:3px"><summary class="m-muted" style="font-size:11px;cursor:pointer">How to perform</summary><div class="m-row-sub" style="font-size:11.5px;margin-top:2px;line-height:1.35">${esc(it.notes)}</div></details>` : ""}
                 </div>
                 <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px" data-mwp-del-it="${it.id}">×</button>
               </div>`).join("")}
@@ -272,6 +274,17 @@ window.MobileWorkoutPlans = (function () {
 
     document.querySelectorAll("#btn-mwp-new").forEach((b) => { b.onclick = openNewPlan; });
     document.querySelectorAll("#btn-mwp-import").forEach((b) => { b.onclick = openImport; });
+    const openPdfBtn = document.getElementById("btn-mwp-open-pdf");
+    if (openPdfBtn && sel && sel.source_pdf_base64) openPdfBtn.onclick = () => {
+      try {
+        const raw = String(sel.source_pdf_base64).split(",").pop().trim();
+        const bin = atob(raw);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        window.open(url, "_blank", "noopener");
+      } catch { toast("Could not open attached PDF.", true); }
+    };
     const delBtn = document.getElementById("btn-mwp-del");
     if (delBtn && sel) delBtn.onclick = async () => {
       if (!confirm(`Delete "${sel.name}"?`)) return;
