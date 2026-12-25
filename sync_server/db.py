@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "5.7.15"
+SERVER_VERSION = "5.7.16"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -1185,8 +1185,28 @@ class SyncStore:
         self.log_event(conn, "admin_user_perms", actor_id, int(user_id), f"role={role} sync={cs} mobile={cm} backup={cb} shared_plaid={cp}")
         return self.get_user_permissions(conn, int(user_id))
 
-    def log_event(self, conn: sqlite3.Connection, event: str, actor_user_id: int | None = None, target_user_id: int | None = None, detail: str = "") -> None:
+    def is_audit_log_enabled(self, conn: sqlite3.Connection) -> bool:
+        row = conn.execute("SELECT value FROM server_settings WHERE key = 'audit_log_enabled'").fetchone()
+        if row is None:
+            return True
+        return str(row["value"]).strip().lower() not in ("0", "false", "no", "off")
+
+    def set_audit_log_enabled(self, conn: sqlite3.Connection, enabled: bool) -> bool:
+        val = bool(enabled)
+        conn.execute(
+            "INSERT INTO server_settings (key, value) VALUES ('audit_log_enabled', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            ("1" if val else "0",),
+        )
+        return val
+
+    def clear_audit_log(self, conn: sqlite3.Connection) -> int:
+        cur = conn.execute("DELETE FROM audit_log")
+        return int(cur.rowcount or 0)
+
+    def log_event(self, conn: sqlite3.Connection, event: str, actor_user_id: int | None = None, target_user_id: int | None = None, detail: str = "", force: bool = False) -> None:
         # Strictly metadata only — never log plaintext payloads, passphrases, or tokens.
+        if not force and not self.is_audit_log_enabled(conn):
+            return
         conn.execute(
             "INSERT INTO audit_log (event, actor_user_id, target_user_id, detail, created_at) VALUES (?, ?, ?, ?, ?)",
             (event, actor_user_id, target_user_id, (detail or "")[:160], now_iso()),
@@ -1244,6 +1264,7 @@ class SyncStore:
                 "max_users": _gi("max_users", 10, 0, 10000),
                 "public_signup_enabled": _gb("public_signup_enabled", False),
                 "community_enabled": _gb("community_enabled", False),
+                "audit_log_enabled": _gb("audit_log_enabled", True),
                 "auto_update_main_enabled": _gb("auto_update_main_enabled", False),
                 "dev_auto_update_beta_enabled": _gb("dev_auto_update_beta_enabled", False),
                 "dev_auto_update_alpha_enabled": _gb("dev_auto_update_alpha_enabled", False),
@@ -1287,6 +1308,7 @@ class SyncStore:
             )
         for bk in (
             "community_enabled",
+            "audit_log_enabled",
             "auto_update_main_enabled",
             "dev_auto_update_beta_enabled",
             "dev_auto_update_alpha_enabled",

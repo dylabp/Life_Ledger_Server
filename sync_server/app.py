@@ -1847,7 +1847,7 @@ def make_handler(
                         """SELECT id, event, actor_user_id, target_user_id, detail, created_at
                            FROM audit_log ORDER BY id DESC LIMIT 100"""
                     ).fetchall()
-                    self._send_json({"events": [dict(r) for r in rows]})
+                    self._send_json({"events": [dict(r) for r in rows], "enabled": store.is_audit_log_enabled(conn)})
                     return
 
                 self._send_error("Not found.", 404)
@@ -3340,6 +3340,27 @@ def make_handler(
                         return
                     store.log_event(conn, "admin_notif_sent", adm["user_id"], created.get("target_user_id"), f"[{created.get('severity')}] {created.get('title','')[:60]}")
                     self._send_json({"ok": True, "notification": created, "notifications": store.list_all_notifications_admin(conn)}, 201)
+                    return
+
+                if path == "/sync/v1/admin/audit/toggle":
+                    adm = self._require_perm(conn, "view_audit")
+                    if not adm:
+                        return
+                    en = body.get("enabled") in (True, 1, "1", "true", "on")
+                    if not en:
+                        store.log_event(conn, "audit_log_disabled", adm["user_id"], None, "paused by admin", force=True)
+                    val = store.set_audit_log_enabled(conn, en)
+                    if val:
+                        store.log_event(conn, "audit_log_enabled", adm["user_id"], None, "resumed by admin", force=True)
+                    self._send_json({"ok": True, "enabled": val})
+                    return
+
+                if path == "/sync/v1/admin/audit/clear":
+                    adm = self._require_perm(conn, "view_audit")
+                    if not adm:
+                        return
+                    deleted = store.clear_audit_log(conn)
+                    self._send_json({"ok": True, "deleted": deleted})
                     return
 
                 if path == "/sync/v1/admin/security/clear-logs":

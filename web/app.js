@@ -917,6 +917,12 @@
     }
     if (aRes.ok) {
       const evs = aRes.data.events || [];
+      const audOn = aRes.data.enabled !== false;
+      if (el("adm-audit-enabled")) el("adm-audit-enabled").checked = audOn;
+      if (el("adm-audit-badge")) {
+        el("adm-audit-badge").textContent = audOn ? "Recording" : "Paused";
+        el("adm-audit-badge").className = "badge " + (audOn ? "badge-green" : "badge-amber");
+      }
       el("adm-audit-tbody").innerHTML = evs.length
         ? evs.map((ev) => (
             "<tr>" +
@@ -925,7 +931,7 @@
             '<td class="muted small">' + esc(ev.detail || "") + "</td>" +
             "</tr>"
           )).join("")
-        : '<tr><td colspan="3" class="muted">No events recorded yet.</td></tr>';
+        : '<tr><td colspan="3" class="muted">' + (audOn ? "No events recorded yet." : "Audit logging is currently paused.") + "</td></tr>";
     }
   }
 
@@ -1562,6 +1568,28 @@
       el("adm-quota-mb").value = btn.dataset.quotaPreset;
     });
   });
+
+  if (el("adm-audit-enabled")) {
+    el("adm-audit-enabled").addEventListener("change", async () => {
+      const en = Boolean(el("adm-audit-enabled").checked);
+      const r = await api("POST", "/sync/v1/admin/audit/toggle", { enabled: en });
+      if (!r.ok) {
+        el("adm-audit-enabled").checked = !en;
+        return showAlert(r.data.error || "Could not update audit log setting.", "danger");
+      }
+      showAlert(en ? "Audit logging resumed." : "Audit logging paused.", en ? "secure" : "info");
+      await loadAdmin();
+    });
+  }
+  if (el("btn-adm-audit-clear")) {
+    el("btn-adm-audit-clear").addEventListener("click", async () => {
+      if (!confirm("Clear all recorded audit log entries?")) return;
+      const r = await api("POST", "/sync/v1/admin/audit/clear", {});
+      if (!r.ok) return showAlert(r.data.error || "Could not clear audit log.", "danger");
+      showAlert("Cleared " + ((r.data && r.data.deleted) || 0) + " audit log entries.", "secure");
+      await loadAdmin();
+    });
+  }
 
   el("adm-settings-form").addEventListener("submit", async (e) => {
     e.preventDefault();

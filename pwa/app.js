@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.7";
+  const PWA_VERSION = "7.10.8";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -12766,6 +12766,12 @@
               <option value="detailed" ${brTel === "detailed" ? "selected" : ""}>Detailed — + recent JS errors</option>
             </select>
           </div>` : ""}
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-title"><span>📜 Server Audit Log</span><span class="m-pill green">On by Default</span></div>
+          <div class="m-row-sub">Metadata-only security &amp; lifecycle events (never balances, notes, mail, or keys). Server admins can pause/resume or clear the log anytime.</div>
+          ${isServerAdmin() ? `<button type="button" class="m-btn sm" data-more-sub="server_admin" style="width:100%">Manage Audit Log in Server Admin →</button>` : ""}
         </div>
 
         <div class="m-card">

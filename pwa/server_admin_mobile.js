@@ -163,7 +163,10 @@ window.MobileServerAdmin = (function () {
         jobs.push(api("/sync/v1/admin/notifications").then((r) => { if (r) { x.notifs = r.notifications || []; x.pushUsage = r.push_usage || null; x.webpush = r.webpush || null; } }).catch(() => {}));
       } else if (active === "security") {
         if (hasPerm(state, "view_security")) jobs.push(api("/sync/v1/admin/security?filter=all").then((r) => { x.security = r; }).catch(() => {}));
-        if (hasPerm(state, "view_audit")) jobs.push(api("/sync/v1/admin/audit").then((r) => { x.audit = (r && r.events) || []; }).catch(() => {}));
+        if (hasPerm(state, "view_audit")) jobs.push(api("/sync/v1/admin/audit").then((r) => {
+          x.audit = (r && r.events) || [];
+          x.auditEnabled = !r || r.enabled !== false;
+        }).catch(() => {}));
       }
       await Promise.all(jobs);
     } catch (err) {
@@ -399,8 +402,12 @@ window.MobileServerAdmin = (function () {
         ` : ""}
         ${hasPerm(state, "view_audit") ? `
           <div class="m-card">
-            <div class="m-card-title"><span>📜 Audit Log (${x.audit.length})</span></div>
-            ${x.audit.slice(0, 25).map((e) => `<div style="border-top:1px solid var(--m-border);padding:6px 0"><code style="font-size:11px">${esc(e.event)}</code><div class="m-row-sub">${esc(e.detail || "")} • ${esc((e.created_at || "").slice(0, 16).replace("T", " "))}</div></div>`).join("") || `<div class="m-row-sub">No events yet.</div>`}
+            <div class="m-card-title"><span>📜 Audit Log (${x.audit.length})</span><span class="m-pill ${x.auditEnabled === false ? "amber" : "green"}">${x.auditEnabled === false ? "Paused" : "Recording"}</span></div>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-msa-audit-enabled" ${x.auditEnabled === false ? "" : "checked"} /><span><strong>Record Audit Log</strong> (on by default)</span></label>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn sm" id="btn-msa-audit-clear" style="width:100%">🗑 Clear Audit Log</button>
+            </div>
+            ${x.audit.slice(0, 25).map((e) => `<div style="border-top:1px solid var(--m-border);padding:6px 0"><code style="font-size:11px">${esc(e.event)}</code><div class="m-row-sub">${esc(e.detail || "")} • ${esc((e.created_at || "").slice(0, 16).replace("T", " "))}</div></div>`).join("") || `<div class="m-row-sub">${x.auditEnabled === false ? "Audit logging is currently paused." : "No events yet."}</div>`}
           </div>
         ` : ""}
       `;
@@ -509,6 +516,13 @@ window.MobileServerAdmin = (function () {
         .catch((e) => toast(e.message || "Failed", true));
       return true;
     }
+    if (target.closest("#btn-msa-audit-clear")) {
+      if (!confirm("Clear all recorded audit log entries?")) return true;
+      api("/sync/v1/admin/audit/clear", { method: "POST", body: "{}" })
+        .then(() => { toast("Audit log cleared ✓"); loadTab(state, api, rerender, "security"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
     if (target.closest("#btn-msa-clr-logs")) {
       api("/sync/v1/admin/security/clear-logs", { method: "POST", body: JSON.stringify({ include_events: false }) })
         .then(() => { toast("Logs cleared ✓"); loadTab(state, api, rerender, "security"); })
@@ -520,6 +534,13 @@ window.MobileServerAdmin = (function () {
 
   function handleChange(target, ctx) {
     const { state, api, toast, rerender } = ctx;
+    if (target.id === "chk-msa-audit-enabled") {
+      const en = Boolean(target.checked);
+      api("/sync/v1/admin/audit/toggle", { method: "POST", body: JSON.stringify({ enabled: en }) })
+        .then(() => { toast(en ? "Audit logging resumed ✓" : "Audit logging paused"); loadTab(state, api, rerender, "security"); })
+        .catch((e) => { target.checked = !en; toast(e.message || "Failed", true); });
+      return true;
+    }
     if (target.matches && target.matches("[data-msa-role-sel]")) {
       api(`/sync/v1/admin/users/${target.dataset.msaRoleSel}/role`, { method: "PUT", body: JSON.stringify({ role: target.value }) })
         .then(() => { toast(`Role set to ${target.value}`); loadTab(state, api, rerender, "users"); })
