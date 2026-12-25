@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.21",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Critical Fix v5.7.21 — Bundle Mobile PWA v7.10.13 (Blank Sync Guard & Revision Rollback)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.13 paired with Finance_manager v7.10.13 (blocks blank overwrites, fixes revision count, adds 1-click preview & rollback with Promote-to-Latest).",
+        ],
+    },
+    {
         "version": "5.7.20",
         "date": "2026-12-25",
         "channel": "release",

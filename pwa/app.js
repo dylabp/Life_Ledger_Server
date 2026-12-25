@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.12";
+  const PWA_VERSION = "7.10.13";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1395,7 +1395,8 @@
       } catch {}
       try {
         const rvs = await api("/sync/v1/blobs");
-        state.cloudRevsCount = Array.isArray(rvs && rvs.blobs) ? rvs.blobs.length : (rvs && rvs.count != null ? Number(rvs.count) : null);
+        const rList = Array.isArray(rvs && rvs.revisions) ? rvs.revisions : (Array.isArray(rvs && rvs.blobs) ? rvs.blobs : []);
+        state.cloudRevsCount = rList.length;
       } catch {}
     }
     if (state.screen === "app" && (state.tab === "analytics" || state.tab === "mydata")) render();
@@ -1639,9 +1640,128 @@
     }
   }
 
-  async function pushLocalToServer({ overwrite = false, silent = false } = {}) {
+  const _M_SYNC_USER_TABLES = [
+    "accounts", "transactions", "subscriptions", "goals", "holdings", "k401_holdings",
+    "paystubs", "work_shifts", "spark_entries", "notes", "reminders", "routines",
+    "shopping_items", "assignments", "school_courses", "vehicles", "appointments",
+    "medications", "wellness_daily", "wellness_workouts", "runs", "disc_golf_discs",
+    "disc_golf_rounds", "diet_entries", "cycle_entries", "financial_plans",
+    "safe_items", "password_items", "cabinet_items",
+  ];
+  function _countMobileUserRows(snap) {
+    const t = (snap && snap.tables) || {};
+    let total = 0;
+    _M_SYNC_USER_TABLES.forEach((tn) => {
+      const arr = Array.isArray(t[tn]) ? t[tn] : [];
+      total += arr.filter((r) => !r || Number(r.is_demo || 0) !== 1).length;
+    });
+    return total;
+  }
+
+  async function openMobileRevisionRestoreSheet() {
+    if (!state.auth || !state.auth.token || !Crypto.isUnlocked()) {
+      toast("Unlock your sync account first.", true);
+      return;
+    }
+    try {
+      const rvs = await api("/sync/v1/blobs");
+      const list = Array.isArray(rvs && rvs.revisions) ? rvs.revisions : (Array.isArray(rvs && rvs.blobs) ? rvs.blobs : []);
+      const serverLatest = Number((rvs && rvs.latest_rev) || (list[0] && list[0].rev) || 0);
+      openSheet(`
+        <h3>⏮ Restore Sync Revision</h3>
+        <div class="m-muted" style="font-size:12px;margin-bottom:8px">Pick any encrypted server snapshot below to preview record counts &amp; restore it (optionally making it the new latest revision across all devices).</div>
+        <div style="display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow:auto">
+          ${list.length ? list.map((r) => `
+            <div class="m-row" style="align-items:center">
+              <div class="m-row-main">
+                <div class="m-row-title"><strong>r${esc(r.rev)}</strong>${Number(r.rev) === serverLatest ? ` <span class="m-pill green" style="font-size:9px">latest</span>` : ""}</div>
+                <div class="m-row-sub">${esc((r.created_at || "").replace("T", " ").slice(0, 19))} • ${Math.round(Number(r.size_bytes || 0) / 1024)} KB</div>
+              </div>
+              <button type="button" class="m-btn primary sm" data-m-restore-rev="${esc(r.rev)}">Preview</button>
+            </div>`).join("") : `<div class="m-muted" style="font-size:12px">No server revisions found.</div>`}
+        </div>
+        <button type="button" class="m-btn sm" id="btn-m-rev-close" style="width:100%;margin-top:10px">Close</button>
+      `);
+      const cb = document.getElementById("btn-m-rev-close");
+      if (cb) cb.onclick = closeSheet;
+      document.querySelectorAll("[data-m-restore-rev]").forEach((btn) => {
+        btn.onclick = async () => {
+          const rev = Number(btn.dataset.mRestoreRev);
+          btn.disabled = true;
+          btn.textContent = "…";
+          try {
+            const res = await api(`/sync/v1/blobs/${rev}`);
+            if (!res || !res.blob) throw new Error("Revision not found.");
+            const dec = await Crypto.decryptBlob(res.blob, { user_id: state.auth.user_id, blob_type: "snapshot", key_epoch: res.blob.key_epoch });
+            const cnt = _countMobileUserRows(dec);
+            const curCnt = _countMobileUserRows(state.snapshot);
+            const isOlder = rev < serverLatest;
+            openSheet(`
+              <h3>Confirm Restore r${rev}</h3>
+              <div class="m-banner ${cnt === 0 ? "warn" : ""}" style="font-size:12.5px;margin-bottom:10px">
+                <strong>r${rev}</strong> has <strong>${cnt}</strong> real record(s) (this phone currently has <strong>${curCnt}</strong>).
+                ${cnt === 0 ? "<br/>⚠ This snapshot looks blank — pick an older one!" : ""}
+              </div>
+              <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-rev-promote" ${isOlder && cnt > 0 ? "checked" : ""} /><span>Also push as new latest (<strong>r${serverLatest + 1}</strong>) so Desktop &amp; Phone keep this restored data</span></label>
+              <div class="m-btn-row" style="margin-top:10px">
+                <button type="button" class="m-btn sm" id="btn-m-rev-back">Back</button>
+                <button type="button" class="m-btn primary sm" id="btn-m-rev-go">⏮ Restore r${rev}</button>
+              </div>
+            `);
+            document.getElementById("btn-m-rev-back").onclick = openMobileRevisionRestoreSheet;
+            document.getElementById("btn-m-rev-go").onclick = async () => {
+              const promote = Boolean(document.getElementById("chk-m-rev-promote")?.checked);
+              state.snapshot = dec;
+              state.localRev = promote ? serverLatest : rev;
+              await saveEncryptedLocalSnapshot();
+              if (promote) {
+                await pushLocalToServer({ overwrite: true, silent: true, allowBlankOverwrite: true });
+                toast(`Restored r${rev} & promoted to r${serverLatest + 1}! ✓`);
+              } else {
+                state.dirty = false;
+                state.auth.last_rev = rev;
+                await Store.setAuth(state.auth);
+                toast(`Restored r${rev} on this phone ✓`);
+              }
+              closeSheet();
+              render();
+            };
+          } catch (err) {
+            toast(err.message || "Could not decrypt revision.", true);
+            btn.disabled = false;
+            btn.textContent = "Preview";
+          }
+        };
+      });
+    } catch (err) {
+      toast(err.message || "Could not load revision list.", true);
+    }
+  }
+
+  async function pushLocalToServer({ overwrite = false, silent = false, allowBlankOverwrite = false } = {}) {
     if (state.simMode) { if (!silent) toast("Fresh Sim active — real cloud push paused."); return false; }
     if (!state.auth || !state.auth.token || !Crypto.isUnlocked() || !state.snapshot) return false;
+    // SAFETY GUARD: Never overwrite a populated server snapshot with a blank mobile snapshot!
+    if (!allowBlankOverwrite && _countMobileUserRows(state.snapshot) === 0) {
+      try {
+        const chk = await api("/sync/v1/blobs/latest");
+        if (chk && chk.exists && chk.blob && Number(chk.latest_rev || 0) > 0) {
+          let rRows = 0;
+          try {
+            const dec = await Crypto.decryptBlob(chk.blob, { user_id: state.auth.user_id, blob_type: "snapshot", key_epoch: chk.blob.key_epoch });
+            rRows = _countMobileUserRows(dec);
+          } catch {
+            rRows = Number(chk.blob.size_bytes || 0) > 2048 ? 1 : 0;
+          }
+          if (rRows > 0) {
+            state.syncState = "err";
+            state.syncMsg = `Blocked blank overwrite (server r${chk.latest_rev} has ${rRows}+ records).`;
+            if (!silent) toast("⛔ Blocked blank overwrite — use Force Pull or Restore Revision!", true);
+            return false;
+          }
+        }
+      } catch {}
+    }
     state.syncBusy = true;
     state.syncState = "busy";
     if (!silent) render();
@@ -12124,6 +12244,7 @@
                 <button type="button" class="m-btn sm" id="btn-more-pull">⬇ Force Pull</button>
               </div>
               <button type="button" class="m-btn primary sm" id="btn-more-retry-q" style="width:100%">${state.dirty ? "↑ Push Pending Queue" : "↻ Sync Now"}</button>
+              <button type="button" class="m-btn sm" id="btn-more-restore-rev" style="width:100%">⏮ Restore Older Sync Revision</button>
               <div style="font-size:11px;border-top:1px solid var(--border-subtle);padding-top:8px;word-break:break-all" class="m-muted">Health URL: <code>${esc(srvUrl)}</code></div>
             </div>
           </details>
@@ -12850,7 +12971,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.20",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.21",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
@@ -15855,6 +15976,7 @@
       if (target.closest("#btn-more-joint")) { openJointSheet(); return; }
       if (target.closest("#btn-more-links")) { openLinkedAccountsSheet(); return; }
       if (target.closest("#btn-more-pull")) { requireBioScope("security", "Force Pull", () => { if (state.dirty && !confirm("Discard unsynced phone changes?")) return; pullLatestFromServer({ force: true }); }); return; }
+      if (target.closest("#btn-more-restore-rev")) { requireBioScope("security", "Restore Revision", openMobileRevisionRestoreSheet); return; }
       if (target.closest("#btn-more-export")) { requireBioScope("exports", "JSON Export", exportDecryptedBackup); return; }
       if (target.closest("#btn-more-check-upd")) {
         (async () => {
