@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.30",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.30 — Social Shared Disc Golf Courses & Smart Pin/GPS Merge",
+        "highlights": [
+            "Added `shared_courses` table + `GET/POST/PUT/DELETE /sync/v1/community/courses` endpoints (gated by `community_enabled`).",
+            "Smart server-side `hole_pins_json` merge preserves every friend's mapped tee & rotating pin GPS coordinates (A/B/C/D/E) with version tracking and creator/admin-only delete.",
+            "Bundled Mobile PWA v7.10.22 paired with Finance_manager v7.10.22.",
+        ],
+    },
+    {
         "version": "5.7.29",
         "date": "2026-12-25",
         "channel": "release",

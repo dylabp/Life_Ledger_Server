@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.21";
+  const PWA_VERSION = "7.10.22";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4036,9 +4036,12 @@
       openSheet(`
         <div style="display:flex;justify-content:space-between;align-items:center">
           <h3 style="margin:0">📍 Course Presets</h3>
-          <div class="m-depth-toggle">
-            <button type="button" class="${mode === "basic" ? "active" : ""}" id="mc-mode-basic">Basic</button>
-            <button type="button" class="${mode === "adv" ? "active" : ""}" id="mc-mode-adv">⚙ Holes</button>
+          <div style="display:flex;gap:5px;align-items:center">
+            <button type="button" class="m-btn sm" id="mc-shared-btn" style="min-height:28px;font-size:11px;padding:2px 8px">☁ Shared</button>
+            <div class="m-depth-toggle">
+              <button type="button" class="${mode === "basic" ? "active" : ""}" id="mc-mode-basic">Basic</button>
+              <button type="button" class="${mode === "adv" ? "active" : ""}" id="mc-mode-adv">⚙ Holes</button>
+            </div>
           </div>
         </div>
         <div style="max-height:24dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
@@ -4048,6 +4051,7 @@
                 <div class="m-row-title">${esc(c.name)}${c.pin_config ? ` <span class="m-pill blue" style="font-size:9px">${esc(c.pin_config)}</span>` : ""}</div>
                 <div class="m-row-sub">${esc(c.layout || "Main 18")} • ${c.holes_count || 18}H • Par ${c.course_par || 54}</div>
               </div>
+              <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-share-course="${c.id}" title="Share to server">☁</button>
               <button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-play-course="${c.id}">▶</button>
               <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-edit-course="${c.id}">Edit</button>
               <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-dup-course="${c.id}">⧉</button>
@@ -4105,6 +4109,58 @@
         };
       });
 
+      document.querySelectorAll("[data-share-course]").forEach((b) => {
+        b.onclick = async () => {
+          const hit = courses.find((x) => String(x.id) === b.dataset.shareCourse);
+          if (!hit) return;
+          try {
+            const res = await api("/sync/v1/community/courses", { method: "POST", body: JSON.stringify(hit) });
+            toast(`☁ Shared "${hit.name}" (v${(res && res.course && res.course.version) || 1})!`);
+          } catch (err) { toast(err.message || "Enable Social/Community on server first.", true); }
+        };
+      });
+      const shBtn = document.getElementById("mc-shared-btn");
+      if (shBtn) shBtn.onclick = async () => {
+        try {
+          const res = await api("/sync/v1/community/courses");
+          const sharedList = (res && res.courses) || [];
+          openSheet(`
+            <h3>☁ Shared Server Courses</h3>
+            <div class="m-muted" style="font-size:12px">Sync courses, rotating pins (A/B/C/D/E) &amp; mapped GPS from friends on your server.</div>
+            <div style="max-height:50dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;margin-top:6px">
+              ${sharedList.length ? sharedList.map((sc, i) => `
+                <div class="m-row" style="background:var(--surface-2);border-radius:10px;padding:9px;border:none;gap:6px">
+                  <div class="m-row-main">
+                    <div class="m-row-title">${esc(sc.name)} <span class="m-pill blue" style="font-size:9px">v${sc.version || 1}</span></div>
+                    <div class="m-row-sub">${esc(sc.layout || "Main 18")} • ${sc.holes_count || 18}H • Par ${sc.course_par || 54} • ${esc(sc.updated_by_name || "Member")}</div>
+                  </div>
+                  <button type="button" class="m-btn primary sm" data-m-pull-sc="${i}">⬇ Sync</button>
+                </div>`).join("") : `<div class="m-muted" style="font-size:12px;text-align:center;padding:10px">No shared courses yet — tap ☁ on any course preset!</div>`}
+            </div>
+            <button type="button" class="m-btn sm" id="msc-back">← Back</button>
+          `);
+          document.getElementById("msc-back").onclick = () => openCourseManagerSheet(onCloseRefresh);
+          document.querySelectorAll("[data-m-pull-sc]").forEach((pb) => {
+            pb.onclick = async () => {
+              const sc = sharedList[Number(pb.dataset.mPullSc)];
+              if (!sc) return;
+              const arr = ensureTable("disc_golf_courses");
+              const match = arr.find((x) => String(x.name || "").trim().toLowerCase() === String(sc.name || "").trim().toLowerCase() && String(x.layout || "Main 18").trim().toLowerCase() === String(sc.layout || "Main 18").trim().toLowerCase());
+              const rec = {
+                name: sc.name, layout: sc.layout || "Main 18", pin_config: sc.pin_config || "",
+                holes_count: sc.holes_count || 18, course_par: sc.course_par || 54,
+                hole_pars: sc.hole_pars || "", hole_distances: sc.hole_distances || "",
+                hole_labels: sc.hole_labels || "", hole_notes_json: sc.hole_notes_json || "{}",
+                hole_pins_json: sc.hole_pins_json || "{}", distance_unit: sc.distance_unit || "ft",
+                location: sc.location || "", notes: sc.notes || "", is_active: 1,
+              };
+              if (match) { Object.assign(match, rec); } else { arr.push({ id: nextId(arr), ...rec }); }
+              await commitLocalEdit(`Synced "${sc.name}" from server ☁`);
+              openCourseManagerSheet(onCloseRefresh);
+            };
+          });
+        } catch (err) { toast(err.message || "Community sharing disabled or offline.", true); }
+      };
       document.querySelectorAll("[data-play-course]").forEach((b) => {
         b.onclick = () => {
           const c = courses.find((x) => String(x.id) === b.dataset.playCourse);
@@ -14021,7 +14077,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.29",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.30",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",

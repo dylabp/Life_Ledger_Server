@@ -1167,6 +1167,7 @@ def make_handler(
                     self._send_mobile_blocked(as_html=False)
                     return
 
+
                 if path == "/sync/v1/me":
                     sess = self._require_user(conn)
                     if not sess:
@@ -1359,6 +1360,19 @@ def make_handler(
                     })
                     return
 
+                if path == "/sync/v1/community/courses":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    self._send_json({
+                        "enabled": True,
+                        "courses": store.list_shared_courses(conn),
+                    })
+                    return
+
                 if path == "/sync/v1/community/members":
                     sess = self._require_user(conn)
                     if not sess:
@@ -1478,6 +1492,22 @@ def make_handler(
                         "settings": store.get_auto_backup_settings(conn),
                         "backups": store.list_server_backups(),
                     })
+                    return
+
+                if path == "/sync/v1/community/courses":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    try:
+                        course = store.upsert_shared_course(conn, int(sess["user_id"]), str(sess.get("username") or ""), body)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "community_course_shared", int(sess["user_id"]), None, f"{course.get('name')} ({course.get('layout')}) v{course.get('version')}")
+                    self._send_json({"ok": True, "course": course})
                     return
 
                 if path == "/sync/v1/community/profile":
@@ -1879,6 +1909,7 @@ def make_handler(
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
                     return
+
                 body = self._read_json(path=path)
 
                 if path == "/sync/v1/auth/register":
@@ -3490,6 +3521,7 @@ def make_handler(
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
                     return
+
                 body = self._read_json(path=path)
                 if path == "/sync/v1/keystore":
                     sess = self._require_user(conn)
@@ -3736,6 +3768,22 @@ def make_handler(
                     self._send_json({"ok": True, "settings": cfg_n})
                     return
 
+                if path == "/sync/v1/community/courses":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    try:
+                        course = store.upsert_shared_course(conn, int(sess["user_id"]), str(sess.get("username") or ""), body)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "community_course_shared", int(sess["user_id"]), None, f"{course.get('name')} ({course.get('layout')}) v{course.get('version')}")
+                    self._send_json({"ok": True, "course": course})
+                    return
+
                 if path == "/sync/v1/community/profile":
                     sess = self._require_user(conn)
                     if not sess:
@@ -3807,6 +3855,19 @@ def make_handler(
                     return
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
+                    return
+
+                m_sc = re.fullmatch(r"/sync/v1/community/courses/(\d+)", path)
+                if m_sc:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    ok = store.delete_shared_course(conn, int(m_sc.group(1)), int(sess["user_id"]), is_admin=bool(sess.get("is_admin")))
+                    if not ok:
+                        self._send_error("Shared course not found or not yours to delete.", 404)
+                        return
+                    conn.commit()
+                    self._send_json({"ok": True})
                     return
                 m_scdel = re.fullmatch(r"/sync/v1/shortcuts/tokens/(\d+)", path)
                 if m_scdel:

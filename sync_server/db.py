@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "5.7.29"
+SERVER_VERSION = "5.7.30"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -228,6 +228,29 @@ class SyncStore:
                     summary_json TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS shared_courses (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    course_key TEXT NOT NULL UNIQUE,
+                    name TEXT NOT NULL,
+                    layout TEXT NOT NULL DEFAULT 'Main 18',
+                    pin_config TEXT NOT NULL DEFAULT '',
+                    holes_count INTEGER NOT NULL DEFAULT 18,
+                    course_par INTEGER NOT NULL DEFAULT 54,
+                    hole_pars TEXT NOT NULL DEFAULT '',
+                    hole_distances TEXT NOT NULL DEFAULT '',
+                    hole_labels TEXT NOT NULL DEFAULT '',
+                    hole_notes_json TEXT NOT NULL DEFAULT '{}',
+                    hole_pins_json TEXT NOT NULL DEFAULT '{}',
+                    distance_unit TEXT NOT NULL DEFAULT 'ft',
+                    location TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    updated_by_user_id INTEGER,
+                    updated_by_name TEXT NOT NULL DEFAULT '',
+                    version INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL
                 )"""
             )
             conn.execute(
@@ -2341,4 +2364,140 @@ class SyncStore:
             rc = conn.execute("DELETE FROM bug_reports WHERE id = ? AND user_id = ?", (int(report_id), int(user_id))).rowcount
         else:
             rc = conn.execute("DELETE FROM bug_reports WHERE id = ?", (int(report_id),)).rowcount
+        return bool(rc and rc > 0)
+
+    # ---------- Shared Community Courses (Rotating Pins + GPS Sync) ----------
+
+    def _course_key(self, name: str, layout: str) -> str:
+        return f"{str(name or '').strip().lower()}|{str(layout or 'Main 18').strip().lower()}"
+
+    def _merge_hole_pins(self, existing: dict[str, Any], incoming: dict[str, Any], replace_all: bool = False) -> dict[str, Any]:
+        if replace_all or not existing:
+            return incoming if isinstance(incoming, dict) else {}
+        out: dict[str, Any] = json.loads(json.dumps(existing))
+        for hkey, hval in (incoming or {}).items():
+            if not isinstance(hval, dict):
+                continue
+            cur = out.get(hkey) if isinstance(out.get(hkey), dict) else {"active": "A", "positions": {}}
+            cur_pos = cur.get("positions") if isinstance(cur.get("positions"), dict) else {}
+            inc_pos = hval.get("positions") if isinstance(hval.get("positions"), dict) else {}
+            for pk, pv in inc_pos.items():
+                if not isinstance(pv, dict):
+                    continue
+                prev = cur_pos.get(pk) if isinstance(cur_pos.get(pk), dict) else {}
+                merged = {
+                    "par": int(pv.get("par") if pv.get("par") is not None else prev.get("par", 3)),
+                    "dist": int(pv.get("dist") if pv.get("dist") is not None else prev.get("dist", 0)),
+                    "note": str(pv.get("note") if pv.get("note") not in (None, "") else prev.get("note", "")),
+                    "lat": pv.get("lat") if pv.get("lat") is not None else prev.get("lat"),
+                    "lng": pv.get("lng") if pv.get("lng") is not None else prev.get("lng"),
+                }
+                cur_pos[pk] = merged
+            cur["positions"] = cur_pos
+            if hval.get("active"):
+                cur["active"] = str(hval["active"])
+            if hval.get("tee_lat") is not None and hval.get("tee_lng") is not None:
+                cur["tee_lat"] = hval.get("tee_lat")
+                cur["tee_lng"] = hval.get("tee_lng")
+            out[hkey] = cur
+        return out
+
+    def list_shared_courses(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
+        rows = conn.execute("SELECT * FROM shared_courses ORDER BY name ASC, layout ASC").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["hole_pins"] = json.loads(d.get("hole_pins_json") or "{}")
+            except Exception:
+                d["hole_pins"] = {}
+            out.append(d)
+        return out
+
+    def upsert_shared_course(self, conn: sqlite3.Connection, user_id: int, username: str, payload: dict[str, Any]) -> dict[str, Any]:
+        name = str(payload.get("name") or "").strip()[:120]
+        if not name:
+            raise ValueError("Course name is required.")
+        layout = str(payload.get("layout") or "Main 18").strip()[:64]
+        key = self._course_key(name, layout)
+        hc = max(1, min(36, int(payload.get("holes_count") or 18)))
+        replace_all = bool(payload.get("replace_all", False))
+        existing_row = conn.execute("SELECT * FROM shared_courses WHERE course_key = ?", (key,)).fetchone()
+        ex_pins: dict[str, Any] = {}
+        if existing_row:
+            try:
+                ex_pins = json.loads(existing_row["hole_pins_json"] or "{}")
+            except Exception:
+                ex_pins = {}
+        raw_pins = payload.get("hole_pins_json")
+        if isinstance(raw_pins, str):
+            try:
+                inc_pins = json.loads(raw_pins or "{}")
+            except Exception:
+                inc_pins = {}
+        elif isinstance(raw_pins, dict):
+            inc_pins = raw_pins
+        else:
+            inc_pins = {}
+        merged_pins = self._merge_hole_pins(ex_pins, inc_pins, replace_all=replace_all)
+        hp_str = str(payload.get("hole_pars") or "").strip()
+        hp_vals = [int(x) for x in hp_str.split(",") if x.strip().isdigit()][:hc] if hp_str else []
+        cpar = sum(hp_vals) if len(hp_vals) == hc else int(payload.get("course_par") or hc * 3)
+        hn_raw = payload.get("hole_notes_json")
+        hn_str = json.dumps(hn_raw) if isinstance(hn_raw, dict) else (str(hn_raw).strip() if hn_raw else "{}")
+        ts = now_iso()
+        if existing_row:
+            ver = int(existing_row["version"] or 1) + 1
+            conn.execute(
+                """UPDATE shared_courses SET
+                    name=?, layout=?, pin_config=?, holes_count=?, course_par=?, hole_pars=?,
+                    hole_distances=?, hole_labels=?, hole_notes_json=?, hole_pins_json=?,
+                    distance_unit=?, location=?, notes=?, updated_by_user_id=?,
+                    updated_by_name=?, version=?, updated_at=?
+                   WHERE id=?""",
+                (
+                    name, layout,
+                    str(payload.get("pin_config") or existing_row["pin_config"] or "").strip()[:48],
+                    hc, cpar, hp_str or existing_row["hole_pars"] or "",
+                    str(payload.get("hole_distances") or existing_row["hole_distances"] or "").strip(),
+                    str(payload.get("hole_labels") or existing_row["hole_labels"] or "").strip(),
+                    hn_str if hn_str != "{}" else (existing_row["hole_notes_json"] or "{}"),
+                    json.dumps(merged_pins)[:64000],
+                    "m" if str(payload.get("distance_unit") or existing_row["distance_unit"] or "ft").lower() == "m" else "ft",
+                    str(payload.get("location") or existing_row["location"] or "").strip()[:120],
+                    str(payload.get("notes") or existing_row["notes"] or "").strip()[:500],
+                    int(user_id), str(username or "")[:64], ver, ts, int(existing_row["id"]),
+                ),
+            )
+            cid = int(existing_row["id"])
+        else:
+            cur = conn.execute(
+                """INSERT INTO shared_courses (
+                    course_key, name, layout, pin_config, holes_count, course_par, hole_pars,
+                    hole_distances, hole_labels, hole_notes_json, hole_pins_json,
+                    distance_unit, location, notes, updated_by_user_id, updated_by_name,
+                    version, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
+                (
+                    key, name, layout,
+                    str(payload.get("pin_config") or "").strip()[:48],
+                    hc, cpar, hp_str,
+                    str(payload.get("hole_distances") or "").strip(),
+                    str(payload.get("hole_labels") or "").strip(),
+                    hn_str, json.dumps(merged_pins)[:64000],
+                    "m" if str(payload.get("distance_unit") or "ft").lower() == "m" else "ft",
+                    str(payload.get("location") or "").strip()[:120],
+                    str(payload.get("notes") or "").strip()[:500],
+                    int(user_id), str(username or "")[:64], ts,
+                ),
+            )
+            cid = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM shared_courses WHERE id=?", (cid,)).fetchone()
+        return dict(row) if row else {}
+
+    def delete_shared_course(self, conn: sqlite3.Connection, course_id: int, user_id: int, is_admin: bool = False) -> bool:
+        if is_admin:
+            rc = conn.execute("DELETE FROM shared_courses WHERE id = ?", (int(course_id),)).rowcount
+        else:
+            rc = conn.execute("DELETE FROM shared_courses WHERE id = ? AND updated_by_user_id = ?", (int(course_id), int(user_id))).rowcount
         return bool(rc and rc > 0)
