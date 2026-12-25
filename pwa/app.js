@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "6.26.0";
+  const PWA_VERSION = "6.27.0";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -69,19 +69,24 @@
   }
 
   const APP_LAYOUTS = [
-    ["airy_cards", "Airy Spacious", "Calm & Open (Default)"],
-    ["bottom_bar", "Bottom Bar", "Classic iOS (1–5 Tabs)"],
-    ["power_8", "8-Tab Power Bar", "Max Desktop-Like Bar"],
-    ["scroll_rail", "Scrollable Rail", "Swipe Up to 8 Tabs"],
-    ["floating_dock", "Floating Dock", "Rounded Capsule"],
-    ["pill_nav", "Pill Nav", "Soft Active Pill"],
-    ["icon_only", "Icon-Only Bar", "Minimal Compact Bar"],
-    ["editorial", "Editorial Feed", "Wide & Readable"],
-    ["top_tabs", "Top Tabs", "Ribbon Nav"],
-    ["two_col", "2-Col Grid", "Side-by-Side"],
-    ["bento", "Wide Bento", "iPad / Desktop"],
-    ["compact_list", "Compact List", "Ultra Tight"],
-    ["terminal", "Terminal", "Mono Dashed"],
+    ["airy_cards", "Airy Spacious", "Calm & Open (Default)", "bar"],
+    ["bottom_bar", "Bottom Bar", "Classic iOS (1–5 Tabs)", "bar"],
+    ["power_8", "8-Tab Power Bar", "Max Desktop-Like Bar", "bar"],
+    ["scroll_rail", "Scrollable Rail", "Swipe Up to 8 Tabs", "bar"],
+    ["floating_dock", "Floating Dock", "Rounded Capsule", "bar"],
+    ["pill_nav", "Pill Nav", "Soft Active Pill", "bar"],
+    ["icon_only", "Icon-Only Bar", "Minimal Compact Bar", "bar"],
+    ["top_tabs", "Top Tabs", "Top Ribbon (No Bottom Bar)", "nobar"],
+    ["sidebar_left", "Left Sidebar", "Fixed Left Rail (No Bottom Bar)", "sidebar"],
+    ["sidebar_right", "Right Sidebar", "Fixed Right Thumb Rail", "sidebar"],
+    ["drawer_left", "Focus + Left Drawer", "Zero Bars • ☰ Slide Menu", "nobar"],
+    ["drawer_right", "Focus + Right Drawer", "Zero Bars • Thumb Slide Menu", "nobar"],
+    ["home_hub", "App Launcher Hub", "No Bar / No Sidebar Home Grid", "nobar"],
+    ["editorial", "Editorial Feed", "Wide & Readable", "grid"],
+    ["two_col", "2-Col Grid", "Side-by-Side Cards", "grid"],
+    ["bento", "Wide Bento", "iPad / Tablet Grid", "grid"],
+    ["compact_list", "Compact List", "Ultra Tight Rows", "grid"],
+    ["terminal", "Terminal", "Mono Dashed Style", "grid"],
   ];
 
   function readJsonPref(k, fallback) {
@@ -837,7 +842,7 @@
   }
 
   function ensureValidTab() {
-    if (["data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
+    if (["hub", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -7006,6 +7011,7 @@
 
   function headerTitleForState() {
     const t = state.tab;
+    if (t === "hub") return "LifeLedger Hub";
     if (t === "divisions") return state.activeDivision ? state.activeDivision : "Home";
     if (t === "more") {
       const mMap = {
@@ -7057,19 +7063,25 @@
           <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11px;flex-shrink:0" id="btn-srv-notif-dismiss" aria-label="Dismiss">×</button>
         </div>`
       : "";
+    const curLay = readPref("app_layout", "airy_cards");
+    const isDrawerL = curLay === "drawer_left";
+    const isDrawerR = curLay === "drawer_right";
+    const isHub = curLay === "home_hub";
     return `
       <header class="m-header">
         <div class="m-header-left" style="display:flex;align-items:center;gap:6px">
-          ${showBack ? `<button type="button" class="m-hdr-back" id="btn-hdr-back" aria-label="Back">‹</button>` : ""}
+          ${isDrawerL ? `<button type="button" class="m-hdr-more" id="btn-m-drawer-toggle" aria-label="Open Navigation Menu">☰</button>` : ""}
+          ${isHub && state.tab !== "hub" ? `<button type="button" class="m-hdr-back" data-m-tab="hub" aria-label="Back to Hub">‹</button>` : (showBack && !isDrawerL && !isDrawerR ? `<button type="button" class="m-hdr-back" id="btn-hdr-back" aria-label="Back">‹</button>` : "")}
           <div style="min-width:0">
             <div class="m-header-title">${esc(title)}</div>
             <div class="m-header-sub">${esc((state.auth && state.auth.username) || "LifeLedger")} • v${PWA_VERSION}</div>
           </div>
         </div>
         <div class="m-header-actions">
-          ${!getActiveNavTabs(state.focus).some(([k]) => k === "more") ? `<button type="button" class="m-hdr-more" id="btn-hdr-jump-more" aria-label="Open More &amp; Settings">≡</button>` : ""}
+          ${!isDrawerL && !isDrawerR && !isHub && !getActiveNavTabs(state.focus).some(([k]) => k === "more") ? `<button type="button" class="m-hdr-more" id="btn-hdr-jump-more" aria-label="Open More &amp; Settings">≡</button>` : ""}
           ${(() => { const uc = getUnreadNotifCount(); return `<button type="button" class="m-hdr-more" id="btn-hdr-notif" aria-label="Notification Center" style="position:relative">🔔${uc ? `<span style="position:absolute;top:-2px;right:-2px;min-width:15px;height:15px;border-radius:999px;background:var(--red,#ef4444);color:#fff;font-size:9.5px;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 3px">${uc > 9 ? "9+" : uc}</span>` : ""}</button>`; })()}
           <button type="button" class="m-sync-chip" id="btn-top-sync"><span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span></button>
+          ${isDrawerR ? `<button type="button" class="m-hdr-more" id="btn-m-drawer-toggle" aria-label="Open Navigation Menu">☰</button>` : ""}
           <button type="button" class="m-hdr-more" id="btn-hdr-opts" aria-label="Section options &amp; advanced">⋯</button>
         </div>
       </header>
@@ -10467,13 +10479,24 @@
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>🧩 App Layout</span></div>
-          <div class="m-focus-grid">
-            ${APP_LAYOUTS.map(([k, lbl, lbSub]) => `
-              <button type="button" class="m-focus-card ${readPref("app_layout", "airy_cards") === k ? "active" : ""}" data-app-layout="${k}">
-                <strong>${esc(lbl)}</strong><span>${esc(lbSub)}</span>
-              </button>
-            `).join("")}
-          </div>
+          <div class="m-row-sub" style="margin-bottom:8px">Switch between <strong>Bottom Bars</strong>, <strong>Left / Right Sidebars</strong>, <strong>Zero-Bar Slide Drawers</strong>, or the bar-free <strong>App Launcher Hub</strong>.</div>
+          ${[
+            ["sidebar", "📐 Sidebar Rails (No Bottom Bar)"],
+            ["nobar", "✨ Zero-Bar, Top Tabs & App Launcher"],
+            ["bar", "📱 Bottom Navigation Bars"],
+            ["grid", "🧩 Content Grid & Style Layouts"],
+          ].map(([grpKey, grpTitle]) => `
+            <div style="margin-top:10px">
+              <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);margin-bottom:6px">${grpTitle}</div>
+              <div class="m-focus-grid">
+                ${APP_LAYOUTS.filter((x) => x[3] === grpKey).map(([k, lbl, lbSub]) => `
+                  <button type="button" class="m-focus-card ${readPref("app_layout", "airy_cards") === k ? "active" : ""}" data-app-layout="${k}">
+                    <strong>${esc(lbl)}</strong><span>${esc(lbSub)}</span>
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+          `).join("")}
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>Aa Readability</span></div>
@@ -13061,13 +13084,112 @@
     });
   }
 
+  function getHubQuickLinks() {
+    const base = [
+      ["today", "☀️", "Today", "#f59e0b"],
+      ["checkin", "✅", "Check-In", "#22c55e"],
+      ["money", "🏦", "Accounts", "#10b981"],
+      ["bills", "↻", "Bills & Subs", "#ec4899"],
+      ["goals", "🎯", "Goals", "#06b6d4"],
+      ["invest", "📈", "Investments", "#3b82f6"],
+      ["tasks", "📝", "Reminders", "#a855f7"],
+      ["calendar", "📅", "Calendar", "#f97316"],
+      ["planner", "🗓️", "Planner", "#14b8a6"],
+      ["mail", "✉️", "Mail", "#0ea5e9"],
+      ["shopping", "🛒", "Shopping", "#eab308"],
+      ["work", "💼", "Work & Gig", "#6366f1"],
+      ["school", "🎓", "School", "#8b5cf6"],
+      ["vehicles", "🚗", "Vehicles", "#64748b"],
+      ["meds", "💊", "Meds", "#ef4444"],
+      ["routines", "🔁", "Routines", "#22c55e"],
+      ["wellness", "💚", "Wellness", "#16a34a"],
+      ["run_log", "🏃", "Running", "#ff5000"],
+      ["dg_rounds", "🥏", "Disc Golf", "#0ea5e9"],
+      ["analytics", "📊", "Analytics", "#3b82f6"],
+      ["data", "🗄️", "Data", "#64748b"],
+      ["more", "⚙️", "Settings", "#94a3b8"],
+    ];
+    return base.filter(([k]) => k === "more" || k === "today" || !isTabDisabled(k));
+  }
+
+  function renderHomeHubTab() {
+    const net = computeNetSummary();
+    const tiles = getHubQuickLinks();
+    const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
+    const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
+    return `
+      <div class="m-hub-kpis">
+        <button type="button" class="m-hub-kpi" data-m-tab="money">
+          <span class="m-hub-kpi-lbl">Net Worth</span>
+          <strong class="m-hub-kpi-val m-num">${money(net.netWorth)}</strong>
+        </button>
+        <button type="button" class="m-hub-kpi" data-m-tab="money">
+          <span class="m-hub-kpi-lbl">Cash</span>
+          <strong class="m-hub-kpi-val m-num m-pos">${money(net.cash)}</strong>
+        </button>
+        <button type="button" class="m-hub-kpi" data-m-tab="bills">
+          <span class="m-hub-kpi-lbl">Debt</span>
+          <strong class="m-hub-kpi-val m-num m-neg">${money(net.debt)}</strong>
+        </button>
+      </div>
+      <div class="m-hub-grid">
+        ${tiles.map(([k, ico, lbl, col]) => `
+          <button type="button" class="m-hub-tile" data-m-tab="${k}" style="--tile-col:${col}">
+            <span class="m-hub-ico">${ico}</span>
+            <span class="m-hub-lbl">${esc(lbl)}</span>
+          </button>
+        `).join("")}
+        ${sdOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="smart_detectors" style="--tile-col:#f59e0b"><span class="m-hub-ico">🛰️</span><span class="m-hub-lbl">Detectors</span></button>` : ""}
+        ${cycOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="cycle_tracker" style="--tile-col:#ec4899"><span class="m-hub-ico">🌸</span><span class="m-hub-lbl">Cycle</span></button>` : ""}
+      </div>
+      <button type="button" class="m-btn sm" data-m-jump-more="appearance" style="margin-top:4px;align-self:center">🎨 Switch Layout or Theme</button>
+    `;
+  }
+
+  function renderDrawerHtml(side) {
+    const navTabs = getActiveNavTabs(state.focus);
+    const extras = getHubQuickLinks().filter(([k]) => !navTabs.some(([nk]) => nk === k));
+    const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
+    const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
+    return `
+      <div class="m-drawer-backdrop ${state.mDrawerOpen ? "open" : ""}" id="m-drawer-backdrop">
+        <aside class="m-drawer ${side === "right" ? "right" : "left"}" role="dialog" aria-label="Navigation Menu">
+          <div class="m-drawer-head">
+            <div>
+              <strong>LifeLedger</strong>
+              <div class="m-header-sub">v${PWA_VERSION}</div>
+            </div>
+            <button type="button" class="m-hdr-more" id="btn-m-drawer-close" aria-label="Close Menu">×</button>
+          </div>
+          <div class="m-drawer-list">
+            <div class="m-drawer-sec">Primary</div>
+            ${navTabs.map(([k, ico, lbl]) => `<button type="button" class="m-drawer-item ${state.tab === k ? "active" : ""}" data-m-tab="${k}"><span class="ico">${ico}</span><span>${esc(lbl)}</span></button>`).join("")}
+            <div class="m-drawer-sec">All Sections</div>
+            ${extras.map(([k, ico, lbl]) => `<button type="button" class="m-drawer-item ${state.tab === k ? "active" : ""}" data-m-tab="${k}"><span class="ico">${ico}</span><span>${esc(lbl)}</span></button>`).join("")}
+            ${sdOn ? `<button type="button" class="m-drawer-item" data-m-jump-more="smart_detectors"><span class="ico">🛰️</span><span>Smart Detectors</span></button>` : ""}
+            ${cycOn ? `<button type="button" class="m-drawer-item" data-m-jump-more="cycle_tracker"><span class="ico">🌸</span><span>Cycle Tracker</span></button>` : ""}
+          </div>
+          <div class="m-drawer-foot">
+            <button type="button" class="m-btn sm" data-m-jump-more="appearance" style="width:100%">🎨 Appearance &amp; Layout</button>
+          </div>
+        </aside>
+      </div>
+    `;
+  }
+
   function renderNav() {
+    const curLay = readPref("app_layout", "airy_cards");
+    if (curLay === "drawer_left" || curLay === "drawer_right" || curLay === "home_hub") {
+      return curLay === "home_hub" ? "" : renderDrawerHtml(curLay === "drawer_right" ? "right" : "left");
+    }
     const navTabs = getActiveNavTabs(state.focus);
     const cols = navTabs.length;
+    const isSide = curLay === "sidebar_left" || curLay === "sidebar_right";
     return `
-      <nav class="m-nav" data-nav-count="${cols}">
-        <div class="m-nav-inner" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">
-          ${navTabs.map(([k, ico, lbl]) => `<button type="button" class="m-nav-btn ${state.tab === k ? "active" : ""}" data-m-tab="${k}"><span class="ico">${ico}</span><span>${lbl}</span></button>`).join("")}
+      <nav class="m-nav ${isSide ? "m-nav-side" : ""}" data-nav-count="${cols}">
+        <div class="m-nav-inner" ${isSide ? "" : `style="grid-template-columns:repeat(${cols},minmax(0,1fr))"`}>
+          ${navTabs.map(([k, ico, lbl]) => `<button type="button" class="m-nav-btn ${state.tab === k ? "active" : ""}" data-m-tab="${k}" title="${esc(lbl)}"><span class="ico">${ico}</span><span>${lbl}</span></button>`).join("")}
+          ${isSide && !navTabs.some(([k]) => k === "more") ? `<button type="button" class="m-nav-btn ${state.tab === "more" ? "active" : ""}" data-m-tab="more" title="More"><span class="ico">≡</span><span>More</span></button>` : ""}
         </div>
       </nav>
     `;
@@ -13382,7 +13504,8 @@
         bindDgLiveEvents();
         return;
       }
-      const body = t === "checkin" ? renderCheckinTab()
+      const body = t === "hub" ? renderHomeHubTab()
+        : t === "checkin" ? renderCheckinTab()
         : t === "calendar" ? renderCalendarTab()
         : t === "planner" ? renderPlannerTab()
         : t === "work" ? renderWorkTab()
@@ -13409,10 +13532,15 @@
         : t.startsWith("run_") ? renderRunningTab(t)
         : t === "more" ? renderMoreTab()
         : renderTodayTab();
-      const hideFab = ["more", "everything", "data", "mydata", "analytics"].includes(t);
-      const inBottomBar = getActiveNavTabs(state.focus).some(([k]) => k === t);
+      const hideFab = ["hub", "more", "everything", "data", "mydata", "analytics"].includes(t);
+      const curLayMode = readPref("app_layout", "airy_cards");
+      const inBottomBar = curLayMode === "home_hub"
+        ? t === "hub"
+        : (curLayMode === "drawer_left" || curLayMode === "drawer_right")
+          ? true
+          : getActiveNavTabs(state.focus).some(([k]) => k === t);
       const needsBackBar = !inBottomBar;
-      const backLabel = state.prevTab === "more" ? "‹ More" : state.prevTab === "divisions" ? "‹ Home" : "‹ Back";
+      const backLabel = curLayMode === "home_hub" ? "‹ Hub" : state.prevTab === "more" ? "‹ More" : state.prevTab === "divisions" ? "‹ Home" : "‹ Back";
       const backBar = needsBackBar ? `<button type="button" class="m-sub-back" id="btn-page-back">${backLabel}</button>` : "";
       const fwId = getActiveMobileWizardId(t);
       const FW = window.LifeLedgerFeatureWizards;
@@ -13894,12 +14022,41 @@
       if (layBtn) {
         const pickedLay = layBtn.dataset.appLayout;
         savePref("app_layout", pickedLay);
+        state.mDrawerOpen = false;
         if (pickedLay === "power_8") {
           const p8 = NAV_BAR_SIZE_PRESETS["8"].tabs.filter((k) => k === "more" || !isTabDisabled(k));
           saveCustomNavTabs(state.focus, p8);
           toast("Applied 8-Tab Power Bar!");
+        } else if (pickedLay === "home_hub") {
+          state.tab = "hub";
+          toast("Switched to App Launcher Hub (no bar / no sidebar)!");
+        } else if (pickedLay === "sidebar_left" || pickedLay === "sidebar_right") {
+          toast(`Switched to ${pickedLay === "sidebar_left" ? "Left" : "Right"} Sidebar Rail!`);
+        } else if (pickedLay === "drawer_left" || pickedLay === "drawer_right") {
+          toast(`Switched to Zero-Bar + ${pickedLay === "drawer_left" ? "Left" : "Right"} Slide Drawer!`);
         }
         applyAppearancePrefs(); render(); return;
+      }
+      if (target.closest("#btn-m-drawer-toggle")) {
+        state.mDrawerOpen = !state.mDrawerOpen;
+        const bd = document.getElementById("m-drawer-backdrop");
+        if (bd) bd.classList.toggle("open", state.mDrawerOpen);
+        return;
+      }
+      if (target.closest("#btn-m-drawer-close") || (target.id === "m-drawer-backdrop")) {
+        state.mDrawerOpen = false;
+        const bd = document.getElementById("m-drawer-backdrop");
+        if (bd) bd.classList.remove("open");
+        return;
+      }
+      const jmpMore = target.closest("[data-m-jump-more]");
+      if (jmpMore) {
+        state.mDrawerOpen = false;
+        state.prevTab = state.tab;
+        state.tab = "more";
+        state.moreSub = jmpMore.dataset.mJumpMore;
+        render();
+        return;
       }
       const mLayBtn = inRoot("button[data-mobile-layout-opt]");
       if (mLayBtn) {
@@ -15079,6 +15236,7 @@
             state.prevTab = state.tab;
           }
           state.tab = nextTab;
+          state.mDrawerOpen = false;
           if (nextTab === "divisions") state.activeDivision = "";
           if (nextTab === "more") state.moreSub = "";
       if (state.tab !== nextTab && nextTab !== "more") state.prevTab = state.tab;
@@ -15096,6 +15254,12 @@
       };
     });
     const goBackPage = () => {
+      if (readPref("app_layout", "airy_cards") === "home_hub") {
+        state.tab = "hub";
+        render();
+        window.scrollTo(0, 0);
+        return;
+      }
       const target = state.prevTab && state.prevTab !== state.tab ? state.prevTab : "more";
       state.tab = target;
       if (target === "more") state.moreSub = "";
