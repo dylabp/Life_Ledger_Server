@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.11";
+  const PWA_VERSION = "7.10.12";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5647,6 +5647,7 @@
     const initTurn = existing && existing.turn != null ? existing.turn : 0;
     const initFade = existing && existing.fade != null ? existing.fade : 1;
     const initAuto = autoDiscCategory(initSpeed, initGlide, initTurn, initFade);
+    const initHas5th = existing && existing.stability_num != null && existing.stability_num !== "";
     const curCatOv = normalizeDiscCat(existing && existing.category_override);
     const showAdvTypes = (state.mode === "advanced" || state.mode === "analyst" || DISC_CAT_ADVANCED.includes(curCatOv));
     openSheet(`
@@ -5662,12 +5663,16 @@
           <div class="m-field"><label>Status</label><select class="m-select" name="status">${["in_bag", "backup", "lost", "retired"].map((s) => `<option value="${s}" ${(existing ? existing.status : "in_bag") === s ? "selected" : ""}>${s.replace("_", " ")}</option>`).join("")}</select></div>
         </div>
         <div class="m-field" id="mdisc-flight-wrap">
-          <label>Flight Numbers (Speed | Glide | Turn | Fade)</label>
-          <div class="m-grid-4">
-            <div class="m-field"><label style="font-size:10px;text-align:center">Speed</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="speed" value="${esc(existing && existing.speed != null ? existing.speed : 5)}" aria-label="Speed" /></div>
-            <div class="m-field"><label style="font-size:10px;text-align:center">Glide</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="glide" value="${esc(existing && existing.glide != null ? existing.glide : 4)}" aria-label="Glide" /></div>
-            <div class="m-field"><label style="font-size:10px;text-align:center">Turn</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="turn" value="${esc(existing && existing.turn != null ? existing.turn : 0)}" aria-label="Turn" /></div>
-            <div class="m-field"><label style="font-size:10px;text-align:center">Fade</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="fade" value="${esc(existing && existing.fade != null ? existing.fade : 1)}" aria-label="Fade" /></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
+            <label style="margin:0">Flight Numbers</label>
+            <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;margin:0"><input type="checkbox" id="mdisc-has-5th" ${initHas5th ? "checked" : ""} /> 5th # (Stability)</label>
+          </div>
+          <div id="mdisc-flight-grid" style="display:grid;grid-template-columns:repeat(${initHas5th ? 5 : 4},minmax(0,1fr));gap:6px">
+            <div class="m-field"><label style="font-size:10px;text-align:center">Spd</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="speed" value="${esc(existing && existing.speed != null ? existing.speed : 5)}" aria-label="Speed" style="padding:10px 4px;text-align:center" /></div>
+            <div class="m-field"><label style="font-size:10px;text-align:center">Gld</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="glide" value="${esc(existing && existing.glide != null ? existing.glide : 4)}" aria-label="Glide" style="padding:10px 4px;text-align:center" /></div>
+            <div class="m-field"><label style="font-size:10px;text-align:center">Trn</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="turn" value="${esc(existing && existing.turn != null ? existing.turn : 0)}" aria-label="Turn" style="padding:10px 4px;text-align:center" /></div>
+            <div class="m-field"><label style="font-size:10px;text-align:center">Fde</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="fade" value="${esc(existing && existing.fade != null ? existing.fade : 1)}" aria-label="Fade" style="padding:10px 4px;text-align:center" /></div>
+            <div class="m-field ${initHas5th ? "" : "hidden"}" id="mdisc-5th-wrap"><label style="font-size:10px;text-align:center">Stb</label><input class="m-input" type="number" step="0.1" inputmode="decimal" name="stability_num" value="${esc(initHas5th ? existing.stability_num : "")}" placeholder="0.5" aria-label="Stability" style="padding:10px 4px;text-align:center" /></div>
           </div>
         </div>
         <div class="m-grid-2">
@@ -5704,6 +5709,16 @@
     const mCatSel = document.getElementById("mdisc-cat-ov");
     if (mCatSel) mCatSel.addEventListener("change", syncMAutoCat);
     syncMAutoCat();
+    const mHas5th = document.getElementById("mdisc-has-5th");
+    const syncM5th = () => {
+      const on = Boolean(mHas5th && mHas5th.checked);
+      const grid = document.getElementById("mdisc-flight-grid");
+      const w5 = document.getElementById("mdisc-5th-wrap");
+      if (grid) grid.style.gridTemplateColumns = `repeat(${on ? 5 : 4},minmax(0,1fr))`;
+      if (w5) w5.classList.toggle("hidden", !on);
+    };
+    if (mHas5th) mHas5th.addEventListener("change", syncM5th);
+    syncM5th();
     ["speed", "glide", "turn", "fade"].forEach((k) => mDiscForm && mDiscForm[k] && mDiscForm[k].addEventListener("input", syncMAutoCat));
     mDiscForm.onsubmit = async (e) => {
       e.preventDefault();
@@ -5712,12 +5727,13 @@
       const glV = Number(f.glide.value || 4);
       const tnV = Number(f.turn.value || 0);
       const fdV = Number(f.fade.value || 1);
+      const snV = mHas5th && mHas5th.checked && f.stability_num && f.stability_num.value !== "" ? Number(f.stability_num.value) : null;
       const catOv = normalizeDiscCat(f.category_override.value);
       const effCat = catOv || autoDiscCategory(spV, glV, tnV, fdV);
       const rec = {
         name: f.name.value.trim(), brand: f.brand.value.trim(), plastic: f.plastic.value.trim(),
         category: effCat, disc_type: effCat, category_override: catOv, status: f.status.value,
-        speed: spV, glide: glV, turn: tnV, fade: fdV,
+        speed: spV, glide: glV, turn: tnV, fade: fdV, stability_num: snV,
         weight_g: f.weight_g.value ? Number(f.weight_g.value) : null,
         aces: Number(f.aces.value || 0),
         price: f.price.value ? Number(f.price.value) : null,
@@ -9863,7 +9879,7 @@
               ${d.photo_data && String(d.photo_data).startsWith("data:image/") ? `<img src="${esc(d.photo_data)}" alt="${esc(d.name || "Disc")}" style="width:42px;height:42px;object-fit:cover;border-radius:8px;border:1px solid var(--border-subtle);flex-shrink:0" />` : ""}
               <div class="m-row-main">
                 <div class="m-row-title">${esc(d.name || d.mold || "Disc")}${d.brand ? ` <span class="m-muted" style="font-size:11px">(${esc(d.brand)})</span>` : ""}</div>
-                <div class="m-row-sub">${DISC_CAT_GEAR.includes(normalizeDiscCat(d.category_override)) ? `${normalizeDiscCat(d.category_override) === "mini_marker" ? "📍 Spot Marker" : "🎒 Bag Gear"}${d.price ? ` • $${Number(d.price).toFixed(2)}` : ""}` : `${esc(d.plastic || "")}${dgCfg.show_flight !== false && d.speed != null ? ` • ${d.speed}/${d.glide}/${d.turn}/${d.fade}` : ""}${d.weight_g ? ` • ${d.weight_g}g` : ""}${d.aces ? ` • ${d.aces} ace` : ""}`}</div>
+                <div class="m-row-sub">${DISC_CAT_GEAR.includes(normalizeDiscCat(d.category_override)) ? `${normalizeDiscCat(d.category_override) === "mini_marker" ? "📍 Spot Marker" : "🎒 Bag Gear"}${d.price ? ` • $${Number(d.price).toFixed(2)}` : ""}` : `${esc(d.plastic || "")}${dgCfg.show_flight !== false && d.speed != null ? ` • ${d.speed}/${d.glide}/${d.turn}/${d.fade}${d.stability_num != null && d.stability_num !== "" ? `/${d.stability_num}` : ""}` : ""}${d.weight_g ? ` • ${d.weight_g}g` : ""}${d.aces ? ` • ${d.aces} ace` : ""}`}</div>
               </div>
               <span class="m-pill ${(d.status || "in_bag") === "in_bag" ? "green" : "neutral"}">${esc((DISC_CAT_LABELS[normalizeDiscCat(d.category_override) || autoDiscCategory(d.speed, d.glide, d.turn, d.fade)] || d.category || d.disc_type || "disc").replace(/_/g, " "))}${normalizeDiscCat(d.category_override) ? " *" : ""}</span>
             </div>`).join("") : `<div class="m-muted" style="font-size:13px">No discs in bag yet — tap + Disc!</div>`}
@@ -12834,7 +12850,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.19",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.20",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
