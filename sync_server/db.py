@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "5.7.0"
+SERVER_VERSION = "5.7.1"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -213,6 +213,21 @@ class SyncStore:
                 """CREATE TABLE IF NOT EXISTS server_settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS community_profiles (
+                    user_id INTEGER PRIMARY KEY,
+                    is_public INTEGER NOT NULL DEFAULT 0,
+                    display_name TEXT NOT NULL DEFAULT '',
+                    avatar_emoji TEXT NOT NULL DEFAULT '👤',
+                    bio TEXT NOT NULL DEFAULT '',
+                    share_disc_golf INTEGER NOT NULL DEFAULT 0,
+                    share_running INTEGER NOT NULL DEFAULT 0,
+                    share_wellness INTEGER NOT NULL DEFAULT 0,
+                    summary_json TEXT NOT NULL DEFAULT '{}',
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )"""
             )
             conn.execute(
@@ -1205,6 +1220,7 @@ class SyncStore:
                 "max_upload_mb": _gi("max_upload_mb", DEFAULT_MAX_UPLOAD_MB, 10, 4096),
                 "max_users": _gi("max_users", 10, 0, 10000),
                 "public_signup_enabled": _gb("public_signup_enabled", False),
+                "community_enabled": _gb("community_enabled", False),
                 "auto_update_main_enabled": _gb("auto_update_main_enabled", False),
                 "dev_auto_update_beta_enabled": _gb("dev_auto_update_beta_enabled", False),
                 "dev_auto_update_alpha_enabled": _gb("dev_auto_update_alpha_enabled", False),
@@ -1247,6 +1263,7 @@ class SyncStore:
                 ("1" if pb else "0",),
             )
         for bk in (
+            "community_enabled",
             "auto_update_main_enabled",
             "dev_auto_update_beta_enabled",
             "dev_auto_update_alpha_enabled",
@@ -1988,3 +2005,173 @@ class SyncStore:
             "remaining_rows": 0,
             "wipe_verified": True,
         }
+
+    # --- OPT-IN COMMUNITY / PUBLIC MEMBER PROFILES (STRICTLY SEPARATE FROM E2EE VAULTS) ---
+
+    def _serialize_community_row(self, row: sqlite3.Row | dict[str, Any], include_detail: bool = True) -> dict[str, Any]:
+        d = dict(row)
+        is_pub = bool(d.get("is_public"))
+        sdg = bool(d.get("share_disc_golf"))
+        srun = bool(d.get("share_running"))
+        swel = bool(d.get("share_wellness"))
+        raw_sum: dict[str, Any] = {}
+        try:
+            parsed = json.loads(d.get("summary_json") or "{}")
+            if isinstance(parsed, dict):
+                raw_sum = parsed
+        except Exception:
+            raw_sum = {}
+        summary: dict[str, Any] = {}
+        if is_pub or include_detail:
+            if sdg and isinstance(raw_sum.get("disc_golf"), dict):
+                dg = dict(raw_sum["disc_golf"])
+                if not include_detail:
+                    dg.pop("recent_rounds", None)
+                summary["disc_golf"] = dg
+            if srun and isinstance(raw_sum.get("running"), dict):
+                rn = dict(raw_sum["running"])
+                if not include_detail:
+                    rn.pop("recent_runs", None)
+                summary["running"] = rn
+            if swel and isinstance(raw_sum.get("wellness"), dict):
+                summary["wellness"] = dict(raw_sum["wellness"])
+        return {
+            "user_id": int(d["user_id"]),
+            "username": str(d.get("username") or ""),
+            "display_name": str(d.get("display_name") or "").strip(),
+            "avatar_emoji": str(d.get("avatar_emoji") or "👤").strip()[:8] or "👤",
+            "bio": str(d.get("bio") or "").strip()[:140],
+            "is_public": is_pub,
+            "share_disc_golf": sdg,
+            "share_running": srun,
+            "share_wellness": swel,
+            "summary": summary,
+            "updated_at": str(d.get("updated_at") or ""),
+        }
+
+    def get_community_profile(self, conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
+        row = conn.execute(
+            """SELECT u.id AS user_id, u.username,
+                      COALESCE(cp.is_public, 0) AS is_public,
+                      COALESCE(cp.display_name, '') AS display_name,
+                      COALESCE(cp.avatar_emoji, '👤') AS avatar_emoji,
+                      COALESCE(cp.bio, '') AS bio,
+                      COALESCE(cp.share_disc_golf, 0) AS share_disc_golf,
+                      COALESCE(cp.share_running, 0) AS share_running,
+                      COALESCE(cp.share_wellness, 0) AS share_wellness,
+                      COALESCE(cp.summary_json, '{}') AS summary_json,
+                      COALESCE(cp.updated_at, '') AS updated_at
+               FROM users u
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE u.id = ?""",
+            (int(user_id),),
+        ).fetchone()
+        if not row:
+            return {
+                "user_id": int(user_id),
+                "username": "",
+                "display_name": "",
+                "avatar_emoji": "👤",
+                "bio": "",
+                "is_public": False,
+                "share_disc_golf": False,
+                "share_running": False,
+                "share_wellness": False,
+                "summary": {},
+                "updated_at": "",
+            }
+        return self._serialize_community_row(row, include_detail=True)
+
+    def upsert_community_profile(self, conn: sqlite3.Connection, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        cur = self.get_community_profile(conn, user_id)
+        is_pub = bool(payload["is_public"]) if "is_public" in payload else cur["is_public"]
+        display_name = str(payload.get("display_name", cur["display_name"]) or "").strip()[:48]
+        avatar_emoji = str(payload.get("avatar_emoji", cur["avatar_emoji"]) or "👤").strip()[:8] or "👤"
+        bio = str(payload.get("bio", cur["bio"]) or "").strip()[:140]
+        sdg = bool(payload["share_disc_golf"]) if "share_disc_golf" in payload else cur["share_disc_golf"]
+        srun = bool(payload["share_running"]) if "share_running" in payload else cur["share_running"]
+        swel = bool(payload["share_wellness"]) if "share_wellness" in payload else cur["share_wellness"]
+
+        incoming_sum = payload.get("summary")
+        if not isinstance(incoming_sum, dict):
+            incoming_sum = cur.get("summary") or {}
+
+        # Strictly strip any category the user opted out of (or wipe everything when private)
+        clean_sum: dict[str, Any] = {}
+        if is_pub:
+            if sdg and isinstance(incoming_sum.get("disc_golf"), dict):
+                dg = dict(incoming_sum["disc_golf"])
+                if isinstance(dg.get("recent_rounds"), list):
+                    dg["recent_rounds"] = dg["recent_rounds"][:30]
+                clean_sum["disc_golf"] = dg
+            if srun and isinstance(incoming_sum.get("running"), dict):
+                rn = dict(incoming_sum["running"])
+                if isinstance(rn.get("recent_runs"), list):
+                    rn["recent_runs"] = rn["recent_runs"][:20]
+                clean_sum["running"] = rn
+            if swel and isinstance(incoming_sum.get("wellness"), dict):
+                clean_sum["wellness"] = dict(incoming_sum["wellness"])
+
+        sum_json = json.dumps(clean_sum, separators=(",", ":"))
+        if len(sum_json.encode("utf-8")) > 65536:
+            raise ValueError("Public summary payload exceeds 64 KB limit.")
+        now_s = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        conn.execute(
+            """INSERT INTO community_profiles (
+                   user_id, is_public, display_name, avatar_emoji, bio,
+                   share_disc_golf, share_running, share_wellness, summary_json, updated_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET
+                   is_public=excluded.is_public,
+                   display_name=excluded.display_name,
+                   avatar_emoji=excluded.avatar_emoji,
+                   bio=excluded.bio,
+                   share_disc_golf=excluded.share_disc_golf,
+                   share_running=excluded.share_running,
+                   share_wellness=excluded.share_wellness,
+                   summary_json=excluded.summary_json,
+                   updated_at=excluded.updated_at""",
+            (
+                int(user_id),
+                1 if is_pub else 0,
+                display_name,
+                avatar_emoji,
+                bio,
+                1 if sdg else 0,
+                1 if srun else 0,
+                1 if swel else 0,
+                sum_json,
+                now_s,
+            ),
+        )
+        return self.get_community_profile(conn, user_id)
+
+    def list_public_community_members(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """SELECT u.id AS user_id, u.username,
+                      cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio,
+                      cp.share_disc_golf, cp.share_running, cp.share_wellness,
+                      cp.summary_json, cp.updated_at
+               FROM community_profiles cp
+               JOIN users u ON u.id = cp.user_id
+               WHERE cp.is_public = 1 AND u.status = 'approved'
+               ORDER BY LOWER(COALESCE(NULLIF(cp.display_name, ''), u.username)) ASC"""
+        ).fetchall()
+        return [self._serialize_community_row(r, include_detail=False) for r in rows]
+
+    def get_public_community_member(self, conn: sqlite3.Connection, target_user_id: int, viewer_user_id: int) -> dict[str, Any] | None:
+        row = conn.execute(
+            """SELECT u.id AS user_id, u.username,
+                      cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio,
+                      cp.share_disc_golf, cp.share_running, cp.share_wellness,
+                      cp.summary_json, cp.updated_at
+               FROM community_profiles cp
+               JOIN users u ON u.id = cp.user_id
+               WHERE cp.user_id = ? AND u.status = 'approved'""",
+            (int(target_user_id),),
+        ).fetchone()
+        if not row:
+            return None
+        if int(target_user_id) != int(viewer_user_id) and not bool(row["is_public"]):
+            return None
+        return self._serialize_community_row(row, include_detail=True)

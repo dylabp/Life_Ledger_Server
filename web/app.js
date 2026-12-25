@@ -813,6 +813,7 @@
       el("adm-max-upload").value = String(s.max_upload_mb);
       if (el("adm-max-users")) el("adm-max-users").value = String(s.max_users != null ? s.max_users : 10);
       if (el("adm-public-signup")) el("adm-public-signup").checked = Boolean(s.public_signup_enabled);
+      if (el("adm-community-enabled")) el("adm-community-enabled").checked = Boolean(s.community_enabled);
     }
     if (ovRes.ok) {
       el("adm-total").textContent = String(ovRes.data.users.total || 0);
@@ -1567,6 +1568,7 @@
       max_upload_mb: Number(el("adm-max-upload").value),
       max_users: el("adm-max-users") ? Number(el("adm-max-users").value) : 10,
       public_signup_enabled: el("adm-public-signup") ? Boolean(el("adm-public-signup").checked) : false,
+      community_enabled: el("adm-community-enabled") ? Boolean(el("adm-community-enabled").checked) : false,
       apply_quota_to_users: Boolean(el("adm-apply-quota").checked),
     };
     const r = await api("PUT", "/sync/v1/admin/settings", payload);

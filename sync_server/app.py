@@ -1347,6 +1347,46 @@ def make_handler(
                     self._send_json({"attachment": dict(row)})
                     return
 
+                # --- OPT-IN COMMUNITY / MEMBER PROFILES (ZERO-KNOWLEDGE SAFE SUMMARY ONLY) ---
+                if path == "/sync/v1/community/status":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    cfg_s = store.get_settings(conn)
+                    self._send_json({
+                        "enabled": bool(cfg_s.get("community_enabled", False)),
+                        "my_profile": store.get_community_profile(conn, int(sess["user_id"])),
+                    })
+                    return
+
+                if path == "/sync/v1/community/members":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Member Profiles are disabled by your server admin.", 403)
+                        return
+                    self._send_json({
+                        "enabled": True,
+                        "members": store.list_public_community_members(conn),
+                    })
+                    return
+
+                m_comm = re.fullmatch(r"/sync/v1/community/members/(\d+)", path)
+                if m_comm:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Member Profiles are disabled by your server admin.", 403)
+                        return
+                    prof = store.get_public_community_member(conn, int(m_comm.group(1)), int(sess["user_id"]))
+                    if not prof:
+                        self._send_error("Public member profile not found.", 404)
+                        return
+                    self._send_json({"member": prof})
+                    return
+
                 # --- ADMIN ENDPOINTS (STRICTLY ACCOUNT & STORAGE METADATA ONLY) ---
                 if path == "/sync/v1/links":
                     sess = self._require_user(conn)
@@ -1438,6 +1478,29 @@ def make_handler(
                         "settings": store.get_auto_backup_settings(conn),
                         "backups": store.list_server_backups(),
                     })
+                    return
+
+                if path == "/sync/v1/community/profile":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    wants_public = bool(body.get("is_public", False))
+                    if wants_public and not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Member Profiles are disabled by your server admin.", 403)
+                        return
+                    try:
+                        prof = store.upsert_community_profile(conn, int(sess["user_id"]), body)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(
+                        conn,
+                        "community_profile_updated",
+                        int(sess["user_id"]),
+                        None,
+                        f"public={int(prof['is_public'])} dg={int(prof['share_disc_golf'])} run={int(prof['share_running'])} well={int(prof['share_wellness'])}",
+                    )
+                    self._send_json({"ok": True, "profile": prof})
                     return
 
                 if path == "/sync/v1/admin/settings":
@@ -3568,6 +3631,29 @@ def make_handler(
                     cfg_n = store.update_notif_settings(conn, body)
                     store.log_event(conn, "admin_notif_cfg", adm["user_id"], None, json.dumps(cfg_n)[:80])
                     self._send_json({"ok": True, "settings": cfg_n})
+                    return
+
+                if path == "/sync/v1/community/profile":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    wants_public = bool(body.get("is_public", False))
+                    if wants_public and not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Member Profiles are disabled by your server admin.", 403)
+                        return
+                    try:
+                        prof = store.upsert_community_profile(conn, int(sess["user_id"]), body)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(
+                        conn,
+                        "community_profile_updated",
+                        int(sess["user_id"]),
+                        None,
+                        f"public={int(prof['is_public'])} dg={int(prof['share_disc_golf'])} run={int(prof['share_running'])} well={int(prof['share_wellness'])}",
+                    )
+                    self._send_json({"ok": True, "profile": prof})
                     return
 
                 if path == "/sync/v1/admin/settings":
