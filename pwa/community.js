@@ -102,10 +102,13 @@
   }
 
   function fmtDiff(d) {
+    if (d === null || d === undefined || d === "") return "—";
     const n = Number(d);
     if (!Number.isFinite(n)) return "—";
-    if (n === 0) return "E";
-    return n > 0 ? `+${Math.round(n * 10) / 10}` : `${Math.round(n * 10) / 10}`;
+    if (Math.abs(n) < 0.05) return "E";
+    const r = Math.round(n * 10) / 10;
+    if (Math.abs(r) < 0.05) return "E";
+    return r > 0 ? `+${r}` : `${r}`;
   }
 
   function fmtPace(secPerMi) {
@@ -357,12 +360,28 @@
       if (cnt > favCnt) { favCnt = cnt; favCourse = name; }
     });
 
+    const std18 = normalized.filter((r) => r.holes_count === 18);
+    const non18 = normalized.filter((r) => r.holes_count !== 18);
+    const basis = std18.length ? std18 : normalized;
+    let bTotSc = 0, bTotDf = 0, bScCnt = 0, bDfCnt = 0, bBestSc = null, bBestDf = null;
+    basis.forEach((r) => {
+      if (r.total_score > 0) {
+        bTotSc += r.total_score; bScCnt += 1;
+        if (bBestSc === null || r.total_score < bBestSc) bBestSc = r.total_score;
+      }
+      if (r.diff !== null) {
+        bTotDf += r.diff; bDfCnt += 1;
+        if (bBestDf === null || r.diff < bBestDf) bBestDf = r.diff;
+      }
+    });
     return {
       rounds_count: normalized.length,
-      avg_score: scoreCnt ? _round1(totScore / scoreCnt) : null,
-      avg_diff: diffCnt ? _round1(totDiff / diffCnt) : null,
-      best_score: bestScore,
-      best_diff: bestDiff,
+      rounds_18_count: std18.length,
+      non_18_count: non18.length,
+      avg_score: bScCnt ? _round1(bTotSc / bScCnt) : null,
+      avg_diff: bDfCnt ? _round1(bTotDf / bDfCnt) : null,
+      best_score: bBestSc,
+      best_diff: bBestDf,
       aces,
       birdies,
       favorite_course: favCourse.slice(0, 64),

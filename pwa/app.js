@@ -12262,7 +12262,15 @@
     const savedCourses = tbl("disc_golf_courses").filter((c) => c.is_active !== 0);
     const savedPeople = getSavedPeople("disc_golf");
     const scoresFor = (rid) => allScores.filter((s) => String(s.round_id) === String(rid));
-    const fmtPar = (d) => (d === 0 ? "E" : d > 0 ? `+${d}` : String(d));
+    const fmtPar = (d) => {
+      if (d === null || d === undefined || d === "") return "—";
+      const n = Number(d);
+      if (!Number.isFinite(n)) return String(d);
+      if (Math.abs(n) < 0.05) return "E";
+      const r = Number.isInteger(n) ? n : Math.round(n * 10) / 10;
+      if (Math.abs(r) < 0.05) return "E";
+      return r > 0 ? `+${r}` : String(r);
+    };
 
     const loadMobComm = () => {
       if (state.mCommunity || state._mCommLoading) return;
@@ -12448,7 +12456,10 @@
     if (sub === "dg_analytics") {
       const countedAll = rounds.filter((r) => !Number(r.exclude_from_stats || 0));
       const scrRounds = countedAll.filter((r) => _dgIsRoundScramble(r, scoresFor(r.id)));
-      const counted = countedAll.filter((r) => !_dgIsRoundScramble(r, scoresFor(r.id)));
+      const soloAllAn = countedAll.filter((r) => !_dgIsRoundScramble(r, scoresFor(r.id)));
+      const solo18An = soloAllAn.filter((r) => Number(r.holes_count || r.holes || 18) === 18);
+      const non18An = soloAllAn.filter((r) => Number(r.holes_count || r.holes || 18) !== 18);
+      const counted = solo18An.length ? solo18An : soloAllAn;
       const sd = { ace: 0, eagle: 0, birdie: 0, par: 0, bogey: 0, dbl: 0, triple: 0, fly: 0 };
       const byDisc = {};
       const byLie = {};
@@ -12495,10 +12506,10 @@
       const lieList = Object.entries(byLie).sort((a, b) => b[1] - a[1]);
       return `${headerStrip}
         <div class="m-card m-card-hero">
-          <div class="m-card-title"><span>📊 Disc Golf Analytics</span><span class="m-pill neutral">${counted.length} counted</span></div>
+          <div class="m-card-title"><span>📊 Disc Golf Analytics</span><span class="m-pill neutral">${counted.length}${solo18An.length ? " 18H" : " counted"}${non18An.length ? ` • ${non18An.length} non-18H sep` : ""}</span></div>
           <div class="m-kpi-grid-3">
-            <div class="m-kpi-mini"><span>Last 5</span><strong>${l5Avg === "—" ? "—" : (Number(l5Avg) > 0 ? `+${l5Avg}` : l5Avg)}</strong></div>
-            <div class="m-kpi-mini"><span>All Avg</span><strong>${allAvg === "—" ? "—" : (Number(allAvg) > 0 ? `+${allAvg}` : allAvg)}</strong></div>
+            <div class="m-kpi-mini"><span>Last 5</span><strong>${l5Avg === "—" ? "—" : fmtPar(l5Avg)}</strong></div>
+            <div class="m-kpi-mini"><span>${solo18An.length ? "18H Avg" : "All Avg"}</span><strong>${allAvg === "—" ? "—" : fmtPar(allAvg)}</strong></div>
             <div class="m-kpi-mini"><span>Longest</span><strong class="m-pos">${longestFt ? `${longestFt} ft` : "—"}</strong></div>
           </div>
           <div class="m-muted" style="font-size:11.5px">${totShots} shots logged • ${gpsShots} GPS spots${measCnt ? ` • Avg ${Math.round(sumFt / measCnt)} ft` : ""}</div>
@@ -12566,9 +12577,9 @@
             <div class="m-card-title"><span>🤝 Scramble &amp; Doubles (${scrRounds.length})</span><span class="m-pill blue" style="font-size:10px">Separate from Solo</span></div>
             <div class="m-grid-2">
               <div class="m-card" style="padding:8px;margin:0;background:var(--surface-2)"><div class="m-muted" style="font-size:10.5px">Best Team</div><strong style="font-size:17px">${bestS ? fmtPar(bestS.rel) : "—"}</strong><div class="m-muted" style="font-size:10px">${bestS ? esc(bestS.name) : ""}</div></div>
-              <div class="m-card" style="padding:8px;margin:0;background:var(--surface-2)"><div class="m-muted" style="font-size:10.5px">Avg Team +/-</div><strong style="font-size:17px">${avgS !== "—" ? (Number(avgS) > 0 ? `+${avgS}` : avgS) : "—"}</strong><div class="m-muted" style="font-size:10px">${scrRounds.length} round(s)</div></div>
+              <div class="m-card" style="padding:8px;margin:0;background:var(--surface-2)"><div class="m-muted" style="font-size:10.5px">Avg Team +/-</div><strong style="font-size:17px">${avgS !== "—" ? fmtPar(avgS) : "—"}</strong><div class="m-muted" style="font-size:10px">${scrRounds.length} round(s)</div></div>
             </div>
-            ${partners.length ? `<div><div style="font-size:11.5px;font-weight:700;margin-bottom:4px">Partner Synergy</div>${partners.map((p) => `<div class="m-row" style="padding:5px 0"><div class="m-row-main"><div class="m-row-title">${esc(p.name)}</div><div class="m-row-sub">${p.rds} round(s) • Best ${fmtPar(p.best)}</div></div><strong>${(p.sum / p.rds) > 0 ? `+${(p.sum / p.rds).toFixed(1)}` : (p.sum / p.rds).toFixed(1)}</strong></div>`).join("")}</div>` : ""}
+            ${partners.length ? `<div><div style="font-size:11.5px;font-weight:700;margin-bottom:4px">Partner Synergy</div>${partners.map((p) => `<div class="m-row" style="padding:5px 0"><div class="m-row-main"><div class="m-row-title">${esc(p.name)}</div><div class="m-row-sub">${p.rds} round(s) • Best ${fmtPar(p.best)}</div></div><strong>${fmtPar(p.sum / p.rds)}</strong></div>`).join("")}</div>` : ""}
             ${ppl.length ? `<div class="m-an-bars"><div style="font-size:11.5px;font-weight:700">Drive / Approach / Putt Usage %</div>${ppl.map((nm) => {
               const dp = dT ? Math.round(((dC[nm] || 0) / dT) * 100) : 0;
               const ap = aT ? Math.round(((aC[nm] || 0) / aT) * 100) : 0;
@@ -12663,7 +12674,10 @@
     }
 
     if (sub === "dg_pbs") {
-      const countedRounds = rounds.filter((r) => !Number(r.exclude_from_stats || 0) && !_dgIsRoundScramble(r, scoresFor(r.id)));
+      const soloAll = rounds.filter((r) => !Number(r.exclude_from_stats || 0) && !_dgIsRoundScramble(r, scoresFor(r.id)));
+      const solo18 = soloAll.filter((r) => Number(r.holes_count || r.holes || 18) === 18);
+      const non18Solo = soloAll.filter((r) => Number(r.holes_count || r.holes || 18) !== 18);
+      const countedRounds = solo18.length ? solo18 : soloAll;
       const countedIds = new Set(countedRounds.map((r) => String(r.id)));
       const diffs = countedRounds.map((r) => {
         const sc = scoresFor(r.id);
@@ -12714,16 +12728,34 @@
           <div class="m-card-title"><span>🏆 Disc Golf Stats &amp; PBs</span></div>
           <div class="m-kpi-row">
             <div class="m-kpi"><div class="m-kpi-lbl">Best vs Par</div><div class="m-kpi-val m-pos">${best == null ? "—" : fmtPar(best)}</div></div>
-            <div class="m-kpi"><div class="m-kpi-lbl">Avg vs Par</div><div class="m-kpi-val">${avg === "—" ? "—" : (Number(avg) > 0 ? "+" + avg : avg)}</div></div>
+            <div class="m-kpi"><div class="m-kpi-lbl">Avg vs Par</div><div class="m-kpi-val">${avg === "—" ? "—" : fmtPar(avg)}</div></div>
           </div>
-          <div class="m-muted" style="font-size:12px">${countedRounds.length} rounds${rounds.length - countedRounds.length ? ` (${rounds.length - countedRounds.length} excluded)` : ""} • ${totBird} birdies • ${totAces} aces • ${courses.length} courses</div>
+          <div class="m-muted" style="font-size:12px">${countedRounds.length} ${solo18.length ? "18H " : ""}round(s)${non18Solo.length ? ` • ${non18Solo.length} non-18H separate` : ""}${rounds.length - soloAll.length ? ` • ${rounds.length - soloAll.length} excl/scramble` : ""} • ${totBird} birdies • ${totAces} aces • ${courses.length} courses</div>
         </div>
+        ${non18Solo.length ? (() => {
+          const nDiffs = non18Solo.map((r) => {
+            const sc = scoresFor(r.id);
+            const me = sc.find((s) => s.is_me) || sc[0];
+            const tot = me ? Number(me.total_score || 0) : Number(r.score || r.total_score || 0);
+            const par = Number(r.course_par || r.par || (Number(r.holes_count || r.holes || 9) * 3));
+            return tot - par;
+          });
+          const nBest = Math.min(...nDiffs);
+          const nAvg = nDiffs.reduce((a, b) => a + b, 0) / nDiffs.length;
+          return `<div class="m-card" style="padding:10px">
+            <div class="m-card-title"><span>⛳ 9-Hole &amp; Non-18 Layouts (${non18Solo.length})</span><span class="m-pill neutral" style="font-size:9.5px">Separate</span></div>
+            <div class="m-kpi-row">
+              <div class="m-kpi"><div class="m-kpi-lbl">Best</div><div class="m-kpi-val m-pos">${fmtPar(nBest)}</div></div>
+              <div class="m-kpi"><div class="m-kpi-lbl">Avg vs Par</div><div class="m-kpi-val">${fmtPar(nAvg)}</div></div>
+            </div>
+          </div>`;
+        })() : ""}
         ${adv && dgCfg.show_leaderboard !== false && leaders.length ? `
           <div class="m-card">
             <div class="m-card-title"><span>👥 Player Leaderboard</span></div>
             ${leaders.map((p) => {
               const av = (p.sum / p.rounds).toFixed(1);
-              return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(p.name)} ${p.is_me ? `<span class="m-pill green" style="font-size:9px">You</span>` : ""}</div><div class="m-row-sub">${p.rounds} rd • ${p.wins} win${p.wins === 1 ? "" : "s"} • Best ${fmtPar(p.best)} • ${p.birdies} 🐦</div></div><strong class="m-num ${Number(av) <= 0 ? "m-pos" : "m-neg"}">${Number(av) > 0 ? "+" + av : av}</strong></div>`;
+              return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(p.name)} ${p.is_me ? `<span class="m-pill green" style="font-size:9px">You</span>` : ""}</div><div class="m-row-sub">${p.rounds} rd • ${p.wins} win${p.wins === 1 ? "" : "s"} • Best ${fmtPar(p.best)} • ${p.birdies} 🐦</div></div><strong class="m-num ${Number(av) <= 0 ? "m-pos" : "m-neg"}">${fmtPar(av)}</strong></div>`;
             }).join("")}
           </div>
         ` : ""}
@@ -12732,7 +12764,7 @@
             <div class="m-card-title"><span>📍 Course Breakdown</span></div>
             ${cRows.map((c) => {
               const av = (c.sum / c.rounds).toFixed(1);
-              return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(c.name)}</div><div class="m-row-sub">${c.rounds} round${c.rounds === 1 ? "" : "s"} • Best ${fmtPar(c.best)}</div></div><strong class="m-num ${Number(av) <= 0 ? "m-pos" : "m-neg"}">${Number(av) > 0 ? "+" + av : av}</strong></div>`;
+              return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(c.name)}</div><div class="m-row-sub">${c.rounds} round${c.rounds === 1 ? "" : "s"} • Best ${fmtPar(c.best)}</div></div><strong class="m-num ${Number(av) <= 0 ? "m-pos" : "m-neg"}">${fmtPar(av)}</strong></div>`;
             }).join("")}
           </div>
         ` : ""}`;
@@ -12740,18 +12772,25 @@
 
     const cf = (state.dgCourseFilter || "").trim().toLowerCase();
     const rf = state.dgRoundFmtFilter || "all";
+    const hf = state.dgHoleFilter || "all";
     const scrTotal = rounds.filter((r) => _dgIsRoundScramble(r, scoresFor(r.id))).length;
+    const h18Total = rounds.filter((r) => Number(r.holes_count || r.holes || 18) === 18).length;
+    const non18Total = rounds.length - h18Total;
     const visibleRounds = rounds.filter((r) => {
       if (cf && String(r.course_name || r.course || "").toLowerCase() !== cf) return false;
       const isS = _dgIsRoundScramble(r, scoresFor(r.id));
       if (rf === "scramble" && !isS) return false;
       if (rf === "solo" && isS) return false;
+      const is18 = Number(r.holes_count || r.holes || 18) === 18;
+      if (hf === "18" && !is18) return false;
+      if (hf === "non18" && is18) return false;
       return true;
     });
 
     return `${headerStrip}
       ${renderPendingTagsCard()}
       ${scrTotal > 0 ? `<div class="m-chip-bar"><button type="button" class="m-chip ${rf === "all" ? "active" : ""}" data-dg-rfilter="all">All (${rounds.length})</button><button type="button" class="m-chip ${rf === "solo" ? "active" : ""}" data-dg-rfilter="solo">Solo (${rounds.length - scrTotal})</button><button type="button" class="m-chip ${rf === "scramble" ? "active" : ""}" data-dg-rfilter="scramble">🤝 Scramble (${scrTotal})</button></div>` : ""}
+      ${non18Total > 0 ? `<div class="m-chip-bar"><button type="button" class="m-chip ${hf === "all" ? "active" : ""}" data-dg-hfilter="all">All Lengths</button><button type="button" class="m-chip ${hf === "18" ? "active" : ""}" data-dg-hfilter="18">18H (${h18Total})</button><button type="button" class="m-chip ${hf === "non18" ? "active" : ""}" data-dg-hfilter="non18">9H / Other (${non18Total})</button></div>` : ""}
       ${courses.length > 1 ? `<div class="m-chip-bar"><button type="button" class="m-chip ${!cf ? "active" : ""}" data-dg-cfilter="">All Courses</button>${courses.map((c) => `<button type="button" class="m-chip ${cf === c.name.toLowerCase() ? "active" : ""}" data-dg-cfilter="${esc(c.name)}">${esc(c.name)}</button>`).join("")}</div>` : ""}
       <div class="m-card">
         <div class="m-card-title"><span>🥏 Rounds (${visibleRounds.length})</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" data-open-imp="udisc">⇪ UDisc</button></div>
@@ -20689,6 +20728,9 @@
     });
     document.querySelectorAll("[data-dg-edit-round]").forEach((el) => {
       el.onclick = () => { const hit = tbl("disc_golf_rounds").find((r) => String(r.id) === el.dataset.dgEditRound); if (hit) openDiscRoundSheet(hit); };
+    });
+    document.querySelectorAll("[data-dg-hfilter]").forEach((b) => {
+      b.onclick = () => { state.dgHoleFilter = b.dataset.dgHfilter || "all"; render(); };
     });
     document.querySelectorAll("[data-dg-rfilter]").forEach((b) => {
       b.onclick = () => { state.dgRoundFmtFilter = b.dataset.dgRfilter || "all"; render(); };

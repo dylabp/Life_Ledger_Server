@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.5",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.5 — Bundle Mobile PWA v8.2.3 (Disc Golf 'E' Formatting & Separate 9-Hole Stats)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.3`** paired with `Finance_manager v8.2.3`: formats all `0`/`0.0` to-par scores as **`E`** (Even), separates **18-hole** stats & averages from **9-hole / non-18** layouts (preventing fake progression dips), and adds `18H` / `9H / Other` filters.",
+        ],
+    },
+    {
         "version": "6.0.4",
         "date": "2026-12-25",
         "channel": "release",
