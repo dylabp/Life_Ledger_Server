@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.31",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.31 — Bundle Mobile PWA v8.2.29 (Loan Subsidy, Deferred Dates & Balance History)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.29`** paired with `Finance_manager v8.2.29`: **Subsidized / Unsubsidized** loan types, future monthly payment start dates / deferment flags, automatic `balance_snapshots` recording on Mobile account edits, and an inline SVG **Balance History Graph & Fixer** sheet.",
+        ],
+    },
+    {
         "version": "6.0.30",
         "date": "2026-12-25",
         "channel": "release",

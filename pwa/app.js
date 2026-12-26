@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.28";
+  const PWA_VERSION = "8.2.29";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -3401,7 +3401,14 @@
     const accs = tbl("accounts");
     const accTypeById = {};
     for (const a of accs) accTypeById[Number(a.id)] = String(a.type || "").toLowerCase();
-    const loans = accs.filter((a) => liabTypes.has(String(a.type || "").toLowerCase()) && Number(a.is_active ?? 1) !== 0 && Number(a.monthly_payment || 0) > 0);
+    const tdNow = todayISO();
+    const loans = accs.filter((a) => {
+      if (!liabTypes.has(String(a.type || "").toLowerCase())) return false;
+      if (Number(a.is_active ?? 1) === 0 || Number(a.monthly_payment || 0) <= 0) return false;
+      const psd = String(a.payment_start_date || "").trim();
+      if (Number(a.is_deferred || 0) === 1 || (psd && psd > tdNow)) return false;
+      return true;
+    });
     if (!loans.length) return 0;
     const txs = tbl("transactions");
     const genericCats = new Set(["", "other", "uncategorized", "transfer", "general"]);
@@ -9427,7 +9434,13 @@
       ${groups.filter(([, arr]) => arr.length).map(([lbl, arr]) => `
         <div class="m-card">
           <div class="m-card-title"><span>${esc(lbl)}</span><span class="m-pill neutral">${arr.length}</span></div>
-          ${arr.map((a) => `<div class="m-row" data-m-edit-acc="${a.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}${Number(a.balance_locked) === 1 ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">🔒 Locked</span>` : ""}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))} • Tap to edit</div></div><strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`).join("")}
+          ${arr.map((a) => {
+            const subTag = a.loan_subsidy_type === "subsidized" ? ` <span class="m-pill green" style="font-size:9px;padding:1px 5px">Sub</span>` : (a.loan_subsidy_type === "unsubsidized" ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">Unsub</span>` : "");
+            const psd = String(a.payment_start_date || "").trim();
+            const isDef = Number(a.is_deferred || 0) === 1 || (psd && psd > todayISO());
+            const defTag = isDef ? ` <span class="m-pill blue" style="font-size:9px;padding:1px 5px">${psd ? `Starts ${esc(psd)}` : "Deferred"}</span>` : "";
+            return `<div class="m-row" data-m-edit-acc="${a.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}${subTag}${defTag}${Number(a.balance_locked) === 1 ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">🔒 Locked</span>` : ""}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))} • Tap to edit</div></div><strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`;
+          }).join("")}
         </div>
       `).join("")}
       <div class="m-card">
@@ -17787,6 +17800,16 @@
         <div class="m-field" id="m-acc-orig-wrap"><label id="m-acc-orig-lbl">Original Loan ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="original_amount" value="${esc(a.original_amount ?? "")}" /></div>
         <div class="m-field" id="m-acc-apr-wrap"><label>APR %</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="apr" value="${esc(a.apr ?? "")}" /></div>
         <div class="m-field" id="m-acc-pmt-wrap"><label id="m-acc-pmt-lbl">Monthly Payment ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="monthly_payment" value="${esc(a.monthly_payment ?? "")}" /></div>
+        <div class="m-field" id="m-acc-sub-wrap"><label>Loan Subsidy Type</label>
+          <select class="m-select" name="loan_subsidy_type">
+            <option value="" ${!a.loan_subsidy_type ? "selected" : ""}>Not specified</option>
+            <option value="subsidized" ${a.loan_subsidy_type === "subsidized" ? "selected" : ""}>Subsidized (no interest while deferred)</option>
+            <option value="unsubsidized" ${a.loan_subsidy_type === "unsubsidized" ? "selected" : ""}>Unsubsidized (interest accrues while deferred)</option>
+          </select>
+        </div>
+        <div class="m-field" id="m-acc-pstart-wrap"><label>First / Next Payment Start Date</label><input class="m-input" type="date" name="payment_start_date" id="m-acc-pstart" value="${esc(a.payment_start_date || "")}" /></div>
+        <label class="m-toggle-row" id="m-acc-def-wrap" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="is_deferred" id="m-acc-deferred" ${Number(a.is_deferred || 0) === 1 || (a.payment_start_date && a.payment_start_date > todayISO()) ? "checked" : ""} /><span>⏸ Deferred / In Grace Period</span></label>
+        ${existing ? `<div class="m-field" id="m-acc-asof-wrap"><label>Balance As-Of Date (for graph)</label><input class="m-input" type="date" name="balance_as_of_date" value="${todayISO()}" /></div>` : ""}
         <div class="m-field" id="m-acc-due-wrap"><label>Due Day (1–31)</label><input class="m-input" type="number" min="1" max="31" name="due_day" value="${esc(a.due_day ?? "")}" /></div>
         <div class="m-field" id="m-acc-ndue-wrap"><label>Next Due Date (Pay in 4)</label><input class="m-input" type="date" name="next_due_date" value="${esc(a.next_due_date || "")}" /></div>
         <div class="m-grid-2" id="m-acc-instm-wrap">
@@ -17795,7 +17818,7 @@
         </div>
         <div class="m-field" id="m-acc-tgt-wrap"><label>Savings Goal Target ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="target_amount" value="${esc(a.target_amount ?? "")}" /></div>
         <div class="m-field" id="m-acc-notes-wrap"><label>Notes / Last 4</label><input class="m-input" name="notes" value="${esc(a.notes || "")}" /></div>
-        ${existing ? `<label class="m-toggle-row" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="balance_locked" id="m-acc-bal-lock" ${Number(a.balance_locked) === 1 ? "checked" : ""} /><span>🔒 Lock balance from bank sync overwrites</span></label>` : ""}
+        ${existing ? `<label class="m-toggle-row" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="balance_locked" id="m-acc-bal-lock" ${Number(a.balance_locked) === 1 ? "checked" : ""} /><span>🔒 Lock balance from bank sync overwrites</span></label><button type="button" class="m-btn sm" id="m-acc-open-hist">📈 View / Fix Balance History</button>` : ""}
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="m-acc-cancel">Cancel</button>
           <button type="submit" class="m-btn primary">${existing ? "Save Changes" : "Save Account"}</button>
@@ -17822,6 +17845,10 @@
       tog("m-acc-orig-wrap", devAll || isP4 || (isLoan && adv));
       tog("m-acc-apr-wrap", devAll || ((isCC || isLoan) && adv));
       tog("m-acc-pmt-wrap", devAll || isP4 || isLoan || (isCC && adv));
+      tog("m-acc-sub-wrap", devAll || ty === "student_loan" || (isLoan && adv));
+      tog("m-acc-pstart-wrap", devAll || isLoan);
+      tog("m-acc-def-wrap", devAll || isLoan);
+      tog("m-acc-asof-wrap", devAll || Boolean(existing && (isLoan || adv)));
       tog("m-acc-due-wrap", devAll || isCC || isLoan);
       tog("m-acc-ndue-wrap", devAll || isP4);
       tog("m-acc-instm-wrap", devAll || isP4);
@@ -17830,6 +17857,15 @@
     };
     tySel.onchange = applyMAccVis;
     applyMAccVis();
+    const mpStart = document.getElementById("m-acc-pstart");
+    const mDefChk = document.getElementById("m-acc-deferred");
+    if (mpStart && mDefChk) {
+      mpStart.addEventListener("change", () => {
+        if (mpStart.value && mpStart.value > todayISO()) mDefChk.checked = true;
+      });
+    }
+    const mOpenHist = document.getElementById("m-acc-open-hist");
+    if (mOpenHist && existing) mOpenHist.onclick = () => openMobileAccountHistorySheet(existing);
     const mBalInp = document.querySelector("#m-acc-form input[name='balance']");
     const mLockChk = document.getElementById("m-acc-bal-lock");
     if (existing && isSyncLinked && mBalInp && mLockChk) {
@@ -17854,6 +17890,10 @@
       if (devAll || vis("m-acc-orig-wrap")) obj.original_amount = numOrNull(f.original_amount);
       if (devAll || vis("m-acc-apr-wrap")) obj.apr = numOrNull(f.apr);
       if (devAll || vis("m-acc-pmt-wrap")) obj.monthly_payment = numOrNull(f.monthly_payment);
+      if (devAll || vis("m-acc-sub-wrap")) obj.loan_subsidy_type = f.loan_subsidy_type ? f.loan_subsidy_type.value : "";
+      if (devAll || vis("m-acc-pstart-wrap")) obj.payment_start_date = (f.payment_start_date && f.payment_start_date.value) || null;
+      if (devAll || vis("m-acc-def-wrap")) obj.is_deferred = f.is_deferred && f.is_deferred.checked ? 1 : 0;
+      else if (obj.payment_start_date && obj.payment_start_date > todayISO()) obj.is_deferred = 1;
       if (devAll || vis("m-acc-due-wrap")) obj.due_day = intOrNull(f.due_day);
       if (devAll || vis("m-acc-ndue-wrap")) obj.next_due_date = f.next_due_date.value || null;
       if (devAll || vis("m-acc-instm-wrap")) {
@@ -17864,9 +17904,68 @@
       if (devAll || vis("m-acc-notes-wrap")) obj.notes = f.notes.value.trim();
       if (existing && f.balance_locked) obj.balance_locked = f.balance_locked.checked ? 1 : 0;
       if (!existing) ensureTable("accounts").push(obj);
+      const asOf = (f.balance_as_of_date && f.balance_as_of_date.value) ? f.balance_as_of_date.value : todayISO();
+      const snaps = ensureTable("balance_snapshots");
+      const hitSnap = snaps.find((s) => Number(s.account_id) === Number(obj.id) && String(s.date) === String(asOf));
+      if (hitSnap) hitSnap.balance = nextBal;
+      else snaps.push({ id: nextId(snaps), date: asOf, account_id: obj.id, balance: nextBal });
       closeSheet();
       await commitLocalEdit(existing ? (obj.balance_locked ? `Updated ${obj.name} (balance locked 🔒)` : `Updated ${obj.name} 🏦`) : "Account added 🏦");
     };
+  }
+
+  function openMobileAccountHistorySheet(acc) {
+    const snaps = tbl("balance_snapshots").filter((s) => Number(s.account_id) === Number(acc.id)).sort((x, y) => String(x.date).localeCompare(String(y.date)));
+    const isLiab = LIABILITY_TYPES.has(String(acc.type || "").toLowerCase());
+    let svgHtml = `<div class="m-muted" style="font-size:12px;text-align:center;padding:18px 0">Add 2+ entries to graph balance changes over time.</div>`;
+    if (snaps.length >= 2) {
+      const vals = snaps.map((s) => Number(s.balance || 0));
+      const mn = Math.min(...vals), mx = Math.max(...vals), span = Math.max(1, mx - mn);
+      const W = 300, H = 90, P = 8;
+      const pts = vals.map((v, i) => `${(P + (i / (vals.length - 1)) * (W - 2 * P)).toFixed(1)},${(H - P - ((v - mn) / span) * (H - 2 * P)).toFixed(1)}`).join(" ");
+      const col = isLiab ? (vals[vals.length - 1] <= vals[0] ? "#00c805" : "#ff5000") : (vals[vals.length - 1] >= vals[0] ? "#00c805" : "#ff5000");
+      svgHtml = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:96px;display:block"><polyline fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/></svg><div style="display:flex;justify-content:space-between;font-size:10.5px" class="m-muted"><span>${esc(snaps[0].date)} (${money(vals[0])})</span><span>${esc(snaps[snaps.length - 1].date)} (${money(vals[vals.length - 1])})</span></div>`;
+    }
+    openSheet(`
+      <h3>📈 ${esc(acc.name)} History</h3>
+      <div class="m-card" style="padding:10px;margin:8px 0">${svgHtml}</div>
+      <form id="m-hist-add-form" style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px">
+        <div class="m-grid-2">
+          <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" required value="${todayISO()}" /></div>
+          <div class="m-field"><label>Balance ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="balance" required placeholder="${esc(acc.balance ?? 0)}" /></div>
+        </div>
+        <button type="submit" class="m-btn primary sm">+ Add / Update Entry</button>
+      </form>
+      <div style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+        ${snaps.slice().reverse().map((s) => `<div class="m-row" style="gap:8px;align-items:center">
+          <div class="m-row-main"><div class="m-row-title">${esc(s.date)}</div></div>
+          <strong class="m-num">${money(s.balance)}</strong>
+          <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;color:var(--red)" data-m-snap-del="${s.id}">Del</button>
+        </div>`).join("") || `<div class="m-muted" style="font-size:12px">No history entries yet.</div>`}
+      </div>
+    `, { skipAutoMode: true });
+    const f = document.getElementById("m-hist-add-form");
+    if (f) f.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const d = f.date.value;
+      const b = Math.round(Number(f.balance.value || 0) * 100) / 100;
+      const arr = ensureTable("balance_snapshots");
+      const hit = arr.find((s) => Number(s.account_id) === Number(acc.id) && String(s.date) === String(d));
+      if (hit) hit.balance = b;
+      else arr.push({ id: nextId(arr), date: d, account_id: acc.id, balance: b });
+      await commitLocalEdit("Balance history updated 📈");
+      openMobileAccountHistorySheet(acc);
+    };
+    document.querySelectorAll("[data-m-snap-del]").forEach((btn) => {
+      btn.onclick = async () => {
+        const sid = Number(btn.dataset.mSnapDel);
+        const arr = ensureTable("balance_snapshots");
+        const idx = arr.findIndex((s) => Number(s.id) === sid);
+        if (idx >= 0) arr.splice(idx, 1);
+        await commitLocalEdit("History entry deleted.");
+        openMobileAccountHistorySheet(acc);
+      };
+    });
   }
 
   function openAddGoalSheet() {

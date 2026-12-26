@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v6.0.30`)
+# LifeLedger Sync Server (`v6.0.31`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.0.30` *(bundles Mobile PWA `v8.2.28` at `/m/`)*  
+**Current Version:** `v6.0.31` *(bundles Mobile PWA `v8.2.29` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.14`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.0.30` (Current)** — Added user-scoped `POST /sync/v1/easter-egg/gulp` relay & bundled Mobile PWA `v8.2.28` (strictly opt-in Dev Settings Easter Egg module beside Hunter Tracker).
+- **`v6.0.31` (Current)** — Bundled Mobile PWA `v8.2.29` (**Subsidized / Unsubsidized** loans, deferred future start dates, and **Balance History Graph & Fixer**).
+- **`v6.0.30`** — Added user-scoped `POST /sync/v1/easter-egg/gulp` relay & bundled Mobile PWA `v8.2.28` (strictly opt-in Dev Settings Easter Egg module beside Hunter Tracker).
 - **`v6.0.29`** — Bundled Mobile PWA `v8.2.27` (Home/More Apps switching & **Apple-style Folders/Groups**).
 - **`v6.0.28`** — Bundled Mobile PWA `v8.2.26` parity (Desktop Home & Global Search Changelog icon + subtitle fix).
 - **`v6.0.27`** — Added **Force Restart Mobile Clients** to the main **Mobile PWA Access Control** card and bundled Mobile PWA `v8.2.25`.
