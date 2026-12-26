@@ -148,13 +148,33 @@ STARTER_COURSES: list[dict[str, Any]] = [
 ]
 
 
+def _norm_course(raw: str) -> str:
+    import re
+    s = re.sub(r"[^a-z0-9\s]+", " ", str(raw or "").lower())
+    s = " ".join(s.split())
+    for suf in ("disc golf course", "disc golf complex", "disc golf park", "disc golf area", "disc golf", "dgc"):
+        if s.endswith(" " + suf):
+            s = s[: -(len(suf) + 1)].strip()
+            break
+    return s
+
+
 def seed_starter_community_courses(conn: sqlite3.Connection, now_ts: str) -> int:
-    """Additively seed verified regional starter courses into shared_courses (never overwrites)."""
+    """Additively seed verified regional starter courses into shared_courses (never overwrites or duplicates)."""
+    existing_keys = {
+        _norm_course(r[0])
+        for r in conn.execute("SELECT name FROM shared_courses").fetchall()
+        if _norm_course(r[0])
+    }
     added = 0
     for c in STARTER_COURSES:
         ck = f"{c['name'].strip().lower()}||{c['layout'].strip().lower()}"
+        nk = _norm_course(c["name"])
+        if nk in existing_keys:
+            continue
         exists = conn.execute("SELECT 1 FROM shared_courses WHERE course_key = ?", (ck,)).fetchone()
         if exists:
+            existing_keys.add(nk)
             continue
         conn.execute(
             """INSERT INTO shared_courses (
@@ -169,6 +189,7 @@ def seed_starter_community_courses(conn: sqlite3.Connection, now_ts: str) -> int
                 c["hole_pins_json"], c["distance_unit"], c["location"], c["notes"], now_ts,
             ),
         )
+        existing_keys.add(nk)
         added += 1
     if added:
         conn.commit()

@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.55",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.55 — Canonical Starter Course Dedup (+ PWA v8.2.52)",
+        "highlights": [
+            "**Starter Community Course Dedup (`sync_server/starter_courses.py`):** `seed_starter_community_courses()` now checks normalized suffix-stripped course names before inserting so starter courses never duplicate existing friend-shared courses (e.g. `Jackson Park DGC` vs `Jackson Park`).",
+            "Bundled **Mobile PWA `v8.2.52`** paired with `Finance_manager v8.2.52` (auto-merges duplicate starter & user courses while preserving user-mapped GPS pins).",
+        ],
+    },
+    {
         "version": "6.0.54",
         "date": "2026-12-26",
         "channel": "release",

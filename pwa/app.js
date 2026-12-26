@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.51";
+  const PWA_VERSION = "8.2.52";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4532,14 +4532,81 @@
     return [...saved, ...extra];
   }
 
+  function _countDgCoursePins(raw) {
+    let obj = {};
+    try { obj = typeof raw === "string" ? JSON.parse(raw || "{}") : (raw || {}); } catch { obj = {}; }
+    if (!obj || typeof obj !== "object") return 0;
+    let cnt = 0;
+    Object.values(obj).forEach((h) => {
+      if (!h || typeof h !== "object") return;
+      if (h.tee_lat != null && h.tee_lng != null) cnt++;
+      if (h.pins && typeof h.pins === "object") {
+        Object.values(h.pins).forEach((p) => { if (p && p.lat != null && p.lng != null) cnt++; });
+      }
+    });
+    return cnt;
+  }
+
+  function _mergeDgPins(keepRaw, dupRaw) {
+    let keep = {}, dup = {};
+    try { keep = typeof keepRaw === "string" ? JSON.parse(keepRaw || "{}") : { ...(keepRaw || {}) }; } catch { keep = {}; }
+    try { dup = typeof dupRaw === "string" ? JSON.parse(dupRaw || "{}") : (dupRaw || {}); } catch { dup = {}; }
+    if (!keep || typeof keep !== "object") keep = {};
+    if (!dup || typeof dup !== "object") return JSON.stringify(keep);
+    Object.entries(dup).forEach(([hk, hv]) => {
+      if (!hv || typeof hv !== "object") return;
+      const cur = (keep[hk] && typeof keep[hk] === "object") ? { ...keep[hk] } : {};
+      if ((cur.tee_lat == null || cur.tee_lng == null) && hv.tee_lat != null && hv.tee_lng != null) {
+        cur.tee_lat = hv.tee_lat; cur.tee_lng = hv.tee_lng;
+        if (!cur.source && hv.source) cur.source = hv.source;
+      }
+      if (!cur.active && hv.active) cur.active = hv.active;
+      const curP = (cur.pins && typeof cur.pins === "object") ? { ...cur.pins } : {};
+      if (hv.pins && typeof hv.pins === "object") {
+        Object.entries(hv.pins).forEach(([pk, pv]) => {
+          if (!pv || typeof pv !== "object") return;
+          if ((!curP[pk] || curP[pk].lat == null || curP[pk].lng == null) && pv.lat != null && pv.lng != null) curP[pk] = { ...pv };
+        });
+      }
+      if (Object.keys(curP).length) cur.pins = curP;
+      keep[hk] = cur;
+    });
+    return JSON.stringify(keep);
+  }
+
+  function _dedupeDgCoursesList(rows) {
+    const byKey = new Map();
+    const order = [];
+    (rows || []).forEach((c) => {
+      if (!c || c.is_active === 0) return;
+      const ck = normDgCourseName(c.name) || String(c.name || "").trim().toLowerCase();
+      if (!ck) return;
+      if (!byKey.has(ck)) { byKey.set(ck, { ...c }); order.push(ck); return; }
+      const keep = byKey.get(ck);
+      const kP = _countDgCoursePins(keep.hole_pins_json);
+      const cP = _countDgCoursePins(c.hole_pins_json);
+      const primary = cP > kP ? { ...c } : { ...keep };
+      const secondary = cP > kP ? keep : c;
+      primary.hole_pins_json = _mergeDgPins(primary.hole_pins_json, secondary.hole_pins_json);
+      ["hole_distances", "hole_labels", "hole_pars", "location", "notes", "pin_config"].forEach((f) => {
+        if (!String(primary[f] || "").trim() && String(secondary[f] || "").trim()) primary[f] = secondary[f];
+      });
+      const pNm = String(primary.name || "").trim(), sNm = String(secondary.name || "").trim();
+      if (sNm.length < pNm.length && normDgCourseName(sNm) === ck && /^[A-Z]/.test(sNm)) primary.name = sNm;
+      byKey.set(ck, primary);
+    });
+    return order.map((k) => byKey.get(k));
+  }
+
   function getKnownCourses() {
-    const saved = tbl("disc_golf_courses").filter((c) => c.is_active !== 0);
-    const seen = new Set(saved.map((c) => String(c.name || "").trim().toLowerCase()));
+    const saved = _dedupeDgCoursesList(tbl("disc_golf_courses").filter((c) => c.is_active !== 0));
+    const seen = new Set(saved.map((c) => normDgCourseName(c.name) || String(c.name || "").trim().toLowerCase()));
     const extra = [];
     tbl("disc_golf_rounds").forEach((r) => {
       const nm = String(r.course_name || r.course || "").trim();
-      if (nm && !seen.has(nm.toLowerCase())) {
-        seen.add(nm.toLowerCase());
+      const k = normDgCourseName(nm) || nm.toLowerCase();
+      if (nm && k && !seen.has(k)) {
+        seen.add(k);
         const hc = Number(r.holes_count || r.holes || 18);
         const cp = Number(r.course_par || r.par || hc * 3);
         extra.push({ id: null, name: nm, layout: r.layout || "Main 18", holes_count: hc, course_par: cp, hole_pars: r.hole_pars || "", location: "", fromHistory: true });
@@ -13793,12 +13860,20 @@
     if (!state.snapshot || !state.snapshot.tables) return 0;
     if (getMobileSetting("dg_auto_import_courses", "true") === "false" || readPref("dg_auto_import_courses", "1") === "0") return 0;
     const arr = ensureTable("disc_golf_courses");
-    const have = new Set(arr.filter((c) => c.is_active !== 0).map((c) => normDgCourseName(c.name)));
+    // Merge any duplicate active courses (e.g., user "Jackson Park DGC" + starter "Jackson Park")
+    const active = arr.filter((c) => c && c.is_active !== 0);
+    const deduped = _dedupeDgCoursesList(active);
+    if (deduped.length < active.length) {
+      const inactive = arr.filter((c) => !c || c.is_active === 0);
+      state.snapshot.tables.disc_golf_courses = [...deduped, ...inactive];
+    }
+    const curArr = ensureTable("disc_golf_courses");
+    const have = new Set(curArr.filter((c) => c && c.is_active !== 0).map((c) => normDgCourseName(c.name)));
     let added = 0;
     STARTER_DG_COURSES.forEach((sc) => {
       const k = normDgCourseName(sc.name);
       if (have.has(k)) return;
-      arr.push({ id: nextId(arr), ...sc, hole_distances: "", hole_labels: "", hole_notes_json: "{}", is_active: 1 });
+      curArr.push({ id: nextId(curArr), ...sc, hole_distances: "", hole_labels: "", hole_notes_json: "{}", is_active: 1 });
       have.add(k);
       added++;
     });
@@ -13956,7 +14031,7 @@
     `;
 
     if (sub === "dg_courses") {
-      const norm = (x) => String(x || "").trim().toLowerCase();
+      const norm = normDgCourseName;
       const findMySolo = (scs) => (scs || []).find((x) => Number(x.is_me || 0) === 1 && !Number(x.is_team || 0)) || null;
       const cStats = (cName) => {
         const k = norm(cName);
@@ -13997,7 +14072,7 @@
       };
       return `${headerStrip}
         <div class="m-card">
-          <div class="m-card-title"><span>📍 Courses (${savedCourses.length})</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-dg-course-shared">☁ Shared</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-course-new">+ New</button></div></div>
+          <div class="m-card-title"><span>📍 Courses (${courses.length})</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-dg-course-shared">☁ Shared</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-course-new">+ New</button></div></div>
           ${courses.length ? courses.map((c) => {
             const st = cStats(c.name);
             const g = gpsCnt(c);
