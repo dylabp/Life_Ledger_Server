@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.48",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.48 — Bundle Mobile PWA v7.10.40 (Disc Golf iPhone Safe Area & Live Round Cleanup)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.40 paired with Finance_manager v7.10.40 (fixes iPhone top safe-area inset blocking live round top buttons with a frosted sticky header, puts player scorecards above the fold, adds segmented tabs and compact GPS/disc strips, and slims the Disc Golf mobile tab header).",
+        ],
+    },
+    {
         "version": "5.7.47",
         "date": "2026-12-25",
         "channel": "release",

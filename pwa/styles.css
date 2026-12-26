@@ -2381,42 +2381,127 @@ html[data-app-layout="power_8"] .m-nav-btn { padding: 6px 2px; font-size: 9px; }
   text-overflow: ellipsis;
 }
 
-/* Disc Golf Live Round Mode (full-focus scorecard + rotating pins + GPS — strict zero horizontal overflow) */
-html .dg-live-shell { display: flex; flex-direction: column; gap: 9px; padding: 10px max(10px, env(safe-area-inset-left, 0px)) calc(32px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-right, 0px)); width: 100%; max-width: 560px; min-width: 0; margin: 0 auto; min-height: 100dvh; box-sizing: border-box; overflow-x: clip; }
+/* Disc Golf Live Round Mode (iPhone safe-area protected + full-focus scorecard + zero horizontal overflow) */
+html .dg-live-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 max(12px, env(safe-area-inset-right, 0px)) calc(28px + max(var(--safe-bot, 0px), env(safe-area-inset-bottom, 0px))) max(12px, env(safe-area-inset-left, 0px));
+  width: 100%;
+  max-width: 560px;
+  min-width: 0;
+  margin: 0 auto;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  overflow-x: clip;
+}
+html .dg-live-sticky-hdr {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 calc(-1 * max(12px, env(safe-area-inset-right, 0px))) 2px calc(-1 * max(12px, env(safe-area-inset-left, 0px)));
+  padding: calc(max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)) + 10px) max(12px, env(safe-area-inset-right, 0px)) 9px max(12px, env(safe-area-inset-left, 0px));
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--border-subtle);
+}
 html .dg-live-shell > *, html .dg-live-shell .m-card, html .dg-live-shell .dg-player-card { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
-html .dg-live-shell .m-card { padding: 10px 11px !important; gap: 8px !important; }
+html .dg-live-shell .m-card { padding: 11px 12px !important; gap: 8px !important; border-radius: 16px; }
 html .dg-live-shell .m-card-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; width: 100%; min-width: 0; }
-html .dg-live-shell .m-btn-row { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; min-width: 0; }
-html .dg-live-shell .m-btn-row > .m-btn { flex: 1 1 0 !important; min-width: 0 !important; width: auto !important; padding: 8px 8px !important; font-size: 12.5px !important; min-height: 40px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html .dg-live-shell .m-btn-row { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; min-width: 0; }
+html .dg-live-shell .m-btn-row > .m-btn { flex: 1 1 0 !important; min-width: 0 !important; width: auto !important; padding: 9px 10px !important; font-size: 13px !important; min-height: 42px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html .dg-live-shell .m-depth-toggle { flex-shrink: 0; max-width: 100%; }
 html .dg-live-shell .m-depth-toggle button { padding: 5px 10px; font-size: 11.5px; }
-html .dg-live-top { display: grid; grid-template-columns: 62px minmax(0, 1fr) 62px; align-items: center; gap: 6px; width: 100%; min-width: 0; }
-html .dg-live-top .m-btn { min-height: 36px !important; padding: 4px 6px !important; font-size: 12px !important; white-space: nowrap; width: 100% !important; min-width: 0 !important; }
+html .dg-live-top { display: grid; grid-template-columns: 64px minmax(0, 1fr) 40px; align-items: center; gap: 8px; width: 100%; min-width: 0; }
+html .dg-live-top .m-btn { min-height: 36px !important; padding: 4px 8px !important; font-size: 12.5px !important; white-space: nowrap; width: 100% !important; min-width: 0 !important; justify-content: center; border-radius: 11px; }
+html .dg-live-seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+}
+html .dg-live-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-sec);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  min-height: 32px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+  white-space: nowrap;
+}
+html .dg-live-seg-btn.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+}
+html .dg-live-footer {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 2px;
+}
+html .dg-live-footer .m-btn {
+  min-height: 44px !important;
+  border-radius: 13px;
+  font-size: 13.5px !important;
+}
+/* Disc Golf main tab clean header bar */
+.dg-hub-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dg-hub-nav .m-chip-bar {
+  padding: 0 2px;
+  gap: 6px;
+}
+.dg-hub-actions {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 8px;
+}
+.dg-hub-actions .m-btn {
+  min-height: 40px;
+  font-size: 13px;
+  border-radius: 12px;
+  justify-content: center;
+}
 /* WebKit flex-scroll containment: width:0 + min-width:100% forces scroll INSIDE the strip */
-html .dg-hole-strip { display: flex; gap: 5px; width: 0; min-width: 100%; max-width: 100%; overflow-x: auto; padding: 2px 1px 6px; -webkit-overflow-scrolling: touch; box-sizing: border-box; scrollbar-width: none; }
+html .dg-hole-strip { display: flex; gap: 6px; width: 0; min-width: 100%; max-width: 100%; overflow-x: auto; padding: 2px 1px 4px; -webkit-overflow-scrolling: touch; box-sizing: border-box; scrollbar-width: none; }
 html .dg-hole-strip::-webkit-scrollbar { display: none; }
-html .dg-hole-nav { display: grid; grid-template-columns: 70px minmax(0, 1fr) 70px; align-items: center; gap: 6px; width: 100%; min-width: 0; }
-html .dg-hole-nav .m-btn { min-height: 38px !important; padding: 4px 6px !important; font-size: 12px !important; white-space: nowrap; width: 100% !important; min-width: 0 !important; justify-content: center; }
-html .dg-stats-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; width: 100%; min-width: 0; }
-html .dg-stat-box { background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 6px 4px; text-align: center; min-width: 0; overflow: hidden; }
-html .dg-stat-lbl { font-size: 9.5px; color: var(--text-muted); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-html .dg-stat-val { font-size: 15px; font-weight: 800; margin-top: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+html .dg-hole-nav { display: grid; grid-template-columns: 74px minmax(0, 1fr) 74px; align-items: center; gap: 8px; width: 100%; min-width: 0; }
+html .dg-hole-nav .m-btn { min-height: 40px !important; padding: 4px 8px !important; font-size: 12.5px !important; white-space: nowrap; width: 100% !important; min-width: 0 !important; justify-content: center; border-radius: 11px; }
+html .dg-stats-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; width: 100%; min-width: 0; }
+html .dg-stat-box { background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: 11px; padding: 7px 4px; text-align: center; min-width: 0; overflow: hidden; }
+html .dg-stat-lbl { font-size: 9.5px; color: var(--text-muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html .dg-stat-val { font-size: 15.5px; font-weight: 800; margin-top: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 html .dg-action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; width: 100%; min-width: 0; }
 html .dg-action-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; min-height: 36px !important; padding: 5px 6px !important; font-size: 11.5px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; justify-content: center; }
-.dg-hole-pill { min-width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-weight: 700; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer; }
-.dg-hole-pill.cur { outline: 2px solid var(--green); border-color: var(--green); background: color-mix(in srgb, var(--green-soft) 65%, var(--surface-2)); }
+html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; min-height: 38px !important; padding: 6px 8px !important; font-size: 12px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; justify-content: center; border-radius: 11px; }
+.dg-hole-pill { min-width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--border-subtle); background: var(--surface); color: var(--text); font-weight: 700; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer; }
+.dg-hole-pill.cur { outline: 2px solid var(--green); border-color: var(--green); background: color-mix(in srgb, var(--green-soft) 72%, var(--surface-2)); }
 .dg-hole-pill.bird { background: rgba(0,200,5,0.2); border-color: rgba(0,200,5,0.55); color: #4ade80; }
 .dg-hole-pill.bog { background: rgba(245,158,11,0.2); border-color: rgba(245,158,11,0.55); color: #fbbf24; }
 .dg-hole-pill.dbl { background: rgba(239,68,68,0.22); border-color: rgba(239,68,68,0.55); color: #f87171; }
-.dg-player-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; width: 100%; min-width: 0; overflow: hidden; }
+.dg-player-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 12px 13px; display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0; overflow: hidden; }
 .dg-player-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; min-width: 0; }
-.dg-score-ctl { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; align-items: center; gap: 8px; width: 100%; }
-.dg-pm-btn { height: 50px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 26px; font-weight: 700; cursor: pointer; touch-action: manipulation; width: 100%; }
-.dg-pm-btn.plus { background: color-mix(in srgb, var(--green-soft) 40%, var(--surface-2)); border-color: color-mix(in srgb, var(--green) 45%, var(--border)); }
-.dg-pm-btn:active { transform: scale(0.95); }
+.dg-score-ctl { display: grid; grid-template-columns: 60px minmax(0, 1fr) 60px; align-items: center; gap: 10px; width: 100%; }
+.dg-pm-btn { height: 52px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 27px; font-weight: 700; cursor: pointer; touch-action: manipulation; width: 100%; transition: transform 0.08s ease; }
+.dg-pm-btn.plus { background: color-mix(in srgb, var(--green-soft) 45%, var(--surface-2)); border-color: color-mix(in srgb, var(--green) 50%, var(--border)); }
+.dg-pm-btn:active { transform: scale(0.94); }
 .dg-score-mid { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
-.dg-score-big { font-size: 32px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.dg-score-big { font-size: 34px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
 .dg-sc-grid-wrap { width: 0; min-width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .dg-sc-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .dg-sc-table th, .dg-sc-table td { padding: 6px 5px; border-bottom: 1px solid var(--border); text-align: center; white-space: nowrap; }

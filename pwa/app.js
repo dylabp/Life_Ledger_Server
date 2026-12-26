@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.39";
+  const PWA_VERSION = "7.10.40";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -10773,77 +10773,17 @@
           <div class="dg-stat-box"><div class="dg-stat-lbl">Bogeys+</div><div class="dg-stat-val">${meSt.bogeys}</div></div>
         </div>
       </div>
-      ${gpsOn ? `
-        <div class="m-card" style="padding:10px 12px;gap:8px;border-left:4px solid var(--blue)">
-          <div class="m-card-title">
-            <span>📍 GPS • Pin ${esc(curPinEntry.active)}</span>
-            <span style="display:flex;gap:4px;flex-wrap:wrap">
-              <span class="m-pill ${hasTee ? "green" : "neutral"}" style="font-size:9.5px">${hasTee ? "Tee ✓" : "No Tee"}</span>
-              <span class="m-pill ${hasPin ? "green" : "neutral"}" style="font-size:9.5px">${hasPin ? "Pin ✓" : "No Pin"}</span>
-            </span>
-          </div>
-          <div id="dg-gps-live-readout"><span class="m-muted" style="font-size:11.5px">Acquiring GPS signal…</span></div>
-          <div class="dg-action-grid">
-            <button type="button" class="m-btn ${hasPin ? "" : "primary"} sm" id="dgl-save-pin">🎯 ${hasPin ? `Re-Mark Pin ${esc(curPinEntry.active)}` : `Mark Pin ${esc(curPinEntry.active)}`}</button>
-            <button type="button" class="m-btn ${hasTee ? "" : "primary"} sm" id="dgl-save-tee">🏁 ${hasTee ? "Re-Mark Tee" : "Mark Tee"}</button>
-            <button type="button" class="m-btn sm" id="dgl-mark-throw">${_dgThrowStart ? "↺ Reset Dist" : "📏 Measure"}</button>
-            <button type="button" class="m-btn sm" id="dgl-rules-btn">⚙ Rules</button>
-          </div>
-          <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
-            <span class="m-muted" style="font-size:10.5px">Pin:</span>
-            ${curPinKeys.map((pk) => `<button type="button" class="m-chip ${pk === curPinEntry.active ? "active" : ""}" style="min-height:26px;font-size:11px;padding:1px 9px" data-dgl-pin="${esc(pk)}">${esc(pk)}${curPinEntry.positions[pk].lat != null ? "📍" : ""}</button>`).join("")}
-            <button type="button" class="m-chip" style="min-height:26px;font-size:11px;padding:1px 9px" id="dgl-add-pin">+ Pin</button>
-            <button type="button" class="m-chip" style="min-height:26px;font-size:10.5px;padding:1px 8px;margin-left:auto" id="dgl-manual-pin">Manual</button>
-          </div>
-        </div>
-      ` : `<div class="dg-action-grid"><button type="button" class="m-btn sm" id="dgl-rules-btn" style="grid-column:1/-1">⚙ Round Rules &amp; GPS</button></div>`}
-
-      <div class="m-card" style="padding:10px 12px;gap:8px;border-left:4px solid #10b981">
-        <div class="m-card-title">
-          <span>${playMode === "shots" ? "🎯 Shot-by-Shot" : "📋 Classic Mode"}</span>
-          <div class="m-depth-toggle">
-            <button type="button" class="${playMode !== "shots" ? "active" : ""}" data-dgl-pmode="classic">Classic</button>
-            <button type="button" class="${playMode === "shots" ? "active" : ""}" data-dgl-pmode="shots">Shots</button>
-          </div>
-        </div>
-        <select class="m-select" id="dgl-disc-sel" style="width:100%;min-height:36px;font-size:12.5px">
-          <option value="">🥏 Link disc from My Bag (optional)…</option>
-          ${bagDiscs.map((d) => `<option value="${esc(d.name)}" ${lastDisc === d.name ? "selected" : ""}>${esc(d.name)}${d.disc_type ? ` (${esc(d.disc_type)})` : ""}</option>`).join("")}
-        </select>
-        ${playMode === "shots" ? `
-          <div class="dg-action-grid">
-            <button type="button" class="m-btn primary sm" id="dgl-log-shot">📍 Shot #${holeShots.filter((s) => !s.is_mulligan).length + 1}</button>
-            <button type="button" class="m-btn sm" id="dgl-hole-out">⛳ In Basket</button>
-          </div>
-          ${(optWater || optAddStroke || optMulligan || optProv) ? `<div class="dg-action-grid">
-            ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water +1</button>` : ""}
-            ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
-            ${optMulligan ? `<button type="button" class="m-btn sm" id="dgl-shot-mull">🔁 Mulligan</button>` : ""}
-            ${optProv ? `<button type="button" class="m-btn sm" id="dgl-shot-prov">❓ Provisional</button>` : ""}
-          </div>` : ""}
-          ${holeShots.length ? `<div style="display:flex;flex-direction:column;gap:4px">
-            ${holeShots.map((sh, si) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;padding:4px 7px;background:var(--surface-2);border-radius:7px">
-              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis"><strong>#${sh.stroke || si + 1}</strong> ${esc(sh.lie || "Throw")}${sh.disc_name ? ` • 🥏 ${esc(sh.disc_name)}` : ""}${sh.dist_ft ? ` • <strong>${sh.dist_ft}ft</strong>` : ""}${sh.tag ? ` <span class="m-pill amber" style="font-size:9px">${esc(sh.tag)}</span>` : ""}</span>
-              <button type="button" class="m-btn danger sm" style="min-height:22px;padding:0 7px;font-size:10px;flex-shrink:0" data-dgl-delshot="${si}">×</button>
-            </div>`).join("")}
-          </div>` : `<div class="m-muted" style="font-size:11px">Tap <strong>Shot #1</strong> each time you throw to record GPS spot, disc &amp; distance.</div>`}
-        ` : (optWater || optAddStroke || optMulligan) ? `<div class="dg-action-grid">
-          ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water +1</button>` : ""}
-          ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
-          ${optMulligan ? `<button type="button" class="m-btn sm" id="dgl-shot-mull">🔁 Mulligan</button>` : ""}
-        </div>` : ""}
-      </div>
       ${rd.players.map((p, pi) => {
         const sc = p.scores[hIdx];
         const shown = sc === null || sc === undefined ? hPar : sc;
-        const lb = sc === null || sc === undefined ? { lbl: "TAP ± TO SCORE", pill: "neutral" } : _dgScoreLabel(sc, hPar);
+        const lb = sc === null || sc === undefined ? { lbl: "TAP ±", pill: "neutral" } : _dgScoreLabel(sc, hPar);
         const st = statsForPlayer(p);
         const obVal = Number((p.obs && p.obs[hIdx]) || 0);
         return `<div class="dg-player-card">
           <div class="dg-player-head">
             <div style="min-width:0;flex:1">
               <strong style="font-size:15px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}${p.is_me ? " (You)" : ""}</strong>
-              <div class="m-muted" style="font-size:11.5px">${st.played ? `${fmtR(st.rel)} (${st.total} thru ${st.played})` : "Not started"}</div>
+              <div class="m-muted" style="font-size:11.5px">${st.played ? `${fmtR(st.rel)} • ${st.total} thru ${st.played}` : "Not started"}</div>
             </div>
             <div style="display:flex;gap:5px;align-items:center;flex-shrink:0">
               <button type="button" class="m-pill ${obVal ? "red" : "neutral"}" style="border:none;cursor:pointer" data-dgl-ob="${pi}">OB${obVal ? ` ×${obVal}` : ""}</button>
@@ -10853,31 +10793,72 @@
           <div class="dg-score-ctl">
             <button type="button" class="dg-pm-btn" data-dgl-dec="${pi}" aria-label="Minus stroke">−</button>
             <div class="dg-score-mid">
-              <div class="dg-score-big" style="${sc === null || sc === undefined ? "opacity:0.45" : ""}">${shown}</div>
+              <div class="dg-score-big" style="${sc === null || sc === undefined ? "opacity:0.42" : ""}">${shown}</div>
               <div class="m-muted" style="font-size:10.5px">Par ${hPar}</div>
             </div>
             <button type="button" class="dg-pm-btn plus" data-dgl-inc="${pi}" aria-label="Plus stroke">+</button>
           </div>
         </div>`;
       }).join("")}
+      ${gpsOn ? `
+        <div class="m-card" style="border-left:4px solid var(--blue)">
+          <div class="m-card-title">
+            <span>📍 GPS • Pin ${esc(curPinEntry.active)}</span>
+            <span style="display:flex;gap:4px;flex-wrap:wrap">
+              <span class="m-pill ${hasTee ? "green" : "neutral"}" style="font-size:9.5px">${hasTee ? "Tee ✓" : "No Tee"}</span>
+              <span class="m-pill ${hasPin ? "green" : "neutral"}" style="font-size:9.5px">${hasPin ? "Pin ✓" : "No Pin"}</span>
+            </span>
+          </div>
+          <div id="dg-gps-live-readout"><span class="m-muted" style="font-size:11.5px">Acquiring GPS signal…</span></div>
+          <div class="dg-action-grid cols-3">
+            <button type="button" class="m-btn ${hasTee ? "" : "primary"} sm" id="dgl-save-tee">🏁 ${hasTee ? "Tee ✓" : "Tee"}</button>
+            <button type="button" class="m-btn ${hasPin ? "" : "primary"} sm" id="dgl-save-pin">🎯 ${hasPin ? `Pin ${esc(curPinEntry.active)} ✓` : `Pin ${esc(curPinEntry.active)}`}</button>
+            <button type="button" class="m-btn sm" id="dgl-mark-throw">${_dgThrowStart ? "↺ Reset" : "📏 Dist"}</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+            <span class="m-muted" style="font-size:10.5px">Pin:</span>
+            ${curPinKeys.map((pk) => `<button type="button" class="m-chip ${pk === curPinEntry.active ? "active" : ""}" style="min-height:26px;font-size:11px;padding:1px 9px" data-dgl-pin="${esc(pk)}">${esc(pk)}${curPinEntry.positions[pk].lat != null ? "📍" : ""}</button>`).join("")}
+            <button type="button" class="m-chip" style="min-height:26px;font-size:11px;padding:1px 9px" id="dgl-add-pin">+ Pin</button>
+            <button type="button" class="m-chip" style="min-height:26px;font-size:10.5px;padding:1px 8px;margin-left:auto" id="dgl-manual-pin">Manual</button>
+          </div>
+        </div>
+      ` : ""}
+      <div class="m-card" style="border-left:4px solid #10b981">
+        <div class="m-card-title">
+          <span>🥏 Quick Disc &amp; Shots</span>
+          <button type="button" class="m-chip" style="min-height:26px;font-size:11px;padding:1px 9px" data-dgl-vmode="shots">🎯 Track Shots${countedShots.length ? ` (${countedShots.length})` : ""} ›</button>
+        </div>
+        <select class="m-select" id="dgl-disc-sel" style="width:100%;min-height:38px;font-size:12.5px">
+          <option value="">🥏 Link disc from My Bag (optional)…</option>
+          ${bagDiscs.map((d) => `<option value="${esc(d.name)}" ${lastDisc === d.name ? "selected" : ""}>${esc(d.name)}${d.disc_type ? ` (${esc(d.disc_type)})` : ""}</option>`).join("")}
+        </select>
+        ${(optWater || optAddStroke || optMulligan || optProv) ? `<div class="dg-action-grid">
+          ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water +1</button>` : ""}
+          ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
+          ${optMulligan ? `<button type="button" class="m-btn sm" id="dgl-shot-mull">🔁 Mulligan</button>` : ""}
+          ${optProv ? `<button type="button" class="m-btn sm" id="dgl-shot-prov">❓ Provisional</button>` : ""}
+        </div>` : ""}
+      </div>
     `;
     return `
       <div class="dg-live-shell">
-        <div class="dg-live-top">
-          <button type="button" class="m-btn sm" id="dgl-exit">‹ Exit</button>
-          <div style="text-align:center;min-width:0;flex:1">
-            <div style="font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(rd.course_name)}</div>
-            <div class="m-muted" style="font-size:11px">${esc(rd.layout)} • ${rd.holes_count} holes</div>
+        <div class="dg-live-sticky-hdr">
+          <div class="dg-live-top">
+            <button type="button" class="m-btn sm" id="dgl-exit">‹ Exit</button>
+            <div style="text-align:center;min-width:0">
+              <div style="font-weight:800;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(rd.course_name)}</div>
+              <div class="m-muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(rd.layout)} • ${rd.holes_count}H</div>
+            </div>
+            <button type="button" class="m-btn sm" id="dgl-rules-btn" aria-label="Round Rules &amp; GPS">⚙</button>
           </div>
-          <div style="width:52px"></div>
-        </div>
-        <div class="m-chip-bar" style="padding:0;justify-content:center">
-          <button type="button" class="m-chip ${_dgViewMode === "play" ? "active" : ""}" data-dgl-vmode="play" style="flex:1;justify-content:center">Score</button>
-          <button type="button" class="m-chip ${_dgViewMode === "shots" ? "active" : ""}" data-dgl-vmode="shots" style="flex:1;justify-content:center">🎯 Shots</button>
-          <button type="button" class="m-chip ${_dgViewMode === "scorecard" ? "active" : ""}" data-dgl-vmode="scorecard" style="flex:1;justify-content:center">Card</button>
+          <div class="dg-live-seg" role="tablist" aria-label="Live round view">
+            <button type="button" class="dg-live-seg-btn ${_dgViewMode === "play" ? "active" : ""}" data-dgl-vmode="play">Score</button>
+            <button type="button" class="dg-live-seg-btn ${_dgViewMode === "shots" ? "active" : ""}" data-dgl-vmode="shots">🎯 Shots${countedShots.length ? ` (${countedShots.length})` : ""}</button>
+            <button type="button" class="dg-live-seg-btn ${_dgViewMode === "scorecard" ? "active" : ""}" data-dgl-vmode="scorecard">Card</button>
+          </div>
         </div>
         ${body}
-        <div class="m-btn-row" style="margin-top:4px">
+        <div class="dg-live-footer">
           <button type="button" class="m-btn danger sm" id="dgl-discard">Discard</button>
           <button type="button" class="m-btn primary" id="dgl-finish">✓ Finish &amp; Save</button>
         </div>
@@ -11426,20 +11407,18 @@
     };
 
     const headerStrip = `
-      <div class="m-card" style="padding:10px 12px;gap:8px">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-          <div class="m-chip-bar" style="padding:0">
-            ${!isTabDisabled("dg_rounds") ? `<button type="button" class="m-chip ${sub === "dg_rounds" ? "active" : ""}" data-m-tab="dg_rounds">Rounds</button>` : ""}
-            ${!isTabDisabled("dg_courses") ? `<button type="button" class="m-chip ${sub === "dg_courses" ? "active" : ""}" data-m-tab="dg_courses">📍 Courses</button>` : ""}
-            ${!isTabDisabled("dg_people") ? `<button type="button" class="m-chip ${sub === "dg_people" ? "active" : ""}" data-m-tab="dg_people">👥 People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>` : ""}
-            ${!isTabDisabled("dg_analytics") ? `<button type="button" class="m-chip ${sub === "dg_analytics" ? "active" : ""}" data-m-tab="dg_analytics">📊 Analytics</button>` : ""}
-            ${!isTabDisabled("dg_bag") ? `<button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>` : ""}
-            ${!isTabDisabled("dg_pbs") ? `<button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>` : ""}
-            ${!isTabDisabled("dg_social") ? `<button type="button" class="m-chip ${sub === "dg_social" ? "active" : ""}" data-m-tab="dg_social">🌐 Social</button>` : ""}
-            ${!isTabDisabled("dg_settings") ? `<button type="button" class="m-chip ${sub === "dg_settings" ? "active" : ""}" data-m-tab="dg_settings">⚙ Settings</button>` : ""}
-          </div>
+      <div class="dg-hub-nav">
+        <div class="m-chip-bar">
+          ${!isTabDisabled("dg_rounds") ? `<button type="button" class="m-chip ${sub === "dg_rounds" ? "active" : ""}" data-m-tab="dg_rounds">Rounds</button>` : ""}
+          ${!isTabDisabled("dg_courses") ? `<button type="button" class="m-chip ${sub === "dg_courses" ? "active" : ""}" data-m-tab="dg_courses">📍 Courses</button>` : ""}
+          ${!isTabDisabled("dg_people") ? `<button type="button" class="m-chip ${sub === "dg_people" ? "active" : ""}" data-m-tab="dg_people">👥 People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>` : ""}
+          ${!isTabDisabled("dg_analytics") ? `<button type="button" class="m-chip ${sub === "dg_analytics" ? "active" : ""}" data-m-tab="dg_analytics">📊 Analytics</button>` : ""}
+          ${!isTabDisabled("dg_bag") ? `<button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>` : ""}
+          ${!isTabDisabled("dg_pbs") ? `<button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>` : ""}
+          ${!isTabDisabled("dg_social") ? `<button type="button" class="m-chip ${sub === "dg_social" ? "active" : ""}" data-m-tab="dg_social">🌐 Social</button>` : ""}
+          ${!isTabDisabled("dg_settings") ? `<button type="button" class="m-chip ${sub === "dg_settings" ? "active" : ""}" data-m-tab="dg_settings">⚙ Settings</button>` : ""}
         </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <div class="dg-hub-actions">
           <button type="button" class="m-btn primary sm" id="btn-dg-live-start">${getDgLiveRound() ? "▶ Resume Round" : "▶ Play Round"}</button>
           <button type="button" class="m-btn sm" id="btn-dg-add">+ Log Past</button>
         </div>
