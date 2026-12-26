@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.66",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.66 — Bundle Mobile PWA v8.2.63 (Everything Search Navigation Fix)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.63 paired with Desktop v8.2.63 (fixes dead clicks in Everything Search and opens matching Disc Golf courses, rounds, discs, notes, vehicles, and transactions directly).",
+        ],
+    },
+    {
         "version": "6.0.65",
         "date": "2026-12-26",
         "channel": "release",
