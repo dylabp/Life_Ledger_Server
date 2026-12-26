@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.42";
+  const PWA_VERSION = "8.2.43";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4150,30 +4150,33 @@
   }
 
   function openQuickAddPicker() {
-    const f = state.focus;
-    const opts = f === "disc_golf"
-      ? [["dg-round", "🥏 Log Disc Golf Round"], ["rem", "☑ Add Reminder"], ["note", "✎ Add Note"]]
-      : f === "running"
-      ? [["run", "🏃 Log Run"], ["workout", "💪 Log Workout"], ["note", "✎ Add Note"]]
-      : f === "health"
-      ? [["checkin", "✓ Daily Check-In"], ["routine", "🔁 New Routine"], ["workout", "💪 Log Workout"], ["vitals", "♥ Daily Vitals"], ["med-add", "💊 Add Medication"]]
-      : f === "finance"
-      ? [["tx", "⇄ Transaction / Transfer"], ["checkin", "✓ Daily Check-In"], ["rem", "☑ Add Reminder"], ["note", "✎ Add Note"]]
-      : [
-          ["tx", "⇄ Transaction / Transfer"],
-          ["checkin", "✓ Daily Check-In"],
-          ["rem", "☑ Add Reminder"],
-          ["routine", "🔁 New Routine"],
-          ["workout", "💪 Log Workout"],
-          ["run", "🏃 Log Run"],
-          ["dg-round", "🥏 Log Disc Golf Round"],
-          ["shop", "🛒 Add Shopping Item"],
-          ["note", "✎ Add Note"],
-          ["import", "⇪ Import from Files"],
-        ];
+    const okTab = (t) => !t || !isTabDisabled(t);
+    const catalog = [
+      ["tx", "⇄ Transaction / Transfer", "money"],
+      ["account", "🏦 Account / Loan / Debt", "money"],
+      ["rem", "☑ Reminder / Task", "tasks"],
+      ["note", "✎ Note", null],
+      ["checkin", "✓ Daily Check-In", "checkin"],
+      ["routine", "🔁 Routine", "routines"],
+      ["shop", "🛒 Shopping Item", "shopping"],
+      ["goal", "◎ Savings Goal", "goals"],
+      ["bill", "↻ Subscription / Bill", "bills"],
+      ["workout", "💪 Workout", "wellness"],
+      ["vitals", "♥ Daily Vitals / Sleep", "wellness"],
+      ["med-add", "💊 Medication", "meds"],
+      ["run", "🏃 Log Run", "run_log"],
+      ["dg-round", "🥏 Disc Golf Round", "dg_rounds"],
+      ["dg-disc", "🛸 Disc in Bag", "dg_bag"],
+      ["work", "💼 Work Shift", "work"],
+      ["school", "🎓 Assignment", "school"],
+      ["vehicle", "🚗 Vehicle", "vehicles"],
+      ["import", "⇪ Import from Files", null],
+    ];
+    const opts = catalog.filter(([, , tabKey]) => okTab(tabKey));
     openSheet(`
-      <h3>Quick Add</h3>
-      <div style="display:flex;flex-direction:column;gap:8px">
+      <h3>+ Quick Add</h3>
+      <div class="m-muted" style="font-size:11.5px;margin-bottom:6px">Showing only enabled modules. Add more anytime in <strong>More → Show / Hide Tabs</strong>.</div>
+      <div style="display:flex;flex-direction:column;gap:7px;max-height:58dvh;overflow-y:auto">
         ${opts.map(([k, lbl]) => `<button type="button" class="m-btn" style="justify-content:flex-start" data-qa="${k}">${lbl}</button>`).join("")}
       </div>
       <button type="button" class="m-btn sm" id="qa-cancel">Cancel</button>
@@ -4183,6 +4186,7 @@
       b.onclick = () => {
         const k = b.dataset.qa;
         if (k === "tx") openTxSheet();
+        else if (k === "account") (typeof openAccountSheet === "function" ? openAccountSheet() : (state.tab = "money", closeSheet(), render()));
         else if (k === "checkin") openCheckinSheet();
         else if (k === "rem") openReminderSheet();
         else if (k === "routine") openRoutineSheet();
@@ -4190,9 +4194,15 @@
         else if (k === "vitals") openVitalsSheet();
         else if (k === "run") openRunSheet();
         else if (k === "dg-round") openDiscRoundSheet();
-        else if (k === "shop") { state.tab = "shopping"; render(); setTimeout(() => document.getElementById("m-shop-inp")?.focus(), 80); }
+        else if (k === "dg-disc") (typeof openDiscSheet === "function" ? openDiscSheet() : (state.tab = "dg_bag", closeSheet(), render()));
+        else if (k === "shop") { state.tab = "shopping"; closeSheet(); render(); setTimeout(() => document.getElementById("m-shop-inp")?.focus(), 80); }
         else if (k === "note") openNoteSheet();
         else if (k === "med-add") openAddMedSheet();
+        else if (k === "goal") { state.tab = "goals"; closeSheet(); render(); }
+        else if (k === "bill") { state.tab = "bills"; closeSheet(); render(); }
+        else if (k === "work") { state.tab = "work"; closeSheet(); render(); }
+        else if (k === "school") { state.tab = "school"; closeSheet(); render(); }
+        else if (k === "vehicle") { state.tab = "vehicles"; closeSheet(); render(); }
         else if (k === "import") openImportHubSheet();
       };
     });

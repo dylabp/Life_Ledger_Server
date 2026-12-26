@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.46",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.46 — Bundle Mobile PWA v8.2.43 (Universal Quick Add)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.43`** paired with `Finance_manager v8.2.43`: expands Quick Add to cover enabled modules while automatically omitting disabled tabs.",
+        ],
+    },
+    {
         "version": "6.0.45",
         "date": "2026-12-26",
         "channel": "release",
