@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.75";
+  const PWA_VERSION = "8.2.76";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -7931,6 +7931,33 @@
               </div>
             </div>`;
           })() : ""}
+          ${existing ? (() => {
+            let exShots = [];
+            try { exShots = typeof existing.shot_log_json === "string" ? JSON.parse(existing.shot_log_json || "[]") : (existing.shot_log_json || []); } catch {}
+            if (!Array.isArray(exShots)) exShots = [];
+            const exMatchC = tbl("disc_golf_courses").find((c) => String(c.name || "").trim().toLowerCase() === String(existing.course_name || "").trim().toLowerCase());
+            let exPins = {};
+            if (exMatchC && exMatchC.hole_pins_json) { try { exPins = typeof exMatchC.hole_pins_json === "string" ? JSON.parse(exMatchC.hole_pins_json) : exMatchC.hole_pins_json; } catch {} }
+            const hasShGps = exShots.some((s) => s && s.lat != null && s.lng != null);
+            const hasCpGps = Object.values(exPins || {}).some((h) => h && typeof h === "object" && ((h.tee_lat != null && h.tee_lng != null) || Object.values(h.pins || {}).some((p) => p && p.lat != null && p.lng != null)));
+            if (!exShots.length && !hasCpGps) {
+              return `<div style="padding:9px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border-subtle);display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <span class="m-muted" style="font-size:11.5px">No GPS shots or course Tees/Pins mapped yet</span>
+                <button type="button" class="m-btn sm" id="mdg-det-open-courses">📍 Courses</button>
+              </div>`;
+            }
+            const dists = exShots.map((s) => Number(s && s.dist_ft || 0)).filter((x) => x > 0);
+            const avgFt = dists.length ? Math.round(dists.reduce((a, b) => a + b, 0) / dists.length) : 0;
+            const maxFt = dists.length ? Math.max(...dists) : 0;
+            return `<div class="m-card" style="padding:10px;gap:8px;margin:2px 0">
+              <div class="m-card-title" style="margin:0">
+                <span>🛰 GPS Map — Shots, Tees &amp; Pins</span>
+                <span class="m-pill ${hasShGps ? "green" : "blue"}" style="font-size:9.5px">${exShots.length ? `${exShots.length} shot${exShots.length === 1 ? "" : "s"}` : "Course Layout"}</span>
+              </div>
+              ${dists.length ? `<div class="m-muted" style="font-size:11px">Avg <strong>${avgFt} ft</strong> • Longest <strong>${maxFt} ft</strong></div>` : ""}
+              ${(hasShGps || hasCpGps) ? `<div id="mdg-det-inline-map" class="dg-map-host"></div>` : `<div class="m-muted" style="font-size:11.5px">Shots logged without GPS coordinates yet.</div>`}
+            </div>`;
+          })() : ""}
           <div class="m-btn-row">
             ${existing ? `<button type="button" class="m-btn danger" id="mdg-del">Delete</button>` : `<button type="button" class="m-btn" id="mdg-cancel">Cancel</button>`}
             <button type="submit" class="m-btn primary">${existing ? "Save Round" : "Save Round"}</button>
@@ -7953,6 +7980,20 @@
         const firstOther = players.find((p) => !p.is_me);
         openBulkLinkPlayersSheet(firstOther ? firstOther.name : "");
       };
+      const detOpenCourses = document.getElementById("mdg-det-open-courses");
+      if (detOpenCourses) detOpenCourses.onclick = () => { syncMeta(); openCourseManagerSheet(() => openDiscRoundSheet(existing)); };
+      const detInlineMap = document.getElementById("mdg-det-inline-map");
+      if (detInlineMap && existing && window.LifeLedgerMapPicker && window.LifeLedgerMapPicker.mountShotMap) {
+        const matchC = tbl("disc_golf_courses").find((c) => String(c.name || "").trim().toLowerCase() === String(existing.course_name || "").trim().toLowerCase());
+        let exPins = {};
+        if (matchC && matchC.hole_pins_json) { try { exPins = typeof matchC.hole_pins_json === "string" ? JSON.parse(matchC.hole_pins_json) : matchC.hole_pins_json; } catch {} }
+        window.LifeLedgerMapPicker.mountShotMap(detInlineMap, {
+          round: existing,
+          coursePins: exPins,
+          distUnit: (matchC && matchC.distance_unit) || "ft",
+          height: 270,
+        });
+      }
       document.querySelectorAll("[data-dg-preset-course]").forEach((b) => {
         b.onclick = () => {
           syncMeta();
@@ -11947,7 +11988,8 @@
   let _dgGpsWatchId = null;
   let _dgLastPos = null;
   let _dgThrowStart = null;
-  let _dgViewMode = "play"; // "play" | "shots" | "scorecard"
+  let _dgViewMode = "play"; // "play" | "shots" | "gps" | "scorecard"
+  let _dgLiveMapCtrl = null;
   let _dgShowMoreDiscs = false;
   let _dgSelectedLie = "";
   function _dgIsRecentFirst() {
@@ -12089,6 +12131,15 @@
             holes_done: (m.self_scores || []).filter((v) => Number(v || 0) > 0).length,
             is_me: Boolean(m.is_me),
           }));
+          const otherShots = [];
+          (res.room.members || []).forEach((m) => {
+            if (m.is_me || !Array.isArray(m.self_shots)) return;
+            const pname = m.display_name || m.username || "Player";
+            m.self_shots.forEach((sh) => {
+              if (sh && typeof sh === "object") otherShots.push({ ...sh, player_name: pname });
+            });
+          });
+          cur.collab_members_shots = otherShots;
           cur.collab_status = res.room.status;
           try { localStorage.setItem(DG_LIVE_KEY, JSON.stringify(cur)); } catch {}
           const el = document.getElementById("dgl-collab-strip-scores");
@@ -12241,6 +12292,15 @@
       collab_room_code: room.room_code,
       collab_track_others: trackOthers,
       collab_status: room.status,
+      collab_members_shots: (() => {
+        const out = [];
+        (room.members || []).forEach((m) => {
+          if (m.is_me || !Array.isArray(m.self_shots)) return;
+          const pname = m.display_name || m.username || "Player";
+          m.self_shots.forEach((sh) => { if (sh && typeof sh === "object") out.push({ ...sh, player_name: pname }); });
+        });
+        return out;
+      })(),
       collab_members_live: activeMs.map((m) => ({
         user_id: m.user_id, name: m.display_name || m.username,
         total_score: m.total_score || 0, finished: Boolean(m.finished),
@@ -12699,6 +12759,9 @@
   }
   function _updateDgGpsCardDom() {
     const rd = getDgLiveRound();
+    if (_dgLiveMapCtrl && _dgViewMode === "gps" && document.getElementById("dgl-gps-map-host")) {
+      try { _dgLiveMapCtrl.update({ userPos: _dgLastPos ? { lat: _dgLastPos.lat, lng: _dgLastPos.lng, accFt: _dgLastPos.accFt } : null }); } catch {}
+    }
     const box = document.getElementById("dg-gps-live-readout");
     if (!rd || !box) return;
     if (!_dgLastPos) {
@@ -13197,7 +13260,26 @@
     const firstMissingTee = holeShots.find((s) => !s.is_mulligan && !s.ignore_missing && s.lat != null && s.lng != null && !(Number(s.dist_ft) > 0));
     const defaultLie = countedShots.length === 0 ? "Tee Shot" : "Fairway";
     const activeLie = _dgSelectedLie || defaultLie;
-    const body = _dgViewMode === "scorecard" ? `
+    const body = _dgViewMode === "gps" ? `
+      <div class="m-card" style="padding:10px;gap:8px">
+        <div class="dg-hole-nav">
+          <button type="button" class="m-btn sm" id="dgl-prev" ${hIdx === 0 ? "disabled" : ""}>‹ Prev</button>
+          <div style="text-align:center;min-width:0">
+            <div style="font-size:15px;font-weight:800;line-height:1.1">HOLE ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)} • Par ${hPar} • Pin ${esc(curPinEntry.active)}</div>
+            <div class="m-muted" style="font-size:10.5px">${hasTee ? "🟢 Tee ✓" : "⚪ No Tee"} • ${hasPin ? "🔴 Pin ✓" : "⚪ No Pin"}${rd.collab_room_id ? " • 🤝 Collab" : ""}</div>
+          </div>
+          <button type="button" class="m-btn sm" id="dgl-next" ${hIdx >= rd.holes_count - 1 ? "disabled" : ""}>Next ›</button>
+        </div>
+        <div id="dgl-gps-map-host" class="dg-map-host"></div>
+        <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px">
+          <button type="button" class="m-btn sm" id="dgl-gps-mark-tee" style="padding:4px 4px;font-size:10.5px;min-height:32px">🏁 Tee</button>
+          <button type="button" class="m-btn sm" id="dgl-gps-mark-pin" style="padding:4px 4px;font-size:10.5px;min-height:32px">🎯 Pin ${esc(curPinEntry.active)}</button>
+          <button type="button" class="m-btn sm" id="dgl-gps-center-me" style="padding:4px 4px;font-size:10.5px;min-height:32px">📍 Me</button>
+          <button type="button" class="m-btn sm" id="dgl-gps-refresh" style="padding:4px 4px;font-size:10.5px;min-height:32px">↻ Fix</button>
+        </div>
+        <div id="dg-gps-live-readout" style="margin-top:2px"></div>
+      </div>
+    ` : _dgViewMode === "scorecard" ? `
       <div class="m-card" style="padding:10px">
         <div class="m-card-title"><span>📋 Live Scorecard</span><button type="button" class="m-btn sm" id="dgl-mode-play">← Hole ${hNum}</button></div>
         <div class="dg-sc-grid-wrap">
@@ -13464,6 +13546,7 @@
           <div class="dg-live-seg" role="tablist" aria-label="Live round view">
             <button type="button" class="dg-live-seg-btn ${_dgViewMode === "play" ? "active" : ""}" data-dgl-vmode="play">Score</button>
             <button type="button" class="dg-live-seg-btn ${_dgViewMode === "shots" ? "active" : ""}" data-dgl-vmode="shots">🎯 Shots${countedShots.length ? ` (${countedShots.length})` : ""}</button>
+            <button type="button" class="dg-live-seg-btn ${_dgViewMode === "gps" ? "active" : ""}" data-dgl-vmode="gps">🗺 GPS</button>
             <button type="button" class="dg-live-seg-btn ${_dgViewMode === "scorecard" ? "active" : ""}" data-dgl-vmode="scorecard">Card</button>
           </div>
           ${rd.collab_room_id ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;margin-top:4px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border)">
@@ -13482,6 +13565,57 @@
     const rd = getDgLiveRound();
     if (!rd) return;
     if (isDgGpsActive()) _updateDgGpsCardDom();
+    const gpsMapHost = document.getElementById("dgl-gps-map-host");
+    if (gpsMapHost && window.LifeLedgerMapPicker && window.LifeLedgerMapPicker.mountShotMap) {
+      const mergedPins = {};
+      const coursePinsObj = getDgCoursePins(rd.course_name, rd.layout) || {};
+      const matchC = tbl("disc_golf_courses").find((c) => String(c.name || "").trim().toLowerCase() === String(rd.course_name || "").trim().toLowerCase());
+      let presetPins = {};
+      if (matchC && matchC.hole_pins_json) { try { presetPins = typeof matchC.hole_pins_json === "string" ? JSON.parse(matchC.hole_pins_json) : matchC.hole_pins_json; } catch {} }
+      for (let i = 1; i <= Number(rd.holes_count || 18); i++) {
+        const k = String(i);
+        const rp = (rd.hole_pins && rd.hole_pins[k]) || {};
+        const pp = presetPins[k] || {};
+        const leg = coursePinsObj[k];
+        const mergedPinMap = { ...(pp.pins || {}), ...(rp.positions || {}) };
+        if (leg && leg.lat != null && leg.lng != null && !Object.keys(mergedPinMap).length) {
+          mergedPinMap.A = { lat: leg.lat, lng: leg.lng };
+        }
+        mergedPins[k] = {
+          active: rp.active || pp.active || "A",
+          tee_lat: rp.tee_lat != null ? rp.tee_lat : (pp.tee_lat != null ? pp.tee_lat : null),
+          tee_lng: rp.tee_lng != null ? rp.tee_lng : (pp.tee_lng != null ? pp.tee_lng : null),
+          pins: mergedPinMap,
+        };
+      }
+      const myShots = (rd.shot_log || []).map((s) => ({ ...s, player_name: s.player_name || "You" }));
+      const extraShots = Array.isArray(rd.collab_members_shots) ? rd.collab_members_shots : [];
+      const activePinsMap = Object.fromEntries(Object.entries(mergedPins).map(([k, v]) => [k, v.active]));
+      _dgLiveMapCtrl = window.LifeLedgerMapPicker.mountShotMap(gpsMapHost, {
+        round: {
+          course_name: rd.course_name,
+          date: rd.date || todayISO(),
+          holes_count: rd.holes_count || 18,
+          active_pins_json: activePinsMap,
+          shot_log_json: myShots,
+        },
+        extraShots,
+        coursePins: mergedPins,
+        distUnit: rd.distance_unit || "ft",
+        hole: Number(rd.hole_idx || 0) + 1,
+        defaultShowShots: true,
+        userPos: _dgLastPos ? { lat: _dgLastPos.lat, lng: _dgLastPos.lng, accFt: _dgLastPos.accFt } : null,
+        height: Math.min(440, Math.max(300, Math.round(window.innerHeight * 0.48))),
+        onHoleChange: (hn) => {
+          if (hn > 0 && hn - 1 !== rd.hole_idx && hn <= rd.holes_count) {
+            rd.hole_idx = hn - 1;
+            saveDgLiveRound(rd);
+          }
+        },
+      });
+    } else {
+      _dgLiveMapCtrl = null;
+    }
     const curPill = document.querySelector("#dgl-hole-strip .dg-hole-pill.cur");
     if (curPill && curPill.scrollIntoView) { try { curPill.scrollIntoView({ inline: "center", block: "nearest" }); } catch {} }
     const vib = () => { try { if (navigator.vibrate) navigator.vibrate(10); } catch {} };
@@ -13743,6 +13877,41 @@
         requestDgGpsFix((p) => { stBtn.disabled = false; doSaveTee(p, targetIdx); }, true);
         setTimeout(() => { try { stBtn.disabled = false; } catch {} }, 25000);
       }
+    };
+    const gTeeBtn = document.getElementById("dgl-gps-mark-tee");
+    if (gTeeBtn) gTeeBtn.onclick = () => {
+      const targetIdx = rd.hole_idx;
+      if (_dgLastPos) doSaveTee(_dgLastPos, targetIdx);
+      else {
+        gTeeBtn.disabled = true;
+        requestDgGpsFix((p) => { gTeeBtn.disabled = false; doSaveTee(p, targetIdx); }, true);
+        setTimeout(() => { try { gTeeBtn.disabled = false; } catch {} }, 25000);
+      }
+    };
+    const gPinBtn = document.getElementById("dgl-gps-mark-pin");
+    if (gPinBtn) gPinBtn.onclick = () => {
+      const targetIdx = rd.hole_idx;
+      if (_dgLastPos) doSavePin(_dgLastPos, targetIdx);
+      else {
+        gPinBtn.disabled = true;
+        requestDgGpsFix((p) => { gPinBtn.disabled = false; doSavePin(p, targetIdx); }, true);
+        setTimeout(() => { try { gPinBtn.disabled = false; } catch {} }, 25000);
+      }
+    };
+    const gCenterBtn = document.getElementById("dgl-gps-center-me");
+    if (gCenterBtn) gCenterBtn.onclick = () => {
+      if (_dgLastPos && _dgLiveMapCtrl) {
+        _dgLiveMapCtrl.centerOn(_dgLastPos.lat, _dgLastPos.lng, 18);
+      } else {
+        requestDgGpsFix((p) => { if (_dgLiveMapCtrl) _dgLiveMapCtrl.centerOn(p.lat, p.lng, 18); }, true);
+      }
+    };
+    const gRefBtn = document.getElementById("dgl-gps-refresh");
+    if (gRefBtn) gRefBtn.onclick = () => {
+      requestDgGpsFix((p) => {
+        if (_dgLiveMapCtrl) _dgLiveMapCtrl.update({ userPos: { lat: p.lat, lng: p.lng, accFt: p.accFt } });
+        _updateDgGpsCardDom();
+      }, true);
     };
     const manPinBtn = document.getElementById("dgl-manual-pin");
     if (manPinBtn) manPinBtn.onclick = () => {

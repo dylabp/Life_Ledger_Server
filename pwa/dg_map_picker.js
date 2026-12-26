@@ -1,0 +1,1330 @@
+/* LifeLedger Zero-Dependency Satellite Map Pin & Tee Picker (Desktop)
+ *
+ * Uses HTML5 Canvas + standard Web Mercator slippy tiles:
+ *   - Satellite: Esri World Imagery (no API key required)
+ *   - Street:    OpenStreetMap (fallback toggle)
+ * Supports drag-to-pan, scroll-wheel zoom, click-to-drop Tee/Pin markers,
+ * live Haversine distance line, Prev/Next hole stepping, place/lat,lng search,
+ * and browser GPS centering.
+ */
+(function (global) {
+  "use strict";
+
+  const TILE_SIZE = 256;
+  const MIN_ZOOM = 3;
+  const MAX_ZOOM = 19;
+
+  function latLngToWorld(lat, lng, z) {
+    const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, Number(lat)));
+    const scale = TILE_SIZE * Math.pow(2, z);
+    const x = ((Number(lng) + 180) / 360) * scale;
+    const sinLat = Math.sin((clampedLat * Math.PI) / 180);
+    const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
+    return { x, y };
+  }
+
+  function worldToLatLng(wx, wy, z) {
+    const scale = TILE_SIZE * Math.pow(2, z);
+    const lng = (wx / scale) * 360 - 180;
+    const n = Math.PI - (2 * Math.PI * wy) / scale;
+    const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+    return { lat, lng };
+  }
+
+  function haversineMeters(lat1, lng1, lat2, lng2) {
+    const R = 6371000;
+    const p1 = (lat1 * Math.PI) / 180;
+    const p2 = (lat2 * Math.PI) / 180;
+    const dp = ((lat2 - lat1) * Math.PI) / 180;
+    const dl = ((lng2 - lng1) * Math.PI) / 180;
+    const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+  }
+
+  function tileUrl(layer, z, tx, ty) {
+    if (layer === "street") {
+      return `https://tile.openstreetmap.org/${z}/${tx}/${ty}.png`;
+    }
+    // Esri World Imagery expects /{z}/{y}/{x}
+    return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${ty}/${tx}`;
+  }
+
+  function round6(n) {
+    return Math.round(Number(n) * 1000000) / 1000000;
+  }
+
+  function openMapPicker(opts) {
+    const holesCount = Math.max(1, Number(opts.holesCount || 18));
+    let holeIdx = Math.max(0, Math.min(holesCount - 1, Number(opts.holeIdx || 0)));
+    const distUnit = String(opts.distUnit || "ft").toLowerCase() === "m" ? "m" : "ft";
+    const ensureEntry = opts.ensureHolePinEntry;
+    const onApply = opts.onApply;
+    const toast = opts.toast || function () {};
+    const courseName = String(opts.courseName || "Course");
+
+    let layer = "satellite"; // "satellite" | "street"
+    let dropMode = opts.startMode === "tee" ? "tee" : "pin"; // "tee" | "pin"
+    let center = { lat: 39.8283, lng: -98.5795 };
+    let zoom = 4;
+
+    const pickInitialCenter = (idx) => {
+      const pe = ensureEntry(idx);
+      const pos = (pe.positions && pe.positions[pe.active]) || {};
+      if (pe.tee_lat != null && pe.tee_lng != null) {
+        center = { lat: Number(pe.tee_lat), lng: Number(pe.tee_lng) };
+        zoom = 18;
+        return true;
+      }
+      if (pos.lat != null && pos.lng != null) {
+        center = { lat: Number(pos.lat), lng: Number(pos.lng) };
+        zoom = 18;
+        return true;
+      }
+      // Fall back to nearest mapped hole on the same course
+      for (let k = 0; k < holesCount; k++) {
+        const e = ensureEntry(k);
+        const p = (e.positions && e.positions[e.active]) || {};
+        if (e.tee_lat != null && e.tee_lng != null) {
+          center = { lat: Number(e.tee_lat), lng: Number(e.tee_lng) };
+          zoom = 17;
+          return true;
+        }
+        if (p.lat != null && p.lng != null) {
+          center = { lat: Number(p.lat), lng: Number(p.lng) };
+          zoom = 17;
+          return true;
+        }
+      }
+      return false;
+    };
+    const foundLocal = pickInitialCenter(holeIdx);
+
+    // Overlay element (stacked cleanly above existing course modal)
+    const old = document.getElementById("ll-dg-map-overlay");
+    if (old) old.remove();
+
+    const overlay = document.createElement("div");
+    overlay.id = "ll-dg-map-overlay";
+    overlay.style.cssText =
+      "position:fixed;inset:0;z-index:10050;background:rgba(5,9,18,0.82);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px";
+
+    overlay.innerHTML = `
+      <div style="width:min(960px,100%);max-height:94vh;background:var(--bg-card,#111827);border:1px solid var(--border,#273244);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,0.55)">
+        <div style="padding:12px 16px;border-bottom:1px solid var(--border,#273244);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong style="font-size:15px">🛰 Satellite Pin &amp; Tee Picker</strong>
+            <span class="badge badge-neutral" id="llm-hole-badge" style="font-size:11px">Hole ${holeIdx + 1}</span>
+            <span class="muted" id="llm-dist-badge" style="font-size:12px"></span>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button type="button" class="btn btn-ghost btn-sm" id="llm-prev">‹ Prev</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="llm-next">Next ›</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="llm-close">✕</button>
+          </div>
+        </div>
+
+        <div style="padding:8px 14px;border-bottom:1px solid var(--border-subtle,#1f2937);display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--surface-2,#0f172a)">
+          <div style="display:flex;gap:4px">
+            <button type="button" class="btn btn-sm" id="llm-mode-tee">🏁 Drop Tee</button>
+            <button type="button" class="btn btn-sm" id="llm-mode-pin">🎯 Drop Pin</button>
+          </div>
+          <div style="display:flex;gap:4px">
+            <button type="button" class="btn btn-ghost btn-sm" id="llm-layer-sat">Satellite</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="llm-layer-str">Street</button>
+          </div>
+          <form id="llm-search-form" style="display:flex;gap:5px;flex:1;min-width:190px">
+            <input id="llm-search-inp" placeholder="Search park/address or paste lat,lng…" style="flex:1;min-width:120px;padding:4px 8px;font-size:12px;border-radius:8px;border:1px solid var(--border,#334155);background:var(--bg-elevated,#1e293b);color:inherit" value="${foundLocal ? "" : courseName}" />
+            <button type="submit" class="btn btn-ghost btn-sm">Go</button>
+          </form>
+          <button type="button" class="btn btn-ghost btn-sm" id="llm-my-gps" title="Center on your GPS">📡 My GPS</button>
+        </div>
+
+        <div style="position:relative;flex:1;min-height:420px;background:#0b1220;overflow:hidden;user-select:none">
+          <canvas id="llm-canvas" style="width:100%;height:100%;display:block;cursor:crosshair"></canvas>
+          <div style="position:absolute;top:12px;right:12px;display:flex;flex-direction:column;gap:4px">
+            <button type="button" class="btn btn-sm" id="llm-zoom-in" style="width:32px;height:32px;padding:0;background:rgba(15,23,42,0.88);border:1px solid rgba(255,255,255,0.2)">+</button>
+            <button type="button" class="btn btn-sm" id="llm-zoom-out" style="width:32px;height:32px;padding:0;background:rgba(15,23,42,0.88);border:1px solid rgba(255,255,255,0.2)">−</button>
+          </div>
+          <div id="llm-status" style="position:absolute;left:12px;bottom:10px;background:rgba(10,15,28,0.8);color:#e2e8f0;padding:4px 10px;border-radius:8px;font-size:11px;pointer-events:none">
+            Drag to pan • Scroll to zoom • Click to drop marker
+          </div>
+          <div id="llm-offline" style="display:none;position:absolute;top:12px;left:12px;background:rgba(120,53,15,0.92);color:#fef3c7;padding:5px 10px;border-radius:8px;font-size:11.5px">
+            Map tiles unavailable (offline or blocked) — you can still paste <code>lat,lng</code> above.
+          </div>
+        </div>
+
+        <div style="padding:10px 16px;border-top:1px solid var(--border,#273244);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px">
+          <div id="llm-coords" class="muted" style="font-family:var(--mono,monospace);font-size:11.5px"></div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button type="button" class="btn btn-ghost btn-sm" id="llm-clear-hole">Clear Hole GPS</button>
+            <button type="button" class="btn btn-primary btn-sm" id="llm-done">✓ Apply &amp; Done</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+
+    const canvas = overlay.querySelector("#llm-canvas");
+    const ctx = canvas.getContext("2d");
+    const tileCache = new Map();
+    let tileErrors = 0;
+
+    function getTile(l, z, tx, ty) {
+      const maxIdx = Math.pow(2, z);
+      if (ty < 0 || ty >= maxIdx) return null;
+      const wx = ((tx % maxIdx) + maxIdx) % maxIdx;
+      const key = `${l}:${z}:${wx}:${ty}`;
+      const existing = tileCache.get(key);
+      if (existing) return existing;
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      const entry = { img, loaded: false, failed: false };
+      tileCache.set(key, entry);
+      img.onload = () => {
+        entry.loaded = true;
+        entry.failed = false;
+        const off = overlay.querySelector("#llm-offline");
+        if (off) off.style.display = "none";
+        draw();
+      };
+      img.onerror = () => {
+        entry.failed = true;
+        tileErrors += 1;
+        if (tileErrors >= 4) {
+          const off = overlay.querySelector("#llm-offline");
+          if (off) off.style.display = "block";
+        }
+      };
+      img.src = tileUrl(l, z, wx, ty);
+      return entry;
+    }
+
+    function updateUi() {
+      const pe = ensureEntry(holeIdx);
+      const pos = (pe.positions && pe.positions[pe.active]) || {};
+      overlay.querySelector("#llm-hole-badge").textContent = `Hole ${holeIdx + 1} • Pin ${pe.active}`;
+      const mt = overlay.querySelector("#llm-mode-tee");
+      const mp = overlay.querySelector("#llm-mode-pin");
+      mt.className = `btn btn-sm ${dropMode === "tee" ? "btn-primary" : "btn-ghost"}`;
+      mp.className = `btn btn-sm ${dropMode === "pin" ? "btn-primary" : "btn-ghost"}`;
+      mp.textContent = `🎯 Drop Pin ${pe.active}`;
+      overlay.querySelector("#llm-layer-sat").className = `btn btn-sm ${layer === "satellite" ? "btn-primary" : "btn-ghost"}`;
+      overlay.querySelector("#llm-layer-str").className = `btn btn-sm ${layer === "street" ? "btn-primary" : "btn-ghost"}`;
+      overlay.querySelector("#llm-prev").disabled = holeIdx <= 0;
+      overlay.querySelector("#llm-next").disabled = holeIdx >= holesCount - 1;
+
+      const tTxt = pe.tee_lat != null ? `${round6(pe.tee_lat)}, ${round6(pe.tee_lng)}` : "—";
+      const pTxt = pos.lat != null ? `${round6(pos.lat)}, ${round6(pos.lng)}` : "—";
+      overlay.querySelector("#llm-coords").textContent = `🏁 Tee: ${tTxt}   |   🎯 Pin ${pe.active}: ${pTxt}`;
+
+      let dBadge = "";
+      if (pe.tee_lat != null && pe.tee_lng != null && pos.lat != null && pos.lng != null) {
+        const m = haversineMeters(Number(pe.tee_lat), Number(pe.tee_lng), Number(pos.lat), Number(pos.lng));
+        const val = distUnit === "m" ? `${Math.round(m)} m` : `${Math.round(m * 3.28084)} ft`;
+        dBadge = `Tee → Pin: ${val}`;
+      }
+      overlay.querySelector("#llm-dist-badge").textContent = dBadge;
+    }
+
+    function drawMarker(x, y, fill, label, small) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, small ? 8 : 13, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.lineWidth = small ? 1.5 : 2.5;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = small ? "bold 9px system-ui,sans-serif" : "bold 10.5px system-ui,sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, x, y + 0.5);
+      ctx.restore();
+    }
+
+    function draw() {
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(100, Math.floor(rect.width));
+      const h = Math.max(100, Math.floor(rect.height));
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = "#0b1220";
+      ctx.fillRect(0, 0, w, h);
+
+      const cw = latLngToWorld(center.lat, center.lng, zoom);
+      const topLeftX = cw.x - w / 2;
+      const topLeftY = cw.y - h / 2;
+      const startTx = Math.floor(topLeftX / TILE_SIZE);
+      const endTx = Math.floor((topLeftX + w) / TILE_SIZE);
+      const startTy = Math.floor(topLeftY / TILE_SIZE);
+      const endTy = Math.floor((topLeftY + h) / TILE_SIZE);
+
+      for (let ty = startTy; ty <= endTy; ty++) {
+        for (let tx = startTx; tx <= endTx; tx++) {
+          const t = getTile(layer, zoom, tx, ty);
+          if (t && t.loaded) {
+            ctx.drawImage(t.img, Math.round(tx * TILE_SIZE - topLeftX), Math.round(ty * TILE_SIZE - topLeftY), TILE_SIZE, TILE_SIZE);
+          }
+        }
+      }
+
+      const toScreen = (lat, lng) => {
+        const wp = latLngToWorld(lat, lng, zoom);
+        return { x: wp.x - topLeftX, y: wp.y - topLeftY };
+      };
+
+      // Faint context markers for all other mapped holes
+      for (let i = 0; i < holesCount; i++) {
+        if (i === holeIdx) continue;
+        const e = ensureEntry(i);
+        const p = (e.positions && e.positions[e.active]) || {};
+        if (e.tee_lat != null && e.tee_lng != null) {
+          const s = toScreen(e.tee_lat, e.tee_lng);
+          drawMarker(s.x, s.y, "rgba(16,185,129,0.55)", `${i + 1}`, true);
+        }
+        if (p.lat != null && p.lng != null) {
+          const s = toScreen(p.lat, p.lng);
+          drawMarker(s.x, s.y, "rgba(239,68,68,0.55)", `${i + 1}`, true);
+        }
+      }
+
+      // Active hole line + Tee + Pin
+      const pe = ensureEntry(holeIdx);
+      const pos = (pe.positions && pe.positions[pe.active]) || {};
+      const hasTee = pe.tee_lat != null && pe.tee_lng != null;
+      const hasPin = pos.lat != null && pos.lng != null;
+      if (hasTee && hasPin) {
+        const ts = toScreen(pe.tee_lat, pe.tee_lng);
+        const ps = toScreen(pos.lat, pos.lng);
+        ctx.save();
+        ctx.beginPath();
+        ctx.setLineDash([7, 5]);
+        ctx.moveTo(ts.x, ts.y);
+        ctx.lineTo(ps.x, ps.y);
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.restore();
+
+        const m = haversineMeters(Number(pe.tee_lat), Number(pe.tee_lng), Number(pos.lat), Number(pos.lng));
+        const txt = distUnit === "m" ? `${Math.round(m)} m` : `${Math.round(m * 3.28084)} ft`;
+        const mx = (ts.x + ps.x) / 2;
+        const my = (ts.y + ps.y) / 2;
+        ctx.save();
+        ctx.font = "bold 11.5px system-ui,sans-serif";
+        const tw = ctx.measureText(txt).width + 12;
+        ctx.fillStyle = "rgba(10,15,28,0.88)";
+        ctx.fillRect(mx - tw / 2, my - 11, tw, 22);
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(mx - tw / 2, my - 11, tw, 22);
+        ctx.fillStyle = "#fef08a";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(txt, mx, my);
+        ctx.restore();
+      }
+      if (hasTee) {
+        const ts = toScreen(pe.tee_lat, pe.tee_lng);
+        drawMarker(ts.x, ts.y, "#10b981", "T", false);
+      }
+      if (hasPin) {
+        const ps = toScreen(pos.lat, pos.lng);
+        drawMarker(ps.x, ps.y, "#ef4444", String(pe.active || "P").slice(0, 2), false);
+      }
+    }
+
+    // Pan & click-to-drop handling
+    let dragging = false;
+    let moved = false;
+    let startX = 0, startY = 0, startWorld = null;
+
+    canvas.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      moved = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      startWorld = latLngToWorld(center.lat, center.lng, zoom);
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) moved = true;
+      center = worldToLatLng(startWorld.x - dx, startWorld.y - dy, zoom);
+      draw();
+    });
+    canvas.addEventListener("pointerup", (e) => {
+      if (!dragging) return;
+      dragging = false;
+      try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (!moved) {
+        const rect = canvas.getBoundingClientRect();
+        const cw = latLngToWorld(center.lat, center.lng, zoom);
+        const wx = cw.x - rect.width / 2 + (e.clientX - rect.left);
+        const wy = cw.y - rect.height / 2 + (e.clientY - rect.top);
+        const ll = worldToLatLng(wx, wy, zoom);
+        const pe = ensureEntry(holeIdx);
+        if (dropMode === "tee") {
+          pe.tee_lat = round6(ll.lat);
+          pe.tee_lng = round6(ll.lng);
+          toast(`Hole ${holeIdx + 1} Tee dropped (${pe.tee_lat}, ${pe.tee_lng})`);
+        } else {
+          pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), lat: round6(ll.lat), lng: round6(ll.lng) };
+          toast(`Hole ${holeIdx + 1} Pin ${pe.active} dropped (${round6(ll.lat)}, ${round6(ll.lng)})`);
+        }
+        updateUi();
+        draw();
+      }
+    });
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const dz = e.deltaY < 0 ? 1 : -1;
+      zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom + dz));
+      draw();
+    }, { passive: false });
+
+    const closeAll = () => {
+      overlay.remove();
+      window.removeEventListener("resize", draw);
+      if (onApply) onApply();
+    };
+    overlay.querySelector("#llm-close").onclick = closeAll;
+    overlay.querySelector("#llm-done").onclick = closeAll;
+    overlay.querySelector("#llm-mode-tee").onclick = () => { dropMode = "tee"; updateUi(); };
+    overlay.querySelector("#llm-mode-pin").onclick = () => { dropMode = "pin"; updateUi(); };
+    overlay.querySelector("#llm-layer-sat").onclick = () => { layer = "satellite"; tileErrors = 0; updateUi(); draw(); };
+    overlay.querySelector("#llm-layer-str").onclick = () => { layer = "street"; tileErrors = 0; updateUi(); draw(); };
+    overlay.querySelector("#llm-zoom-in").onclick = () => { zoom = Math.min(MAX_ZOOM, zoom + 1); draw(); };
+    overlay.querySelector("#llm-zoom-out").onclick = () => { zoom = Math.max(MIN_ZOOM, zoom - 1); draw(); };
+    overlay.querySelector("#llm-prev").onclick = () => {
+      holeIdx = Math.max(0, holeIdx - 1);
+      const pe = ensureEntry(holeIdx);
+      const p = (pe.positions && pe.positions[pe.active]) || {};
+      if (pe.tee_lat != null && pe.tee_lng != null) center = { lat: Number(pe.tee_lat), lng: Number(pe.tee_lng) };
+      else if (p.lat != null && p.lng != null) center = { lat: Number(p.lat), lng: Number(p.lng) };
+      updateUi(); draw();
+    };
+    overlay.querySelector("#llm-next").onclick = () => {
+      holeIdx = Math.min(holesCount - 1, holeIdx + 1);
+      const pe = ensureEntry(holeIdx);
+      const p = (pe.positions && pe.positions[pe.active]) || {};
+      if (pe.tee_lat != null && pe.tee_lng != null) center = { lat: Number(pe.tee_lat), lng: Number(pe.tee_lng) };
+      else if (p.lat != null && p.lng != null) center = { lat: Number(p.lat), lng: Number(p.lng) };
+      updateUi(); draw();
+    };
+    overlay.querySelector("#llm-clear-hole").onclick = () => {
+      const pe = ensureEntry(holeIdx);
+      pe.tee_lat = null;
+      pe.tee_lng = null;
+      if (pe.positions && pe.positions[pe.active]) {
+        pe.positions[pe.active].lat = null;
+        pe.positions[pe.active].lng = null;
+      }
+      updateUi(); draw();
+    };
+    overlay.querySelector("#llm-my-gps").onclick = () => {
+      if (!navigator.geolocation) { toast("Geolocation not supported.", true); return; }
+      toast("📡 Getting GPS location…");
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          center = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          zoom = 18;
+          draw();
+        },
+        (err) => toast(err.message || "Could not get GPS fix.", true),
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    };
+    overlay.querySelector("#llm-search-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const q = String(overlay.querySelector("#llm-search-inp").value || "").trim();
+      if (!q) return;
+      const llMatch = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+      if (llMatch) {
+        center = { lat: parseFloat(llMatch[1]), lng: parseFloat(llMatch[2]) };
+        zoom = 18;
+        draw();
+        return;
+      }
+      try {
+        toast(`Searching "${q}"…`);
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
+        const arr = await res.json();
+        if (Array.isArray(arr) && arr.length) {
+          center = { lat: parseFloat(arr[0].lat), lng: parseFloat(arr[0].lon) };
+          zoom = 17;
+          draw();
+        } else {
+          toast("Location not found — try pasting lat,lng directly.", true);
+        }
+      } catch (_) {
+        toast("Search unavailable offline — paste lat,lng directly.", true);
+      }
+    };
+
+    window.addEventListener("resize", draw);
+    updateUi();
+    requestAnimationFrame(draw);
+  }
+
+  const FLIGHT_COLORS = ["#38bdf8", "#a78bfa", "#34d399", "#fbbf24", "#f472b6", "#fb923c", "#2dd4bf", "#60a5fa"];
+
+  function fitPoints(points, width, height) {
+    if (!points.length) return { center: { lat: 39.8283, lng: -98.5795 }, zoom: 4 };
+    if (points.length === 1) return { center: { lat: points[0].lat, lng: points[0].lng }, zoom: 18 };
+    let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
+    points.forEach((p) => {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lng < minLng) minLng = p.lng;
+      if (p.lng > maxLng) maxLng = p.lng;
+    });
+    const pad = 76;
+    const availW = Math.max(120, width - pad * 2);
+    const availH = Math.max(120, height - pad * 2);
+    let chosenZoom = 18;
+    for (let z = 19; z >= MIN_ZOOM; z--) {
+      const a = latLngToWorld(maxLat, minLng, z);
+      const b = latLngToWorld(minLat, maxLng, z);
+      if (Math.abs(b.x - a.x) <= availW && Math.abs(b.y - a.y) <= availH) {
+        chosenZoom = z;
+        break;
+      }
+    }
+    return {
+      center: { lat: (minLat + maxLat) / 2, lng: (minLng + maxLng) / 2 },
+      zoom: chosenZoom,
+    };
+  }
+
+  function drawArrowLine(ctx, x1, y1, x2, y2, color, width, dashed) {
+    ctx.save();
+    ctx.beginPath();
+    if (dashed) ctx.setLineDash([7, 5]);
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width || 3;
+    ctx.lineCap = "round";
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    if (len > 28) {
+      const ax = x2 - Math.cos(ang) * 14;
+      const ay = y2 - Math.sin(ang) * 14;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(ax - 9 * Math.cos(ang - 0.52), ay - 9 * Math.sin(ang - 0.52));
+      ctx.lineTo(ax - 9 * Math.cos(ang + 0.52), ay - 9 * Math.sin(ang + 0.52));
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawDistPill(ctx, x, y, text, color) {
+    ctx.save();
+    ctx.font = "bold 10.5px system-ui,sans-serif";
+    const tw = ctx.measureText(text).width + 10;
+    ctx.fillStyle = "rgba(9,14,26,0.9)";
+    ctx.fillRect(x - tw / 2, y - 9, tw, 18);
+    ctx.strokeStyle = color || "#fde047";
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(x - tw / 2, y - 9, tw, 18);
+    ctx.fillStyle = "#f8fafc";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x, y + 0.5);
+    ctx.restore();
+  }
+
+  function _normalizeHoleEntry(coursePins, activePins, h) {
+    const hp = (coursePins && (coursePins[String(h)] || coursePins[h])) || null;
+    const pkeyOverride = activePins && (activePins[String(h)] || activePins[h]);
+    if (!hp || typeof hp !== "object") return { tee: null, pin: null, pinKey: pkeyOverride || "A", altPins: [] };
+    const tee = hp.tee_lat != null && hp.tee_lng != null && isFinite(Number(hp.tee_lat)) && isFinite(Number(hp.tee_lng))
+      ? { lat: Number(hp.tee_lat), lng: Number(hp.tee_lng) }
+      : null;
+    const pinsMap = (hp.pins && typeof hp.pins === "object")
+      ? hp.pins
+      : ((hp.positions && typeof hp.positions === "object") ? hp.positions : {});
+    const pinKeys = Object.keys(pinsMap);
+    const pkey = pkeyOverride || hp.active || pinKeys[0] || "A";
+    const posObj = pinsMap[pkey] || (pinKeys.length ? pinsMap[pinKeys[0]] : null) || {};
+    const pin = posObj && posObj.lat != null && posObj.lng != null && isFinite(Number(posObj.lat)) && isFinite(Number(posObj.lng))
+      ? { lat: Number(posObj.lat), lng: Number(posObj.lng) }
+      : null;
+    const altPins = [];
+    pinKeys.forEach((k) => {
+      if (k === pkey && pin) return;
+      const po = pinsMap[k];
+      if (po && po.lat != null && po.lng != null && isFinite(Number(po.lat)) && isFinite(Number(po.lng))) {
+        altPins.push({ key: k, lat: Number(po.lat), lng: Number(po.lng) });
+      }
+    });
+    return { tee, pin, pinKey: pkey, altPins };
+  }
+
+  function _collectShots(round, extraShots) {
+    let arr = [];
+    try { arr = typeof round.shot_log_json === "string" ? JSON.parse(round.shot_log_json || "[]") : (round.shot_log_json || []); } catch (_) {}
+    if (!Array.isArray(arr)) arr = [];
+    const out = arr.filter((s) => s && typeof s === "object").map((s) => ({ ...s }));
+    if (Array.isArray(extraShots)) {
+      extraShots.forEach((s) => { if (s && typeof s === "object") out.push({ ...s }); });
+    }
+    return out;
+  }
+
+  function _collectHoleNums(coursePins, allShots, minHoles) {
+    const set = new Set();
+    allShots.forEach((s) => { const n = Number(s && s.hole); if (n > 0) set.add(n); });
+    Object.keys(coursePins || {}).forEach((k) => { if (/^\d+$/.test(k) && Number(k) > 0) set.add(Number(k)); });
+    if (minHoles && Number(minHoles) > 0) {
+      for (let i = 1; i <= Number(minHoles); i++) set.add(i);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }
+
+  function _formatDist(meters, distUnit) {
+    return distUnit === "m" ? `${Math.round(meters)}m` : `${Math.round(meters * 3.28084)}ft`;
+  }
+
+  function _filterShots(allShots, f) {
+    return allShots
+      .map((s, idx) => ({ s, idx }))
+      .filter(({ s }) => {
+        if (f.hole > 0 && Number(s.hole) !== f.hole) return false;
+        if (f.disc && String(s.disc_name || "").trim() !== f.disc) return false;
+        if (f.lie && String(s.lie || "").trim() !== f.lie) return false;
+        if (f.player && String(s.player_name || "You").trim() !== f.player) return false;
+        return true;
+      });
+  }
+
+  function _drawCanvasScene(ctx, canvas, state, tileCache, getTile, opts) {
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(120, Math.floor(rect.width || opts.fallbackW || 620));
+    const h = Math.max(120, Math.floor(rect.height || opts.fallbackH || 340));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#0b1220";
+    ctx.fillRect(0, 0, w, h);
+
+    const cw = latLngToWorld(state.center.lat, state.center.lng, state.zoom);
+    const lx = cw.x - w / 2;
+    const ly = cw.y - h / 2;
+    for (let ty = Math.floor(ly / TILE_SIZE); ty <= Math.floor((ly + h) / TILE_SIZE); ty++) {
+      for (let tx = Math.floor(lx / TILE_SIZE); tx <= Math.floor((lx + w) / TILE_SIZE); tx++) {
+        const t = getTile(state.layer, state.zoom, tx, ty);
+        if (t && t.loaded) ctx.drawImage(t.img, Math.round(tx * TILE_SIZE - lx), Math.round(ty * TILE_SIZE - ly), TILE_SIZE, TILE_SIZE);
+      }
+    }
+    const toSc = (lat, lng) => {
+      const wp = latLngToWorld(lat, lng, state.zoom);
+      return { x: wp.x - lx, y: wp.y - ly };
+    };
+    const drawDot = (x, y, fill, lbl, rad, ring) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.lineWidth = ring ? 2.6 : 2;
+      ctx.strokeStyle = ring || "#fff";
+      ctx.stroke();
+      ctx.fillStyle = "#fff";
+      ctx.font = `bold ${rad >= 11 ? 9.5 : 8}px system-ui,sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(lbl), x, y + 0.5);
+      ctx.restore();
+    };
+
+    const hits = [];
+    const hList = state.filterHole > 0 ? [state.filterHole] : state.holeNums;
+    const filteredPairs = _filterShots(state.allShots, {
+      hole: state.filterHole,
+      disc: state.filterDisc,
+      lie: state.filterLie,
+      player: state.filterPlayer,
+    });
+
+    hList.forEach((hn) => {
+      const col = FLIGHT_COLORS[(hn - 1) % FLIGHT_COLORS.length];
+      const tp = _normalizeHoleEntry(state.coursePins, state.activePins, hn);
+
+      // Dashed Tee -> Pin line
+      if (state.showLine && tp.tee && tp.pin) {
+        const a = toSc(tp.tee.lat, tp.tee.lng);
+        const b = toSc(tp.pin.lat, tp.pin.lng);
+        drawArrowLine(ctx, a.x, a.y, b.x, b.y, "rgba(255,255,255,0.42)", 2, true);
+        if (state.showDist && state.filterHole > 0) {
+          const hm = haversineMeters(tp.tee.lat, tp.tee.lng, tp.pin.lat, tp.pin.lng);
+          if (hm >= 4) drawDistPill(ctx, (a.x + b.x) / 2, (a.y + b.y) / 2 - 12, `Hole ${_formatDist(hm, state.distUnit)}`, "#0f172a");
+        }
+      }
+
+      // Shot flight paths & dots
+      if (state.showShots) {
+        const hShots = filteredPairs.filter(({ s }) => Number(s.hole) === hn && s.lat != null && s.lng != null);
+        // Group by player so collab rounds connect each player's shots cleanly
+        const byPlayer = new Map();
+        hShots.forEach((pair) => {
+          const pk = String(pair.s.player_name || "You");
+          if (!byPlayer.has(pk)) byPlayer.set(pk, []);
+          byPlayer.get(pk).push(pair);
+        });
+        const pKeys = Array.from(byPlayer.keys());
+        pKeys.forEach((pk, pIdx) => {
+          const pCol = pKeys.length > 1 ? FLIGHT_COLORS[(pIdx * 3) % FLIGHT_COLORS.length] : col;
+          let prevPt = tp.tee;
+          byPlayer.get(pk).forEach(({ s, idx }) => {
+            const curPt = { lat: Number(s.lat), lng: Number(s.lng) };
+            const curSc = toSc(curPt.lat, curPt.lng);
+            if (prevPt && !s.is_mulligan) {
+              const pSc = toSc(prevPt.lat, prevPt.lng);
+              const isHi = state.highlightIdx === idx;
+              drawArrowLine(ctx, pSc.x, pSc.y, curSc.x, curSc.y, pCol, isHi ? 5 : 3.2, false);
+              if (state.showDist) {
+                const m = haversineMeters(prevPt.lat, prevPt.lng, curPt.lat, curPt.lng);
+                if (m >= 4) drawDistPill(ctx, (pSc.x + curSc.x) / 2, (pSc.y + curSc.y) / 2, _formatDist(m, state.distUnit), pCol);
+              }
+            }
+            const isHi = state.highlightIdx === idx;
+            const rad = isHi ? 12 : 9.5;
+            drawDot(curSc.x, curSc.y, isHi ? "#fde047" : pCol, String(s.stroke || 1), rad, isHi ? "#0f172a" : "#fff");
+            hits.push({ kind: "shot", x: curSc.x, y: curSc.y, r: rad + 6, shot: s, idx, hole: hn });
+            if (!s.is_mulligan) prevPt = curPt;
+          });
+        });
+      }
+
+      // Alternate / inactive Pins
+      if (state.showAllPins && tp.altPins.length) {
+        tp.altPins.forEach((ap) => {
+          const ps = toSc(ap.lat, ap.lng);
+          drawDot(ps.x, ps.y, "#a855f7", ap.key, 9, "#e9d5ff");
+          hits.push({ kind: "pin", x: ps.x, y: ps.y, r: 14, hole: hn, pinKey: ap.key, active: false, lat: ap.lat, lng: ap.lng });
+        });
+      }
+
+      // Tee marker
+      if (state.showTees && tp.tee) {
+        const a = toSc(tp.tee.lat, tp.tee.lng);
+        const teeLbl = state.filterHole === 0 && hList.length > 1 ? String(hn) : "T";
+        drawDot(a.x, a.y, "#10b981", teeLbl, 10.5);
+        hits.push({ kind: "tee", x: a.x, y: a.y, r: 16, hole: hn, lat: tp.tee.lat, lng: tp.tee.lng });
+      }
+
+      // Active Pin marker
+      if (state.showPins && tp.pin) {
+        const b = toSc(tp.pin.lat, tp.pin.lng);
+        drawDot(b.x, b.y, "#ef4444", tp.pinKey, 10.5);
+        hits.push({ kind: "pin", x: b.x, y: b.y, r: 16, hole: hn, pinKey: tp.pinKey, active: true, lat: tp.pin.lat, lng: tp.pin.lng });
+      }
+    });
+
+    // Live GPS user dot (for live round / collab room GPS tab)
+    if (state.showUser && state.userPos && state.userPos.lat != null && state.userPos.lng != null) {
+      const up = toSc(Number(state.userPos.lat), Number(state.userPos.lng));
+      if (state.filterHole > 0) {
+        const tp = _normalizeHoleEntry(state.coursePins, state.activePins, state.filterHole);
+        if (tp.pin && state.showLine) {
+          const bp = toSc(tp.pin.lat, tp.pin.lng);
+          drawArrowLine(ctx, up.x, up.y, bp.x, bp.y, "rgba(56,189,248,0.85)", 2, true);
+          if (state.showDist) {
+            const um = haversineMeters(Number(state.userPos.lat), Number(state.userPos.lng), tp.pin.lat, tp.pin.lng);
+            if (um >= 2) drawDistPill(ctx, (up.x + bp.x) / 2, (up.y + bp.y) / 2, `You → ${_formatDist(um, state.distUnit)}`, "#0284c7");
+          }
+        }
+      }
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(up.x, up.y, 16, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(56,189,248,0.25)";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(up.x, up.y, 7.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#38bdf8";
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = "#fff";
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    return hits;
+  }
+
+  function _formatHitInfo(hit, distUnit) {
+    if (!hit) return "";
+    if (hit.kind === "tee") {
+      return `<strong>🟢 Hole ${hit.hole} Tee</strong> • <span style="opacity:.8">${round6(hit.lat)}, ${round6(hit.lng)}</span>`;
+    }
+    if (hit.kind === "pin") {
+      return `<strong>${hit.active ? "🔴" : "🟣"} Hole ${hit.hole} Pin ${hit.pinKey}${hit.active ? " (Active)" : " (Alt)"}</strong> • <span style="opacity:.8">${round6(hit.lat)}, ${round6(hit.lng)}</span>`;
+    }
+    const s = hit.shot || {};
+    const dStr = Number(s.dist_ft || 0) > 0
+      ? (distUnit === "m" ? `${Math.round(Number(s.dist_ft) / 3.28084)} m` : `${s.dist_ft} ft`)
+      : "";
+    const parts = [
+      `<strong>H${s.hole} #${s.stroke || 1} • ${String(s.lie || "Shot")}</strong>`,
+      s.player_name ? `👤 ${s.player_name}` : "",
+      s.disc_name ? `🥏 ${s.disc_name}` : "",
+      dStr ? `📏 ${dStr}` : "",
+      s.tag ? `🏷 ${s.tag}` : "",
+    ].filter(Boolean);
+    return parts.join(" • ");
+  }
+
+  function _buildFilterBarHtml(meta, state, prefix) {
+    const toggleBtn = (key, label, active) =>
+      `<button type="button" data-${prefix}-tog="${key}" style="padding:3px 8px;border-radius:999px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid ${active ? "#38bdf8" : "rgba(148,163,184,0.32)"};background:${active ? "rgba(56,189,248,0.2)" : "transparent"};color:${active ? "#e0f2fe" : "inherit"};white-space:nowrap">${label}</button>`;
+    const hasSelects = meta.discs.length > 0 || meta.lies.length > 0 || meta.players.length > 1;
+    return `
+      <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+        ${toggleBtn("showShots", `🎯 Shots (${state.allShots.length})`, state.showShots)}
+        ${toggleBtn("showTees", "🟢 Tees", state.showTees)}
+        ${toggleBtn("showPins", "🔴 Pins", state.showPins)}
+        ${meta.hasAltPins ? toggleBtn("showAllPins", "🟣 All Pins", state.showAllPins) : ""}
+        ${toggleBtn("showLine", "┄ Line", state.showLine)}
+        ${toggleBtn("showDist", "📏 Dist", state.showDist)}
+        ${state.userPos ? toggleBtn("showUser", "📍 You", state.showUser) : ""}
+      </div>
+      ${hasSelects ? `<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:5px">
+        ${meta.players.length > 1 ? `<select data-${prefix}-sel="filterPlayer" style="padding:3px 7px;border-radius:8px;font-size:11px;border:1px solid var(--border,#334155);background:var(--surface,#0f172a);color:var(--text,#f8fafc)">
+          <option value="">All Players (${meta.players.length})</option>
+          ${meta.players.map((p) => `<option value="${String(p).replace(/"/g, "&quot;")}" ${state.filterPlayer === p ? "selected" : ""}>${p}</option>`).join("")}
+        </select>` : ""}
+        ${meta.discs.length > 0 ? `<select data-${prefix}-sel="filterDisc" style="padding:3px 7px;border-radius:8px;font-size:11px;border:1px solid var(--border,#334155);background:var(--surface,#0f172a);color:var(--text,#f8fafc)">
+          <option value="">All Discs (${meta.discs.length})</option>
+          ${meta.discs.map((d) => `<option value="${String(d).replace(/"/g, "&quot;")}" ${state.filterDisc === d ? "selected" : ""}>${d}</option>`).join("")}
+        </select>` : ""}
+        ${meta.lies.length > 0 ? `<select data-${prefix}-sel="filterLie" style="padding:3px 7px;border-radius:8px;font-size:11px;border:1px solid var(--border,#334155);background:var(--surface,#0f172a);color:var(--text,#f8fafc)">
+          <option value="">All Lies (${meta.lies.length})</option>
+          ${meta.lies.map((l) => `<option value="${String(l).replace(/"/g, "&quot;")}" ${state.filterLie === l ? "selected" : ""}>${l}</option>`).join("")}
+        </select>` : ""}
+      </div>` : ""}
+    `;
+  }
+
+  function _extractMeta(state) {
+    const discs = Array.from(new Set(state.allShots.map((s) => String(s.disc_name || "").trim()).filter(Boolean))).sort();
+    const lies = Array.from(new Set(state.allShots.map((s) => String(s.lie || "").trim()).filter(Boolean))).sort();
+    const players = Array.from(new Set(state.allShots.map((s) => String(s.player_name || "You").trim()).filter(Boolean))).sort();
+    let hasAltPins = false;
+    state.holeNums.forEach((h) => {
+      if (_normalizeHoleEntry(state.coursePins, state.activePins, h).altPins.length > 0) hasAltPins = true;
+    });
+    return { discs, lies, players, hasAltPins };
+  }
+
+  function openShotMap(opts) {
+    const round = opts.round || {};
+    const distUnit = String(opts.distUnit || "ft").toLowerCase() === "m" ? "m" : "ft";
+    const coursePins = opts.coursePins || {};
+    let activePins = {};
+    try { activePins = typeof round.active_pins_json === "string" ? JSON.parse(round.active_pins_json || "{}") : (round.active_pins_json || {}); } catch (_) {}
+    const allShots = _collectShots(round, opts.extraShots);
+    const holeNums = _collectHoleNums(coursePins, allShots, round.holes_count);
+
+    const state = {
+      coursePins,
+      activePins,
+      allShots,
+      holeNums,
+      distUnit,
+      filterHole: opts.hole ? Number(opts.hole) : 0,
+      filterDisc: "",
+      filterLie: "",
+      filterPlayer: "",
+      showShots: allShots.length > 0,
+      showTees: true,
+      showPins: true,
+      showAllPins: false,
+      showLine: true,
+      showDist: true,
+      showUser: Boolean(opts.userPos),
+      userPos: opts.userPos || null,
+      layer: "satellite",
+      highlightIdx: -1,
+      center: { lat: 39.8283, lng: -98.5795 },
+      zoom: 16,
+    };
+    const meta = _extractMeta(state);
+    const isNarrow = window.innerWidth < 720;
+
+    const old = document.getElementById("ll-dg-shotmap-overlay");
+    if (old) old.remove();
+
+    const overlay = document.createElement("div");
+    overlay.id = "ll-dg-shotmap-overlay";
+    overlay.style.cssText =
+      "position:fixed;inset:0;z-index:10060;background:rgba(5,9,18,0.86);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:" + (isNarrow ? "6px" : "16px");
+
+    overlay.innerHTML = `
+      <div style="width:min(1100px,100%);height:${isNarrow ? "96dvh" : "min(780px,92vh)"};background:var(--bg-card,#111827);border:1px solid var(--border,#273244);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,0.55)">
+        <div style="padding:10px 14px;border-bottom:1px solid var(--border,#273244);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div style="min-width:0">
+            <strong style="font-size:14.5px">🛰 GPS Map — Shots, Tees &amp; Pins</strong>
+            <span class="muted" style="font-size:11.5px;margin-left:6px">${String(round.course_name || "Round")} • ${String(round.date || "")}</span>
+          </div>
+          <div style="display:flex;gap:5px;align-items:center">
+            <button type="button" class="btn btn-sm btn-primary" id="llsm-sat">Satellite</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="llsm-str">Street</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="llsm-fit">Fit</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="llsm-close">✕</button>
+          </div>
+        </div>
+        <div style="padding:7px 12px;border-bottom:1px solid var(--border-subtle,#1f2937);background:var(--surface-2,#0f172a);display:flex;flex-direction:column;gap:6px">
+          <div style="display:flex;gap:4px;overflow-x:auto;padding-bottom:2px" id="llsm-hole-bar">
+            <button type="button" class="btn btn-sm ${state.filterHole === 0 ? "btn-primary" : "btn-ghost"}" style="white-space:nowrap;flex-shrink:0" data-llsm-h="0">All (${holeNums.length})</button>
+            ${holeNums.map((h) => `<button type="button" class="btn btn-sm ${state.filterHole === h ? "btn-primary" : "btn-ghost"}" style="white-space:nowrap;flex-shrink:0" data-llsm-h="${h}">H${h}</button>`).join("")}
+          </div>
+          <div id="llsm-filter-bar">${_buildFilterBarHtml(meta, state, "llsm")}</div>
+        </div>
+        <div style="flex:1;display:grid;${isNarrow ? "grid-template-rows:56% 44%;grid-template-columns:1fr" : "grid-template-columns:1fr 275px"};min-height:0">
+          <div style="position:relative;background:#0b1220;overflow:hidden;min-height:220px">
+            <canvas id="llsm-canvas" style="width:100%;height:100%;display:block;cursor:grab;touch-action:none"></canvas>
+            <div style="position:absolute;top:10px;right:10px;display:flex;flex-direction:column;gap:4px">
+              <button type="button" class="btn btn-sm" id="llsm-zi" style="width:32px;height:32px;padding:0;background:rgba(15,23,42,0.88);border:1px solid rgba(255,255,255,0.2);color:#fff">+</button>
+              <button type="button" class="btn btn-sm" id="llsm-zo" style="width:32px;height:32px;padding:0;background:rgba(15,23,42,0.88);border:1px solid rgba(255,255,255,0.2);color:#fff">−</button>
+            </div>
+            <div id="llsm-info" style="position:absolute;left:10px;right:52px;bottom:10px;background:rgba(10,15,28,0.88);color:#e2e8f0;padding:5px 10px;border-radius:8px;font-size:11px;display:none"></div>
+          </div>
+          <div style="${isNarrow ? "border-top" : "border-left"}:1px solid var(--border,#273244);overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:6px;background:var(--bg-elevated,#0f172a)" id="llsm-side"></div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    const canvas = overlay.querySelector("#llsm-canvas");
+    const infoEl = overlay.querySelector("#llsm-info");
+    const ctx = canvas.getContext("2d");
+    const tileCache = new Map();
+    let lastHits = [];
+
+    function getVisiblePoints() {
+      const pts = [];
+      const hList = state.filterHole > 0 ? [state.filterHole] : state.holeNums;
+      hList.forEach((h) => {
+        const tp = _normalizeHoleEntry(state.coursePins, state.activePins, h);
+        if (state.showTees && tp.tee) pts.push(tp.tee);
+        if (state.showPins && tp.pin) pts.push(tp.pin);
+        if (state.showAllPins) tp.altPins.forEach((ap) => pts.push({ lat: ap.lat, lng: ap.lng }));
+      });
+      if (state.showShots) {
+        _filterShots(state.allShots, { hole: state.filterHole, disc: state.filterDisc, lie: state.filterLie, player: state.filterPlayer }).forEach(({ s }) => {
+          if (s.lat != null && s.lng != null) pts.push({ lat: Number(s.lat), lng: Number(s.lng) });
+        });
+      }
+      if (state.showUser && state.userPos && state.userPos.lat != null) pts.push({ lat: Number(state.userPos.lat), lng: Number(state.userPos.lng) });
+      return pts;
+    }
+
+    function refit() {
+      const rect = canvas.getBoundingClientRect();
+      const fitted = fitPoints(getVisiblePoints(), rect.width || 700, rect.height || 440);
+      state.center = fitted.center;
+      state.zoom = fitted.zoom;
+    }
+
+    function getTile(l, z, tx, ty) {
+      const maxIdx = Math.pow(2, z);
+      if (ty < 0 || ty >= maxIdx) return null;
+      const wx = ((tx % maxIdx) + maxIdx) % maxIdx;
+      const key = `${l}:${z}:${wx}:${ty}`;
+      if (tileCache.has(key)) return tileCache.get(key);
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      const e = { img, loaded: false };
+      tileCache.set(key, e);
+      img.onload = () => { e.loaded = true; draw(); };
+      img.src = tileUrl(l, z, wx, ty);
+      return e;
+    }
+
+    function draw() {
+      lastHits = _drawCanvasScene(ctx, canvas, state, tileCache, getTile, { fallbackW: 700, fallbackH: 440 });
+    }
+
+    function renderFilterBar() {
+      const fb = overlay.querySelector("#llsm-filter-bar");
+      if (!fb) return;
+      fb.innerHTML = _buildFilterBarHtml(meta, state, "llsm");
+      fb.querySelectorAll("[data-llsm-tog]").forEach((b) => {
+        b.onclick = () => {
+          const k = b.dataset.llsmTog;
+          state[k] = !state[k];
+          renderFilterBar();
+          renderSidebar();
+          draw();
+        };
+      });
+      fb.querySelectorAll("[data-llsm-sel]").forEach((sel) => {
+        sel.onchange = () => {
+          state[sel.dataset.llsmSel] = sel.value;
+          state.highlightIdx = -1;
+          renderSidebar();
+          refit();
+          draw();
+        };
+      });
+    }
+
+    function renderSidebar() {
+      const side = overlay.querySelector("#llsm-side");
+      const vis = _filterShots(state.allShots, { hole: state.filterHole, disc: state.filterDisc, lie: state.filterLie, player: state.filterPlayer });
+      const pinCards = [];
+      if (state.showTees || state.showPins || state.showAllPins) {
+        (state.filterHole > 0 ? [state.filterHole] : state.holeNums).forEach((h) => {
+          const tp = _normalizeHoleEntry(state.coursePins, state.activePins, h);
+          if ((state.showTees && tp.tee) || (state.showPins && tp.pin) || (state.showAllPins && tp.altPins.length)) {
+            pinCards.push({ h, tp });
+          }
+        });
+      }
+      let html = "";
+      if (state.showShots) {
+        html += `<div class="muted" style="font-size:11px;font-weight:700;padding:0 2px">${vis.length} Shot(s) — tap to focus</div>`;
+        html += vis.length ? vis.map(({ s, idx }) => {
+          const hCol = FLIGHT_COLORS[(Number(s.hole || 1) - 1) % FLIGHT_COLORS.length];
+          const hasGps = s.lat != null && s.lng != null;
+          const dStr = Number(s.dist_ft || 0) > 0 ? (distUnit === "m" ? `${Math.round(Number(s.dist_ft) / 3.28084)} m` : `${s.dist_ft} ft`) : "";
+          const isMiss = !s.is_mulligan && !s.ignore_missing && Number(s.stroke || 1) === 1 && hasGps && !(Number(s.dist_ft) > 0);
+          return `<button type="button" data-llsm-shot="${idx}" style="text-align:left;padding:7px 9px;border-radius:9px;border:1px solid ${state.highlightIdx === idx ? hCol : "var(--border-subtle,#1f2937)"};background:${state.highlightIdx === idx ? "rgba(56,189,248,0.14)" : "var(--surface-2,#111827)"};color:inherit;cursor:pointer;display:flex;flex-direction:column;gap:2px;font-size:11.5px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <strong><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${hCol};margin-right:5px"></span>H${s.hole} #${s.stroke || 1} • ${String(s.lie || "Shot")}</strong>
+              <span style="font-weight:700;color:${dStr ? "#fde047" : "#94a3b8"}">${dStr || (hasGps ? "GPS" : "—")}</span>
+            </div>
+            <div class="muted" style="font-size:10.5px">${s.player_name ? `👤 ${s.player_name} • ` : ""}${s.disc_name ? `🥏 ${s.disc_name}` : "No disc"}${s.tag ? ` • ${s.tag}` : ""}${isMiss ? " • ⚠ No tee dist" : ""}</div>
+          </button>`;
+        }).join("") : `<div class="muted" style="font-size:11.5px;padding:4px 2px">No shots match current filters.</div>`;
+      }
+      if (pinCards.length) {
+        html += `<div class="muted" style="font-size:11px;font-weight:700;padding:6px 2px 0">Tees &amp; Pins (${pinCards.length} hole${pinCards.length === 1 ? "" : "s"})</div>`;
+        html += pinCards.map(({ h, tp }) => {
+          const hm = (tp.tee && tp.pin) ? haversineMeters(tp.tee.lat, tp.tee.lng, tp.pin.lat, tp.pin.lng) : 0;
+          return `<button type="button" data-llsm-jump-h="${h}" style="text-align:left;padding:6px 9px;border-radius:9px;border:1px solid var(--border-subtle,#1f2937);background:var(--surface-2,#111827);color:inherit;cursor:pointer;font-size:11px">
+            <strong>H${h}</strong> ${tp.tee ? "🟢 Tee" : "⚪ No Tee"} • ${tp.pin ? `🔴 Pin ${tp.pinKey}` : "⚪ No Pin"}${hm ? ` • <strong>${_formatDist(hm, distUnit)}</strong>` : ""}${tp.altPins.length ? ` • +${tp.altPins.length} alt` : ""}
+          </button>`;
+        }).join("");
+      }
+      side.innerHTML = html || `<div class="muted" style="font-size:12px;padding:12px">Enable a layer filter above to inspect map items.</div>`;
+      side.querySelectorAll("[data-llsm-shot]").forEach((b) => {
+        b.onclick = () => {
+          state.highlightIdx = Number(b.dataset.llsmShot);
+          const sh = state.allShots[state.highlightIdx];
+          if (sh && sh.lat != null && sh.lng != null) {
+            state.center = { lat: Number(sh.lat), lng: Number(sh.lng) };
+            state.zoom = Math.max(state.zoom, 18);
+            infoEl.innerHTML = _formatHitInfo({ kind: "shot", shot: sh }, distUnit);
+            infoEl.style.display = "block";
+          }
+          renderSidebar();
+          draw();
+        };
+      });
+      side.querySelectorAll("[data-llsm-jump-h]").forEach((b) => {
+        b.onclick = () => {
+          state.filterHole = Number(b.dataset.llsmJumpH);
+          overlay.querySelectorAll("[data-llsm-h]").forEach((x) => { x.className = `btn btn-sm ${Number(x.dataset.llsmH) === state.filterHole ? "btn-primary" : "btn-ghost"}`; });
+          refit(); renderSidebar(); draw();
+        };
+      });
+    }
+
+    let dragging = false, moved = false, sx = 0, sy = 0, sw = null;
+    canvas.addEventListener("pointerdown", (e) => { dragging = true; moved = false; sx = e.clientX; sy = e.clientY; sw = latLngToWorld(state.center.lat, state.center.lng, state.zoom); canvas.style.cursor = "grabbing"; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      if (Math.hypot(e.clientX - sx, e.clientY - sy) > 5) moved = true;
+      state.center = worldToLatLng(sw.x - (e.clientX - sx), sw.y - (e.clientY - sy), state.zoom);
+      draw();
+    });
+    canvas.addEventListener("pointerup", (e) => {
+      dragging = false;
+      canvas.style.cursor = "grab";
+      if (!moved) {
+        const rect = canvas.getBoundingClientRect();
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const hit = [...lastHits].reverse().find((ht) => Math.hypot(px - ht.x, py - ht.y) <= ht.r);
+        if (hit) {
+          if (hit.kind === "shot") state.highlightIdx = hit.idx;
+          infoEl.innerHTML = _formatHitInfo(hit, distUnit);
+          infoEl.style.display = "block";
+          renderSidebar(); draw();
+        } else {
+          infoEl.style.display = "none";
+        }
+      }
+    });
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); state.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, state.zoom + (e.deltaY < 0 ? 1 : -1))); draw(); }, { passive: false });
+
+    overlay.querySelector("#llsm-close").onclick = () => { overlay.remove(); window.removeEventListener("resize", draw); };
+    overlay.querySelector("#llsm-sat").onclick = () => { state.layer = "satellite"; overlay.querySelector("#llsm-sat").className = "btn btn-sm btn-primary"; overlay.querySelector("#llsm-str").className = "btn btn-sm btn-ghost"; draw(); };
+    overlay.querySelector("#llsm-str").onclick = () => { state.layer = "street"; overlay.querySelector("#llsm-str").className = "btn btn-sm btn-primary"; overlay.querySelector("#llsm-sat").className = "btn btn-sm btn-ghost"; draw(); };
+    overlay.querySelector("#llsm-fit").onclick = () => { refit(); draw(); };
+    overlay.querySelector("#llsm-zi").onclick = () => { state.zoom = Math.min(MAX_ZOOM, state.zoom + 1); draw(); };
+    overlay.querySelector("#llsm-zo").onclick = () => { state.zoom = Math.max(MIN_ZOOM, state.zoom - 1); draw(); };
+    overlay.querySelectorAll("[data-llsm-h]").forEach((b) => {
+      b.onclick = () => {
+        state.filterHole = Number(b.dataset.llsmH);
+        state.highlightIdx = -1;
+        infoEl.style.display = "none";
+        overlay.querySelectorAll("[data-llsm-h]").forEach((x) => { x.className = `btn btn-sm ${Number(x.dataset.llsmH) === state.filterHole ? "btn-primary" : "btn-ghost"}`; });
+        refit(); renderSidebar(); draw();
+      };
+    });
+
+    window.addEventListener("resize", draw);
+    renderFilterBar();
+    renderSidebar();
+    requestAnimationFrame(() => { refit(); draw(); });
+  }
+
+  function mountShotMap(containerEl, opts) {
+    if (!containerEl) return null;
+    let round = opts.round || {};
+    let distUnit = String(opts.distUnit || "ft").toLowerCase() === "m" ? "m" : "ft";
+    let coursePins = opts.coursePins || {};
+    const height = Math.max(220, Number(opts.height || 340));
+    let activePins = {};
+    try { activePins = typeof round.active_pins_json === "string" ? JSON.parse(round.active_pins_json || "{}") : (round.active_pins_json || {}); } catch (_) {}
+    const allShots = _collectShots(round, opts.extraShots);
+    const holeNums = _collectHoleNums(coursePins, allShots, round.holes_count);
+
+    const state = {
+      coursePins,
+      activePins,
+      allShots,
+      holeNums,
+      distUnit,
+      filterHole: opts.hole ? Number(opts.hole) : 0,
+      filterDisc: "",
+      filterLie: "",
+      filterPlayer: "",
+      showShots: allShots.length > 0 || Boolean(opts.defaultShowShots),
+      showTees: true,
+      showPins: true,
+      showAllPins: Boolean(opts.showAllPins),
+      showLine: true,
+      showDist: true,
+      showUser: Boolean(opts.userPos),
+      userPos: opts.userPos || null,
+      layer: "satellite",
+      highlightIdx: -1,
+      center: { lat: 39.8283, lng: -98.5795 },
+      zoom: 16,
+    };
+    const meta = _extractMeta(state);
+
+    containerEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+        <div style="display:flex;gap:4px;overflow-x:auto;max-width:100%;padding-bottom:2px" class="msh-hole-bar">
+          <button type="button" class="btn btn-sm ${state.filterHole === 0 ? "btn-primary" : "btn-ghost"}" data-msh-h="0" style="padding:2px 8px;min-height:26px;font-size:11px;white-space:nowrap;flex-shrink:0">All (${holeNums.length})</button>
+          ${holeNums.map((h) => `<button type="button" class="btn btn-sm ${state.filterHole === h ? "btn-primary" : "btn-ghost"}" data-msh-h="${h}" style="padding:2px 7px;min-height:26px;font-size:11px;white-space:nowrap;flex-shrink:0">H${h}</button>`).join("")}
+        </div>
+        <div style="display:flex;gap:4px;flex-shrink:0">
+          <button type="button" class="btn btn-sm btn-primary" data-msh-lay="satellite" style="padding:2px 8px;min-height:26px;font-size:11px">Sat</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-msh-lay="street" style="padding:2px 8px;min-height:26px;font-size:11px">Map</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-msh-fit="1" style="padding:2px 7px;min-height:26px;font-size:11px">Fit</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-msh-full="1" style="padding:2px 8px;min-height:26px;font-size:11px">⤢ Full</button>
+        </div>
+      </div>
+      <div class="msh-filter-bar" style="margin-bottom:7px">${_buildFilterBarHtml(meta, state, "msh")}</div>
+      <div style="position:relative;height:${height}px;border-radius:10px;overflow:hidden;border:1px solid var(--border,#273244);background:#0b1220">
+        <canvas class="msh-canvas" style="width:100%;height:100%;display:block;cursor:grab;touch-action:none"></canvas>
+        <div style="position:absolute;top:8px;right:8px;display:flex;flex-direction:column;gap:3px">
+          <button type="button" class="btn btn-sm" data-msh-zi="1" style="width:28px;height:28px;padding:0;background:rgba(15,23,42,0.86);border:1px solid rgba(255,255,255,0.2);color:#fff">+</button>
+          <button type="button" class="btn btn-sm" data-msh-zo="1" style="width:28px;height:28px;padding:0;background:rgba(15,23,42,0.86);border:1px solid rgba(255,255,255,0.2);color:#fff">−</button>
+        </div>
+        <div class="msh-info" style="position:absolute;left:8px;right:44px;bottom:8px;background:rgba(10,15,28,0.86);color:#e2e8f0;padding:4px 9px;border-radius:7px;font-size:10.5px;pointer-events:none">
+          🟢 Tee • 🔴 Pin • Tap marker for details • Drag to pan
+        </div>
+      </div>
+    `;
+    const canvas = containerEl.querySelector(".msh-canvas");
+    const infoEl = containerEl.querySelector(".msh-info");
+    const ctx = canvas.getContext("2d");
+    const tileCache = new Map();
+    let lastHits = [];
+
+    const getPts = () => {
+      const pts = [];
+      (state.filterHole > 0 ? [state.filterHole] : state.holeNums).forEach((h) => {
+        const tp = _normalizeHoleEntry(state.coursePins, state.activePins, h);
+        if (state.showTees && tp.tee) pts.push(tp.tee);
+        if (state.showPins && tp.pin) pts.push(tp.pin);
+        if (state.showAllPins) tp.altPins.forEach((ap) => pts.push({ lat: ap.lat, lng: ap.lng }));
+      });
+      if (state.showShots) {
+        _filterShots(state.allShots, { hole: state.filterHole, disc: state.filterDisc, lie: state.filterLie, player: state.filterPlayer }).forEach(({ s }) => {
+          if (s.lat != null && s.lng != null) pts.push({ lat: Number(s.lat), lng: Number(s.lng) });
+        });
+      }
+      if (state.showUser && state.userPos && state.userPos.lat != null) pts.push({ lat: Number(state.userPos.lat), lng: Number(state.userPos.lng) });
+      return pts;
+    };
+    const refit = () => {
+      const rect = canvas.getBoundingClientRect();
+      const f = fitPoints(getPts(), rect.width || 620, height);
+      state.center = f.center;
+      state.zoom = f.zoom;
+    };
+    const getTile = (l, z, tx, ty) => {
+      const maxIdx = Math.pow(2, z);
+      if (ty < 0 || ty >= maxIdx) return null;
+      const wx = ((tx % maxIdx) + maxIdx) % maxIdx;
+      const key = `${l}:${z}:${wx}:${ty}`;
+      if (tileCache.has(key)) return tileCache.get(key);
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      const e = { img, loaded: false };
+      tileCache.set(key, e);
+      img.onload = () => { e.loaded = true; draw(); };
+      img.src = tileUrl(l, z, wx, ty);
+      return e;
+    };
+    const draw = () => {
+      lastHits = _drawCanvasScene(ctx, canvas, state, tileCache, getTile, { fallbackW: 620, fallbackH: height });
+    };
+    const bindFilters = () => {
+      const fb = containerEl.querySelector(".msh-filter-bar");
+      if (!fb) return;
+      fb.innerHTML = _buildFilterBarHtml(_extractMeta(state), state, "msh");
+      fb.querySelectorAll("[data-msh-tog]").forEach((b) => {
+        b.onclick = () => {
+          const k = b.dataset.mshTog;
+          state[k] = !state[k];
+          bindFilters();
+          draw();
+        };
+      });
+      fb.querySelectorAll("[data-msh-sel]").forEach((sel) => {
+        sel.onchange = () => {
+          state[sel.dataset.mshSel] = sel.value;
+          state.highlightIdx = -1;
+          refit();
+          draw();
+        };
+      });
+    };
+
+    let drag = false, moved = false, sx = 0, sy = 0, sw = null;
+    canvas.addEventListener("pointerdown", (e) => { drag = true; moved = false; sx = e.clientX; sy = e.clientY; sw = latLngToWorld(state.center.lat, state.center.lng, state.zoom); canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      if (Math.hypot(e.clientX - sx, e.clientY - sy) > 5) moved = true;
+      state.center = worldToLatLng(sw.x - (e.clientX - sx), sw.y - (e.clientY - sy), state.zoom);
+      draw();
+    });
+    canvas.addEventListener("pointerup", (e) => {
+      drag = false;
+      if (!moved) {
+        const rect = canvas.getBoundingClientRect();
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const hit = [...lastHits].reverse().find((ht) => Math.hypot(px - ht.x, py - ht.y) <= ht.r);
+        if (hit) {
+          state.highlightIdx = hit.kind === "shot" ? hit.idx : -1;
+          infoEl.innerHTML = _formatHitInfo(hit, state.distUnit);
+          draw();
+        }
+      }
+    });
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); state.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, state.zoom + (e.deltaY < 0 ? 1 : -1))); draw(); }, { passive: false });
+
+    containerEl.querySelectorAll("[data-msh-h]").forEach((b) => {
+      b.onclick = () => {
+        state.filterHole = Number(b.dataset.mshH);
+        state.highlightIdx = -1;
+        containerEl.querySelectorAll("[data-msh-h]").forEach((x) => { x.className = `btn btn-sm ${Number(x.dataset.mshH) === state.filterHole ? "btn-primary" : "btn-ghost"}`; });
+        if (typeof opts.onHoleChange === "function") opts.onHoleChange(state.filterHole);
+        refit(); draw();
+      };
+    });
+    containerEl.querySelectorAll("[data-msh-lay]").forEach((b) => {
+      b.onclick = () => {
+        state.layer = b.dataset.mshLay;
+        containerEl.querySelectorAll("[data-msh-lay]").forEach((x) => { x.className = `btn btn-sm ${x.dataset.mshLay === state.layer ? "btn-primary" : "btn-ghost"}`; });
+        draw();
+      };
+    });
+    const ziBtn = containerEl.querySelector("[data-msh-zi]");
+    const zoBtn = containerEl.querySelector("[data-msh-zo]");
+    const fitBtn = containerEl.querySelector("[data-msh-fit]");
+    const fullBtn = containerEl.querySelector("[data-msh-full]");
+    if (ziBtn) ziBtn.onclick = () => { state.zoom = Math.min(MAX_ZOOM, state.zoom + 1); draw(); };
+    if (zoBtn) zoBtn.onclick = () => { state.zoom = Math.max(MIN_ZOOM, state.zoom - 1); draw(); };
+    if (fitBtn) fitBtn.onclick = () => { refit(); draw(); };
+    if (fullBtn) fullBtn.onclick = () => openShotMap({ round, coursePins: state.coursePins, extraShots: opts.extraShots, distUnit: state.distUnit, hole: state.filterHole, userPos: state.userPos });
+
+    bindFilters();
+    requestAnimationFrame(() => { refit(); draw(); });
+
+    return {
+      update(next) {
+        if (!next) return;
+        if (next.userPos !== undefined) {
+          const hadUser = Boolean(state.userPos);
+          state.userPos = next.userPos;
+          if (!hadUser && state.userPos) { state.showUser = true; bindFilters(); }
+        }
+        if (next.coursePins) state.coursePins = next.coursePins;
+        if (next.activePins) state.activePins = next.activePins;
+        if (next.round) { round = next.round; state.allShots = _collectShots(round, next.extraShots); bindFilters(); }
+        draw();
+      },
+      centerOn(lat, lng, z) {
+        if (lat == null || lng == null) return;
+        state.center = { lat: Number(lat), lng: Number(lng) };
+        if (z) state.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+        draw();
+      },
+      refit() { refit(); draw(); },
+    };
+  }
+
+  function openCourseMap(opts) {
+    const course = opts.course || {};
+    let pins = {};
+    try { pins = typeof course.hole_pins_json === "string" ? JSON.parse(course.hole_pins_json || "{}") : (course.hole_pins_json || {}); } catch (_) {}
+    const fakeRound = {
+      course_name: course.name || "Course",
+      date: course.layout || "Main 18",
+      active_pins_json: "{}",
+      shot_log_json: JSON.stringify(
+        Object.keys(pins)
+          .filter((k) => /^\d+$/.test(k))
+          .map((k) => ({ hole: Number(k), stroke: 1, lie: "Hole Overview", lat: null, lng: null }))
+      ),
+    };
+    openShotMap({ round: fakeRound, coursePins: pins, distUnit: course.distance_unit || "ft" });
+  }
+
+  global.LifeLedgerMapPicker = {
+    open: openMapPicker,
+    openShotMap,
+    mountShotMap,
+    openCourseMap,
+    latLngToWorld,
+    worldToLatLng,
+    haversineMeters,
+  };
+})(window);

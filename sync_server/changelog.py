@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.78",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.78 — Bundle Mobile PWA v8.2.76 (Interactive Disc Golf GPS Map & Filters)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.76 including the shared satellite and street GPS map module paired with Desktop v8.2.76 (inline round detail maps, live round and collab room GPS tab, layer toggles for Shots, Tees, Pins, All Pins, Distances, and Disc/Lie/Player filters).",
+        ],
+    },
+    {
         "version": "6.0.77",
         "date": "2026-12-26",
         "channel": "release",

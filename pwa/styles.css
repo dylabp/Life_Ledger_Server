@@ -2434,12 +2434,35 @@ html .dg-live-top { display: grid; grid-template-columns: 64px minmax(0, 1fr) 40
 html .dg-live-top .m-btn { min-height: 36px !important; padding: 4px 8px !important; font-size: 12.5px !important; white-space: nowrap; width: 100% !important; min-width: 0 !important; justify-content: center; border-radius: 11px; }
 html .dg-live-seg {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
   border-radius: 12px;
   background: var(--surface-2);
   border: 1px solid var(--border-subtle);
+}
+html .dg-map-host .btn,
+#ll-dg-shotmap-overlay .btn {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  min-height: 26px;
+  cursor: pointer;
+}
+html .dg-map-host .btn-primary,
+#ll-dg-shotmap-overlay .btn-primary {
+  background: var(--green, #00c805);
+  color: #052e16;
+  border-color: var(--green, #00c805);
+}
+html .dg-map-host .btn-ghost,
+#ll-dg-shotmap-overlay .btn-ghost {
+  background: transparent;
 }
 html .dg-live-seg-btn {
   border: none;
