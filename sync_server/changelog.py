@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.56",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.56 — Bundle Mobile PWA v8.2.53 (Extra-Hole 21H+ Layout Separation)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.53`** paired with `Finance_manager v8.2.53` (keeps extra-hole 21H+ & non-18 layouts separate from standard 18-hole hole stats, averages, and Social course bests).",
+        ],
+    },
+    {
         "version": "6.0.55",
         "date": "2026-12-26",
         "channel": "release",

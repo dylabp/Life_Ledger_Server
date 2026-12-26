@@ -422,7 +422,9 @@
       const me = isScr ? (scList.find((s) => s && (s.is_me === 1 || s.is_me === true)) || null) : _findMySolo(scList);
       if (!me) return;
       const parArr = rd.hole_pars ? String(rd.hole_pars).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0) : [];
-      const holes = Number(rd.holes_count || rd.holes || parArr.length || 18) || 18;
+      const declaredHoles = Number(rd.holes_count || rd.holes || parArr.length || 18) || 18;
+      const hsValidCnt = (me && me.hole_scores) ? String(me.hole_scores).split(",").filter((v) => parseInt(v.trim(), 10) > 0).length : 0;
+      const holes = hsValidCnt > 18 ? Math.max(declaredHoles, hsValidCnt) : declaredHoles;
       let par = 0;
       if (parArr.length >= holes) {
         par = parArr.slice(0, holes).reduce((a, b) => a + b, 0);
@@ -445,7 +447,7 @@
       const rBirdies = Number(me.birdies || 0);
       const cName = String(rd.course_name || rd.course || "Unknown Course").trim();
       const cKey = _norm(cName);
-      if (!isScr && tScore > 0) {
+      if (!isScr && tScore > 0 && holes === 18) {
         if (!courseMap.has(cKey)) courseMap.set(cKey, { course_name: cName.slice(0, 64), rounds: 0, diff_sum: 0, diff_cnt: 0, best_diff: null, aces: 0, birdies: 0 });
         const cm = courseMap.get(cKey);
         cm.rounds += 1;

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.52";
+  const PWA_VERSION = "8.2.53";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -14043,11 +14043,10 @@
           const me = findMySolo(scs);
           if (!me) return;
           const parArrR = r.hole_pars ? String(r.hole_pars).split(",").map((v) => parseInt(v.trim(), 10)).filter((n) => n > 0) : [];
-          const hc = Math.max(Number(r.holes_count || r.holes || parArrR.length || 18), parArrR.length);
-          if (me.hole_scores) {
-            const played = String(me.hole_scores).split(",").map((v) => parseInt(v.trim(), 10)).filter((n) => n > 0).length;
-            if (played > 0 && played < hc) return;
-          }
+          const hsLenR = me.hole_scores ? String(me.hole_scores).split(",").map((v) => parseInt(v.trim(), 10)).filter((n) => n > 0).length : 0;
+          const declHc = Math.max(Number(r.holes_count || r.holes || parArrR.length || 18), parArrR.length);
+          const hc = hsLenR > 18 ? Math.max(declHc, hsLenR) : declHc;
+          if (me.hole_scores && hsLenR > 0 && hsLenR < declHc) return;
           const sc = Number(me.total_score || 0);
           const p = Number(r.course_par || r.par || (hc * 3));
           if (sc > 0) solo.push({ sc, df: sc - p, hc });
@@ -14203,8 +14202,14 @@
       const countedAll = rounds.filter((r) => !Number(r.exclude_from_stats || 0));
       const scrRounds = countedAll.filter((r) => _dgIsRoundScramble(r, scoresFor(r.id)));
       const soloAllAn = countedAll.filter((r) => !_dgIsRoundScramble(r, scoresFor(r.id)));
-      const solo18An = soloAllAn.filter((r) => Number(r.holes_count || r.holes || 18) === 18);
-      const non18An = soloAllAn.filter((r) => Number(r.holes_count || r.holes || 18) !== 18);
+      const effHoleCount = (r) => {
+        const decl = Number(r.holes_count || r.holes || 18);
+        const scs = scoresFor(r.id);
+        const maxHs = Math.max(0, ...scs.map((s) => s && s.hole_scores ? String(s.hole_scores).split(",").filter((v) => parseInt(v.trim(), 10) > 0).length : 0));
+        return maxHs > 18 ? Math.max(decl, maxHs) : decl;
+      };
+      const solo18An = soloAllAn.filter((r) => effHoleCount(r) === 18);
+      const non18An = soloAllAn.filter((r) => effHoleCount(r) !== 18);
       const counted = solo18An.length ? solo18An : soloAllAn;
       const sd = { ace: 0, eagle: 0, birdie: 0, par: 0, bogey: 0, dbl: 0, triple: 0, fly: 0 };
       const byDisc = {};
@@ -14456,8 +14461,14 @@
 
     if (sub === "dg_pbs") {
       const soloAll = rounds.filter((r) => !Number(r.exclude_from_stats || 0) && !_dgIsRoundScramble(r, scoresFor(r.id)));
-      const solo18 = soloAll.filter((r) => Number(r.holes_count || r.holes || 18) === 18);
-      const non18Solo = soloAll.filter((r) => Number(r.holes_count || r.holes || 18) !== 18);
+      const effHcPbs = (r) => {
+        const decl = Number(r.holes_count || r.holes || 18);
+        const scs = scoresFor(r.id);
+        const maxHs = Math.max(0, ...scs.map((s) => s && s.hole_scores ? String(s.hole_scores).split(",").filter((v) => parseInt(v.trim(), 10) > 0).length : 0));
+        return maxHs > 18 ? Math.max(decl, maxHs) : decl;
+      };
+      const solo18 = soloAll.filter((r) => effHcPbs(r) === 18);
+      const non18Solo = soloAll.filter((r) => effHcPbs(r) !== 18);
       const countedRounds = solo18.length ? solo18 : soloAll;
       const countedIds = new Set(countedRounds.map((r) => String(r.id)));
       const diffs = countedRounds.map((r) => {
