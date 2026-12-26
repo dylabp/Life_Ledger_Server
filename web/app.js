@@ -1606,13 +1606,20 @@
     const en = el("ra-enabled");
     const tgt = el("ra-target");
     const kp = el("ra-keep");
+    const kpAll = el("ra-keep-all");
+    const maxMb = el("ra-max-mb");
     const stEl = el("ra-status");
     if (en) en.checked = Boolean(ra.enabled);
     if (tgt && ra.target) tgt.value = ra.target;
     if (kp && ra.keep != null) kp.value = String(ra.keep);
+    if (kpAll) kpAll.checked = Boolean(ra.keep_all);
+    if (kp && kpAll) kp.disabled = Boolean(kpAll.checked);
+    if (maxMb && ra.max_mb != null) maxMb.value = String(ra.max_mb);
     if (stEl) {
       const gTxt = ra.git_available === false ? " • git CLI missing" : "";
-      stEl.textContent = "Archives: " + (ra.count || 0) + " • " + fmtBytes(ra.total_bytes || 0) + gTxt;
+      const capTxt = Number(ra.max_mb || 0) > 0 ? " • Limit " + ra.max_mb + " MB" : (ra.keep_all ? " • Keep all (unlimited)" : "");
+      const mirTxt = Number(ra.mirrors_bytes || 0) > 0 ? " (+" + fmtBytes(ra.mirrors_bytes) + " mirror)" : "";
+      stEl.textContent = "Archives: " + (ra.count || 0) + " • " + fmtBytes(ra.total_bytes || 0) + mirTxt + capTxt + gTxt;
     }
     const files = ra.files || [];
     tbody.innerHTML = files.length
@@ -1666,17 +1673,32 @@
     });
   }
 
+  const raKeepAllEl = el("ra-keep-all");
+  if (raKeepAllEl) {
+    raKeepAllEl.addEventListener("change", () => {
+      const kp = el("ra-keep");
+      if (kp) kp.disabled = Boolean(raKeepAllEl.checked);
+    });
+  }
   const raSaveBtn = el("btn-ra-save");
   if (raSaveBtn) {
     raSaveBtn.addEventListener("click", async () => {
-      const r = await api("POST", "/sync/v1/admin/repo-archives/settings", {
-        enabled: Boolean(el("ra-enabled") && el("ra-enabled").checked),
-        target: (el("ra-target") && el("ra-target").value) || "both",
-        keep: Number((el("ra-keep") && el("ra-keep").value) || 5),
-      });
-      if (!r.ok) return showAlert((r.data && r.data.error) || "Could not save repo archive settings.", "danger");
-      showAlert("Saved repo archive settings ✓", "secure");
-      loadDatabasePage();
+      raSaveBtn.disabled = true;
+      try {
+        const r = await api("POST", "/sync/v1/admin/repo-archives/settings", {
+          enabled: Boolean(el("ra-enabled") && el("ra-enabled").checked),
+          target: (el("ra-target") && el("ra-target").value) || "both",
+          keep: Number((el("ra-keep") && el("ra-keep").value) || 5),
+          keep_all: Boolean(el("ra-keep-all") && el("ra-keep-all").checked),
+          max_mb: Number((el("ra-max-mb") && el("ra-max-mb").value) || 0),
+        });
+        if (!r.ok) return showAlert((r.data && r.data.error) || "Could not save repo archive settings.", "danger");
+        renderRepoArchivesSection(r.data);
+        showAlert("Saved repo archive settings ✓", "secure");
+        loadDatabasePage();
+      } finally {
+        raSaveBtn.disabled = false;
+      }
     });
   }
   const raRunBtn = el("btn-ra-run");
@@ -1689,13 +1711,16 @@
         const r = await api("POST", "/sync/v1/admin/repo-archives/run", {
           target: (el("ra-target") && el("ra-target").value) || "both",
           keep: Number((el("ra-keep") && el("ra-keep").value) || 5),
+          keep_all: Boolean(el("ra-keep-all") && el("ra-keep-all").checked),
+          max_mb: Number((el("ra-max-mb") && el("ra-max-mb").value) || 0),
         });
         if (!r.ok && !(r.data && r.data.results && r.data.results.length)) {
           showAlert((r.data && r.data.error) || "Repo archive failed.", "danger");
         } else {
           const okCnt = ((r.data && r.data.results) || []).length;
-          const errCnt = ((r.data && r.data.errors) || []).length;
-          showAlert("Archived " + okCnt + " repo(s)" + (errCnt ? " (" + errCnt + " error)" : " ✓"), errCnt ? "warn" : "secure");
+          const errs = (r.data && r.data.errors) || [];
+          const errMsg = errs.length ? " — " + errs.map((e) => e.repo_key + ": " + e.error).join("; ") : "";
+          showAlert("Archived " + okCnt + " repo(s)" + (errs.length ? " (" + errs.length + " error" + errMsg + ")" : " ✓"), errs.length ? "warn" : "secure");
         }
         loadDatabasePage();
       } finally {
@@ -2100,7 +2125,7 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "6.0.66",
+      serverVersion: h.version || "6.0.67",
       pwaVersion: h.pwa_version || "8.0.0",
       search: state.aboutSearch || "",
     });
@@ -2434,7 +2459,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v6.0.66</strong>
+      <strong>Welcome to LifeLedger Sync Server v6.0.67</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>

@@ -1697,61 +1697,6 @@ def make_handler(
                     })
                     return
 
-                if path == "/sync/v1/admin/repo-archives/settings":
-                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
-                    if not adm:
-                        return
-                    b = body or {}
-                    patch = {}
-                    if "enabled" in b:
-                        patch["dev_repo_archive_enabled"] = bool(b.get("enabled"))
-                    if "target" in b:
-                        patch["dev_repo_archive_target"] = str(b.get("target") or "both").strip().lower()
-                    if "keep" in b:
-                        patch["dev_repo_archive_keep"] = b.get("keep")
-                    st = store.update_settings(conn, patch)
-                    from . import repo_archive as ra_mod
-                    store.log_event(conn, "admin_repo_archive_settings", adm["user_id"], None, f"enabled={st.get('dev_repo_archive_enabled')} target={st.get('dev_repo_archive_target')}")
-                    self._send_json({
-                        "ok": True,
-                        "enabled": bool(st.get("dev_repo_archive_enabled", False)),
-                        "target": str(st.get("dev_repo_archive_target", "both")),
-                        "keep": int(st.get("dev_repo_archive_keep", 5)),
-                        **ra_mod.list_archives(store.data_dir),
-                    })
-                    return
-
-                if path == "/sync/v1/admin/repo-archives/run":
-                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
-                    if not adm:
-                        return
-                    from . import repo_archive as ra_mod
-                    st = store.get_settings(conn)
-                    b = body or {}
-                    tgt = str(b.get("target") or st.get("dev_repo_archive_target") or "both").strip().lower()
-                    keep = int(b.get("keep") or st.get("dev_repo_archive_keep") or 5)
-                    try:
-                        res = ra_mod.archive_target(store.data_dir, tgt, keep=keep)
-                    except (ValueError, RuntimeError) as exc:
-                        self._send_error(str(exc), 400)
-                        return
-                    store.log_event(conn, "admin_repo_archive_run", adm["user_id"], None, f"target={tgt} ok={res.get('ok')}")
-                    self._send_json(res)
-                    return
-
-                if path == "/sync/v1/admin/repo-archives/verify":
-                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
-                    if not adm:
-                        return
-                    from . import repo_archive as ra_mod
-                    try:
-                        res = ra_mod.verify_archive(store.data_dir, str((body or {}).get("filename") or ""))
-                    except (ValueError, RuntimeError) as exc:
-                        self._send_error(str(exc), 400)
-                        return
-                    self._send_json(res)
-                    return
-
                 if path == "/sync/v1/admin/backups/settings":
                     adm = self._require_perm(conn, "manage_backups")
                     if not adm:
@@ -4302,6 +4247,75 @@ def make_handler(
                     self._send_json({"ok": True, "tag": res})
                     return
 
+                if path == "/sync/v1/admin/repo-archives/settings":
+                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
+                    if not adm:
+                        return
+                    b = body or {}
+                    patch = {}
+                    if "enabled" in b:
+                        patch["dev_repo_archive_enabled"] = bool(b.get("enabled"))
+                    if "target" in b:
+                        patch["dev_repo_archive_target"] = str(b.get("target") or "both").strip().lower()
+                    if "keep" in b:
+                        patch["dev_repo_archive_keep"] = b.get("keep")
+                    if "keep_all" in b:
+                        patch["dev_repo_archive_keep_all"] = bool(b.get("keep_all"))
+                    if "max_mb" in b:
+                        patch["dev_repo_archive_max_mb"] = b.get("max_mb")
+                    st = store.update_settings(conn, patch)
+                    from . import repo_archive as ra_mod
+                    store.log_event(
+                        conn,
+                        "admin_repo_archive_settings",
+                        adm["user_id"],
+                        None,
+                        f"enabled={st.get('dev_repo_archive_enabled')} target={st.get('dev_repo_archive_target')} keep_all={st.get('dev_repo_archive_keep_all')} max_mb={st.get('dev_repo_archive_max_mb')}",
+                    )
+                    self._send_json({
+                        "ok": True,
+                        "enabled": bool(st.get("dev_repo_archive_enabled", False)),
+                        "target": str(st.get("dev_repo_archive_target", "both")),
+                        "keep": int(st.get("dev_repo_archive_keep", 5)),
+                        "keep_all": bool(st.get("dev_repo_archive_keep_all", False)),
+                        "max_mb": int(st.get("dev_repo_archive_max_mb", 0)),
+                        **ra_mod.list_archives(store.data_dir),
+                    })
+                    return
+
+                if path == "/sync/v1/admin/repo-archives/run":
+                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
+                    if not adm:
+                        return
+                    from . import repo_archive as ra_mod
+                    st = store.get_settings(conn)
+                    b = body or {}
+                    tgt = str(b.get("target") or st.get("dev_repo_archive_target") or "both").strip().lower()
+                    keep = int(b.get("keep") if b.get("keep") not in (None, "") else (st.get("dev_repo_archive_keep") or 5))
+                    keep_all = bool(b.get("keep_all") if "keep_all" in b else st.get("dev_repo_archive_keep_all", False))
+                    max_mb = int(b.get("max_mb") if b.get("max_mb") not in (None, "") else (st.get("dev_repo_archive_max_mb") or 0))
+                    try:
+                        res = ra_mod.archive_target(store.data_dir, tgt, keep=keep, keep_all=keep_all, max_mb=max_mb)
+                    except (ValueError, RuntimeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "admin_repo_archive_run", adm["user_id"], None, f"target={tgt} ok={res.get('ok')} keep_all={keep_all} max_mb={max_mb}")
+                    self._send_json(res)
+                    return
+
+                if path == "/sync/v1/admin/repo-archives/verify":
+                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
+                    if not adm:
+                        return
+                    from . import repo_archive as ra_mod
+                    try:
+                        res = ra_mod.verify_archive(store.data_dir, str((body or {}).get("filename") or ""))
+                    except (ValueError, RuntimeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json(res)
+                    return
+
                 self._send_error("Not found.", 404)
             except ValueError as exc:
                 self._send_error(str(exc), 400)
@@ -4522,6 +4536,10 @@ def make_handler(
                         patch["dev_repo_archive_target"] = str(b.get("target") or "both").strip().lower()
                     if "keep" in b:
                         patch["dev_repo_archive_keep"] = b.get("keep")
+                    if "keep_all" in b:
+                        patch["dev_repo_archive_keep_all"] = bool(b.get("keep_all"))
+                    if "max_mb" in b:
+                        patch["dev_repo_archive_max_mb"] = b.get("max_mb")
                     st = store.update_settings(conn, patch)
                     from . import repo_archive as ra_mod
                     store.log_event(conn, "admin_repo_archive_settings", adm["user_id"], None, f"enabled={st.get('dev_repo_archive_enabled')} target={st.get('dev_repo_archive_target')}")
@@ -4530,6 +4548,8 @@ def make_handler(
                         "enabled": bool(st.get("dev_repo_archive_enabled", False)),
                         "target": str(st.get("dev_repo_archive_target", "both")),
                         "keep": int(st.get("dev_repo_archive_keep", 5)),
+                        "keep_all": bool(st.get("dev_repo_archive_keep_all", False)),
+                        "max_mb": int(st.get("dev_repo_archive_max_mb", 0)),
                         **ra_mod.list_archives(store.data_dir),
                     })
                     return
@@ -4542,9 +4562,11 @@ def make_handler(
                     st = store.get_settings(conn)
                     b = body or {}
                     tgt = str(b.get("target") or st.get("dev_repo_archive_target") or "both").strip().lower()
-                    keep = int(b.get("keep") or st.get("dev_repo_archive_keep") or 5)
+                    keep = int(b.get("keep") if b.get("keep") not in (None, "") else (st.get("dev_repo_archive_keep") or 5))
+                    keep_all = bool(b.get("keep_all") if "keep_all" in b else st.get("dev_repo_archive_keep_all", False))
+                    max_mb = int(b.get("max_mb") if b.get("max_mb") not in (None, "") else (st.get("dev_repo_archive_max_mb") or 0))
                     try:
-                        res = ra_mod.archive_target(store.data_dir, tgt, keep=keep)
+                        res = ra_mod.archive_target(store.data_dir, tgt, keep=keep, keep_all=keep_all, max_mb=max_mb)
                     except (ValueError, RuntimeError) as exc:
                         self._send_error(str(exc), 400)
                         return

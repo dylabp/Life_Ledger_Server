@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LL Server" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6.0.66" />
-  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=6.0.66" />
-  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=6.0.66" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6.0.67" />
+  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=6.0.67" />
+  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=6.0.67" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>LifeLedger Sync Server (E2EE)</title>
   <link rel="stylesheet" href="/styles.css" />
@@ -30,7 +30,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v6.0.66</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v6.0.67</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -1051,7 +1051,15 @@
           </label>
           <label class="ab-field">
             <span class="muted small">Keep last</span>
-            <input type="number" id="ra-keep" class="db-qe-input" min="1" max="50" step="1" />
+            <input type="number" id="ra-keep" class="db-qe-input" min="1" max="500" step="1" />
+          </label>
+          <label class="ab-toggle">
+            <input type="checkbox" id="ra-keep-all" />
+            <span>Keep all snapshots (entire repo history)</span>
+          </label>
+          <label class="ab-field">
+            <span class="muted small">Max space (MB, 0 = unlimited)</span>
+            <input type="number" id="ra-max-mb" class="db-qe-input" min="0" max="102400" step="50" placeholder="0" />
           </label>
           <div class="muted small" id="ra-status">Archives: 0 • 0 B</div>
         </div>
@@ -1265,7 +1273,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v6.0.66</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v6.0.67</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1408,7 +1416,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v6.0.66 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v6.0.67 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

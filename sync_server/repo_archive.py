@@ -92,18 +92,31 @@ def list_archives(data_dir: Path) -> dict[str, Any]:
             total_bytes += info["size_bytes"]
             if repo_key not in latest_by_repo:
                 latest_by_repo[repo_key] = info
+    mirrors_bytes = 0
+    mdir = _mirrors_dir(data_dir)
+    if mdir.is_dir():
+        for mp in mdir.rglob("*"):
+            if mp.is_file():
+                try:
+                    mirrors_bytes += int(mp.stat().st_size)
+                except OSError:
+                    pass
     return {
         "git_available": git_available(),
         "dir": str(adir),
         "count": len(files),
         "total_bytes": total_bytes,
+        "mirrors_bytes": mirrors_bytes,
+        "total_with_mirrors_bytes": total_bytes + mirrors_bytes,
         "latest_by_repo": latest_by_repo,
         "files": files,
     }
 
 
-def _prune_repo_bundles(adir: Path, repo_key: str, keep: int) -> int:
-    keep_n = max(1, min(50, int(keep or 5)))
+def _prune_repo_bundles(adir: Path, repo_key: str, keep: int, *, keep_all: bool = False) -> int:
+    if keep_all:
+        return 0
+    keep_n = max(1, min(500, int(keep or 5)))
     matches = sorted(
         (p for p in adir.glob(f"{repo_key}-*.bundle") if _SAFE_BUNDLE_RE.fullmatch(p.name)),
         key=lambda x: x.name,
@@ -119,11 +132,54 @@ def _prune_repo_bundles(adir: Path, repo_key: str, keep: int) -> int:
     return removed
 
 
+def _prune_by_max_bytes(adir: Path, max_mb: int) -> int:
+    cap_mb = max(0, int(max_mb or 0))
+    if cap_mb <= 0 or not adir.is_dir():
+        return 0
+    cap_bytes = cap_mb * 1024 * 1024
+    bundles = [
+        p for p in adir.glob("*.bundle")
+        if _SAFE_BUNDLE_RE.fullmatch(p.name)
+    ]
+    counts: dict[str, int] = {}
+    sizes: dict[Path, int] = {}
+    total = 0
+    for p in bundles:
+        try:
+            sz = int(p.stat().st_size)
+        except OSError:
+            continue
+        rk = p.name.split("-", 1)[0]
+        counts[rk] = counts.get(rk, 0) + 1
+        sizes[p] = sz
+        total += sz
+    if total <= cap_bytes:
+        return 0
+    # Delete oldest bundles first, while ALWAYS keeping at least the newest bundle per repo
+    removed = 0
+    for p in sorted(sizes.keys(), key=lambda x: x.name):
+        if total <= cap_bytes:
+            break
+        rk = p.name.split("-", 1)[0]
+        if counts.get(rk, 0) <= 1:
+            continue
+        try:
+            p.unlink()
+            total -= sizes[p]
+            counts[rk] -= 1
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
 def archive_repo(
     data_dir: Path,
     repo_key: str,
     *,
     keep: int = 5,
+    keep_all: bool = False,
+    max_mb: int = 0,
     source_override: Path | None = None,
 ) -> dict[str, Any]:
     """Mirror ``repo_key`` and write a complete portable ``.bundle`` containing all refs."""
@@ -159,7 +215,8 @@ def archive_repo(
 
     v_proc = _run_git(["bundle", "verify", str(out_path)], cwd=mirror_path)
     verified = v_proc.returncode == 0
-    pruned = _prune_repo_bundles(adir, rk, keep)
+    pruned = _prune_repo_bundles(adir, rk, keep, keep_all=keep_all)
+    pruned += _prune_by_max_bytes(adir, max_mb)
     st = out_path.stat()
     return {
         "ok": True,
@@ -178,6 +235,8 @@ def archive_target(
     target: str = "both",
     *,
     keep: int = 5,
+    keep_all: bool = False,
+    max_mb: int = 0,
     source_overrides: dict[str, Path] | None = None,
 ) -> dict[str, Any]:
     t = str(target or "both").strip().lower()
@@ -189,7 +248,7 @@ def archive_target(
     for k in keys:
         ov = (source_overrides or {}).get(k)
         try:
-            results.append(archive_repo(data_dir, k, keep=keep, source_override=ov))
+            results.append(archive_repo(data_dir, k, keep=keep, keep_all=keep_all, max_mb=max_mb, source_override=ov))
         except Exception as exc:
             errors.append({"repo_key": k, "error": str(exc)})
     return {

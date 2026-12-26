@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.66"
+SERVER_VERSION = "6.0.67"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -1636,7 +1636,9 @@ class SyncStore:
                 "dev_repo_archive_target": str(rows.get("dev_repo_archive_target", "both") or "both").strip().lower()
                 if str(rows.get("dev_repo_archive_target", "both") or "both").strip().lower() in ("server", "app", "both")
                 else "both",
-                "dev_repo_archive_keep": _gi("dev_repo_archive_keep", 5, 1, 50),
+                "dev_repo_archive_keep": _gi("dev_repo_archive_keep", 5, 1, 500),
+                "dev_repo_archive_keep_all": _gb("dev_repo_archive_keep_all", False),
+                "dev_repo_archive_max_mb": _gi("dev_repo_archive_max_mb", 0, 0, 102400),
             }
         finally:
             if own:
@@ -1719,6 +1721,7 @@ class SyncStore:
             "dev_auto_restart_after_update",
             "update_restart_prompt_dismissed",
             "dev_repo_archive_enabled",
+            "dev_repo_archive_keep_all",
         ):
             if bk in updates:
                 bv = bool(updates[bk] in (True, 1, "1", "true", "on"))
@@ -1737,11 +1740,21 @@ class SyncStore:
                 )
         if "dev_repo_archive_keep" in updates:
             try:
-                rk = max(1, min(50, int(updates["dev_repo_archive_keep"])))
+                rk = max(1, min(500, int(updates["dev_repo_archive_keep"])))
                 cur["dev_repo_archive_keep"] = rk
                 conn.execute(
                     "INSERT INTO server_settings (key, value) VALUES ('dev_repo_archive_keep', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     (str(rk),),
+                )
+            except (TypeError, ValueError):
+                pass
+        if "dev_repo_archive_max_mb" in updates:
+            try:
+                rmb = max(0, min(102400, int(updates["dev_repo_archive_max_mb"])))
+                cur["dev_repo_archive_max_mb"] = rmb
+                conn.execute(
+                    "INSERT INTO server_settings (key, value) VALUES ('dev_repo_archive_max_mb', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (str(rmb),),
                 )
             except (TypeError, ValueError):
                 pass
@@ -2192,9 +2205,12 @@ class SyncStore:
             "enabled": _ra_enabled,
             "target": limits.get("dev_repo_archive_target", "both"),
             "keep": int(limits.get("dev_repo_archive_keep", 5)),
+            "keep_all": bool(limits.get("dev_repo_archive_keep_all", False)),
+            "max_mb": int(limits.get("dev_repo_archive_max_mb", 0)),
             "git_available": _ra_info["git_available"],
             "count": _ra_info["count"] if (_ra_enabled or _ra_info["count"] > 0) else 0,
             "total_bytes": _ra_info["total_bytes"] if (_ra_enabled or _ra_info["count"] > 0) else 0,
+            "mirrors_bytes": _ra_info.get("mirrors_bytes", 0) if (_ra_enabled or _ra_info["count"] > 0) else 0,
             "files": _ra_info["files"] if (_ra_enabled or _ra_info["count"] > 0) else [],
             "latest_by_repo": _ra_info["latest_by_repo"] if (_ra_enabled or _ra_info["count"] > 0) else {},
         }

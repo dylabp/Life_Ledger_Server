@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.67",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.67 — Fix Git Repo Archiver Save/Archive & Add Keep-All / Max Space Cap",
+        "highlights": [
+            "Fixed broken Save Settings and Archive Now buttons: Moved the repo-archives settings, run, and verify handlers into POST (they were accidentally placed inside GET and PUT), removing the 404 failures when saving settings or archiving from the Admin Panel.",
+            "Keep entire repo history: Added a Keep all snapshots checkbox that disables count-based pruning so every archived bundle and full Git history is retained.",
+            "Max disk space cap: Added a Max space (MB, 0 = unlimited) limit that automatically prunes the oldest bundles when over the cap while always preserving at least the newest complete bundle per repository. Live status now also shows mirror disk usage.",
+            "Clearer error reporting: Archive Now now surfaces exact per-repo error details if git fails or is missing.",
+        ],
+    },
+    {
         "version": "6.0.66",
         "date": "2026-12-26",
         "channel": "release",
