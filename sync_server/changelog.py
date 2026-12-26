@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.82",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.82 — Bundle Mobile PWA v8.2.80 (Fix Satellite Overzoom Placeholder Tiles)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.80 paired with Desktop v8.2.80 (caps Esri satellite requests at zoom 18 and smoothly overzooms up to zoom 21 to eliminate 'Map data not yet available' gray tiles).",
+        ],
+    },
+    {
         "version": "6.0.81",
         "date": "2026-12-26",
         "channel": "release",

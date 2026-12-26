@@ -6,7 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-VER="$(python3 -c "import re,pathlib; m=re.search(r'^SERVER_VERSION\s*=\s*\"([^\"]+)\"', pathlib.Path('$ROOT_DIR/sync_server/db.py').read_text(), re.M); print(m.group(1) if m else '6.0.81')")"
+VER="$(python3 -c "import re,pathlib; m=re.search(r'^SERVER_VERSION\s*=\s*\"([^\"]+)\"', pathlib.Path('$ROOT_DIR/sync_server/db.py').read_text(), re.M); print(m.group(1) if m else '6.0.82')")"
 PKGVER="${VER//-/_}"
 STAGE="$ROOT_DIR/dist/arch-stage"
 OUT="$ROOT_DIR/dist/LifeLedger-Server-CachyOS-Arch-x86_64.pkg.tar.zst"

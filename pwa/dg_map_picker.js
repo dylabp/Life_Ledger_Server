@@ -12,7 +12,34 @@
 
   const TILE_SIZE = 256;
   const MIN_ZOOM = 3;
-  const MAX_ZOOM = 19;
+  const MAX_ZOOM = 21;
+  const SAT_NATIVE_MAX_ZOOM = 18;
+  const STR_NATIVE_MAX_ZOOM = 19;
+
+  function _drawSlippyTiles(ctx, layer, zoom, topLeftX, topLeftY, w, h, getTile) {
+    const nativeMax = layer === "street" ? STR_NATIVE_MAX_ZOOM : SAT_NATIVE_MAX_ZOOM;
+    const tileZ = Math.min(zoom, nativeMax);
+    const overScale = Math.pow(2, zoom - tileZ); // 1, 2, 4, 8
+    const drawSize = TILE_SIZE * overScale;
+    const startTx = Math.floor(topLeftX / drawSize);
+    const endTx = Math.floor((topLeftX + w) / drawSize);
+    const startTy = Math.floor(topLeftY / drawSize);
+    const endTy = Math.floor((topLeftY + h) / drawSize);
+    for (let ty = startTy; ty <= endTy; ty++) {
+      for (let tx = startTx; tx <= endTx; tx++) {
+        const t = getTile(layer, tileZ, tx, ty);
+        if (t && t.loaded) {
+          ctx.drawImage(
+            t.img,
+            Math.round(tx * drawSize - topLeftX),
+            Math.round(ty * drawSize - topLeftY),
+            Math.ceil(drawSize),
+            Math.ceil(drawSize)
+          );
+        }
+      }
+    }
+  }
 
   function latLngToWorld(lat, lng, z) {
     const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, Number(lat)));
@@ -362,14 +389,7 @@
       const cw = latLngToWorld(center.lat, center.lng, zoom);
       const topLeftX = cw.x - w / 2;
       const topLeftY = cw.y - h / 2;
-      for (let ty = Math.floor(topLeftY / TILE_SIZE); ty <= Math.floor((topLeftY + h) / TILE_SIZE); ty++) {
-        for (let tx = Math.floor(topLeftX / TILE_SIZE); tx <= Math.floor((topLeftX + w) / TILE_SIZE); tx++) {
-          const t = getTile(layer, zoom, tx, ty);
-          if (t && t.loaded) {
-            ctx.drawImage(t.img, Math.round(tx * TILE_SIZE - topLeftX), Math.round(ty * TILE_SIZE - topLeftY), TILE_SIZE, TILE_SIZE);
-          }
-        }
-      }
+      _drawSlippyTiles(ctx, layer, zoom, topLeftX, topLeftY, w, h, getTile);
 
       const toScreen = (lat, lng) => {
         const wp = latLngToWorld(lat, lng, zoom);
@@ -786,12 +806,7 @@
     const cw = latLngToWorld(state.center.lat, state.center.lng, state.zoom);
     const lx = cw.x - w / 2;
     const ly = cw.y - h / 2;
-    for (let ty = Math.floor(ly / TILE_SIZE); ty <= Math.floor((ly + h) / TILE_SIZE); ty++) {
-      for (let tx = Math.floor(lx / TILE_SIZE); tx <= Math.floor((lx + w) / TILE_SIZE); tx++) {
-        const t = getTile(state.layer, state.zoom, tx, ty);
-        if (t && t.loaded) ctx.drawImage(t.img, Math.round(tx * TILE_SIZE - lx), Math.round(ty * TILE_SIZE - ly), TILE_SIZE, TILE_SIZE);
-      }
-    }
+    _drawSlippyTiles(ctx, state.layer, state.zoom, lx, ly, w, h, getTile);
     const toSc = (lat, lng) => {
       const wp = latLngToWorld(lat, lng, state.zoom);
       return { x: wp.x - lx, y: wp.y - ly };
