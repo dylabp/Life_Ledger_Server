@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.8",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.8 — Bundle Mobile PWA v8.2.6 (Smarter Fuzzy Search & Mode Switcher Discovery)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.6`** paired with `Finance_manager v8.2.6`: adds ranked, typo-tolerant search (incl. transposition typos like `anaylst`) across Mobile Settings and More menus, adds dedicated `Simple / Basic / Advanced / Analyst Modes` search entry, exposes `Global Detail Depth (Mode)` directly in Module Presets, and indexes Scramble/Doubles, Bulk Link, Medication Dose Changes, Scriptable Widgets, and Whitelists.",
+        ],
+    },
+    {
         "version": "6.0.7",
         "date": "2026-12-25",
         "channel": "release",

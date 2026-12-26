@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.5";
+  const PWA_VERSION = "8.2.6";
   const LOCAL_SCHEMA_VERSION = 30;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -14098,21 +14098,22 @@
       </div>`;
 
     const MOBILE_SETTINGS_SEARCH_ITEMS = [
+      { id: "modes_depth", attr: 'data-more-sub="presets"', ico: "🎛", title: "Simple / Basic / Advanced / Analyst Modes", sub: `Current: ${state.mode[0].toUpperCase() + state.mode.slice(1)} • Switch detail & chart depth`, kws: "simple basic advanced analyst mode switcher mode toggle data depth detail depth complexity 4 modes show hide enable disable beginner expert power user" },
       { id: "iface_wiz", attr: 'id="btn-redo-iface-setup"', ico: "🧭", title: "Full Mobile Setup Wizard", sub: "Re-pick layout, sidebar, theme & features (keeps all data)", kws: "redo reset interface setup wizard onboarding preset start over layout theme" },
-      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Themes & Style", sub: `${THEMES.length} themes (Light & Dark), colors, cards & text size`, kws: "theme color palette dark light obsidian emerald tokyo sunset mono robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox midnight text size font radius corners gap pad gradient wallpaper pattern custom css pwa icon save theme" },
+      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Themes & Style", sub: `${THEMES.length} themes (Light & Dark), colors, cards & text size`, kws: "theme color palette dark light obsidian emerald tokyo sunset mono robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox midnight text size font radius corners gap pad gradient wallpaper pattern custom css pwa icon save theme sync theme theme sync" },
       { id: "focus", attr: 'data-more-sub="focus"', ico: "📐", title: "App Layout", sub: "Home Icon Hub, bottom bars, sidebars, drawers & phone spacing", kws: "app layout home hub icons simple kids bottom bar sidebar left right drawer zen top tabs grid roomy dense clean reorder" },
-      { id: "presets", attr: 'data-more-sub="presets"', ico: "🧩", title: "Module Presets", sub: `${curPreset.label} • Presets by module type & workouts split`, kws: "preset module presets focus finance disc golf running health workout everyday essentials all-around fitness mode student" },
+      { id: "presets", attr: 'data-more-sub="presets"', ico: "🧩", title: "Module Presets & Detail Mode", sub: `${curPreset.label} • Presets, workouts split & Simple/Basic/Advanced/Analyst`, kws: "preset module presets focus finance disc golf running health workout everyday essentials all-around fitness mode student simple basic advanced analyst data depth detail depth" },
       { id: "dis_tabs", attr: 'id="btn-more-dis-tabs"', ico: "🚫", title: "Show / Hide Entire Tabs", sub: "Enable or hide any tab or subtab (Money, Disc Golf, Running, School, etc.)", kws: "show hide disable enable remove tabs subtabs navigation bottom bar sidebar menu customize" },
-      { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people" },
+      { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people supplements hydration water bottle" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
-      { id: "privacy", attr: 'data-more-sub="privacy"', ico: "🕵️", title: "Privacy Center", sub: "Profile visibility, mask, push pings, mail cache & telemetry", kws: "privacy private visibility public profile community social blur mask hide balances lockdown cycle discreet push locked screen unencrypted broadcast mail remote images tracking pixels local cache bug telemetry zero knowledge e2ee data controls" },
-      { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account, Sync & Security", sub: sAdv ? "Sync, Face ID, 2FA, devices & backup" : "Sync, sign-in, Face ID & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup" },
+      { id: "privacy", attr: 'data-more-sub="privacy"', ico: "🕵️", title: "Privacy Center (My Privacy Settings)", sub: "Own account visibility, mask, push pings, mail cache & telemetry", kws: "privacy private visibility public profile community social my privacy settings own account blur mask hide balances lockdown cycle discreet push locked screen unencrypted broadcast mail remote images tracking pixels local cache bug telemetry zero knowledge e2ee data controls" },
+      { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account, Sync & Updates", sub: sAdv ? "Sync, Face ID, 2FA, devices, backups & refresh app shell" : "Sync, sign-in, Face ID, updates & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup updates refresh app shell reload cache service worker version" },
       { id: "mydata", attr: 'data-m-tab="mydata"', ico: "💽", title: "My Data & Storage", sub: "Breakdown, cache locations, backups & cloud quota", kws: "my data storage indexeddb localstorage cache backups quota space breakdown" },
       { id: "household", attr: 'id="btn-more-joint"', ico: "👥", title: "Household & Shared", sub: "Solo / Local members / Linked online accounts", kws: "household joint shared family partner split linked accounts same server" },
       { id: "more_settings", attr: 'data-more-sub="more_settings"', ico: "🛠️", title: "Advanced Settings", sub: "App behavior, setup reset, sample data & power options", kws: "advanced more settings behavior preferences reset start fresh sample data" },
-      { id: "dev_settings", attr: 'data-more-sub="dev_settings"', ico: "🧑‍💻", title: "Developer Settings", sub: "Fresh Experience Simulator, Force Wrapped, raw inspector & admin", kws: "developer dev simulator fresh sim new user test raw sql table inspector force wrapped reset wizards beta alpha" },
-      ...(isServerAdmin() ? [{ id: "server_admin", attr: 'data-more-sub="server_admin"', ico: "🛡", title: "Server Updates & Admin", sub: "Update server, branches, restart & relay", kws: "admin server update updater git pull branch beta alpha master cloud zip package restart rollback mail relay mobile access block roles permissions mod" }] : []),
-      { id: "shortcuts", attr: 'data-more-sub="shortcuts"', ico: "⚡", title: "iPhone Shortcuts & Apple Health", sub: "Auto-sync Health, Apple Pay, Siri & XML import", kws: "ios iphone shortcuts apple health healthkit export xml apple pay wallet transaction siri action button webhook token automation sleep steps weight workouts shift gig" },
+      { id: "dev_settings", attr: 'data-more-sub="dev_settings"', ico: "🧑‍💻", title: "Developer Settings", sub: "Fresh Experience Simulator, Easter Eggs, raw inspector & admin", kws: "developer dev simulator fresh sim new user test raw sql table inspector force wrapped reset wizards beta alpha anger management hunter tracker crash out easter egg whitelist" },
+      ...(isServerAdmin() ? [{ id: "server_admin", attr: 'data-more-sub="server_admin"', ico: "🛡", title: "Server Updates, Whitelists & Admin", sub: "Update server, branches, crash-out whitelist, restart & relay", kws: "admin server update updater git pull branch beta alpha master cloud zip package restart rollback mail relay mobile access block roles permissions mod whitelist whitelists crash out sync" }] : []),
+      { id: "shortcuts", attr: 'data-more-sub="shortcuts"', ico: "⚡", title: "iPhone Shortcuts, Widgets & Apple Health", sub: "Scriptable Home Screen widgets, HealthKit, Apple Pay & Siri", kws: "ios iphone shortcuts apple health healthkit export xml apple pay wallet transaction siri action button webhook token automation sleep steps weight workouts shift gig widget widgets scriptable home screen lock screen custom fields running disc golf finances" },
       { id: "cycle_tracker", attr: 'data-more-sub="features"', ico: "🌸", title: "Cycle & Period Tracker", sub: "Toggle & open in Features & Modules (off by default)", kws: "period cycle tracker ovulation fertility iud contraception mirena kyleena paragard birth control pill intimacy sex cramps symptoms" },
       { id: "smart_detectors", attr: 'data-more-sub="features"', ico: "🛰️", title: "Smart Detectors & Automations", sub: "Toggle & open recurring bills, dupes, fees & watchers", kws: "smart detectors automations duplicate recurring bill subscription fee spike alert" },
       { id: "quick_links", attr: 'data-more-sub="features"', ico: "🔗", title: "Quick-Pay / Bank App Links", sub: "Toggle & manage bank deep links on accounts & bills", kws: "quick pay bank app deep link chase venmo capitalone url portal" },
@@ -14121,8 +14122,10 @@
       { id: "bank_sync", attr: 'data-more-sub="bank_sync"', ico: "🏦", title: "Bank Sync (Free • Plaid)", sub: "Free auto bank sync ($0/mo, no certs) & loan payment match", kws: "plaid bank sync automatic free trial proxy access token connect bank chase capital one amex credit card pending posted transfer matching loan payment" },
       { id: "adv_prefs", attr: 'data-more-sub="adv_prefs"', ico: "🎛", title: "App Behavior & Preferences", sub: "Startup tab, currency, privacy mask & reset", kws: "startup default tab currency privacy mask hide balances auto push auto sync resume fab header nav labels spark reminder reset" },
       { id: "help", attr: 'data-more-sub="help"', ico: "❓", title: "Help & Import Guides", sub: "CSVs, email app passwords, privacy & FAQ", kws: "help guide faq csv import chase bank apple card amex udisc stride garmin email app password gmail icloud yahoo outlook microsoft 365 proton bridge fastmail zoho push closed app privacy offline backup safari" },
-      { id: "people", attr: 'data-m-open-sheet="people"', ico: "🏃", title: "People & Teammates", sub: `${tbl("saved_people").length} saved for Disc Golf & Running`, kws: "people teammates friends disc golf running" },
-      { id: "courses", attr: 'data-m-open-sheet="courses"', ico: "📍", title: "Disc Golf Courses", sub: `${tbl("disc_golf_courses").length} saved course preset(s)`, kws: "disc golf courses preset holes par rotating jackson park" },
+      { id: "people", attr: 'data-m-open-sheet="people"', ico: "🏃", title: "People & Bulk Link Players", sub: `${tbl("saved_people").length} saved • Fuzzy-link imported rounds to social accounts`, kws: "people teammates friends disc golf running bulk link fuzzy alias aliases assign account social compare imported players" },
+      { id: "courses", attr: 'data-m-open-sheet="courses"', ico: "📍", title: "Disc Golf Courses", sub: `${tbl("disc_golf_courses").length} saved course preset(s)`, kws: "disc golf courses preset holes par rotating jackson park gps tee pin" },
+      { id: "dg_scramble", attr: 'data-m-tab="dg_rounds"', ico: "🥏", title: "Disc Golf Scramble / Doubles & GPS", sub: "Team scramble rounds, Even (E), 9H vs 18H & live Tee/Pin GPS", kws: "disc golf scramble doubles team round 2v2 udisc cali gps tee pin satellite map fly bogey triple bogey even 9 hole" },
+      { id: "med_plans", attr: 'data-m-tab="meds"', ico: "💊", title: "Medications • Dose Changes & Titration", sub: "Planned dose ramps/tapers, GLP-1/SSRI templates & side effects", kws: "medication meds titration dose change ramp taper glp-1 ssri side effect override refill runout" },
     ];
     window.__llSettingsSearchItems = MOBILE_SETTINGS_SEARCH_ITEMS;
 
@@ -14334,9 +14337,55 @@
         </div>`;
     }
 
+    const matchMobileSearchItems = (items, rawQ) => {
+      const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim();
+      const edit1 = (a, b) => {
+        if (a === b) return true;
+        if (Math.abs(a.length - b.length) > 1) return false;
+        let i = 0, j = 0, diff = 0;
+        while (i < a.length && j < b.length) {
+          if (a[i] === b[j]) { i++; j++; continue; }
+          if (++diff > 1) return false;
+          if (a.length === b.length && a[i] === b[j + 1] && a[i + 1] === b[j]) { i += 2; j += 2; }
+          else if (a.length > b.length) i++;
+          else if (b.length > a.length) j++;
+          else { i++; j++; }
+        }
+        return diff + (a.length - i) + (b.length - j) <= 1;
+      };
+      const q = norm(rawQ);
+      const terms = q ? q.split(/\s+/).filter(Boolean) : [];
+      if (!terms.length) return [];
+      const scored = [];
+      for (const it of items) {
+        const tNorm = norm(it.title);
+        const hayNorm = norm(`${it.title} ${it.sub || ""} ${it.kws || ""} ${it.zone || ""}`);
+        const hayWords = hayNorm.split(/\s+/).filter(Boolean);
+        let ok = true, penalty = 0;
+        for (const tok of terms) {
+          if (hayNorm.includes(tok)) continue;
+          if (tok.length >= 5 && hayWords.some((w) => w.length >= 4 && edit1(tok, w))) { penalty += 6; continue; }
+          ok = false; break;
+        }
+        if (!ok) continue;
+        let sc = 10;
+        if (tNorm === q) sc = 100;
+        else if (tNorm.startsWith(q)) sc = 55;
+        else if (tNorm.includes(q)) sc = 35;
+        else if (terms.every((tok) => tNorm.includes(tok))) sc = 25;
+        const kwHit = String(it.kws || "").split(/\s+/).filter((w) => {
+          const wn = norm(w);
+          return wn && terms.some((tok) => wn.includes(tok) || (tok.length >= 5 && wn.length >= 4 && edit1(tok, wn)));
+        }).slice(0, 3);
+        scored.push({ sc: sc - penalty, it, kwHit });
+      }
+      scored.sort((a, b) => b.sc - a.sc);
+      return scored;
+    };
+    window.__llMatchSearch = matchMobileSearchItems;
+
     if (sub === "settings") {
-      const sq = (state.settingsSearch || "").trim().toLowerCase();
-      const sTerms = sq ? sq.split(/\s+/).filter(Boolean) : [];
+      const sq = (state.settingsSearch || "").trim();
       const curHh = sFlag("feature_joint_enabled") === "false" ? "Solo (Off)" : (sFlag("household_mode", "local") === "online" ? "Online Linked" : sFlag("household_mode", "local") === "both" ? "Local + Online" : "Local");
       const curTm = (state.themeMode || "dark") === "light" ? "Light" : "Dark";
       const enabledFeatCount = [
@@ -14346,14 +14395,9 @@
       ].filter(Boolean).length;
       const renderSearchRes = () => {
         if (!sq) return "";
-        const hits = MOBILE_SETTINGS_SEARCH_ITEMS.filter((it) => {
-          const hay = (it.title + " " + it.sub + " " + it.kws).toLowerCase();
-          return sTerms.every((t) => hay.includes(t));
-        });
-        if (!hits.length) return `<div class="m-card"><div class="m-search-empty">No settings matched "${esc(state.settingsSearch.trim())}".</div></div>`;
-        return `<div class="m-menu-group">${hits.map((it) => {
-          const kwHit = it.kws.split(/\s+/).filter((w) => sTerms.some((t) => w.includes(t))).slice(0, 3);
-          return `<button type="button" class="m-menu-row" ${it.attr}>
+        const hits = matchMobileSearchItems(MOBILE_SETTINGS_SEARCH_ITEMS, sq);
+        if (!hits.length) return `<div class="m-card"><div class="m-search-empty">No settings matched "${esc(sq)}".</div></div>`;
+        return `<div class="m-menu-group">${hits.map(({ it, kwHit }) => `<button type="button" class="m-menu-row" ${it.attr}>
             <span class="m-menu-ico">${it.ico}</span>
             <span class="m-menu-main">
               <div class="m-menu-title">${esc(it.title)}</div>
@@ -14361,8 +14405,7 @@
               ${kwHit.length ? `<div class="m-search-match">Matches: ${esc(kwHit.join(", "))}</div>` : ""}
             </span>
             <span class="m-menu-chev">›</span>
-          </button>`;
-        }).join("")}</div>`;
+          </button>`).join("")}</div>`;
       };
       return `${backToMore}
         <div class="m-card" style="padding:10px 12px;gap:6px">
@@ -14615,13 +14658,14 @@
           <div class="m-row-sub">${getDisabledTabs().size ? `${getDisabledTabs().size} tab(s) currently hidden.` : "All tabs visible."}</div>
           <button type="button" class="m-btn sm" id="btn-more-dis-tabs">Manage Visible Tabs</button>
         </div>
-        ${sAdv ? `
-          <div class="m-card">
-            <div class="m-card-title"><span>Global Detail Depth</span></div>
-            <div class="m-mode-bar">
-              ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-more-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
-            </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🎛 Global Detail Depth (Mode)</span><span class="m-pill neutral">${esc(state.mode[0].toUpperCase() + state.mode.slice(1))}</span></div>
+          <div class="m-row-sub">Controls how many charts, fields &amp; metrics appear across every tab.</div>
+          <div class="m-mode-bar">
+            ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-more-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
           </div>
+        </div>
+        ${sAdv ? `
           <div class="m-card">
             <div class="m-card-title"><span>Setup &amp; Sample Data</span>${Starter && Starter.hasSampleData(state.snapshot) ? `<span class="m-pill amber">Sample Active</span>` : ""}</div>
             <div class="m-btn-row">
@@ -16297,8 +16341,10 @@
       : `<button type="button" class="m-menu-row" ${it.attr}><span class="m-menu-ico">${it.ico}</span><span class="m-menu-main"><div class="m-menu-title">${esc(it.title)}</div><div class="m-menu-sub">${esc(it.sub)}</div></span><span class="m-menu-chev">›</span></button>`;
     const renderSearchMatches = () => {
       if (!mq) return "";
-      const terms = mq.split(/\s+/).filter(Boolean);
-      const hits = window.__llMoreSearchItems.filter((it) => terms.every((t) => (it.title + " " + it.sub + " " + it.kws + " " + it.zone).toLowerCase().includes(t)));
+      const matcher = window.__llMatchSearch;
+      const hits = matcher
+        ? matcher(window.__llMoreSearchItems, mq).map((x) => x.it)
+        : window.__llMoreSearchItems.filter((it) => mq.split(/\s+/).filter(Boolean).every((t) => (it.title + " " + it.sub + " " + it.kws + " " + it.zone).toLowerCase().includes(t)));
       if (!hits.length) return `<div class="m-card"><div class="m-search-empty">No sections matched "${esc(state.moreSearch.trim())}".</div></div>`;
       return moreView === "grid"
         ? `<div class="m-card" style="padding:6px"><div class="m-more-grid">${hits.map(renderItem).join("")}</div></div>`
@@ -19774,17 +19820,19 @@
       const t = e.target;
       if (t && t.id === "m-more-search") {
         state.moreSearch = t.value;
-        const mq = t.value.trim().toLowerCase();
+        const mq = t.value.trim();
         const resEl = document.getElementById("m-more-search-results");
         const zwEl = document.getElementById("m-more-zones-wrap");
         if (zwEl) zwEl.style.display = mq ? "none" : "flex";
         if (!resEl) return;
         if (!mq) { resEl.innerHTML = ""; return; }
-        const terms = mq.split(/\s+/).filter(Boolean);
         const items = window.__llMoreSearchItems || [];
         const mv = readPref("more_view", "list") === "grid" ? "grid" : "list";
-        const hits = items.filter((it) => terms.every((tok) => (it.title + " " + it.sub + " " + it.kws + " " + it.zone).toLowerCase().includes(tok)));
-        if (!hits.length) { resEl.innerHTML = `<div class="m-card"><div class="m-search-empty">No sections matched "${esc(t.value.trim())}".</div></div>`; return; }
+        const matcher = window.__llMatchSearch;
+        const hits = matcher
+          ? matcher(items, mq).map((x) => x.it)
+          : items.filter((it) => mq.toLowerCase().split(/\s+/).filter(Boolean).every((tok) => (it.title + " " + it.sub + " " + it.kws + " " + it.zone).toLowerCase().includes(tok)));
+        if (!hits.length) { resEl.innerHTML = `<div class="m-card"><div class="m-search-empty">No sections matched "${esc(mq)}".</div></div>`; return; }
         const rIt = (it) => mv === "grid"
           ? `<button type="button" class="m-more-tile" ${it.attr}><span class="ico">${it.ico}</span><span class="lbl">${esc(it.title)}</span><span class="sub">${esc(it.sub)}</span></button>`
           : `<button type="button" class="m-menu-row" ${it.attr}><span class="m-menu-ico">${it.ico}</span><span class="m-menu-main"><div class="m-menu-title">${esc(it.title)}</div><div class="m-menu-sub">${esc(it.sub)}</div></span><span class="m-menu-chev">›</span></button>`;
@@ -19793,34 +19841,30 @@
       }
       if (!t || t.id !== "m-settings-search") return;
       state.settingsSearch = t.value;
-      const sq = t.value.trim().toLowerCase();
-      const sTerms = sq ? sq.split(/\s+/).filter(Boolean) : [];
+      const sq = t.value.trim();
       const resEl = document.getElementById("m-settings-search-results");
       const defEl = document.getElementById("m-settings-default-lists");
       if (defEl) defEl.style.display = sq ? "none" : "";
       if (!resEl) return;
       if (!sq) { resEl.innerHTML = ""; return; }
       const items = window.__llSettingsSearchItems || [];
-      const hits = items.filter((it) => {
-        const hay = (it.title + " " + it.sub + " " + it.kws).toLowerCase();
-        return sTerms.every((tok) => hay.includes(tok));
-      });
+      const matcher = window.__llMatchSearch;
+      const hits = matcher
+        ? matcher(items, sq)
+        : items.filter((it) => sq.toLowerCase().split(/\s+/).filter(Boolean).every((tok) => (it.title + " " + it.sub + " " + it.kws).toLowerCase().includes(tok))).map((it) => ({ it, kwHit: [] }));
       if (!hits.length) {
-        resEl.innerHTML = `<div class="m-card"><div class="m-search-empty">No settings matched "${esc(t.value.trim())}".</div></div>`;
+        resEl.innerHTML = `<div class="m-card"><div class="m-search-empty">No settings matched "${esc(sq)}".</div></div>`;
         return;
       }
-      resEl.innerHTML = `<div class="m-menu-group">${hits.map((it) => {
-        const kwHit = it.kws.split(/\s+/).filter((w) => sTerms.some((tok) => w.includes(tok))).slice(0, 3);
-        return `<button type="button" class="m-menu-row" ${it.attr}>
+      resEl.innerHTML = `<div class="m-menu-group">${hits.map(({ it, kwHit }) => `<button type="button" class="m-menu-row" ${it.attr}>
           <span class="m-menu-ico">${it.ico}</span>
           <span class="m-menu-main">
             <div class="m-menu-title">${esc(it.title)}</div>
             <div class="m-menu-sub">${esc(it.sub)}</div>
-            ${kwHit.length ? `<div class="m-search-match">Matches: ${esc(kwHit.join(", "))}</div>` : ""}
+            ${kwHit && kwHit.length ? `<div class="m-search-match">Matches: ${esc(kwHit.join(", "))}</div>` : ""}
           </span>
           <span class="m-menu-chev">›</span>
-        </button>`;
-      }).join("")}</div>`;
+        </button>`).join("")}</div>`;
     });
     document.addEventListener("change", (e) => {
       const t = e.target;
