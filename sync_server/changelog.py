@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.39",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.39 — Strip Partial Disc Golf Rounds Server-Side & Bundle Mobile PWA v8.2.37",
+        "highlights": [
+            "**Server-Side Partial Round Stripping (`sync_server/db.py`):** `_serialize_community_row`, `update_community_profile`, and `build_community_feed` now automatically strip any `is_partial`, `exclude_from_stats`, or `0 < played_holes < holes_count` rounds so incomplete rounds never pollute Social Feed, Member Profiles, or older cached payloads.",
+            "Bundled **Mobile PWA `v8.2.37`** paired with `Finance_manager v8.2.37`.",
+        ],
+    },
+    {
         "version": "6.0.38",
         "date": "2026-12-25",
         "channel": "release",

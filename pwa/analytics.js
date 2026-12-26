@@ -395,9 +395,37 @@
 
   function renderDiscGolfCard(ctx) {
     const { snapshot, esc } = ctx;
-    const rounds = [...safeTbl(snapshot, "disc_golf_rounds")].sort((a, b) => String(a.date || "").localeCompare(String(b.date || ""))).slice(-12);
-    if (!rounds.length) return "";
-    const diffs = rounds.map((r) => Number(r.total_score ?? r.score ?? 0) - Number(r.course_par ?? r.par ?? 54));
+    const allScores = safeTbl(snapshot, "disc_golf_scores");
+    const isRoundPartial = (r, sc) => {
+      if (Number(r.is_partial || 0) === 1 || r.is_partial === true) return true;
+      if (sc && (Number(sc.is_partial || 0) === 1 || sc.is_partial === true)) return true;
+      const parArr = r.hole_pars ? String(r.hole_pars).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0) : [];
+      const expected = Math.max(Number(r.holes_count || r.holes || parArr.length || 18), parArr.length);
+      if (sc && sc.hole_scores) {
+        const played = String(sc.hole_scores).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0).length;
+        if (played > 0 && played < expected) return true;
+      }
+      return false;
+    };
+    const entries = [...safeTbl(snapshot, "disc_golf_rounds")]
+      .filter((r) => !Number(r.exclude_from_stats || 0) && !Number(r.is_scramble || 0) && (!r.round_format || String(r.round_format).toLowerCase() === "singles"))
+      .map((r) => {
+        const scs = allScores.filter((s) => String(s.round_id || "") === String(r.id || ""));
+        const me = scs.find((s) => Number(s.is_me || 0) === 1 && !Number(s.is_team || 0)) || null;
+        if (scs.length && !me) return null;
+        if (isRoundPartial(r, me)) return null;
+        const tot = Number((me && me.total_score) ?? r.total_score ?? r.score ?? 0);
+        const par = Number(r.course_par ?? r.par ?? 54);
+        if (tot <= 0 || par <= 0) return null;
+        const diff = (me && me.to_par != null && me.to_par !== "" && Number.isFinite(Number(me.to_par))) ? Number(me.to_par) : (tot - par);
+        return { r, diff };
+      })
+      .filter(Boolean)
+      .sort((a, b) => String(a.r.date || "").localeCompare(String(b.r.date || "")))
+      .slice(-12);
+    if (!entries.length) return "";
+    const diffs = entries.map((e) => e.diff);
+    const rounds = entries.map((e) => e.r);
     const best = Math.min(...diffs);
     const avg = diffs.reduce((a, b) => a + b, 0) / diffs.length;
     const fmtD = (v) => (v === 0 ? "E" : v > 0 ? `+${v}` : `${v}`);

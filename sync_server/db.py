@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.38"
+SERVER_VERSION = "6.0.39"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -2446,6 +2446,12 @@ class SyncStore:
                         for rd in dg_in["recent_rounds"][:50]:
                             if not isinstance(rd, dict):
                                 continue
+                            if rd.get("is_partial") or rd.get("exclude_from_stats"):
+                                continue
+                            ph = int(rd.get("played_holes") or 0)
+                            hc = int(rd.get("holes_count") or 18)
+                            if ph > 0 and ph < hc:
+                                continue
                             rc = dict(rd)
                             if not splayers:
                                 rc.pop("players", None)
@@ -2600,6 +2606,12 @@ class SyncStore:
                         rds = []
                         for rd in dg_in["recent_rounds"][:50]:
                             if not isinstance(rd, dict):
+                                continue
+                            if rd.get("is_partial") or rd.get("exclude_from_stats"):
+                                continue
+                            ph = int(rd.get("played_holes") or 0)
+                            hc = int(rd.get("holes_count") or 18)
+                            if ph > 0 and ph < hc:
                                 continue
                             rc = dict(rd)
                             if not flags["share_dg_round_players"]:
@@ -2983,6 +2995,8 @@ class SyncStore:
             rn = (ser["summary"] or {}).get("running") or {}
             if f in ("all", "following", "disc_golf", "aces"):
                 for idx, rnd in enumerate((dg.get("recent_rounds") or [])[:15]):
+                    if rnd.get("is_partial") or rnd.get("exclude_from_stats"):
+                        continue
                     if f == "aces" and int(rnd.get("aces") or 0) <= 0:
                         continue
                     ikey = f"dg:{rnd.get('date','')}:{rnd.get('course_name','')[:24]}:{rnd.get('total_score',0)}"

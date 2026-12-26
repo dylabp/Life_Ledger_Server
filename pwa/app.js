@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.36";
+  const PWA_VERSION = "8.2.37";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -497,14 +497,34 @@
       const dgR = tbl("disc_golf_rounds").filter((r) => !Number(r.exclude_from_stats || 0));
       const dg30 = dgR.filter((r) => String(r.date || "") >= monthAgo).length;
       const dgBag = tbl("disc_golf_discs").filter((d) => /bag|active/i.test(String(d.status || "in_bag"))).length;
-      const dgScores = tbl("disc_golf_scores").filter((s) => Number(s.is_me || 0) === 1);
+      const dgScores = tbl("disc_golf_scores").filter((s) => Number(s.is_me || 0) === 1 && !Number(s.is_team || 0));
+      const _isDgPart = (r, sc) => {
+        if (!r || Number(r.is_partial || 0) === 1 || (sc && Number(sc.is_partial || 0) === 1)) return true;
+        const pArr = r.hole_pars ? String(r.hole_pars).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0) : [];
+        const exp = Math.max(Number(r.holes_count || r.holes || pArr.length || 18), pArr.length);
+        if (sc && sc.hole_scores) {
+          const played = String(sc.hole_scores).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0).length;
+          if (played > 0 && played < exp) return true;
+        }
+        return false;
+      };
+      const dgFull = dgR.filter((r) => {
+        if (Number(r.is_scramble || 0) || (r.round_format && String(r.round_format).toLowerCase() !== "singles")) return false;
+        const sc = dgScores.find((x) => String(x.round_id) === String(r.id));
+        return Boolean(sc && Number(sc.total_score || 0) > 0 && !_isDgPart(r, sc));
+      });
       const lastDg = [...dgR].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0];
       let lastDgTxt = "None", bestDgTxt = "None";
       if (lastDg) {
         const sc = dgScores.find((x) => String(x.round_id) === String(lastDg.id));
-        if (sc) { const df = Number(sc.total_score || 0) - Number(lastDg.course_par || 54); lastDgTxt = `${df === 0 ? "E" : df > 0 ? "+" + df : df}`; }
+        if (sc) {
+          if (_isDgPart(lastDg, sc)) lastDgTxt = "Partial";
+          else { const df = Number(sc.total_score || 0) - Number(lastDg.course_par || 54); lastDgTxt = `${df === 0 ? "E" : df > 0 ? "+" + df : df}`; }
+        }
       }
-      const diffs = dgR.map((r) => { const sc = dgScores.find((x) => String(x.round_id) === String(r.id)); return sc && Number(r.course_par || 0) > 0 ? Number(sc.total_score || 0) - Number(r.course_par) : null; }).filter((x) => x !== null);
+      const dg18 = dgFull.filter((r) => Number(r.holes_count || r.holes || 18) === 18);
+      const dgBasis = dg18.length ? dg18 : dgFull;
+      const diffs = dgBasis.map((r) => { const sc = dgScores.find((x) => String(x.round_id) === String(r.id)); return sc && Number(r.course_par || 0) > 0 ? Number(sc.total_score || 0) - Number(r.course_par) : null; }).filter((x) => x !== null);
       if (diffs.length) { const bd = Math.min(...diffs); bestDgTxt = bd === 0 ? "E" : bd > 0 ? "+" + bd : String(bd); }
       const ci = tbl("daily_checkins").find((c) => c.date === todayIso);
       const wd = tbl("wellness_daily").find((w) => w.date === todayIso) || [...tbl("wellness_daily")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0];
@@ -4195,6 +4215,15 @@
       running_shoes: tbl("running_shoes"),
       workouts: tbl("workouts"),
     }, { share_disc_golf: true, share_dg_bag: true, share_dg_extras: true, share_dg_rounds: true, share_dg_courses: true, share_running: true, share_runs_detail: true, share_running_shoes: true, share_prs: true, share_wellness: true });
+    // Auto-refresh stale server profile if partial rounds were previously uploaded or best/avg shifted
+    if (enabled && myProf.is_public && myProf.share_disc_golf && myProf.share_auto_publish !== false && tbl("disc_golf_rounds").length > 0) {
+      const srvDg = (myProf.summary && myProf.summary.disc_golf) || {};
+      const liveDg = (myLiveSum && myLiveSum.disc_golf) || {};
+      const srvHasPart = Array.isArray(srvDg.recent_rounds) && srvDg.recent_rounds.some((x) => x && (x.is_partial || (Number(x.played_holes || 0) > 0 && Number(x.played_holes) < Number(x.holes_count || 18))));
+      if (srvHasPart || srvDg.best_diff !== liveDg.best_diff || srvDg.avg_diff !== liveDg.avg_diff || srvDg.rounds_count !== liveDg.rounds_count) {
+        scheduleMobileAutoPublishSocial(false);
+      }
+    }
 
     const validTabs = ["feed", "members", "boards", "friends", "privacy"];
     let activeTab = validTabs.includes(initialTab) ? initialTab : "members";
@@ -4232,7 +4261,7 @@
       if (detail) {
         const dg = (detail.summary && detail.summary.disc_golf) || {};
         const bag = dg.bag || null;
-        const theirRounds = Array.isArray(dg.recent_rounds) ? dg.recent_rounds : [];
+        const theirRounds = (Array.isArray(dg.recent_rounds) ? dg.recent_rounds : []).filter((rd) => rd && !rd.is_partial && !(Number(rd.played_holes || 0) > 0 && Number(rd.played_holes) < Number(rd.holes_count || 18)));
         const rn = (detail.summary && detail.summary.running) || {};
         const theirRuns = Array.isArray(rn.recent_runs) ? rn.recent_runs : [];
         const theirShoes = Array.isArray(rn.shoes) ? rn.shoes : [];
@@ -12959,7 +12988,8 @@
           if (_dgIsRoundScramble(r, scs)) return;
           const me = findMySolo(scs);
           if (!me) return;
-          const hc = Number(r.holes_count || r.holes || 18);
+          const parArrR = r.hole_pars ? String(r.hole_pars).split(",").map((v) => parseInt(v.trim(), 10)).filter((n) => n > 0) : [];
+          const hc = Math.max(Number(r.holes_count || r.holes || parArrR.length || 18), parArrR.length);
           if (me.hole_scores) {
             const played = String(me.hole_scores).split(",").map((v) => parseInt(v.trim(), 10)).filter((n) => n > 0).length;
             if (played > 0 && played < hc) return;
@@ -13953,8 +13983,22 @@
     const goals = tbl("goals");
     const assignsOpen = tbl("assignments").filter((a) => !a.completed && a.status !== "done").length;
     const runsMi = tbl("runs").reduce((a, r) => a + Number(r.distance_mi || 0), 0);
-    const dgRounds = tbl("disc_golf_rounds");
-    const dgAvg = dgRounds.length ? (dgRounds.reduce((a, r) => a + (Number(r.total_score ?? r.score ?? 0) - Number(r.course_par ?? r.par ?? 54)), 0) / dgRounds.length).toFixed(1) : "—";
+    const dgAllSc = tbl("disc_golf_scores");
+    const dgRounds = tbl("disc_golf_rounds").filter((r) => !Number(r.exclude_from_stats || 0) && !Number(r.is_partial || 0) && !Number(r.is_scramble || 0) && (!r.round_format || String(r.round_format).toLowerCase() === "singles"));
+    const dgValidDiffs = dgRounds.map((r) => {
+      const me = dgAllSc.find((s) => String(s.round_id || "") === String(r.id || "") && Number(s.is_me || 0) === 1 && !Number(s.is_team || 0));
+      if (!me) return null;
+      const pArr = r.hole_pars ? String(r.hole_pars).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0) : [];
+      const exp = Math.max(Number(r.holes_count || r.holes || pArr.length || 18), pArr.length);
+      if (me.hole_scores) {
+        const played = String(me.hole_scores).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0).length;
+        if (played > 0 && played < exp) return null;
+      }
+      const tot = Number(me.total_score || 0);
+      const par = Number(r.course_par ?? r.par ?? (exp * 3));
+      return tot > 0 && par > 0 ? (tot - par) : null;
+    }).filter((v) => v !== null);
+    const dgAvg = dgValidDiffs.length ? (dgValidDiffs.reduce((a, b) => a + b, 0) / dgValidDiffs.length).toFixed(1) : "—";
     const medsActive = tbl("medications").filter((m) => m.active !== 0).length;
     const sparkMi = tbl("spark_entries").reduce((a, w) => a + Number(w.mileage || 0), 0);
     return `

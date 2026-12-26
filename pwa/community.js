@@ -384,16 +384,32 @@
         || list.find((s) => s && (_norm(s.player_name) === "you" || _norm(s.player_name) === "me") && !_isScoreTeam(s))
         || null;
     };
-    const _isPartial = (rd, me, holes) => {
+    const _isPartial = (rd, me, holes, parArr) => {
       if (Number(rd.is_partial || 0) === 1 || rd.is_partial === true) return true;
       if (me && (Number(me.is_partial || 0) === 1 || me.is_partial === true)) return true;
+      const expectedHoles = Math.max(holes, (parArr && parArr.length) || 0);
+      if (Number(rd.played_holes || 0) > 0 && Number(rd.played_holes) < expectedHoles) return true;
+      if (me && Number(me.played_holes || 0) > 0 && Number(me.played_holes) < expectedHoles) return true;
       if (me && me.hole_scores) {
         const played = String(me.hole_scores).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0).length;
-        if (played > 0 && played < holes) return true;
+        if (played > 0 && played < expectedHoles) return true;
+      }
+      if (me) {
+        const outSum = Number(me.aces || 0) + Number(me.birdies || 0) + Number(me.pars || 0)
+          + Number(me.bogeys || 0) + Number(me.doubles || 0) + Number(me.triples || 0) + Number(me.fly_bogeys || 0);
+        if (outSum > 0 && outSum < expectedHoles) return true;
+        const ts = Number(me.total_score || 0);
+        const fullPar = (parArr && parArr.length >= expectedHoles)
+          ? parArr.slice(0, expectedHoles).reduce((a, b) => a + b, 0)
+          : (Number(rd.course_par || rd.total_par || rd.par || 0) || expectedHoles * 3);
+        if (ts > 0 && me.to_par != null && me.to_par !== "" && Number.isFinite(Number(me.to_par)) && (Number(me.to_par) - (ts - fullPar)) >= 3) {
+          return true;
+        }
       }
       return false;
     };
 
+    let partialOmitted = 0;
     rounds.forEach((rd) => {
       if (!rd || Number(rd.exclude_from_stats || 0)) return;
       const rid = String(rd.id || "");
@@ -401,24 +417,31 @@
       const isScr = _isRoundScramble(rd, scList);
       const me = isScr ? (scList.find((s) => s && (s.is_me === 1 || s.is_me === true)) || null) : _findMySolo(scList);
       if (!me) return;
-      const holes = Number(rd.holes_count || rd.holes || 18) || 18;
+      const parArr = rd.hole_pars ? String(rd.hole_pars).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0) : [];
+      const holes = Number(rd.holes_count || rd.holes || parArr.length || 18) || 18;
       let par = 0;
-      if (rd.hole_pars) {
-        const hpVals = String(rd.hole_pars).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
-        if (hpVals.length === holes) par = hpVals.reduce((a, b) => a + b, 0);
+      if (parArr.length >= holes) {
+        par = parArr.slice(0, holes).reduce((a, b) => a + b, 0);
+      } else if (parArr.length > 0 && parArr.length === holes) {
+        par = parArr.reduce((a, b) => a + b, 0);
       }
       if (!par) par = Number(rd.course_par || rd.total_par || rd.par || 0);
       if (!par) par = holes * 3;
-      const isPart = _isPartial(rd, me, holes);
+      const isPart = _isPartial(rd, me, holes, parArr);
+      if (isPart) {
+        partialOmitted += 1;
+        return; // Omit incomplete/partial rounds completely from Social Hub stats, bests & feed
+      }
       const tScore = Number(me.total_score || 0);
-      const diff = (!isPart && tScore > 0)
-        ? (me.to_par != null && me.to_par !== "" && Number.isFinite(Number(me.to_par)) ? Number(me.to_par) : (tScore - par))
-        : null;
+      if (tScore <= 0) return;
+      const diff = (me.to_par != null && me.to_par !== "" && Number.isFinite(Number(me.to_par)) && Math.abs(Number(me.to_par) - (tScore - par)) <= 1)
+        ? Number(me.to_par)
+        : (tScore - par);
       const rAces = Number(me.aces || 0);
       const rBirdies = Number(me.birdies || 0);
       const cName = String(rd.course_name || rd.course || "Unknown Course").trim();
       const cKey = _norm(cName);
-      if (!isScr && !isPart && tScore > 0) {
+      if (!isScr && tScore > 0) {
         if (!courseMap.has(cKey)) courseMap.set(cKey, { course_name: cName.slice(0, 64), rounds: 0, diff_sum: 0, diff_cnt: 0, best_diff: null, aces: 0, birdies: 0 });
         const cm = courseMap.get(cKey);
         cm.rounds += 1;
@@ -484,6 +507,7 @@
       rounds_count: normalized.length,
       rounds_18_count: std18.length,
       non_18_count: non18.length,
+      partial_omitted_count: partialOmitted,
       holes_played: holesPlayed,
       avg_score: bScCnt ? _round1(bTotSc / bScCnt) : null,
       avg_diff: bDfCnt ? _round1(bTotDf / bDfCnt) : null,
@@ -647,6 +671,7 @@
       const m = new Map();
       arr.forEach((rd) => {
         if (!rd || !rd.course_name || rd.diff == null || rd.is_scramble || rd.is_partial) return;
+        if (Number(rd.played_holes || 0) > 0 && Number(rd.played_holes) < Number(rd.holes_count || 18)) return;
         const k = _norm(rd.course_name);
         if (!m.has(k)) m.set(k, { name: rd.course_name, sum: 0, cnt: 0, best: rd.diff });
         const e = m.get(k);
