@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.15",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.15 — Bundle Mobile PWA v8.2.13 (Safe Recipient Matching on Incoming Round Approvals)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.13`** paired with `Finance_manager v8.2.13`: prevents incoming round tag approval from ever flipping `is_me` onto the sender when `is_recipient` is missing.",
+        ],
+    },
+    {
         "version": "6.0.14",
         "date": "2026-12-25",
         "channel": "release",

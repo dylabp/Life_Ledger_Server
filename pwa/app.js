@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.11";
+  const PWA_VERSION = "8.2.13";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -12345,7 +12345,11 @@
           const tid = Number(tag.id);
           const rid = nextId(roundsArr);
           const scs = Array.isArray(tag.scores) ? tag.scores : [];
-          const recSc = scs.find((x) => x.is_recipient) || scs[0];
+          const _myCands = new Set([myProf.display_name, myProf.username, tag.recipient_player_name].filter(Boolean).map((x) => String(x).trim().toLowerCase()));
+          const _recIdx = scs.findIndex((x) => x.is_recipient) >= 0
+            ? scs.findIndex((x) => x.is_recipient)
+            : scs.findIndex((x) => !x.is_me && _myCands.has(String(x.player_name || "").trim().toLowerCase()));
+          const recSc = _recIdx >= 0 ? scs[_recIdx] : null;
           const meTot = recSc ? Number(recSc.total_score || 0) : 0;
           roundsArr.push({
             id: rid, date: tag.date || todayISO(), course_name: tag.course_name, course: tag.course_name,
@@ -12355,11 +12359,11 @@
             score: meTot, total_score: meTot, weather: tag.weather || "", wind: tag.wind || "",
             notes: `${tag.notes ? tag.notes + " • " : ""}Approved from @${tag.from_username || "friend"}`, is_demo: 0,
           });
-          scs.forEach((sc) => {
+          scs.forEach((sc, idx) => {
             scoresArr.push({
               id: nextId(scoresArr), round_id: rid,
-              player_name: sc.is_recipient ? (myProf.display_name || sc.player_name) : (sc.is_me ? (tag.from_username || sc.player_name) : sc.player_name),
-              is_me: sc.is_recipient ? 1 : 0, total_score: Number(sc.total_score || 0), hole_scores: sc.hole_scores || "",
+              player_name: idx === _recIdx ? (myProf.display_name || sc.player_name) : (sc.is_me ? (tag.from_username || sc.player_name) : sc.player_name),
+              is_me: idx === _recIdx ? 1 : 0, total_score: Number(sc.total_score || 0), hole_scores: sc.hole_scores || "",
               aces: Number(sc.aces || 0), birdies: Number(sc.birdies || 0), pars: Number(sc.pars || 0),
               bogeys: Number(sc.bogeys || 0), doubles: Number(sc.doubles || 0), triples: Number(sc.triples || 0),
               fly_bogeys: Number(sc.fly_bogeys || 0), ob_strokes: Number(sc.ob_strokes || 0), notes: sc.notes || "", is_demo: 0,
