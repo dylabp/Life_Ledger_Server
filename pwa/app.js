@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.44";
+  const PWA_VERSION = "7.10.45";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -141,7 +141,8 @@
     root.setAttribute("data-density", readPref("density", "standard"));
     root.setAttribute("data-dev-layout", readPref("dev_layout", "standard"));
     root.setAttribute("data-app-layout", readPref("app_layout", "home_hub"));
-    const curDepth = (typeof state === "object" && state && state.mode) || readPref("mode", "basic");
+    let curDepth = readPref("mode", "basic");
+    try { if (typeof state === "object" && state && state.mode) curDepth = state.mode; } catch {}
     root.setAttribute("data-depth", curDepth);
     root.setAttribute("data-mobile-layout", readPref("mobile_layout", "clean"));
     root.setAttribute("data-card-style", readPref("card_style", "solid"));

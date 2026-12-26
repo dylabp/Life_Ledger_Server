@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.53",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Hotfix v5.7.53 — Bundle Mobile PWA v7.10.45 (Fixes 'Loading LifeLedger…' Crash)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.45 paired with Finance_manager v7.10.45 (fixes startup TDZ ReferenceError inside applyAppearancePrefs() that left /m/ stuck on 'Loading LifeLedger…'; verified both unauth and auth Hub boots in Node VM).",
+        ],
+    },
+    {
         "version": "5.7.52",
         "date": "2026-12-25",
         "channel": "release",
