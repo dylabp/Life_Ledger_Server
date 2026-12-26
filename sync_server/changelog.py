@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.12",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.12 — Bundle Mobile PWA v8.2.10 (Optional Disc Golf Flight Path & Range Helper)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.10`** paired with `Finance_manager v8.2.10`: adds opt-in **Flight Path & Range Helper** (off by default) showing first/second flight directions (Turn → Fade), mini SVG arc, and est. distance range in **My Bag** and live-round disc pickers with `RHBH / LHBH / RHFH / LHFH` mirroring and `stability_override` support.",
+        ],
+    },
+    {
         "version": "6.0.11",
         "date": "2026-12-25",
         "channel": "release",

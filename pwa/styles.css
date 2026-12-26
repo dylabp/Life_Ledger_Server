@@ -3750,3 +3750,21 @@ html, body {
   border-radius: 7px;
   padding: 1px 0;
 }
+
+/* Disc Golf Flight Path & Range Helper (off by default) */
+.dg-fh-card, .dg-fh-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 5px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  font-size: 11px;
+  line-height: 1.25;
+}
+.dg-fh-svg { flex-shrink: 0; }
+.dg-fh-txt { min-width: 0; }
+.dg-fh-meta, .dg-fh-rng { color: var(--text-muted); font-size: 10.5px; }
+.dg-fh-ov { color: #f59e0b; font-size: 10px; font-weight: 600; }

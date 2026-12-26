@@ -1,6 +1,6 @@
 {
-  "pwa_version": "8.2.9",
-  "bundled_at": "2026-12-26T04:13:43+00:00",
+  "pwa_version": "8.2.10",
+  "bundled_at": "2026-12-26T04:16:16+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "about_catalog.js",
@@ -10,6 +10,7 @@
     "bug_reporter.js",
     "community.js",
     "cycle_tracker_mobile.js",
+    "dg_flight_helper.js",
     "diet_tracker_mobile.js",
     "feature_wizards.js",
     "file_cabinet_mobile.js",

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.9";
+  const PWA_VERSION = "8.2.10";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -11618,6 +11618,10 @@
           ${bagDiscs.length ? bagDiscs.map((d) => `<button type="button" class="m-chip ${lastDisc === d.name ? "active" : ""}" style="min-height:30px;font-size:11.5px;padding:2px 9px" data-dgl-pick-disc="${esc(d.name)}">${esc(d.name)}</button>`).join("") : `<span class="m-muted" style="font-size:11.5px">No discs in bag yet.</span>`}
           ${extraDiscs.length ? `<button type="button" class="m-chip" style="min-height:30px;font-size:11.5px;padding:2px 9px" id="dgl-toggle-more-discs">${_dgShowMoreDiscs ? "− Hide Extra" : `+ More Discs (${extraDiscs.length})`}</button>` : ""}
         </div>
+        ${(isDgOptOn("dg_flight_helper_enabled") && window.LifeLedgerFlightHelper && lastDisc) ? (() => {
+          const selD = allBagDiscs.find((x) => x.name === lastDisc) || bagDiscs.find((x) => x.name === lastDisc);
+          return selD ? window.LifeLedgerFlightHelper.renderHtml(selD, readPref("dg_throw_style", "rhbh"), false) : "";
+        })() : ""}
         <div class="m-card-title" style="margin-top:2px"><span>Shot Type / Lie</span><span class="m-muted" style="font-size:11px">Next: Shot #${countedShots.length + 1}</span></div>
         <div style="display:flex;gap:5px;flex-wrap:wrap">
           ${["Tee Shot", "Fairway", "Approach", "Circle 1", "Circle 2", "Putt"].map((ly) => `<button type="button" class="m-chip ${activeLie === ly ? "active" : ""}" style="min-height:28px;font-size:11px;padding:2px 8px" data-dgl-lie="${esc(ly)}">${esc(ly)}</button>`).join("")}
@@ -11751,6 +11755,10 @@
           <option value="">🥏 Link disc from My Bag (optional)…</option>
           ${bagDiscs.map((d) => `<option value="${esc(d.name)}" ${lastDisc === d.name ? "selected" : ""}>${esc(d.name)}${d.disc_type ? ` (${esc(d.disc_type)})` : ""}</option>`).join("")}
         </select>
+        ${(isDgOptOn("dg_flight_helper_enabled") && window.LifeLedgerFlightHelper) ? `<div id="dgl-flight-hint">${(() => {
+          const selD = allBagDiscs.find((x) => x.name === lastDisc) || bagDiscs.find((x) => x.name === lastDisc);
+          return selD ? window.LifeLedgerFlightHelper.renderHtml(selD, readPref("dg_throw_style", "rhbh"), false) : "";
+        })()}</div>` : ""}
         ${(optWater || optAddStroke || optMulligan || optProv) ? `<div class="dg-action-grid">
           ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water +1</button>` : ""}
           ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
@@ -12123,6 +12131,11 @@
       rd.hole_discs[String(rd.hole_idx + 1)] = discSel.value;
       if (discSel.value) _dgPushRecentDisc(rd, discSel.value);
       saveDgLiveRound(rd);
+      const hintEl = document.getElementById("dgl-flight-hint");
+      if (hintEl && window.LifeLedgerFlightHelper && isDgOptOn("dg_flight_helper_enabled")) {
+        const dObj = tbl("disc_golf_discs").find((x) => x.name === discSel.value);
+        hintEl.innerHTML = dObj ? window.LifeLedgerFlightHelper.renderHtml(dObj, readPref("dg_throw_style", "rhbh"), false) : "";
+      }
     };
     const recordShot = (opts = {}) => {
       const hNum = rd.hole_idx + 1;
@@ -12203,6 +12216,8 @@
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
           <label class="m-toggle-row"><input type="checkbox" id="dgr-gps" ${isDgGpsActive() ? "checked" : ""} /><span>📍 Live GPS Pin &amp; Shot Distance</span></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-shots" ${isDgOptOn("dg_opt_shot_tracking") ? "checked" : ""} /><span>🎯 Default New Rounds to Shot-by-Shot</span></label>
+          <label class="m-toggle-row"><input type="checkbox" id="dgr-fhelp" ${isDgOptOn("dg_flight_helper_enabled") ? "checked" : ""} /><span>🧭 Flight Path &amp; Range Helper</span></label>
+          <label class="m-field" style="margin:0"><span style="font-size:11.5px;font-weight:600">Throw Style</span><select class="m-select" id="dgr-tstyle" style="min-height:36px">${[["rhbh", "RHBH (Right Backhand)"], ["lhbh", "LHBH (Left Backhand)"], ["rhfh", "RHFH (Right Forehand)"], ["lhfh", "LHFH (Left Forehand)"]].map(([v, l]) => `<option value="${v}" ${readPref("dg_throw_style", "rhbh") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-water" ${isDgOptOn("dg_opt_water_hazard") ? "checked" : ""} /><span>🌊 Water Hazard (+1 stroke)</span></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-pen" ${isDgOptOn("dg_opt_add_stroke") ? "checked" : ""} /><span>➕ Add Penalty Stroke</span></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-mull" ${isDgOptOn("dg_opt_mulligan") ? "checked" : ""} /><span>🔁 Mulligan (Free Re-Throw)</span></label>
@@ -12213,6 +12228,10 @@
       document.getElementById("dgr-done").onclick = () => {
         savePref("dg_gps_enabled", document.getElementById("dgr-gps").checked ? "1" : "0");
         savePref("dg_opt_shot_tracking", document.getElementById("dgr-shots").checked ? "1" : "0");
+        const fhEl = document.getElementById("dgr-fhelp");
+        if (fhEl) savePref("dg_flight_helper_enabled", fhEl.checked ? "1" : "0");
+        const tsEl = document.getElementById("dgr-tstyle");
+        if (tsEl) savePref("dg_throw_style", tsEl.value || "rhbh");
         savePref("dg_opt_water_hazard", document.getElementById("dgr-water").checked ? "1" : "0");
         savePref("dg_opt_add_stroke", document.getElementById("dgr-pen").checked ? "1" : "0");
         savePref("dg_opt_mulligan", document.getElementById("dgr-mull").checked ? "1" : "0");
@@ -12673,6 +12692,8 @@
           ${mRow("dg_gps_enabled", "📍 Live GPS Pin, Tee & Shot Distance", "Shows GPS card, Mark Tee/Pin, and distance measurements.", isDgGpsActive())}
           ${mRow("dg_opt_shot_tracking", "🎯 Default New Rounds to Shots Tab", "Starts live rounds directly on the Shots tab.", isDgOptOn("dg_opt_shot_tracking"))}
           ${mRow("dg_recent_discs_first", "🕒 Recent Discs First", "Shows recently thrown discs first in the shot picker.", _dgIsRecentFirst())}
+          ${mRow("dg_flight_helper_enabled", "🧭 Flight Path &amp; Range Helper", "Shows Turn → Fade directions, mini flight arc &amp; est. distance range in My Bag and live rounds (respects Stability Override).", isDgOptOn("dg_flight_helper_enabled"))}
+          <div class="m-field" style="padding:4px 0 8px"><label style="font-size:12.5px">🤚 Throw Style (Flight Helper)</label><select class="m-select" id="mdg-throw-style-sel" style="min-height:38px">${[["rhbh", "RHBH (Right Backhand)"], ["lhbh", "LHBH (Left Backhand)"], ["rhfh", "RHFH (Right Forehand)"], ["lhfh", "LHFH (Left Forehand)"]].map(([v, l]) => `<option value="${v}" ${readPref("dg_throw_style", "rhbh") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
           ${mRow("dg_opt_water_hazard", "🌊 Water Hazard (+1 stroke)", "Shows Water +1 penalty shortcut.", isDgOptOn("dg_opt_water_hazard"))}
           ${mRow("dg_opt_add_stroke", "➕ Add +1 Stroke Shortcut", "Shows quick +1 stroke button.", isDgOptOn("dg_opt_add_stroke"))}
           ${mRow("dg_opt_mulligan", "🔁 Mulligan Logging", "Allow logging mulligans without penalty.", isDgOptOn("dg_opt_mulligan"))}
@@ -12742,6 +12763,7 @@
               <div class="m-row-main">
                 <div class="m-row-title">${esc(d.name || d.mold || "Disc")}${d.brand ? ` <span class="m-muted" style="font-size:11px">(${esc(d.brand)})</span>` : ""}</div>
                 <div class="m-row-sub">${DISC_CAT_GEAR.includes(normalizeDiscCat(d.category_override)) ? `${normalizeDiscCat(d.category_override) === "mini_marker" ? "📍 Spot Marker" : "🎒 Bag Gear"}${d.price ? ` • $${Number(d.price).toFixed(2)}` : ""}` : [esc(d.plastic || ""), dgCfg.show_flight !== false && [d.speed, d.glide, d.turn, d.fade].some((v) => v != null && v !== "") ? `${d.speed ?? "—"}/${d.glide ?? "—"}/${d.turn ?? "—"}/${d.fade ?? "—"}${d.stability_num != null && d.stability_num !== "" ? `/${d.stability_num}` : ""}` : "", d.weight_g ? `${d.weight_g}g` : "", d.aces ? `${d.aces} ace` : ""].filter(Boolean).join(" • ") || "Unlisted specs"}</div>
+                ${(isDgOptOn("dg_flight_helper_enabled") && window.LifeLedgerFlightHelper) ? window.LifeLedgerFlightHelper.renderHtml(d, readPref("dg_throw_style", "rhbh"), true) : ""}
               </div>
               <span class="m-pill ${(d.status || "in_bag") === "in_bag" ? "green" : "neutral"}">${esc((DISC_CAT_LABELS[normalizeDiscCat(d.category_override) || autoDiscCategory(d.speed, d.glide, d.turn, d.fade)] || d.category || d.disc_type || "disc").replace(/_/g, " "))}${normalizeDiscCat(d.category_override) ? " *" : ""}</span>
             </div>`).join("") : `<div class="m-muted" style="font-size:13px">No discs in bag yet — tap + Disc!</div>`}
@@ -20902,6 +20924,8 @@
         toast("Disc Golf setting saved!");
       };
     });
+    const mThrowSel = document.getElementById("mdg-throw-style-sel");
+    if (mThrowSel) mThrowSel.onchange = () => { savePref("dg_throw_style", mThrowSel.value || "rhbh"); toast("Throw style updated!"); };
     document.querySelectorAll("[data-mdg-approve-tag]").forEach((b) => {
       b.onclick = async () => {
         const tid = Number(b.dataset.mdgApproveTag);
