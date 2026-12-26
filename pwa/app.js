@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.43";
+  const PWA_VERSION = "8.2.44";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -16818,6 +16818,7 @@
           <div class="m-card-title"><span>💾 Offline Backups &amp; Storage</span>${bakBadge}</div>
           <div class="m-row-sub">Last backup: <strong>${bakStat.lastIso ? esc(bakStat.lastIso.slice(0, 10)) : "Never"}</strong> • ${isStandaloneIOS() ? "Home Screen PWA" : "Browser Tab"}${bakStat.mobileOnly ? " • Mobile-Only" : ""}</div>
           <button type="button" class="m-btn primary sm" id="btn-more-export" style="width:100%">⬇ Export Offline JSON Backup</button>
+          <button type="button" class="m-btn sm" id="btn-more-auto-offline" style="width:100%;margin-top:6px">🛡️ Auto Offline Backups (Restore / Toggle)</button>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_backup_reminder" ${readPref("hide_backup_reminder", "0") === "1" ? "checked" : ""} /><span>Mute offline backup reminder on Today</span></label>
         </div>
         <div class="m-card">
@@ -20475,12 +20476,122 @@
     return "";
   }
 
+  let _mOfflineBkpBusy = false;
+  function isMobileAutoOfflineBackupEnabled() {
+    try { return localStorage.getItem("ll_m_auto_offline_backup_enabled") !== "false"; } catch { return true; }
+  }
+  async function runMobileAutoOfflineBackup(force = false) {
+    if (_mOfflineBkpBusy || !state.snapshot || !Crypto.isUnlocked() || !state.auth) return false;
+    if (!force && !isMobileAutoOfflineBackupEnabled()) return false;
+    try {
+      const last = localStorage.getItem("ll_m_auto_offline_backup_last_at") || "";
+      if (!force && last) {
+        const ageHrs = (Date.now() - Date.parse(last)) / 3600000;
+        if (Number.isFinite(ageHrs) && ageHrs < 24) return false;
+      }
+      _mOfflineBkpBusy = true;
+      const enc = await Crypto.encryptBlob(state.snapshot, {
+        user_id: state.auth.user_id,
+        blob_type: "offline_backup",
+        rev: state.localRev || 0,
+      });
+      const list = await Store.getOfflineBackups();
+      const entry = {
+        id: `ob_${Date.now()}`,
+        created_at: new Date().toISOString(),
+        rev: Number(state.localRev || 0),
+        tables_count: Object.keys((state.snapshot && state.snapshot.tables) || {}).length,
+        size_bytes: JSON.stringify(enc).length,
+        blob: enc,
+      };
+      const next = [entry, ...(Array.isArray(list) ? list : [])].slice(0, 5);
+      await Store.setOfflineBackups(next);
+      try { localStorage.setItem("ll_m_auto_offline_backup_last_at", entry.created_at); } catch {}
+      if (force) toast("Saved encrypted offline backup on device ✓");
+      return true;
+    } catch { return false; }
+    finally { _mOfflineBkpBusy = false; }
+  }
+  async function openMobileOfflineBackupsSheet() {
+    const list = await Store.getOfflineBackups();
+    const en = isMobileAutoOfflineBackupEnabled();
+    openSheet(`
+      <h3>🛡️ Auto Offline Backups</h3>
+      <div class="m-muted" style="font-size:12px;margin-bottom:8px">Encrypted snapshots stored strictly on this device (last 5 kept, every 24h) so you always have a copy even if the sync server is down.</div>
+      <label class="m-toggle-row" style="margin-bottom:8px"><input type="checkbox" class="m-row-check" id="m-ob-tog" ${en ? "checked" : ""} /><span>Auto offline backup every 24h (ON by default)</span></label>
+      <button type="button" class="m-btn primary sm" id="m-ob-now" style="width:100%;margin-bottom:8px">💾 Backup Now</button>
+      <div style="display:flex;flex-direction:column;gap:6px;max-height:42dvh;overflow-y:auto">
+        ${list.length ? list.map((b, i) => `<div class="m-card" style="padding:8px 10px">
+          <div style="display:flex;justify-content:space-between;font-size:12px"><strong>${esc(String(b.created_at || "").slice(0, 16).replace("T", " "))}</strong><span class="m-muted">${(Number(b.size_bytes || 0) / 1024).toFixed(1)} KB</span></div>
+          <div class="m-row-sub">r${b.rev || 0} • ${b.tables_count || 0} tables</div>
+          <div style="display:flex;gap:6px;margin-top:6px">
+            <button type="button" class="m-btn sm" data-m-ob-res="${i}">Restore</button>
+            <button type="button" class="m-btn sm" data-m-ob-dl="${i}">Download</button>
+          </div>
+        </div>`).join("") : `<div class="m-muted" style="font-size:12px;text-align:center;padding:12px">No offline backups saved yet.</div>`}
+      </div>
+    `, { skipAutoMode: true });
+    document.getElementById("m-ob-tog").onchange = (ev) => {
+      try { localStorage.setItem("ll_m_auto_offline_backup_enabled", ev.target.checked ? "true" : "false"); } catch {}
+      toast(ev.target.checked ? "Auto offline backups ON ✓" : "Auto offline backups paused");
+    };
+    document.getElementById("m-ob-now").onclick = async () => { await runMobileAutoOfflineBackup(true); openMobileOfflineBackupsSheet(); };
+    document.querySelectorAll("[data-m-ob-dl]").forEach((b) => {
+      b.onclick = () => {
+        const it = list[Number(b.dataset.mObDl)];
+        if (!it) return;
+        const blob = new Blob([JSON.stringify(it.blob, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = `lifeledger-offline-backup-${String(it.created_at || "").slice(0, 10)}.json`;
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      };
+    });
+    document.querySelectorAll("[data-m-ob-res]").forEach((b) => {
+      b.onclick = async () => {
+        const it = list[Number(b.dataset.mObRes)];
+        if (!it || !confirm("Restore this offline backup over your current local view?")) return;
+        try {
+          const dec = await Crypto.decryptBlob(it.blob, { user_id: state.auth.user_id, blob_type: "offline_backup" });
+          state.snapshot = dec;
+          state.dirty = true;
+          closeSheet();
+          await commitLocalEdit("Restored offline backup ✓");
+        } catch (err) { toast(err.message || "Could not decrypt backup.", true); }
+      };
+    });
+  }
+  function maybeShowMobileOfflineBackupNotice() {
+    try {
+      if (state.screen !== "app" || !state.snapshot || !Crypto.isUnlocked()) return;
+      if (localStorage.getItem("ll_m_offline_backup_notice_v1_seen") === "true") return;
+      if (document.getElementById("sheet-overlay") && document.getElementById("sheet-overlay").classList.contains("open")) return;
+      localStorage.setItem("ll_m_auto_offline_backup_enabled", "true");
+      localStorage.setItem("ll_m_offline_backup_notice_v1_seen", "true");
+      runMobileAutoOfflineBackup(false);
+      setTimeout(() => {
+        openSheet(`
+          <h3>🛡️ Auto Offline Backups Enabled</h3>
+          <div style="font-size:13px;line-height:1.45;margin-bottom:10px">To keep your data safe even if the sync server is down, <strong>automatic encrypted offline backups</strong> are now turned <strong>ON by default</strong> on this device (every 24h, last 5 copies kept locally in IndexedDB).</div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn" id="m-obn-view">View Backups</button>
+            <button type="button" class="m-btn primary" id="m-obn-ok">Got It</button>
+          </div>
+        `, { skipAutoMode: true });
+        const ok = document.getElementById("m-obn-ok"); if (ok) ok.onclick = closeSheet;
+        const vw = document.getElementById("m-obn-view"); if (vw) vw.onclick = openMobileOfflineBackupsSheet;
+      }, 250);
+    } catch {}
+  }
+
   function render() {
     if (typeof window._llHubCleanupDrag === "function") window._llHubCleanupDrag();
     if (state.screen === "app" && state.snapshot && state.snapshot.tables) {
       applyMobileMinimalDefaultsMigration();
       _recordMobileTabInteraction(state.tab);
       if (isTabDisabled(state.tab)) state.tab = "divisions";
+      runMobileAutoOfflineBackup(false);
+      maybeShowMobileOfflineBackupNotice();
     }
     const root = document.getElementById("app");
     if (!root) return;
@@ -21596,6 +21707,7 @@
       if (target.closest("#btn-more-pull")) { requireBioScope("security", "Force Pull", () => { if (state.dirty && !confirm("Discard unsynced phone changes?")) return; pullLatestFromServer({ force: true }); }); return; }
       if (target.closest("#btn-more-restore-rev")) { requireBioScope("security", "Restore Revision", openMobileRevisionRestoreSheet); return; }
       if (target.closest("#btn-more-export")) { requireBioScope("exports", "JSON Export", exportDecryptedBackup); return; }
+      if (target.closest("#btn-more-auto-offline")) { openMobileOfflineBackupsSheet(); return; }
       if (target.closest("#btn-more-check-upd")) {
         (async () => {
           await fetchHealth();
