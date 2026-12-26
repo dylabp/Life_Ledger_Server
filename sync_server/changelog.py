@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.22",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.22 — Bundle Mobile PWA v8.2.20 (Toggleable Configurable Home Overview Strip)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.20`** paired with `Finance_manager v8.2.20`: adds a **`⚙ Overview`** toggle & field picker (**ON by default**) at the top of the Home Hub (Net Worth, Cash, Debt, Check-In, Run 7d, Disc Golf, Reminders, Sync).",
+        ],
+    },
+    {
         "version": "6.0.21",
         "date": "2026-12-25",
         "channel": "release",

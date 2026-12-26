@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.19";
+  const PWA_VERSION = "8.2.20";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -18156,13 +18156,80 @@
     };
   }
 
+  const M_HOME_OV_CATALOG = [
+    ["net_worth", "Net Worth", "money"],
+    ["cash", "Cash", "money"],
+    ["debt", "Debt", "bills"],
+    ["checkin", "Check-In", "checkin"],
+    ["run_week", "Run (7d)", "run_log"],
+    ["dg_rounds", "Disc Golf", "dg_rounds"],
+    ["tasks_due", "Reminders", "tasks"],
+    ["sync", "Sync", "more"],
+  ];
+  function isMobileHomeOvEnabled() {
+    return readPref("home_overview_enabled", "1") !== "0";
+  }
+  function getMobileHomeOvFields() {
+    const arr = readJsonPref("home_overview_fields", null);
+    if (Array.isArray(arr) && arr.length) return arr.map(String);
+    return ["net_worth", "cash", "debt"];
+  }
+  function openMobileHomeOvSheet() {
+    const on = isMobileHomeOvEnabled();
+    const active = new Set(getMobileHomeOvFields());
+    openSheet(`
+      <h3>⚙ Home Overview</h3>
+      <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-ov-on" ${on ? "checked" : ""} /><span>Show Overview cards at top of Home</span></label>
+      <div class="m-muted" style="font-size:12px">Choose which stats to show:</div>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px">
+        ${M_HOME_OV_CATALOG.map(([id, lbl]) => `
+          <label class="m-toggle-row" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;font-size:12.5px">
+            <input type="checkbox" class="m-row-check" data-m-ov-field="${id}" ${active.has(id) ? "checked" : ""} />
+            <span>${esc(lbl)}</span>
+          </label>`).join("")}
+      </div>
+      <div class="m-btn-row">
+        <button type="button" class="m-btn sm" id="btn-m-ov-cancel">Cancel</button>
+        <button type="button" class="m-btn primary sm" id="btn-m-ov-save">Save</button>
+      </div>
+    `);
+    document.getElementById("btn-m-ov-cancel").onclick = closeSheet;
+    document.getElementById("btn-m-ov-save").onclick = () => {
+      const en = document.getElementById("chk-m-ov-on").checked;
+      const fields = [...document.querySelectorAll("[data-m-ov-field]")].filter((c) => c.checked).map((c) => c.dataset.mOvField);
+      savePref("home_overview_enabled", en ? "1" : "0");
+      saveJsonPref("home_overview_fields", fields.length ? fields : ["net_worth", "cash", "debt"]);
+      closeSheet();
+      toast(en ? "Home Overview updated!" : "Home Overview hidden.");
+      render();
+    };
+  }
+
   function renderHomeHubTab() {
     const net = computeNetSummary();
     const editing = Boolean(state.hubEditMode);
     const allDefs = getAllHubTileDefs();
     const hiddenCount = allDefs.filter((x) => x.hidden).length;
     const visDefs = allDefs.filter((x) => !x.hidden);
-    const showKpis = !isTabDisabled("money");
+    const showOv = isMobileHomeOvEnabled();
+    const ovFields = getMobileHomeOvFields();
+    const todayStr = todayISO();
+    const ciDone = tbl("daily_checkins").some((r) => String(r.date || r.checkin_date || "").slice(0, 10) === todayStr);
+    const d7 = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+    const runMi = tbl("runs").filter((r) => String(r.date || r.run_date || "").slice(0, 10) >= d7).reduce((a, r) => a + Number(r.distance_mi || r.distance || 0), 0);
+    const dgCnt = tbl("disc_golf_rounds").length;
+    const taskOpen = tbl("reminders").filter((r) => !Number(r.done || r.completed || 0)).length;
+    const ovVals = {
+      net_worth: [money(net.netWorth), net.netWorth >= 0 ? "" : "m-neg"],
+      cash: [money(net.cash), "m-pos"],
+      debt: [money(net.debt), net.debt > 0 ? "m-neg" : ""],
+      checkin: [ciDone ? "✓ Done" : "Pending", ciDone ? "m-pos" : ""],
+      run_week: [`${runMi.toFixed(1)} mi`, ""],
+      dg_rounds: [`${dgCnt} rds`, ""],
+      tasks_due: [`${taskOpen} open`, ""],
+      sync: [state.localRev ? `r${state.localRev}` : "Local", ""],
+    };
+    const activeOv = ovFields.map((id) => M_HOME_OV_CATALOG.find((x) => x[0] === id)).filter(Boolean);
     const renderTile = (d) => {
       const attr = d.kind === "tab" ? `data-m-tab="${esc(d.target)}"`
         : d.kind === "more" ? `data-m-jump-more="${esc(d.target)}"`
@@ -18182,30 +18249,27 @@
       ${editing ? `<div class="m-hub-edit-bar">
         <div class="m-hub-edit-hint"><strong>Edit Mode:</strong> Drag to reorder • Tap <strong>×</strong> to hide • Tap icon to personalize</div>
         <div class="m-hub-edit-actions">
+          <button type="button" class="m-btn sm" id="btn-m-hub-ov-cfg">⚙ Overview</button>
           <button type="button" class="m-btn sm" id="btn-m-hub-pers-all">🎨 Personalize</button>
           ${hiddenCount > 0 ? `<button type="button" class="m-btn sm" id="btn-m-hub-hidden">+ Hidden (${hiddenCount})</button>` : ""}
           <button type="button" class="m-btn sm" id="btn-m-hub-reset">↺ Reset</button>
           <button type="button" class="m-btn primary sm" id="btn-m-hub-done">✓ Done</button>
         </div>
       </div>` : ""}
-      ${showKpis ? `<div class="m-hub-kpis">
-        <button type="button" class="m-hub-kpi" data-m-tab="money">
-          <span class="m-hub-kpi-lbl">Net Worth</span>
-          <strong class="m-hub-kpi-val m-num">${money(net.netWorth)}</strong>
-        </button>
-        <button type="button" class="m-hub-kpi" data-m-tab="money">
-          <span class="m-hub-kpi-lbl">Cash</span>
-          <strong class="m-hub-kpi-val m-num m-pos">${money(net.cash)}</strong>
-        </button>
-        <button type="button" class="m-hub-kpi" data-m-tab="bills">
-          <span class="m-hub-kpi-lbl">Debt</span>
-          <strong class="m-hub-kpi-val m-num m-neg">${money(net.debt)}</strong>
-        </button>
+      ${showOv && activeOv.length ? `<div class="m-hub-kpis">
+        ${activeOv.map(([id, lbl, tab]) => {
+          const [v, cls] = ovVals[id] || ["—", ""];
+          return `<button type="button" class="m-hub-kpi" data-m-tab="${tab}">
+            <span class="m-hub-kpi-lbl">${esc(lbl)}</span>
+            <strong class="m-hub-kpi-val m-num ${cls}">${esc(v)}</strong>
+          </button>`;
+        }).join("")}
       </div>` : ""}
       <div class="m-hub-grid" id="m-hub-grid">
         ${visDefs.map(renderTile).join("")}
       </div>
       <div class="m-hub-foot-pills">
+        ${!editing ? `<button type="button" class="m-chip" id="btn-m-hub-ov-cfg">⚙ Overview${showOv ? "" : " (Off)"}</button>` : ""}
         ${!editing ? `<button type="button" class="m-chip" id="btn-m-hub-edit">✎ Edit${hiddenCount > 0 ? ` (${hiddenCount})` : ""}</button>` : ""}
         <button type="button" class="m-chip" data-m-jump-more="appearance">🎨 Themes</button>
         <button type="button" class="m-chip" data-m-jump-more="focus">📐 Layout</button>
@@ -18217,6 +18281,8 @@
   function bindMobileHubEditEvents() {
     const grid = document.getElementById("m-hub-grid");
     if (!grid) return;
+    const ovBtn = document.getElementById("btn-m-hub-ov-cfg");
+    if (ovBtn) ovBtn.onclick = () => openMobileHomeOvSheet();
     const enterBtn = document.getElementById("btn-m-hub-edit");
     if (enterBtn) enterBtn.onclick = () => { state.hubEditMode = true; render(); };
     const doneBtn = document.getElementById("btn-m-hub-done");

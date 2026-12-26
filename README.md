@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v6.0.21`)
+# LifeLedger Sync Server (`v6.0.22`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.0.21` *(bundles Mobile PWA `v8.2.19` at `/m/`)*  
+**Current Version:** `v6.0.22` *(bundles Mobile PWA `v8.2.20` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.14`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.0.21` (Current)** — Bundled Mobile PWA `v8.2.19` (social-style **Community Courses** feed with avatars, stat pills, plain-English buttons, and `More ▾` menu).
+- **`v6.0.22` (Current)** — Bundled Mobile PWA `v8.2.20` (toggleable, configurable **Home Overview** strip, ON by default).
+- **`v6.0.21`** — Bundled Mobile PWA `v8.2.19` (social-style **Community Courses** feed with avatars, stat pills, plain-English buttons, and `More ▾` menu).
 - **`v6.0.20`** — Bundled Mobile PWA `v8.2.18` (**theme, mode & layout sync** ON by default unless disabled).
 - **`v6.0.19`** — Hidden Windows auto-restart subprocess (`CREATE_NO_WINDOW` + `DEVNULL` stdio) and bundled Mobile PWA `v8.2.17` parity.
 - **`v6.0.18`** — Bundled Mobile PWA `v8.2.16` (Home Hub **Edit Mode**: drag-and-drop reorder, red `×` hide badges, **`+ Hidden`** restore, and **`🎨 Personalize`** names/icons/colors).
