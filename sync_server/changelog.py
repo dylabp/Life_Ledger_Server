@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.38",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.38 — Bundle Mobile PWA v7.10.30 (Optional Plaid Parser)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.30 paired with Finance_manager v7.10.30 (adds optional Plaid description parser for BHFCU/credit-union strings with raw text preservation and retroactive Clean Existing button).",
+        ],
+    },
+    {
         "version": "5.7.37",
         "date": "2026-12-25",
         "channel": "release",

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.29";
+  const PWA_VERSION = "7.10.30";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -3152,6 +3152,71 @@
     return count;
   }
 
+  function _isMobilePlaidCleanOn() {
+    try {
+      const s = state.snapshot && state.snapshot.tables && state.snapshot.tables.settings;
+      if (Array.isArray(s)) {
+        const hit = s.find((r) => r && r.key === "plaid_clean_descriptions");
+        if (hit) return String(hit.value || "").toLowerCase() === "true" || String(hit.value || "") === "1";
+      }
+      return readPref("plaid_clean_descriptions", "0") === "1";
+    } catch { return false; }
+  }
+  function cleanMobilePlaidDescription(rawName, rawMerch = "") {
+    const origName = String(rawName || "").trim();
+    const origMerch = String(rawMerch || "").trim();
+    const src = origName || origMerch || "Transaction";
+    const cardM = src.match(/\bCard(?:\s+\d{1,4})?\s*#?(\d{4})\b/i);
+    const cardLast4 = cardM ? cardM[1] : "";
+    let w = src.replace(/^\s*\d{12,16}(?:\[[^\]]*\])?\*[-+]?\d+(?:\.\d+)?\*[\w-]*\*{1,2}\s*/, "").trim();
+    const preM = w.match(/^\s*(?:Purchase|Withdrawal|Deposit|Recurring|POS|Point\s+of\s+Sale|Check|Transfer|Fee|Refund|Debit|Credit|ACH)[^/]{0,48}?\s*\/\s*(.+)$/i);
+    if (preM) w = preM[1].trim();
+    w = w.replace(/\s+\bDate\s+\d{1,4}[/-]\d{1,2}(?:[/-]\d{2,4})?\b.*$/i, "").trim();
+    w = w.replace(/\s+(?:CKCD|AUTH|CONF|TRACE|REF|TERM)\s*#?\s*[A-Z0-9-]+\b.*$/i, "").trim();
+    w = w.replace(/\s+\bCard(?:\s+\d{1,4})?\s*#?\d*\s*$/i, "").trim();
+    w = w.replace(/^(?:TST\s*\*|SQ\s*\*|SP\s*\*|PAYPAL\s*\*|PP\s*\*|APL\s*\*|POS\s+(?:PURCHASE\s+)?|DBT\s+PURCHASE\s+|PURCHASE\s+)+/i, "").trim();
+    w = w.replace(/\s+(?:SUPPORT\.[A-Z0-9.-]*|HELP\.[A-Z0-9.-]*|HTTPS?:\/\/\S+|WWW\.\S+|[A-Z0-9-]+\.(?:COM|NET|ORG|IO|CO|AI|APP|US)(?:\/\S*)?)\b/gi, "").trim();
+    w = w.replace(/\s+\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b/g, "").trim();
+    w = w.replace(/\s+\b\d+[A-Z]*[A-Z]+(?:LOOP|AVE|ST|RD|BLVD|DR|LN|WAY|PKWY|PL)\b/gi, "").trim();
+    w = w.replace(/\s+#\d{2,6}\b/g, "").trim();
+    w = w.replace(/\s+(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\s*$/, "").trim();
+    w = w.replace(/\s{2,}/g, " ").replace(/^[\s\-/*,.]+|[\s\-/*,.]+$/g, "");
+    const brands = [
+      [/\bGOOGLE\s+ONE\b/i, "Google One", ""],
+      [/\bGOOGLE\s+PLAY\b/i, "Google Play", ""],
+      [/\bAPPLE\s+CASH\s+SENT\s+MONEY\b/i, "Apple Cash", "Sent Money"],
+      [/\bAPPLE\s+CASH\s+RECEIVED\b/i, "Apple Cash", "Received Money"],
+      [/\bAPPLE\s+CASH\b/i, "Apple Cash", ""],
+      [/\bAPPLE\.COM(?:\/BILL)?\b/i, "Apple", "App Store / Subscription"],
+      [/\bSIRIUS\s*XM\b/i, "SiriusXM", ""],
+      [/\bPAYPAL\b/i, "PayPal", ""],
+      [/\bKLARNA\b/i, "Klarna", ""],
+      [/\bROCKET\s+MONEY\b/i, "Rocket Money", ""],
+      [/\bAMAZON(?:\.COM)?\b|\bAMZN\s+MKTP\b/i, "Amazon", ""],
+      [/\bWAL-?MART\b/i, "Walmart", ""],
+      [/\bTACO\s+BELL\b/i, "Taco Bell", ""],
+      [/\bSTARBUCKS\b/i, "Starbucks", ""],
+      [/\bSPOTIFY\b/i, "Spotify", ""],
+      [/\bNETFLIX\b/i, "Netflix", ""],
+      [/\bDOORDASH\b/i, "DoorDash", ""],
+      [/\bVENMO\b/i, "Venmo", ""],
+      [/\bCASH\s+APP\b/i, "Cash App", ""],
+      [/\bTARGET\b/i, "Target", ""],
+      [/\bCOSTCO\b/i, "Costco", ""],
+    ];
+    let hit = "", extra = "";
+    for (const [re, lbl, ex] of brands) {
+      if (re.test(w)) { hit = lbl; extra = ex; break; }
+    }
+    const title = (t) => t.split(/\s+/).filter(Boolean).map((x, i) => {
+      if (x !== x.toUpperCase() && x !== x.toLowerCase()) return x;
+      if (i > 0 && ["of", "the", "and", "at", "in", "on", "for"].includes(x.toLowerCase())) return x.toLowerCase();
+      return x.charAt(0).toUpperCase() + x.slice(1).toLowerCase();
+    }).join(" ");
+    const merchant = (hit || title(w) || origMerch || origName || "Transaction").slice(0, 120);
+    const description = (hit ? (extra ? `${hit} — ${extra}` : hit) : (title(w) || origMerch || origName || "Transaction")).slice(0, 160);
+    return { merchant, description, card_last4: cardLast4, raw_text: origName || origMerch, changed: description !== origName || (Boolean(origMerch) && merchant !== origMerch) };
+  }
   async function syncMobilePlaidAll() {
     if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
     const enrs = getMobilePlaidEnrs();
@@ -3196,8 +3261,17 @@
             const ty = rawAmt > 0 ? "expense" : (isLiab ? "payment" : "income");
             const amt = Math.round(Math.abs(rawAmt) * 100) / 100;
             const dt = String(rt.date || rt.authorized_date || todayISO()).slice(0, 10);
-            const desc = String(rt.name || rt.merchant_name || "Transaction").trim();
-            const merchant = String(rt.merchant_name || desc).trim().slice(0, 120);
+            const rawDesc = String(rt.name || rt.merchant_name || "Transaction").trim();
+            const rawMerch = String(rt.merchant_name || "").trim();
+            let desc = rawDesc;
+            let merchant = (rawMerch || rawDesc).slice(0, 120);
+            let rawNote = "";
+            if (_isMobilePlaidCleanOn()) {
+              const cp = cleanMobilePlaidDescription(rawDesc, rawMerch);
+              desc = cp.description;
+              merchant = cp.merchant;
+              if (cp.changed) rawNote = `Raw: ${cp.raw_text}${cp.card_last4 ? ` • Card #${cp.card_last4}` : ""}`;
+            }
             const st = rt.pending ? "pending" : "posted";
             const ex = txs.find((x) => Number(x.account_id) === localId && x.external_id === extId);
             if (ex) {
@@ -3208,6 +3282,7 @@
               if (isBalLocked) balLockedSeen.add(localId);
               else adjustAccountBal(localId, ex.type, -Number(ex.amount || 0));
               ex.date = dt; ex.description = desc; ex.merchant = merchant; ex.type = ty; ex.amount = amt; ex.status = st;
+              if (rawNote && !String(ex.notes || "").includes("Raw:")) ex.notes = ex.notes ? `${ex.notes}\n${rawNote}` : rawNote;
               if (!isBalLocked) adjustAccountBal(localId, ty, amt);
               touched.push(ex.id);
               updated += 1;
@@ -3215,9 +3290,9 @@
               const nid = nextId(txs);
               txs.push({
                 id: nid, date: dt, account_id: localId, description: desc, merchant,
-                category: _matchMobilePlaidCategory(desc, merchant, ty, rules),
+                category: _matchMobilePlaidCategory(`${desc} ${rawDesc}`, merchant, ty, rules),
                 type: ty, amount: amt, source: "plaid", status: st, external_id: extId,
-                is_transfer: 0, linked_transaction_id: null, notes: "", manual_override: 0, is_demo: 0,
+                is_transfer: 0, linked_transaction_id: null, notes: rawNote, manual_override: 0, is_demo: 0,
               });
               if (isBalLocked) balLockedSeen.add(localId);
               else adjustAccountBal(localId, ty, amt);
@@ -13834,6 +13909,14 @@
               </label>
               <div style="margin-top:4px">Encrypted client-side (AES-256-GCM) inside your sync snapshot so Desktop &amp; Mobile share added banks automatically. <strong>Risk:</strong> anyone who unlocks your E2EE vault can access these Plaid API keys &amp; bank read tokens.</div>
             </div>
+            <div class="m-card" style="padding:9px 10px;gap:5px;border-left:3px solid #10b981;margin-top:4px">
+              <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px">
+                <input type="checkbox" class="m-row-check" id="chk-m-plaid-clean-desc" ${_isMobilePlaidCleanOn() ? "checked" : ""} />
+                <span><strong>✨ Clean verbose bank descriptions (BHFCU)</strong></span>
+              </label>
+              <div class="m-muted" style="font-size:11px">Turns <code>Purchase Visa Cash Back / GOOGLE ONE ... Date 12/24/26</code> → <strong>Google One</strong>. Keeps raw text in Notes.</div>
+              <button type="button" class="m-btn sm" id="btn-m-plaid-clean-ex" style="align-self:flex-start;margin-top:2px">✨ Clean Existing</button>
+            </div>
           </form>
         </details>
         ${plEnrs.length ? plEnrs.map((e, ei) => {
@@ -19061,6 +19144,30 @@
         if (Array.isArray(sArr)) { const ix = sArr.findIndex((r) => r && r.key === "plaid_e2ee_bundle"); if (ix >= 0) sArr.splice(ix, 1); }
       }
       await commitLocalEdit(mPlSyncChk.checked ? "Plaid E2EE sync ON (encrypted client-side) ✓" : "Plaid E2EE sync OFF — keys stay local.");
+    };
+    const mPlCleanChk = document.getElementById("chk-m-plaid-clean-desc");
+    if (mPlCleanChk) mPlCleanChk.onchange = async () => {
+      const v = mPlCleanChk.checked ? "true" : "false";
+      savePref("plaid_clean_descriptions", mPlCleanChk.checked ? "1" : "0");
+      setMobileSetting("plaid_clean_descriptions", v);
+      await commitLocalEdit(mPlCleanChk.checked ? "✨ Plaid description parser ON!" : "Plaid description parser OFF.");
+    };
+    const mPlCleanEx = document.getElementById("btn-m-plaid-clean-ex");
+    if (mPlCleanEx) mPlCleanEx.onclick = async () => {
+      const txs = tbl("transactions");
+      let cnt = 0;
+      txs.forEach((tx) => {
+        if (!tx || tx.source !== "plaid" || Number(tx.manual_override || 0) === 1) return;
+        const cp = cleanMobilePlaidDescription(tx.description, tx.merchant);
+        if (!cp.changed) return;
+        tx.description = cp.description;
+        tx.merchant = cp.merchant;
+        const rl = `Raw: ${cp.raw_text}${cp.card_last4 ? ` • Card #${cp.card_last4}` : ""}`;
+        if (!String(tx.notes || "").includes("Raw:")) tx.notes = tx.notes ? `${tx.notes}\n${rl}` : rl;
+        cnt += 1;
+      });
+      if (!cnt) { toast("All Plaid transactions already look clean!"); return; }
+      await commitLocalEdit(`✨ Cleaned ${cnt} Plaid transaction(s)! Raw text saved in Notes.`);
     };
     ["chk-m-fw-autoprompt", "chk-m-adv-fw-auto"].forEach((id) => {
       const cb = document.getElementById(id);
