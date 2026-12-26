@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.88";
+  const PWA_VERSION = "8.2.89";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2930,6 +2930,7 @@
         if (d < cutIso || d > td) return false;
         const src = Number(t.account_id || 0);
         const dst = Number(t.to_account_id || 0);
+        if (dst > 0 && dst !== aid) return false;
         const typ = String(t.type || "").toLowerCase();
         const ot = t.linked_transaction_id != null ? txById.get(String(t.linked_transaction_id)) : null;
         if (dst === aid) return true;
@@ -3899,7 +3900,7 @@
       if (tx.linked_transaction_id || tx.to_account_id) continue;
       if (Number(tx.manual_override || 0) === 1) continue;
       const tp = String(tx.type || "").toLowerCase();
-      if (tp !== "expense" && tp !== "payment" && tp !== "withdrawal") continue;
+      if (tp !== "expense" && tp !== "payment" && tp !== "withdrawal" && tp !== "transfer") continue;
       const amt = Math.abs(Number(tx.amount || 0));
       if (amt < 0.01) continue;
       const aid = Number(tx.account_id || 0);
@@ -20535,8 +20536,12 @@
       const hitSnap = snaps.find((s) => Number(s.account_id) === Number(obj.id) && String(s.date) === String(asOf));
       if (hitSnap) hitSnap.balance = nextBal;
       else snaps.push({ id: nextId(snaps), date: asOf, account_id: obj.id, balance: nextBal });
+      const matchedLoan = matchMobileLoanPayments(true);
+      const clearedRem = reconcileMobilePaymentReminders();
       closeSheet();
-      await commitLocalEdit(existing ? (obj.balance_locked ? `Updated ${obj.name} (balance locked 🔒)` : `Updated ${obj.name} 🏦`) : "Account added 🏦");
+      const autoNote = [matchedLoan ? `linked ${matchedLoan} payment(s)` : "", clearedRem ? `cleared ${clearedRem} reminder(s)` : ""].filter(Boolean).join(", ");
+      const msgBase = existing ? (obj.balance_locked ? `Updated ${obj.name} (balance locked 🔒)` : `Updated ${obj.name} 🏦`) : "Account added 🏦";
+      await commitLocalEdit(autoNote ? `${msgBase} • ${autoNote} ✓` : msgBase);
     };
   }
 

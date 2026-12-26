@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.91",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.91 — Bundle Mobile PWA v8.2.89 (Auto-Link Loan Codes on Save)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.89 paired with Desktop v8.2.89 (immediately back-links existing Loan # / Auto-Pay payments and clears matching reminders right when you save an account match code).",
+        ],
+    },
+    {
         "version": "6.0.90",
         "date": "2026-12-26",
         "channel": "release",
