@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.20",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.20 — Bundle Mobile PWA v8.2.18 (Theme & Layout Sync ON by Default)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.18`** paired with `Finance_manager v8.2.18`: **theme, mode & layout sync** is now **ON by default** across devices (syncing theme, light/dark mode, layout, density, card style & Home Hub customizations unless explicitly disabled).",
+        ],
+    },
+    {
         "version": "6.0.19",
         "date": "2026-12-25",
         "channel": "release",

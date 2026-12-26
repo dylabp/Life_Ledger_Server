@@ -1,4 +1,4 @@
-const PWA_VERSION = "8.2.17";
+const PWA_VERSION = "8.2.18";
 const CACHE_NAME = "lifeledger-mobile-" + PWA_VERSION;
 const SHELL_ASSETS = [
   "/m/",

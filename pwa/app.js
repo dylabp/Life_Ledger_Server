@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.17";
+  const PWA_VERSION = "8.2.18";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1786,12 +1786,8 @@
         if (isMobilePlaidSyncEnabled() || getMobileSetting("plaid_sync_keys_e2ee", "0") === "true") {
           try { const rb = _getMobileSnapSetting(dec, "plaid_e2ee_bundle"); if (rb) mergeMobilePlaidSyncBundle(JSON.parse(rb)); } catch {}
         }
-        if (readPref("theme_sync_enabled", "0") === "1") {
-          const rTh = _getMobileSnapSetting(dec, "theme");
-          const rMd = _getMobileSnapSetting(dec, "theme_mode");
-          if (rTh) { state.theme = String(rTh); savePref("theme", state.theme); }
-          if (rMd === "light" || rMd === "dark") { state.themeMode = rMd; savePref("theme_mode", rMd); }
-          if (typeof applyAppearancePrefs === "function") applyAppearancePrefs();
+        if (isThemeSyncEnabled()) {
+          applySyncedAppearanceFromSnap(dec);
         }
         state.localRev = remoteRev;
         state.hasPulledFromServer = true;
@@ -1828,13 +1824,8 @@
       if (isMobilePlaidSyncEnabled() || _getMobileSnapSetting(dec, "plaid_sync_keys_e2ee") === "true" || _getMobileSnapSetting(dec, "plaid_sync_keys_e2ee") === "1") {
         try { const rb = _getMobileSnapSetting(dec, "plaid_e2ee_bundle"); if (rb) mergeMobilePlaidSyncBundle(JSON.parse(rb)); } catch {}
       }
-      if (readPref("theme_sync_enabled", "0") === "1") {
-        const rTh = _getMobileSnapSetting(dec, "theme");
-        const rMd = _getMobileSnapSetting(dec, "theme_mode");
-        if (rTh) { state.theme = String(rTh); savePref("theme", state.theme); }
-        if (rMd === "light" || rMd === "dark") { state.themeMode = rMd; savePref("theme_mode", rMd); }
-        if (typeof applyTheme === "function") applyTheme(state.theme, state.themeMode);
-        if (typeof applyAppearancePrefs === "function") applyAppearancePrefs();
+      if (isThemeSyncEnabled()) {
+        applySyncedAppearanceFromSnap(dec);
       }
       state.localRev = remoteRev;
       state.hasPulledFromServer = true;
@@ -14955,7 +14946,7 @@
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>📱 PWA App Icon &amp; Theme Sync</span><span class="m-pill neutral">Phone</span></div>
-          <label class="m-toggle-row" style="padding:0 0 8px"><input type="checkbox" class="m-row-check" id="chk-m-theme-sync" ${readPref("theme_sync_enabled", "0") === "1" ? "checked" : ""} /><span><strong>Sync Theme with Desktop</strong> (when ON, pulls Desktop's theme &amp; light/dark mode on sync)</span></label>
+          <label class="m-toggle-row" style="padding:0 0 8px"><input type="checkbox" class="m-row-check" id="chk-m-theme-sync" ${isThemeSyncEnabled() ? "checked" : ""} /><span><strong>Sync Theme &amp; Layout Between Devices</strong> (ON by default — uncheck to keep this phone independent)</span></label>
           <div class="m-row-sub" style="margin-bottom:6px">Choose a matching LifeLedger icon or upload a custom PNG/SVG:</div>
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px">
             ${[
@@ -17815,8 +17806,55 @@
       colors: raw.colors && typeof raw.colors === "object" ? raw.colors : {},
     };
   }
+  function isThemeSyncEnabled() {
+    return readPref("theme_sync_enabled", "1") !== "0";
+  }
+  function applySyncedAppearanceFromSnap(dec) {
+    const rTh = _getMobileSnapSetting(dec, "theme");
+    const rMd = _getMobileSnapSetting(dec, "theme_mode");
+    const rMobLay = _getMobileSnapSetting(dec, "mobile_app_layout");
+    const rDeskLay = _getMobileSnapSetting(dec, "layout_mode");
+    const rDen = _getMobileSnapSetting(dec, "mobile_density") || _getMobileSnapSetting(dec, "density");
+    const rCs = _getMobileSnapSetting(dec, "mobile_card_style") || _getMobileSnapSetting(dec, "card_style");
+    const rHubC = _getMobileSnapSetting(dec, "mobile_home_hub_custom_json");
+    if (rTh) { state.theme = String(rTh); savePref("theme", state.theme); }
+    if (rMd === "light" || rMd === "dark") { state.themeMode = rMd; savePref("theme_mode", rMd); }
+    if (rMobLay) {
+      savePref("app_layout", String(rMobLay));
+    } else if (rDeskLay) {
+      const dl = String(rDeskLay);
+      const mapLay = { simple: "home_hub", simple_sidebar: "home_hub", sidebar: "drawer_left", compact_rail: "drawer_left", topbar: "top_tabs", zen: "zen_focus", bottom: "bottom_5" };
+      if (mapLay[dl]) savePref("app_layout", mapLay[dl]);
+    }
+    if (rDen && ["compact", "standard", "cozy", "ultra"].includes(String(rDen))) savePref("density", String(rDen));
+    if (rCs) savePref("card_style", String(rCs));
+    if (rHubC) {
+      try {
+        const parsed = JSON.parse(String(rHubC));
+        if (parsed && typeof parsed === "object") saveJsonPref("home_hub_custom", parsed);
+      } catch {}
+    }
+    if (typeof applyTheme === "function") applyTheme(state.theme, state.themeMode);
+    if (typeof applyAppearancePrefs === "function") applyAppearancePrefs();
+  }
+  function pushThemeIfSynced() {
+    if (isThemeSyncEnabled() && state.snapshot && !state.simMode) {
+      setMobileSetting("theme", state.theme);
+      setMobileSetting("theme_mode", state.themeMode || "dark");
+      setMobileSetting("theme_sync_enabled", "true");
+      setMobileSetting("mobile_app_layout", readPref("app_layout", "home_hub"));
+      setMobileSetting("mobile_density", readPref("density", "standard"));
+      setMobileSetting("mobile_card_style", readPref("card_style", "default"));
+      try { setMobileSetting("mobile_home_hub_custom_json", JSON.stringify(readJsonPref("home_hub_custom", {}))); } catch {}
+      if (state.hasPulledFromServer && navigator.onLine) {
+        state.dirty = true;
+        pushLocalToServer({ silent: true }).catch(() => {});
+      }
+    }
+  }
   function saveHomeHubCustom(obj) {
     saveJsonPref("home_hub_custom", obj || {});
+    pushThemeIfSynced();
   }
   function renderHubIconHtml(ic) {
     const str = String(ic || "").trim();
@@ -19563,17 +19601,6 @@
         document.getElementById("mveh-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("vehicles"); arr.push({ id: nextId(arr), name: f.name.value.trim(), mileage: Number(f.mileage.value || 0) }); closeSheet(); await commitLocalEdit("Vehicle saved 🚗"); };
         return;
       }
-      const pushThemeIfSynced = () => {
-        if (readPref("theme_sync_enabled", "0") === "1" && state.snapshot && !state.simMode) {
-          setMobileSetting("theme", state.theme);
-          setMobileSetting("theme_mode", state.themeMode || "dark");
-          setMobileSetting("theme_sync_enabled", "true");
-          if (state.hasPulledFromServer && navigator.onLine) {
-            state.dirty = true;
-            pushLocalToServer({ silent: true }).catch(() => {});
-          }
-        }
-      };
       const thModeBtn = inRoot("button[data-more-theme-mode]");
       if (thModeBtn) {
         try { localStorage.removeItem("ll_m_colors"); } catch {}
@@ -19618,14 +19645,14 @@
       const denBtn = inRoot("button[data-pref-density]");
       if (denBtn) {
         try { localStorage.removeItem("ll_m_card_gap"); localStorage.removeItem("ll_m_card_pad"); } catch {}
-        savePref("density", denBtn.dataset.prefDensity); applyAppearancePrefs(); render(); return;
+        savePref("density", denBtn.dataset.prefDensity); applyAppearancePrefs(); pushThemeIfSynced(); render(); return;
       }
       const sclBtn = inRoot("button[data-pref-scale]");
       if (sclBtn) { savePref("font_scale", sclBtn.dataset.prefScale); applyAppearancePrefs(); render(); return; }
       const fntBtn = inRoot("button[data-pref-font]");
       if (fntBtn) { savePref("font_family", fntBtn.dataset.prefFont); applyAppearancePrefs(); render(); return; }
       const csBtn = inRoot("button[data-pref-card-style]");
-      if (csBtn) { savePref("card_style", csBtn.dataset.prefCardStyle); applyAppearancePrefs(); render(); return; }
+      if (csBtn) { savePref("card_style", csBtn.dataset.prefCardStyle); applyAppearancePrefs(); pushThemeIfSynced(); render(); return; }
       const bsBtn = inRoot("button[data-pref-border-style]");
       if (bsBtn) { savePref("border_style", bsBtn.dataset.prefBorderStyle); applyAppearancePrefs(); render(); return; }
       const bpBtn = inRoot("button[data-pref-bg-pattern]");
@@ -19635,6 +19662,7 @@
         const pickedLay = layBtn.dataset.appLayout;
         savePref("app_layout", pickedLay);
         state.mDrawerOpen = false;
+        pushThemeIfSynced();
         if (pickedLay === "power_8") {
           const p8 = NAV_BAR_SIZE_PRESETS["8"].tabs.filter((k) => k === "more" || !isTabDisabled(k));
           saveCustomNavTabs(state.focus, p8);
@@ -20684,7 +20712,12 @@
       }
       if (t.id === "sel-notif-min-sev") { savePref("notif_min_sev", t.value); toast("Priority filter saved ✓"); return; }
       if (t.id === "sel-notif-bg-mode") { savePref("notif_bg_mode", t.value); toast("Background alert mode saved ✓"); return; }
-      if (t.id === "chk-m-theme-sync") { savePref("theme_sync_enabled", t.checked ? "1" : "0"); toast(t.checked ? "Theme sync with Desktop enabled ✓" : "Mobile theme stays independent."); return; }
+      if (t.id === "chk-m-theme-sync") {
+        savePref("theme_sync_enabled", t.checked ? "1" : "0");
+        if (state.snapshot && !state.simMode) setMobileSetting("theme_sync_enabled", t.checked ? "true" : "false");
+        toast(t.checked ? "Theme & layout sync enabled ✓" : "This device's theme & layout now stay independent.");
+        return;
+      }
       if (t.id === "inp-m-custom-icon") {
         const f = t.files && t.files[0];
         if (!f) return;

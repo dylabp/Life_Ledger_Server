@@ -4,7 +4,7 @@ set -euo pipefail
 # Builds native Ubuntu / Debian package: dist/LifeLedger-Server-Ubuntu-amd64.deb
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-VER="$(python3 -c "import re,pathlib; m=re.search(r'^SERVER_VERSION\s*=\s*\"([^\"]+)\"', pathlib.Path('$ROOT_DIR/sync_server/db.py').read_text(), re.M); print(m.group(1) if m else '6.0.19')")"
+VER="$(python3 -c "import re,pathlib; m=re.search(r'^SERVER_VERSION\s*=\s*\"([^\"]+)\"', pathlib.Path('$ROOT_DIR/sync_server/db.py').read_text(), re.M); print(m.group(1) if m else '6.0.20')")"
 STAGE="$ROOT_DIR/dist/deb-stage"
 OUT="$ROOT_DIR/dist/LifeLedger-Server-Ubuntu-amd64.deb"
 
