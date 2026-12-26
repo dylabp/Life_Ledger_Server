@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.72";
+  const PWA_VERSION = "8.2.73";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -23247,7 +23247,7 @@
             arr.push({ ...obj, id: obj.id != null ? obj.id : maxId + 1 });
           },
           tbl,
-          () => saveEncryptedLocalSnapshot(),
+          () => { state.dirty = true; return saveEncryptedLocalSnapshot(); },
           toast,
           safeBgRender,
           state

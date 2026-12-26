@@ -210,61 +210,234 @@ window.MobileShortcutsHub = (function () {
     }
   }
 
+  function _xmlAttr(tag, name) {
+    const key = `${name}="`;
+    const idx = tag.indexOf(key);
+    if (idx === -1) return "";
+    const start = idx + key.length;
+    const end = tag.indexOf('"', start);
+    return end === -1 ? "" : tag.slice(start, end);
+  }
+
+  function _isoDaysAgo(n) {
+    const d = new Date();
+    d.setDate(d.getDate() - n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function _updateHealthProgressDom(pct, msg) {
+    const txtEl = document.getElementById("m-health-xml-status");
+    if (txtEl) {
+      txtEl.textContent = msg;
+      txtEl.style.display = "";
+    }
+    const barWrap = document.getElementById("m-health-xml-prog-wrap");
+    if (barWrap) barWrap.style.display = pct >= 0 ? "" : "none";
+    const bar = document.getElementById("m-health-xml-bar");
+    if (bar && pct >= 0) bar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  }
+
+  function _parseAppleHealthDateMs(s) {
+    if (!s || s.length < 19) return NaN;
+    // "2026-12-26 07:30:00 -0700" -> "2026-12-26T07:30:00-07:00"
+    const m = String(s).match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\s*([+-]\d{2}):?(\d{2}))?/);
+    if (!m) return NaN;
+    const tz = m[3] ? `${m[3]}:${m[4]}` : "Z";
+    return Date.parse(`${m[1]}T${m[2]}${tz}`);
+  }
+
   async function importAppleHealthXml(file, upsertFn, tblFn, saveLocalFn, toast, rerender, state) {
     const sh = ensureStore(state);
-    if (!file) return;
-    try {
-      sh.healthMsg = `Reading ${file.name}…`;
+    if (!file || sh.importing) return;
+    const fname = String(file.name || "export.xml");
+    if (/\.zip$/i.test(fname)) {
+      sh.healthMsg = "You picked a .zip file — tap export.zip once in the iOS Files app to unzip it, then select export.xml inside apple_health_export/.";
+      toast(sh.healthMsg, true);
       rerender();
-      const text = await file.text();
-      // Aggregate key Apple Health records by YYYY-MM-DD (last 365 days max to keep mobile snappy)
-      const byDay = {};
-      const getDay = (d) => { if (!byDay[d]) byDay[d] = { date: d }; return byDay[d]; };
-      const reRec = /<Record[^>]*type="([^"]+)"[^>]*startDate="(\d{4}-\d{2}-\d{2})[^"]*"[^>]*value="([^"]+)"/g;
-      let m;
-      let matched = 0;
-      while ((m = reRec.exec(text)) !== null) {
-        const tp = m[1];
-        const day = m[2];
-        const val = Number(m[3]);
-        if (!Number.isFinite(val)) continue;
-        const row = getDay(day);
-        if (tp === "HKQuantityTypeIdentifierStepCount") { row.steps = Math.round((row.steps || 0) + val); matched++; }
-        else if (tp === "HKQuantityTypeIdentifierBodyMass") { row.weight_lbs = Math.round(val * 10) / 10; matched++; }
-        else if (tp === "HKQuantityTypeIdentifierActiveEnergyBurned") { row.active_calories = Math.round((row.active_calories || 0) + val); matched++; }
-        else if (tp === "HKQuantityTypeIdentifierRestingHeartRate") { row.resting_hr = Math.round(val); matched++; }
-        else if (tp === "HKQuantityTypeIdentifierDietaryWater") { row.water_oz = Math.round(((row.water_oz || 0) + val) * 10) / 10; matched++; }
+      return;
+    }
+
+    const totalBytes = Number(file.size || 0);
+    const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+    const CHUNK_BYTES = 1024 * 1024; // 1 MB chunks keep peak RAM tiny even on 100-500 MB iPhone exports
+    const cutoffIso = _isoDaysAgo(180);
+    const byDay = Object.create(null);
+    const getDay = (d) => (byDay[d] || (byDay[d] = { date: d }));
+    const wkMap = [];
+    const wkSeen = new Set();
+    let matched = 0;
+    let offset = 0;
+    let carry = "";
+    let chunkIdx = 0;
+    let lastUiAt = 0;
+
+    sh.importing = true;
+    sh.healthMsg = `Starting streaming import of ${fname} (${totalMb} MB)…`;
+    rerender();
+
+    try {
+      while (offset < totalBytes) {
+        const end = Math.min(offset + CHUNK_BYTES, totalBytes);
+        const piece = await file.slice(offset, end).text();
+        offset = end;
+        const combined = carry + piece;
+        let splitAt = combined.lastIndexOf(">");
+        if (splitAt === -1) {
+          carry = combined.length > 524288 ? "" : combined;
+        } else {
+          const body = combined.slice(0, splitAt + 1);
+          carry = combined.slice(splitAt + 1);
+          if (carry.length > 524288) carry = "";
+
+          // Scan only <Record ...> tags matching metrics we track (no giant-string regex)
+          let pos = 0;
+          while ((pos = body.indexOf("<Record ", pos)) !== -1) {
+            const tagEnd = body.indexOf(">", pos);
+            if (tagEnd === -1) break;
+            const tag = body.slice(pos, tagEnd + 1);
+            pos = tagEnd + 1;
+            const hasRelevant =
+              tag.includes("StepCount") ||
+              tag.includes("BodyMass") ||
+              tag.includes("ActiveEnergyBurned") ||
+              tag.includes("RestingHeartRate") ||
+              tag.includes("DietaryWater") ||
+              tag.includes("SleepAnalysis");
+            if (!hasRelevant) continue;
+            const tp = _xmlAttr(tag, "type");
+            const sd = _xmlAttr(tag, "startDate");
+            const day = sd.slice(0, 10);
+            if (day.length !== 10 || day < cutoffIso) continue;
+
+            if (tp === "HKQuantityTypeIdentifierStepCount") {
+              const val = Number(_xmlAttr(tag, "value"));
+              if (!Number.isFinite(val)) continue;
+              const row = getDay(day);
+              row.steps = Math.round((row.steps || 0) + val);
+              matched++;
+            } else if (tp === "HKQuantityTypeIdentifierBodyMass") {
+              let val = Number(_xmlAttr(tag, "value"));
+              if (!Number.isFinite(val) || val <= 0) continue;
+              const u = _xmlAttr(tag, "unit").toLowerCase();
+              if (u === "kg") val *= 2.20462;
+              else if (u === "g") val /= 453.592;
+              const row = getDay(day);
+              row.weight_lbs = Math.round(val * 10) / 10;
+              matched++;
+            } else if (tp === "HKQuantityTypeIdentifierActiveEnergyBurned") {
+              const val = Number(_xmlAttr(tag, "value"));
+              if (!Number.isFinite(val)) continue;
+              const row = getDay(day);
+              row.active_calories = Math.round((row.active_calories || 0) + val);
+              matched++;
+            } else if (tp === "HKQuantityTypeIdentifierRestingHeartRate") {
+              const val = Number(_xmlAttr(tag, "value"));
+              if (!Number.isFinite(val) || val <= 0) continue;
+              const row = getDay(day);
+              row.resting_hr = Math.round(val);
+              matched++;
+            } else if (tp === "HKQuantityTypeIdentifierDietaryWater") {
+              let val = Number(_xmlAttr(tag, "value"));
+              if (!Number.isFinite(val) || val <= 0) continue;
+              const u = _xmlAttr(tag, "unit").toLowerCase();
+              if (u === "ml") val *= 0.033814;
+              else if (u === "l") val *= 33.814;
+              const row = getDay(day);
+              row.water_oz = Math.round(((row.water_oz || 0) + val) * 10) / 10;
+              matched++;
+            } else if (tp === "HKCategoryTypeIdentifierSleepAnalysis") {
+              const v = _xmlAttr(tag, "value");
+              // Only count actual asleep intervals (avoid double-counting InBed / Awake)
+              if (v.includes("Asleep")) {
+                const ed = _xmlAttr(tag, "endDate");
+                const t0 = _parseAppleHealthDateMs(sd);
+                const t1 = _parseAppleHealthDateMs(ed);
+                if (Number.isFinite(t0) && Number.isFinite(t1) && t1 > t0) {
+                  const hrs = (t1 - t0) / 3600000;
+                  if (hrs > 0 && hrs <= 16) {
+                    const wkDay = ed.slice(0, 10) >= cutoffIso ? ed.slice(0, 10) : day;
+                    const row = getDay(wkDay);
+                    row.sleep_hours = Math.round(((row.sleep_hours || 0) + hrs) * 10) / 10;
+                    matched++;
+                  }
+                }
+              }
+            }
+          }
+
+          // Scan <Workout ...> tags (note: match space or > so WorkoutEvent/WorkoutRoute are skipped!)
+          let wpos = 0;
+          while ((wpos = body.indexOf("<Workout ", wpos)) !== -1) {
+            const wEnd = body.indexOf(">", wpos);
+            if (wEnd === -1) break;
+            const wtag = body.slice(wpos, wEnd + 1);
+            wpos = wEnd + 1;
+            const sd = _xmlAttr(wtag, "startDate");
+            const day = sd.slice(0, 10);
+            if (day.length !== 10 || day < cutoffIso) continue;
+            const rawType = _xmlAttr(wtag, "workoutActivityType");
+            if (!rawType) continue;
+            let dur = Number(_xmlAttr(wtag, "duration") || 0);
+            const durU = _xmlAttr(wtag, "durationUnit").toLowerCase();
+            if (durU === "s" || durU === "sec") dur /= 60;
+            else if (durU === "hr" || durU === "h") dur *= 60;
+            const cleanType = rawType.replace("HKWorkoutActivityType", "");
+            const dedupKey = `${sd.slice(0, 16)}|${cleanType}`;
+            if (wkSeen.has(dedupKey)) continue;
+            wkSeen.add(dedupKey);
+            wkMap.push({
+              date: day,
+              type: cleanType,
+              duration_min: Math.round(dur || 0),
+              notes: "Imported from Apple Health export.xml",
+            });
+            if (wkMap.length > 250) wkMap.shift();
+          }
+        }
+
+        chunkIdx++;
+        const now = Date.now();
+        if (now - lastUiAt > 120 || offset >= totalBytes) {
+          lastUiAt = now;
+          const pct = totalBytes > 0 ? Math.round((offset / totalBytes) * 100) : 100;
+          const curMb = (offset / (1024 * 1024)).toFixed(1);
+          _updateHealthProgressDom(pct, `Reading ${curMb} / ${totalMb} MB (${pct}%) • ${matched.toLocaleString()} samples, ${wkMap.length} workouts…`);
+        }
+        // Yield every chunk so iOS Safari stays responsive & garbage-collects immediately
+        if (chunkIdx % 1 === 0) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
       }
+
+      _updateHealthProgressDom(100, "Saving imported health days locally…");
+      await new Promise((r) => setTimeout(r, 0));
+
       const existing = tblFn("wellness_logs");
+      const exByDate = new Map();
+      for (const r of existing) {
+        const k = String(r.date || "").slice(0, 10);
+        if (k) exByDate.set(k, r);
+      }
       const days = Object.values(byDay).sort((a, b) => a.date.localeCompare(b.date)).slice(-180);
       for (const d of days) {
-        const prev = existing.find((r) => String(r.date || "").slice(0, 10) === d.date) || {};
+        const prev = exByDate.get(d.date) || {};
         upsertFn("wellness_logs", { ...prev, ...d });
       }
-      // Also parse Workout tags
-      const reWk = /<Workout[^>]*workoutActivityType="([^"]+)"[^>]*duration="([^"]+)"[^>]*startDate="(\d{4}-\d{2}-\d{2})/g;
       let wkCnt = 0;
-      let wm;
-      const wkArr = [];
-      while ((wm = reWk.exec(text)) !== null) {
-        wkArr.push({
-          date: wm[3],
-          type: String(wm[1]).replace("HKWorkoutActivityType", ""),
-          duration_min: Math.round(Number(wm[2]) || 0),
-          notes: "Imported from Apple Health export.xml",
-        });
-      }
-      for (const w of wkArr.slice(-120)) {
+      for (const w of wkMap.slice(-120)) {
         upsertFn("workouts", w);
         wkCnt++;
       }
       if (saveLocalFn) await saveLocalFn();
-      sh.healthMsg = `Imported ${days.length} day(s) of Health data (${matched} samples) + ${wkCnt} workout(s)!`;
+      sh.healthMsg = `Imported ${days.length} day(s) of Health data (${matched.toLocaleString()} samples) + ${wkCnt} workout(s) from ${totalMb} MB!`;
       toast(sh.healthMsg);
-      rerender();
     } catch (e) {
-      sh.healthMsg = `Import error: ${(e && e.message) || "Invalid export.xml"}`;
+      sh.healthMsg = `Import error: ${(e && e.message) || "Could not read export.xml"}`;
       toast(sh.healthMsg, true);
+    } finally {
+      sh.importing = false;
+      const inp = document.getElementById("inp-m-health-xml");
+      if (inp) { try { inp.value = ""; } catch {} }
       rerender();
     }
   }
@@ -505,9 +678,12 @@ window.MobileShortcutsHub = (function () {
           <li>Open the <strong>Files</strong> app → tap <code>export.zip</code> once to unzip it (creates an <code>apple_health_export</code> folder).</li>
           <li>Tap the button below and select <code>export.xml</code> inside that folder.</li>
         </ol>
-        <div class="m-muted" style="font-size:11px;margin-bottom:8px">Imports the last 180 days of Steps, Weight, Active Energy, Resting HR, Water + last 120 Workouts right on your phone.</div>
-        ${sh.healthMsg ? `<div class="m-pill blue" style="white-space:normal;text-align:left;padding:7px 10px;margin-bottom:8px">${esc(sh.healthMsg)}</div>` : ""}
-        <button type="button" class="m-btn primary sm" id="btn-m-health-xml-pick">📂 Choose export.xml</button>
+        <div class="m-muted" style="font-size:11px;margin-bottom:8px">Streams 1 MB at a time so even 100–500+ MB files never crash your phone. Imports the last 180 days of Steps, Sleep, Weight, Active Energy, Resting HR, Water + recent Workouts.</div>
+        <div id="m-health-xml-status" class="m-pill blue" style="white-space:normal;text-align:left;padding:7px 10px;margin-bottom:8px;${sh.healthMsg ? "" : "display:none"}">${esc(sh.healthMsg || "")}</div>
+        <div id="m-health-xml-prog-wrap" style="display:${sh.importing ? "" : "none"};height:6px;border-radius:999px;background:rgba(128,128,128,0.2);overflow:hidden;margin-bottom:8px">
+          <div id="m-health-xml-bar" style="height:100%;width:0%;background:var(--green,#00c805);transition:width 0.12s linear"></div>
+        </div>
+        <button type="button" class="m-btn primary sm" id="btn-m-health-xml-pick" ${sh.importing ? "disabled" : ""}>${sh.importing ? "Importing…" : "📂 Choose export.xml"}</button>
         <input type="file" id="inp-m-health-xml" accept=".xml,text/xml" style="display:none" />
       </div>
 

@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.75",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.75 — Bundle Mobile PWA v8.2.73 (Streaming Apple Health Importer)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.73 paired with Desktop v8.2.73 (fixes mobile crashes when importing 100+ MB Apple Health export.xml files using a 1 MB streaming chunk reader with live progress bar, sleep import, and unit conversion).",
+        ],
+    },
+    {
         "version": "6.0.74",
         "date": "2026-12-26",
         "channel": "release",
