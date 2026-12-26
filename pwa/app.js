@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.0.0";
+  const PWA_VERSION = "8.2.5";
   const LOCAL_SCHEMA_VERSION = 30;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -3156,18 +3156,20 @@
   }
 
   async function refreshMobileAppShell() {
-    toast("Refreshing app shell (data stays safe)…");
+    toast("Updating app shell (your data stays safe)…");
     try {
       if (typeof caches !== "undefined" && caches.keys) {
         const keys = await caches.keys();
-        await Promise.all(keys.filter((k) => k.startsWith("lifeledger-mobile-")).map((k) => caches.delete(k)));
+        await Promise.all(keys.map((k) => caches.delete(k)));
       }
       if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
         const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((r) => r.update().catch(() => {})));
+        await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
       }
     } catch {}
-    window.location.reload();
+    const u = new URL(window.location.href);
+    u.searchParams.set("_ll_r", String(Date.now()));
+    window.location.replace(u.toString());
   }
 
   function isAutoUpdateCheck10mEnabled() { return _readDevFlag("auto_update_check_10m", true); }

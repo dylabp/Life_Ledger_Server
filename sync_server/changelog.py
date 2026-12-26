@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.7",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.7 — Fix Mobile PWA Infinite Update Loop (no-store Headers + Bundled v8.2.5)",
+        "highlights": [
+            "Served `/m/index.html`, `/m/sw.js`, and `/m/pwa_version.json` with `Cache-Control: no-store, must-revalidate` (and `no-cache, must-revalidate` for `app.js`/`styles.css`/`manifest.webmanifest`) so iOS Safari never re-serves stale PWA shells.",
+            "Bundled **Mobile PWA `v8.2.5`** paired with `Finance_manager v8.2.5` (fixes hardcoded `PWA_VERSION = \"8.0.0\"` loop inside `app.js`, unregisters stale SWs before reload, and adds `?_ll_r=` cache-busting).",
+        ],
+    },
+    {
         "version": "6.0.6",
         "date": "2026-12-25",
         "channel": "release",
