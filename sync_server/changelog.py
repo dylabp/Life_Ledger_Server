@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.71",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.71 — Expose Push Scheduler Status & Bundle Mobile PWA v8.2.67",
+        "highlights": [
+            "Push Status Exposes Server Scheduler Switch: The push status endpoint now includes scheduler_enabled and push limits so Desktop and Mobile automatically respect whether the server allows scheduled phone pings.",
+            "Bundled Mobile PWA v8.2.67 paired with Desktop v8.2.67 (phone pings enabled by default for new and existing users when enabled on server, with instant reminder auto-sync).",
+        ],
+    },
+    {
         "version": "6.0.70",
         "date": "2026-12-26",
         "channel": "release",

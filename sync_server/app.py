@@ -1895,6 +1895,9 @@ def make_handler(
                             if trow:
                                 sess = dict(trow)
                     st = webpush_mod.get_status(conn, store.data_dir, user_id=sess["user_id"] if sess else None)
+                    lims = store.get_push_limits(conn)
+                    st["scheduler_enabled"] = bool(lims.get("push_scheduler_enabled", True))
+                    st["limits"] = lims
                     st["subscribed"] = bool(st.get("user_subscription_count", 0) > 0) if sess else False
                     self._send_json(st)
                     return

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.66";
+  const PWA_VERSION = "8.2.67";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2257,6 +2257,7 @@
     if (readPref("auto_push_edits", "1") !== "1") return;
     if (navigator.onLine && state.syncState !== "quota") {
       pushLocalToServer({ silent: true }).catch(() => {});
+      if (typeof scheduleMobilePushSchedSync === "function") scheduleMobilePushSchedSync(1200);
       if (typeof scheduleMobileAutoPublishSocial === "function") scheduleMobileAutoPublishSocial(false);
     } else { state.connState = "offline"; state.syncState = "offline"; state.syncMsg = "Saved locally (offline)"; render(); }
   }
@@ -6415,13 +6416,35 @@
   }
 
   let _lastPushSchedSig = "";
+  let _mPushSchedTimer = null;
+  function _applyMobilePhonePingsDefaultOn() {
+    try {
+      if (readPref("phone_pings_default_on_v1", "0") !== "1") {
+        savePref("push_locked_broadcast_enabled", "1");
+        if (readPref("push_locked_broadcast_titles", "") === "") {
+          savePref("push_locked_broadcast_titles", "0");
+        }
+        savePref("phone_pings_default_on_v1", "1");
+      }
+    } catch {}
+  }
+  function scheduleMobilePushSchedSync(delayMs = 1200) {
+    if (_mPushSchedTimer) clearTimeout(_mPushSchedTimer);
+    _mPushSchedTimer = setTimeout(() => {
+      syncMobilePushSchedulesToServer({ silent: true }).catch(() => {});
+    }, delayMs);
+  }
   async function syncMobilePushSchedulesToServer({ silent = false } = {}) {
     if (!state.auth || !state.auth.token) {
       if (!silent) toast("Sign in to your sync server first.", true);
       return;
     }
-    if (readPref("push_locked_broadcast_enabled", "0") !== "1") {
+    if (readPref("push_locked_broadcast_enabled", "1") !== "1") {
       if (!silent) await clearMobilePushSchedulesFromServer();
+      return;
+    }
+    if (state.webPushStatus && state.webPushStatus.scheduler_enabled === false) {
+      if (!silent) toast("Phone pings are currently disabled by your Sync Server admin.", true);
       return;
     }
     const incTitles = readPref("push_locked_broadcast_titles", "0") === "1";
@@ -17107,7 +17130,7 @@
             <div>2. Home Screen PWA: <strong>${(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone ? "Standalone ✓" : "Browser Tab (iOS requires Share → Add to Home Screen)"}</strong></div>
             <div>3. Server <code>pywebpush</code>: <strong>${!state.webPushStatus ? "Tap Check Server" : state.webPushStatus.ready ? "Ready ✓" : state.webPushStatus.installed ? "Key Error" : "Missing — install in Server Deps"}</strong></div>
             <div>4. This Device: <strong>${state.webPushSubscribed ? "Subscribed ✓" : "Not subscribed yet"}</strong></div>
-            <div>5. Locked-Screen Schedule: <strong>${readPref("push_locked_broadcast_enabled", "0") === "1" ? `ON (${state.lastPushScheduleCount != null ? state.lastPushScheduleCount : buildMobilePushSchedules(readPref("push_locked_broadcast_titles", "0") === "1").length} ping(s))` : "OFF (closed-app reminders won't fire until ON)"}</strong></div>
+            <div>5. Locked-Screen Schedule: <strong>${state.webPushStatus && state.webPushStatus.scheduler_enabled === false ? "Disabled on server" : readPref("push_locked_broadcast_enabled", "1") === "1" ? `ON (${state.lastPushScheduleCount != null ? state.lastPushScheduleCount : buildMobilePushSchedules(readPref("push_locked_broadcast_titles", "0") === "1").length} ping(s))` : "OFF (closed-app reminders won't fire until ON)"}</strong></div>
           </div>
           <div class="m-row-sub">${
             state.webPushSubscribed
@@ -17133,9 +17156,9 @@
             </select>
           </div>
           <div style="border:1px solid rgba(245,158,11,0.55);background:rgba(245,158,11,0.08);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px">
-            <label class="m-toggle-row" style="padding:0"><input type="checkbox" class="m-row-check" id="chk-m-push-locked-bcast" ${readPref("push_locked_broadcast_enabled", "0") === "1" ? "checked" : ""} /><strong>Broadcast scheduled reminders when locked/closed</strong></label>
+            <label class="m-toggle-row" style="padding:0"><input type="checkbox" class="m-row-check" id="chk-m-push-locked-bcast" ${readPref("push_locked_broadcast_enabled", "1") === "1" ? "checked" : ""} /><strong>Broadcast scheduled reminders when locked/closed (ON by default if server enables it)</strong></label>
             <div class="m-row-sub" style="color:var(--amber)"><strong>⚠ Privacy warning:</strong> When ON, your reminder clock times, days, and chosen labels <strong>(nothing else — zero balances, transactions, notes, or keys)</strong> are stored <strong>unencrypted</strong> on your sync server so it can wake your iPhone even after swiping up to close the app.</div>
-            ${readPref("push_locked_broadcast_enabled", "0") === "1" ? `
+            ${readPref("push_locked_broadcast_enabled", "1") === "1" ? `
               <div class="m-field"><label>What gets sent unencrypted</label>
                 <select class="m-select" id="sel-m-push-bcast-titles">
                   <option value="0" ${readPref("push_locked_broadcast_titles", "0") === "0" ? "selected" : ""}>Generic labels only (Recommended — e.g. "Medication Reminder")</option>
@@ -18073,7 +18096,7 @@
       const blurOn = readPref("privacy_blur", "0") === "1";
       const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
       const cycDisc = readPref("cycle_privacy_discreet", "1") === "1";
-      const bcastOn = readPref("push_locked_broadcast_enabled", "0") === "1";
+      const bcastOn = readPref("push_locked_broadcast_enabled", "1") === "1";
       const bcastTitles = readPref("push_locked_broadcast_titles", "0") === "1";
       const autoImgs = readPref("mail_auto_images", "0") === "1";
       const cacheOn = readPref("mail_save_local", "0") === "1";
@@ -23467,7 +23490,7 @@
       }
       if (t.id === "sel-m-push-bcast-titles") {
         savePref("push_locked_broadcast_titles", t.value);
-        if (readPref("push_locked_broadcast_enabled", "0") === "1") syncMobilePushSchedulesToServer();
+        if (readPref("push_locked_broadcast_enabled", "1") === "1") syncMobilePushSchedulesToServer();
         return;
       }
       if (t.id === "inp-notif-qstart") { savePref("notif_quiet_start", t.value || "22:00"); return; }
@@ -24790,6 +24813,7 @@
             if (hMatch && hMatch[1] && !isTabDisabled(hMatch[1])) state.tab = hMatch[1];
           } catch {}
           state.screen = "app"; render();
+          _applyMobilePhonePingsDefaultOn();
           setTimeout(() => maybeShowMobileFreshStartPopup(), 350);
           setTimeout(() => checkScheduledMobileReminders(), 1200);
           if (navigator.onLine) {
