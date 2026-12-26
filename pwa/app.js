@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.32";
+  const PWA_VERSION = "7.10.33";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -11631,6 +11631,10 @@
           ${mRow("dg_opt_add_stroke", "➕ Add +1 Stroke Shortcut", "Shows quick +1 stroke button.", isDgOptOn("dg_opt_add_stroke"))}
           ${mRow("dg_opt_mulligan", "🔁 Mulligan Logging", "Allow logging mulligans without penalty.", isDgOptOn("dg_opt_mulligan"))}
           ${mRow("dg_opt_provisional", "❓ Provisional Throw Logging", "Track provisional throws separately.", isDgOptOn("dg_opt_provisional"))}
+          <div style="padding-top:8px;border-top:1px solid var(--border-subtle);margin-top:4px">
+            <button type="button" class="m-btn sm" id="btn-mdg-repair-rounds" style="width:100%">🔧 Repair Imported / Partial Rounds</button>
+            <div class="m-muted" style="font-size:10.5px;margin-top:4px">Fixes partial rounds, par mismatches, and recalculates birdies/pars/bogeys from aligned hole scores.</div>
+          </div>
         </div>`;
     }
 
@@ -19400,6 +19404,50 @@
     if (dgPeople) dgPeople.onclick = () => openPeopleManagerSheet("disc_golf");
     const dgPeopleNew = document.getElementById("btn-dg-people-new");
     if (dgPeopleNew) dgPeopleNew.onclick = () => openPeopleManagerSheet("disc_golf", () => render());
+    const mdgRepBtn = document.getElementById("btn-mdg-repair-rounds");
+    if (mdgRepBtn) mdgRepBtn.onclick = async () => {
+      const rArr = tbl("disc_golf_rounds");
+      const sArr = tbl("disc_golf_scores");
+      let fixedR = 0, fixedS = 0;
+      rArr.forEach((r) => {
+        const scs = sArr.filter((s) => String(s.round_id) === String(r.id));
+        if (!scs.length) return;
+        const pars = String(r.hole_pars || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
+        const oldHc = Number(r.holes_count || r.holes || pars.length || 18);
+        const oldPar = Number(r.course_par || r.par || (pars.length ? pars.reduce((a, b) => a + b, 0) : oldHc * 3));
+        const playedSet = new Set();
+        scs.forEach((sc) => {
+          const raw = String(sc.hole_scores || "").trim();
+          if (!raw) return;
+          const toks = raw.split(",");
+          const pairs = [];
+          toks.forEach((t, i) => { const v = parseInt(t.trim(), 10); if (v > 0) { pairs.push([i, v]); playedSet.add(i); } });
+          if (!pairs.length) return;
+          const sum = pairs.reduce((a, [, v]) => a + v, 0);
+          let aces = 0, birdies = 0, parsHit = 0, bogeys = 0;
+          pairs.forEach(([i, v]) => {
+            const p = pars[i] || 3;
+            if (v === 1) aces++; else if (v < p) birdies++; else if (v === p) parsHit++; else bogeys++;
+          });
+          if (sc.total_score !== sum || sc.aces !== aces || sc.birdies !== birdies || sc.pars !== parsHit || sc.bogeys !== bogeys) {
+            sc.total_score = sum; sc.aces = aces; sc.birdies = birdies; sc.pars = parsHit; sc.bogeys = bogeys;
+            fixedS++;
+          }
+        });
+        if (playedSet.size > 0 && playedSet.size < oldHc) {
+          const idxs = Array.from(playedSet).sort((a, b) => a - b);
+          const effPar = idxs.reduce((a, i) => a + (pars[i] || 3), 0);
+          if (effPar > 0 && effPar !== oldPar) {
+            r.holes_count = idxs.length; r.holes = idxs.length;
+            r.course_par = effPar; r.par = effPar;
+            if (pars.length) r.hole_pars = idxs.map((i) => pars[i] || 3).join(",");
+            fixedR++;
+          }
+        }
+      });
+      if (!fixedR && !fixedS) { toast("All rounds already look accurate!"); return; }
+      await commitLocalEdit(`🔧 Repaired ${fixedR} partial round(s) & ${fixedS} score line(s)!`);
+    };
     document.querySelectorAll("[data-mdg-set-pref]").forEach((cb) => {
       cb.onchange = () => {
         savePref(cb.dataset.mdgSetPref, cb.checked ? "1" : "0");

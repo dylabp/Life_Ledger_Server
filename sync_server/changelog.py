@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.41",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.41 — Bundle Mobile PWA v7.10.33 (UDisc Partial/Eagle Fixes & Repair Tool)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.33 paired with Finance_manager v7.10.33 (fixes UDisc partial-round par math, eliminates hole-shifting / fake eagles from 0/blank holes, preserves same-day rounds, and adds Repair Imported Rounds tool).",
+        ],
+    },
+    {
         "version": "5.7.40",
         "date": "2026-12-25",
         "channel": "release",

@@ -318,67 +318,90 @@
       const pname = pick(r, "playername", "player", "name");
       const course = pick(r, "coursename", "course") || "Unknown Course";
       const layout = pick(r, "layoutname", "layout") || "Main";
-      const rdate = parseDateISO(pick(r, "startdate", "date", "enddate", "playedon")) || new Date().toISOString().slice(0, 10);
-      const key = `${course}|${layout}|${rdate}`;
+      const rawDate = pick(r, "startdate", "date", "enddate", "playedon");
+      const rdate = parseDateISO(rawDate) || new Date().toISOString().slice(0, 10);
+      const stamp = rawDate.trim().length >= 13 ? rawDate.trim().slice(0, 16) : rdate;
+      const key = `${course}|${layout}|${stamp}`;
       if (!groups.has(key)) {
         groups.set(key, { course_name: course, layout, date: rdate, par_row: null, players: [], comments: [] });
       }
       const grp = groups.get(key);
       const holes = holeCols.map((hc) => parseIntOrNull(r[hc.idx]));
       const total = parseIntOrNull(pick(r, "total", "score", "totalscore"));
+      const plusMinus = parseIntOrNull(pick(r, "plusminus", "pm", "topar", "rel"));
       const comment = pick(r, "comments", "notes", "comment");
       if (comment && !grp.comments.includes(comment)) grp.comments.push(comment);
 
-      if (pname.toLowerCase() === "par") {
+      if (["par", "course par", "layout par"].includes(pname.toLowerCase())) {
         grp.par_row = holes;
       } else if (pname) {
         playersSet.add(pname);
-        grp.players.push({ player_name: pname, total_score: total, holes });
+        grp.players.push({ player_name: pname, total_score: total, plus_minus: plusMinus, holes });
       }
     }
 
     const rounds = [];
     for (const grp of groups.values()) {
-      const maxHoles = grp.par_row ? grp.par_row.filter((v) => v != null).length : (holeCols.length || 18);
-      const holePars = [];
-      for (let i = 0; i < (holeCols.length || maxHoles); i++) {
-        const pv = grp.par_row && grp.par_row[i] != null ? grp.par_row[i] : 3;
-        const played = grp.players.some((p) => p.holes[i] != null);
-        if (holeCols.length === 0 || played || (grp.par_row && grp.par_row[i] != null)) {
-          holePars.push(pv);
-        }
+      const hLen = holeCols.length || (grp.par_row ? grp.par_row.length : 18);
+      const parList = [];
+      for (let i = 0; i < hLen; i++) {
+        const pv = grp.par_row && grp.par_row[i] != null && grp.par_row[i] > 0 ? grp.par_row[i] : 3;
+        parList.push(pv);
       }
-      const finalPars = holePars.length ? holePars : Array(18).fill(3);
-      const cpar = finalPars.reduce((a, b) => a + b, 0);
+      let activeMax = 0;
+      grp.players.forEach((p) => p.holes.forEach((v, idx) => { if (v != null && v > 0) activeMax = Math.max(activeMax, idx + 1); }));
+      if (grp.par_row) grp.par_row.forEach((v, idx) => { if (v != null && v > 0) activeMax = Math.max(activeMax, idx + 1); });
+      const holeCount = activeMax > 0 ? activeMax : hLen;
+      const finalPars = Array.from({ length: holeCount }, (_, i) => parList[i] || 3);
+      let cpar = finalPars.reduce((a, b) => a + b, 0);
+      const playedIdxUnion = new Set();
       const scores = grp.players.map((p) => {
-        const valid = p.holes.filter((v) => v != null);
-        const tot = p.total_score != null ? p.total_score : valid.reduce((a, b) => a + b, 0);
+        // Preserve exact hole index alignment! Never collapse null/0 placeholders onto wrong pars.
+        const aligned = Array.from({ length: holeCount }, (_, i) => (p.holes[i] != null && p.holes[i] > 0 ? p.holes[i] : 0));
+        const pairs = [];
+        aligned.forEach((v, idx) => { if (v > 0) { pairs.push([idx, v]); playedIdxUnion.add(idx); } });
+        const hsSum = pairs.reduce((a, [, v]) => a + v, 0);
+        const tot = pairs.length ? (pairs.length < holeCount || p.total_score == null || p.total_score === 0 ? hsSum : p.total_score) : (p.total_score != null ? p.total_score : cpar);
         let aces = 0, birdies = 0, pars = 0, bogeys = 0;
-        valid.forEach((sc, idx) => {
+        pairs.forEach(([idx, sc]) => {
           const par = finalPars[idx] || 3;
           if (sc === 1) aces++;
           else if (sc < par) birdies++;
           else if (sc === par) pars++;
           else bogeys++;
         });
+        if (!pairs.length && p.plus_minus != null && tot > 0) {
+          const imp = tot - p.plus_minus;
+          if (imp >= 9 && imp <= 200) cpar = imp;
+        }
+        const lastIdx = pairs.length ? pairs[pairs.length - 1][0] : -1;
         return {
           player_name: p.player_name,
           total_score: tot,
-          hole_scores: valid.join(","),
+          hole_scores: lastIdx >= 0 ? aligned.slice(0, lastIdx + 1).join(",") : "",
           aces, birdies, pars, bogeys,
           ob_strokes: 0,
         };
       });
       if (!scores.length) continue;
+      let effHoles = finalPars.length;
+      let effPar = cpar;
+      let effParsOut = finalPars;
+      if (playedIdxUnion.size > 0 && playedIdxUnion.size < finalPars.length) {
+        const sortedIdx = Array.from(playedIdxUnion).sort((a, b) => a - b);
+        effHoles = sortedIdx.length;
+        effPar = sortedIdx.reduce((a, i) => a + (finalPars[i] || 3), 0);
+        effParsOut = Array.from({ length: Math.max(...sortedIdx) + 1 }, (_, i) => finalPars[i] || 3);
+      }
       const firstTot = scores[0].total_score;
       const dupKey = `${grp.date}|${grp.course_name.toLowerCase()}|${grp.layout.toLowerCase()}|${firstTot}`;
       rounds.push({
         date: grp.date,
         course_name: grp.course_name,
         layout: grp.layout,
-        holes_count: finalPars.length,
-        course_par: cpar,
-        hole_pars: finalPars.join(","),
+        holes_count: effHoles,
+        course_par: effPar,
+        hole_pars: effParsOut.join(","),
         notes: grp.comments.join(" | ") || "Imported from UDisc CSV (iPhone)",
         scores,
         is_dup: existingRoundKeys.has(dupKey),
