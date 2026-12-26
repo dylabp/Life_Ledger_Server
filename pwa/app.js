@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.44";
+  const PWA_VERSION = "8.2.45";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -20477,17 +20477,89 @@
   }
 
   let _mOfflineBkpBusy = false;
+  let _mOfflineBkpTimer = null;
+  function _isAppleIosDevice() {
+    try {
+      return /iPhone|iPad|iPod/i.test(navigator.userAgent || "")
+        || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    } catch { return false; }
+  }
   function isMobileAutoOfflineBackupEnabled() {
-    try { return localStorage.getItem("ll_m_auto_offline_backup_enabled") !== "false"; } catch { return true; }
+    try {
+      if (localStorage.getItem("ll_m_ios_backup_degraded") === "true") return false;
+      return localStorage.getItem("ll_m_auto_offline_backup_enabled") !== "false";
+    } catch { return true; }
+  }
+  function _pushMobileBackupRiskNotice(reasonText, forceShow = false) {
+    try {
+      const msg = reasonText || "Automatic offline backups couldn't run safely on this device.";
+      const fullRisk = `If there is an internet or sync server outage and you have NO local backup, your unsynced data can be lost!`;
+      // Try native browser/PWA notification if already permitted
+      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        try {
+          new Notification("⚠ LifeLedger: No Local Backup", { body: `${msg} ${fullRisk}` });
+        } catch {}
+      }
+      if (!forceShow && localStorage.getItem("ll_m_offline_risk_notice_v1_seen") === "true") return;
+      if (document.getElementById("sheet-overlay") && document.getElementById("sheet-overlay").classList.contains("open")) return;
+      localStorage.setItem("ll_m_offline_risk_notice_v1_seen", "true");
+      setTimeout(() => {
+        openSheet(`
+          <h3>⚠️ Data Risk: No Local Offline Backup</h3>
+          <div class="m-banner warn" style="margin-bottom:10px;font-size:12.5px;line-height:1.45">
+            <strong>${esc(msg)}</strong><br/>${esc(fullRisk)}
+          </div>
+          <div class="m-muted" style="font-size:12px;line-height:1.45;margin-bottom:12px">
+            To protect yourself (especially on iOS Safari where storage can be tight or cleared after 7 days of inactivity):
+            <br/>• Tap <strong>Export Offline JSON</strong> below and save to <strong>Files / iCloud Drive</strong>.
+            ${_isAppleIosDevice() && !isStandaloneIOS() ? `<br/>• Tap Safari <strong>Share → Add to Home Screen</strong> so iOS keeps your storage persistent.` : ""}
+          </div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn" id="m-risk-export">⬇ Export Backup</button>
+            <button type="button" class="m-btn primary" id="m-risk-ok">I Understand</button>
+          </div>
+        `, { skipAutoMode: true });
+        const ok = document.getElementById("m-risk-ok"); if (ok) ok.onclick = closeSheet;
+        const ex = document.getElementById("m-risk-export"); if (ex) ex.onclick = () => { closeSheet(); requireBioScope("exports", "JSON Export", exportDecryptedBackup); };
+      }, 300);
+    } catch {}
+  }
+  function scheduleMobileAutoOfflineBackup() {
+    if (_mOfflineBkpTimer || _mOfflineBkpBusy) return;
+    _mOfflineBkpTimer = setTimeout(() => {
+      _mOfflineBkpTimer = null;
+      runMobileAutoOfflineBackup(false);
+    }, _isAppleIosDevice() ? 4000 : 1800);
   }
   async function runMobileAutoOfflineBackup(force = false) {
     if (_mOfflineBkpBusy || !state.snapshot || !Crypto.isUnlocked() || !state.auth) return false;
     if (!force && !isMobileAutoOfflineBackupEnabled()) return false;
+    const isIos = _isAppleIosDevice();
     try {
       const last = localStorage.getItem("ll_m_auto_offline_backup_last_at") || "";
       if (!force && last) {
         const ageHrs = (Date.now() - Date.parse(last)) / 3600000;
         if (Number.isFinite(ageHrs) && ageHrs < 24) return false;
+      }
+      // On iOS Safari tab (non-standalone), Apple ITP can wipe IndexedDB after 7 days — warn without interfering!
+      if (isIos && !isStandaloneIOS() && !force) {
+        _pushMobileBackupRiskNotice("You're running in a regular iOS Safari tab (not Home Screen PWA) — Safari can wipe local storage after 7 days.", false);
+      }
+      // Safety quota check BEFORE encrypting/writing so iOS storage is never starved
+      const approxBytes = (() => { try { return JSON.stringify(state.snapshot).length; } catch { return 0; } })();
+      if (navigator.storage && navigator.storage.estimate) {
+        try {
+          const est = await navigator.storage.estimate();
+          if (est && typeof est.quota === "number" && est.quota > 0) {
+            const free = est.quota - Number(est.usage || 0);
+            if (free < Math.max(2 * 1024 * 1024, approxBytes * 3)) {
+              localStorage.setItem("ll_m_ios_backup_degraded", "true");
+              localStorage.setItem("ll_m_auto_offline_backup_enabled", "false");
+              _pushMobileBackupRiskNotice("Device storage is too low for automatic offline backups — paused automatically so iOS stays fast and usable.", true);
+              return false;
+            }
+          }
+        } catch {}
       }
       _mOfflineBkpBusy = true;
       const enc = await Crypto.encryptBlob(state.snapshot, {
@@ -20504,20 +20576,40 @@
         size_bytes: JSON.stringify(enc).length,
         blob: enc,
       };
-      const next = [entry, ...(Array.isArray(list) ? list : [])].slice(0, 5);
+      // Keep a leaner ring on iOS/iPadOS (2) to stay light on WebKit storage; 5 elsewhere
+      const keepMax = isIos ? 2 : 5;
+      const next = [entry, ...(Array.isArray(list) ? list : [])].slice(0, keepMax);
       await Store.setOfflineBackups(next);
-      try { localStorage.setItem("ll_m_auto_offline_backup_last_at", entry.created_at); } catch {}
+      try {
+        localStorage.removeItem("ll_m_ios_backup_degraded");
+        localStorage.setItem("ll_m_auto_offline_backup_last_at", entry.created_at);
+      } catch {}
       if (force) toast("Saved encrypted offline backup on device ✓");
       return true;
-    } catch { return false; }
-    finally { _mOfflineBkpBusy = false; }
+    } catch (err) {
+      // Never interfere with iOS usage — pause auto-backup on storage/quota error and push clear risk notice
+      try {
+        localStorage.setItem("ll_m_ios_backup_degraded", "true");
+        localStorage.setItem("ll_m_auto_offline_backup_enabled", "false");
+      } catch {}
+      const reason = (err && err.name === "QuotaExceededError")
+        ? "iOS / browser storage quota was hit while saving an offline backup — auto-backup paused so the app stays usable."
+        : `Offline auto-backup failed on this device (${(err && err.message) || "storage unavailable"}) — paused automatically.`;
+      _pushMobileBackupRiskNotice(reason, true);
+      return false;
+    } finally {
+      _mOfflineBkpBusy = false;
+    }
   }
   async function openMobileOfflineBackupsSheet() {
     const list = await Store.getOfflineBackups();
     const en = isMobileAutoOfflineBackupEnabled();
+    const degraded = (() => { try { return localStorage.getItem("ll_m_ios_backup_degraded") === "true"; } catch { return false; } })();
+    const keepMax = _isAppleIosDevice() ? 2 : 5;
     openSheet(`
       <h3>🛡️ Auto Offline Backups</h3>
-      <div class="m-muted" style="font-size:12px;margin-bottom:8px">Encrypted snapshots stored strictly on this device (last 5 kept, every 24h) so you always have a copy even if the sync server is down.</div>
+      <div class="m-muted" style="font-size:12px;margin-bottom:8px">Encrypted snapshots stored strictly on this device (last ${keepMax} kept, every 24h, deferred off-UI so iOS stays fast) so you have a copy even if the sync server is down.</div>
+      ${degraded ? `<div class="m-banner warn" style="font-size:11.5px;margin-bottom:8px">⚠ Auto-backup was paused to avoid interfering with iOS storage. <strong>No local backup = data risk during server/internet outages!</strong> Export a JSON copy to Files/iCloud below.</div>` : ""}
       <label class="m-toggle-row" style="margin-bottom:8px"><input type="checkbox" class="m-row-check" id="m-ob-tog" ${en ? "checked" : ""} /><span>Auto offline backup every 24h (ON by default)</span></label>
       <button type="button" class="m-btn primary sm" id="m-ob-now" style="width:100%;margin-bottom:8px">💾 Backup Now</button>
       <div style="display:flex;flex-direction:column;gap:6px;max-height:42dvh;overflow-y:auto">
@@ -20532,7 +20624,10 @@
       </div>
     `, { skipAutoMode: true });
     document.getElementById("m-ob-tog").onchange = (ev) => {
-      try { localStorage.setItem("ll_m_auto_offline_backup_enabled", ev.target.checked ? "true" : "false"); } catch {}
+      try {
+        localStorage.setItem("ll_m_auto_offline_backup_enabled", ev.target.checked ? "true" : "false");
+        if (ev.target.checked) localStorage.removeItem("ll_m_ios_backup_degraded");
+      } catch {}
       toast(ev.target.checked ? "Auto offline backups ON ✓" : "Auto offline backups paused");
     };
     document.getElementById("m-ob-now").onclick = async () => { await runMobileAutoOfflineBackup(true); openMobileOfflineBackupsSheet(); };
@@ -20566,13 +20661,20 @@
       if (state.screen !== "app" || !state.snapshot || !Crypto.isUnlocked()) return;
       if (localStorage.getItem("ll_m_offline_backup_notice_v1_seen") === "true") return;
       if (document.getElementById("sheet-overlay") && document.getElementById("sheet-overlay").classList.contains("open")) return;
-      localStorage.setItem("ll_m_auto_offline_backup_enabled", "true");
+      const isDegraded = localStorage.getItem("ll_m_ios_backup_degraded") === "true";
+      if (!isDegraded) localStorage.setItem("ll_m_auto_offline_backup_enabled", "true");
       localStorage.setItem("ll_m_offline_backup_notice_v1_seen", "true");
-      runMobileAutoOfflineBackup(false);
+      scheduleMobileAutoOfflineBackup();
+      if (isDegraded) {
+        _pushMobileBackupRiskNotice("Auto offline backups could not run safely on this device.", true);
+        return;
+      }
+      const keepMax = _isAppleIosDevice() ? 2 : 5;
       setTimeout(() => {
         openSheet(`
           <h3>🛡️ Auto Offline Backups Enabled</h3>
-          <div style="font-size:13px;line-height:1.45;margin-bottom:10px">To keep your data safe even if the sync server is down, <strong>automatic encrypted offline backups</strong> are now turned <strong>ON by default</strong> on this device (every 24h, last 5 copies kept locally in IndexedDB).</div>
+          <div style="font-size:13px;line-height:1.45;margin-bottom:10px">To keep your data safe even if the sync server is down, <strong>automatic encrypted offline backups</strong> are now turned <strong>ON by default</strong> on this device (every 24h, last ${keepMax} copies kept locally, deferred so iOS stays fast). If storage runs low on iOS, auto-backup pauses automatically and notifies you so you can export a manual copy.</div>
+          ${_isAppleIosDevice() && !isStandaloneIOS() ? `<div class="m-banner warn" style="font-size:11.5px;margin-bottom:10px">⚠ You&apos;re in a Safari tab — tap <strong>Share → Add to Home Screen</strong> so Apple doesn&apos;t wipe local storage after 7 days!</div>` : ""}
           <div class="m-btn-row">
             <button type="button" class="m-btn" id="m-obn-view">View Backups</button>
             <button type="button" class="m-btn primary" id="m-obn-ok">Got It</button>
@@ -20590,7 +20692,7 @@
       applyMobileMinimalDefaultsMigration();
       _recordMobileTabInteraction(state.tab);
       if (isTabDisabled(state.tab)) state.tab = "divisions";
-      runMobileAutoOfflineBackup(false);
+      scheduleMobileAutoOfflineBackup();
       maybeShowMobileOfflineBackupNotice();
     }
     const root = document.getElementById("app");
