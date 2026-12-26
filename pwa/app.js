@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.63";
+  const PWA_VERSION = "8.2.64";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1697,9 +1697,13 @@
       }
       return true;
     } catch (err) {
+      const prevConn = state.connState;
       state.serverHealth = null;
       state.connState = navigator.onLine ? "server_down" : "offline";
       state.connErr = (err && err.name === "AbortError") ? "Timed out after 6s" : ((err && err.message) || "Could not reach sync server");
+      if (state.connState === "server_down" && prevConn !== "server_down" && state.screen === "app" && !isDevMuteSyncOffline() && !isSyncOfflineSnoozed()) {
+        setTimeout(() => { if (state.connState === "server_down") openServerDownAlertSheet(); }, 250);
+      }
       return false;
     } finally {
       if (timer) clearTimeout(timer);
@@ -3338,6 +3342,51 @@
   function isDevMobileMailEnabled() { return true; }
   function isDevCreditHelperEnabled() { return _readDevFlag("dev_credit_sync_helper_enabled", false); }
   function isDevEverythingTabEnabled() { return _readDevFlag("dev_everything_tab_enabled", false); }
+  function isDevMuteSyncOffline() { return _readDevFlag("dev_mute_sync_offline_warning", false); }
+  function isSyncOfflineSnoozed() { return Date.now() < Number(readPref("sync_offline_snooze_until", "0") || 0); }
+  function snoozeSyncOffline(ms, label) {
+    savePref("sync_offline_snooze_until", String(Date.now() + Number(ms || 0)));
+    toast(`Warning ignored for ${label} (will return automatically).`);
+    render();
+  }
+  function openServerDownAlertSheet() {
+    if (isDevMuteSyncOffline() || isSyncOfflineSnoozed()) return;
+    openSheet(`
+      <h3 style="color:var(--red)">🚨 Sync Server Unresponsive / Offline</h3>
+      <div class="m-banner err" style="font-size:12.5px;line-height:1.45;margin:8px 0">
+        Your sync server is not responding${state.connErr ? ` (${esc(state.connErr)})` : ""}. Please <strong>notify the server's owner or administrator</strong> right away.<br/><br/>
+        Until it is back online, <strong>device syncing, cloud backups, and long-term mobile use are NOT possible</strong>.
+      </div>
+      <div class="m-banner warn" style="font-size:12.5px;line-height:1.45;margin-bottom:10px">
+        <strong>⚠ Immediate Phone Backup Recommended:</strong> iOS and mobile browsers can automatically clear local app storage if the server stays down. Tap <strong>Export Backup Now</strong> to save a safe copy to your phone.
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button type="button" class="m-btn primary" id="m-sd-backup">💾 Export Backup Now</button>
+        <button type="button" class="m-btn" id="m-sd-retry">↻ Retry Connection</button>
+        <div class="m-field" style="margin-top:4px">
+          <label>Ignore temporarily (never permanent outside Dev Settings)</label>
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">
+            <button type="button" class="m-btn sm" data-m-sd-snooze="3600000" data-m-sd-lbl="1 hour">1h</button>
+            <button type="button" class="m-btn sm" data-m-sd-snooze="21600000" data-m-sd-lbl="6 hours">6h</button>
+            <button type="button" class="m-btn sm" data-m-sd-snooze="86400000" data-m-sd-lbl="24 hours">24h</button>
+            <button type="button" class="m-btn sm" data-m-sd-snooze="259200000" data-m-sd-lbl="3 days">3d</button>
+          </div>
+        </div>
+      </div>
+    `, { skipAutoMode: true });
+    const bk = document.getElementById("m-sd-backup");
+    if (bk) bk.onclick = () => { exportDecryptedBackup(); };
+    const rt = document.getElementById("m-sd-retry");
+    if (rt) rt.onclick = async () => {
+      rt.disabled = true; rt.textContent = "Checking…";
+      await fetchHealth();
+      if (state.connState === "online") { closeSheet(); toast("✓ Server is back online!"); render(); }
+      else { rt.disabled = false; rt.textContent = "↻ Retry Connection"; toast("Server still unreachable.", true); }
+    };
+    document.querySelectorAll("[data-m-sd-snooze]").forEach((b) => {
+      b.onclick = () => { closeSheet(); snoozeSyncOffline(Number(b.dataset.mSdSnooze), b.dataset.mSdLbl); };
+    });
+  }
   function isDevLegacyVaultEnabled() { return _readDevFlag("dev_legacy_vault_enabled", false); }
   function isDevDgGpsEnabled() { return _readDevFlag("dev_dg_gps_enabled", false); }
   function isDevAngerEnabled() { return _readDevFlag("anger_mgmt_enabled", false); }
@@ -9710,8 +9759,25 @@
     const chipTxt = state.syncBusy ? "…" : state.syncState === "quota" ? "Quota!" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
     const connBanner = state.connState === "offline"
       ? `<div class="m-banner warn" style="margin:0 16px 8px"><strong>📡 Offline:</strong> Working from your local cache. Changes are queued (${state.pendingQueue.length}) and will sync when you reconnect.</div>`
-      : state.connState === "server_down"
-      ? `<div class="m-banner err" style="margin:0 16px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><div><strong>⚠ Server Unreachable:</strong> ${esc(state.connErr || "Server may be off or restarting.")} Local edits stay safe.</div><button type="button" class="m-btn sm" style="min-height:30px;padding:3px 10px;font-size:11.5px;flex-shrink:0" id="btn-banner-retry">Retry</button></div>`
+      : (state.connState === "server_down" && !isDevMuteSyncOffline() && !isSyncOfflineSnoozed())
+      ? `<div class="m-banner err" style="margin:0 16px 8px;display:flex;flex-direction:column;gap:8px">
+          <div style="font-size:12.5px;line-height:1.4">
+            <strong>🚨 Sync Server Unresponsive / Offline</strong> — Please notify the server's owner or administrator.<br/>
+            No device sync, cloud backups, or long-term mobile use is possible until it returns. <strong>iOS/browser storage can be wiped — save a backup right now!</strong>
+            ${state.connErr ? `<div style="font-size:11px;opacity:.85;margin-top:2px">Detail: ${esc(state.connErr)}</div>` : ""}
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <button type="button" class="m-btn primary sm" style="min-height:30px;padding:3px 10px;font-size:11.5px" id="btn-banner-backup">💾 Backup Now</button>
+            <button type="button" class="m-btn sm" style="min-height:30px;padding:3px 10px;font-size:11.5px" id="btn-banner-retry">↻ Retry</button>
+            <select id="sel-banner-snooze" style="min-height:30px;padding:3px 8px;font-size:11.5px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text)" aria-label="Ignore temporarily">
+              <option value="">Ignore…</option>
+              <option value="3600000">1 hour</option>
+              <option value="21600000">6 hours</option>
+              <option value="86400000">24 hours</option>
+              <option value="259200000">3 days</option>
+            </select>
+          </div>
+        </div>`
       : "";
     const srvNB = state.srvNotifBanner;
     const srvNotifHtml = srvNB
@@ -15325,6 +15391,7 @@
           <button type="button" class="m-btn sm ${isDevEverythingTabEnabled() ? "primary" : ""}" id="dev-toggle-ev">Everything: ${isDevEverythingTabEnabled() ? "ON" : "OFF"}</button>
           <button type="button" class="m-btn sm ${isAutoUpdateCheck10mEnabled() ? "primary" : ""}" id="dev-toggle-upd10m">10m Check: ${isAutoUpdateCheck10mEnabled() ? "ON" : "OFF"}</button>
         </div>
+        <button type="button" class="m-btn sm ${isDevMuteSyncOffline() ? "danger" : ""}" id="dev-toggle-mute-down" style="margin-top:6px">🔇 Perm Mute Server-Offline Alert (DEV): ${isDevMuteSyncOffline() ? "ON" : "OFF"}</button>
         ${isDevEverythingTabEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-ev">∞ Open Everything Archive →</button>` : ""}
       </div>
       <div class="m-card" style="padding:10px;gap:8px">
@@ -15365,7 +15432,7 @@
       b.onclick = () => { savePref("dev_layout", b.dataset.devLayout); applyAppearancePrefs(); render(); openDevModeSheet(); };
     });
     document.getElementById("dev-sim-offline").onclick = () => { state.connState = "offline"; state.connErr = "Simulated offline"; closeSheet(); render(); };
-    document.getElementById("dev-sim-down").onclick = () => { state.connState = "server_down"; state.connErr = "Simulated server down"; closeSheet(); render(); };
+    document.getElementById("dev-sim-down").onclick = () => { state.connState = "server_down"; state.connErr = "Simulated server down"; closeSheet(); render(); openServerDownAlertSheet(); };
     document.getElementById("dev-sim-upd").onclick = () => { state.updateAvailable = true; closeSheet(); render(); };
     document.getElementById("dev-hb-now").onclick = async () => { await fetchHealth(); toast(`Heartbeat: ${state.connState} (${state.heartbeatMs}ms)`); openDevModeSheet(); };
     const devPacksBtn = document.getElementById("dev-open-packs");
@@ -15451,6 +15518,15 @@
     });
     const devEvBtn = document.getElementById("dev-toggle-ev");
     if (devEvBtn) devEvBtn.onclick = async () => { await setDevFlag("dev_everything_tab_enabled", !isDevEverythingTabEnabled()); render(); openDevModeSheet(); };
+    const devMuteDownBtn = document.getElementById("dev-toggle-mute-down");
+    if (devMuteDownBtn) devMuteDownBtn.onclick = async () => {
+      const next = !isDevMuteSyncOffline();
+      await setDevFlag("dev_mute_sync_offline_warning", next);
+      if (!next) savePref("sync_offline_snooze_until", "0");
+      toast(next ? "DEV: Server-offline warning permanently muted." : "Server-offline warning re-enabled.");
+      render();
+      openDevModeSheet();
+    };
     const devDgGpsBtn = document.getElementById("dev-toggle-dg-gps");
     if (devDgGpsBtn) devDgGpsBtn.onclick = async () => { const next = !isDevDgGpsEnabled(); if (!next) stopDgGpsWatch(); await setDevFlag("dev_dg_gps_enabled", next); openDevModeSheet(); };
     const devDgImp = document.getElementById("dev-dg-imp-pins");
@@ -23738,6 +23814,14 @@
     if (hdrOpts) hdrOpts.onclick = openSectionOptionsSheet;
     const bannerRetry = document.getElementById("btn-banner-retry");
     if (bannerRetry) bannerRetry.onclick = async () => { await fetchHealth(); if (state.connState === "online") await syncNow(); render(); };
+    const bannerBackup = document.getElementById("btn-banner-backup");
+    if (bannerBackup) bannerBackup.onclick = () => exportDecryptedBackup();
+    const bannerSnooze = document.getElementById("sel-banner-snooze");
+    if (bannerSnooze) bannerSnooze.onchange = () => {
+      const ms = Number(bannerSnooze.value || 0);
+      if (!ms) return;
+      snoozeSyncOffline(ms, bannerSnooze.options[bannerSnooze.selectedIndex].text);
+    };
     const bannerRetryPull = document.getElementById("btn-banner-retry-pull");
     if (bannerRetryPull) bannerRetryPull.onclick = async () => { state.initialPullError = ""; await pullLatestFromServer({ force: true }); render(); };
     const srvNotifDis = document.getElementById("btn-srv-notif-dismiss");

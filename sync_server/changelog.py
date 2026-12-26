@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.68",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.68 — Bundle Mobile PWA v8.2.64 (Urgent Sync-Server Offline Warning)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.64 paired with Desktop v8.2.64 (urgent server-offline warning recommending immediate backup, temporary snooze only, and Dev-only permanent mute toggle).",
+        ],
+    },
+    {
         "version": "6.0.67",
         "date": "2026-12-26",
         "channel": "release",
