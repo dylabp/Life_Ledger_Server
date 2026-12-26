@@ -15,6 +15,82 @@
     return String(s || "").trim().toLowerCase();
   }
 
+  function canonicalName(s) {
+    let out = String(s || "");
+    try { out = out.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (_) {}
+    out = out
+      .replace(/\(\s*cali(?:fornia)?\s*\)/gi, " ")
+      .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+    return out;
+  }
+
+  function _levenshtein(a, b) {
+    if (a === b) return 0;
+    const al = a.length, bl = b.length;
+    if (!al) return bl;
+    if (!bl) return al;
+    const dp = new Array(bl + 1);
+    for (let j = 0; j <= bl; j++) dp[j] = j;
+    for (let i = 1; i <= al; i++) {
+      let prev = dp[0];
+      dp[0] = i;
+      for (let j = 1; j <= bl; j++) {
+        const tmp = dp[j];
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+        prev = tmp;
+      }
+    }
+    return dp[bl];
+  }
+
+  function nameSimilarity(a, b) {
+    const ca = canonicalName(a);
+    const cb = canonicalName(b);
+    if (!ca || !cb) return 0;
+    if (ca === cb) return 1;
+    const maxLen = Math.max(ca.length, cb.length);
+    const dist = _levenshtein(ca, cb);
+    let score = 1 - dist / maxLen;
+    // Slight boost when first-name token matches (e.g. "Tristan" vs "Tristan M")
+    const ta = ca.split(" ")[0], tb = cb.split(" ")[0];
+    if (ta && tb && ta === tb && ta.length >= 3) score = Math.max(score, 0.84);
+    return Math.max(0, Math.min(1, score));
+  }
+
+  function splitTeamNames(playerName) {
+    const raw = String(playerName || "").trim();
+    if (!raw) return [];
+    const cleaned = raw.replace(/\(\s*cali(?:fornia)?\s*\)|\bcali(?:fornia)?\b/gi, "").trim();
+    const parts = cleaned.split(/\s*\+\s*|\s+&\s+|\s+\/\s+/).map((x) => x.trim()).filter((x) => x.length >= 2);
+    return parts.length >= 2 ? parts : [raw];
+  }
+
+  function findFuzzyMatches(targetName, candidateNames, threshold = 0.72) {
+    const cTarget = canonicalName(targetName);
+    if (!cTarget) return [];
+    const seen = new Set();
+    const out = [];
+    (candidateNames || []).forEach((cand) => {
+      const raw = String(cand || "").trim();
+      if (!raw || seen.has(raw)) return;
+      seen.add(raw);
+      const cCand = canonicalName(raw);
+      if (!cCand) return;
+      const sim = nameSimilarity(cTarget, cCand);
+      const tokMatch = cTarget.split(" ")[0] && cCand.split(" ")[0] === cTarget.split(" ")[0] && cTarget.split(" ")[0].length >= 3;
+      const containsMatch = cTarget.length >= 4 && (cCand.includes(cTarget) || cTarget.includes(cCand));
+      if (cCand === cTarget || sim >= threshold || tokMatch || containsMatch) {
+        out.push({ name: raw, canonical: cCand, score: cCand === cTarget ? 1 : Math.max(sim, tokMatch ? 0.84 : 0.75) });
+      }
+    });
+    out.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    return out;
+  }
+
   function _round1(n) {
     const v = Number(n);
     return Number.isFinite(v) ? Math.round(v * 10) / 10 : 0;
@@ -60,39 +136,153 @@
     return _loadLinks();
   }
 
-  function getLinkedMember(playerName) {
-    const k = _norm(playerName);
-    if (!k) return null;
+  function getLinkedMember(playerName, opts) {
+    const ck = canonicalName(playerName);
+    if (!ck) return null;
     const map = _loadLinks();
-    return map[k] || null;
+    // 1. Direct exact / canonical key match
+    const nk = _norm(playerName);
+    if (map[nk]) return map[nk];
+    if (map[ck]) return map[ck];
+    const entries = Object.values(map).filter((x) => x && x.user_id);
+    // 2. Match stored canonical player_name or any explicit alias
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (canonicalName(e.player_name) === ck) return e;
+      if (Array.isArray(e.aliases) && e.aliases.some((al) => canonicalName(al) === ck)) return e;
+    }
+    // 3. Conservative fuzzy match (only if unambiguous and strong)
+    if (ck.length >= 4 && (!opts || opts.fuzzy !== false)) {
+      let best = null, bestScore = 0, tied = false;
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i];
+        const namesToCheck = [e.player_name, e.display_name, e.username, ...(Array.isArray(e.aliases) ? e.aliases : [])].filter(Boolean);
+        let maxSim = 0;
+        for (let j = 0; j < namesToCheck.length; j++) {
+          const s = nameSimilarity(ck, namesToCheck[j]);
+          if (s > maxSim) maxSim = s;
+        }
+        if (maxSim >= 0.82) {
+          if (maxSim > bestScore + 0.01) { best = e; bestScore = maxSim; tied = false; }
+          else if (Math.abs(maxSim - bestScore) <= 0.01 && best && Number(best.user_id) !== Number(e.user_id)) { tied = true; }
+        }
+      }
+      if (best && !tied) return best;
+    }
+    return null;
   }
 
-  function linkPlayer(playerName, member) {
-    const k = _norm(playerName);
-    if (!k || !member || !member.user_id) return;
+  function getLinkedMembersInEntry(playerName) {
+    const raw = String(playerName || "").trim();
+    if (!raw) return [];
+    const direct = getLinkedMember(raw);
+    const parts = splitTeamNames(raw);
+    if (parts.length <= 1) return direct ? [{ matched_name: raw, member: direct }] : [];
+    const out = [];
+    const seenUid = new Set();
+    parts.forEach((pt) => {
+      const m = getLinkedMember(pt);
+      if (m && !seenUid.has(Number(m.user_id))) {
+        seenUid.add(Number(m.user_id));
+        out.push({ matched_name: pt, member: m });
+      }
+    });
+    return out;
+  }
+
+  function linkPlayer(playerName, member, extraAliases) {
+    const ck = canonicalName(playerName);
+    if (!ck || !member || !member.user_id) return;
     const map = _loadLinks();
-    map[k] = {
+    const existing = map[ck] || Object.values(map).find((x) => x && Number(x.user_id) === Number(member.user_id) && canonicalName(x.player_name) === ck) || null;
+    const aliasSet = new Set(Array.isArray(existing && existing.aliases) ? existing.aliases.map((x) => String(x || "").trim()).filter(Boolean) : []);
+    aliasSet.add(String(playerName).trim());
+    if (Array.isArray(extraAliases)) {
+      extraAliases.forEach((al) => {
+        const t = String(al || "").trim();
+        if (t) aliasSet.add(t);
+      });
+    }
+    const entry = {
       user_id: Number(member.user_id),
       username: String(member.username || ""),
       display_name: String(member.display_name || member.username || ""),
       avatar_emoji: String(member.avatar_emoji || "👤"),
       player_name: String(playerName).trim(),
+      aliases: Array.from(aliasSet),
     };
+    map[ck] = entry;
+    // Also remove any redundant old raw-key entry if different from canonical key
+    const nk = _norm(playerName);
+    if (nk && nk !== ck && map[nk]) delete map[nk];
     _saveLinks(map);
   }
 
-  function unlinkPlayer(playerName) {
-    const k = _norm(playerName);
-    if (!k) return;
+  function linkPlayersBulk(playerNames, member) {
+    if (!member || !member.user_id || !Array.isArray(playerNames)) return 0;
+    const clean = Array.from(new Set(playerNames.map((n) => String(n || "").trim()).filter(Boolean)));
+    if (!clean.length) return 0;
     const map = _loadLinks();
-    delete map[k];
+    // Merge into existing link for this user if one exists, else create primary from first name
+    const primaryName = clean[0];
+    const pk = canonicalName(primaryName);
+    const aliasSet = new Set(clean);
+    Object.keys(map).forEach((k) => {
+      const e = map[k];
+      if (e && Number(e.user_id) === Number(member.user_id)) {
+        if (e.player_name) aliasSet.add(e.player_name);
+        if (Array.isArray(e.aliases)) e.aliases.forEach((a) => aliasSet.add(a));
+        delete map[k];
+      }
+    });
+    // Remove conflicting entries on any selected canonical key
+    clean.forEach((nm) => {
+      const c = canonicalName(nm);
+      if (c && map[c]) delete map[c];
+      const n = _norm(nm);
+      if (n && map[n]) delete map[n];
+    });
+    map[pk] = {
+      user_id: Number(member.user_id),
+      username: String(member.username || ""),
+      display_name: String(member.display_name || member.username || ""),
+      avatar_emoji: String(member.avatar_emoji || "👤"),
+      player_name: primaryName,
+      aliases: Array.from(aliasSet),
+    };
+    _saveLinks(map);
+    return clean.length;
+  }
+
+  function unlinkPlayer(playerName) {
+    const ck = canonicalName(playerName);
+    const nk = _norm(playerName);
+    if (!ck && !nk) return;
+    const map = _loadLinks();
+    delete map[nk];
+    delete map[ck];
+    Object.keys(map).forEach((k) => {
+      const e = map[k];
+      if (!e) return;
+      if (canonicalName(e.player_name) === ck) { delete map[k]; return; }
+      if (Array.isArray(e.aliases) && e.aliases.some((al) => canonicalName(al) === ck)) {
+        e.aliases = e.aliases.filter((al) => canonicalName(al) !== ck);
+      }
+    });
     _saveLinks(map);
   }
 
   function getLinkedPlayersForUser(userId) {
     const uid = Number(userId);
     const map = _loadLinks();
-    return Object.values(map).filter((x) => x && Number(x.user_id) === uid).map((x) => x.player_name || x.display_name);
+    const out = new Set();
+    Object.values(map).forEach((x) => {
+      if (x && Number(x.user_id) === uid) {
+        if (x.player_name) out.add(x.player_name);
+        if (Array.isArray(x.aliases)) x.aliases.forEach((a) => out.add(a));
+      }
+    });
+    return Array.from(out);
   }
 
   function buildDiscGolfSummary(roundsRaw, scoresRaw) {
@@ -319,7 +509,13 @@
   global.LifeLedgerCommunity = {
     getLinks,
     getLinkedMember,
+    getLinkedMembersInEntry,
+    canonicalName,
+    nameSimilarity,
+    splitTeamNames,
+    findFuzzyMatches,
     linkPlayer,
+    linkPlayersBulk,
     unlinkPlayer,
     getLinkedPlayersForUser,
     buildDiscGolfSummary,

@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.3",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.3 — Bundle Mobile PWA v8.2.1 (Fuzzy Bulk Social Linking)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.1`** paired with `Finance_manager v8.2.1`: upgrades `community.js` with canonical/fuzzy/alias matching (`Tristan`, `tristan `, `TRISTN`, `Tristan M.`, `Tristän`, `Dylan + Tristan`) and adds 1-click **Bulk Link & Send** sheets across People, People Manager, and Round Edit views.",
+        ],
+    },
+    {
         "version": "6.0.2",
         "date": "2026-12-25",
         "channel": "release",

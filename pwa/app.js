@@ -4201,6 +4201,136 @@
     await renderCommSheet(preselectUserId);
   }
 
+  async function openBulkLinkPlayersSheet(preselectName = "") {
+    const Comm = window.LifeLedgerCommunity;
+    if (!Comm) { toast("Community helper not loaded.", true); return; }
+    let members = (state.mCommunity && Array.isArray(state.mCommunity.members)) ? state.mCommunity.members : [];
+    try {
+      const mr = await api("/sync/v1/community/members");
+      if (mr && Array.isArray(mr.members)) members = mr.members;
+    } catch {}
+    const dgRounds = tbl("disc_golf_rounds");
+    const dgScores = tbl("disc_golf_scores");
+    const savedPeople = tbl("saved_people").filter((p) => p.is_active !== 0);
+    const countMap = new Map();
+    const bump = (nm, rid) => {
+      const raw = String(nm || "").trim();
+      if (!raw) return;
+      if (!countMap.has(raw)) countMap.set(raw, new Set());
+      if (rid != null) countMap.get(raw).add(String(rid));
+    };
+    savedPeople.forEach((p) => { if (!p.is_me && p.name) bump(p.name, null); });
+    dgScores.forEach((sc) => {
+      if (!sc || !sc.player_name) return;
+      const parts = Comm.splitTeamNames ? Comm.splitTeamNames(sc.player_name) : [sc.player_name];
+      parts.forEach((pt) => bump(pt, sc.round_id));
+    });
+    const allNames = Array.from(countMap.keys()).sort((a, b) => countMap.get(b).size - countMap.get(a).size || a.localeCompare(b));
+    let query = String(preselectName || "").trim();
+    if (query && Comm.splitTeamNames) query = Comm.splitTeamNames(query)[0] || query;
+    const selected = new Set();
+    const autoSel = (q) => {
+      selected.clear();
+      if (!q) return;
+      Comm.findFuzzyMatches(q, allNames, 0.72).forEach((m) => selected.add(m.name));
+    };
+    autoSel(query);
+    let selUid = members.length ? Number(members[0].user_id) : 0;
+    if (query) {
+      const lk = Comm.getLinkedMember(query);
+      if (lk) selUid = Number(lk.user_id);
+      else {
+        const hit = members.find((m) => Comm.nameSimilarity(query, m.username) >= 0.72 || Comm.nameSimilarity(query, m.display_name || "") >= 0.72);
+        if (hit) selUid = Number(hit.user_id);
+      }
+    }
+    const renderSheet = () => {
+      const shown = query ? Comm.findFuzzyMatches(query, allNames, 0.65).map((m) => m.name) : allNames;
+      const rIds = new Set();
+      selected.forEach((nm) => { const s = countMap.get(nm); if (s) s.forEach((id) => rIds.add(id)); });
+      openSheet(`
+        <h3>🔗 Bulk Link Players to Social Account</h3>
+        <div class="m-muted" style="font-size:12px">Matches case, spaces &amp; typos across all imported/current rounds &amp; scramble partners (<code>A + B</code>).</div>
+        <div class="m-field"><label>Match Name (e.g. Tristan)</label><input class="m-input" id="mbl-query" value="${esc(query)}" placeholder="Type name to auto-select variants…" /></div>
+        <div class="m-field"><label>Social Account</label>
+          <select class="m-select" id="mbl-member">
+            ${members.length
+              ? members.map((m) => `<option value="${m.user_id}" ${Number(m.user_id) === selUid ? "selected" : ""}>${esc(m.avatar_emoji || "👤")} @${esc(m.username)}${m.display_name ? ` — ${esc(m.display_name)}` : ""}</option>`).join("")
+              : `<option value="">(Sign in &amp; enable Social on server)</option>`}
+          </select>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin:4px 0">
+          <strong>${selected.size} variant(s) • ${rIds.size} round(s)</strong>
+          <div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:26px;padding:1px 8px;font-size:11px" id="mbl-all">All</button><button type="button" class="m-btn sm" style="min-height:26px;padding:1px 8px;font-size:11px" id="mbl-none">Clear</button></div>
+        </div>
+        <div style="max-height:32dvh;overflow-y:auto;display:flex;flex-direction:column;gap:5px">
+          ${shown.length ? shown.map((nm) => {
+            const cnt = countMap.get(nm) ? countMap.get(nm).size : 0;
+            const lk = Comm.getLinkedMember(nm);
+            return `<label class="m-toggle-row" style="background:var(--surface-2);border-radius:9px;padding:7px 9px;justify-content:space-between">
+              <span style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="m-row-check" data-mbl-chk="${esc(nm)}" ${selected.has(nm) ? "checked" : ""} /><strong>${esc(nm)}</strong>${lk ? `<span class="m-pill blue" style="font-size:9px">@${esc(lk.username)}</span>` : ""}</span>
+              <span class="m-muted" style="font-size:11px">${cnt} rd</span>
+            </label>`;
+          }).join("") : `<div class="m-muted" style="font-size:12px;text-align:center;padding:8px">No matching player names.</div>`}
+        </div>
+        <div class="m-btn-row" style="margin-top:10px">
+          <button type="button" class="m-btn sm" id="mbl-send" ${!members.length || !selected.size || !rIds.size ? "disabled" : ""}>📤 Link &amp; Send (${rIds.size})</button>
+          <button type="button" class="m-btn primary sm" id="mbl-save" ${!members.length || !selected.size ? "disabled" : ""}>🔗 Link (${selected.size})</button>
+        </div>
+      `);
+      const qInp = document.getElementById("mbl-query");
+      if (qInp) qInp.oninput = () => {
+        query = qInp.value.trim();
+        autoSel(query);
+        renderSheet();
+        const q2 = document.getElementById("mbl-query");
+        if (q2) { q2.focus(); try { q2.setSelectionRange(q2.value.length, q2.value.length); } catch {} }
+      };
+      const ms = document.getElementById("mbl-member");
+      if (ms) ms.onchange = () => { selUid = Number(ms.value || 0); };
+      document.querySelectorAll("[data-mbl-chk]").forEach((cb) => {
+        cb.onchange = () => { if (cb.checked) selected.add(cb.dataset.mblChk); else selected.delete(cb.dataset.mblChk); renderSheet(); };
+      });
+      document.getElementById("mbl-all").onclick = () => { shown.forEach((n) => selected.add(n)); renderSheet(); };
+      document.getElementById("mbl-none").onclick = () => { selected.clear(); renderSheet(); };
+      const apply = async (andSend) => {
+        const mem = members.find((m) => Number(m.user_id) === selUid);
+        const names = Array.from(selected);
+        if (!mem || !names.length) return;
+        const cnt = Comm.linkPlayersBulk(names, mem);
+        let sent = 0;
+        if (andSend) {
+          const canonSet = new Set(names.map((n) => Comm.canonicalName(n)));
+          for (const rd of dgRounds) {
+            const scs = dgScores.filter((s) => String(s.round_id) === String(rd.id));
+            const hitSc = scs.find((s) => (Comm.splitTeamNames ? Comm.splitTeamNames(s.player_name) : [s.player_name]).some((pt) => canonSet.has(Comm.canonicalName(pt))));
+            if (!hitSc) continue;
+            try {
+              await api("/sync/v1/community/rounds/tag", {
+                method: "POST",
+                body: JSON.stringify({
+                  to_user_id: Number(mem.user_id), recipient_player_name: hitSc.player_name,
+                  date: rd.date, course_name: rd.course_name, layout: rd.layout || "Main 18",
+                  holes_count: rd.holes_count || 18, course_par: rd.course_par || 54,
+                  hole_pars: rd.hole_pars || "", active_pins_json: rd.active_pins_json || "{}",
+                  shot_log_json: rd.shot_log_json || "[]", weather: rd.weather || "", wind: rd.wind || "", notes: rd.notes || "",
+                  scores: scs.map((sc) => ({ player_name: sc.player_name, is_me: sc.is_me ? 1 : 0, is_recipient: sc === hitSc ? 1 : 0, total_score: Number(sc.total_score || 0), hole_scores: sc.hole_scores || "", aces: Number(sc.aces || 0), birdies: Number(sc.birdies || 0), pars: Number(sc.pars || 0), bogeys: Number(sc.bogeys || 0), ob_strokes: Number(sc.ob_strokes || 0), notes: sc.notes || "" })),
+                }),
+              });
+              sent++;
+            } catch {}
+          }
+        }
+        closeSheet();
+        toast(andSend ? `Linked ${cnt} variant(s) to @${mem.username} & sent ${sent} round(s)!` : `Linked ${cnt} variant(s) to @${mem.username}!`);
+        render();
+      };
+      document.getElementById("mbl-save").onclick = () => apply(false);
+      document.getElementById("mbl-send").onclick = () => apply(true);
+    };
+    renderSheet();
+  }
+
   function openPeopleManagerSheet(defaultSport = "disc_golf", onCloseRefresh = null) {
     const people = tbl("saved_people").filter((p) => p.is_active !== 0);
     const Comm = window.LifeLedgerCommunity;
@@ -4208,7 +4338,10 @@
     openSheet(`
       <h3>👥 People &amp; Teammate Presets</h3>
       <div class="m-muted" style="font-size:12px">Save friends once — tap to add them to Disc Golf rounds or Running logs.</div>
-      <button type="button" class="m-btn sm" id="btn-mp-open-comm" style="margin-bottom:6px">🌐 Server Members &amp; Compare</button>
+      <div class="m-btn-row" style="margin-bottom:6px">
+        <button type="button" class="m-btn primary sm" id="btn-mp-bulk-link">🔗 Bulk Link Imported</button>
+        <button type="button" class="m-btn sm" id="btn-mp-open-comm">🌐 Members &amp; Compare</button>
+      </div>
       <div style="max-height:34dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
         ${people.length ? people.map((p) => {
           const sp = parseSports(p);
@@ -4243,6 +4376,8 @@
       </form>
     `);
     document.getElementById("mp-close").onclick = () => { closeSheet(); if (onCloseRefresh) onCloseRefresh(); else render(); };
+    const mpBulk = document.getElementById("btn-mp-bulk-link");
+    if (mpBulk) mpBulk.onclick = () => openBulkLinkPlayersSheet();
     const mpComm = document.getElementById("btn-mp-open-comm");
     if (mpComm) mpComm.onclick = () => openCommunitySheet();
     document.querySelectorAll("[data-mp-cmp]").forEach((b) => { b.onclick = () => openCommunitySheet(Number(b.dataset.mpCmp)); });
@@ -6577,12 +6712,31 @@
           ${existing ? (() => {
             const Comm = window.LifeLedgerCommunity;
             const others = players.filter((p) => !p.is_me);
-            const linked = others.map((p) => ({ p, m: Comm ? Comm.getLinkedMember(p.name) : null })).filter((x) => x.m);
-            if (!linked.length) return "";
+            const linked = [];
+            const seenUid = new Set();
+            players.forEach((p) => {
+              const hits = Comm && Comm.getLinkedMembersInEntry
+                ? Comm.getLinkedMembersInEntry(p.name)
+                : (Comm && Comm.getLinkedMember(p.name) ? [{ matched_name: p.name, member: Comm.getLinkedMember(p.name) }] : []);
+              hits.forEach(({ matched_name, member }) => {
+                if (p.is_me && (!Comm || !Comm.splitTeamNames || Comm.splitTeamNames(p.name).length < 2)) return;
+                if (!seenUid.has(Number(member.user_id))) {
+                  seenUid.add(Number(member.user_id));
+                  linked.push({ p, matched_name, m: member });
+                }
+              });
+            });
+            if (!others.length && !linked.length) return "";
+            if (!linked.length) {
+              return `<div style="padding:9px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border-subtle);display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <span class="m-muted" style="font-size:11.5px">Link players to social accounts</span>
+                <button type="button" class="m-btn sm" id="mdg-rnd-bulk-link">🔗 Link</button>
+              </div>`;
+            }
             return `<div style="padding:9px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:6px">
-              <div style="font-size:11.5px;font-weight:700">📤 Send Round for Approval</div>
+              <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:11.5px;font-weight:700">📤 Send Round for Approval</span><button type="button" class="m-btn sm" style="min-height:24px;padding:1px 7px;font-size:10.5px" id="mdg-rnd-bulk-link">🔗 Link</button></div>
               <div style="display:flex;gap:6px;flex-wrap:wrap">
-                ${linked.map(({ p, m }) => `<button type="button" class="m-btn primary sm" data-mdg-tag-uid="${m.user_id}" data-mdg-tag-pname="${esc(p.name)}" data-mdg-tag-uname="${esc(m.username)}">📤 @${esc(m.username)} (${esc(p.name)})</button>`).join("")}
+                ${linked.map(({ p, matched_name, m }) => `<button type="button" class="m-btn primary sm" data-mdg-tag-uid="${m.user_id}" data-mdg-tag-pname="${esc(p.name)}" data-mdg-tag-uname="${esc(m.username)}">📤 @${esc(m.username)} (${esc(matched_name)})</button>`).join("")}
               </div>
             </div>`;
           })() : ""}
@@ -6603,6 +6757,11 @@
       document.getElementById("mdg-m-adv").onclick = () => { syncMeta(); formMode = "advanced"; renderDgForm(); };
       document.getElementById("mdg-manage-courses").onclick = () => { syncMeta(); openCourseManagerSheet(() => openDiscRoundSheet(existing)); };
       document.getElementById("mdg-manage-ppl").onclick = () => { syncMeta(); openPeopleManagerSheet("disc_golf", () => openDiscRoundSheet(existing)); };
+      const rndBulk = document.getElementById("mdg-rnd-bulk-link");
+      if (rndBulk) rndBulk.onclick = () => {
+        const firstOther = players.find((p) => !p.is_me);
+        openBulkLinkPlayersSheet(firstOther ? firstOther.name : "");
+      };
       document.querySelectorAll("[data-dg-preset-course]").forEach((b) => {
         b.onclick = () => {
           syncMeta();
@@ -12245,7 +12404,7 @@
       return `${headerStrip}
         ${renderPendingTagsCard()}
         <div class="m-card">
-          <div class="m-card-title"><span>👥 People (${savedPeople.length})</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-m-soc-manage">🔗 Link</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ New</button></div></div>
+          <div class="m-card-title"><span>👥 People (${savedPeople.length})</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-m-bulk-link-ppl">🔗 Bulk Link</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ New</button></div></div>
           ${people.length ? people.map((p) => {
             const st = pStats(p.name);
             const lk = Comm ? Comm.getLinkedMember(p.name) : null;
@@ -12258,7 +12417,10 @@
                   ${lk ? `<span class="m-pill blue" style="font-size:9px">@${esc(lk.username)}</span>` : ""}
                   ${p.fromHistory ? `<span class="m-pill neutral" style="font-size:9px">History</span>` : ""}
                 </strong>
-                ${lk && !p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">Compare</button>` : ""}
+                <div style="display:flex;gap:4px">
+                  ${!p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-blink="${esc(p.name)}">${lk ? `Aliases` : `🔗 Link`}</button>` : ""}
+                  ${lk && !p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">Compare</button>` : ""}
+                </div>
               </div>
               <div class="m-kpi-grid-3">
                 <div class="m-kpi-mini"><span>Rounds</span><strong>${st.count}</strong></div>
@@ -20374,6 +20536,11 @@
           toast(`☁ Shared "${hit.name}" (v${(res && res.course && res.course.version) || 1})!`);
         } catch (err) { toast(err.message || "Could not share course.", true); }
       };
+    });
+    const dgBulkTop = document.getElementById("btn-m-bulk-link-ppl");
+    if (dgBulkTop) dgBulkTop.onclick = () => openBulkLinkPlayersSheet();
+    document.querySelectorAll("[data-m-dg-blink]").forEach((b) => {
+      b.onclick = () => openBulkLinkPlayersSheet(b.dataset.mDgBlink || "");
     });
     const dgPeople = document.getElementById("btn-dg-people");
     if (dgPeople) dgPeople.onclick = () => openPeopleManagerSheet("disc_golf");
