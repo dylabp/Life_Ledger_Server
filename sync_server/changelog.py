@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.36",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.36 — Bundle Mobile PWA v7.10.28 (Disc Picker, Shots Tab & Tee Backfill)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.28 paired with Finance_manager v7.10.28 (pre-round disc picker with + More Discs, dedicated Score | Shots | Card live round tabs, Recent Discs First toggle, ignorable Missing Tee GPS warnings, and automatic retroactive tee-shot distance backfill).",
+        ],
+    },
+    {
         "version": "5.7.35",
         "date": "2026-12-25",
         "channel": "release",

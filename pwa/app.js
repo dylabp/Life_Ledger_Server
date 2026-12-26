@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.27";
+  const PWA_VERSION = "7.10.28";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4155,7 +4155,10 @@
                 location: sc.location || "", notes: sc.notes || "", is_active: 1,
               };
               if (match) { Object.assign(match, rec); } else { arr.push({ id: nextId(arr), ...rec }); }
-              await commitLocalEdit(`Synced "${sc.name}" from server ☁`);
+              let bfPins = {};
+              try { bfPins = typeof rec.hole_pins_json === "string" ? JSON.parse(rec.hole_pins_json || "{}") : (rec.hole_pins_json || {}); } catch {}
+              const bfCnt = _dgBackfillTeeDistances(rec.name, bfPins);
+              await commitLocalEdit(`Synced "${sc.name}" from server ☁${bfCnt ? ` • Backfilled ${bfCnt} tee shot(s)!` : ""}`);
               openCourseManagerSheet(onCloseRefresh);
             };
           });
@@ -9955,7 +9958,89 @@
   let _dgGpsWatchId = null;
   let _dgLastPos = null;
   let _dgThrowStart = null;
-  let _dgViewMode = "play"; // "play" | "scorecard"
+  let _dgViewMode = "play"; // "play" | "shots" | "scorecard"
+  let _dgShowMoreDiscs = false;
+  let _dgSelectedLie = "";
+  function _dgIsRecentFirst() {
+    try { return readPref("dg_recent_discs_first", "1") !== "0"; } catch { return true; }
+  }
+  function _dgGetRecentDiscs(rd) {
+    let globalArr = [];
+    try { globalArr = JSON.parse(localStorage.getItem("dg_recent_disc_names") || "[]"); } catch {}
+    const roundArr = (rd && Array.isArray(rd.recent_discs)) ? rd.recent_discs : [];
+    const seen = new Set();
+    const out = [];
+    [...roundArr, ...globalArr].forEach((nm) => {
+      const k = String(nm || "").trim();
+      if (k && !seen.has(k.toLowerCase())) { seen.add(k.toLowerCase()); out.push(k); }
+    });
+    return out;
+  }
+  function _dgPushRecentDisc(rd, name) {
+    const nm = String(name || "").trim();
+    if (!nm) return;
+    if (rd) {
+      rd.recent_discs = [nm, ...(rd.recent_discs || []).filter((x) => String(x || "").toLowerCase() !== nm.toLowerCase())].slice(0, 20);
+    }
+    try {
+      const cur = JSON.parse(localStorage.getItem("dg_recent_disc_names") || "[]");
+      const next = [nm, ...(Array.isArray(cur) ? cur : []).filter((x) => String(x || "").toLowerCase() !== nm.toLowerCase())].slice(0, 20);
+      localStorage.setItem("dg_recent_disc_names", JSON.stringify(next));
+    } catch {}
+  }
+  function _dgCountMissingTeeShots(roundObj) {
+    if (!roundObj) return 0;
+    let shots = [];
+    try { shots = typeof roundObj.shot_log_json === "string" ? JSON.parse(roundObj.shot_log_json || "[]") : (roundObj.shot_log_json || []); } catch {}
+    if (!Array.isArray(shots) || !shots.length) return 0;
+    const seenHoles = new Set();
+    let missing = 0;
+    shots.forEach((s) => {
+      if (!s || s.is_mulligan || s.ignore_missing) return;
+      const h = Number(s.hole || 0);
+      if (!h || seenHoles.has(h)) return;
+      seenHoles.add(h);
+      if (s.lat != null && s.lng != null && !(Number(s.dist_ft) > 0)) missing++;
+    });
+    return missing;
+  }
+  function _dgBackfillTeeDistances(courseName, holePinsObj) {
+    if (!courseName || !holePinsObj || typeof holePinsObj !== "object") return 0;
+    const target = String(courseName).trim().toLowerCase();
+    const roundsArr = tbl("disc_golf_rounds");
+    let fixed = 0;
+    roundsArr.forEach((r) => {
+      if (String(r.course_name || r.course || "").trim().toLowerCase() !== target) return;
+      let shots = [];
+      try { shots = typeof r.shot_log_json === "string" ? JSON.parse(r.shot_log_json || "[]") : (r.shot_log_json || []); } catch {}
+      if (!Array.isArray(shots) || !shots.length) return;
+      let changed = false;
+      const seenHoles = new Set();
+      shots.forEach((s) => {
+        if (!s || s.is_mulligan || s.ignore_missing) return;
+        const h = Number(s.hole || 0);
+        if (!h || seenHoles.has(h)) return;
+        seenHoles.add(h);
+        if (s.lat == null || s.lng == null || Number(s.dist_ft) > 0) return;
+        const hp = holePinsObj[String(h)];
+        if (hp && hp.tee_lat != null && hp.tee_lng != null) {
+          const ft = _haversineFeet(hp.tee_lat, hp.tee_lng, s.lat, s.lng).feet;
+          if (ft > 0) {
+            s.dist_ft = ft;
+            s.tee_lat = hp.tee_lat;
+            s.tee_lng = hp.tee_lng;
+            s.backfilled_from_tee = true;
+            delete s.missing_tee_gps;
+            changed = true;
+            fixed += 1;
+          }
+        }
+      });
+      if (changed) r.shot_log_json = JSON.stringify(shots);
+    });
+    if (fixed > 0) markDirty();
+    return fixed;
+  }
 
   function getDgLiveRound() {
     try {
@@ -10061,6 +10146,8 @@
     if (rd.hole_notes) c.hole_notes_json = JSON.stringify(rd.hole_notes);
     if (rd.hole_pins) c.hole_pins_json = JSON.stringify(rd.hole_pins);
     if (!c.distance_unit) c.distance_unit = rd.distance_unit || "ft";
+    const bf = rd.hole_pins ? _dgBackfillTeeDistances(rd.course_name, rd.hole_pins) : 0;
+    if (bf > 0) toast(`✨ Backfilled ${bf} past tee shot distance(s)!`);
     markDirty();
     return true;
   }
@@ -10229,15 +10316,20 @@
   function openDgStartLiveSheet() {
     const courses = getKnownCourses();
     const knownPpl = getKnownPlayers("disc_golf");
+    const allBagDiscs = tbl("disc_golf_discs").filter((d) => !d.is_gear);
+    const inBagDefault = allBagDiscs.filter((d) => (d.status || "in_bag") === "in_bag");
     let selCourseIdx = courses.length ? 0 : -1;
     let customName = "";
     let customHoles = 18;
     let selectedNames = new Set(["You"]);
+    let bringMode = "all"; // "all" | "pick"
+    let bringIds = new Set(inBagDefault.map((d) => String(d.id)));
+    let recentFirst = _dgIsRecentFirst();
     const renderSetup = () => {
       const picked = selCourseIdx >= 0 ? courses[selCourseIdx] : null;
       openSheet(`
         <h3>▶ Start Live Round</h3>
-        <div class="m-muted" style="font-size:12px">UDisc-style full-focus scorecard — pick a preset course &amp; who's playing with you. Progress auto-saves after every tap.</div>
+        <div class="m-muted" style="font-size:12px">Pick your course, players, and the discs you're bringing today. Progress auto-saves after every tap.</div>
         <div style="display:flex;flex-direction:column;gap:10px;margin-top:6px">
           ${courses.length ? `
             <div class="m-field">
@@ -10265,6 +10357,29 @@
               <button type="button" class="m-btn sm" id="dgl-guest-add">＋</button>
             </div>
           </div>
+          ${allBagDiscs.length ? `
+          <div class="m-field">
+            <label>🥏 Discs I'm Bringing</label>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+              <button type="button" class="m-chip ${bringMode === "all" ? "active" : ""}" data-dgl-bmode="all">Whole Bag (${allBagDiscs.length})</button>
+              <button type="button" class="m-chip ${bringMode === "pick" ? "active" : ""}" data-dgl-bmode="pick">Pick Discs (${bringIds.size})</button>
+            </div>
+            ${bringMode === "pick" ? `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+                <button type="button" class="m-btn sm" style="min-height:26px;padding:1px 8px;font-size:11px" id="dgl-bring-inbag">In Bag</button>
+                <button type="button" class="m-btn sm" style="min-height:26px;padding:1px 8px;font-size:11px" id="dgl-bring-all">All</button>
+                <button type="button" class="m-btn sm" style="min-height:26px;padding:1px 8px;font-size:11px" id="dgl-bring-none">Clear</button>
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;max-height:140px;overflow-y:auto">
+                ${allBagDiscs.map((d) => `<button type="button" class="m-chip ${bringIds.has(String(d.id)) ? "active" : ""}" style="min-height:28px;font-size:11.5px;padding:2px 9px" data-dgl-disc="${d.id}">${esc(d.name)}</button>`).join("")}
+              </div>
+              <div class="m-muted" style="font-size:10.5px;margin-top:4px">Unselected discs stay accessible under <strong>+ More Discs</strong> during your round.</div>
+            ` : ""}
+          </div>` : ""}
+          <label class="m-toggle-row">
+            <input type="checkbox" id="dgl-recent-first" ${recentFirst ? "checked" : ""} />
+            <span>🕒 Show recently used discs first in shot picker</span>
+          </label>
           <div class="m-btn-row">
             <button type="button" class="m-btn" id="dgl-cancel">Cancel</button>
             <button type="button" class="m-btn primary" id="dgl-start">▶ Start Round</button>
@@ -10289,6 +10404,24 @@
           renderSetup();
         };
       });
+      document.querySelectorAll("[data-dgl-bmode]").forEach((b) => {
+        b.onclick = () => { bringMode = b.dataset.dglBmode; renderSetup(); };
+      });
+      const bInb = document.getElementById("dgl-bring-inbag");
+      if (bInb) bInb.onclick = () => { bringIds = new Set(inBagDefault.map((d) => String(d.id))); renderSetup(); };
+      const bAll = document.getElementById("dgl-bring-all");
+      if (bAll) bAll.onclick = () => { bringIds = new Set(allBagDiscs.map((d) => String(d.id))); renderSetup(); };
+      const bNone = document.getElementById("dgl-bring-none");
+      if (bNone) bNone.onclick = () => { bringIds = new Set(); renderSetup(); };
+      document.querySelectorAll("[data-dgl-disc]").forEach((b) => {
+        b.onclick = () => {
+          const id = String(b.dataset.dglDisc);
+          if (bringIds.has(id)) bringIds.delete(id); else bringIds.add(id);
+          renderSetup();
+        };
+      });
+      const rfCb = document.getElementById("dgl-recent-first");
+      if (rfCb) rfCb.onchange = () => { recentFirst = rfCb.checked; savePref("dg_recent_discs_first", recentFirst ? "1" : "0"); };
       document.getElementById("dgl-guest-add").onclick = () => {
         const inp = document.getElementById("dgl-guest-inp");
         const nm = (inp && inp.value || "").trim();
@@ -10298,6 +10431,7 @@
       };
       document.getElementById("dgl-cancel").onclick = closeSheet;
       document.getElementById("dgl-start").onclick = () => {
+        savePref("dg_recent_discs_first", recentFirst ? "1" : "0");
         const cnInp = document.getElementById("dgl-cname");
         const c = selCourseIdx >= 0 ? courses[selCourseIdx] : null;
         const cName = c ? c.name : (cnInp ? cnInp.value.trim() : customName.trim());
@@ -10333,6 +10467,8 @@
           hole_notes: hn || {},
           hole_pins: hpins || {},
           shot_log: [],
+          round_disc_ids: bringMode === "pick" ? Array.from(bringIds) : null,
+          recent_discs: [],
           play_mode: isDgOptOn("dg_opt_shot_tracking") ? "shots" : "classic",
           distance_unit: (c && c.distance_unit) || "ft",
           modified_from_preset: false,
@@ -10340,7 +10476,9 @@
           players,
         };
         saveDgLiveRound(live);
-        _dgViewMode = "play";
+        _dgViewMode = live.play_mode === "shots" ? "shots" : "play";
+        _dgShowMoreDiscs = false;
+        _dgSelectedLie = "";
         _dgThrowStart = null;
         closeSheet();
         state.tab = "dg_live";
@@ -10383,14 +10521,36 @@
     const curPinPos = curPinEntry.positions[curPinEntry.active] || {};
     const hasPin = Boolean((curPinPos.lat != null && curPinPos.lng != null) || getDgCoursePins(rd.course_name, rd.layout)[String(hNum)]);
     const hasTee = curPinEntry.tee_lat != null && curPinEntry.tee_lng != null;
-    const bagDiscs = tbl("disc_golf_discs");
+    const allBagDiscs = tbl("disc_golf_discs").filter((d) => !d.is_gear);
+    const hasRoundSubset = Array.isArray(rd.round_disc_ids);
+    const broughtSet = hasRoundSubset ? new Set(rd.round_disc_ids.map(String)) : null;
+    const recentFirst = _dgIsRecentFirst();
+    const recentList = _dgGetRecentDiscs(rd).map((x) => x.toLowerCase());
+    const sortByRecent = (arr) => {
+      if (!recentFirst || !recentList.length) return arr;
+      return [...arr].sort((a, b) => {
+        const ia = recentList.indexOf(String(a.name || "").toLowerCase());
+        const ib = recentList.indexOf(String(b.name || "").toLowerCase());
+        if (ia === -1 && ib === -1) return 0;
+        if (ia === -1) return 1;
+        if (ib === -1) return -1;
+        return ia - ib;
+      });
+    };
+    const broughtDiscs = sortByRecent(broughtSet ? allBagDiscs.filter((d) => broughtSet.has(String(d.id))) : allBagDiscs);
+    const extraDiscs = sortByRecent(broughtSet ? allBagDiscs.filter((d) => !broughtSet.has(String(d.id))) : []);
+    const bagDiscs = _dgShowMoreDiscs ? [...broughtDiscs, ...extraDiscs] : broughtDiscs;
     const holeShots = (rd.shot_log || []).filter((s) => Number(s.hole) === hNum);
+    const countedShots = holeShots.filter((s) => !s.is_mulligan);
     const playMode = rd.play_mode || "classic";
     const optWater = isDgOptOn("dg_opt_water_hazard");
     const optAddStroke = isDgOptOn("dg_opt_add_stroke");
     const optMulligan = isDgOptOn("dg_opt_mulligan");
     const optProv = isDgOptOn("dg_opt_provisional");
-    const lastDisc = (rd.hole_discs && rd.hole_discs[String(hNum)]) || "";
+    const lastDisc = (rd.hole_discs && rd.hole_discs[String(hNum)]) || (recentFirst && recentList.length ? (bagDiscs.find((d) => String(d.name || "").toLowerCase() === recentList[0]) || {}).name || "" : "");
+    const firstMissingTee = holeShots.find((s) => !s.is_mulligan && !s.ignore_missing && s.lat != null && s.lng != null && !(Number(s.dist_ft) > 0));
+    const defaultLie = countedShots.length === 0 ? "Tee Shot" : "Fairway";
+    const activeLie = _dgSelectedLie || defaultLie;
     const body = _dgViewMode === "scorecard" ? `
       <div class="m-card" style="padding:10px">
         <div class="m-card-title"><span>📋 Live Scorecard</span><button type="button" class="m-btn sm" id="dgl-mode-play">← Hole ${hNum}</button></div>
@@ -10417,6 +10577,69 @@
       <div class="m-card" style="padding:10px">
         <div class="m-card-title"><span>🏆 Leaderboard</span></div>
         ${ranked.map((r, i) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${i + 1}. ${esc(r.name)}${r.is_me ? " (You)" : ""}</div><div class="m-row-sub">Thru ${r.played}/${rd.holes_count} • ${r.birdies}🐦 ${r.pars} Par ${r.bogeys} Bog${r.obs ? ` • ${r.obs} OB` : ""}</div></div><strong class="m-num" style="color:${r.rel < 0 ? "#4ade80" : r.rel > 0 ? "#fbbf24" : "inherit"}">${r.played ? `${fmtR(r.rel)} (${r.total})` : "E"}</strong></div>`).join("")}
+      </div>
+    ` : _dgViewMode === "shots" ? `
+      <div class="dg-hole-strip" id="dgl-hole-strip">
+        ${Array.from({ length: rd.holes_count }, (_, i) => {
+          const hCntSh = (rd.shot_log || []).filter((s) => Number(s.hole) === i + 1 && !s.is_mulligan).length;
+          return `<button type="button" class="dg-hole-pill ${hCntSh ? "bird" : ""} ${i === hIdx ? "cur" : ""}" data-dgl-jump="${i}">${i + 1}</button>`;
+        }).join("")}
+      </div>
+      <div class="m-card" style="padding:10px 12px;gap:8px">
+        <div class="dg-hole-nav">
+          <button type="button" class="m-btn sm" id="dgl-prev" ${hIdx === 0 ? "disabled" : ""}>‹ Prev</button>
+          <div style="text-align:center;min-width:0">
+            <div style="font-size:17px;font-weight:800;line-height:1.1">HOLE ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)} • Par ${hPar}</div>
+            <div class="m-muted" style="font-size:11px">Pin ${esc(curPinEntry.active)} • ${hasTee ? "Tee GPS ✓" : "No Tee GPS"} • ${hasPin ? "Pin GPS ✓" : "No Pin GPS"}</div>
+          </div>
+          <button type="button" class="m-btn sm primary" id="dgl-next" ${hIdx >= rd.holes_count - 1 ? "disabled" : ""}>Next ›</button>
+        </div>
+        ${gpsOn ? `<div class="dg-action-grid">
+          <button type="button" class="m-btn ${hasTee ? "" : "primary"} sm" id="dgl-save-tee">🏁 ${hasTee ? "Re-Mark Tee" : "Mark Tee"}</button>
+          <button type="button" class="m-btn ${hasPin ? "" : "primary"} sm" id="dgl-save-pin">🎯 ${hasPin ? `Re-Mark Pin ${esc(curPinEntry.active)}` : `Mark Pin ${esc(curPinEntry.active)}`}</button>
+        </div>` : ""}
+        ${firstMissingTee ? `<div style="padding:8px 10px;border-radius:9px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);font-size:11.5px;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+          <span>⚠️ <strong>Shot #1 missing Tee GPS distance</strong></span>
+          <span style="display:flex;gap:5px">
+            <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 8px;font-size:10.5px" id="dgl-ign-missing">Ignore</button>
+          </span>
+        </div>` : ""}
+      </div>
+      <div class="m-card" style="padding:10px 12px;gap:8px;border-left:4px solid #10b981">
+        <div class="m-card-title">
+          <span>🥏 Disc (${broughtDiscs.length}${extraDiscs.length ? ` of ${allBagDiscs.length}` : ""})</span>
+          <button type="button" class="m-chip ${recentFirst ? "active" : ""}" style="min-height:24px;font-size:10.5px;padding:1px 8px" id="dgl-toggle-recent">${recentFirst ? "🕒 Recent First" : "Bag Order"}</button>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          ${bagDiscs.length ? bagDiscs.map((d) => `<button type="button" class="m-chip ${lastDisc === d.name ? "active" : ""}" style="min-height:30px;font-size:11.5px;padding:2px 9px" data-dgl-pick-disc="${esc(d.name)}">${esc(d.name)}</button>`).join("") : `<span class="m-muted" style="font-size:11.5px">No discs in bag yet.</span>`}
+          ${extraDiscs.length ? `<button type="button" class="m-chip" style="min-height:30px;font-size:11.5px;padding:2px 9px" id="dgl-toggle-more-discs">${_dgShowMoreDiscs ? "− Hide Extra" : `+ More Discs (${extraDiscs.length})`}</button>` : ""}
+        </div>
+        <div class="m-card-title" style="margin-top:2px"><span>Shot Type / Lie</span><span class="m-muted" style="font-size:11px">Next: Shot #${countedShots.length + 1}</span></div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          ${["Tee Shot", "Fairway", "Approach", "Circle 1", "Circle 2", "Putt"].map((ly) => `<button type="button" class="m-chip ${activeLie === ly ? "active" : ""}" style="min-height:28px;font-size:11px;padding:2px 8px" data-dgl-lie="${esc(ly)}">${esc(ly)}</button>`).join("")}
+        </div>
+        <div class="dg-action-grid">
+          <button type="button" class="m-btn primary sm" id="dgl-log-shot">📍 Log Shot #${countedShots.length + 1}</button>
+          <button type="button" class="m-btn sm" id="dgl-hole-out">⛳ In Basket</button>
+        </div>
+        ${(optWater || optAddStroke || optMulligan || optProv) ? `<div class="dg-action-grid">
+          ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water +1</button>` : ""}
+          ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
+          ${optMulligan ? `<button type="button" class="m-btn sm" id="dgl-shot-mull">🔁 Mulligan</button>` : ""}
+          ${optProv ? `<button type="button" class="m-btn sm" id="dgl-shot-prov">❓ Provisional</button>` : ""}
+        </div>` : ""}
+      </div>
+      <div class="m-card" style="padding:10px 12px;gap:6px">
+        <div class="m-card-title"><span>🎯 Hole ${hNum} Shot Log (${holeShots.length})</span><span class="m-muted" style="font-size:11px">Score: <strong>${me.scores[hIdx] != null ? me.scores[hIdx] : "—"}</strong></span></div>
+        ${holeShots.length ? holeShots.map((sh, si) => {
+          const isMiss = !sh.is_mulligan && !sh.ignore_missing && si === 0 && sh.lat != null && !(Number(sh.dist_ft) > 0);
+          return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;background:var(--surface-2);border-radius:8px">
+            <span style="min-width:0;overflow:hidden;text-overflow:ellipsis">
+              <strong>#${sh.stroke || si + 1}</strong> ${esc(sh.lie || "Throw")}${sh.disc_name ? ` • 🥏 ${esc(sh.disc_name)}` : ""}${sh.dist_ft ? ` • <strong>${sh.dist_ft} ft</strong>${sh.backfilled_from_tee ? " ✓" : ""}` : ""}${isMiss ? ` <span class="m-pill amber" style="font-size:9px">No tee dist</span>` : ""}${sh.tag ? ` <span class="m-pill amber" style="font-size:9px">${esc(sh.tag)}</span>` : ""}
+            </span>
+            <button type="button" class="m-btn danger sm" style="min-height:24px;padding:0 8px;font-size:11px;flex-shrink:0" data-dgl-delshot="${si}">×</button>
+          </div>`;
+        }).join("") : `<div class="m-muted" style="font-size:11.5px">Tap a disc above, then <strong>📍 Log Shot #1</strong> where it lands.</div>`}
       </div>
     ` : `
       <div class="dg-hole-strip" id="dgl-hole-strip">
@@ -10540,7 +10763,12 @@
             <div style="font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(rd.course_name)}</div>
             <div class="m-muted" style="font-size:11px">${esc(rd.layout)} • ${rd.holes_count} holes</div>
           </div>
-          <button type="button" class="m-btn sm" id="dgl-mode-toggle">${_dgViewMode === "scorecard" ? "Play" : "Card"}</button>
+          <div style="width:52px"></div>
+        </div>
+        <div class="m-chip-bar" style="padding:0;justify-content:center">
+          <button type="button" class="m-chip ${_dgViewMode === "play" ? "active" : ""}" data-dgl-vmode="play" style="flex:1;justify-content:center">Score</button>
+          <button type="button" class="m-chip ${_dgViewMode === "shots" ? "active" : ""}" data-dgl-vmode="shots" style="flex:1;justify-content:center">🎯 Shots</button>
+          <button type="button" class="m-chip ${_dgViewMode === "scorecard" ? "active" : ""}" data-dgl-vmode="scorecard" style="flex:1;justify-content:center">Card</button>
         </div>
         ${body}
         <div class="m-btn-row" style="margin-top:4px">
@@ -10562,6 +10790,34 @@
     if (mtBtn) mtBtn.onclick = () => { _dgViewMode = _dgViewMode === "scorecard" ? "play" : "scorecard"; render(); };
     const mpBtn = document.getElementById("dgl-mode-play");
     if (mpBtn) mpBtn.onclick = () => { _dgViewMode = "play"; render(); };
+    document.querySelectorAll("[data-dgl-vmode]").forEach((b) => {
+      b.onclick = () => { _dgViewMode = b.dataset.dglVmode; if (_dgViewMode === "shots") { rd.play_mode = "shots"; saveDgLiveRound(rd); } render(); };
+    });
+    const togRec = document.getElementById("dgl-toggle-recent");
+    if (togRec) togRec.onclick = () => { savePref("dg_recent_discs_first", _dgIsRecentFirst() ? "0" : "1"); render(); };
+    const togMore = document.getElementById("dgl-toggle-more-discs");
+    if (togMore) togMore.onclick = () => { _dgShowMoreDiscs = !_dgShowMoreDiscs; render(); };
+    document.querySelectorAll("[data-dgl-pick-disc]").forEach((b) => {
+      b.onclick = () => {
+        const nm = b.dataset.dglPickDisc;
+        rd.hole_discs = rd.hole_discs || {};
+        rd.hole_discs[String(rd.hole_idx + 1)] = nm;
+        _dgPushRecentDisc(rd, nm);
+        saveDgLiveRound(rd);
+        render();
+      };
+    });
+    document.querySelectorAll("[data-dgl-lie]").forEach((b) => {
+      b.onclick = () => { _dgSelectedLie = b.dataset.dglLie; render(); };
+    });
+    const ignMissBtn = document.getElementById("dgl-ign-missing");
+    if (ignMissBtn) ignMissBtn.onclick = () => {
+      const hNum = rd.hole_idx + 1;
+      (rd.shot_log || []).forEach((s) => { if (Number(s.hole) === hNum && !s.is_mulligan) s.ignore_missing = true; });
+      saveDgLiveRound(rd);
+      toast("Ignored missing Tee GPS warning for this hole.");
+      render();
+    };
     const pv = document.getElementById("dgl-prev");
     if (pv) pv.onclick = () => { rd.hole_idx = Math.max(0, rd.hole_idx - 1); _dgThrowStart = null; saveDgLiveRound(rd); render(); };
     const nx = document.getElementById("dgl-next");
@@ -10810,6 +11066,7 @@
     if (discSel) discSel.onchange = () => {
       rd.hole_discs = rd.hole_discs || {};
       rd.hole_discs[String(rd.hole_idx + 1)] = discSel.value;
+      if (discSel.value) _dgPushRecentDisc(rd, discSel.value);
       saveDgLiveRound(rd);
     };
     const recordShot = (opts = {}) => {
@@ -10826,19 +11083,23 @@
         : 0;
       const countedPrior = prior.filter((s) => !s.is_mulligan).length;
       const discNm = (document.getElementById("dgl-disc-sel") && document.getElementById("dgl-disc-sel").value) || (rd.hole_discs && rd.hole_discs[String(hNum)]) || "";
+      if (discNm) _dgPushRecentDisc(rd, discNm);
+      const isMissingTee = countedPrior === 0 && _dgLastPos && (pe.tee_lat == null || pe.tee_lng == null);
       rd.shot_log.push({
         hole: hNum,
         stroke: opts.is_mulligan ? countedPrior : countedPrior + 1,
         disc_name: discNm,
-        lie: opts.lie || (countedPrior === 0 ? "Tee Shot" : "Shot"),
+        lie: opts.lie || _dgSelectedLie || (countedPrior === 0 ? "Tee Shot" : "Shot"),
         tag: opts.tag || "",
         is_mulligan: Boolean(opts.is_mulligan),
         penalty: Number(opts.penalty || 0),
         lat: _dgLastPos ? _dgLastPos.lat : null,
         lng: _dgLastPos ? _dgLastPos.lng : null,
         dist_ft: distFt,
+        missing_tee_gps: isMissingTee ? true : undefined,
         ts: new Date().toISOString(),
       });
+      _dgSelectedLie = "";
       if (!opts.is_mulligan) {
         const totalForHole = rd.shot_log.filter((s) => Number(s.hole) === hNum && !s.is_mulligan).reduce((acc, s) => acc + 1 + Number(s.penalty || 0), 0);
         me.scores[rd.hole_idx] = Math.max(1, totalForHole);
@@ -11353,7 +11614,7 @@
           return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:4px">
             <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" data-dg-edit-round="${r.id}">
               <div class="m-row-main">
-                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}</div>
+                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}${_dgCountMissingTeeShots(r) ? ` <span class="m-pill amber" style="font-size:9px">⚠ ${_dgCountMissingTeeShots(r)} no tee dist</span>` : ""}</div>
                 <div class="m-row-sub">${esc(r.date || "")} • ${r.holes_count || r.holes || 18}h${r.layout ? ` • ${esc(r.layout)}` : ""}${scs.length > 1 ? ` • ${scs.length} players` : ""}</div>
               </div>
               <strong class="m-num ${d <= 0 ? "m-pos" : "m-neg"}">${sc} (${fmtPar(d)})</strong>
