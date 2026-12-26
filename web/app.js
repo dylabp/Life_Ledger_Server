@@ -1724,6 +1724,11 @@
         if (res.data.status === "approved") setAuthMode("login");
         el("auth-password").value = "";
       } else {
+        const pr = await api("GET", "/sync/v1/auth/params?username=" + encodeURIComponent(username));
+        if (pr.ok && pr.data && pr.data.auth_mode === "single_password") {
+          el("auth-password").value = "";
+          return showAlert("This account uses Single-Password Mode (zero-knowledge E2EE). Sign in via the Desktop app or Mobile PWA (/m/) so your master password is never sent to the server.", "warn");
+        }
         const keepCb = el("auth-keep-signed-in");
         const keep = Boolean(keepCb && keepCb.checked);
         const res = await api("POST", "/sync/v1/auth/login", {
@@ -1835,8 +1840,8 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "4.17.0",
-      pwaVersion: h.pwa_version || "6.17.0",
+      serverVersion: h.version || "6.0.0",
+      pwaVersion: h.pwa_version || "8.0.0",
       search: state.aboutSearch || "",
     });
     const inp = el("srv-about-search");
@@ -2169,7 +2174,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v5.0.0</strong>
+      <strong>Welcome to LifeLedger Sync Server v6.0.0</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>

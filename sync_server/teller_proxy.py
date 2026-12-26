@@ -236,7 +236,7 @@ def forward_teller_request(
             headers={
                 "Authorization": auth_hdr,
                 "Accept": "application/json",
-                "User-Agent": "LifeLedger-Teller-Proxy/3.0",
+                "User-Agent": "LifeLedger-Teller-Proxy/6.0",
             },
         )
         resp = conn.getresponse()

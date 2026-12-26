@@ -41,6 +41,7 @@ STATIC_FILES: dict[str, tuple[str, str]] = {
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8"),
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
     "/favicon.ico": ("apple-touch-icon.png", "image/png"),
+    "/server-icon.svg": ("server-icon.svg", "image/svg+xml"),
 }
 PWA_MIME: dict[str, str] = {
     ".html": "text/html; charset=utf-8",
@@ -674,7 +675,7 @@ def make_handler(
             if origin and origin in origins:
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
-                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Teller-Access-Token")
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Teller-Access-Token, X-Plaid-Access-Token, X-Plaid-Client-Id, X-Plaid-Secret, X-Plaid-Env, X-LifeLedger-Allow-Shrink, X-LifeLedger-Client, X-Shortcut-Token")
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 
         def _send_json(self, data: Any, status: int = 200) -> None:
@@ -700,8 +701,21 @@ def make_handler(
             if max_bytes is None:
                 is_large = any(path.startswith(p) for p in LARGE_BODY_PATHS)
                 if is_large:
+                    auth_hdr = (self.headers.get("Authorization") or "").strip()
+                    if not auth_hdr.startswith("Bearer ") or len(auth_hdr) < 16:
+                        raise PermissionError("Authentication required before uploading large payloads.")
+                    _tmp_conn = store.connect()
                     try:
-                        max_bytes = store.get_settings()["max_upload_mb"] * 1024 * 1024
+                        _tok_row = _tmp_conn.execute(
+                            "SELECT s.id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.revoked_at = '' AND u.status = 'approved' AND COALESCE(u.is_banned, 0) = 0",
+                            (hash_token(auth_hdr[7:].strip()),),
+                        ).fetchone()
+                        if not _tok_row:
+                            raise PermissionError("Invalid or revoked authentication token.")
+                    finally:
+                        _tmp_conn.close()
+                    try:
+                        max_bytes = min(1024, int(store.get_settings()["max_upload_mb"])) * 1024 * 1024
                     except Exception:
                         max_bytes = 256 * 1024 * 1024
                 else:
@@ -834,6 +848,8 @@ def make_handler(
                 if not self._preflight_guard():
                     return
                 fn()
+            except PermissionError as exc:
+                self._send_error(str(exc), 401)
             finally:
                 req_slots.release()
                 try:
@@ -1243,6 +1259,9 @@ def make_handler(
                     sess = self._require_user(conn)
                     if not sess:
                         return
+                    if not sess.get("can_sync", True):
+                        self._send_error("Sync permission is disabled for this account.", 403)
+                        return
                     row = conn.execute("SELECT * FROM keystores WHERE user_id = ?", (sess["user_id"],)).fetchone()
                     if not row:
                         self._send_json({"exists": False})
@@ -1270,6 +1289,9 @@ def make_handler(
                 if path == "/sync/v1/blobs":
                     sess = self._require_user(conn)
                     if not sess:
+                        return
+                    if not sess.get("can_sync", True):
+                        self._send_error("Sync permission is disabled for this account.", 403)
                         return
                     rows = conn.execute(
                         """SELECT rev, device_id, key_epoch, schema_version, ciphertext_sha256, size_bytes, created_at
@@ -1300,6 +1322,9 @@ def make_handler(
                 if path == "/sync/v1/backups":
                     sess = self._require_user(conn)
                     if not sess:
+                        return
+                    if not sess.get("can_backup", True):
+                        self._send_error("Cloud backup permission is disabled for this account.", 403)
                         return
                     cfg = store.get_settings(conn)
                     rows = conn.execute(
@@ -1759,12 +1784,12 @@ def make_handler(
                         return
                     qs = parse_qs(parsed.query)
                     st_f = str((qs.get("status") or [""])[0] or "")
-                    is_adm = str(sess.get("role") or "") == "admin"
+                    is_adm = str(sess.get("role") or "").lower() == "admin"
                     items = store.list_bug_reports(conn, user_id=None if is_adm else sess["user_id"], status=st_f)
                     self._send_json({
                         "enabled": store.get_bug_reports_enabled(conn),
                         "reports": items,
-                        "counts": store.get_bug_report_counts(conn),
+                        "counts": store.get_bug_report_counts(conn) if is_adm else {"open": sum(1 for x in items if x.get("status") == "open"), "total": len(items)},
                     })
                     return
 
@@ -1919,7 +1944,7 @@ def make_handler(
                     self._handle_plaid_proxy(conn, parsed, "POST")
                     return
                 if path.startswith("/api/teller-proxy/"):
-                    self._handle_teller_proxy(conn, parsed, "DELETE")
+                    self._handle_teller_proxy(conn, parsed, "POST")
                     return
                 if path.startswith("/api/mail-proxy/"):
                     self._handle_mail_proxy(conn, parsed, "POST")
@@ -2159,6 +2184,9 @@ def make_handler(
 
                 if path == "/sync/v1/auth/2fa/verify":
                     ip = self._client_ip()
+                    if store.is_ip_banned(conn, ip):
+                        self._send_error("Access denied: this IP address is banned.", 403)
+                        return
                     allowed_v, _ = limiter.allow(f"2fa_ver:{ip}", auto_block_strikes=8, block_seconds=900)
                     if not allowed_v:
                         self._send_error("Too many 2FA verification attempts. Try again later.", 429)
@@ -2170,6 +2198,10 @@ def make_handler(
                     if not prow:
                         self._send_error("Invalid or expired 2FA challenge. Please sign in again.", 401)
                         return
+                    if int(prow["attempts"] if "attempts" in prow.keys() and prow["attempts"] is not None else 0) >= 5:
+                        conn.execute("UPDATE pending_auth_tokens SET consumed_at = ? WHERE id = ?", (now_iso(), int(prow["id"])))
+                        self._send_error("Too many failed 2FA attempts. Please sign in again.", 429)
+                        return
                     exp_dt = dt.datetime.fromisoformat(str(prow["expires_at"]).replace("Z", "+00:00"))
                     if dt.datetime.now(dt.timezone.utc) > exp_dt:
                         conn.execute("UPDATE pending_auth_tokens SET consumed_at = ? WHERE id = ?", (now_iso(), int(prow["id"])))
@@ -2180,6 +2212,7 @@ def make_handler(
                         self._send_error("Account is not active.", 403)
                         return
                     ok_ver = False
+                    used_step = 0
                     err_ver = "Invalid verification code."
                     if method == "totp":
                         if not urow["totp_enabled"] or not urow["totp_secret_enc"]:
@@ -2187,7 +2220,14 @@ def make_handler(
                             return
                         try:
                             secret_b32 = totp_mod.unseal_secret(urow["totp_secret_enc"], totp_mod.load_or_create_totp_key(store.data_dir))
-                            ok_ver = totp_mod.verify_totp(secret_b32, code_val, window=1)
+                            last_step = int(urow["totp_last_step"] if "totp_last_step" in urow.keys() and urow["totp_last_step"] is not None else 0)
+                            now_step = int(time.time()) // 30
+                            for off in (-1, 0, 1):
+                                cand_step = now_step + off
+                                if cand_step > last_step and totp_mod.verify_totp(secret_b32, code_val, for_time=cand_step * 30, window=0):
+                                    ok_ver = True
+                                    used_step = cand_step
+                                    break
                         except Exception:
                             ok_ver = False
                     elif method == "email":
@@ -2203,10 +2243,26 @@ def make_handler(
                         self._send_error("Unsupported 2FA method.", 400)
                         return
                     if not ok_ver:
+                        conn.execute("UPDATE pending_auth_tokens SET attempts = COALESCE(attempts, 0) + 1 WHERE id = ?", (int(prow["id"]),))
                         store.log_event(conn, "login_2fa_failed", None, int(urow["id"]), f"method={method} ip={ip}")
                         self._send_error(err_ver, 401)
                         return
-                    conn.execute("UPDATE pending_auth_tokens SET consumed_at = ? WHERE id = ?", (now_iso(), int(prow["id"])))
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        cur_c = conn.execute(
+                            "UPDATE pending_auth_tokens SET consumed_at = ? WHERE id = ? AND (consumed_at = '' OR consumed_at IS NULL)",
+                            (now_iso(), int(prow["id"])),
+                        )
+                        if (cur_c.rowcount or 0) != 1:
+                            conn.execute("ROLLBACK")
+                            self._send_error("2FA challenge was already used.", 401)
+                            return
+                        if used_step > 0:
+                            conn.execute("UPDATE users SET totp_last_step = ? WHERE id = ?", (used_step, int(urow["id"])))
+                        conn.execute("COMMIT")
+                    except Exception:
+                        conn.execute("ROLLBACK")
+                        raise
                     payload = _issue_session(conn, urow, str(prow["device_id"]), str(prow["device_name"]), bool(prow["keep_signed_in"]), ip)
                     store.log_event(conn, "login_2fa_success", int(urow["id"]), int(urow["id"]), f"method={method}")
                     self._send_json(payload)
@@ -2349,6 +2405,9 @@ def make_handler(
                     sess = self._require_user(conn)
                     if not sess:
                         return
+                    if not sess.get("can_sync", True):
+                        self._send_error("Sync permission is disabled for this account.", 403)
+                        return
                     extra_keys = set(body.keys()) - ALLOWED_BLOB_KEYS
                     if extra_keys:
                         self._send_error(f"Rejected unexpected non-opaque fields: {', '.join(sorted(extra_keys))}", 400)
@@ -2484,6 +2543,9 @@ def make_handler(
                 if path == "/sync/v1/backups":
                     sess = self._require_user(conn)
                     if not sess:
+                        return
+                    if not sess.get("can_backup", True):
+                        self._send_error("Cloud backup permission is disabled for this account.", 403)
                         return
                     extra_keys = set(body.keys()) - ALLOWED_BACKUP_KEYS
                     if extra_keys:
@@ -2755,6 +2817,9 @@ def make_handler(
                     sess = self._require_user(conn)
                     if not sess:
                         return
+                    if not sess.get("can_sync", True):
+                        self._send_error("Sync permission is disabled for this account.", 403)
+                        return
                     lid = int(m_lk_post.group(1))
                     uid = int(sess["user_id"])
                     lrow = conn.execute("SELECT * FROM account_links WHERE id = ? AND status = 'accepted'", (lid,)).fetchone()
@@ -2764,16 +2829,30 @@ def make_handler(
                     ct = str(body.get("ciphertext") or "")
                     iv = str(body.get("iv") or "")
                     aad = str(body.get("aad") or "")
-                    sha = str(body.get("ciphertext_sha256") or "")
+                    sha = str(body.get("ciphertext_sha256") or "").strip().lower()
                     if not ct or not iv:
                         self._send_error("Encrypted ciphertext and iv are required.", 400)
                         return
-                    next_rev = int(conn.execute("SELECT COALESCE(MAX(rev), 0) FROM link_shared_blobs WHERE link_id = ?", (lid,)).fetchone()[0]) + 1
+                    actual_sha = hashlib.sha256(ct.encode("utf-8")).hexdigest()
+                    if sha and not hmac.compare_digest(actual_sha, sha):
+                        self._send_error("Ciphertext SHA-256 integrity mismatch.", 400)
+                        return
                     sz = len(ct.encode("utf-8"))
-                    conn.execute(
-                        "INSERT INTO link_shared_blobs (link_id, rev, sender_user_id, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (lid, next_rev, uid, iv, aad, ct, sha, sz, now_iso()),
-                    )
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        next_rev = int(conn.execute("SELECT COALESCE(MAX(rev), 0) FROM link_shared_blobs WHERE link_id = ?", (lid,)).fetchone()[0]) + 1
+                        conn.execute(
+                            "INSERT INTO link_shared_blobs (link_id, rev, sender_user_id, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (lid, next_rev, uid, iv, aad, ct, actual_sha, sz, now_iso()),
+                        )
+                        conn.execute(
+                            "DELETE FROM link_shared_blobs WHERE link_id = ? AND rev <= ?",
+                            (lid, next_rev - 20),
+                        )
+                        conn.execute("COMMIT")
+                    except Exception:
+                        conn.execute("ROLLBACK")
+                        raise
                     store.log_event(conn, "link_blob_pushed", uid, None, f"link={lid} r{next_rev} ({sz}B)")
                     self._send_json({"ok": True, "link_id": lid, "rev": next_rev, "size_bytes": sz}, 201)
                     return
@@ -3712,7 +3791,7 @@ def make_handler(
                     self._handle_plaid_proxy(conn, parsed, "POST")
                     return
                 if path.startswith("/api/teller-proxy/"):
-                    self._handle_teller_proxy(conn, parsed, "DELETE")
+                    self._send_error("Method not allowed.", 405)
                     return
                 if path.startswith("/api/mail-proxy/"):
                     self._handle_mail_proxy(conn, parsed, "POST")
@@ -3725,6 +3804,9 @@ def make_handler(
                 if path == "/sync/v1/keystore":
                     sess = self._require_user(conn)
                     if not sess:
+                        return
+                    if not sess.get("can_sync", True):
+                        self._send_error("Sync permission is disabled for this account.", 403)
                         return
                     extra_keys = set(body.keys()) - ALLOWED_KEYSTORE_KEYS
                     if extra_keys:
@@ -3758,11 +3840,11 @@ def make_handler(
                         (
                             sess["user_id"],
                             str(body.get("kdf_alg") or "PBKDF2-SHA256") if str(body.get("kdf_alg") or "") in ("PBKDF2-SHA256", "PBKDF2-HKDF-SHA256") else "PBKDF2-SHA256",
-                            max(100_000, int(body.get("kdf_iterations", 310_000))),
+                            max(100_000, min(1_000_000, int(body.get("kdf_iterations", 310_000)))),
                             str(body["kdf_salt"]).strip(),
                             str(body["wrapped_dek_passphrase"]).strip(),
                             str(body["wrapped_dek_passphrase_iv"]).strip(),
-                            max(100_000, int(body.get("recovery_kdf_iterations", 310_000))),
+                            max(100_000, min(1_000_000, int(body.get("recovery_kdf_iterations", 310_000)))),
                             str(body["recovery_kdf_salt"]).strip(),
                             str(body["wrapped_dek_recovery"]).strip(),
                             str(body["wrapped_dek_recovery_iv"]).strip(),
@@ -4044,13 +4126,13 @@ def make_handler(
             conn = store.connect()
             try:
                 if path.startswith("/api/plaid-proxy/"):
-                    self._handle_plaid_proxy(conn, parsed, "POST")
+                    self._send_error("Method not allowed.", 405)
                     return
                 if path.startswith("/api/teller-proxy/"):
                     self._handle_teller_proxy(conn, parsed, "DELETE")
                     return
                 if path.startswith("/api/mail-proxy/"):
-                    self._handle_mail_proxy(conn, parsed, "POST")
+                    self._send_error("Method not allowed.", 405)
                     return
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)
@@ -4061,7 +4143,7 @@ def make_handler(
                     sess = self._require_user(conn)
                     if not sess:
                         return
-                    ok = store.delete_shared_course(conn, int(m_sc.group(1)), int(sess["user_id"]), is_admin=bool(sess.get("is_admin")))
+                    ok = store.delete_shared_course(conn, int(m_sc.group(1)), int(sess["user_id"]), is_admin=bool(sess.get("is_full_admin") or str(sess.get("role") or "").lower() == "admin"))
                     if not ok:
                         self._send_error("Shared course not found or not yours to delete.", 404)
                         return

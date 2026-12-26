@@ -1,4 +1,4 @@
-const PWA_VERSION = "7.10.51";
+const PWA_VERSION = "8.0.0";
 const CACHE_NAME = "lifeledger-mobile-" + PWA_VERSION;
 const SHELL_ASSETS = [
   "/m/",
@@ -24,6 +24,9 @@ const SHELL_ASSETS = [
   "/m/server_admin_mobile.js?v=" + PWA_VERSION,
   "/m/shortcuts_hub.js?v=" + PWA_VERSION,
   "/m/cycle_tracker_mobile.js?v=" + PWA_VERSION,
+  "/m/diet_tracker_mobile.js?v=" + PWA_VERSION,
+  "/m/file_cabinet_mobile.js?v=" + PWA_VERSION,
+  "/m/workout_plans_mobile.js?v=" + PWA_VERSION,
   "/m/wrapped.js?v=" + PWA_VERSION,
   "/m/financial_plans_calc.js?v=" + PWA_VERSION,
   "/m/financial_plans_mobile.js?v=" + PWA_VERSION,
@@ -94,7 +97,7 @@ self.addEventListener("push", (event) => {
     title: "LifeLedger",
     body: "You have a new alert — open LifeLedger to view.",
     tab: "",
-    url: "/m/",
+    url: "",
     tag: "ll-push",
     renotify: true,
   };
@@ -104,7 +107,10 @@ self.addEventListener("push", (event) => {
       if (data.title) payload.title = String(data.title).slice(0, 80);
       if (data.body) payload.body = String(data.body).slice(0, 200);
       if (data.tab) payload.tab = String(data.tab).slice(0, 32);
-      if (data.url && String(data.url).startsWith("/")) payload.url = String(data.url).slice(0, 200);
+      if (data.url) {
+        const u = String(data.url).slice(0, 200);
+        if (u.startsWith("/m/") && !u.startsWith("//")) payload.url = u;
+      }
       if (data.tag) payload.tag = String(data.tag).slice(0, 48);
       if (typeof data.renotify === "boolean") payload.renotify = data.renotify;
     }

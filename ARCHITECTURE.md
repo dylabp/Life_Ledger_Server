@@ -1,7 +1,7 @@
 # LifeLedger Sync Server — Architecture & Developer Handover Guide
 
 > Optional zero-knowledge E2EE sync relay, Admin Console (`/`), and bundled Mobile PWA (`/m/`).
-> Companion Desktop & Mobile source: **[Finance_manager](https://github.com/dylabp/Finance_manager)** (`v6.18.1`).
+> Companion Desktop & Mobile source: **[Finance_manager](https://github.com/dylabp/Finance_manager)** (`v8.0.0`).
 
 ---
 

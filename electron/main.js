@@ -11,7 +11,7 @@ const fs = require("fs");
 
 const APP_TITLE = "LifeLedger Server";
 const ROOT_DIR = path.resolve(__dirname, "..");
-const HOST = process.env.SYNC_HOST || "127.0.0.1";
+const HOST = process.env.SYNC_HOST === "0.0.0.0" ? "127.0.0.1" : (process.env.SYNC_HOST || "127.0.0.1");
 const PORT = parseInt(process.env.SYNC_PORT || "8750", 10);
 const LOCAL_URL = `http://${HOST}:${PORT}`;
 const DATA_DIR = process.env.SYNC_SERVER_DATA_DIR
@@ -163,12 +163,13 @@ function promptLiveUrl() {
     resizable: false,
     autoHideMenuBar: true,
     title: "Connect to Live Website URL",
-    webPreferences: { nodeIntegration: false, contextIsolation: true },
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
   });
+  const escAttr = (v) => String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   const html = `<!doctype html><html><body style="font-family:system-ui,sans-serif;background:#11161d;color:#eef2f6;padding:18px;margin:0">
     <h3 style="margin:0 0 6px;font-size:15px">Open Live Sync Server Website</h3>
     <p style="margin:0 0 10px;font-size:12px;color:#9aa7b4">Enter your HTTPS domain (e.g. <code>https://sync.example.com</code>). Leave blank to use your local server.</p>
-    <input id="u" value="${cur.replace(/"/g, "&quot;")}" placeholder="https://sync.example.com" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #303a47;background:#0a0e13;color:#fff;font-size:13px" />
+    <input id="u" value="${escAttr(cur)}" placeholder="https://sync.example.com" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #303a47;background:#0a0e13;color:#fff;font-size:13px" />
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
       <button onclick="window.close()" style="padding:6px 12px;border-radius:8px;border:1px solid #303a47;background:transparent;color:#ccc;cursor:pointer">Cancel</button>
       <button onclick="location.href='app-set://url?v='+encodeURIComponent(document.getElementById('u').value)" style="padding:6px 14px;border-radius:8px;border:none;background:#00c805;color:#051406;font-weight:700;cursor:pointer">Save &amp; Open</button>
@@ -270,6 +271,7 @@ async function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
     },
   });
 
@@ -277,6 +279,19 @@ async function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
+  });
+  mainWindow.webContents.on("will-navigate", (ev, navUrl) => {
+    try {
+      const targetOrigin = new URL(navUrl).origin;
+      const curOrigin = new URL(currentUrl).origin;
+      const localOrigin = new URL(LOCAL_URL).origin;
+      if (targetOrigin !== curOrigin && targetOrigin !== localOrigin) {
+        ev.preventDefault();
+        if (/^https?:\/\//i.test(navUrl)) shell.openExternal(navUrl);
+      }
+    } catch {
+      ev.preventDefault();
+    }
   });
   mainWindow.loadURL(currentUrl + "/");
   mainWindow.on("closed", () => { mainWindow = null; });

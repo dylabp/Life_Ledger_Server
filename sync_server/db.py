@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "5.7.59"
+SERVER_VERSION = "6.0.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -104,7 +104,15 @@ class SyncStore:
 
     def connect(self) -> sqlite3.Connection:
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(self.data_dir, 0o700)
+        except OSError:
+            pass
         conn = sqlite3.connect(str(self.db_path), isolation_level=None, timeout=15.0)
+        try:
+            os.chmod(self.db_path, 0o600)
+        except OSError:
+            pass
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")
@@ -339,6 +347,7 @@ class SyncStore:
                 ("can_backup", "INTEGER NOT NULL DEFAULT 1"),
                 ("can_shared_plaid", "INTEGER NOT NULL DEFAULT 0"),
                 ("can_hunter_sync", "INTEGER NOT NULL DEFAULT 0"),
+                ("totp_last_step", "INTEGER NOT NULL DEFAULT 0"),
                 ("is_banned", "INTEGER NOT NULL DEFAULT 0"),
                 ("ban_reason", "TEXT DEFAULT ''"),
                 ("banned_at", "TEXT DEFAULT ''"),
@@ -395,9 +404,13 @@ class SyncStore:
                     created_at TEXT NOT NULL,
                     expires_at TEXT NOT NULL,
                     consumed_at TEXT DEFAULT '',
+                    attempts INTEGER NOT NULL DEFAULT 0,
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )"""
             )
+            pa_cols = {r[1] for r in conn.execute("PRAGMA table_info(pending_auth_tokens)").fetchall()}
+            if "attempts" not in pa_cols:
+                conn.execute("ALTER TABLE pending_auth_tokens ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS password_reset_tokens (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -824,7 +837,7 @@ class SyncStore:
         msg = str(message or "").strip()[:600]
         if not t or not msg:
             raise ValueError("Title and message are required.")
-        sev = severity if severity in ("info", "warn", "security", "critical") else "info"
+        sev = severity if severity in ("info", "warn", "security", "critical") else ("critical" if severity == "danger" else "info")
         cat = str(category or "announcement").strip()[:32]
         aud = str(audience or "all").strip().lower()
         if aud not in ("all", "admins", "user"):
@@ -1194,6 +1207,12 @@ class SyncStore:
             raise ValueError("Role not found.")
         if bool(row["is_system"]):
             raise ValueError("Built-in system roles (admin, mod, user) cannot be deleted.")
+        try:
+            r_perms = json.loads(row["permissions_json"] or "[]")
+        except Exception:
+            r_perms = []
+        if str(actor_role or "user").lower() != "admin" and "manage_roles" in r_perms:
+            raise ValueError("Only full Admins can delete roles that hold manage_roles permission.")
         reassigned = int(conn.execute("UPDATE users SET role = 'user' WHERE LOWER(role) = ?", (s,)).rowcount or 0)
         conn.execute("DELETE FROM roles WHERE LOWER(slug) = ?", (s,))
         self.log_event(conn, "admin_role_deleted", actor_id, None, f"{s} (reassigned={reassigned})")
@@ -2420,7 +2439,9 @@ class SyncStore:
         tel_raw = payload.get("telemetry") if isinstance(payload.get("telemetry"), dict) else {}
         if tel_lvl == "none":
             tel_raw = {}
-        tel_json = json.dumps(tel_raw)[:16000]
+        tel_json = json.dumps(tel_raw)
+        if len(tel_json) > 16000:
+            raise ValueError("Telemetry payload exceeds 16 KB limit.")
         ts = now_iso()
         cur = conn.execute(
             """INSERT INTO bug_reports (

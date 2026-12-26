@@ -116,7 +116,9 @@ def send_email(to_addr: str, subject: str, body_text: str, timeout: int = 12) ->
                     server.starttls(context=ctx)
                     server.ehlo()
                 except smtplib.SMTPNotSupportedError:
-                    pass
+                    allow_insecure = os.environ.get("SMTP_ALLOW_INSECURE", "").strip().lower() in ("1", "true", "yes")
+                    if (cfg["user"] and cfg["password"]) and not allow_insecure:
+                        return False, "SMTP server does not support STARTTLS; refusing to send credentials over plaintext."
                 if cfg["user"] and cfg["password"]:
                     server.login(cfg["user"], cfg["password"])
                 server.send_message(msg)

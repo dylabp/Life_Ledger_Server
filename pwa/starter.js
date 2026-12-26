@@ -111,7 +111,7 @@
     }
     return {
       app: "LifeLedger",
-      schema_version: 25,
+      schema_version: 28,
       exported_at: new Date().toISOString(),
       tables,
     };
@@ -232,7 +232,7 @@
     t.reminder_lists = [{ id: 1, name: "Inbox", icon: "☑", color_hex: "#3b82f6", sort_order: 0, is_demo: 1 }];
     return {
       app: "LifeLedger",
-      schema_version: 25,
+      schema_version: 28,
       exported_at: new Date().toISOString(),
       tables: t,
     };

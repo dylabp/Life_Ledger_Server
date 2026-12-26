@@ -423,8 +423,17 @@ window.MobileFileCabinet = (function () {
         if (!raw) return toast("File content not stored on this device.", true);
         if (it.is_double_encrypted) raw = await _decStr(raw, it.enc_iv);
         const bytes = _b64ToBytes(raw);
-        const url = URL.createObjectURL(new Blob([bytes], { type: it.mime_type || "application/octet-stream" }));
-        window.open(url, "_blank", "noopener");
+        const SAFE_INLINE = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf", "text/plain"]);
+        const rawMime = String(it.mime_type || "").toLowerCase();
+        const safeMime = SAFE_INLINE.has(rawMime) ? rawMime : "application/octet-stream";
+        const url = URL.createObjectURL(new Blob([bytes], { type: safeMime }));
+        if (safeMime === "application/octet-stream") {
+          const dl = document.createElement("a"); dl.href = url; dl.download = it.filename || it.title || "file";
+          document.body.appendChild(dl); dl.click(); dl.remove();
+        } else {
+          window.open(url, "_blank", "noopener");
+        }
+        setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 60000);
       };
     });
     document.querySelectorAll("[data-mcab-del]").forEach((b) => {

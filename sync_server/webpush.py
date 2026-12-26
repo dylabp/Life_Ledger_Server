@@ -161,21 +161,30 @@ def _is_safe_push_endpoint(url: str) -> tuple[bool, str]:
         return False, "Push endpoint cannot point to localhost."
     try:
         ip_obj = ipaddress.ip_address(host)
-        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved:
-            return False, "Push endpoint cannot use a private IP address."
+        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved or ip_obj.is_unspecified:
+            return False, "Push endpoint cannot use a private or unspecified IP address."
+        if getattr(ip_obj, "ipv4_mapped", None) is not None:
+            mapped = ip_obj.ipv4_mapped
+            if mapped.is_private or mapped.is_loopback or mapped.is_link_local or mapped.is_multicast or mapped.is_reserved or mapped.is_unspecified:
+                return False, "Push endpoint cannot use a mapped private IP address."
         return True, ""
     except ValueError:
         pass
     try:
         infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+        if not infos:
+            return False, "Push endpoint DNS lookup returned no addresses."
         for info in infos:
             addr = info[4][0]
             ip_obj = ipaddress.ip_address(addr)
-            if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved:
+            if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved or ip_obj.is_unspecified:
                 return False, "Push endpoint resolved to a restricted IP address."
+            if getattr(ip_obj, "ipv4_mapped", None) is not None:
+                mapped = ip_obj.ipv4_mapped
+                if mapped.is_private or mapped.is_loopback or mapped.is_link_local or mapped.is_multicast or mapped.is_reserved or mapped.is_unspecified:
+                    return False, "Push endpoint resolved to a restricted IPv4-mapped address."
     except Exception:
-        # Allow well-known push providers even in offline unit tests where DNS isn't reachable
-        pass
+        return False, "Could not resolve push endpoint hostname."
     return True, ""
 
 
@@ -194,15 +203,18 @@ def save_subscription(conn, user_id: int, sub: dict[str, Any], user_agent: str =
         raise ValueError("Invalid push subscription keys (p256dh/auth required).")
     ua = str(user_agent or "").strip()[:240]
     ts = _now_iso()
+    existing = conn.execute("SELECT user_id FROM push_subscriptions WHERE endpoint = ?", (endpoint,)).fetchone()
+    if existing and int(existing["user_id"]) != int(user_id):
+        raise ValueError("This push subscription endpoint is already registered to another account.")
     conn.execute(
         """INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created_at, last_ok_at, last_error)
            VALUES (?, ?, ?, ?, ?, ?, '', '')
            ON CONFLICT(endpoint) DO UPDATE SET
-               user_id = excluded.user_id,
                p256dh = excluded.p256dh,
                auth = excluded.auth,
                user_agent = excluded.user_agent,
-               last_error = ''""",
+               last_error = ''
+           WHERE push_subscriptions.user_id = excluded.user_id""",
         (int(user_id), endpoint, p256dh, auth, ua, ts),
     )
     row = conn.execute(

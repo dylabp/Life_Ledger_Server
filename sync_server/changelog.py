@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.0",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Major Release v6.0.0 — Full Security Hardening, E2EE Safeguards & Complete Alignment (+ PWA v8.0.0)",
+        "highlights": [
+            "**Security Audit & Hardening (Zero Backdoors / Zero Hardcoded Secrets Verified):** Authenticated `sessions` **before** buffering large upload bodies (closes pre-auth OOM DoS); fixed HTTP verb confusion on Teller/Plaid/Mail proxy routes (`POST` no longer executes `DELETE`); enforced per-user `can_sync` and `can_backup` permissions across blobs, backups, keystores & linked-blob pushes; added atomic `BEGIN IMMEDIATE` SHA-256 verification & pruning on `POST /sync/v1/links/:id/blobs`; blocked cross-user Web Push subscription hijacking and hardened SSRF fail-closed/IPv4-mapped checks in `webpush.py`; added TOTP replay tracking (`totp_last_step`), 5-attempt cap (`pending_auth_tokens.attempts`), atomic 2FA consumption, and IP ban checks; refused silent plaintext SMTP downgrade when `STARTTLS` is unsupported; replaced regex HTML sanitization with a strict stdlib `HTMLParser` allowlist in `mail_proxy.py`; clamped `kdf_iterations` to `[100k, 1M]`; fixed `DELETE /community/courses/:id` admin check; scoped bug-report counts for non-admins; blocked non-admins from deleting roles holding `manage_roles`; added zip-bomb/symlink checks in `updater.py`; enforced `0700`/`0600` POSIX permissions on `data/` and `sync_server.db`; added `/server-icon.svg` to `STATIC_FILES`, missing CORS headers, and `danger`→`critical` notification mapping.",
+            "**Web Console & Electron Hardening:** Blocked Single-Password users from sending raw master passwords in plaintext from `web/app.js` login (checks `/sync/v1/auth/params` first); hardened Server Electron with `sandbox: true`, `will-navigate` origin allowlist, full HTML escaping in `promptLiveUrl`, and `0.0.0.0`→`127.0.0.1` normalization.",
+            "**Efficiency & Complete Version Alignment:** Untracked rebuilt `lifeledger-server-portable.zip` from git (still published on every GitHub Release with AppImages, `.pkg.tar.zst`, `.deb`, `.exe`, `.tar.gz`, and Docker), aligned `electron/package.json` (`4.18.2` → `6.0.0`), updater/proxy User-Agents, installer fallbacks, `README.md`, `ARCHITECTURE.md`, and bundled **Mobile PWA `v8.0.0`**.",
+        ],
+    },
+    {
         "version": "5.7.59",
         "date": "2026-12-25",
         "channel": "release",

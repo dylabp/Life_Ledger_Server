@@ -86,7 +86,7 @@ def _git(args: list[str], timeout: int = 25) -> subprocess.CompletedProcess[str]
     return subprocess.run(
         [
             git_bin,
-            "-c", "safe.directory=*",
+            "-c", f"safe.directory={PROJECT_ROOT.resolve()}",
             "-c", "core.fileMode=false",
             "-c", "core.autocrlf=false",
             *args,
@@ -330,7 +330,7 @@ def _fetch_cloud_branch_commits(branch: str, limit: int = 20) -> list[dict[str, 
     url = f"{REPO_API_URL}/commits?sha={_up.quote(branch)}&per_page={max(1, min(40, int(limit)))}"
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "LifeLedger-Server-Updater/4.18", "Accept": "application/vnd.github+json"},
+        headers={"User-Agent": "LifeLedger-Server-Updater/6.0", "Accept": "application/vnd.github+json"},
     )
     with urllib.request.urlopen(req, timeout=12) as resp:
         raw = json.loads(resp.read(1024 * 1024).decode("utf-8", errors="ignore"))
@@ -703,11 +703,17 @@ def apply_update_zip_bytes(store: SyncStore, zip_bytes: bytes, reason: str = "pr
     updated_count = 0
     skipped_count = 0
     root_resolved = PROJECT_ROOT.resolve()
+    MAX_ZIP_MEMBERS = 2000
+    MAX_FILE_BYTES = 20 * 1024 * 1024
+    MAX_TOTAL_BYTES = 120 * 1024 * 1024
+    extracted_bytes = 0
 
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
         members = [m for m in zf.infolist() if not m.is_dir()]
         if not members:
             raise ValueError("ZIP package contains no files.")
+        if len(members) > MAX_ZIP_MEMBERS:
+            raise ValueError(f"ZIP package has too many files ({len(members)} > {MAX_ZIP_MEMBERS}).")
 
         # Detect single top-level wrapper folder (e.g., Life_Ledger_Server-main/)
         top_parts = set()
@@ -739,13 +745,39 @@ def apply_update_zip_bytes(store: SyncStore, zip_bytes: bytes, reason: str = "pr
                 continue
 
             dest = (root_resolved.joinpath(*parts)).resolve()
-            if not str(dest).startswith(str(root_resolved) + os.sep):
+            if not dest.is_relative_to(root_resolved):
                 skipped_count += 1
                 continue
+            # Refuse if any existing parent component inside project root is a symlink
+            cur_chk = root_resolved
+            symlink_parent = False
+            for part in parts[:-1]:
+                cur_chk = cur_chk / part
+                if cur_chk.is_symlink():
+                    symlink_parent = True
+                    break
+            if symlink_parent:
+                skipped_count += 1
+                continue
+            if int(m.file_size or 0) > MAX_FILE_BYTES:
+                raise ValueError(f"ZIP member exceeds per-file limit (20 MB): {fname}")
+            if extracted_bytes + int(m.file_size or 0) > MAX_TOTAL_BYTES:
+                raise ValueError("ZIP package exceeds total uncompressed safety limit (120 MB).")
             dest.parent.mkdir(parents=True, exist_ok=True)
-            data = zf.read(m)
             tmp = dest.with_suffix(dest.suffix + ".upd_tmp")
-            tmp.write_bytes(data)
+            file_written = 0
+            with zf.open(m, "r") as src_f, open(tmp, "wb") as dst_f:
+                while True:
+                    chunk = src_f.read(65536)
+                    if not chunk:
+                        break
+                    file_written += len(chunk)
+                    extracted_bytes += len(chunk)
+                    if file_written > MAX_FILE_BYTES or extracted_bytes > MAX_TOTAL_BYTES:
+                        dst_f.close()
+                        tmp.unlink(missing_ok=True)
+                        raise ValueError("ZIP package exceeded uncompressed safety limit while extracting.")
+                    dst_f.write(chunk)
             if fname in EXEC_FILES:
                 try:
                     os.chmod(tmp, tmp.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -781,7 +813,7 @@ def _fetch_github_default_branch() -> str:
     req = urllib.request.Request(
         REPO_API_URL,
         headers={
-            "User-Agent": "LifeLedger-Server-Updater/0.6",
+            "User-Agent": "LifeLedger-Server-Updater/6.0",
             "Accept": "application/vnd.github+json",
         },
     )
@@ -812,7 +844,7 @@ def sync_from_github_zip(store: SyncStore, branch: str = "", sha: str = "") -> d
     if target_sha:
         req = urllib.request.Request(
             f"https://codeload.github.com/dylabp/Life_Ledger_Server/zip/{target_sha}",
-            headers={"User-Agent": "LifeLedger-Server-Updater/4.18", "Accept": "application/zip,*/*"},
+            headers={"User-Agent": "LifeLedger-Server-Updater/6.0", "Accept": "application/zip,*/*"},
         )
         with urllib.request.urlopen(req, timeout=40) as resp:
             raw_sha_zip = resp.read(30 * 1024 * 1024 + 1)
@@ -848,7 +880,7 @@ def sync_from_github_zip(store: SyncStore, branch: str = "", sha: str = "") -> d
             req = urllib.request.Request(
                 url,
                 headers={
-                    "User-Agent": "LifeLedger-Server-Updater/0.6",
+                    "User-Agent": "LifeLedger-Server-Updater/6.0",
                     "Accept": "application/zip,*/*",
                 },
             )

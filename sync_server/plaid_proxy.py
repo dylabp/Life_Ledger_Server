@@ -244,7 +244,7 @@ def forward_plaid_request(
             headers={
                 "Content-Type": "application/json",
                 "Accept": "application/json",
-                "User-Agent": "LifeLedger-Plaid-Proxy/4.0",
+                "User-Agent": "LifeLedger-Plaid-Proxy/6.0",
             },
         )
         resp = conn.getresponse()

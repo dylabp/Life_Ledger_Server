@@ -10,8 +10,8 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.51";
-  const LOCAL_SCHEMA_VERSION = 27;
+  const PWA_VERSION = "8.0.0";
+  const LOCAL_SCHEMA_VERSION = 28;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -1827,12 +1827,13 @@
       if (isMobilePlaidSyncEnabled() || _getMobileSnapSetting(dec, "plaid_sync_keys_e2ee") === "true" || _getMobileSnapSetting(dec, "plaid_sync_keys_e2ee") === "1") {
         try { const rb = _getMobileSnapSetting(dec, "plaid_e2ee_bundle"); if (rb) mergeMobilePlaidSyncBundle(JSON.parse(rb)); } catch {}
       }
-      if (readPref("theme_sync_enabled", "0") === "1" || _getMobileSnapSetting(dec, "theme_sync_enabled") === "true") {
+      if (readPref("theme_sync_enabled", "0") === "1") {
         const rTh = _getMobileSnapSetting(dec, "theme");
         const rMd = _getMobileSnapSetting(dec, "theme_mode");
         if (rTh) { state.theme = String(rTh); savePref("theme", state.theme); }
         if (rMd === "light" || rMd === "dark") { state.themeMode = rMd; savePref("theme_mode", rMd); }
         if (typeof applyTheme === "function") applyTheme(state.theme, state.themeMode);
+        if (typeof applyAppearancePrefs === "function") applyAppearancePrefs();
       }
       state.localRev = remoteRev;
       state.hasPulledFromServer = true;
@@ -1869,7 +1870,7 @@
     "shopping_items", "assignments", "school_courses", "vehicles", "appointments",
     "medications", "wellness_daily", "wellness_workouts", "runs", "disc_golf_discs",
     "disc_golf_rounds", "diet_entries", "cycle_entries", "financial_plans",
-    "safe_items", "password_items", "cabinet_items",
+    "safe_items", "password_items", "file_cabinet_items",
   ];
   function _countMobileUserRows(snap) {
     const t = (snap && snap.tables) || {};
@@ -15212,7 +15213,7 @@
         variant: "mobile",
         appVersion: PWA_VERSION,
         serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.34",
-        schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
+        schemaVersion: String(LOCAL_SCHEMA_VERSION || 28),
         tableCount: "73",
         search: state.aboutSearch || "",
         getWizardDone: (id) => (window.LifeLedgerFeatureWizards ? window.LifeLedgerFeatureWizards.isDone(id, getMobileSetting) : false),
@@ -15601,13 +15602,16 @@
   function prepareEmailHtml(rawHtml, allowRemote) {
     const src = String(rawHtml || "");
     if (!src) return { html: "", blockedCount: 0 };
-    if (allowRemote) return { html: src, blockedCount: 0 };
+    const csp = allowRemote
+      ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:; font-src https: http: data:;">`
+      : `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">`;
+    if (allowRemote) return { html: csp + src, blockedCount: 0 };
     let blockedCount = 0;
     const safe = src.replace(/(<img\b[^>]*?)\bsrc\s*=\s*(["'])\s*https?:\/\/[^"']*\2/gi, (_, pre) => {
       blockedCount += 1;
       return `${pre}data-blocked-img="1" alt="[Image blocked]"`;
     });
-    return { html: safe, blockedCount };
+    return { html: csp + safe, blockedCount };
   }
 
   function lockMailSession() {
@@ -19014,7 +19018,15 @@
           try {
             const obj = JSON.parse(await f.text());
             const prefs = (obj && obj.prefs) || {};
-            Object.keys(prefs).forEach((k) => { if (k.startsWith("ll_m_") && !k.includes("bio_")) localStorage.setItem(k, String(prefs[k])); });
+            const ALLOWED_THEME_PREFS = new Set([
+              "ll_m_theme", "ll_m_theme_mode", "ll_m_colors", "ll_m_radius",
+              "ll_m_density", "ll_m_font_scale", "ll_m_font_family",
+              "ll_m_card_gap", "ll_m_card_pad", "ll_m_app_layout",
+              "ll_m_accent", "ll_m_bg_style", "ll_m_icon_pack", "ll_m_nav_style",
+            ]);
+            Object.keys(prefs).forEach((k) => {
+              if (ALLOWED_THEME_PREFS.has(k)) localStorage.setItem(k, String(prefs[k]).slice(0, 4000));
+            });
             state.theme = applyTheme(readPref("theme", "robinhood"));
             toast("Imported mobile theme ✨"); render();
           } catch (err) { toast("Import failed: " + err.message, true); }

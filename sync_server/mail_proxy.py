@@ -179,12 +179,93 @@ def _safe_header(raw: Any) -> str:
         return str(raw).strip()[:400]
 
 
+from html import escape as _html_esc
+from html.parser import HTMLParser
+
+_ALLOWED_HTML_TAGS = {
+    "a", "abbr", "b", "blockquote", "br", "caption", "code", "col", "colgroup",
+    "div", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li",
+    "ol", "p", "pre", "s", "small", "span", "strong", "sub", "sup", "table",
+    "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul",
+}
+_VOID_HTML_TAGS = {"br", "hr", "img", "col"}
+_DROP_CONTENT_TAGS = {"script", "style", "iframe", "object", "embed", "applet", "svg", "math", "template", "noscript", "head", "title"}
+_ALLOWED_ATTRS = {
+    "a": {"href", "title"},
+    "img": {"src", "alt", "title", "width", "height"},
+    "td": {"colspan", "rowspan", "align"},
+    "th": {"colspan", "rowspan", "align"},
+    "col": {"span", "width"},
+    "*": {"style", "align", "valign", "dir"},
+}
+
+
+def _is_safe_url(val: str, allow_data_img: bool = False) -> bool:
+    u = re.sub(r"[\x00-\x20]+", "", str(val or "")).lower()
+    if u.startswith(("https://", "http://", "mailto:", "#", "/")):
+        return True
+    if allow_data_img and u.startswith("data:image/") and not u.startswith("data:image/svg"):
+        return True
+    return False
+
+
+class _StrictHTMLSanitizer(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.out: list[str] = []
+        self._drop_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t in _DROP_CONTENT_TAGS:
+            self._drop_depth += 1
+            return
+        if self._drop_depth > 0 or t not in _ALLOWED_HTML_TAGS:
+            return
+        allowed = _ALLOWED_ATTRS.get(t, set()) | _ALLOWED_ATTRS["*"]
+        parts: list[str] = []
+        for k, v in attrs:
+            ak = (k or "").lower()
+            if not ak or ak.startswith("on") or ak not in allowed:
+                continue
+            val = "" if v is None else str(v)
+            if ak == "href" and not _is_safe_url(val, allow_data_img=False):
+                continue
+            if ak == "src" and not _is_safe_url(val, allow_data_img=True):
+                continue
+            if ak == "style":
+                vl = val.lower()
+                if any(bad in vl for bad in ("url(", "expression", "javascript:", "vbscript:", "@import", "behavior:")):
+                    continue
+            parts.append(f' {ak}="{_html_esc(val, quote=True)}"')
+        if t == "a":
+            parts.append(' rel="noopener noreferrer"')
+        self.out.append(f"<{t}{''.join(parts)}>")
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in _DROP_CONTENT_TAGS:
+            if self._drop_depth > 0:
+                self._drop_depth -= 1
+            return
+        if self._drop_depth > 0 or t not in _ALLOWED_HTML_TAGS or t in _VOID_HTML_TAGS:
+            return
+        self.out.append(f"</{t}>")
+
+    def handle_data(self, data: str) -> None:
+        if self._drop_depth == 0:
+            self.out.append(_html_esc(data, quote=False))
+
+
 def _sanitize_html(html: str) -> str:
-    s = _SCRIPT_BAD_RE.sub("", str(html or ""))
-    s = _VOID_BAD_RE.sub("", s)
-    s = _EVENT_ATTR_RE.sub("", s)
-    s = _JS_URL_RE.sub("", s)
-    return s[:300_000]
+    raw = str(html or "")[:350_000]
+    p = _StrictHTMLSanitizer()
+    try:
+        p.feed(raw)
+        p.close()
+    except Exception:
+        return _html_esc(raw[:50_000], quote=False)
+    return "".join(p.out)[:300_000]
 
 
 def _imap_quote_folder(folder: str) -> str:

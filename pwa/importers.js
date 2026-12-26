@@ -707,7 +707,7 @@
       .sort((a, b) => b.count - a.count);
     return {
       app: data.app || "LifeLedger",
-      schema_version: data.schema_version || 20,
+      schema_version: data.schema_version || 28,
       exported_at: data.exported_at || "",
       tables,
       summary,
