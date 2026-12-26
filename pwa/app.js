@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.14";
+  const PWA_VERSION = "8.2.15";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4592,14 +4592,22 @@
             <h3>☁ Shared Server Courses</h3>
             <div class="m-muted" style="font-size:12px">Sync courses, rotating pins (A/B/C/D/E) &amp; mapped GPS from friends on your server.</div>
             <div style="max-height:50dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;margin-top:6px">
-              ${sharedList.length ? sharedList.map((sc, i) => `
-                <div class="m-row" style="background:var(--surface-2);border-radius:10px;padding:9px;border:none;gap:6px">
+              ${sharedList.length ? sharedList.map((sc, i) => {
+                const match = courses.find((x) => String(x.name || "").trim().toLowerCase() === String(sc.name || "").trim().toLowerCase() && String(x.layout || "Main 18").trim().toLowerCase() === String(sc.layout || "Main 18").trim().toLowerCase());
+                const cntP = (pj) => { let o = {}, t = 0, p = 0; try { o = typeof pj === "string" ? JSON.parse(pj || "{}") : (pj || {}); } catch {} Object.values(o || {}).forEach((h) => { if (!h || typeof h !== "object") return; if (h.tee_lat != null && h.tee_lng != null) t++; Object.values(h.pins || {}).forEach((x) => { if (x && x.lat != null && x.lng != null) p++; }); }); return { t, p }; };
+                const sg = cntP(sc.hole_pins_json);
+                const lg = match ? cntP(match.hole_pins_json) : null;
+                return `<div class="m-row" style="flex-direction:column;align-items:stretch;background:var(--surface-2);border-radius:10px;padding:9px;border:none;gap:6px">
                   <div class="m-row-main">
                     <div class="m-row-title">${esc(sc.name)} <span class="m-pill blue" style="font-size:9px">v${sc.version || 1}</span></div>
                     <div class="m-row-sub">${esc(sc.layout || "Main 18")} • ${sc.holes_count || 18}H • Par ${sc.course_par || 54} • ${esc(sc.updated_by_name || "Member")}</div>
+                    <div class="m-muted" style="font-size:10.5px">Server: ${sg.t} tees, ${sg.p} pins${lg ? ` • Local: ${lg.t} tees, ${lg.p} pins` : ""}</div>
                   </div>
-                  <button type="button" class="m-btn primary sm" data-m-pull-sc="${i}">⬇ Sync</button>
-                </div>`).join("") : `<div class="m-muted" style="font-size:12px;text-align:center;padding:10px">No shared courses yet — tap ☁ on any course preset!</div>`}
+                  <div style="display:flex;gap:5px;flex-wrap:wrap">
+                    ${match ? `<button type="button" class="m-btn primary sm" style="flex:1" data-m-pull-sc="${i}" data-m-pull-mode="merge">⤓ Merge Pins</button><button type="button" class="m-btn sm" data-m-pull-sc="${i}" data-m-pull-mode="overwrite">↻ Overwrite</button><button type="button" class="m-btn sm" data-m-push-ow-sc="${i}">↑ Push</button>` : `<button type="button" class="m-btn primary sm" style="flex:1" data-m-pull-sc="${i}" data-m-pull-mode="overwrite">⬇ Download</button>`}
+                  </div>
+                </div>`;
+              }).join("") : `<div class="m-muted" style="font-size:12px;text-align:center;padding:10px">No shared courses yet — tap ☁ on any course preset!</div>`}
             </div>
             <button type="button" class="m-btn sm" id="msc-back">← Back</button>
           `);
@@ -4607,23 +4615,54 @@
           document.querySelectorAll("[data-m-pull-sc]").forEach((pb) => {
             pb.onclick = async () => {
               const sc = sharedList[Number(pb.dataset.mPullSc)];
+              const mode = pb.dataset.mPullMode || "merge";
               if (!sc) return;
               const arr = ensureTable("disc_golf_courses");
               const match = arr.find((x) => String(x.name || "").trim().toLowerCase() === String(sc.name || "").trim().toLowerCase() && String(x.layout || "Main 18").trim().toLowerCase() === String(sc.layout || "Main 18").trim().toLowerCase());
+              if (match && mode === "overwrite" && !confirm(`Overwrite local "${sc.name}" with server v${sc.version || 1}? Existing rounds stay untouched.`)) return;
+              const mergePins = (aJ, bJ) => {
+                let a = {}, b = {};
+                try { a = typeof aJ === "string" ? JSON.parse(aJ || "{}") : (aJ || {}); } catch {}
+                try { b = typeof bJ === "string" ? JSON.parse(bJ || "{}") : (bJ || {}); } catch {}
+                const out = { ...a };
+                Object.entries(b || {}).forEach(([hk, hv]) => {
+                  if (!hv || typeof hv !== "object") return;
+                  const cur = out[hk] ? { ...out[hk], pins: { ...(out[hk].pins || {}) } } : { pins: {} };
+                  if (hv.tee_lat != null && hv.tee_lng != null) { cur.tee_lat = hv.tee_lat; cur.tee_lng = hv.tee_lng; }
+                  if (hv.active && !cur.active) cur.active = hv.active;
+                  Object.entries(hv.pins || {}).forEach(([pk, pv]) => { if (pv && pv.lat != null && pv.lng != null) cur.pins[pk] = pv; });
+                  out[hk] = cur;
+                });
+                return JSON.stringify(out);
+              };
               const rec = {
                 name: sc.name, layout: sc.layout || "Main 18", pin_config: sc.pin_config || "",
                 holes_count: sc.holes_count || 18, course_par: sc.course_par || 54,
                 hole_pars: sc.hole_pars || "", hole_distances: sc.hole_distances || "",
                 hole_labels: sc.hole_labels || "", hole_notes_json: sc.hole_notes_json || "{}",
-                hole_pins_json: sc.hole_pins_json || "{}", distance_unit: sc.distance_unit || "ft",
+                hole_pins_json: (match && mode === "merge") ? mergePins(match.hole_pins_json, sc.hole_pins_json) : (sc.hole_pins_json || "{}"),
+                distance_unit: sc.distance_unit || "ft",
                 location: sc.location || "", notes: sc.notes || "", is_active: 1,
               };
               if (match) { Object.assign(match, rec); } else { arr.push({ id: nextId(arr), ...rec }); }
               let bfPins = {};
               try { bfPins = typeof rec.hole_pins_json === "string" ? JSON.parse(rec.hole_pins_json || "{}") : (rec.hole_pins_json || {}); } catch {}
               const bfCnt = _dgBackfillTeeDistances(rec.name, bfPins);
-              await commitLocalEdit(`Synced "${sc.name}" from server ☁${bfCnt ? ` • Backfilled ${bfCnt} tee shot(s)!` : ""}`);
+              await commitLocalEdit(`${mode === "merge" && match ? "Merged" : "Synced"} "${sc.name}" from server ☁${bfCnt ? ` • Backfilled ${bfCnt} tee shot(s)!` : ""}`);
               openCourseManagerSheet(onCloseRefresh);
+            };
+          });
+          document.querySelectorAll("[data-m-push-ow-sc]").forEach((pb) => {
+            pb.onclick = async () => {
+              const sc = sharedList[Number(pb.dataset.mPushOwSc)];
+              if (!sc) return;
+              const match = courses.find((x) => String(x.name || "").trim().toLowerCase() === String(sc.name || "").trim().toLowerCase() && String(x.layout || "Main 18").trim().toLowerCase() === String(sc.layout || "Main 18").trim().toLowerCase());
+              if (!match || !confirm(`Push your local "${match.name}" and OVERWRITE server v${sc.version || 1}?`)) return;
+              try {
+                const pr = await api("/sync/v1/community/courses", { method: "POST", body: JSON.stringify({ ...match, replace_all: true }) });
+                toast(`☁ Overwrote server "${match.name}" (v${(pr && pr.course && pr.course.version) || "?"})!`);
+                shBtn.click();
+              } catch (err) { toast(err.message || "Could not push course update.", true); }
             };
           });
         } catch (err) { toast(err.message || "Community sharing disabled or offline.", true); }

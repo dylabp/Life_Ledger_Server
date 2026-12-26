@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.17",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.17 — Bundle Mobile PWA v8.2.15 (Repo-Style Shared Course Merge/Overwrite/Push)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.15`** paired with `Finance_manager v8.2.15`: adds tee/pin count comparison plus **Merge Pins**, **Overwrite**, and **Push Overwrite** (`replace_all: true`) inside **Shared Server Courses**, with error handling on overwrite pushes.",
+        ],
+    },
+    {
         "version": "6.0.16",
         "date": "2026-12-25",
         "channel": "release",
