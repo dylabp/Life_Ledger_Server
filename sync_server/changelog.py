@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.74",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.74 — Bundle Mobile PWA v8.2.72 (Clearer Apple Health Setup)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.72 paired with Desktop v8.2.72 (step-by-step Apple Health guides, exact JSON field table, separate header key/value copy buttons, live test button, Workouts guide, and troubleshooting FAQ).",
+        ],
+    },
+    {
         "version": "6.0.73",
         "date": "2026-12-26",
         "channel": "release",

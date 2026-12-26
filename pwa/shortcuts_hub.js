@@ -271,89 +271,148 @@ window.MobileShortcutsHub = (function () {
 
   function _guides(tokenPreview) {
     const base = _origin();
-    const tok = tokenPreview || "YOUR_TOKEN_HERE";
+    const tok = tokenPreview || "PASTE_YOUR_TOKEN_HERE";
     return [
       {
         id: "health",
-        title: "🍎 Apple Health Daily Auto-Sync",
+        title: "🍎 Apple Health Daily Auto-Sync (Recommended)",
+        subtitle: "Free • ~5 min setup • Runs automatically every night",
         endpoint: `${base}/sync/v1/ingest/health`,
         token: tok,
-        body: `{\n  "date": "2026-12-24",\n  "steps": 8420,\n  "sleep_hours": 7.4,\n  "weight_lbs": 172.5,\n  "active_calories": 480,\n  "resting_hr": 58,\n  "water_oz": 64\n}`,
+        body: `{\n  "date": "2026-12-26",\n  "steps": 8420,\n  "sleep_hours": 7.4,\n  "weight_lbs": 172.5,\n  "active_calories": 480,\n  "resting_hr": 58,\n  "water_oz": 64\n}`,
+        fields: [
+          ["date", "YYYY-MM-DD", "Use Current Date formatted as yyyy-MM-dd (do NOT hardcode a date)."],
+          ["steps", "number", "Find Health Samples → Steps → Today → Calculate Statistics: Sum."],
+          ["sleep_hours", "number", "Sleep hours (e.g. 7.4). Optional — leave out if you don't track it."],
+          ["weight_lbs", "number", "Body Mass → Most Recent (in lb). Optional."],
+          ["active_calories", "number", "Active Energy → Today → Sum (in kcal). Optional."],
+          ["resting_hr", "number", "Resting Heart Rate → Most Recent (in bpm). Optional."],
+          ["water_oz", "number", "Water → Today → Sum (in fl oz). Optional."],
+        ],
         steps: [
-          "Open Apple Shortcuts → tap + → add 'Find Health Samples' (Steps, today → Sum).",
-          "Repeat for Sleep, Weight, Active Energy, Resting Heart Rate, or Water (keep what you track).",
-          "Add 'Get Contents of URL' → Method: POST → Request Body: JSON.",
-          "Add Header: X-Shortcut-Token = your generated token above.",
-          "Under Automation → + → Time of Day (e.g., 10:00 PM daily, Run Immediately).",
+          "First, tap ＋ New Token above and copy the token (keep this page open).",
+          "Open the Apple Shortcuts app on your iPhone → tap ＋ (top right) to make a new Shortcut. Name it 'Sync Health to LifeLedger'.",
+          "Add action: 'Date' (defaults to Current Date) → add 'Format Date' → tap Date Format → Custom → type exactly: yyyy-MM-dd",
+          "Add your Health metrics (pick only the ones you care about): tap ＋ → search 'Find Health Samples'. Set Type = Steps, Start Date = is Today, then add 'Calculate Statistics' → Sum. Repeat for Weight (Most Recent), Active Energy (Sum), Resting Heart Rate (Most Recent), or Water (Sum).",
+          "Add action: 'Get Contents of URL'. Paste the Endpoint URL below into the URL box.",
+          "Tap the small arrow ('Show More') on 'Get Contents of URL': set Method = POST.",
+          "Under Headers → tap 'Add new field': Key = X-Shortcut-Token   Value = paste your token.",
+          "Set Request Body = JSON → add fields using the table below (matching exact lowercase keys: date, steps, weight_lbs, active_calories, resting_hr, water_oz, sleep_hours). Tap the Value box to insert each variable from the steps above.",
+          "Tap ▶ Play (bottom right) to test it once. Come back here and tap ↻ Refresh → ⬇ Pull & Encrypt to verify your numbers land in Wellness!",
+          "Finally, make it automatic: in Shortcuts go to the Automation tab → ＋ → Time of Day → pick 10:00 PM Daily → select 'Run Immediately' (turn off Notify When Run) → pick 'Sync Health to LifeLedger'.",
+        ],
+      },
+      {
+        id: "workout",
+        title: "🏃 Apple Health Workouts Log",
+        subtitle: "Free • Log a finished workout from Shortcuts or Siri",
+        endpoint: `${base}/sync/v1/ingest/workout`,
+        token: tok,
+        body: `{\n  "date": "2026-12-26",\n  "type": "Running",\n  "duration_min": 35,\n  "distance_mi": 3.2,\n  "calories": 340,\n  "notes": "Synced from iPhone"\n}`,
+        fields: [
+          ["date", "YYYY-MM-DD", "Use formatted Current Date (yyyy-MM-dd)."],
+          ["type", "text", "e.g. Running, Walking, Cycling, Strength."],
+          ["duration_min", "number", "Total workout minutes."],
+          ["distance_mi", "number", "Miles (optional)."],
+          ["calories", "number", "Active calories burned (optional)."],
+        ],
+        steps: [
+          "In Apple Shortcuts, add 'Find All Workouts' (Start Date is Today, Sort by Start Date Latest First, Limit 1).",
+          "Add 'Date' → 'Format Date' (Custom: yyyy-MM-dd).",
+          "Add 'Get Contents of URL' → paste the Endpoint URL below → Show More → Method: POST.",
+          "Headers → Key: X-Shortcut-Token | Value: paste your token.",
+          "Request Body → JSON → add the keys shown in the template below and run once to test!",
+        ],
+      },
+      {
+        id: "hae",
+        title: "📲 Health Auto Export App (Easiest Live Sync)",
+        subtitle: "Zero manual Shortcut building • App Store app",
+        endpoint: `${base}/sync/v1/ingest/health`,
+        token: tok,
+        body: `URL: ${base}/sync/v1/ingest/health\nMethod: POST\nHeader Key: X-Shortcut-Token\nHeader Value: ${tok}\nFormat: JSON`,
+        fields: [
+          ["Format", "JSON", "Set Export Format to JSON in the app."],
+          ["Frequency", "Daily / Hourly", "Pick how often it sends updates."],
+          ["Header", "X-Shortcut-Token", "Paste your LifeLedger Shortcut token as the value."],
+        ],
+        steps: [
+          "Install 'Health Auto Export - JSON+CSV' from the iPhone App Store.",
+          "Open the app → grant Apple Health read access for Steps, Sleep, Weight, Active Energy, Resting HR, Water, and Workouts.",
+          "Go to Automations → ＋ → choose REST API.",
+          "Paste the Endpoint URL below as the URL and choose JSON format.",
+          "Add one Header: Key = X-Shortcut-Token, Value = paste your token above.",
+          "Set Sync Cadence (e.g. Daily or every few hours) and tap Test / Sync. Open LifeLedger and tap Pull & Encrypt to ingest your data!",
         ],
       },
       {
         id: "apple_pay",
         title: "💳 Apple Pay / Wallet Auto-Log",
+        subtitle: "Logs every tap-to-pay purchase automatically",
         endpoint: `${base}/sync/v1/ingest/transaction`,
         token: tok,
         body: `{\n  "merchant": "Merchant (from Shortcut Input)",\n  "amount": -12.50,\n  "card": "Apple Card",\n  "category": "Dining",\n  "notes": "Auto-logged from Apple Pay"\n}`,
+        fields: [
+          ["merchant", "text", "Pick Shortcut Input → Merchant."],
+          ["amount", "number", "Use a negative number for expenses (e.g. -12.50)."],
+          ["card", "text", "Optional card label (e.g. Apple Card)."],
+          ["category", "text", "Optional category name."],
+        ],
         steps: [
-          "Open Apple Shortcuts → Automation → + → Transaction.",
-          "Pick your cards (Apple Card, Debit, Credit) → set 'Run Immediately'.",
-          "Add 'Get Contents of URL' → POST to the endpoint above with your token header.",
-          "Map Shortcut Input's Merchant & Amount into the JSON fields (prefix expense with -).",
+          "Open Apple Shortcuts → Automation tab → ＋ → Transaction.",
+          "Pick your cards (Apple Card, Debit, Credit) → choose 'Run Immediately'.",
+          "Add 'Get Contents of URL' → POST to the Endpoint URL below.",
+          "Show More → Header: X-Shortcut-Token = your token. Request Body = JSON.",
+          "Map Shortcut Input's Merchant & Amount (prefix expense amounts with '-').",
         ],
       },
       {
         id: "meds",
         title: "💊 Siri: Log Medication Taken",
+        subtitle: "Hands-free voice or Action Button logging",
         endpoint: `${base}/sync/v1/ingest/medication`,
         token: tok,
         body: `{\n  "name": "Morning Meds",\n  "slot": "AM",\n  "notes": "Logged via Siri"\n}`,
         steps: [
           "Create a Shortcut named 'Log Morning Meds'.",
-          "Add 'Get Contents of URL' → POST with your token header and JSON body above.",
-          "Say 'Hey Siri, Log Morning Meds' or bind it to your iPhone Action Button!",
+          "Add 'Get Contents of URL' → POST with your X-Shortcut-Token header and JSON body below.",
+          "Say 'Hey Siri, Log Morning Meds' or assign it to your iPhone Action Button!",
         ],
       },
       {
         id: "shift",
         title: "🕒 Work Shift Arrive / Leave Auto-Log",
+        subtitle: "Location-triggered clock-in & clock-out",
         endpoint: `${base}/sync/v1/ingest/shift`,
         token: tok,
         body: `{\n  "action": "clock_in",\n  "job_name": "Primary Job",\n  "notes": "Auto location trigger"\n}`,
         steps: [
-          "Shortcuts → Automation → + → Arrive (pick your workplace address).",
+          "Shortcuts → Automation → ＋ → Arrive (pick your workplace address).",
           "POST JSON with action = 'clock_in'. Duplicate with Leave → 'clock_out'.",
         ],
       },
       {
         id: "gig",
         title: "🚗 Gig Driving Quick-Log (Spark / DoorDash)",
+        subtitle: "Quick end-of-shift pay & miles logger",
         endpoint: `${base}/sync/v1/ingest/gig`,
         token: tok,
         body: `{\n  "platform": "Spark",\n  "pay": 85.00,\n  "tips": 24.50,\n  "miles": 42,\n  "hours": 3.5\n}`,
         steps: [
-          "Use 'Ask for Input' for Pay, Tips, Miles & Hours → POST to the endpoint above.",
+          "Use 'Ask for Input' for Pay, Tips, Miles & Hours → POST to the Endpoint URL below.",
           "Run from your Home Screen or at the end of a driving block.",
         ],
       },
       {
         id: "reminder",
         title: "☑ Quick Siri Reminder / Note",
+        subtitle: "Voice-capture reminders straight to your inbox",
         endpoint: `${base}/sync/v1/ingest/reminder`,
         token: tok,
-        body: `{\n  "title": "Pick up prescriptions",\n  "due_date": "2026-12-25",\n  "priority": "high"\n}`,
+        body: `{\n  "title": "Pick up prescriptions",\n  "due_date": "2026-12-26",\n  "priority": "high"\n}`,
         steps: [
           "Use 'Ask for Input' (or Dictate Text) → POST to /ingest/reminder (or /ingest/note).",
-        ],
-      },
-      {
-        id: "hae",
-        title: "📲 Health Auto Export App (Optional Live Sync)",
-        endpoint: `${base}/sync/v1/ingest/health`,
-        token: tok,
-        body: `Header: X-Shortcut-Token: ${tok}\nMethod: POST\nURL: ${base}/sync/v1/ingest/health`,
-        steps: [
-          "If you prefer zero manual Shortcuts, install 'Health Auto Export' from the App Store.",
-          "Create a REST API automation pointing to the URL above with the X-Shortcut-Token header.",
-          "Set format to JSON — LifeLedger ingests & purges the queue on next open!",
+          "Use 'Format Date' (yyyy-MM-dd) for due_date so it lands on the right day.",
         ],
       },
     ];
@@ -368,16 +427,41 @@ window.MobileShortcutsHub = (function () {
     }
     const guides = _guides(sh.lastCreatedToken);
     const openG = guides.find((g) => g.id === sh.guideOpen) || guides[0];
+    const hasTok = sh.tokens.length > 0 || Boolean(sh.lastCreatedToken);
 
     return `
-      <div class="m-card">
-        <div class="m-card-title"><span>⚡ iPhone Shortcuts &amp; Automations</span><span class="m-pill blue">E2EE Safe Queue</span></div>
-        <div class="m-row-sub">Apple blocks PWAs from HealthKit &amp; Apple Pay directly — use <strong>iOS Shortcuts</strong> with an <strong>ingest-only token</strong> (cannot read your vault). Items stay in a temporary queue until you tap <strong>Pull &amp; Encrypt</strong>, which saves locally and <strong>deletes</strong> the server copy.</div>
+      <div class="m-card" style="border-left:4px solid var(--green)">
+        <div class="m-card-title"><span>🍎 Apple Health Sync — Pick One Method</span><span class="m-pill green">Private E2EE</span></div>
+        <div class="m-row-sub" style="margin-bottom:8px">Apple doesn't let web apps read Apple Health directly, so pick whichever setup feels easiest:</div>
+        <div style="display:flex;flex-direction:column;gap:7px;font-size:12px">
+          <div style="padding:8px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border-subtle)">
+            <strong>1. One-Time History Import</strong> <span class="m-pill green" style="font-size:9.5px">Easiest • 2 min</span>
+            <div class="m-muted" style="font-size:11.5px;margin-top:2px">Export <code>export.xml</code> from the iPhone Health app and pick it below. No tokens or Shortcuts needed.</div>
+          </div>
+          <div style="padding:8px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border-subtle)">
+            <strong>2. Free Nightly Auto-Sync (Apple Shortcuts)</strong> <span class="m-pill blue" style="font-size:9.5px">Free • 5 min</span>
+            <div class="m-muted" style="font-size:11.5px;margin-top:2px">Create a token → build one Shortcut → run nightly at 10 PM. Data is deleted from the server right after you pull it.</div>
+          </div>
+          <div style="padding:8px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border-subtle)">
+            <strong>3. Health Auto Export App</strong> <span class="m-pill neutral" style="font-size:9.5px">Hands-Free</span>
+            <div class="m-muted" style="font-size:11.5px;margin-top:2px">App Store app that skips manual Shortcut building — just paste your URL and token header.</div>
+          </div>
+        </div>
       </div>
 
       ${signedIn ? `
         <div class="m-card">
-          <div class="m-card-title"><span>📥 Shortcut Inbox Queue</span><span class="m-pill ${sh.inboxCount > 0 ? "amber" : "green"}">${sh.inboxCount} queued</span></div>
+          <div class="m-card-title"><span>✅ Setup Checklist</span><span class="m-pill ${hasTok ? "green" : "amber"}">${hasTok ? "Step 1 Done" : "Start Here"}</span></div>
+          <div style="display:flex;flex-direction:column;gap:5px;font-size:12px">
+            <div>${hasTok ? "✓" : "1️⃣"} <strong>Create an ingest-only token</strong> (cannot read your data — write-only).</div>
+            <div>2️⃣ <strong>Send health data</strong> using the Apple Health guide below (or tap Test with a new token).</div>
+            <div>3️⃣ <strong>Tap Pull &amp; Encrypt</strong> here or on Desktop to save locally &amp; delete from server.</div>
+          </div>
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-title"><span>📥 Step 3: Pull Queued Data</span><span class="m-pill ${sh.inboxCount > 0 ? "amber" : "green"}">${sh.inboxCount} waiting</span></div>
+          <div class="m-row-sub">Anything your iPhone Shortcut sends sits here briefly until you pull it into your encrypted vault and purge the server copy.</div>
           ${sh.lastPullMsg ? `<div class="m-pill green" style="white-space:normal;text-align:left;padding:7px 10px">${esc(sh.lastPullMsg)}</div>` : ""}
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" id="btn-m-sc-pull">⬇ Pull &amp; Encrypt (${sh.inboxCount})</button>
@@ -387,63 +471,96 @@ window.MobileShortcutsHub = (function () {
         </div>
 
         <div class="m-card">
-          <div class="m-card-title"><span>🔑 Ingest-Only API Tokens (${sh.tokens.length})</span><button type="button" class="m-btn primary sm" id="btn-m-sc-new-tok">＋ New Token</button></div>
+          <div class="m-card-title"><span>🔑 Step 1: Shortcut Token (${sh.tokens.length})</span><button type="button" class="m-btn primary sm" id="btn-m-sc-new-tok">＋ New Token</button></div>
+          <div class="m-row-sub">One token works for ALL your Shortcuts (Health, Workouts, Apple Pay, Siri Meds).</div>
           ${sh.err ? `<div class="m-pill red">${esc(sh.err)}</div>` : ""}
           ${sh.lastCreatedToken ? `
             <div style="background:rgba(0,200,5,0.08);border:1px solid rgba(0,200,5,0.35);border-radius:10px;padding:10px;margin:8px 0">
-              <div style="font-size:11.5px;font-weight:700;margin-bottom:4px">Copy this token now (shown once):</div>
-              <code style="word-break:break-all;font-size:11.5px;display:block;margin-bottom:6px">${esc(sh.lastCreatedToken)}</code>
-              <button type="button" class="m-btn primary sm" data-m-sc-copy="${esc(sh.lastCreatedToken)}">📋 Copy Token</button>
+              <div style="font-size:11.5px;font-weight:700;margin-bottom:4px">📋 Copy this token now (shown once):</div>
+              <code style="word-break:break-all;font-size:11.5px;display:block;margin-bottom:8px">${esc(sh.lastCreatedToken)}</code>
+              <div class="m-btn-row" style="flex-wrap:wrap">
+                <button type="button" class="m-btn primary sm" data-m-sc-copy="${esc(sh.lastCreatedToken)}">Copy Token</button>
+                <button type="button" class="m-btn sm" id="btn-m-sc-test-health">🧪 Send Test Health Entry</button>
+              </div>
+              <div class="m-muted" style="font-size:10.5px;margin-top:5px">Test button sends a tiny sample to your inbox so you can verify everything works before building your Shortcut.</div>
             </div>
           ` : ""}
           ${sh.tokens.map((t) => `
             <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--m-border);padding:8px 0;gap:6px">
-              <div><strong>${esc(t.label)}</strong><div class="m-row-sub"><code>${esc(t.token_prefix)}…</code>${t.last_used_at ? ` • used ${esc(t.last_used_at.slice(0, 16).replace("T", " "))}` : " • never used"}</div></div>
+              <div><strong>${esc(t.label)}</strong><div class="m-row-sub"><code>${esc(t.token_prefix)}…</code>${t.last_used_at ? ` • used ${esc(t.last_used_at.slice(0, 16).replace("T", " "))}` : " • never used yet"}</div></div>
               <button type="button" class="m-btn danger sm" data-m-sc-revoke="${esc(t.id)}">Revoke</button>
             </div>
-          `).join("") || `<div class="m-row-sub">No tokens yet — tap <strong>＋ New Token</strong> to connect Apple Health, Apple Pay, or Siri.</div>`}
+          `).join("") || `<div class="m-row-sub">No tokens yet — tap <strong>＋ New Token</strong> above to get started.</div>`}
         </div>
       ` : `
-        <div class="m-card"><div class="m-row-sub">Sign in to your sync server to generate iPhone Shortcut tokens and pull queued items. (You can still use the offline Apple Health XML importer below!)</div></div>
+        <div class="m-card"><div class="m-row-sub">Sign in to your sync server to generate a Shortcut token for automatic syncing. (The offline <strong>export.xml</strong> importer right below works without signing in!)</div></div>
       `}
 
       <div class="m-card">
-        <div class="m-card-title"><span>🍎 Apple Health export.xml Importer</span><span class="m-pill green">100% On-Device</span></div>
-        <div class="m-row-sub">On iPhone: <strong>Health → Profile → Export All Health Data</strong> → unzip → pick <code>export.xml</code> below. Imports Steps, Weight, Active Calories, Resting HR, Water &amp; Workouts straight into LifeLedger locally.</div>
-        ${sh.healthMsg ? `<div class="m-pill blue" style="white-space:normal;text-align:left;padding:7px 10px">${esc(sh.healthMsg)}</div>` : ""}
-        <button type="button" class="m-btn primary sm" id="btn-m-health-xml-pick">📂 Import Apple Health export.xml</button>
+        <div class="m-card-title"><span>📂 Option 1: One-Time Apple Health Import</span><span class="m-pill green">100% On-Device</span></div>
+        <ol style="margin:4px 0 8px 18px;padding:0;font-size:12px;line-height:1.5">
+          <li>Open the <strong>Health</strong> app on your iPhone.</li>
+          <li>Tap your <strong>profile picture</strong> (top right) → scroll down → <strong>Export All Health Data</strong>.</li>
+          <li>Tap <strong>Save to Files</strong> to save <code>export.zip</code>.</li>
+          <li>Open the <strong>Files</strong> app → tap <code>export.zip</code> once to unzip it (creates an <code>apple_health_export</code> folder).</li>
+          <li>Tap the button below and select <code>export.xml</code> inside that folder.</li>
+        </ol>
+        <div class="m-muted" style="font-size:11px;margin-bottom:8px">Imports the last 180 days of Steps, Weight, Active Energy, Resting HR, Water + last 120 Workouts right on your phone.</div>
+        ${sh.healthMsg ? `<div class="m-pill blue" style="white-space:normal;text-align:left;padding:7px 10px;margin-bottom:8px">${esc(sh.healthMsg)}</div>` : ""}
+        <button type="button" class="m-btn primary sm" id="btn-m-health-xml-pick">📂 Choose export.xml</button>
         <input type="file" id="inp-m-health-xml" accept=".xml,text/xml" style="display:none" />
       </div>
 
       <div class="m-card">
-        <div class="m-card-title"><span>📖 Step-by-Step iPhone Setup Guides</span></div>
+        <div class="m-card-title"><span>📖 Step 2: Setup Guides (Pick an Automation)</span></div>
         <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:6px">
           ${guides.map((g) => `<button type="button" class="m-chip ${openG.id === g.id ? "active" : ""}" data-m-sc-guide="${esc(g.id)}" style="white-space:nowrap">${esc(g.title.split(" ").slice(0, 2).join(" "))}</button>`).join("")}
         </div>
         <div style="border-top:1px solid var(--m-border);padding-top:10px;margin-top:6px">
-          <div style="font-weight:700;font-size:13.5px;margin-bottom:6px">${esc(openG.title)}</div>
-          <ol style="margin:0 0 10px 18px;padding:0;font-size:12px;line-height:1.5">
-            ${openG.steps.map((s) => `<li style="margin-bottom:4px">${esc(s)}</li>`).join("")}
+          <div style="font-weight:700;font-size:13.5px">${esc(openG.title)}</div>
+          ${openG.subtitle ? `<div class="m-muted" style="font-size:11.5px;margin:2px 0 8px">${esc(openG.subtitle)}</div>` : ""}
+          <ol style="margin:0 0 10px 18px;padding:0;font-size:12px;line-height:1.55">
+            ${openG.steps.map((s) => `<li style="margin-bottom:5px">${esc(s)}</li>`).join("")}
           </ol>
-          <div style="font-size:11px;font-weight:700;margin-bottom:3px">Endpoint URL (POST)</div>
+          ${openG.fields && openG.fields.length ? `
+            <div style="font-size:11px;font-weight:700;margin-bottom:4px">Exact JSON Field Names</div>
+            <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:10px;font-size:11.5px">
+              ${openG.fields.map(([k, t, d]) => `<div style="padding:5px 8px;border-radius:7px;background:rgba(128,128,128,0.1)"><code>${esc(k)}</code> <span class="m-muted">(${esc(t)})</span> — ${esc(d)}</div>`).join("")}
+            </div>
+          ` : ""}
+          <div style="font-size:11px;font-weight:700;margin-bottom:3px">Endpoint URL (Method: POST)</div>
           <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px">
             <code style="font-size:11px;word-break:break-all;flex:1;padding:6px;border-radius:7px;background:rgba(128,128,128,0.12)">${esc(openG.endpoint)}</code>
             <button type="button" class="m-btn sm" data-m-sc-copy="${esc(openG.endpoint)}">Copy</button>
           </div>
-          <div style="font-size:11px;font-weight:700;margin-bottom:3px">Header</div>
-          <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px">
-            <code style="font-size:11px;word-break:break-all;flex:1;padding:6px;border-radius:7px;background:rgba(128,128,128,0.12)">X-Shortcut-Token: ${esc(openG.token)}</code>
-            <button type="button" class="m-btn sm" data-m-sc-copy="${esc(openG.token)}">Copy</button>
+          <div style="font-size:11px;font-weight:700;margin-bottom:3px">Header (under Show More → Headers)</div>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;margin-bottom:4px">
+            <code style="font-size:11px;padding:6px;border-radius:7px;background:rgba(128,128,128,0.12)">Key: X-Shortcut-Token</code>
+            <button type="button" class="m-btn sm" data-m-sc-copy="X-Shortcut-Token">Copy Key</button>
           </div>
-          <div style="font-size:11px;font-weight:700;margin-bottom:3px">Example JSON Body</div>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;margin-bottom:8px">
+            <code style="font-size:11px;word-break:break-all;padding:6px;border-radius:7px;background:rgba(128,128,128,0.12)">Value: ${esc(openG.token)}</code>
+            <button type="button" class="m-btn sm" data-m-sc-copy="${esc(openG.token)}">Copy Value</button>
+          </div>
+          <div style="font-size:11px;font-weight:700;margin-bottom:3px">Example JSON Body (for reference)</div>
           <pre style="font-size:11px;white-space:pre-wrap;padding:8px;border-radius:8px;background:rgba(128,128,128,0.12);margin:0 0 6px;overflow-x:auto">${esc(openG.body)}</pre>
           <button type="button" class="m-btn sm" data-m-sc-copy="${esc(openG.body)}">Copy JSON Template</button>
         </div>
       </div>
 
+      <details class="m-card m-details-card">
+        <summary><span>❓ Troubleshooting &amp; FAQ</span><span class="m-pill neutral">Tap to open ▾</span></summary>
+        <div class="m-details-body" style="font-size:12px;line-height:1.5;display:flex;flex-direction:column;gap:6px">
+          <div><strong>Shortcut ran, but nothing shows in Wellness:</strong> Open LifeLedger and tap <strong>⬇ Pull &amp; Encrypt</strong> above (or <strong>Pull Shortcut Inbox</strong> on Desktop). Queued items only enter your ledger after you pull them.</div>
+          <div><strong>401 / Invalid token error:</strong> Make sure the header Key is spelled exactly <code>X-Shortcut-Token</code> (capital letters and dashes) and the Value is the full token you copied — not the short preview.</div>
+          <div><strong>Only one date updates:</strong> Don't hardcode a date string like <code>"2026-12-26"</code>. Use the <strong>Date</strong> action → <strong>Format Date</strong> → Custom <code>yyyy-MM-dd</code>.</div>
+          <div><strong>Files won't let me pick export.zip:</strong> Tap <code>export.zip</code> once inside the iOS Files app to unzip it, then select <code>export.xml</code> inside the <code>apple_health_export</code> folder.</div>
+        </div>
+      </details>
+
       <div class="m-card">
         <div class="m-card-title"><span>ℹ️ What's Still Native-Only on iPhone?</span></div>
-        <div class="m-row-sub">Direct background HealthKit API, system-wide Password AutoFill, screen-off GPS run recording, native Lock Screen widgets &amp; Apple Watch apps require a compiled Swift/Xcode app ($99/yr Apple Developer account). Everything else works right here via Shortcuts, Web Push, and <code>.ics</code> alarms!</div>
+        <div class="m-row-sub">Direct background HealthKit access without Shortcuts, system-wide Password AutoFill, screen-off GPS run recording, native Lock Screen widgets &amp; Apple Watch apps require a compiled Swift/Xcode app ($99/yr Apple Developer account). Everything else works right here!</div>
       </div>
     `;
   }
@@ -474,6 +591,21 @@ window.MobileShortcutsHub = (function () {
       api(`/sync/v1/shortcuts/tokens/${revBtn.dataset.mScRevoke}`, { method: "DELETE" })
         .then((r) => { sh.tokens = r.tokens || []; toast("Token revoked"); rerender(); })
         .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (target.closest("#btn-m-sc-test-health")) {
+      if (!sh.lastCreatedToken) { toast("Create a new token first to run a live test.", true); return true; }
+      fetch(`${_origin()}/sync/v1/ingest/health`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Shortcut-Token": sh.lastCreatedToken },
+        body: JSON.stringify({ date: _todayStr(), steps: 100, notes: "LifeLedger test ping — safe to delete" }),
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          toast("Test entry sent! Tap Pull & Encrypt to verify ✓");
+          refresh(state, api, rerender);
+        })
+        .catch((e) => toast(`Test failed: ${(e && e.message) || "Check server URL"}`, true));
       return true;
     }
     const cp = target.closest("[data-m-sc-copy]");
