@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.82";
+  const PWA_VERSION = "8.2.83";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -7380,9 +7380,10 @@
   function openVitalsSheet() {
     const td = todayISO();
     const cur = tbl("wellness_daily").find((w) => w.date === td) || {};
+    const curWtLb = cur.weight_lbs != null ? cur.weight_lbs : cur.weight;
     let wUnit = readPref("weight_unit", "lb") === "kg" ? "kg" : "lb";
-    const initWtDisp = cur.weight != null
-      ? (wUnit === "kg" ? (Math.round((Number(cur.weight) / 2.20462) * 10) / 10) : Number(cur.weight))
+    const initWtDisp = curWtLb != null
+      ? (wUnit === "kg" ? (Math.round((Number(curWtLb) / 2.20462) * 10) / 10) : Number(curWtLb))
       : "";
     openSheet(`
       <h3>Daily Vitals (${td})</h3>
@@ -7441,7 +7442,7 @@
       if (f.weight.value !== "") {
         const rawW = Number(f.weight.value);
         if (Number.isFinite(rawW) && rawW > 0) {
-          w.weight = chosenU === "kg" ? Math.round(rawW * 2.20462 * 10) / 10 : Math.round(rawW * 10) / 10;
+          w.weight_lbs = chosenU === "kg" ? Math.round(rawW * 2.20462 * 10) / 10 : Math.round(rawW * 10) / 10;
         }
       }
       ["sleep_hours", "water_oz", "steps", "resting_hr", "active_calories", "mood"].forEach((k) => {
@@ -12127,21 +12128,24 @@
       </div>
       ${wgtOn ? (() => {
         const wu = readPref("weight_unit", "lb") === "kg" ? "kg" : "lb";
-        const latestRow = daily.weight != null
+        const getW = (row) => (row && row.weight_lbs != null ? row.weight_lbs : (row && row.weight != null ? row.weight : null));
+        const tdW = getW(daily);
+        const latestRow = tdW != null
           ? daily
-          : [...tbl("wellness_daily")].filter((w) => w && w.weight != null).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0] || null;
-        const dispW = latestRow && latestRow.weight != null
-          ? (wu === "kg" ? (Math.round((Number(latestRow.weight) / 2.20462) * 10) / 10) : Math.round(Number(latestRow.weight) * 10) / 10)
+          : [...tbl("wellness_daily")].filter((w) => getW(w) != null).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0] || null;
+        const rawLatest = getW(latestRow);
+        const dispW = rawLatest != null
+          ? (wu === "kg" ? (Math.round((Number(rawLatest) / 2.20462) * 10) / 10) : Math.round(Number(rawLatest) * 10) / 10)
           : null;
-        const tdDisp = daily.weight != null
-          ? (wu === "kg" ? (Math.round((Number(daily.weight) / 2.20462) * 10) / 10) : Math.round(Number(daily.weight) * 10) / 10)
+        const tdDisp = tdW != null
+          ? (wu === "kg" ? (Math.round((Number(tdW) / 2.20462) * 10) / 10) : Math.round(Number(tdW) * 10) / 10)
           : "";
         return `<div class="m-card" style="border-left:3px solid var(--amber);padding:12px;gap:8px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
             <div>
               <div class="m-kpi-lbl">⚖️ Body Weight</div>
               <div class="m-kpi-val" style="font-size:22px">${dispW != null ? `${dispW} <span class="m-muted" style="font-size:13px;font-weight:600">${wu}</span>` : "—"}</div>
-              <div class="m-row-sub">${daily.weight != null ? "Logged today" : (latestRow ? `Last: ${esc(latestRow.date)}` : "Enter weight below")}</div>
+              <div class="m-row-sub">${tdW != null ? "Logged today" : (latestRow ? `Last: ${esc(latestRow.date)}` : "Enter weight below")}</div>
             </div>
             <button type="button" class="m-chip" id="btn-w-unit-tog" style="min-height:28px;font-size:11.5px;font-weight:800">${wu.toUpperCase()} ⇄</button>
           </div>
@@ -22072,6 +22076,55 @@
     } catch {}
   }
 
+  function _migrateLegacyHealthImportTables() {
+    if (!state.snapshot || !state.snapshot.tables) return 0;
+    const t = state.snapshot.tables;
+    let moved = 0;
+    if (Array.isArray(t.wellness_logs) && t.wellness_logs.length) {
+      const dst = ensureTable("wellness_daily");
+      t.wellness_logs.forEach((src) => {
+        if (!src || !src.date) return;
+        const dt = String(src.date).slice(0, 10);
+        let row = dst.find((x) => String(x.date || "").slice(0, 10) === dt);
+        if (!row) { row = { id: nextId(dst), date: dt }; dst.push(row); }
+        if (src.weight_lbs != null && row.weight_lbs == null) row.weight_lbs = Number(src.weight_lbs);
+        if (src.weight != null && row.weight_lbs == null) row.weight_lbs = Number(src.weight);
+        if (src.sleep_hours != null && row.sleep_hours == null) row.sleep_hours = Number(src.sleep_hours);
+        if (src.water_oz != null && row.water_oz == null) row.water_oz = Math.round(Number(src.water_oz));
+        if (src.steps != null && row.steps == null) row.steps = Number(src.steps);
+        if (src.resting_hr != null && row.resting_hr == null) row.resting_hr = Number(src.resting_hr);
+        if (src.active_calories != null && row.active_calories == null) row.active_calories = Number(src.active_calories);
+        if (src.notes && !row.notes) row.notes = src.notes;
+        moved++;
+      });
+      t.wellness_logs = [];
+    }
+    if (Array.isArray(t.workouts) && t.workouts.length) {
+      const dst = ensureTable("wellness_workouts");
+      const seen = new Set(dst.map((x) => `${String(x.date || "").slice(0, 10)}|${String(x.title || "").toLowerCase()}|${Number(x.duration_mins || 0)}`));
+      t.workouts.forEach((src) => {
+        if (!src || !src.date) return;
+        const rawT = String(src.title || src.type || "Workout").slice(0, 80);
+        const prettyTitle = rawT.replace(/([a-z])([A-Z])/g, "$1 $2").trim() || "Workout";
+        const lowT = rawT.toLowerCase();
+        const wkType = src.workout_type || (lowT.includes("run") ? "running" : lowT.includes("walk") ? "walking" : lowT.includes("cycl") || lowT.includes("bike") ? "cycling" : lowT.includes("swim") ? "swimming" : lowT.includes("yoga") ? "mobility" : lowT.includes("strength") ? "strength" : "cardio");
+        const dur = Math.max(1, Math.round(Number(src.duration_mins || src.duration_min || 0) || 0));
+        const key = `${String(src.date).slice(0, 10)}|${prettyTitle.toLowerCase()}|${dur}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        dst.push({ id: nextId(dst), date: String(src.date).slice(0, 10), workout_type: wkType, title: prettyTitle, duration_mins: dur, intensity: src.intensity || "moderate", notes: src.notes || "Imported from Apple Health export.xml" });
+        moved++;
+      });
+      t.workouts = [];
+    }
+    // Normalize any row that saved weight instead of weight_lbs
+    (t.wellness_daily || []).forEach((w) => {
+      if (w && w.weight_lbs == null && w.weight != null) { w.weight_lbs = Number(w.weight); moved++; }
+    });
+    if (moved > 0) state.dirty = true;
+    return moved;
+  }
+
   function render() {
     if (typeof window._llHubCleanupDrag === "function") window._llHubCleanupDrag();
     if (state.screen === "app" && state.snapshot && state.snapshot.tables) {
@@ -22099,6 +22152,7 @@
       return;
     }
     if (state.screen === "app") {
+      _migrateLegacyHealthImportTables();
       ensureValidTab();
       document.documentElement.setAttribute("data-depth", state.mode || "basic");
       const t = state.tab;
@@ -23161,7 +23215,7 @@
       tbl("disc_golf_courses").forEach((r) => addHit("📍", r.name || "Course", `${r.layout || ""} • ${r.holes_count || 18}H • ${r.location || ""}`, "dg_courses"));
       tbl("disc_golf_discs").forEach((r) => addHit("🛸", r.name || "Disc", `${r.brand || ""} ${r.plastic || ""} ${r.disc_type || ""}`, "dg_bag"));
       tbl("runs").forEach((r) => addHit("🏃", r.title || r.location || "Run", `${r.date || ""} • ${r.distance_mi || r.distance || 0} mi`, "run_log"));
-      tbl("wellness_workouts").forEach((r) => addHit("💪", r.type || r.name || "Workout", `${r.date || ""} • ${r.duration_min || 0} min`, "workouts"));
+      tbl("wellness_workouts").forEach((r) => addHit("💪", r.title || r.type || r.name || "Workout", `${r.date || ""} • ${r.duration_mins || r.duration_min || 0} min`, "workouts"));
       tbl("medications").forEach((r) => addHit("💊", r.name || "Medication", r.dosage || r.frequency || "", "meds"));
       tbl("notes").forEach((r) => addHit("📝", r.title || "Note", String(r.content || "").slice(0, 60), "data"));
       (window.__llSettingsSearchItems || []).forEach((s) => addHit(s.ico || "⚙", s.title, s.sub || "", "more", "settings"));
@@ -24880,7 +24934,7 @@
         const arr = ensureTable("wellness_daily");
         let row = arr.find((x) => x.date === td);
         if (!row) { row = { id: nextId(arr), date: td }; arr.push(row); }
-        row.weight = wu === "kg" ? Math.round(val * 2.20462 * 10) / 10 : Math.round(val * 10) / 10;
+        row.weight_lbs = wu === "kg" ? Math.round(val * 2.20462 * 10) / 10 : Math.round(val * 10) / 10;
         await commitLocalEdit(`Logged ${val} ${wu} ⚖️`);
       };
     }

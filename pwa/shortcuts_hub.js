@@ -102,9 +102,9 @@ window.MobileShortcutsHub = (function () {
       const patch = { ...existing, date: dt };
       if (p.steps != null && p.steps !== "") patch.steps = Number(p.steps) || patch.steps;
       if (p.sleep_hours != null && p.sleep_hours !== "") patch.sleep_hours = Number(p.sleep_hours) || patch.sleep_hours;
-      if (p.weight_lbs != null && p.weight_lbs !== "") patch.weight = Number(p.weight_lbs) || patch.weight;
-      if (p.weight != null && p.weight !== "") patch.weight = Number(p.weight) || patch.weight;
-      if (p.water_oz != null && p.water_oz !== "") patch.water_oz = Number(p.water_oz) || patch.water_oz;
+      if (p.weight_lbs != null && p.weight_lbs !== "") patch.weight_lbs = Number(p.weight_lbs) || patch.weight_lbs;
+      if (p.weight != null && p.weight !== "") patch.weight_lbs = Number(p.weight) || patch.weight_lbs;
+      if (p.water_oz != null && p.water_oz !== "") patch.water_oz = Math.round(Number(p.water_oz)) || patch.water_oz;
       if (p.resting_hr != null && p.resting_hr !== "") patch.resting_hr = Number(p.resting_hr) || patch.resting_hr;
       if (p.active_calories != null && p.active_calories !== "") patch.active_calories = Number(p.active_calories) || patch.active_calories;
       if (p.notes) patch.notes = String(p.notes).slice(0, 300);
@@ -112,12 +112,23 @@ window.MobileShortcutsHub = (function () {
       return "health";
     }
     if (kind === "workout") {
+      const rawT = String(p.type || p.workout_type || p.title || "Workout").slice(0, 60);
+      const lowT = rawT.toLowerCase();
+      const wkType = lowT.includes("run") ? "running"
+        : lowT.includes("walk") ? "walking"
+        : lowT.includes("cycl") || lowT.includes("bike") ? "cycling"
+        : lowT.includes("swim") ? "swimming"
+        : lowT.includes("yoga") ? "mobility"
+        : lowT.includes("strength") || lowT.includes("lift") || lowT.includes("train") ? "strength"
+        : "cardio";
       upsertFn("wellness_workouts", {
         date: dt,
-        type: String(p.type || p.workout_type || "Workout").slice(0, 60),
-        duration_min: Number(p.duration_min || p.minutes || 0) || 0,
+        workout_type: wkType,
+        title: String(p.title || rawT).slice(0, 80),
+        duration_mins: Number(p.duration_mins || p.duration_min || p.minutes || 0) || 0,
         distance_mi: Number(p.distance_mi || p.distance || 0) || 0,
         calories: Number(p.calories || p.active_calories || 0) || 0,
+        intensity: String(p.intensity || "moderate").slice(0, 24),
         notes: String(p.notes || "Imported via iPhone Shortcut").slice(0, 300),
       });
       return "workout";
@@ -530,13 +541,24 @@ window.MobileShortcutsHub = (function () {
             if (durU === "s" || durU === "sec") dur /= 60;
             else if (durU === "hr" || durU === "h") dur *= 60;
             const cleanType = rawType.replace("HKWorkoutActivityType", "");
+            const prettyTitle = cleanType.replace(/([a-z])([A-Z])/g, "$1 $2").trim() || "Workout";
+            const lowT = cleanType.toLowerCase();
+            const wkType = lowT.includes("run") ? "running"
+              : lowT.includes("walk") ? "walking"
+              : lowT.includes("cycl") || lowT.includes("bike") ? "cycling"
+              : lowT.includes("swim") ? "swimming"
+              : lowT.includes("yoga") || lowT.includes("stretch") ? "mobility"
+              : lowT.includes("strength") || lowT.includes("functional") || lowT.includes("core") ? "strength"
+              : "cardio";
             const dedupKey = `${sd.slice(0, 16)}|${cleanType}`;
             if (wkSeen.has(dedupKey)) continue;
             wkSeen.add(dedupKey);
             wkMap.push({
               date: day,
-              type: cleanType,
-              duration_min: Math.round(dur || 0),
+              workout_type: wkType,
+              title: prettyTitle,
+              duration_mins: Math.max(1, Math.round(dur || 0)),
+              intensity: "moderate",
               notes: "Imported from Apple Health export.xml",
             });
             if (wkMap.length > 250) wkMap.shift();
@@ -576,17 +598,24 @@ window.MobileShortcutsHub = (function () {
       for (const d of days) {
         const prev = exByDate.get(d.date) || {};
         const merged = { ...prev, ...d };
-        if (d.weight_lbs != null && merged.weight == null) merged.weight = d.weight_lbs;
+        if (d.weight_lbs != null) merged.weight_lbs = d.weight_lbs;
+        if (d.water_oz != null) merged.water_oz = Math.round(Number(d.water_oz));
+        if (merged.notes == null) merged.notes = "Imported from Apple Health";
         upsertFn("wellness_daily", merged);
       }
+      const exWks = tblFn("wellness_workouts");
+      const exWkKeys = new Set(exWks.map((x) => `${String(x.date || "").slice(0, 10)}|${String(x.title || "").toLowerCase()}|${Number(x.duration_mins || 0)}`));
       let wkCnt = 0;
       for (const w of wkMap.slice(-120)) {
+        const k = `${String(w.date || "").slice(0, 10)}|${String(w.title || "").toLowerCase()}|${Number(w.duration_mins || 0)}`;
+        if (exWkKeys.has(k)) continue;
+        exWkKeys.add(k);
         upsertFn("wellness_workouts", w);
         wkCnt++;
       }
       if (saveLocalFn) await saveLocalFn();
       sh.healthTone = "ok";
-      sh.healthMsg = `Imported ${days.length} day(s) of Health data (${matched.toLocaleString()} samples) + ${wkCnt} workout(s) from ${totalLabel}!`;
+      sh.healthMsg = `Imported ${days.length} daily summaries (${matched.toLocaleString()} samples) + ${wkCnt} workout(s) from ${totalLabel}! Raw XML is condensed so sync stays fast & tiny.`;
       _updateHealthProgressDom(100, sh.healthMsg, { tone: "ok", title: "Apple Health Import Complete ✓", done: true });
       toast(sh.healthMsg);
     } catch (e) {

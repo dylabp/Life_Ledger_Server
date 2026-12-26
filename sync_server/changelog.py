@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.85",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.85 — Bundle Mobile PWA v8.2.83 (Rescue & Fix Apple Health Imports)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.83 paired with Desktop v8.2.83 (auto-migrates previously imported wellness_logs/workouts rows into wellness_daily/wellness_workouts and aligns weight_lbs, title, workout_type, duration_mins, and intensity fields).",
+        ],
+    },
+    {
         "version": "6.0.84",
         "date": "2026-12-26",
         "channel": "release",
