@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.65";
+  const PWA_VERSION = "8.2.66";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -913,7 +913,7 @@
     tab: readPref("app_layout", "home_hub") === "home_hub" ? "hub" : "today",
     hubEditMode: false,
     authMode: "login",
-    regVaultMode: "two_password",
+    regVaultMode: "single_password",
     authMsg: "",
     authErr: "",
     unlockMode: "pass",
@@ -3343,6 +3343,7 @@
   function isDevCreditHelperEnabled() { return _readDevFlag("dev_credit_sync_helper_enabled", false); }
   function isDevEverythingTabEnabled() { return _readDevFlag("dev_everything_tab_enabled", false); }
   function isDevMuteSyncOffline() { return _readDevFlag("dev_mute_sync_offline_warning", false); }
+  function isDevClassicSettings() { return _readDevFlag("dev_classic_settings_layout", false); }
   function isSyncOfflineSnoozed() { return Date.now() < Number(readPref("sync_offline_snooze_until", "0") || 0); }
   function snoozeSyncOffline(ms, label) {
     savePref("sync_offline_snooze_until", String(Date.now() + Number(ms || 0)));
@@ -8571,7 +8572,7 @@
             <div class="m-field"><label for="au-password">${isReg && state.regVaultMode === "single_password" ? "Password (Login + Vault, min 8 chars)" : `Account Password${isReg ? " (min 8 chars)" : ""}`}</label><div class="m-pw-wrap"><input class="m-input" id="au-password" type="password" name="password" autocomplete="${isReg ? "new-password" : "current-password"}" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required placeholder="••••••••" /><button type="button" class="m-pw-toggle" data-toggle-pw="au-password" aria-label="Show or hide password">Show</button></div></div>
             ${isReg ? `
               <div class="m-field"><label for="au-email">Email (optional — 2FA &amp; reset)</label><input class="m-input" id="au-email" type="email" name="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="you@example.com" /></div>
-              <div class="m-field"><label for="au-vault-mode">Password Mode</label><select class="m-select" id="au-vault-mode" name="auth_mode"><option value="two_password" ${state.regVaultMode !== "single_password" ? "selected" : ""}>Mode B — Two-Password (Separate Login &amp; Vault)</option><option value="single_password" ${state.regVaultMode === "single_password" ? "selected" : ""}>Mode A — Single-Password (One-Step Login &amp; Unlock)</option></select></div>
+              <div class="m-field"><label for="au-vault-mode">Password Mode</label><select class="m-select" id="au-vault-mode" name="auth_mode"><option value="single_password" ${state.regVaultMode !== "two_password" ? "selected" : ""}>Single-Password — Default (One-Step Login &amp; Unlock)</option><option value="two_password" ${state.regVaultMode === "two_password" ? "selected" : ""}>Two-Password (Separate Login &amp; Vault)</option></select></div>
               ${state.regVaultMode === "single_password" ? `<div class="m-banner warn" style="font-size:11.5px;line-height:1.45">Convenient one-step login &amp; unlock. Risk: if your login password is compromised, your vault is too (2FA strongly recommended). Email resets still cannot recover your vault without your Recovery Key.</div>` : ""}
             ` : ""}
             ${!isReg ? `<label class="m-toggle-row" for="au-keep-login"><input type="checkbox" class="m-row-check" id="au-keep-login" name="keep_signed_in" ${readPref("keep_login", "1") !== "0" ? "checked" : ""} /><span><strong>Keep me signed in</strong> on this phone (90 days)</span></label>` : ""}
@@ -15384,6 +15385,11 @@
         </div>
         <div id="m-dev-sims-results">${window.LifeLedgerDevSims ? window.LifeLedgerDevSims.renderResultsHtml(window._llMDevSimsLast || [], { mobile: true }) : `<div class="m-muted" style="font-size:11px">Reload PWA to load simulator module.</div>`}</div>
       </div>
+      <div class="m-card" style="padding:10px;gap:8px;border:1px solid rgba(16,185,129,0.4)">
+        <div class="m-card-title" style="font-size:13px"><span>🎛 Classic Power-User Settings</span><span class="m-pill ${isDevClassicSettings() ? "amber" : "green"}">${isDevClassicSettings() ? "Classic ON" : "Simple Default"}</span></div>
+        <div class="m-row-sub">Default is the streamlined Updates-style Simple Guided Settings (1-password sync default &amp; collapsible details). Turn ON to restore the full classic all-cards-expanded layout.</div>
+        <button type="button" class="m-btn sm ${isDevClassicSettings() ? "primary" : ""}" id="dev-toggle-classic-settings">🎛 Classic Power-User Settings: ${isDevClassicSettings() ? "ON" : "OFF (Simple Guided)"}</button>
+      </div>
       <div class="m-card" style="padding:10px;gap:8px">
         <div class="m-card-title" style="font-size:13px"><span>∞ Everything Tab &amp; 10m Auto-Update</span><span class="m-pill neutral">Preferences</span></div>
         <div class="m-row-sub">Keep the scrollable <strong>Everything</strong> archive tucked in Dev Mode, and toggle automatic 10-minute background update checks.</div>
@@ -15516,6 +15522,14 @@
         } finally { b.disabled = false; b.textContent = orig; }
       };
     });
+    const devClassicBtn = document.getElementById("dev-toggle-classic-settings");
+    if (devClassicBtn) devClassicBtn.onclick = async () => {
+      const next = !isDevClassicSettings();
+      await setDevFlag("dev_classic_settings_layout", next);
+      toast(next ? "Classic Power-User Settings enabled." : "Switched to Simple Guided Settings.");
+      render();
+      openDevModeSheet();
+    };
     const devEvBtn = document.getElementById("dev-toggle-ev");
     if (devEvBtn) devEvBtn.onclick = async () => { await setDevFlag("dev_everything_tab_enabled", !isDevEverythingTabEnabled()); render(); openDevModeSheet(); };
     const devMuteDownBtn = document.getElementById("dev-toggle-mute-down");
@@ -17235,8 +17249,10 @@
       const badgeCls = hasOwnKeys && allowUserKeys ? "green" : (canShared ? "blue" : "amber");
       const badgeTxt = hasOwnKeys && allowUserKeys ? "My Own Keys ✓" : (canShared ? "Shared Host Key ✓" : (plInfo ? "Keys Needed" : "Checking…"));
       const proxyReady = Boolean(pInfo && pInfo.enabled);
+      const classicSet = isDevClassicSettings();
       return `${backToSettings}
-        <div class="m-card" style="padding:12px 14px;flex-direction:row;align-items:center;justify-content:space-between">
+        ${!classicSet ? `<div style="display:flex;justify-content:space-between;align-items:center;padding:0 2px 2px"><span class="m-pill green" style="font-size:10px">Simple Guided</span><span class="m-muted" style="font-size:11px">${plEnrs.length} bank${plEnrs.length === 1 ? "" : "s"} linked</span></div>` : ""}
+        ${classicSet ? `<div class="m-card" style="padding:12px 14px;flex-direction:row;align-items:center;justify-content:space-between">
           <div>
             <div style="font-size:13.5px;font-weight:700">Bank Sync View</div>
             <div class="m-muted" style="font-size:11.5px">${bsAdv ? "Showing keys, tokens &amp; manual controls" : "Simple list — paste your free key &amp; add banks"}</div>
@@ -17253,7 +17269,7 @@
             <button type="button" class="m-btn ${readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "primary" : ""} sm" id="btn-m-exp-loan-toggle">${readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "Auto Loan Payments: ON" : "Auto Loan Payments: OFF"}</button>
             <button type="button" class="m-btn sm" id="btn-m-exp-loan-scan">⚡ Scan Now</button>
           </div>
-        </div>
+        </div>` : ""}
         <div class="m-card" style="border-left:4px solid var(--green)">
           <div class="m-card-title"><span>🏦 Free Bank Sync (Plaid)</span><span class="m-pill ${badgeCls}">${badgeTxt}</span></div>
           <div class="m-row-sub">
@@ -17292,7 +17308,7 @@
               </select>
             </div>
             <div class="m-btn-row">
-              <button type="submit" class="m-btn primary sm">Save Keys Locally</button>
+              <button type="submit" class="m-btn primary sm">${isDevClassicSettings() ? "Save Keys Locally" : "✓ Save &amp; Test Connection"}</button>
               ${hasOwnKeys ? `<button type="button" class="m-btn sm" id="btn-m-plaid-clear-keys" style="color:#f87171">Clear Keys</button>` : ""}
             </div>
             <div class="m-banner warn" style="font-size:11.5px;margin-top:4px;line-height:1.4">
@@ -17389,7 +17405,18 @@
       const bakStat = getBackupStatus();
       const bakBadge = bakStat.daysAgo === null ? `<span class="m-pill amber">No Backup</span>` : bakStat.daysAgo >= 30 ? `<span class="m-pill amber">${bakStat.daysAgo}d ago</span>` : `<span class="m-pill green">${bakStat.daysAgo === 0 ? "Today" : `${bakStat.daysAgo}d ago`}</span>`;
       const isSingle = (state.auth && state.auth.auth_mode) === "single_password";
-      return `${backToSettings}${depthBar}
+      const classicSet = isDevClassicSettings();
+      const showSimplify1pw = !classicSet && !isSingle && readPref("sync_simplify_1pw_dismissed", "0") !== "1";
+      return `${backToSettings}${classicSet ? depthBar : `<div style="display:flex;justify-content:space-between;align-items:center;padding:0 2px 2px"><span class="m-pill green" style="font-size:10px">Simple Guided</span><span class="m-muted" style="font-size:11px">${isSingle ? "1-Password Mode" : "2-Password Mode"}</span></div>`}
+        ${showSimplify1pw ? `
+        <div class="m-card" style="border:1px solid rgba(16,185,129,0.45);background:rgba(16,185,129,0.08);gap:8px">
+          <div class="m-card-title"><span>🔑 Simplify to 1 Password?</span><span class="m-pill green">Easy</span></div>
+          <div class="m-row-sub">Your account uses 2 separate passwords. Switch to Single-Password Mode for one-step sign-in &amp; auto-unlock across phone and desktop.</div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn primary sm" id="btn-m-simplify-1pw">Switch to 1 Password</button>
+            <button type="button" class="m-btn sm" id="btn-m-simplify-dismiss">Keep 2</button>
+          </div>
+        </div>` : ""}
         <details class="m-notice-details">
           <summary><span>🌐 External Server &amp; E2EE Privacy Notice</span><span>▾</span></summary>
           This mobile app loads from <code>${esc(window.location.host)}</code>. Your data stays <strong>local on this phone</strong> except when syncing — it is <strong>ALWAYS encrypted on-device (AES-256-GCM)</strong> before upload. The server only sees ciphertext + metadata (username, IP, timestamps, size), never plaintext or your key.
@@ -22519,7 +22546,8 @@
         render();
         return;
       }
-      if (target.closest("#btn-more-switch-mode")) { openSwitchAuthModeSheet(); return; }
+      if (target.closest("#btn-more-switch-mode") || target.closest("#btn-m-simplify-1pw")) { openSwitchAuthModeSheet(); return; }
+      if (target.closest("#btn-m-simplify-dismiss")) { savePref("sync_simplify_1pw_dismissed", "1"); toast("Keeping Two-Password Mode."); render(); return; }
       if (target.closest("#btn-more-2fa")) { openMobileTwoFASheet(); return; }
       if (target.closest("#btn-more-recgen")) { openRegenerateRecoverySheet(); return; }
       if (target.closest("#btn-uk-reset-vault") || target.closest("#btn-more-reset-key") || target.closest("#btn-adv-reset-key")) { openResetKeyArchiveSheet(); return; }
@@ -23080,7 +23108,17 @@
         if (!sec) { toast("Enter your free Plaid Secret.", true); return; }
         saveMobilePlaidCfg({ client_id: cid, secret: sec, env });
         state.plaidProxyInfo = undefined;
-        toast(`Saved your Plaid keys locally (${env}) ✓`);
+        fetchMobilePlaidProxyConfig().then((info) => {
+          state.plaidProxyInfo = info;
+          if (info && info.allow_user_keys !== false) {
+            toast(`Saved & tested Plaid (${env}) — ready ✓`);
+          } else {
+            toast(`Saved Plaid keys locally (${env}) — server relay disabled.`, true);
+          }
+          if (state.moreSub === "bank_sync") safeBgRender();
+        }).catch(() => {
+          toast(`Saved Plaid keys locally (${env}) — could not reach server to test.`, true);
+        });
         render();
         return;
       }
@@ -23576,7 +23614,7 @@
         const password = e.target.password.value;
         if (state.authMode === "register") {
           const email = e.target.email ? e.target.email.value.trim() : "";
-          const vMode = (e.target.auth_mode && e.target.auth_mode.value) || state.regVaultMode || "two_password";
+          const vMode = (e.target.auth_mode && e.target.auth_mode.value) || state.regVaultMode || "single_password";
           let regBody;
           if (vMode === "single_password") {
             const authSalt = Crypto.generateAuthSalt();

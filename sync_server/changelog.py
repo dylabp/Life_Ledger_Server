@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.70",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.70 — Bundle Mobile PWA v8.2.66 (Simple Guided Settings & 1-Password Sync Default)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.66 paired with Desktop v8.2.66 (Simple Guided Settings default, Classic Power-User Settings toggle in Developer Mode, Single-Password Sync default with Simplify to 1 Password prompt, and combined Plaid Save & Test Connection).",
+        ],
+    },
+    {
         "version": "6.0.69",
         "date": "2026-12-26",
         "channel": "release",
