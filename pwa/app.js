@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.40";
+  const PWA_VERSION = "7.10.41";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -73,7 +73,8 @@
   }
 
   const APP_LAYOUTS = [
-    ["airy_cards", "Airy Spacious", "Calm & Open (Default)", "bar"],
+    ["home_hub", "App Icon Hub (Default)", "Big App Icons • Simple Home Grid", "nobar"],
+    ["airy_cards", "Airy Spacious", "Calm Bottom Bar", "bar"],
     ["bottom_bar", "Bottom Bar", "Classic iOS (1–5 Tabs)", "bar"],
     ["power_8", "8-Tab Power Bar", "Max Desktop-Like Bar", "bar"],
     ["scroll_rail", "Scrollable Rail", "Swipe Up to 8 Tabs", "bar"],
@@ -85,7 +86,6 @@
     ["sidebar_right", "Right Sidebar", "Fixed Right Thumb Rail", "sidebar"],
     ["drawer_left", "Focus + Left Drawer", "Zero Bars • ☰ Slide Menu", "nobar"],
     ["drawer_right", "Focus + Right Drawer", "Zero Bars • Thumb Slide Menu", "nobar"],
-    ["home_hub", "App Launcher Hub", "No Bar / No Sidebar Home Grid", "nobar"],
     ["editorial", "Editorial Feed", "Wide & Readable", "grid"],
     ["two_col", "2-Col Grid", "Side-by-Side Cards", "grid"],
     ["bento", "Wide Bento", "iPad / Tablet Grid", "grid"],
@@ -140,7 +140,7 @@
     document.body.style.fontSize = `${Math.round(15 * (scale / 100) * 10) / 10}px`;
     root.setAttribute("data-density", readPref("density", "standard"));
     root.setAttribute("data-dev-layout", readPref("dev_layout", "standard"));
-    root.setAttribute("data-app-layout", readPref("app_layout", "airy_cards"));
+    root.setAttribute("data-app-layout", readPref("app_layout", "home_hub"));
     const curDepth = (typeof state === "object" && state && state.mode) || readPref("mode", "basic");
     root.setAttribute("data-depth", curDepth);
     root.setAttribute("data-mobile-layout", readPref("mobile_layout", "clean"));
@@ -666,7 +666,7 @@
     hiddenAt: 0,
     focus: FOCUS_PRESETS[readPref("focus", "daily")] ? readPref("focus", "daily") : "daily",
     mode: MODE_LIST.includes(readPref("mode", "basic")) ? readPref("mode", "basic") : "basic",
-    tab: "today",
+    tab: readPref("app_layout", "home_hub") === "home_hub" ? "hub" : "today",
     authMode: "login",
     regVaultMode: "two_password",
     authMsg: "",
@@ -8345,7 +8345,7 @@
           <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11px;flex-shrink:0" id="btn-srv-notif-dismiss" aria-label="Dismiss">×</button>
         </div>`
       : "";
-    const curLay = readPref("app_layout", "airy_cards");
+    const curLay = readPref("app_layout", "home_hub");
     const isDrawerL = curLay === "drawer_left" || curLay === "zen_focus";
     const isDrawerR = curLay === "drawer_right";
     const isHub = curLay === "home_hub";
@@ -8375,7 +8375,7 @@
   function openInterfaceSetupWizard() {
     const curMode = state.themeMode || "dark";
     const curHh = sFlag("feature_joint_enabled") === "false" ? "off" : sFlag("household_mode", "local");
-    const curLay = readPref("app_layout", "airy_cards");
+    const curLay = readPref("app_layout", "home_hub");
     const curCard = readPref("card_style", "solid");
     const curBg = readPref("bg_pattern", "none");
     openSheet(`
@@ -12970,8 +12970,9 @@
 
     const MOBILE_SETTINGS_SEARCH_ITEMS = [
       { id: "iface_wiz", attr: 'id="btn-redo-iface-setup"', ico: "🧭", title: "Full Mobile Setup Wizard", sub: "Re-pick layout, sidebar, theme & features (keeps all data)", kws: "redo reset interface setup wizard onboarding preset start over layout theme" },
-      { id: "focus", attr: 'data-more-sub="focus"', ico: "📐", title: "Layouts, Sidebars & Bottom Tabs", sub: `${curPreset.label} • Bottom bar, sidebars & hide tabs`, kws: "preset focus layout tabs bottom bar sidebar left right drawer hub launcher reorder hide finance disc golf running health workout everyday essentials all-around fitness mode" },
-      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance & Themes", sub: `${THEMES.length} themes (Light & Dark), card styles & text size`, kws: "mobile layout phone formatting clutter roomy dense clean theme color palette dark light obsidian emerald tokyo sunset mono robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox midnight text size font radius corners gap pad gradient wallpaper pattern custom css layout studio save theme" },
+      { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Themes & Style", sub: `${THEMES.length} themes (Light & Dark), colors, cards & text size`, kws: "theme color palette dark light obsidian emerald tokyo sunset mono robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox midnight text size font radius corners gap pad gradient wallpaper pattern custom css pwa icon save theme" },
+      { id: "focus", attr: 'data-more-sub="focus"', ico: "📐", title: "App Layout", sub: "Home Icon Hub, bottom bars, sidebars, drawers & phone spacing", kws: "app layout home hub icons simple kids bottom bar sidebar left right drawer zen top tabs grid roomy dense clean reorder" },
+      { id: "presets", attr: 'data-more-sub="presets"', ico: "🧩", title: "Module Presets", sub: `${curPreset.label} • Presets by module type & workouts split`, kws: "preset module presets focus finance disc golf running health workout everyday essentials all-around fitness mode student" },
       { id: "dis_tabs", attr: 'id="btn-more-dis-tabs"', ico: "🚫", title: "Show / Hide Entire Tabs", sub: "Enable or hide any tab or subtab (Money, Disc Golf, Running, School, etc.)", kws: "show hide disable enable remove tabs subtabs navigation bottom bar sidebar menu customize" },
       { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
@@ -13255,12 +13256,17 @@
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="appearance">
             <span class="m-menu-ico">🎨</span>
-            <span class="m-menu-main"><div class="m-menu-title">Appearance &amp; Themes</div><div class="m-menu-sub">${esc(getMobileThemeLabel(state.theme))} • ${THEMES.length} themes &amp; styles</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Themes &amp; Style</div><div class="m-menu-sub">${esc(getMobileThemeLabel(state.theme))} • ${THEMES.length} themes &amp; colors</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="focus">
             <span class="m-menu-ico">📐</span>
-            <span class="m-menu-main"><div class="m-menu-title">Layouts &amp; Bottom Tabs</div><div class="m-menu-sub">${esc(curPreset.label)} • Bar &amp; navigation</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">App Layout</div><div class="m-menu-sub">${esc((APP_LAYOUTS.find((x) => x[0] === readPref("app_layout", "home_hub")) || ["", "App Icon Hub"])[1])}</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="presets">
+            <span class="m-menu-ico">🧩</span>
+            <span class="m-menu-main"><div class="m-menu-title">Module Presets</div><div class="m-menu-sub">${esc(curPreset.label)} • Presets by module</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="regional">
@@ -13394,42 +13400,103 @@
     }
 
     if (sub === "focus") {
+      const curAppLay = readPref("app_layout", "home_hub");
+      const curLayMeta = APP_LAYOUTS.find((x) => x[0] === curAppLay) || APP_LAYOUTS[0];
+      const usesBar = curLayMeta[3] === "bar" || curLayMeta[3] === "sidebar" || curAppLay === "top_tabs" || curAppLay === "topbar_pill";
+      const mLay = readPref("mobile_layout", "clean");
+      const mLayouts = [
+        ["clean", "Clean Phone", "Balanced spacing & tap targets"],
+        ["roomy", "Roomy", "Full-width buttons, 1 column"],
+        ["dense", "Dense", "Tighter rows, fits more"],
+        ["desktop_like", "Follow App", "Skip phone reflow (iPad/wide)"],
+      ];
       return `${backToSettings}${depthBar}
         <div class="m-card">
-          <div class="m-card-title"><span>🧭 Bottom Bar (1–8 Tabs) &amp; Hidden Tabs</span></div>
-          <div class="m-row-sub">Active (${getActiveNavTabs(state.focus).length}/8): <strong>${esc(navLabels)}</strong></div>
+          <div class="m-card-title"><span>📐 App Layout</span><span class="m-pill green">${esc(curLayMeta[1].replace(" (Default)", ""))}</span></div>
+          <div class="m-row-sub">Controls how apps &amp; navigation are laid out. Themes and module presets live on their own pages.</div>
+          ${[
+            ["nobar", "✨ Simple Hub, Drawers & Top Tabs"],
+            ["bar", "📱 Bottom Navigation Bars"],
+            ["sidebar", "📐 Sidebar Rails"],
+            ["grid", "🧩 Content Grid Layouts"],
+          ].map(([grpKey, grpTitle]) => `
+            <div style="margin-top:8px">
+              <div class="m-an-subhdr" style="margin:0 2px 6px">${grpTitle}</div>
+              <div class="m-focus-grid">
+                ${APP_LAYOUTS.filter((x) => x[3] === grpKey).map(([k, lbl, lbSub]) => `
+                  <button type="button" class="m-focus-card ${curAppLay === k ? "active" : ""}" data-app-layout="${k}">
+                    <strong>${esc(lbl)}</strong><span>${esc(lbSub)}</span>
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+          `).join("")}
+        </div>
+        ${usesBar ? `<div class="m-card">
+          <div class="m-card-title"><span>🧭 Navigation Bar Tabs (${getActiveNavTabs(state.focus).length}/8)</span></div>
+          <div class="m-row-sub">Active: <strong>${esc(navLabels)}</strong></div>
           <div class="m-btn-row">
-            <button type="button" class="m-btn primary sm" id="btn-more-nav-edit">Customize Bottom Bar</button>
+            <button type="button" class="m-btn primary sm" id="btn-more-nav-edit">Customize Bar Tabs</button>
             <button type="button" class="m-btn sm" id="btn-more-dis-tabs">Show / Hide Tabs (${getDisabledTabs().size} off)</button>
           </div>
+        </div>` : ""}
+        <div class="m-card">
+          <div class="m-card-title"><span>📱 Phone Spacing</span></div>
+          <div class="m-mlay-grid">
+            ${mLayouts.map(([k, lbl, dsc]) => `
+              <button type="button" class="m-focus-card ${mLay === k ? "active" : ""}" data-mobile-layout-opt="${k}">
+                <strong>${esc(lbl)}</strong><span>${esc(dsc)}</span>
+              </button>
+            `).join("")}
+          </div>
+        </div>
+        ${sAdv ? `<div class="m-card">
+          <div class="m-card-title"><span>Saved Layout Presets</span></div>
+          <div class="m-btn-row">
+            <input class="m-input" id="m-save-ly-name" placeholder="Name layout preset…" style="min-height:36px;font-size:13px" />
+            <button type="button" class="m-btn sm" id="btn-m-save-ly">Save</button>
+          </div>
+          <div class="m-saved-list">
+            ${(readJsonPref("saved_layouts", []) || []).map((l, i) => `<span class="m-saved-chip"><button type="button" style="background:none;border:none;color:var(--text);font-weight:700;cursor:pointer" data-m-load-ly="${i}">📐 ${esc(l.name)}</button><button type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer" data-m-del-ly="${i}">×</button></span>`).join("")}
+          </div>
+        </div>` : ""}`;
+    }
+
+    if (sub === "presets") {
+      return `${backToSettings}${depthBar}
+        <div class="m-card">
+          <div class="m-card-title"><span>🧩 Module Presets</span><span class="m-pill green">${esc(curPreset.label)}</span></div>
+          <div class="m-row-sub">Pick which <strong>type of modules</strong> to focus on (Finance, Health, Student, Disc Golf, etc.) — separate from how apps are laid out.</div>
+          ${renderFocusPresetGroups(state.focus, "data-more-focus", true)}
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>💪 Workouts &amp; Running Layout</span></div>
-          <div class="m-row-sub">Choose whether Workouts &amp; Running share one hub, sit separately, or show just one.</div>
+          <div class="m-card-title"><span>💪 Workouts &amp; Running Split</span></div>
+          <div class="m-row-sub">Combine them in one hub, keep them separate, or show just one.</div>
           <div class="m-seg-row">
             ${[["combined", "Combined"], ["separate", "Separate"], ["workouts_only", "Workouts"], ["running_only", "Running"]].map(([v, lbl]) => `<button type="button" class="${getFitnessMode() === v ? "active" : ""}" data-fit-mode="${v}">${lbl}</button>`).join("")}
           </div>
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>🎯 Layouts</span></div>
-          <div class="m-row-sub">Choose how your app is arranged. Changes apply quietly right away.</div>
-          ${renderFocusPresetGroups(state.focus, "data-more-focus", true)}
-          ${sAdv ? `
-            <div class="m-field" style="margin-top:8px"><label>Global Data Depth</label>
-              <div class="m-mode-bar">
-                ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-more-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
-              </div>
-            </div>
-          ` : ""}
+          <div class="m-card-title"><span>🚫 Show / Hide Individual Tabs</span></div>
+          <div class="m-row-sub">${getDisabledTabs().size ? `${getDisabledTabs().size} tab(s) currently hidden.` : "All tabs visible."}</div>
+          <button type="button" class="m-btn sm" id="btn-more-dis-tabs">Manage Visible Tabs</button>
         </div>
-        <div class="m-card">
-          <div class="m-card-title"><span>🚀 Setup &amp; Sample Data</span>${Starter && Starter.hasSampleData(state.snapshot) ? `<span class="m-pill amber">Sample Active</span>` : ""}</div>
-          <div class="m-btn-row">
-            <button type="button" class="m-btn sm" id="btn-more-wizard">🚀 Start Fresh</button>
-            <button type="button" class="m-btn sm" id="btn-more-sample">🧪 Load Sample</button>
+        ${sAdv ? `
+          <div class="m-card">
+            <div class="m-card-title"><span>Global Detail Depth</span></div>
+            <div class="m-mode-bar">
+              ${MODE_LIST.map((m) => `<button type="button" class="${state.mode === m ? "active" : ""}" data-more-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
+            </div>
           </div>
-          ${Starter && Starter.hasSampleData(state.snapshot) ? `<button type="button" class="m-btn danger sm" id="btn-more-clear-sample">🗑 Remove Sample Data</button>` : ""}
-        </div>`;
+          <div class="m-card">
+            <div class="m-card-title"><span>Setup &amp; Sample Data</span>${Starter && Starter.hasSampleData(state.snapshot) ? `<span class="m-pill amber">Sample Active</span>` : ""}</div>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn sm" id="btn-more-wizard">🚀 Start Fresh</button>
+              <button type="button" class="m-btn sm" id="btn-more-sample">🧪 Load Sample</button>
+            </div>
+            ${Starter && Starter.hasSampleData(state.snapshot) ? `<button type="button" class="m-btn danger sm" id="btn-more-clear-sample">🗑 Remove Sample Data</button>` : ""}
+          </div>
+        ` : ""}`;
     }
 
     if (sub === "data") {
@@ -13504,25 +13571,7 @@
     }
 
     if (sub === "appearance") {
-      const mLay = readPref("mobile_layout", "clean");
-      const mLayouts = [
-        ["clean", "Clean Phone", "Balanced spacing & tap targets (default)"],
-        ["roomy", "Roomy / Simple", "Full-width buttons, 1-column cards"],
-        ["dense", "Dense / Data", "Tighter rows, fits more on screen"],
-        ["desktop_like", "Follow App Layout", "Skip phone reflow (tablets/wide)"],
-      ];
       return `${backToSettings}${depthBar}
-        <div class="m-card">
-          <div class="m-card-title"><span>📱 Mobile Display Layout</span><span class="m-pill blue">Phone Only</span></div>
-          <div class="m-row-sub">Controls phone spacing, column count &amp; button wrapping <strong>separately</strong> from your App Layout preset and Desktop.</div>
-          <div class="m-mlay-grid">
-            ${mLayouts.map(([k, lbl, dsc]) => `
-              <button type="button" class="m-focus-card ${mLay === k ? "active" : ""}" data-mobile-layout-opt="${k}">
-                <strong>${esc(lbl)}</strong><span>${esc(dsc)}</span>
-              </button>
-            `).join("")}
-          </div>
-        </div>
         <div class="m-card">
           <div class="m-card-title" style="flex-wrap:wrap;gap:6px">
             <span>🎨 Theme <span class="m-pill neutral" style="font-size:10px">${THEMES.length} • Light &amp; Dark</span></span>
@@ -13534,7 +13583,7 @@
               ${sAdv ? `<button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-reset-colors">Reset</button>` : ""}
             </div>
           </div>
-          <div class="m-muted" style="font-size:11px;margin-bottom:4px">Every theme has both <strong>☀ Light</strong> and <strong>☾ Dark</strong> — tap the active theme again or its mini ☀/☾ switch.</div>
+          <div class="m-muted" style="font-size:11px;margin-bottom:4px">Every theme has both <strong>☀ Light</strong> and <strong>☾ Dark</strong>. App layouts and module presets live on their own Settings pages.</div>
           <div class="m-theme-grid">
             <div class="m-theme-subhdr">Core &amp; Aesthetic Themes</div>
             ${THEMES.filter((t) => t[5] !== "windows").map(([k, lbl, dkCol, ltCol]) => {
@@ -13607,27 +13656,6 @@
           </div>
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>🧩 App Layout</span></div>
-          <div class="m-row-sub" style="margin-bottom:8px">Switch between <strong>Bottom Bars</strong>, <strong>Left / Right Sidebars</strong>, <strong>Zero-Bar Slide Drawers</strong>, or the bar-free <strong>App Launcher Hub</strong>.</div>
-          ${[
-            ["sidebar", "📐 Sidebar Rails (No Bottom Bar)"],
-            ["nobar", "✨ Zero-Bar, Top Tabs & App Launcher"],
-            ["bar", "📱 Bottom Navigation Bars"],
-            ["grid", "🧩 Content Grid & Style Layouts"],
-          ].map(([grpKey, grpTitle]) => `
-            <div style="margin-top:10px">
-              <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);margin-bottom:6px">${grpTitle}</div>
-              <div class="m-focus-grid">
-                ${APP_LAYOUTS.filter((x) => x[3] === grpKey).map(([k, lbl, lbSub]) => `
-                  <button type="button" class="m-focus-card ${readPref("app_layout", "airy_cards") === k ? "active" : ""}" data-app-layout="${k}">
-                    <strong>${esc(lbl)}</strong><span>${esc(lbSub)}</span>
-                  </button>
-                `).join("")}
-              </div>
-            </div>
-          `).join("")}
-        </div>
-        <div class="m-card">
           <div class="m-card-title"><span>Aa Readability</span></div>
           <div class="m-field"><label>Text Size</label>
             <div class="m-seg-row">
@@ -13659,7 +13687,7 @@
             </div>
           </div>
           <div class="m-card">
-            <div class="m-card-title"><span>🧩 Layout Studio</span></div>
+            <div class="m-card-title"><span>✨ Theme Style Studio</span></div>
             <div class="m-grid-2">
               <div class="m-field"><label>Card Gap: <strong id="m-lbl-gap">${esc(readPref("card_gap", "16"))}px</strong></label><input type="range" min="4" max="28" step="2" id="m-rng-gap" value="${esc(readPref("card_gap", "16"))}" /></div>
               <div class="m-field"><label>Card Pad: <strong id="m-lbl-pad">${esc(readPref("card_pad", "18"))}px</strong></label><input type="range" min="6" max="28" step="2" id="m-rng-pad" value="${esc(readPref("card_pad", "18"))}" /></div>
@@ -13669,20 +13697,13 @@
             <div class="m-field"><label>Card Style</label><div class="m-seg-row">${[["solid", "Solid"], ["elevated", "Shadow"], ["tinted", "Tint"], ["glass", "Glass"], ["outline", "Line"]].map(([v, lbl]) => `<button type="button" class="${readPref("card_style", "solid") === v ? "active" : ""}" data-pref-card-style="${v}">${lbl}</button>`).join("")}</div></div>
             <div class="m-field"><label>Borders</label><div class="m-seg-row">${[["default", "Normal"], ["subtle", "Subtle"], ["bold", "Bold"], ["neon_accent", "Glow"]].map(([v, lbl]) => `<button type="button" class="${readPref("border_style", "default") === v ? "active" : ""}" data-pref-border-style="${v}">${lbl}</button>`).join("")}</div></div>
             <div class="m-field"><label>Background Pattern</label><div class="m-seg-row">${[["none", "Solid"], ["subtle_grid", "Grid"], ["dots", "Dots"], ["radial_glow", "Glow"], ["aurora_mesh", "Mesh"]].map(([v, lbl]) => `<button type="button" class="${readPref("bg_pattern", "none") === v ? "active" : ""}" data-pref-bg-pattern="${v}">${lbl}</button>`).join("")}</div></div>
-            <div class="m-muted" style="font-size:11px">Header, FAB &amp; nav-label visibility toggles live cleanly in <strong>Advanced Preferences</strong> (no duplicates).</div>
+            <div class="m-muted" style="font-size:11px">Header, FAB &amp; nav-label visibility toggles live in <strong>Advanced Preferences</strong>.</div>
             <div class="m-field"><label>Background Gradient / Image URL</label><input class="m-input" id="m-bg-image" value="${esc(readPref("bg_image", ""))}" placeholder="e.g. linear-gradient(#0b1e13, #070a0f)" /></div>
             <div class="m-field"><label>Custom CSS Override</label><textarea class="m-textarea" id="m-custom-css" style="font-family:ui-monospace,monospace;font-size:12px;min-height:66px">${esc(readPref("custom_css", ""))}</textarea></div>
             <div class="m-btn-row">
-              <button type="button" class="m-btn primary sm" id="btn-m-save-studio">Save Studio</button>
+              <button type="button" class="m-btn primary sm" id="btn-m-save-studio">Save Style</button>
               <button type="button" class="m-btn sm" id="btn-m-exp-theme">⬇ Export</button>
               <label class="m-btn sm" style="cursor:pointer;margin:0">⬆ Import<input type="file" id="inp-m-imp-theme" accept=".json,application/json" style="display:none" /></label>
-            </div>
-            <div class="m-btn-row" style="margin-top:4px">
-              <input class="m-input" id="m-save-ly-name" placeholder="Save layout preset…" style="min-height:36px;font-size:13px" />
-              <button type="button" class="m-btn sm" id="btn-m-save-ly">Save Layout</button>
-            </div>
-            <div class="m-saved-list">
-              ${(readJsonPref("saved_layouts", []) || []).map((l, i) => `<span class="m-saved-chip"><button type="button" style="background:none;border:none;color:var(--text);font-weight:700;cursor:pointer" data-m-load-ly="${i}">🧩 ${esc(l.name)}</button><button type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer" data-m-del-ly="${i}">×</button></span>`).join("")}
             </div>
           </div>
         ` : ""}`;
@@ -15126,8 +15147,9 @@
         id: "system", ico: "⚙", label: "System & Settings",
         items: [
           { ico: "⚙", title: "All Settings", sub: `Themes, alerts, sync & v${PWA_VERSION}`, attr: 'data-more-sub="settings"', kws: "settings preferences rules options" },
-          { ico: "🧭", title: "Layouts & 1–8 Bottom Tabs", sub: `${curPreset.label} • Bar style & hidden tabs`, attr: 'data-more-sub="focus"', kws: "layouts bottom bar 8 tabs nav reorder hide" },
-          { ico: "🎨", title: "Appearance & Mobile Layout", sub: "Phone density, themes & colors", attr: 'data-more-sub="appearance"', kws: "appearance theme mobile layout roomy dense colors" },
+          { ico: "🎨", title: "Themes & Style", sub: `${getMobileThemeLabel(state.theme)} • Colors & cards`, attr: 'data-more-sub="appearance"', kws: "appearance theme colors cards light dark" },
+          { ico: "📐", title: "App Layout", sub: "Home Icon Hub, bars, sidebars & drawers", attr: 'data-more-sub="focus"', kws: "layouts bottom bar 8 tabs nav reorder home hub sidebar" },
+          { ico: "🧩", title: "Module Presets", sub: `${curPreset.label} • Presets by module type`, attr: 'data-more-sub="presets"', kws: "module presets finance health student disc golf running" },
           { ico: "🔒", title: "Account, Sync & 2FA", sub: "Mode A/B, TOTP, recovery & backup", attr: 'data-more-sub="account"', kws: "account sync 2fa totp email otp recovery backup" },
           ...(isServerAdmin() ? [{ ico: "🛠", title: "Server Updates & Admin", sub: "Update server, restart & toggles", attr: 'data-more-sub="server_admin"', kws: "admin server update git cloud zip restart mail relay mobile access" }] : []),
           { ico: "❓", title: "Help & Guides", sub: "CSVs, app passwords & FAQ", attr: 'data-more-sub="help"', kws: "help guide faq app password csv" },
@@ -16437,8 +16459,9 @@
     const tiles = getHubQuickLinks();
     const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
     const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
+    const showKpis = !isTabDisabled("money");
     return `
-      <div class="m-hub-kpis">
+      ${showKpis ? `<div class="m-hub-kpis">
         <button type="button" class="m-hub-kpi" data-m-tab="money">
           <span class="m-hub-kpi-lbl">Net Worth</span>
           <strong class="m-hub-kpi-val m-num">${money(net.netWorth)}</strong>
@@ -16451,7 +16474,7 @@
           <span class="m-hub-kpi-lbl">Debt</span>
           <strong class="m-hub-kpi-val m-num m-neg">${money(net.debt)}</strong>
         </button>
-      </div>
+      </div>` : ""}
       <div class="m-hub-grid">
         ${tiles.map(([k, ico, lbl, col]) => `
           <button type="button" class="m-hub-tile" data-m-tab="${k}" style="--tile-col:${col}">
@@ -16463,7 +16486,11 @@
         ${cycOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="cycle_tracker" style="--tile-col:#ec4899"><span class="m-hub-ico">🌸</span><span class="m-hub-lbl">Cycle</span></button>` : ""}
         ${readPref("feature_diet_tracker_enabled", "0") === "1" ? `<button type="button" class="m-hub-tile" data-m-jump-more="diet_tracker" style="--tile-col:#10b981"><span class="m-hub-ico">🥗</span><span class="m-hub-lbl">Diet</span></button>` : ""}
       </div>
-      <button type="button" class="m-btn sm" data-m-jump-more="appearance" style="margin-top:4px;align-self:center">🎨 Switch Layout or Theme</button>
+      <div class="m-hub-foot-pills">
+        <button type="button" class="m-chip" data-m-jump-more="appearance">🎨 Themes</button>
+        <button type="button" class="m-chip" data-m-jump-more="focus">📐 Layout</button>
+        <button type="button" class="m-chip" data-m-jump-more="presets">🧩 Presets</button>
+      </div>
     `;
   }
 
@@ -16491,8 +16518,9 @@
             ${cycOn ? `<button type="button" class="m-drawer-item" data-m-jump-more="cycle_tracker"><span class="ico">🌸</span><span>Cycle Tracker</span></button>` : ""}
             ${readPref("feature_diet_tracker_enabled", "0") === "1" ? `<button type="button" class="m-drawer-item" data-m-jump-more="diet_tracker"><span class="ico">🥗</span><span>Diet Tracker</span></button>` : ""}
           </div>
-          <div class="m-drawer-foot">
-            <button type="button" class="m-btn sm" data-m-jump-more="appearance" style="width:100%">🎨 Appearance &amp; Layout</button>
+          <div class="m-drawer-foot" style="display:flex;gap:6px">
+            <button type="button" class="m-btn sm" data-m-jump-more="appearance" style="flex:1">🎨 Themes</button>
+            <button type="button" class="m-btn sm" data-m-jump-more="focus" style="flex:1">📐 Layout</button>
           </div>
         </aside>
       </div>
@@ -16500,7 +16528,7 @@
   }
 
   function renderNav() {
-    const curLay = readPref("app_layout", "airy_cards");
+    const curLay = readPref("app_layout", "home_hub");
     if (curLay === "drawer_left" || curLay === "drawer_right" || curLay === "zen_focus" || curLay === "home_hub") {
       return curLay === "home_hub" ? "" : renderDrawerHtml(curLay === "drawer_right" ? "right" : "left");
     }
@@ -17010,7 +17038,7 @@
         : renderTodayTab();
       const body = `${renderMobileAnalystBanner(t)}${rawBody}`;
       const hideFab = ["hub", "more", "everything", "data", "mydata", "analytics"].includes(t);
-      const curLayMode = readPref("app_layout", "airy_cards");
+      const curLayMode = readPref("app_layout", "home_hub");
       const inBottomBar = curLayMode === "home_hub"
         ? t === "hub"
         : (curLayMode === "drawer_left" || curLayMode === "drawer_right" || curLayMode === "zen_focus")
@@ -17535,7 +17563,10 @@
         state.focus = focusBtn.dataset.moreFocus;
         savePref("focus", state.focus);
         const pr = FOCUS_PRESETS[state.focus];
-        if (pr) state.tab = pr.tabs[0][0];
+        if (state.tab !== "more") {
+          state.tab = readPref("app_layout", "home_hub") === "home_hub" ? "hub" : (pr ? pr.tabs[0][0] : "today");
+        }
+        toast(`Module preset: ${pr ? pr.label : state.focus}`);
         render();
         return;
       }
@@ -19102,7 +19133,7 @@
       };
     });
     const goBackPage = () => {
-      if (readPref("app_layout", "airy_cards") === "home_hub") {
+      if (readPref("app_layout", "home_hub") === "home_hub") {
         state.tab = "hub";
         render();
         window.scrollTo(0, 0);
@@ -19781,7 +19812,7 @@
       const name = (document.getElementById("m-save-ly-name")?.value || "").trim();
       if (!name) { toast("Enter a name for your layout.", true); return; }
       const list = readJsonPref("saved_layouts", []) || [];
-      list.push({ name, app_layout: readPref("app_layout", "bottom_bar"), density: readPref("density", "standard"), card_gap: readPref("card_gap", "12"), card_pad: readPref("card_pad", "14"), font_scale: readPref("font_scale", "100"), hide_fab: readPref("hide_fab", "0"), hide_sub: readPref("hide_sub", "0"), hide_rev: readPref("hide_rev", "0"), hide_nav_lbl: readPref("hide_nav_lbl", "0") });
+      list.push({ name, app_layout: readPref("app_layout", "home_hub"), density: readPref("density", "standard"), card_gap: readPref("card_gap", "12"), card_pad: readPref("card_pad", "14"), font_scale: readPref("font_scale", "100"), hide_fab: readPref("hide_fab", "0"), hide_sub: readPref("hide_sub", "0"), hide_rev: readPref("hide_rev", "0"), hide_nav_lbl: readPref("hide_nav_lbl", "0") });
       saveJsonPref("saved_layouts", list);
       toast(`Saved layout "${name}" 🧩`); render();
     };

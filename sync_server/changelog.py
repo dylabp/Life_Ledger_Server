@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.49",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.49 — Bundle Mobile PWA v7.10.41 (App Icon Hub Default & Split Settings)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.41 paired with Finance_manager v7.10.41 (defaults Mobile to the Simple App Icon Hub launcher with glossy 60px squircle icons, and cleanly separates Themes & Style, App Layout, and Module Presets into dedicated Settings pages).",
+        ],
+    },
+    {
         "version": "5.7.48",
         "date": "2026-12-25",
         "channel": "release",
