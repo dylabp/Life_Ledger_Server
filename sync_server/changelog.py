@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.10",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.10 — Bundle Mobile PWA v8.2.8 (Fix Negative Numbers on iOS / Mobile)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.8`** paired with `Finance_manager v8.2.8`: fixes negative number entry on iOS/Android numeric keypads for **Disc Golf My Bag** (`Turn`, `Fade`, `Stability`), **Account Current Balance**, and **Starting Checking** via `type=\"text\"` + **1-tap `±` sign toggle buttons** and safe `parseSigned()` parsing.",
+        ],
+    },
+    {
         "version": "6.0.9",
         "date": "2026-12-25",
         "channel": "release",

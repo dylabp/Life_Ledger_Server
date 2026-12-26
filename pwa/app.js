@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.7";
+  const PWA_VERSION = "8.2.8";
   const LOCAL_SCHEMA_VERSION = 30;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -6492,9 +6492,9 @@
           <div id="mdisc-flight-grid" style="display:grid;grid-template-columns:repeat(${initHas5th ? 5 : 4},minmax(0,1fr));gap:6px">
             <div class="m-field"><label style="font-size:10px;text-align:center">Spd</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="speed" value="${esc(existing && existing.speed != null ? existing.speed : 5)}" aria-label="Speed" style="padding:10px 4px;text-align:center" /></div>
             <div class="m-field"><label style="font-size:10px;text-align:center">Gld</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="glide" value="${esc(existing && existing.glide != null ? existing.glide : 4)}" aria-label="Glide" style="padding:10px 4px;text-align:center" /></div>
-            <div class="m-field"><label style="font-size:10px;text-align:center">Trn</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="turn" value="${esc(existing && existing.turn != null ? existing.turn : 0)}" aria-label="Turn" style="padding:10px 4px;text-align:center" /></div>
-            <div class="m-field"><label style="font-size:10px;text-align:center">Fde</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="fade" value="${esc(existing && existing.fade != null ? existing.fade : 1)}" aria-label="Fade" style="padding:10px 4px;text-align:center" /></div>
-            <div class="m-field ${initHas5th ? "" : "hidden"}" id="mdisc-5th-wrap"><label style="font-size:10px;text-align:center">Stb</label><input class="m-input" type="number" step="0.1" inputmode="decimal" name="stability_num" value="${esc(initHas5th ? existing.stability_num : "")}" placeholder="0.5" aria-label="Stability" style="padding:10px 4px;text-align:center" /></div>
+            <div class="m-field"><label style="font-size:10px;text-align:center">Trn</label><input class="m-input" type="text" inputmode="text" name="turn" value="${esc(existing && existing.turn != null ? existing.turn : 0)}" aria-label="Turn" placeholder="-1" style="padding:10px 4px;text-align:center" /><button type="button" class="m-sign-btn sm" data-m-sign-tog="1" title="Toggle negative sign" aria-label="Toggle Turn sign">±</button></div>
+            <div class="m-field"><label style="font-size:10px;text-align:center">Fde</label><input class="m-input" type="text" inputmode="text" name="fade" value="${esc(existing && existing.fade != null ? existing.fade : 1)}" aria-label="Fade" placeholder="2" style="padding:10px 4px;text-align:center" /><button type="button" class="m-sign-btn sm" data-m-sign-tog="1" title="Toggle negative sign" aria-label="Toggle Fade sign">±</button></div>
+            <div class="m-field ${initHas5th ? "" : "hidden"}" id="mdisc-5th-wrap"><label style="font-size:10px;text-align:center">Stb</label><input class="m-input" type="text" inputmode="text" name="stability_num" value="${esc(initHas5th ? existing.stability_num : "")}" placeholder="-0.5" aria-label="Stability" style="padding:10px 4px;text-align:center" /><button type="button" class="m-sign-btn sm" data-m-sign-tog="1" title="Toggle negative sign" aria-label="Toggle Stability sign">±</button></div>
           </div>
         </div>
         <div class="m-grid-2">
@@ -6545,11 +6545,17 @@
     mDiscForm.onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
-      const spV = Number(f.speed.value || 5);
-      const glV = Number(f.glide.value || 4);
-      const tnV = Number(f.turn.value || 0);
-      const fdV = Number(f.fade.value || 1);
-      const snV = mHas5th && mHas5th.checked && f.stability_num && f.stability_num.value !== "" ? Number(f.stability_num.value) : null;
+      const parseSigned = (raw, fallback) => {
+        const s = String(raw ?? "").trim().replace(/[^\d.\-]/g, "");
+        if (!s || s === "-") return fallback;
+        const n = parseFloat(s);
+        return Number.isFinite(n) ? n : fallback;
+      };
+      const spV = parseSigned(f.speed.value, 5);
+      const glV = parseSigned(f.glide.value, 4);
+      const tnV = parseSigned(f.turn.value, 0);
+      const fdV = parseSigned(f.fade.value, 1);
+      const snV = mHas5th && mHas5th.checked && f.stability_num && String(f.stability_num.value).trim() !== "" ? parseSigned(f.stability_num.value, null) : null;
       const catOv = normalizeDiscCat(f.category_override.value);
       const effCat = catOv || autoDiscCategory(spV, glV, tnV, fdV);
       const rec = {
@@ -8909,7 +8915,7 @@
           </select>
         </div>
         <div class="m-grid-2">
-          <div class="m-field"><label>Starting Checking ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="startingBalance" placeholder="0.00" /></div>
+          <div class="m-field"><label>Starting Checking ($)</label><div class="m-signed-wrap"><input class="m-input" type="text" inputmode="decimal" name="startingBalance" placeholder="0.00" /><button type="button" class="m-sign-btn" data-m-sign-tog="1" title="Toggle negative sign" aria-label="Toggle positive or negative">±</button></div></div>
           <div class="m-field"><label>Categories &amp; Rules</label>
             <select class="m-select" name="categoryTier">
               <option value="basic">Basic (14 cats)</option>
@@ -17350,7 +17356,7 @@
         </div>
         <div class="m-field"><label>Account Name</label><input class="m-input" name="name" value="${esc(a.name || "")}" required placeholder="e.g. Main Checking" /></div>
         <div class="m-field" id="m-acc-inst-wrap"><label id="m-acc-inst-lbl">Institution</label><input class="m-input" name="institution" value="${esc(a.institution || "")}" placeholder="Chase, SoFi, Klarna…" /></div>
-        <div class="m-field"><label id="m-acc-bal-lbl">Current Balance ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="balance" value="${esc(a.balance ?? 0)}" required /></div>
+        <div class="m-field"><label id="m-acc-bal-lbl">Current Balance ($)</label><div class="m-signed-wrap"><input class="m-input" type="text" inputmode="decimal" name="balance" value="${esc(a.balance ?? 0)}" required /><button type="button" class="m-sign-btn" data-m-sign-tog="1" title="Toggle negative sign" aria-label="Toggle positive or negative">±</button></div></div>
         <div class="m-field" id="m-acc-limit-wrap"><label>Credit Limit ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="credit_limit" value="${esc(a.credit_limit ?? "")}" /></div>
         <div class="m-field" id="m-acc-orig-wrap"><label id="m-acc-orig-lbl">Original Loan ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="original_amount" value="${esc(a.original_amount ?? "")}" /></div>
         <div class="m-field" id="m-acc-apr-wrap"><label>APR %</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="apr" value="${esc(a.apr ?? "")}" /></div>
@@ -19932,6 +19938,21 @@
           safeBgRender,
           state
         );
+        return;
+      }
+    });
+    document.addEventListener("click", (e) => {
+      const signBtn = e.target && e.target.closest ? e.target.closest("[data-m-sign-tog]") : null;
+      if (signBtn) {
+        const inp = signBtn.previousElementSibling;
+        if (inp && inp.tagName === "INPUT") {
+          const v = String(inp.value || "").trim();
+          if (!v || v === "0") inp.value = "-";
+          else if (v.startsWith("-")) inp.value = v.slice(1);
+          else inp.value = "-" + v;
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+          inp.focus();
+        }
         return;
       }
     });

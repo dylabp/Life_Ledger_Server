@@ -3713,3 +3713,40 @@ html, body {
   font-size: 12.5px;
   color: var(--text-muted);
 }
+
+/* Signed numeric input ± toggle (fixes iOS numeric keypad lacking minus key) */
+.m-signed-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+}
+.m-signed-wrap > .m-input {
+  flex: 1;
+  min-width: 0;
+}
+.m-sign-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  min-width: 38px;
+  border-radius: 10px;
+  cursor: pointer;
+  padding: 0 8px;
+  flex-shrink: 0;
+}
+.m-sign-btn:active {
+  background: var(--surface-hover, rgba(128, 128, 128, 0.25));
+}
+.m-sign-btn.sm {
+  width: 100%;
+  min-width: 0;
+  min-height: 24px;
+  font-size: 12.5px;
+  margin-top: 3px;
+  border-radius: 7px;
+  padding: 1px 0;
+}
