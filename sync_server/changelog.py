@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.4",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.4 — Bundle Mobile PWA v8.2.2 (Revamped Social Linking & Privacy Separation)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.2`** paired with `Finance_manager v8.2.2`: separates **Members & Compare**, **My Privacy Settings** (own account only), **Link Imported Players**, and admin-only **Server Admin** navigation.",
+        ],
+    },
+    {
         "version": "6.0.3",
         "date": "2026-12-25",
         "channel": "release",
