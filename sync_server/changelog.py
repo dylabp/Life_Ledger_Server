@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.14",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.14 — Fix False-Positive Sync Rate-Limit Lockouts During PWA Reloads & Photo Uploads",
+        "highlights": [
+            "**Exempt Static PWA Shell Assets from API Rate Limit:** `GET /m/*` (31+ assets per reload/update) and root static files no longer consume the per-IP sync/API rate-limit bucket (active flood blocks still apply).",
+            "**Realistic Household / Multi-Device Ceiling:** Raised `general_limiter` from `120` → **`360` req / 60s** and `auto_block_strikes` from `10` → **`25`**, preventing false 15-minute lockouts when refreshing Mobile PWA or uploading disc/shoe photos across shared Wi-Fi.",
+            "**Instant Unblock:** `clear_blocks()` now also clears `_hits` so clicking **Clear Rate Limits / Unblock** in the Admin Security tab restores sync access immediately without waiting for the 60s sliding window to drain.",
+        ],
+    },
+    {
         "version": "6.0.13",
         "date": "2026-12-25",
         "channel": "release",

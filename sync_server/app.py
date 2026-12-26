@@ -423,6 +423,7 @@ class RateLimiter:
             n = len(self._blocked_until)
             self._blocked_until.clear()
             self._strikes.clear()
+            self._hits.clear()
             return n
 
     def allow(self, key: str, auto_block_strikes: int = 0, block_seconds: int = 900) -> tuple[bool, bool]:
@@ -466,7 +467,7 @@ def make_handler(
     allowed_origins: set[str] | None = None,
     trust_proxy: bool = False,
 ):
-    general_limiter = RateLimiter(max_attempts=120, window_seconds=60)
+    general_limiter = RateLimiter(max_attempts=360, window_seconds=60)
     limiter = RateLimiter(max_attempts=15, window_seconds=300)
     reg_limiter = RateLimiter(max_attempts=3, window_seconds=3600)
     req_slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
@@ -535,13 +536,23 @@ def make_handler(
             if trust_proxy and (self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https":
                 self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
+        def _is_static_shell_get(self) -> bool:
+            if getattr(self, "command", "") != "GET":
+                return False
+            p = (urlparse(self.path).path or "/")
+            if p.startswith("/m/"):
+                return True
+            return p in ("/", "/index.html", "/app.js", "/styles.css", "/manifest.webmanifest", "/favicon.ico", "/favicon.svg", "/apple-touch-icon.png", "/robots.txt")
+
         def _preflight_guard(self, is_auth_endpoint: bool = False) -> bool:
             """Check concurrency slot, temp flood block, and global per-IP rate limit."""
             ip = self._client_ip()
             if general_limiter.is_blocked(f"flood:{ip}"):
                 self._send_error("Temporarily blocked due to abusive request volume.", 429, {"retry_after": 60})
                 return False
-            allowed, newly_blocked = general_limiter.allow(f"ip:{ip}", auto_block_strikes=10, block_seconds=900)
+            if self._is_static_shell_get():
+                return True
+            allowed, newly_blocked = general_limiter.allow(f"ip:{ip}", auto_block_strikes=25, block_seconds=900)
             if not allowed:
                 if newly_blocked:
                     general_limiter.block(f"flood:{ip}", 900)

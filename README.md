@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v6.0.13`)
+# LifeLedger Sync Server (`v6.0.14`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.0.13` *(bundles Mobile PWA `v8.2.11` at `/m/`)*  
+**Current Version:** `v6.0.14` *(bundles Mobile PWA `v8.2.11` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.11`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.0.13` (Current)** — Bundled Mobile PWA `v8.2.11` (Social **Approve All / Decline All** + **Running Social** pending approvals + opt-in **Auto-Approve Incoming Matches**, off by default).
+- **`v6.0.14` (Current)** — Fixed false-positive sync rate-limit lockouts during Mobile PWA reloads & photo uploads (exempt static `/m/*` GET shell assets from API quota, raise `general_limiter` to `360/min` & `auto_block_strikes` to `25`, make Admin **Clear Rate Limits** reset `_hits` immediately).
+- **`v6.0.13`** — Bundled Mobile PWA `v8.2.11` (Social **Approve All / Decline All** + **Running Social** pending approvals + opt-in **Auto-Approve Incoming Matches**, off by default).
 - **`v6.0.12`** — Bundled Mobile PWA `v8.2.10` (opt-in Disc Golf Flight Path & Range Helper, off by default, Turn → Fade arc + range + throw style mirroring + stability override).
 - **`v6.0.11`** — Bundled Mobile PWA `v8.2.9` (Schema `v31`, optional/blank Disc Golf flight numbers & weight).
 - **`v6.0.10`** — Bundled Mobile PWA `v8.2.8` (fixes negative number entry on iOS/Mobile for Disc Golf Turn/Fade/Stability, Account Balance, and Starting Checking with `±` toggle buttons).
