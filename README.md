@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v6.0.10`)
+# LifeLedger Sync Server (`v6.0.11`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.0.10` *(bundles Mobile PWA `v8.2.8` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.8`)
+**Current Version:** `v6.0.11` *(bundles Mobile PWA `v8.2.9` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.9`)
 
 ---
 
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.0.10` (Current)** — Bundled Mobile PWA `v8.2.8` (fixes negative number entry on iOS/Mobile for Disc Golf Turn/Fade/Stability, Account Balance, and Starting Checking with `±` toggle buttons).
+- **`v6.0.11` (Current)** — Bundled Mobile PWA `v8.2.9` (Schema `v31`, optional/blank Disc Golf flight numbers & weight).
+- **`v6.0.10`** — Bundled Mobile PWA `v8.2.8` (fixes negative number entry on iOS/Mobile for Disc Golf Turn/Fade/Stability, Account Balance, and Starting Checking with `±` toggle buttons).
 - **`v6.0.9`** — Bundled Mobile PWA `v8.2.7` (universal typo-tolerant in-page search bars across Disc Golf My Bag/Rounds/Courses/People, Running, Accounts, Bills, Goals, Meds, School, Work, Vehicles, etc.).
 - **`v6.0.8`** — Bundled Mobile PWA `v8.2.6` (ranked typo-tolerant search across Settings & More, `Simple / Basic / Advanced / Analyst` mode search entry + always-visible selector in Module Presets).
 - **`v6.0.7`** — Fixed Mobile PWA infinite update loop (`no-store` for `index.html`/`sw.js`/`pwa_version.json`, bundled `PWA_VERSION = "8.2.5"`, SW unregister + cache-bust reload).

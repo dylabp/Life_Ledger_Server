@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.11",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.11 — Bundle Mobile PWA v8.2.9 (Optional / Blank Disc Golf Flight #s & Weight, Schema v31)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.9`** paired with `Finance_manager v8.2.9` (Schema `v31`): allows discs with blank/partial flight numbers and weight (`null` instead of forced `5/4/0/1`), displays unlisted specs cleanly in My Bag, and skips unlisted discs from stability/speed charts.",
+        ],
+    },
+    {
         "version": "6.0.10",
         "date": "2026-12-25",
         "channel": "release",

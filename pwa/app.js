@@ -10,8 +10,8 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.8";
-  const LOCAL_SCHEMA_VERSION = 30;
+  const PWA_VERSION = "8.2.9";
+  const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -6433,6 +6433,7 @@
     umbrella: "Umbrella",
     stool: "Stool / Seat",
     accessory: "Other Accessory",
+    disc: "Disc (Unlisted)",
   };
   function normalizeDiscCat(raw) {
     const v = String(raw || "").trim().toLowerCase().replace(/&/g, "and").replace(/[\s-]+/g, "_").replace(/_+/g, "_");
@@ -6451,8 +6452,10 @@
     if (v === "gear" || v === "other_accessory") return "accessory";
     return "";
   }
-  function autoDiscCategory(speed, glide = 4, turn = 0, fade = 1) {
-    const sp = speed === "" || speed == null ? 5 : Number(speed);
+  function autoDiscCategory(speed, glide = null, turn = null, fade = null) {
+    if (speed === "" || speed == null) return "disc";
+    const sp = Number(speed);
+    if (!Number.isFinite(sp)) return "disc";
     const gl = glide === "" || glide == null ? 4 : Number(glide);
     const fd = fade === "" || fade == null ? 1 : Number(fade);
     if (sp >= 9) return "distance_driver";
@@ -6486,15 +6489,15 @@
         </div>
         <div class="m-field" id="mdisc-flight-wrap">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
-            <label style="margin:0">Flight Numbers</label>
+            <label style="margin:0">Flight Numbers <span class="m-muted" style="font-weight:400">(optional)</span></label>
             <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;margin:0"><input type="checkbox" id="mdisc-has-5th" ${initHas5th ? "checked" : ""} /> 5th # (Stability)</label>
           </div>
           <div id="mdisc-flight-grid" style="display:grid;grid-template-columns:repeat(${initHas5th ? 5 : 4},minmax(0,1fr));gap:6px">
-            <div class="m-field"><label style="font-size:10px;text-align:center">Spd</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="speed" value="${esc(existing && existing.speed != null ? existing.speed : 5)}" aria-label="Speed" style="padding:10px 4px;text-align:center" /></div>
-            <div class="m-field"><label style="font-size:10px;text-align:center">Gld</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="glide" value="${esc(existing && existing.glide != null ? existing.glide : 4)}" aria-label="Glide" style="padding:10px 4px;text-align:center" /></div>
-            <div class="m-field"><label style="font-size:10px;text-align:center">Trn</label><input class="m-input" type="text" inputmode="text" name="turn" value="${esc(existing && existing.turn != null ? existing.turn : 0)}" aria-label="Turn" placeholder="-1" style="padding:10px 4px;text-align:center" /><button type="button" class="m-sign-btn sm" data-m-sign-tog="1" title="Toggle negative sign" aria-label="Toggle Turn sign">±</button></div>
-            <div class="m-field"><label style="font-size:10px;text-align:center">Fde</label><input class="m-input" type="text" inputmode="text" name="fade" value="${esc(existing && existing.fade != null ? existing.fade : 1)}" aria-label="Fade" placeholder="2" style="padding:10px 4px;text-align:center" /><button type="button" class="m-sign-btn sm" data-m-sign-tog="1" title="Toggle negative sign" aria-label="Toggle Fade sign">±</button></div>
-            <div class="m-field ${initHas5th ? "" : "hidden"}" id="mdisc-5th-wrap"><label style="font-size:10px;text-align:center">Stb</label><input class="m-input" type="text" inputmode="text" name="stability_num" value="${esc(initHas5th ? existing.stability_num : "")}" placeholder="-0.5" aria-label="Stability" style="padding:10px 4px;text-align:center" /><button type="button" class="m-sign-btn sm" data-m-sign-tog="1" title="Toggle negative sign" aria-label="Toggle Stability sign">±</button></div>
+            <div class="m-field"><label style="font-size:10px;text-align:center">Spd</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="speed" value="${esc(existing && existing.speed != null ? existing.speed : "")}" placeholder="—" aria-label="Speed" style="padding:10px 4px;text-align:center" /></div>
+            <div class="m-field"><label style="font-size:10px;text-align:center">Gld</label><input class="m-input" type="number" step="0.5" inputmode="decimal" name="glide" value="${esc(existing && existing.glide != null ? existing.glide : "")}" placeholder="—" aria-label="Glide" style="padding:10px 4px;text-align:center" /></div>
+            <div class="m-field"><label style="font-size:10px;text-align:center">Trn</label><input class="m-input" type="text" inputmode="text" name="turn" value="${esc(existing && existing.turn != null ? existing.turn : "")}" aria-label="Turn" placeholder="—" style="padding:10px 4px;text-align:center" /><button type="button" class="m-sign-btn sm" data-m-sign-tog="1" title="Toggle negative sign" aria-label="Toggle Turn sign">±</button></div>
+            <div class="m-field"><label style="font-size:10px;text-align:center">Fde</label><input class="m-input" type="text" inputmode="text" name="fade" value="${esc(existing && existing.fade != null ? existing.fade : "")}" aria-label="Fade" placeholder="—" style="padding:10px 4px;text-align:center" /><button type="button" class="m-sign-btn sm" data-m-sign-tog="1" title="Toggle negative sign" aria-label="Toggle Fade sign">±</button></div>
+            <div class="m-field ${initHas5th ? "" : "hidden"}" id="mdisc-5th-wrap"><label style="font-size:10px;text-align:center">Stb</label><input class="m-input" type="text" inputmode="text" name="stability_num" value="${esc(initHas5th ? existing.stability_num : "")}" placeholder="—" aria-label="Stability" style="padding:10px 4px;text-align:center" /><button type="button" class="m-sign-btn sm" data-m-sign-tog="1" title="Toggle negative sign" aria-label="Toggle Stability sign">±</button></div>
           </div>
         </div>
         <div class="m-grid-2">
@@ -6551,10 +6554,10 @@
         const n = parseFloat(s);
         return Number.isFinite(n) ? n : fallback;
       };
-      const spV = parseSigned(f.speed.value, 5);
-      const glV = parseSigned(f.glide.value, 4);
-      const tnV = parseSigned(f.turn.value, 0);
-      const fdV = parseSigned(f.fade.value, 1);
+      const spV = parseSigned(f.speed.value, null);
+      const glV = parseSigned(f.glide.value, null);
+      const tnV = parseSigned(f.turn.value, null);
+      const fdV = parseSigned(f.fade.value, null);
       const snV = mHas5th && mHas5th.checked && f.stability_num && String(f.stability_num.value).trim() !== "" ? parseSigned(f.stability_num.value, null) : null;
       const catOv = normalizeDiscCat(f.category_override.value);
       const effCat = catOv || autoDiscCategory(spV, glV, tnV, fdV);
@@ -12710,10 +12713,14 @@
       const stab = { Overstable: 0, Neutral: 0, Understable: 0 };
       const spd = { "1–4 Putt/App": 0, "5–6 Mid": 0, "7–9 Fairway": 0, "10+ Dist": 0 };
       inBag.forEach((d) => {
-        const net = Number(d.turn || 0) + Number(d.fade || 0);
-        if (net >= 2) stab.Overstable++; else if (net <= -1) stab.Understable++; else stab.Neutral++;
-        const sp = Number(d.speed || 5);
-        if (sp <= 4) spd["1–4 Putt/App"]++; else if (sp <= 6) spd["5–6 Mid"]++; else if (sp <= 9) spd["7–9 Fairway"]++; else spd["10+ Dist"]++;
+        if (d.turn != null && d.turn !== "" || d.fade != null && d.fade !== "") {
+          const net = Number(d.turn || 0) + Number(d.fade || 0);
+          if (net >= 2) stab.Overstable++; else if (net <= -1) stab.Understable++; else stab.Neutral++;
+        }
+        if (d.speed != null && d.speed !== "") {
+          const sp = Number(d.speed);
+          if (sp <= 4) spd["1–4 Putt/App"]++; else if (sp <= 6) spd["5–6 Mid"]++; else if (sp <= 9) spd["7–9 Fairway"]++; else spd["10+ Dist"]++;
+        }
       });
       return `${headerStrip}
         ${adv && dgCfg.show_stability !== false && inBag.length ? `
@@ -12734,7 +12741,7 @@
               ${d.photo_data && String(d.photo_data).startsWith("data:image/") ? `<img src="${esc(d.photo_data)}" alt="${esc(d.name || "Disc")}" style="width:42px;height:42px;object-fit:cover;border-radius:8px;border:1px solid var(--border-subtle);flex-shrink:0" />` : ""}
               <div class="m-row-main">
                 <div class="m-row-title">${esc(d.name || d.mold || "Disc")}${d.brand ? ` <span class="m-muted" style="font-size:11px">(${esc(d.brand)})</span>` : ""}</div>
-                <div class="m-row-sub">${DISC_CAT_GEAR.includes(normalizeDiscCat(d.category_override)) ? `${normalizeDiscCat(d.category_override) === "mini_marker" ? "📍 Spot Marker" : "🎒 Bag Gear"}${d.price ? ` • $${Number(d.price).toFixed(2)}` : ""}` : `${esc(d.plastic || "")}${dgCfg.show_flight !== false && d.speed != null ? ` • ${d.speed}/${d.glide}/${d.turn}/${d.fade}${d.stability_num != null && d.stability_num !== "" ? `/${d.stability_num}` : ""}` : ""}${d.weight_g ? ` • ${d.weight_g}g` : ""}${d.aces ? ` • ${d.aces} ace` : ""}`}</div>
+                <div class="m-row-sub">${DISC_CAT_GEAR.includes(normalizeDiscCat(d.category_override)) ? `${normalizeDiscCat(d.category_override) === "mini_marker" ? "📍 Spot Marker" : "🎒 Bag Gear"}${d.price ? ` • $${Number(d.price).toFixed(2)}` : ""}` : [esc(d.plastic || ""), dgCfg.show_flight !== false && [d.speed, d.glide, d.turn, d.fade].some((v) => v != null && v !== "") ? `${d.speed ?? "—"}/${d.glide ?? "—"}/${d.turn ?? "—"}/${d.fade ?? "—"}${d.stability_num != null && d.stability_num !== "" ? `/${d.stability_num}` : ""}` : "", d.weight_g ? `${d.weight_g}g` : "", d.aces ? `${d.aces} ace` : ""].filter(Boolean).join(" • ") || "Unlisted specs"}</div>
               </div>
               <span class="m-pill ${(d.status || "in_bag") === "in_bag" ? "green" : "neutral"}">${esc((DISC_CAT_LABELS[normalizeDiscCat(d.category_override) || autoDiscCategory(d.speed, d.glide, d.turn, d.fade)] || d.category || d.disc_type || "disc").replace(/_/g, " "))}${normalizeDiscCat(d.category_override) ? " *" : ""}</span>
             </div>`).join("") : `<div class="m-muted" style="font-size:13px">No discs in bag yet — tap + Disc!</div>`}
