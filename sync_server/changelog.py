@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.88",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.88 — Bundle Mobile PWA v8.2.87 (Auto-Pay Loan # Match & Reminder Clear)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.87 paired with Desktop v8.2.87 (auto-upgrade Checking to Credit Card/Loan transfers as payments, optional Auto-Pay / Loan # match codes like 0220, and automatic clearing/advancing of matching payment reminders and auto-pays).",
+        ],
+    },
+    {
         "version": "6.0.87",
         "date": "2026-12-26",
         "channel": "release",

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.86";
+  const PWA_VERSION = "8.2.87";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2844,10 +2844,148 @@
         }
         a.t.is_transfer = 1; a.t.linked_transaction_id = b.t.id;
         b.t.is_transfer = 1; b.t.linked_transaction_id = a.t.id;
+        _upgradeMobileTransferPair(a.t, b.t, accTypeById);
         paired.add(idA); paired.add(chosen); pairs += 1;
       }
     }
     return pairs;
+  }
+  function _parseMobilePaymentCodes(acc) {
+    const raw = String((acc && acc.payment_match_code) || "").trim();
+    if (!raw) return [];
+    const out = [];
+    for (const part of raw.replace(/[;|]/g, ",").split(",")) {
+      const code = part.trim().toUpperCase().replace(/\s+/g, " ");
+      if (code.length >= 3 && !out.includes(code)) out.push(code);
+    }
+    return out;
+  }
+  function _upgradeMobileTransferPair(t1, t2, accTypeById) {
+    if (!t1 || !t2) return false;
+    const a1 = Number(t1.account_id || 0), a2 = Number(t2.account_id || 0);
+    if (!a1 || !a2 || a1 === a2) return false;
+    const l1 = LIABILITY_TYPES.has(String(accTypeById[a1] || "").toLowerCase());
+    const l2 = LIABILITY_TYPES.has(String(accTypeById[a2] || "").toLowerCase());
+    if (l1 === l2) return false;
+    const funding = l1 ? t2 : t1;
+    const liab = l1 ? t1 : t2;
+    if (Number(funding.manual_override || 0) === 1) return false;
+    const liabAid = Number(liab.account_id);
+    if (Number(funding.to_account_id || 0) === liabAid && String(funding.type || "").toLowerCase() === "payment") return false;
+    funding.type = "payment";
+    funding.to_account_id = liabAid;
+    const catL = String(funding.category || "").trim().toLowerCase();
+    if (!catL || ["other", "uncategorized", "transfer", "general"].includes(catL)) {
+      funding.category = String(accTypeById[liabAid] || "").toLowerCase() === "credit_card" ? "Credit Card Payment" : "Debt & Loan Payment";
+    }
+    if (["income", "deposit", "refund"].includes(String(liab.type || "").toLowerCase()) && Number(liab.manual_override || 0) === 0) {
+      liab.type = "payment";
+    }
+    return true;
+  }
+  function reconcileMobilePaymentReminders() {
+    const accs = tbl("accounts");
+    const txs = tbl("transactions");
+    const rems = tbl("reminders");
+    const subs = tbl("subscriptions");
+    const accTypeById = {};
+    for (const a of accs) accTypeById[Number(a.id)] = String(a.type || "").toLowerCase();
+    // 1) Retroactively upgrade existing Checking <-> Card/Loan transfer pairs into recognized payments
+    let upgraded = 0;
+    const seenPairs = new Set();
+    const txById = new Map();
+    for (const t of txs) txById.set(String(t.id), t);
+    for (const t of txs) {
+      if (Number(t.is_transfer || 0) === 1 && t.linked_transaction_id != null) {
+        const ot = txById.get(String(t.linked_transaction_id));
+        if (!ot) continue;
+        const k = [String(t.id), String(ot.id)].sort().join(":");
+        if (seenPairs.has(k)) continue;
+        seenPairs.add(k);
+        if (_upgradeMobileTransferPair(t, ot, accTypeById)) upgraded++;
+      }
+    }
+    // 2) Clear open payment reminders & advance matching auto-pay subscriptions for paid liabilities
+    const td = todayISO();
+    const cutIso = new Date(Date.now() - 25 * 86400000).toISOString().slice(0, 10);
+    const futureIso = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const payKw = ["pay", "payment", "due", "bill", "autopay", "auto-pay", "auto pay", "min ", "minimum", "statement"];
+    let cleared = 0;
+    for (const acc of accs) {
+      if (Number(acc.is_active ?? 1) === 0 || !LIABILITY_TYPES.has(String(acc.type || "").toLowerCase())) continue;
+      const aid = Number(acc.id);
+      const codes = _parseMobilePaymentCodes(acc).map((c) => c.toLowerCase());
+      const mask = String(acc.mask || acc.last_four || "").trim().toLowerCase();
+      if (mask.length >= 4) codes.push(mask);
+      const nmLow = String(acc.name || "").trim().toLowerCase();
+      const paidTx = txs.find((t) => {
+        const d = String(t.date || "").slice(0, 10);
+        if (d < cutIso || d > td) return false;
+        const src = Number(t.account_id || 0);
+        const dst = Number(t.to_account_id || 0);
+        const typ = String(t.type || "").toLowerCase();
+        const ot = t.linked_transaction_id != null ? txById.get(String(t.linked_transaction_id)) : null;
+        if (dst === aid) return true;
+        if (ot && Number(ot.account_id || 0) === aid) return true;
+        if (src === aid && (typ === "payment" || typ === "refund" || Number(t.is_transfer || 0) === 1)) return true;
+        if (codes.length && src !== aid && !LIABILITY_TYPES.has(String(accTypeById[src] || "").toLowerCase())) {
+          const hay = `${t.description || ""} ${t.merchant || ""}`.toLowerCase();
+          if (codes.some((c) => hay.includes(c))) return true;
+        }
+        return false;
+      });
+      if (!paidTx) continue;
+      const pDate = String(paidTx.date || td).slice(0, 10);
+      const pAmt = Math.abs(Number(paidTx.amount || 0)).toFixed(2);
+      // Clear open reminders referencing this account/code + a payment keyword
+      for (const rem of rems) {
+        if (Number(rem.is_completed || 0) === 1) continue;
+        const rDue = String(rem.due_date || "").slice(0, 10);
+        if (rDue && rDue > futureIso) continue;
+        const curN = String(rem.notes || "");
+        if (curN.includes("Auto-cleared: matched payment") && curN.includes(pDate)) continue;
+        const hay = `${rem.title || ""} ${curN}`.toLowerCase();
+        if (!payKw.some((pk) => hay.includes(pk))) continue;
+        const accHit = (nmLow.length >= 4 && hay.includes(nmLow)) || codes.some((c) => hay.includes(c));
+        if (!accHit) continue;
+        const noteLine = `Auto-cleared: matched payment $${pAmt} on ${pDate} (${acc.name})`;
+        rem.notes = curN ? `${curN}\n${noteLine}` : noteLine;
+        if (String(rem.repeat_rule || "").toLowerCase() === "monthly" && rDue.length >= 10) {
+          const dtObj = new Date(rDue + "T12:00:00");
+          const dd = Number(acc.due_day) || dtObj.getDate();
+          const ny = dtObj.getMonth() === 11 ? dtObj.getFullYear() + 1 : dtObj.getFullYear();
+          const nm = (dtObj.getMonth() + 1) % 12;
+          const maxD = new Date(ny, nm + 1, 0).getDate();
+          rem.due_date = `${ny}-${String(nm + 1).padStart(2, "0")}-${String(Math.min(dd, maxD)).padStart(2, "0")}`;
+        } else {
+          rem.is_completed = 1;
+          rem.completed_at = new Date().toISOString();
+        }
+        cleared++;
+      }
+      // Advance matching active subscriptions/auto-pays due within 30 days
+      for (const sb of subs) {
+        if ((sb.status || "active") !== "active" || Number(sb.active ?? 1) === 0) continue;
+        const sDue = String(sb.next_due_date || "").slice(0, 10);
+        if (!sDue || sDue > futureIso || sDue < cutIso) continue;
+        if (String(sb.early_paid_for_due || "").slice(0, 10) === sDue) continue;
+        const sName = String(sb.name || "").toLowerCase();
+        const sLinked = sb.account_id != null && Number(sb.account_id) === aid;
+        const sHit = sLinked || (nmLow.length >= 4 && sName.includes(nmLow)) || codes.some((c) => sName.includes(c));
+        if (!sHit) continue;
+        const dd = Number(sb.due_day || acc.due_day) || Number(sDue.slice(8, 10)) || 1;
+        const dtObj = new Date(sDue + "T12:00:00");
+        const ny = dtObj.getMonth() === 11 ? dtObj.getFullYear() + 1 : dtObj.getFullYear();
+        const nm = (dtObj.getMonth() + 1) % 12;
+        const maxD = new Date(ny, nm + 1, 0).getDate();
+        sb.early_paid_date = pDate;
+        sb.early_paid_for_due = sDue;
+        sb.last_charged_date = pDate;
+        sb.next_due_date = `${ny}-${String(nm + 1).padStart(2, "0")}-${String(Math.min(dd, maxD)).padStart(2, "0")}`;
+        cleared++;
+      }
+    }
+    return upgraded + cleared;
   }
   function unlinkMobileTransfer(txId) {
     const txs = tbl("transactions");
@@ -3730,64 +3868,80 @@
   ];
 
   function matchMobileLoanPayments(requireEnabled = true) {
-    if (requireEnabled && readPref("exp_auto_loan_payment_enabled", "0") !== "1") return 0;
+    const allowGeneric = !requireEnabled || readPref("exp_auto_loan_payment_enabled", "0") === "1";
     const liabTypes = new Set(["credit_card", "pay_in_4", "student_loan", "car_loan", "auto_loan", "loan", "mortgage", "debt", "personal_loan"]);
     const kwList = ["LOAN", "AUTO", "CAR ", "VEHICLE", "FINANCE", "PAYMENT", "AUTOPAY", "ONLINE PMT", "PMT", "MORTGAGE", "STUDENT", "AFFIRM", "KLARNA", "AFTERPAY"];
     const accs = tbl("accounts");
     const accTypeById = {};
     for (const a of accs) accTypeById[Number(a.id)] = String(a.type || "").toLowerCase();
     const tdNow = todayISO();
-    const loans = accs.filter((a) => {
-      if (!liabTypes.has(String(a.type || "").toLowerCase())) return false;
-      if (Number(a.is_active ?? 1) === 0 || Number(a.monthly_payment || 0) <= 0) return false;
+    const allLiab = accs.filter((a) => liabTypes.has(String(a.type || "").toLowerCase()) && Number(a.is_active ?? 1) !== 0);
+    const codeLoans = allLiab.filter((a) => _parseMobilePaymentCodes(a).length > 0);
+    if (!allowGeneric && !codeLoans.length) return 0;
+    const loans = allLiab.filter((a) => {
+      if (Number(a.monthly_payment || 0) <= 0) return false;
       const psd = String(a.payment_start_date || "").trim();
       if (Number(a.is_deferred || 0) === 1 || (psd && psd > tdNow)) return false;
       return true;
     });
-    if (!loans.length) return 0;
+    if (!loans.length && !codeLoans.length) return 0;
     const txs = tbl("transactions");
     const genericCats = new Set(["", "other", "uncategorized", "transfer", "general"]);
     let count = 0;
     for (const tx of txs) {
-      if (Number(tx.is_transfer || 0) === 1 || tx.linked_transaction_id || tx.to_account_id) continue;
+      if (tx.linked_transaction_id || tx.to_account_id) continue;
       if (Number(tx.manual_override || 0) === 1) continue;
       const tp = String(tx.type || "").toLowerCase();
-      if (tp !== "expense" && tp !== "payment") continue;
+      if (tp !== "expense" && tp !== "payment" && tp !== "withdrawal") continue;
       const amt = Math.abs(Number(tx.amount || 0));
       if (amt < 0.01) continue;
       const aid = Number(tx.account_id || 0);
       const hay = `${tx.description || ""} ${tx.merchant || ""} ${tx.category || ""}`.toUpperCase();
-      const cands = [];
-      for (const ln of loans) {
-        if (Number(ln.id) === aid) continue;
-        const mp = Number(ln.monthly_payment || 0);
-        if (Math.abs(amt - mp) > Math.max(0.05, mp * 0.005)) continue;
-        let score = 0;
-        for (const kw of kwList) if (hay.includes(kw)) score += 1;
-        for (const src of [ln.name || "", ln.institution || ""]) {
-          for (const w of String(src).toUpperCase().split(/[\s_-]+/)) {
-            if (w.length >= 3 && !["THE", "AND", "FOR", "LOAN", "BANK", "CARD", "AUTO"].includes(w) && hay.includes(w)) score += 3;
+      let chosen = null;
+      // Pass 1: Explicit Loan # / Payment Match Code (e.g. '0220' -> 'Loan 0220') always runs, even for variable amounts
+      if (!liabTypes.has(accTypeById[aid] || "")) {
+        const hits = [];
+        for (const ln of codeLoans) {
+          if (Number(ln.id) === aid) continue;
+          for (const code of _parseMobilePaymentCodes(ln)) {
+            if (hay.includes(code)) { hits.push({ len: code.length, loan: ln }); break; }
           }
         }
-        cands.push({ loan: ln, score });
-      }
-      if (!cands.length) continue;
-      let chosen = null;
-      if (cands.length === 1) {
-        const lType = String(cands[0].loan.type || "").toLowerCase();
-        if (lType === "credit_card") {
-          if (cands[0].score > 0) chosen = cands[0].loan;
-        } else if (cands[0].score > 0) {
-          chosen = cands[0].loan;
+        if (hits.length) {
+          hits.sort((x, y) => y.len - x.len);
+          const best = hits.filter((h) => h.len === hits[0].len);
+          if (best.length === 1) chosen = best[0].loan;
         }
-      } else {
-        cands.sort((a, b) => b.score - a.score);
-        if (cands[0].score > 0 && cands[0].score > cands[1].score) chosen = cands[0].loan;
+      }
+      // Pass 2: Standard monthly_payment heuristic
+      if (!chosen && allowGeneric && loans.length) {
+        const cands = [];
+        for (const ln of loans) {
+          if (Number(ln.id) === aid) continue;
+          const mp = Number(ln.monthly_payment || 0);
+          if (Math.abs(amt - mp) > Math.max(0.05, mp * 0.005)) continue;
+          let score = 0;
+          for (const kw of kwList) if (hay.includes(kw)) score += 1;
+          for (const src of [ln.name || "", ln.institution || ""]) {
+            for (const w of String(src).toUpperCase().split(/[\s_-]+/)) {
+              if (w.length >= 3 && !["THE", "AND", "FOR", "LOAN", "BANK", "CARD", "AUTO"].includes(w) && hay.includes(w)) score += 3;
+            }
+          }
+          cands.push({ loan: ln, score });
+        }
+        if (cands.length === 1) {
+          if (cands[0].score > 0) chosen = cands[0].loan;
+        } else if (cands.length > 1) {
+          cands.sort((a, b) => b.score - a.score);
+          if (cands[0].score > 0 && cands[0].score > cands[1].score) chosen = cands[0].loan;
+        }
       }
       if (!chosen) continue;
       tx.type = "payment";
       tx.to_account_id = Number(chosen.id);
-      if (genericCats.has(String(tx.category || "").trim().toLowerCase())) tx.category = "Debt & Loan Payment";
+      if (genericCats.has(String(tx.category || "").trim().toLowerCase())) {
+        tx.category = String(chosen.type || "").toLowerCase() === "credit_card" ? "Credit Card Payment" : "Debt & Loan Payment";
+      }
       const tag = `[Auto-matched payment → ${chosen.name}]`;
       if (!String(tx.notes || "").includes(tag)) tx.notes = `${String(tx.notes || "").trim()} ${tag}`.trim();
       count++;
@@ -4017,8 +4171,9 @@
     saveMobilePlaidEnrs(enrs);
     const matched = touched.length ? matchMobileTransfers(touched) : 0;
     const matchedLoans = matchMobileLoanPayments(true);
-    const protNote = [balancesUpdated ? `${balancesUpdated} live bal` : "", matchedLoans ? `${matchedLoans} loan pmt` : "", skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
-    if (imported || updated || removed || matched || matchedLoans || balancesUpdated) {
+    const clearedRems = reconcileMobilePaymentReminders();
+    const protNote = [balancesUpdated ? `${balancesUpdated} live bal` : "", matchedLoans ? `${matchedLoans} loan pmt` : "", clearedRems ? `${clearedRems} reminder/bill cleared` : "", skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
+    if (imported || updated || removed || matched || matchedLoans || clearedRems || balancesUpdated) {
       await commitLocalEdit(`Plaid Sync: +${imported} new, ${updated} updated, ${removed} removed, ${matched} transfer pair(s)${protNote ? ` • ${protNote}` : ""}`);
     } else if (errs.length) {
       toast(errs[0], true);
@@ -20272,6 +20427,7 @@
         <label class="m-toggle-row" id="m-acc-def-wrap" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="is_deferred" id="m-acc-deferred" ${Number(a.is_deferred || 0) === 1 || (a.payment_start_date && a.payment_start_date > todayISO()) ? "checked" : ""} /><span>⏸ Deferred / In Grace Period</span></label>
         ${existing ? `<div class="m-field" id="m-acc-asof-wrap"><label>Balance As-Of Date (for graph)</label><input class="m-input" type="date" name="balance_as_of_date" value="${todayISO()}" /></div>` : ""}
         <div class="m-field" id="m-acc-due-wrap"><label>Due Day (1–31)</label><input class="m-input" type="number" min="1" max="31" name="due_day" value="${esc(a.due_day ?? "")}" /></div>
+        <div class="m-field" id="m-acc-pmc-wrap"><label>Auto-Pay / Loan # Match Code(s) (optional)</label><input class="m-input" name="payment_match_code" value="${esc(a.payment_match_code || "")}" maxlength="160" placeholder="e.g. 0220, Loan 0220" /></div>
         <div class="m-field" id="m-acc-ndue-wrap"><label>Next Due Date (Pay in 4)</label><input class="m-input" type="date" name="next_due_date" value="${esc(a.next_due_date || "")}" /></div>
         <div class="m-grid-2" id="m-acc-instm-wrap">
           <div class="m-field"><label>Installments Paid</label><input class="m-input" type="number" name="installments_paid" value="${esc(a.installments_paid ?? "")}" placeholder="0" /></div>
@@ -20311,6 +20467,7 @@
       tog("m-acc-def-wrap", devAll || isLoan);
       tog("m-acc-asof-wrap", devAll || Boolean(existing && (isLoan || adv)));
       tog("m-acc-due-wrap", devAll || isCC || isLoan);
+      tog("m-acc-pmc-wrap", devAll || isCC || isLoan || isP4);
       tog("m-acc-ndue-wrap", devAll || isP4);
       tog("m-acc-instm-wrap", devAll || isP4);
       tog("m-acc-tgt-wrap", devAll || isSav);
@@ -20356,6 +20513,7 @@
       if (devAll || vis("m-acc-def-wrap")) obj.is_deferred = f.is_deferred && f.is_deferred.checked ? 1 : 0;
       else if (obj.payment_start_date && obj.payment_start_date > todayISO()) obj.is_deferred = 1;
       if (devAll || vis("m-acc-due-wrap")) obj.due_day = intOrNull(f.due_day);
+      if (devAll || vis("m-acc-pmc-wrap")) obj.payment_match_code = (f.payment_match_code && f.payment_match_code.value || "").trim().slice(0, 160);
       if (devAll || vis("m-acc-ndue-wrap")) obj.next_due_date = f.next_due_date.value || null;
       if (devAll || vis("m-acc-instm-wrap")) {
         obj.installments_paid = intOrNull(f.installments_paid);
