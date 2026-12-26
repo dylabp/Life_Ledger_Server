@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.59";
+  const PWA_VERSION = "8.2.60";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -21577,7 +21577,7 @@
         ${shifts.slice(0, 8).map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.role || s.title || "Shift")}</div><div class="m-row-sub">${esc(s.shift_date || s.date || "")} • ${esc(s.hours || 0)}h</div></div><strong>${s.hourly_rate ? money(Number(s.hours || 0) * Number(s.hourly_rate)) : ""}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shifts logged yet.</div>`}
       </div>
       <div class="m-card">
-        <div class="m-card-title"><span>🚗 Gig Work (${spark.length})</span><div style="display:flex;gap:6px"><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-more-sub="gig_work">Presets</button><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-mw-add-spark">+ Log</button></div></div>
+        <div class="m-card-title"><span>🚗 Gig Work (${spark.length})</span><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-mw-scan-spark">↻ Scan Deposits</button><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-more-sub="gig_work">Presets</button><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-mw-add-spark">+ Log</button></div></div>
         ${(() => {
           const pMap = Object.fromEntries(getMobileGigPlatforms().map((p) => [p.id, p]));
           return spark.slice(0, 8).map((e) => {
@@ -22102,6 +22102,81 @@
       if (target.closest("#btn-mw-add-shift")) {
         openSheet(`<h3>+ Work Shift</h3><form id="mw-sh-f" style="display:flex;flex-direction:column;gap:9px"><input class="m-input" name="role" required placeholder="Role / Job" /><input class="m-input" type="date" name="shift_date" value="${todayISO()}" /><div class="m-grid-2"><input class="m-input" type="number" step="0.25" name="hours" required placeholder="Hours" /><input class="m-input" type="number" step="0.01" name="hourly_rate" placeholder="$/hr" /></div><button type="submit" class="m-btn primary">Save Shift</button></form>`);
         document.getElementById("mw-sh-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("work_shifts"); arr.push({ id: nextId(arr), role: f.role.value.trim(), shift_date: f.shift_date.value, hours: Number(f.hours.value || 0), hourly_rate: Number(f.hourly_rate.value || 0) }); closeSheet(); await commitLocalEdit("Shift saved 💼"); };
+        return;
+      }
+      if (target.closest("#btn-mw-scan-spark")) {
+        const enabledPlats = getMobileGigPlatforms().filter((p) => p.enabled);
+        if (!enabledPlats.length) { toast("Enable a gig platform in Presets first.", true); return; }
+        const enabledIds = new Set(enabledPlats.map((p) => p.id));
+        const accMap = new Map(tbl("accounts").map((a) => [Number(a.id), a]));
+        const spArr = ensureTable("spark_entries");
+        const seenTx = new Set();
+        spArr.forEach((e) => {
+          if (e.synced_transaction_id != null) seenTx.add(Number(e.synced_transaction_id));
+          String(e.notes || "").replace(/tx#(\d+)/g, (_, id) => { seenTx.add(Number(id)); return ""; });
+        });
+        const kwMap = [
+          ["uber_eats", ["uber eats", "ubereats"]],
+          ["doordash", ["doordash", "door dash", "dasher"]],
+          ["instacart", ["instacart", "maplebear"]],
+          ["amazon_flex", ["amazon flex", "amzn flex"]],
+          ["grubhub", ["grubhub", "grub hub"]],
+          ["shipt", ["shipt"]],
+          ["lyft", ["lyft"]],
+          ["uber", ["uber"]],
+          ["spark", ["walmart spark", "delivery drivers", "ddi ", "onepay", "one pay", "one finance", "branch", "spark"]],
+        ];
+        let added = 0, total = 0;
+        tbl("transactions").forEach((t) => {
+          const tid = Number(t.id);
+          if (seenTx.has(tid) || t.to_account_id != null) return;
+          const typ = String(t.type || "").toLowerCase();
+          if (typ !== "income" && typ !== "deposit") return;
+          if (["spark", "paystub"].includes(String(t.source || "").toLowerCase())) return;
+          const amt = Math.round(Math.abs(Number(t.amount || 0)) * 100) / 100;
+          if (amt <= 0) return;
+          const acc = t.account_id != null ? accMap.get(Number(t.account_id)) : null;
+          if (acc && ["credit_card", "car_loan", "student_loan", "loan", "pay_in_4", "mortgage"].includes(String(acc.type || "").toLowerCase())) return;
+          const hay = `${t.merchant || ""} ${t.description || ""} ${t.notes || ""}`.toLowerCase();
+          if (["interest paid", "interest earned", "dividend", "tax refund", "irs treas", "cashback", "cash back"].some((k) => hay.includes(k))) return;
+          let matchedPid = null;
+          for (const [pid, kws] of kwMap) {
+            if (enabledIds.has(pid) && kws.some((k) => hay.includes(k))) { matchedPid = pid; break; }
+          }
+          const accHay = acc ? `${acc.name || ""} ${acc.institution || ""}`.toLowerCase() : "";
+          const isOnepayAcc = ["onepay", "one pay", "one finance", "spark", "branch"].some((k) => accHay.includes(k));
+          if (!matchedPid && enabledIds.has("spark") && isOnepayAcc && ["direct deposit", "ach deposit", "ach credit", "instant pay", "deposit", "payout", "walmart"].some((k) => hay.includes(k))) {
+            matchedPid = "spark";
+          }
+          if (!matchedPid) return;
+          const dStr = String(t.date || todayISO()).slice(0, 10);
+          spArr.push({
+            id: nextId(spArr),
+            platform: matchedPid,
+            week_start: dStr,
+            week_end: dStr,
+            base_pay: amt,
+            tips: 0,
+            incentives: 0,
+            mileage: 0,
+            hours_worked: 0,
+            trips_count: 0,
+            gas_expense: 0,
+            other_expenses: 0,
+            deposit_account_id: t.account_id || null,
+            synced_transaction_id: tid,
+            notes: `Auto-recognized deposit (tx#${tid}): ${t.merchant || t.description || ""}`,
+            is_demo: 0,
+          });
+          seenTx.add(tid);
+          added++;
+          total += amt;
+        });
+        if (added > 0) {
+          Promise.resolve(commitLocalEdit(`⚡ Logged ${added} Spark/gig deposit(s) (${money(total)})!`)).catch(() => {});
+        } else {
+          toast("No new OnePay / Spark deposits found.");
+        }
         return;
       }
       if (target.closest("#btn-mw-add-spark")) {
