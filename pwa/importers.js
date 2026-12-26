@@ -279,6 +279,31 @@
 
   /* ---------- 2. UDisc CSV Importer ---------- */
 
+  function detectTeamMembers(playerName) {
+    const raw = String(playerName || "").trim();
+    if (!raw) return { members: [], is_cali: false };
+    const caliRe = /\(\s*cali(?:fornia)?\s*\)|\bcali(?:fornia)?\b/i;
+    const isCali = caliRe.test(raw);
+    let cleaned = raw.replace(caliRe, "").replace(/^[\s\-·,]+|[\s\-·,]+$/g, "");
+    const splitRe = /\s*\+\s*|\s+&\s+|\s+\/\s+/;
+    if (cleaned.includes(":") && splitRe.test(cleaned.split(":", 2)[1] || "")) {
+      cleaned = cleaned.split(":").slice(1).join(":").trim();
+    }
+    if (!splitRe.test(cleaned)) return { members: isCali && cleaned ? [cleaned] : [], is_cali: isCali };
+    const bad = new Set(["n/a", "na", "tbd", "none", "?", "-"]);
+    const parts = cleaned.split(splitRe).map((x) => x.trim()).filter((x) => x && x.length >= 2 && !bad.has(x.toLowerCase()));
+    return { members: parts.length >= 2 ? parts : [], is_cali: isCali };
+  }
+
+  function detectRoundFormat(notes = "", layout = "", hasTeam = false) {
+    const blob = `${layout || ""} ${notes || ""}`;
+    if (/\balternate[\s-]*shot\b|\balt[\s-]*shot\b/i.test(blob)) return { round_format: "alternate", is_scramble: 1 };
+    if (/\bworst[\s-]*shot\b/i.test(blob)) return { round_format: "worst_shot", is_scramble: 1 };
+    if (/\bbest[\s-]*score\b/i.test(blob)) return { round_format: "best_score", is_scramble: 1 };
+    if (hasTeam || /\b(scramble|doubles|best[\s-]*shot|triples)\b/i.test(blob)) return { round_format: "scramble", is_scramble: 1 };
+    return { round_format: "singles", is_scramble: 0 };
+  }
+
   function parseUdiscCsv(rawText, existingRoundKeys = new Set()) {
     const allRows = parseCsv(rawText);
     if (allRows.length < 2) throw new Error("UDisc CSV needs a header row and at least one scorecard row.");
@@ -375,8 +400,14 @@
           if (imp >= 9 && imp <= 200) cpar = imp;
         }
         const lastIdx = pairs.length ? pairs[pairs.length - 1][0] : -1;
+        const det = detectTeamMembers(p.player_name);
+        const isTeam = det.members.length >= 2;
         return {
           player_name: p.player_name,
+          is_team: isTeam ? 1 : 0,
+          is_cali: det.is_cali ? 1 : 0,
+          team_members: det.members,
+          team_members_json: JSON.stringify(det.members),
           total_score: tot,
           hole_scores: lastIdx >= 0 ? aligned.slice(0, lastIdx + 1).join(",") : "",
           aces, birdies, pars, bogeys,
@@ -395,6 +426,18 @@
       }
       const firstTot = scores[0].total_score;
       const dupKey = `${grp.date}|${grp.course_name.toLowerCase()}|${grp.layout.toLowerCase()}|${firstTot}`;
+      const notesOut = grp.comments.join(" | ") || "Imported from UDisc CSV (iPhone)";
+      const hasTeam = scores.some((s) => s.is_team || s.is_cali);
+      const fmtInfo = detectRoundFormat(notesOut, grp.layout, hasTeam);
+      const teamMeta = {
+        teams: scores.filter((s) => s.is_team || s.is_cali).map((s) => ({
+          name: s.player_name,
+          members: s.team_members || [],
+          is_cali: Boolean(s.is_cali),
+          is_my_team: false,
+        })),
+        holes: {},
+      };
       rounds.push({
         date: grp.date,
         course_name: grp.course_name,
@@ -402,7 +445,10 @@
         holes_count: effHoles,
         course_par: effPar,
         hole_pars: effParsOut.join(","),
-        notes: grp.comments.join(" | ") || "Imported from UDisc CSV (iPhone)",
+        round_format: fmtInfo.round_format,
+        is_scramble: fmtInfo.is_scramble,
+        team_stats_json: JSON.stringify(teamMeta),
+        notes: notesOut,
         scores,
         is_dup: existingRoundKeys.has(dupKey),
       });
@@ -720,6 +766,8 @@
     cleanMerchantName,
     parseBankCsv,
     parseUdiscCsv,
+    detectTeamMembers,
+    detectRoundFormat,
     parseStrideOrSparkCsv,
     parseGpsRun,
     parseBackupJson,

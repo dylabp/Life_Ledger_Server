@@ -11,7 +11,7 @@
   "use strict";
 
   const PWA_VERSION = "8.0.0";
-  const LOCAL_SCHEMA_VERSION = 29;
+  const LOCAL_SCHEMA_VERSION = 30;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -8426,12 +8426,16 @@
               id: rid, date: rd.date, course_name: rd.course_name, course: rd.course_name,
               layout: rd.layout, holes_count: rd.holes_count, holes: rd.holes_count,
               course_par: rd.course_par, par: rd.course_par, hole_pars: rd.hole_pars,
+              round_format: rd.round_format || "singles",
+              is_scramble: rd.is_scramble ? 1 : 0,
+              team_stats_json: rd.team_stats_json || "{}",
               total_score: meScore ? meScore.total_score : rd.course_par,
               score: meScore ? meScore.total_score : rd.course_par,
               notes: rd.notes, is_demo: 0,
             });
             rd.scores.forEach((sc) => {
-              sArr.push({ id: nextId(sArr), round_id: rid, is_me: sc.player_name === meSel ? 1 : 0, ...sc, notes: "", is_demo: 0 });
+              const isMeHit = sc.player_name === meSel || (Array.isArray(sc.team_members) && sc.team_members.some((m) => String(m).toLowerCase() === String(meSel).toLowerCase()));
+              sArr.push({ id: nextId(sArr), round_id: rid, is_me: isMeHit ? 1 : 0, ...sc, notes: "", is_demo: 0 });
             });
             added++;
           });
@@ -10874,6 +10878,64 @@
     if (d >= 4) return { lbl: d === 4 ? "FLY BOGEY" : `FLY +${d}`, cls: "fly", pill: "red" };
     return { lbl: `+${d}`, cls: "fly", pill: "red" };
   }
+  function _dgDetectTeam(name) {
+    if (window.LifeLedgerMobileImporters && typeof window.LifeLedgerMobileImporters.detectTeamMembers === "function") {
+      return window.LifeLedgerMobileImporters.detectTeamMembers(name);
+    }
+    const raw = String(name || "").trim();
+    if (!raw) return { members: [], is_cali: false };
+    const isCali = /\(\s*cali(?:fornia)?\s*\)|\bcali(?:fornia)?\b/i.test(raw);
+    const cleaned = raw.replace(/\(\s*cali(?:fornia)?\s*\)|\bcali(?:fornia)?\b/gi, "").trim();
+    const parts = cleaned.split(/\s*\+\s*|\s+&\s+|\s+\/\s+/).map((x) => x.trim()).filter((x) => x.length >= 2);
+    return { members: parts.length >= 2 ? parts : (isCali && cleaned ? [cleaned] : []), is_cali: isCali };
+  }
+
+  function _dgIsRoundScramble(r, scs) {
+    if (!r) return false;
+    if (Number(r.is_scramble || 0) === 1) return true;
+    if (r.round_format && r.round_format !== "singles") return true;
+    if (Array.isArray(scs) && scs.some((s) => Number(s.is_team || 0) === 1 || _dgDetectTeam(s.player_name).members.length >= 2)) return true;
+    return /\b(scramble|doubles|best[\s-]*shot|alternate[\s-]*shot|worst[\s-]*shot|triples)\b/i.test(`${r.layout || ""} ${r.notes || ""}`);
+  }
+
+  function _dgFmtLabel(fmt) {
+    return ({ scramble: "🤝 Scramble", alternate: "🔁 Alt Shot", worst_shot: "⚠ Worst Shot", best_score: "⭐ Best Score" })[fmt] || "🤝 Scramble";
+  }
+
+  function _ensureMobileScrambleBackfill() {
+    const rArr = tbl("disc_golf_rounds");
+    const sArr = tbl("disc_golf_scores");
+    if (!rArr.length || !sArr.length) return;
+    rArr.forEach((r) => {
+      const scs = sArr.filter((s) => String(s.round_id) === String(r.id));
+      let hasTeam = false;
+      scs.forEach((s) => {
+        let tm = [];
+        try { tm = Array.isArray(s.team_members) ? s.team_members : JSON.parse(s.team_members_json || "[]"); } catch { tm = []; }
+        if (!Array.isArray(tm) || !tm.length) {
+          const det = _dgDetectTeam(s.player_name);
+          if (det.members.length >= 2) {
+            s.team_members = det.members;
+            s.team_members_json = JSON.stringify(det.members);
+            s.is_team = 1;
+            hasTeam = true;
+          }
+          if (det.is_cali) { s.is_cali = 1; hasTeam = true; }
+        } else if (tm.length >= 2) {
+          s.is_team = 1;
+          hasTeam = true;
+        }
+      });
+      if ((hasTeam || _dgIsRoundScramble(r, scs)) && !Number(r.is_scramble || 0)) {
+        r.is_scramble = 1;
+        if (!r.round_format || r.round_format === "singles") {
+          const blob = `${r.layout || ""} ${r.notes || ""}`;
+          r.round_format = /\balternate[\s-]*shot\b/i.test(blob) ? "alternate" : (/\bworst[\s-]*shot\b/i.test(blob) ? "worst_shot" : (/\bbest[\s-]*score\b/i.test(blob) ? "best_score" : "scramble"));
+        }
+      }
+    });
+  }
+
   function openDgStartLiveSheet() {
     const courses = getKnownCourses();
     const knownPpl = getKnownPlayers("disc_golf");
@@ -10883,15 +10945,26 @@
     let customName = "";
     let customHoles = 18;
     let selectedNames = new Set(["You"]);
+    let roundFormat = "singles";
+    let teamsDraft = [{ name: "You", members: ["You"], is_cali: false, is_me: true }];
+    let activeTeamIdx = 0;
     let bringMode = "all"; // "all" | "pick"
     let bringIds = new Set(inBagDefault.map((d) => String(d.id)));
     let recentFirst = _dgIsRecentFirst();
+    const pplPool = () => ["You", ...knownPpl.map((p) => p.name).filter((nm) => nm && nm.toLowerCase() !== "you")];
     const renderSetup = () => {
       const picked = selCourseIdx >= 0 ? courses[selCourseIdx] : null;
+      const isTeamFmt = roundFormat !== "singles";
       openSheet(`
         <h3>▶ Start Live Round</h3>
-        <div class="m-muted" style="font-size:12px">Pick your course, players, and the discs you're bringing today. Progress auto-saves after every tap.</div>
+        <div class="m-muted" style="font-size:12px">Pick format, course, players/teams, and discs. Progress auto-saves after every tap.</div>
         <div style="display:flex;flex-direction:column;gap:10px;margin-top:6px">
+          <div class="m-field">
+            <label>Format</label>
+            <div style="display:flex;gap:5px;flex-wrap:wrap">
+              ${[["singles", "Singles"], ["scramble", "🤝 Scramble"], ["alternate", "🔁 Alt Shot"], ["worst_shot", "⚠ Worst"], ["best_score", "⭐ Best Score"]].map(([v, l]) => `<button type="button" class="m-chip ${roundFormat === v ? "active" : ""}" data-dgl-fmt="${v}">${l}</button>`).join("")}
+            </div>
+          </div>
           ${courses.length ? `
             <div class="m-field">
               <label>Preset Courses (${courses.length})</label>
@@ -10907,17 +10980,50 @@
               <div class="m-field"><label>Holes</label><select class="m-select" id="dgl-choles"><option value="9" ${customHoles === 9 ? "selected" : ""}>9</option><option value="18" ${customHoles === 18 ? "selected" : ""}>18</option><option value="27" ${customHoles === 27 ? "selected" : ""}>27</option></select></div>
             </div>
           ` : `<div class="m-card" style="padding:9px 11px;font-size:12px"><strong>${esc(picked.name)}</strong> • ${esc(picked.layout || "Main 18")} • ${picked.holes_count || 18} holes (Par ${picked.course_par || (picked.holes_count || 18) * 3})</div>`}
-          <div class="m-field">
-            <label>Players (${selectedNames.size})</label>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button type="button" class="m-chip ${selectedNames.has("You") ? "active" : ""}" data-dgl-ppl="You">You</button>
-              ${knownPpl.filter((p) => p.name && p.name.toLowerCase() !== "you").map((p) => `<button type="button" class="m-chip ${selectedNames.has(p.name) ? "active" : ""}" data-dgl-ppl="${esc(p.name)}">${esc(p.name)}</button>`).join("")}
+          ${isTeamFmt ? `
+            <div class="m-field">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <label>Teams (${teamsDraft.length})</label>
+                <button type="button" class="m-btn sm" style="min-height:26px;padding:1px 9px;font-size:11px" id="dgl-add-team">+ Add Team</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px">
+                ${teamsDraft.map((tm, ti) => `
+                  <div class="m-card" style="padding:8px;margin:0;border-color:${ti === activeTeamIdx ? "var(--green)" : "var(--border-subtle)"}" data-dgl-sel-team="${ti}">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                      <strong style="font-size:12.5px">Team ${ti + 1}: ${esc(tm.members.join(" + ") || "Pick players")}</strong>
+                      <div style="display:flex;gap:4px">
+                        <button type="button" class="m-chip ${tm.is_cali ? "active" : ""}" style="min-height:24px;font-size:10px;padding:1px 7px" data-dgl-cali="${ti}">Cali</button>
+                        ${teamsDraft.length > 1 ? `<button type="button" class="m-btn sm" style="min-height:24px;padding:0 7px;font-size:11px;color:var(--red)" data-dgl-rm-team="${ti}">×</button>` : ""}
+                      </div>
+                    </div>
+                    <div class="m-muted" style="font-size:10.5px;margin-top:2px">${ti === activeTeamIdx ? "Tap players below to add/remove from this team" : "Tap card to edit this team"}</div>
+                  </div>`).join("")}
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+                ${pplPool().map((nm) => {
+                  const curT = teamsDraft[activeTeamIdx] || teamsDraft[0];
+                  const on = curT && curT.members.includes(nm);
+                  return `<button type="button" class="m-chip ${on ? "active" : ""}" data-dgl-tppl="${esc(nm)}">${esc(nm)}</button>`;
+                }).join("")}
+              </div>
+              <div style="display:flex;gap:6px;margin-top:6px">
+                <input class="m-input" id="dgl-guest-inp" placeholder="Add guest to Team ${activeTeamIdx + 1}…" style="min-height:36px;font-size:13px" />
+                <button type="button" class="m-btn sm" id="dgl-guest-add">＋</button>
+              </div>
             </div>
-            <div style="display:flex;gap:6px;margin-top:6px">
-              <input class="m-input" id="dgl-guest-inp" placeholder="Add guest player…" style="min-height:36px;font-size:13px" />
-              <button type="button" class="m-btn sm" id="dgl-guest-add">＋</button>
+          ` : `
+            <div class="m-field">
+              <label>Players (${selectedNames.size})</label>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="m-chip ${selectedNames.has("You") ? "active" : ""}" data-dgl-ppl="You">You</button>
+                ${knownPpl.filter((p) => p.name && p.name.toLowerCase() !== "you").map((p) => `<button type="button" class="m-chip ${selectedNames.has(p.name) ? "active" : ""}" data-dgl-ppl="${esc(p.name)}">${esc(p.name)}</button>`).join("")}
+              </div>
+              <div style="display:flex;gap:6px;margin-top:6px">
+                <input class="m-input" id="dgl-guest-inp" placeholder="Add guest player…" style="min-height:36px;font-size:13px" />
+                <button type="button" class="m-btn sm" id="dgl-guest-add">＋</button>
+              </div>
             </div>
-          </div>
+          `}
           ${allBagDiscs.length ? `
           <div class="m-field">
             <label>🥏 Discs I'm Bringing</label>
@@ -10947,6 +11053,50 @@
           </div>
         </div>
       `);
+      document.querySelectorAll("[data-dgl-fmt]").forEach((b) => {
+        b.onclick = () => {
+          roundFormat = b.dataset.dglFmt || "singles";
+          if (roundFormat !== "singles" && teamsDraft.length === 1 && teamsDraft[0].members.length < 2) {
+            const p2 = knownPpl.map((p) => p.name).find((nm) => nm && nm.toLowerCase() !== "you");
+            if (p2) teamsDraft[0].members = ["You", p2];
+          }
+          renderSetup();
+        };
+      });
+      document.querySelectorAll("[data-dgl-sel-team]").forEach((el) => {
+        el.onclick = (e) => {
+          if (e.target.closest("[data-dgl-cali]") || e.target.closest("[data-dgl-rm-team]")) return;
+          activeTeamIdx = Number(el.dataset.dglSelTeam);
+          renderSetup();
+        };
+      });
+      const addTmB = document.getElementById("dgl-add-team");
+      if (addTmB) addTmB.onclick = () => { teamsDraft.push({ name: "", members: [], is_cali: false, is_me: false }); activeTeamIdx = teamsDraft.length - 1; renderSetup(); };
+      document.querySelectorAll("[data-dgl-rm-team]").forEach((b) => {
+        b.onclick = () => {
+          teamsDraft.splice(Number(b.dataset.dglRmTeam), 1);
+          activeTeamIdx = Math.max(0, Math.min(activeTeamIdx, teamsDraft.length - 1));
+          renderSetup();
+        };
+      });
+      document.querySelectorAll("[data-dgl-cali]").forEach((b) => {
+        b.onclick = () => {
+          const ti = Number(b.dataset.dglCali);
+          if (teamsDraft[ti]) teamsDraft[ti].is_cali = !teamsDraft[ti].is_cali;
+          renderSetup();
+        };
+      });
+      document.querySelectorAll("[data-dgl-tppl]").forEach((b) => {
+        b.onclick = () => {
+          const nm = b.dataset.dglTppl;
+          const curT = teamsDraft[activeTeamIdx];
+          if (!curT) return;
+          const ix = curT.members.indexOf(nm);
+          if (ix >= 0) curT.members.splice(ix, 1); else curT.members.push(nm);
+          curT.is_me = curT.members.some((m) => m.toLowerCase() === "you");
+          renderSetup();
+        };
+      });
       document.querySelectorAll("[data-dgl-course]").forEach((b) => {
         b.onclick = () => {
           const cn = document.getElementById("dgl-cname");
@@ -10987,7 +11137,11 @@
         const inp = document.getElementById("dgl-guest-inp");
         const nm = (inp && inp.value || "").trim();
         if (!nm) return;
-        selectedNames.add(nm);
+        if (roundFormat !== "singles" && teamsDraft[activeTeamIdx]) {
+          if (!teamsDraft[activeTeamIdx].members.includes(nm)) teamsDraft[activeTeamIdx].members.push(nm);
+        } else {
+          selectedNames.add(nm);
+        }
         renderSetup();
       };
       document.getElementById("dgl-cancel").onclick = closeSheet;
@@ -11008,12 +11162,30 @@
         const holePars = Array.from({ length: hCnt }, (_, i) => ps[i] || 3);
         const holeDists = Array.from({ length: hCnt }, (_, i) => ds[i] || 0);
         const holeLabels = Array.from({ length: hCnt }, (_, i) => ls[i] || String(i + 1));
-        const players = Array.from(selectedNames).map((nm) => ({
-          name: nm,
-          is_me: nm.toLowerCase() === "you",
-          scores: Array(hCnt).fill(null),
-          obs: Array(hCnt).fill(0),
-        }));
+        const isScramble = roundFormat !== "singles";
+        let players = [];
+        if (isScramble) {
+          players = teamsDraft.filter((tm) => tm.members.length > 0).map((tm) => ({
+            name: tm.members.join(" + ") + (tm.is_cali && tm.members.length === 1 ? " (Cali)" : ""),
+            is_me: tm.members.some((m) => m.toLowerCase() === "you"),
+            is_team: tm.members.length >= 2,
+            is_cali: Boolean(tm.is_cali),
+            team_members: [...tm.members],
+            scores: Array(hCnt).fill(null),
+            obs: Array(hCnt).fill(0),
+          }));
+          if (!players.length) { toast("Add at least one player to a team.", true); return; }
+        } else {
+          players = Array.from(selectedNames).map((nm) => ({
+            name: nm,
+            is_me: nm.toLowerCase() === "you",
+            is_team: false,
+            is_cali: false,
+            team_members: [],
+            scores: Array(hCnt).fill(null),
+            obs: Array(hCnt).fill(0),
+          }));
+        }
         if (!players.some((p) => p.is_me)) players[0].is_me = true;
         const live = {
           started_at: new Date().toISOString(),
@@ -11027,6 +11199,12 @@
           hole_labels: holeLabels,
           hole_notes: hn || {},
           hole_pins: hpins || {},
+          round_format: roundFormat,
+          is_scramble: isScramble ? 1 : 0,
+          team_stats: {
+            teams: isScramble ? players.map((p) => ({ name: p.name, members: p.team_members || [], is_cali: Boolean(p.is_cali), is_my_team: Boolean(p.is_me) })) : [],
+            holes: {},
+          },
           shot_log: [],
           round_disc_ids: bringMode === "pick" ? Array.from(bringIds) : null,
           recent_discs: [],
@@ -11139,6 +11317,26 @@
         <div class="m-card-title"><span>🏆 Leaderboard</span></div>
         ${ranked.map((r, i) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${i + 1}. ${esc(r.name)}${r.is_me ? " (You)" : ""}</div><div class="m-row-sub">Thru ${r.played}/${rd.holes_count} • ${r.birdies}🐦 ${r.pars} Par ${r.bogeys} Bog${r.obs ? ` • ${r.obs} OB` : ""}</div></div><strong class="m-num" style="color:${r.rel < 0 ? "#4ade80" : r.rel > 0 ? "#fbbf24" : "inherit"}">${r.played ? `${fmtR(r.rel)} (${r.total})` : "E"}</strong></div>`).join("")}
       </div>
+      ${rd.is_scramble ? (() => {
+        const hMap = (rd.team_stats && rd.team_stats.holes) || {};
+        const dC = {}, aC = {}, pC = {};
+        let dT = 0, aT = 0, pT = 0;
+        Object.values(hMap).forEach((hv) => {
+          if (hv.drive) { dC[hv.drive] = (dC[hv.drive] || 0) + 1; dT++; }
+          if (hv.approach) { aC[hv.approach] = (aC[hv.approach] || 0) + 1; aT++; }
+          if (hv.putt) { pC[hv.putt] = (pC[hv.putt] || 0) + 1; pT++; }
+        });
+        const ppl = Array.from(new Set([...(me.team_members || []), ...Object.keys(dC), ...Object.keys(aC), ...Object.keys(pC)]));
+        return ppl.length ? `<div class="m-card" style="padding:10px">
+          <div class="m-card-title"><span>🤝 Drive / Putt Usage %</span><span class="m-pill blue" style="font-size:9.5px">${dT} dr • ${pT} pt</span></div>
+          ${ppl.map((nm) => {
+            const dp = dT ? Math.round(((dC[nm] || 0) / dT) * 100) : 0;
+            const ap = aT ? Math.round(((aC[nm] || 0) / aT) * 100) : 0;
+            const pp = pT ? Math.round(((pC[nm] || 0) / pT) * 100) : 0;
+            return `<div style="margin-bottom:6px"><div style="display:flex;justify-content:space-between;font-size:12px"><strong>${esc(nm)}</strong><span class="m-muted">Dr ${dp}% • App ${ap}% • Putt ${pp}%</span></div><div class="m-progress"><span style="width:${dp}%"></span></div></div>`;
+          }).join("")}
+        </div>` : "";
+      })() : ""}
     ` : _dgViewMode === "shots" ? `
       <div class="dg-hole-strip" id="dgl-hole-strip">
         ${Array.from({ length: rd.holes_count }, (_, i) => {
@@ -11155,7 +11353,28 @@
           </div>
           <button type="button" class="m-btn sm primary" id="dgl-next" ${hIdx >= rd.holes_count - 1 ? "disabled" : ""}>Next ›</button>
         </div>
-        ${gpsOn ? `<div class="dg-action-grid">
+        ${rd.is_scramble ? (() => {
+        const myTeam = rd.players.find((p) => p.is_me) || rd.players[0];
+        const members = (myTeam && Array.isArray(myTeam.team_members) && myTeam.team_members.length)
+          ? myTeam.team_members
+          : _dgDetectTeam(myTeam && myTeam.name).members;
+        if (!members.length) return "";
+        const hAttr = (rd.team_stats && rd.team_stats.holes && rd.team_stats.holes[String(hNum)]) || {};
+        const attrRow = (key, lbl) => `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <span class="m-muted" style="font-size:11px;min-width:60px">${lbl}</span>
+          ${members.map((nm) => `<button type="button" class="m-chip ${hAttr[key] === nm ? "active" : ""}" style="min-height:28px;font-size:11px;padding:2px 9px" data-dgl-attr="${key}|${esc(nm)}">${esc(nm)}</button>`).join("")}
+        </div>`;
+        return `<div class="m-card" style="border-left:4px solid var(--blue);gap:6px">
+          <div class="m-card-title"><span>${_dgFmtLabel(rd.round_format)} • H${hNum} Attribution</span>${myTeam.is_cali ? `<button type="button" class="m-chip ${hAttr.cali_used ? "active" : ""}" style="min-height:24px;font-size:10px;padding:1px 8px" id="dgl-cali-used">Cali 2nd</button>` : ""}</div>
+          ${attrRow("drive", "Drive")}
+          ${attrRow("approach", "Approach")}
+          ${attrRow("putt", "Putt")}
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            ${["CTP", "Parked", "Long Putt"].map((tg) => `<button type="button" class="m-chip ${hAttr.tag === tg ? "active" : ""}" style="min-height:24px;font-size:10px;padding:1px 8px" data-dgl-htag="${tg}">${tg}</button>`).join("")}
+          </div>
+        </div>`;
+      })() : ""}
+      ${gpsOn ? `<div class="dg-action-grid">
           <button type="button" class="m-btn ${hasTee ? "" : "primary"} sm" id="dgl-save-tee">🏁 ${hasTee ? "Re-Mark Tee" : "Mark Tee"}</button>
           <button type="button" class="m-btn ${hasPin ? "" : "primary"} sm" id="dgl-save-pin">🎯 ${hasPin ? `Re-Mark Pin ${esc(curPinEntry.active)}` : `Mark Pin ${esc(curPinEntry.active)}`}</button>
         </div>` : ""}
@@ -11255,6 +11474,27 @@
           </div>
         </div>`;
       }).join("")}
+      ${rd.is_scramble ? (() => {
+        const myTeam = rd.players.find((p) => p.is_me) || rd.players[0];
+        const members = (myTeam && Array.isArray(myTeam.team_members) && myTeam.team_members.length)
+          ? myTeam.team_members
+          : _dgDetectTeam(myTeam && myTeam.name).members;
+        if (!members.length) return "";
+        const hAttr = (rd.team_stats && rd.team_stats.holes && rd.team_stats.holes[String(hNum)]) || {};
+        const attrRow = (key, lbl) => `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <span class="m-muted" style="font-size:11px;min-width:60px">${lbl}</span>
+          ${members.map((nm) => `<button type="button" class="m-chip ${hAttr[key] === nm ? "active" : ""}" style="min-height:28px;font-size:11px;padding:2px 9px" data-dgl-attr="${key}|${esc(nm)}">${esc(nm)}</button>`).join("")}
+        </div>`;
+        return `<div class="m-card" style="border-left:4px solid var(--blue);gap:6px">
+          <div class="m-card-title"><span>${_dgFmtLabel(rd.round_format)} • H${hNum} Attribution</span>${myTeam.is_cali ? `<button type="button" class="m-chip ${hAttr.cali_used ? "active" : ""}" style="min-height:24px;font-size:10px;padding:1px 8px" id="dgl-cali-used">Cali 2nd</button>` : ""}</div>
+          ${attrRow("drive", "Drive")}
+          ${attrRow("approach", "Approach")}
+          ${attrRow("putt", "Putt")}
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            ${["CTP", "Parked", "Long Putt"].map((tg) => `<button type="button" class="m-chip ${hAttr.tag === tg ? "active" : ""}" style="min-height:24px;font-size:10px;padding:1px 8px" data-dgl-htag="${tg}">${tg}</button>`).join("")}
+          </div>
+        </div>`;
+      })() : ""}
       ${gpsOn ? `
         <div class="m-card" style="border-left:4px solid var(--blue)">
           <div class="m-card-title">
@@ -11302,7 +11542,7 @@
             <button type="button" class="m-btn sm" id="dgl-exit">‹ Exit</button>
             <div style="text-align:center;min-width:0">
               <div style="font-weight:800;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(rd.course_name)}</div>
-              <div class="m-muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(rd.layout)} • ${rd.holes_count}H</div>
+              <div class="m-muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(rd.layout)} • ${rd.holes_count}H${rd.is_scramble ? ` • ${_dgFmtLabel(rd.round_format)}` : ""}</div>
             </div>
             <button type="button" class="m-btn sm" id="dgl-rules-btn" aria-label="Round Rules &amp; GPS">⚙</button>
           </div>
@@ -11339,6 +11579,40 @@
     if (togRec) togRec.onclick = () => { savePref("dg_recent_discs_first", _dgIsRecentFirst() ? "0" : "1"); render(); };
     const togMore = document.getElementById("dgl-toggle-more-discs");
     if (togMore) togMore.onclick = () => { _dgShowMoreDiscs = !_dgShowMoreDiscs; render(); };
+    document.querySelectorAll("[data-dgl-attr]").forEach((b) => {
+      b.onclick = () => {
+        const [k, nm] = String(b.dataset.dglAttr || "").split("|");
+        const hKey = String(rd.hole_idx + 1);
+        rd.team_stats = rd.team_stats || { teams: [], holes: {} };
+        rd.team_stats.holes = rd.team_stats.holes || {};
+        rd.team_stats.holes[hKey] = rd.team_stats.holes[hKey] || {};
+        rd.team_stats.holes[hKey][k] = rd.team_stats.holes[hKey][k] === nm ? "" : nm;
+        saveDgLiveRound(rd);
+        render();
+      };
+    });
+    document.querySelectorAll("[data-dgl-htag]").forEach((b) => {
+      b.onclick = () => {
+        const tg = b.dataset.dglHtag;
+        const hKey = String(rd.hole_idx + 1);
+        rd.team_stats = rd.team_stats || { teams: [], holes: {} };
+        rd.team_stats.holes = rd.team_stats.holes || {};
+        rd.team_stats.holes[hKey] = rd.team_stats.holes[hKey] || {};
+        rd.team_stats.holes[hKey].tag = rd.team_stats.holes[hKey].tag === tg ? "" : tg;
+        saveDgLiveRound(rd);
+        render();
+      };
+    });
+    const caliB = document.getElementById("dgl-cali-used");
+    if (caliB) caliB.onclick = () => {
+      const hKey = String(rd.hole_idx + 1);
+      rd.team_stats = rd.team_stats || { teams: [], holes: {} };
+      rd.team_stats.holes = rd.team_stats.holes || {};
+      rd.team_stats.holes[hKey] = rd.team_stats.holes[hKey] || {};
+      rd.team_stats.holes[hKey].cali_used = !rd.team_stats.holes[hKey].cali_used;
+      saveDgLiveRound(rd);
+      render();
+    };
     document.querySelectorAll("[data-dgl-pick-disc]").forEach((b) => {
       b.onclick = () => {
         const nm = b.dataset.dglPickDisc;
@@ -11746,6 +12020,9 @@
         course_par: parTot,
         par: parTot,
         hole_pars: rd.hole_pars.join(","),
+        round_format: rd.round_format || "singles",
+        is_scramble: rd.is_scramble ? 1 : 0,
+        team_stats_json: JSON.stringify(rd.team_stats || { teams: [], holes: {} }),
         shot_log_json: JSON.stringify(rd.shot_log || []),
         active_pins_json: JSON.stringify(Object.fromEntries(Object.entries(rd.hole_pins || {}).map(([k, v]) => [k, v.active]))),
         score: meTot,
@@ -11781,6 +12058,9 @@
           total_score: hs.reduce((a, b) => a + b, 0),
           hole_scores: hs.join(","),
           aces, birdies, pars, bogeys, doubles, triples, fly_bogeys, ob_strokes: obs,
+          team_members_json: JSON.stringify(p.team_members || []),
+          is_team: p.is_team ? 1 : 0,
+          is_cali: p.is_cali ? 1 : 0,
           notes: "",
           is_demo: 0,
         });
@@ -11796,6 +12076,7 @@
   function renderDiscGolfTab(sub) {
     const dgCfg = getPresetCfg("disc_golf");
     const adv = isPresetAdv("disc_golf");
+    _ensureMobileScrambleBackfill();
     const rounds = [...tbl("disc_golf_rounds")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
     const allScores = tbl("disc_golf_scores");
     const discs = tbl("disc_golf_discs");
@@ -11994,7 +12275,9 @@
     }
 
     if (sub === "dg_analytics") {
-      const counted = rounds.filter((r) => !Number(r.exclude_from_stats || 0));
+      const countedAll = rounds.filter((r) => !Number(r.exclude_from_stats || 0));
+      const scrRounds = countedAll.filter((r) => _dgIsRoundScramble(r, scoresFor(r.id)));
+      const counted = countedAll.filter((r) => !_dgIsRoundScramble(r, scoresFor(r.id)));
       const sd = { ace: 0, eagle: 0, birdie: 0, par: 0, bogey: 0, dbl: 0, triple: 0, fly: 0 };
       const byDisc = {};
       const byLie = {};
@@ -12072,7 +12355,57 @@
             const pct = Math.round((cnt / Math.max(1, totShots)) * 100);
             return `<div class="m-an-bar-row"><div class="m-an-bar-lbl"><span>${esc(ly)}</span><strong>${cnt} (${pct}%)</strong></div><div class="m-an-bar-track"><span style="width:${pct}%;background:#38bdf8"></span></div></div>`;
           }).join("")}</div>
-        </div>` : ""}`;
+        </div>` : ""}
+        ${scrRounds.length ? (() => {
+          const sRels = [];
+          const pMap = {};
+          const dC = {}, aC = {}, ptC = {};
+          let dT = 0, aT = 0, ptT = 0, bestS = null;
+          scrRounds.forEach((r) => {
+            const scs = scoresFor(r.id);
+            const me = scs.find((s) => s.is_me) || scs[0];
+            if (me) {
+              const par = Number(r.course_par || r.par || 54);
+              const tot = Number(me.total_score || par);
+              const rel = tot - par;
+              sRels.push(rel);
+              if (!bestS || rel < bestS.rel) bestS = { rel, tot, name: me.player_name || "Team", course: r.course_name || "" };
+              let tm = [];
+              try { tm = Array.isArray(me.team_members) ? me.team_members : JSON.parse(me.team_members_json || "[]"); } catch {}
+              if (!tm.length) tm = _dgDetectTeam(me.player_name).members;
+              tm.forEach((m) => {
+                if (!m || m.toLowerCase() === "you") return;
+                if (!pMap[m]) pMap[m] = { name: m, rds: 0, sum: 0, best: 999 };
+                pMap[m].rds++; pMap[m].sum += rel; pMap[m].best = Math.min(pMap[m].best, rel);
+              });
+            }
+            let ts = {};
+            try { ts = typeof r.team_stats_json === "string" ? JSON.parse(r.team_stats_json || "{}") : (r.team_stats_json || {}); } catch {}
+            Object.values((ts && ts.holes) || {}).forEach((hv) => {
+              if (!hv) return;
+              if (hv.drive) { dC[hv.drive] = (dC[hv.drive] || 0) + 1; dT++; }
+              if (hv.approach) { aC[hv.approach] = (aC[hv.approach] || 0) + 1; aT++; }
+              if (hv.putt) { ptC[hv.putt] = (ptC[hv.putt] || 0) + 1; ptT++; }
+            });
+          });
+          const avgS = sRels.length ? (sRels.reduce((a, b) => a + b, 0) / sRels.length).toFixed(1) : "—";
+          const partners = Object.values(pMap).sort((a, b) => (a.sum / a.rds) - (b.sum / b.rds));
+          const ppl = Array.from(new Set([...Object.keys(dC), ...Object.keys(aC), ...Object.keys(ptC)]));
+          return `<div class="m-card" style="gap:8px">
+            <div class="m-card-title"><span>🤝 Scramble &amp; Doubles (${scrRounds.length})</span><span class="m-pill blue" style="font-size:10px">Separate from Solo</span></div>
+            <div class="m-grid-2">
+              <div class="m-card" style="padding:8px;margin:0;background:var(--surface-2)"><div class="m-muted" style="font-size:10.5px">Best Team</div><strong style="font-size:17px">${bestS ? fmtPar(bestS.rel) : "—"}</strong><div class="m-muted" style="font-size:10px">${bestS ? esc(bestS.name) : ""}</div></div>
+              <div class="m-card" style="padding:8px;margin:0;background:var(--surface-2)"><div class="m-muted" style="font-size:10.5px">Avg Team +/-</div><strong style="font-size:17px">${avgS !== "—" ? (Number(avgS) > 0 ? `+${avgS}` : avgS) : "—"}</strong><div class="m-muted" style="font-size:10px">${scrRounds.length} round(s)</div></div>
+            </div>
+            ${partners.length ? `<div><div style="font-size:11.5px;font-weight:700;margin-bottom:4px">Partner Synergy</div>${partners.map((p) => `<div class="m-row" style="padding:5px 0"><div class="m-row-main"><div class="m-row-title">${esc(p.name)}</div><div class="m-row-sub">${p.rds} round(s) • Best ${fmtPar(p.best)}</div></div><strong>${(p.sum / p.rds) > 0 ? `+${(p.sum / p.rds).toFixed(1)}` : (p.sum / p.rds).toFixed(1)}</strong></div>`).join("")}</div>` : ""}
+            ${ppl.length ? `<div class="m-an-bars"><div style="font-size:11.5px;font-weight:700">Drive / Approach / Putt Usage %</div>${ppl.map((nm) => {
+              const dp = dT ? Math.round(((dC[nm] || 0) / dT) * 100) : 0;
+              const ap = aT ? Math.round(((aC[nm] || 0) / aT) * 100) : 0;
+              const pp = ptT ? Math.round(((ptC[nm] || 0) / ptT) * 100) : 0;
+              return `<div class="m-an-bar-row"><div class="m-an-bar-lbl"><span>${esc(nm)}</span><strong>Dr ${dp}% • App ${ap}% • Pt ${pp}%</strong></div><div class="m-an-bar-track"><span style="width:${dp}%;background:#00c805"></span></div></div>`;
+            }).join("")}</div>` : ""}
+          </div>`;
+        })() : ""}`;
     }
 
     if (sub === "dg_settings") {
@@ -12093,7 +12426,7 @@
           ${mRow("dg_opt_provisional", "❓ Provisional Throw Logging", "Track provisional throws separately.", isDgOptOn("dg_opt_provisional"))}
           <div style="padding-top:8px;border-top:1px solid var(--border-subtle);margin-top:4px">
             <button type="button" class="m-btn sm" id="btn-mdg-repair-rounds" style="width:100%">🔧 Repair Imported / Partial Rounds</button>
-            <div class="m-muted" style="font-size:10.5px;margin-top:4px">Fixes partial rounds, par mismatches, and recalculates birdies/pars/bogeys from aligned hole scores.</div>
+            <div class="m-muted" style="font-size:10.5px;margin-top:4px">Fixes partial rounds, par mismatches, recalculates birdies/pars/bogeys, and auto-tags legacy "Player + Player" scramble/doubles rounds.</div>
           </div>
         </div>`;
     }
@@ -12159,7 +12492,7 @@
     }
 
     if (sub === "dg_pbs") {
-      const countedRounds = rounds.filter((r) => !Number(r.exclude_from_stats || 0));
+      const countedRounds = rounds.filter((r) => !Number(r.exclude_from_stats || 0) && !_dgIsRoundScramble(r, scoresFor(r.id)));
       const countedIds = new Set(countedRounds.map((r) => String(r.id)));
       const diffs = countedRounds.map((r) => {
         const sc = scoresFor(r.id);
@@ -12235,10 +12568,19 @@
     }
 
     const cf = (state.dgCourseFilter || "").trim().toLowerCase();
-    const visibleRounds = rounds.filter((r) => !cf || String(r.course_name || r.course || "").toLowerCase() === cf);
+    const rf = state.dgRoundFmtFilter || "all";
+    const scrTotal = rounds.filter((r) => _dgIsRoundScramble(r, scoresFor(r.id))).length;
+    const visibleRounds = rounds.filter((r) => {
+      if (cf && String(r.course_name || r.course || "").toLowerCase() !== cf) return false;
+      const isS = _dgIsRoundScramble(r, scoresFor(r.id));
+      if (rf === "scramble" && !isS) return false;
+      if (rf === "solo" && isS) return false;
+      return true;
+    });
 
     return `${headerStrip}
       ${renderPendingTagsCard()}
+      ${scrTotal > 0 ? `<div class="m-chip-bar"><button type="button" class="m-chip ${rf === "all" ? "active" : ""}" data-dg-rfilter="all">All (${rounds.length})</button><button type="button" class="m-chip ${rf === "solo" ? "active" : ""}" data-dg-rfilter="solo">Solo (${rounds.length - scrTotal})</button><button type="button" class="m-chip ${rf === "scramble" ? "active" : ""}" data-dg-rfilter="scramble">🤝 Scramble (${scrTotal})</button></div>` : ""}
       ${courses.length > 1 ? `<div class="m-chip-bar"><button type="button" class="m-chip ${!cf ? "active" : ""}" data-dg-cfilter="">All Courses</button>${courses.map((c) => `<button type="button" class="m-chip ${cf === c.name.toLowerCase() ? "active" : ""}" data-dg-cfilter="${esc(c.name)}">${esc(c.name)}</button>`).join("")}</div>` : ""}
       <div class="m-card">
         <div class="m-card-title"><span>🥏 Rounds (${visibleRounds.length})</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" data-open-imp="udisc">⇪ UDisc</button></div>
@@ -12266,8 +12608,8 @@
           return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:4px${Number(r.exclude_from_stats || 0) ? ";opacity:0.62" : ""}">
             <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" data-dg-edit-round="${r.id}">
               <div class="m-row-main">
-                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}${Number(r.exclude_from_stats || 0) ? ` <span class="m-pill amber" style="font-size:9px">🚫 Excluded</span>` : ""}${_dgCountMissingTeeShots(r) ? ` <span class="m-pill amber" style="font-size:9px">⚠ ${_dgCountMissingTeeShots(r)} no tee dist</span>` : ""}</div>
-                <div class="m-row-sub">${esc(r.date || "")} • ${r.holes_count || r.holes || 18}h${r.layout ? ` • ${esc(r.layout)}` : ""}${scs.length > 1 ? ` • ${scs.length} players` : ""}</div>
+                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}${_dgIsRoundScramble(r, scs) ? ` <span class="m-pill blue" style="font-size:9px">${_dgFmtLabel(r.round_format)}</span>` : ""}${Number(r.exclude_from_stats || 0) ? ` <span class="m-pill amber" style="font-size:9px">🚫 Excluded</span>` : ""}${_dgCountMissingTeeShots(r) ? ` <span class="m-pill amber" style="font-size:9px">⚠ ${_dgCountMissingTeeShots(r)} no tee dist</span>` : ""}</div>
+                <div class="m-row-sub">${esc(r.date || "")} • ${r.holes_count || r.holes || 18}h${r.layout ? ` • ${esc(r.layout)}` : ""}${scs.length > 1 ? ` • ${scs.length} ${_dgIsRoundScramble(r, scs) ? "teams" : "players"}` : ""}</div>
               </div>
               <strong class="m-num ${d <= 0 ? "m-pos" : "m-neg"}">${sc} (${fmtPar(d)})</strong>
             </div>
@@ -20078,8 +20420,11 @@
           }
         }
       });
-      if (!fixedR && !fixedS) { toast("All rounds already look accurate!"); return; }
-      await commitLocalEdit(`🔧 Repaired ${fixedR} partial round(s) & ${fixedS} score line(s)!`);
+      const prevScr = rArr.filter((r) => Number(r.is_scramble || 0) === 1).length;
+      _ensureMobileScrambleBackfill();
+      const addedScr = rArr.filter((r) => Number(r.is_scramble || 0) === 1).length - prevScr;
+      if (!fixedR && !fixedS && !addedScr) { toast("All rounds already look accurate!"); return; }
+      await commitLocalEdit(`🔧 Repaired ${fixedR} round(s), ${fixedS} score(s)${addedScr ? `, tagged ${addedScr} scramble` : ""}!`);
     };
     document.querySelectorAll("[data-mdg-set-pref]").forEach((cb) => {
       cb.onchange = () => {
@@ -20166,6 +20511,9 @@
     });
     document.querySelectorAll("[data-dg-edit-round]").forEach((el) => {
       el.onclick = () => { const hit = tbl("disc_golf_rounds").find((r) => String(r.id) === el.dataset.dgEditRound); if (hit) openDiscRoundSheet(hit); };
+    });
+    document.querySelectorAll("[data-dg-rfilter]").forEach((b) => {
+      b.onclick = () => { state.dgRoundFmtFilter = b.dataset.dgRfilter || "all"; render(); };
     });
     document.querySelectorAll("[data-dg-cfilter]").forEach((b) => {
       b.onclick = () => { state.dgCourseFilter = b.dataset.dgCfilter; render(); };

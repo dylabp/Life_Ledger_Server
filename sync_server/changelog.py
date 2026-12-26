@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.2",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.2 — Bundle Mobile PWA v8.2.0 (Disc Golf Scramble / Doubles Mode & UDisc Backfill)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.0`** paired with `Finance_manager v8.2.0` (Schema `v30`): adds UDisc `Player A + Player B` scramble auto-detection & automatic legacy backfill, built-in **Scramble / Alt Shot / Worst Shot / Best Score** live scoring with **Team Builder** & **Cali rule**, hole-by-hole **Drive / Approach / Putt** attribution (`CTP` / `Parked` / `Long Putt`), live Drive/Putt % bars, `All / Solo / Scramble` filters, solo PB separation, and **Partner Synergy** analytics.",
+        ],
+    },
+    {
         "version": "6.0.1",
         "date": "2026-12-25",
         "channel": "release",
