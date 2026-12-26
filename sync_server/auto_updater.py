@@ -60,7 +60,12 @@ def _restart_process() -> None:
             pass
     try:
         import subprocess
-        subprocess.Popen(cmd, cwd=cwd, start_new_session=True)
+        pkw: dict[str, Any] = {"cwd": cwd, "start_new_session": True}
+        if os.name == "nt":
+            pkw["stdout"] = subprocess.DEVNULL
+            pkw["stderr"] = subprocess.DEVNULL
+            pkw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        subprocess.Popen(cmd, **pkw)
     except Exception:
         pass
     os._exit(0)

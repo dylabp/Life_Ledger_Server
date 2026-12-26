@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v6.0.18`)
+# LifeLedger Sync Server (`v6.0.19`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.0.18` *(bundles Mobile PWA `v8.2.16` at `/m/`)*  
+**Current Version:** `v6.0.19` *(bundles Mobile PWA `v8.2.17` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.14`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.0.18` (Current)** — Bundled Mobile PWA `v8.2.16` (Home Hub **Edit Mode**: drag-and-drop reorder, red `×` hide badges, **`+ Hidden`** restore, and **`🎨 Personalize`** names/icons/colors).
+- **`v6.0.19` (Current)** — Hidden Windows auto-restart subprocess (`CREATE_NO_WINDOW` + `DEVNULL` stdio) and bundled Mobile PWA `v8.2.17` parity.
+- **`v6.0.18`** — Bundled Mobile PWA `v8.2.16` (Home Hub **Edit Mode**: drag-and-drop reorder, red `×` hide badges, **`+ Hidden`** restore, and **`🎨 Personalize`** names/icons/colors).
 - **`v6.0.17`** — Bundled Mobile PWA `v8.2.15` (repo-style Shared Server Courses with **Merge Pins**, **Overwrite**, and **Push Overwrite** `replace_all: true`).
 - **`v6.0.16`** — Native **macOS** support: `build_macos_dmg.sh` + GitHub Actions CI building Apple Silicon (`arm64`) & Intel (`x64`) `.dmg`/`.zip` apps, Homebrew `python3` detection, writable `Application Support` data dir, Dock icon & `activate` reopen.
 - **`v6.0.15`** — Bundled Mobile PWA `v8.2.13` (safe recipient `is_me` matching on incoming social round approvals).

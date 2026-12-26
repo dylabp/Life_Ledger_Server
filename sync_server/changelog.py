@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.19",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.19 — Hidden Windows Auto-Restart Subprocess & PWA v8.2.17 Parity",
+        "highlights": [
+            "**Windows Console Suppression (`sync_server/auto_updater.py`):** Added `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` and `DEVNULL` stdio on Windows self-restart `Popen` so background updates never flash a terminal window.",
+            "Locked bundled **Mobile PWA `v8.2.17`** to match `Finance_manager v8.2.17`.",
+        ],
+    },
+    {
         "version": "6.0.18",
         "date": "2026-12-25",
         "channel": "release",
