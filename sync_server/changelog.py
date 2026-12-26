@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.58",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.58 — Bundle Mobile PWA v8.2.55 (Auto-Clean Bank/OFX/Plaid Names)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.55`** paired with `Finance_manager v8.2.55` (auto-clean verbose OFX/bank/Plaid names ON by default, strips bare `Withdrawal`/action prefixes, adds auto lenders, and fixes Subscriptions card overflow).",
+        ],
+    },
+    {
         "version": "6.0.57",
         "date": "2026-12-26",
         "channel": "release",

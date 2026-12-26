@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.54";
+  const PWA_VERSION = "8.2.55";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -3687,10 +3687,13 @@
       const s = state.snapshot && state.snapshot.tables && state.snapshot.tables.settings;
       if (Array.isArray(s)) {
         const hit = s.find((r) => r && r.key === "plaid_clean_descriptions");
-        if (hit) return String(hit.value || "").toLowerCase() === "true" || String(hit.value || "") === "1";
+        if (hit) {
+          const v = String(hit.value || "").toLowerCase();
+          return v !== "false" && v !== "0" && v !== "no" && v !== "off";
+        }
       }
-      return readPref("plaid_clean_descriptions", "0") === "1";
-    } catch { return false; }
+      return readPref("plaid_clean_descriptions", "1") !== "0";
+    } catch { return true; }
   }
   function cleanMobilePlaidDescription(rawName, rawMerch = "") {
     const origName = String(rawName || "").trim();
@@ -3698,9 +3701,13 @@
     const src = origName || origMerch || "Transaction";
     const cardM = src.match(/\bCard(?:\s+\d{1,4})?\s*#?(\d{4})\b/i);
     const cardLast4 = cardM ? cardM[1] : "";
-    let w = src.replace(/^\s*\d{12,16}(?:\[[^\]]*\])?\*[-+]?\d+(?:\.\d+)?\*[\w-]*\*{1,2}\s*/, "").trim();
+    let w = src.replace(/^\s*\d{10,16}(?:\[[^\]]*\])?\s*\*\s*[-+]?\d+(?:\.\d+)?\s*\*\s*[\w-]*\s*\*{1,3}\s*/, "").trim();
     const preM = w.match(/^\s*(?:Purchase|Withdrawal|Deposit|Recurring|POS|Point\s+of\s+Sale|Check|Transfer|Fee|Refund|Debit|Credit|ACH)[^/]{0,48}?\s*\/\s*(.+)$/i);
     if (preM) w = preM[1].trim();
+    else {
+      const stripped = w.replace(/^\s*(?:(?:external|ext\.?|electronic|ach|pos|recurring|online|mobile|card|visa|consumer|debit|credit)\s+){0,3}(?:withdrawal|deposit|purchase|payment|transfer|refund|fee|debit|credit|autopay|auto-pay|bill\s+pay)\s+(?:(?:consumer|debit|credit|ach|pos|recurring|visa|cash\s+back|from|to|for)\s+){0,2}/i, "").trim();
+      if (stripped && stripped.length >= 3) w = stripped;
+    }
     w = w.replace(/\s+\bDate\s+\d{1,4}[/-]\d{1,2}(?:[/-]\d{2,4})?\b.*$/i, "").trim();
     w = w.replace(/\s+(?:CKCD|AUTH|CONF|TRACE|REF|TERM)\s*#?\s*[A-Z0-9-]+\b.*$/i, "").trim();
     w = w.replace(/\s+\bCard(?:\s+\d{1,4})?\s*#?\d*\s*$/i, "").trim();
@@ -3733,6 +3740,16 @@
       [/\bCASH\s+APP\b/i, "Cash App", ""],
       [/\bTARGET\b/i, "Target", ""],
       [/\bCOSTCO\b/i, "Costco", ""],
+      [/\bFIFTH\s+THIRD(?:\s+BANK)?\b/i, "Fifth Third Bank", ""],
+      [/\bCAPITAL\s+ONE\s+AUTO\b/i, "Capital One Auto", ""],
+      [/\bALLY\s+(?:AUTO|FINANCIAL|BANK)\b/i, "Ally Financial", ""],
+      [/\bHONDA\s+FIN(?:ANCIAL)?\b/i, "Honda Financial", ""],
+      [/\bTOYOTA\s+FIN(?:ANCIAL)?\b/i, "Toyota Financial", ""],
+      [/\bSANTANDER(?:\s+CONSUMER)?\b/i, "Santander Auto", ""],
+      [/\bCHASE\s+AUTO\b/i, "Chase Auto", ""],
+      [/\bNAVY\s+FEDERAL\b/i, "Navy Federal", ""],
+      [/\bBLACK\s+HILLS\s+FEDERAL|\bBHFCU\b/i, "BHFCU", ""],
+      [/\bUSAA\b/i, "USAA", ""],
     ];
     let hit = "", extra = "";
     for (const [re, lbl, ex] of brands) {
