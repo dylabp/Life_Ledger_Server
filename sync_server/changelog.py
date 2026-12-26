@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.84",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.84 — Bundle Mobile PWA v8.2.82 (Supplements Default, Weight Quick-Log & Search)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.82 paired with Desktop v8.2.82 (supplements OFF by default, desktop sidebar dropdown fix, reliable mobile settings search bar, inline Wellness weight logging with lb/kg units, Apple Health wellness_daily table fix, and compact global search spyglass).",
+        ],
+    },
+    {
         "version": "6.0.83",
         "date": "2026-12-26",
         "channel": "release",

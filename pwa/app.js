@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.81";
+  const PWA_VERSION = "8.2.82";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -7380,24 +7380,55 @@
   function openVitalsSheet() {
     const td = todayISO();
     const cur = tbl("wellness_daily").find((w) => w.date === td) || {};
+    let wUnit = readPref("weight_unit", "lb") === "kg" ? "kg" : "lb";
+    const initWtDisp = cur.weight != null
+      ? (wUnit === "kg" ? (Math.round((Number(cur.weight) / 2.20462) * 10) / 10) : Number(cur.weight))
+      : "";
     openSheet(`
       <h3>Daily Vitals (${td})</h3>
       <form id="m-vt-form" style="display:flex;flex-direction:column;gap:10px">
         <div class="m-grid-2">
-          <div class="m-field"><label>Sleep (hrs)</label><input class="m-input" type="number" step="0.1" name="sleep_hours" value="${esc(cur.sleep_hours ?? "")}" /></div>
-          <div class="m-field"><label>Weight</label><input class="m-input" type="number" step="0.1" name="weight" value="${esc(cur.weight ?? "")}" /></div>
+          <div class="m-field"><label>Weight</label>
+            <div style="display:flex;gap:5px;align-items:center">
+              <input class="m-input" type="number" inputmode="decimal" step="0.1" name="weight" id="mvt-weight" value="${esc(initWtDisp)}" placeholder="${wUnit === "kg" ? "e.g. 78.5" : "e.g. 173.0"}" style="flex:1;min-width:0" />
+              <select class="m-select" id="mvt-weight-unit" name="weight_unit" style="width:66px;min-height:46px;padding:0 6px;flex-shrink:0">
+                <option value="lb" ${wUnit === "lb" ? "selected" : ""}>lb</option>
+                <option value="kg" ${wUnit === "kg" ? "selected" : ""}>kg</option>
+              </select>
+            </div>
+          </div>
+          <div class="m-field"><label>Sleep (hrs)</label><input class="m-input" type="number" inputmode="decimal" step="0.1" name="sleep_hours" value="${esc(cur.sleep_hours ?? "")}" placeholder="e.g. 7.5" /></div>
         </div>
         <div class="m-grid-2">
-          <div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(cur.water_oz ?? "")}" /></div>
-          <div class="m-field"><label>Steps</label><input class="m-input" type="number" name="steps" value="${esc(cur.steps ?? "")}" /></div>
+          <div class="m-field"><label>Steps</label><input class="m-input" type="number" inputmode="numeric" name="steps" value="${esc(cur.steps ?? "")}" placeholder="e.g. 8500" /></div>
+          <div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" inputmode="decimal" name="water_oz" value="${esc(cur.water_oz ?? "")}" placeholder="e.g. 64" /></div>
         </div>
-        <div class="m-field"><label>Mood (1–5)</label><input class="m-input" type="number" min="1" max="5" name="mood" value="${esc(cur.mood ?? "")}" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Resting HR (bpm)</label><input class="m-input" type="number" inputmode="numeric" name="resting_hr" value="${esc(cur.resting_hr ?? "")}" placeholder="e.g. 58" /></div>
+          <div class="m-field"><label>Active Cal (kcal)</label><input class="m-input" type="number" inputmode="numeric" name="active_calories" value="${esc(cur.active_calories ?? "")}" placeholder="e.g. 420" /></div>
+        </div>
+        <div class="m-field"><label>Mood (1–5)</label><input class="m-input" type="number" inputmode="numeric" min="1" max="5" name="mood" value="${esc(cur.mood ?? "")}" placeholder="1 = low, 5 = great" /></div>
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="mvt-cancel">Cancel</button>
           <button type="submit" class="m-btn primary">Save Vitals</button>
         </div>
       </form>
     `);
+    const uSel = document.getElementById("mvt-weight-unit");
+    const wInp = document.getElementById("mvt-weight");
+    if (uSel && wInp) {
+      uSel.onchange = () => {
+        const nextU = uSel.value === "kg" ? "kg" : "lb";
+        if (nextU !== wUnit && wInp.value !== "") {
+          const v = Number(wInp.value);
+          if (Number.isFinite(v) && v > 0) {
+            wInp.value = String(Math.round((nextU === "kg" ? v / 2.20462 : v * 2.20462) * 10) / 10);
+          }
+        }
+        wUnit = nextU;
+        savePref("weight_unit", nextU);
+      };
+    }
     document.getElementById("mvt-cancel").onclick = closeSheet;
     document.getElementById("m-vt-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -7405,7 +7436,17 @@
       const arr = ensureTable("wellness_daily");
       let w = arr.find((x) => x.date === td);
       if (!w) { w = { id: nextId(arr), date: td }; arr.push(w); }
-      ["sleep_hours", "weight", "water_oz", "steps", "mood"].forEach((k) => { if (f[k].value !== "") w[k] = Number(f[k].value); });
+      const chosenU = (f.weight_unit && f.weight_unit.value === "kg") ? "kg" : "lb";
+      savePref("weight_unit", chosenU);
+      if (f.weight.value !== "") {
+        const rawW = Number(f.weight.value);
+        if (Number.isFinite(rawW) && rawW > 0) {
+          w.weight = chosenU === "kg" ? Math.round(rawW * 2.20462 * 10) / 10 : Math.round(rawW * 10) / 10;
+        }
+      }
+      ["sleep_hours", "water_oz", "steps", "resting_hr", "active_calories", "mood"].forEach((k) => {
+        if (f[k] && f[k].value !== "") w[k] = Number(f[k].value);
+      });
       closeSheet();
       await commitLocalEdit("Vitals updated ♥");
     };
@@ -10167,6 +10208,7 @@
         </div>
         <div class="m-header-actions">
           ${!isDrawerL && !isDrawerR && !isHub && !getActiveNavTabs(state.focus).some(([k]) => k === "more") ? `<button type="button" class="m-hdr-more" id="btn-hdr-jump-more" aria-label="Open More &amp; Settings">≡</button>` : ""}
+          <button type="button" class="m-hdr-more" id="btn-hdr-search" aria-label="Search everything" title="Search everything">🔍</button>
           ${(() => { const uc = getUnreadNotifCount(); return `<button type="button" class="m-hdr-more" id="btn-hdr-notif" aria-label="Notification Center" style="position:relative">🔔${uc ? `<span style="position:absolute;top:-2px;right:-2px;min-width:15px;height:15px;border-radius:999px;background:var(--red,#ef4444);color:#fff;font-size:9.5px;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 3px">${uc > 9 ? "9+" : uc}</span>` : ""}</button>`; })()}
           <button type="button" class="m-sync-chip" id="btn-top-sync"><span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span></button>
           ${isDrawerR ? `<button type="button" class="m-hdr-more" id="btn-m-drawer-toggle" aria-label="Open Navigation Menu">☰</button>` : ""}
@@ -11789,6 +11831,7 @@
     { id: "bottle_lg", name: "Big Bottle", icon: "💧", amount: 32, unit: "oz" },
   ];
   function isWellnessMetricOn(key) {
+    if (key === "supplements") return readPref("wellness_supplements_enabled", "0") === "1";
     return readPref(`wellness_${key}_enabled`, "1") !== "0";
   }
   function getHydrationPresets() {
@@ -12081,12 +12124,43 @@
           <div class="m-kpi-val" style="font-size:22px">${daily.steps != null ? Number(daily.steps).toLocaleString() : "—"}</div>
           <div class="m-row-sub">Daily activity</div>
         </div>` : ""}
-        ${wgtOn ? `<div class="m-card" style="border-left:3px solid var(--amber);padding:12px">
-          <div class="m-kpi-lbl">⚖️ Body / Weight</div>
-          <div class="m-kpi-val" style="font-size:22px">${daily.weight != null ? `${daily.weight}` : "—"}</div>
-          <div class="m-row-sub">Latest check-in</div>
-        </div>` : ""}
       </div>
+      ${wgtOn ? (() => {
+        const wu = readPref("weight_unit", "lb") === "kg" ? "kg" : "lb";
+        const latestRow = daily.weight != null
+          ? daily
+          : [...tbl("wellness_daily")].filter((w) => w && w.weight != null).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0] || null;
+        const dispW = latestRow && latestRow.weight != null
+          ? (wu === "kg" ? (Math.round((Number(latestRow.weight) / 2.20462) * 10) / 10) : Math.round(Number(latestRow.weight) * 10) / 10)
+          : null;
+        const tdDisp = daily.weight != null
+          ? (wu === "kg" ? (Math.round((Number(daily.weight) / 2.20462) * 10) / 10) : Math.round(Number(daily.weight) * 10) / 10)
+          : "";
+        return `<div class="m-card" style="border-left:3px solid var(--amber);padding:12px;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <div>
+              <div class="m-kpi-lbl">⚖️ Body Weight</div>
+              <div class="m-kpi-val" style="font-size:22px">${dispW != null ? `${dispW} <span class="m-muted" style="font-size:13px;font-weight:600">${wu}</span>` : "—"}</div>
+              <div class="m-row-sub">${daily.weight != null ? "Logged today" : (latestRow ? `Last: ${esc(latestRow.date)}` : "Enter weight below")}</div>
+            </div>
+            <button type="button" class="m-chip" id="btn-w-unit-tog" style="min-height:28px;font-size:11.5px;font-weight:800">${wu.toUpperCase()} ⇄</button>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <input class="m-input" type="number" inputmode="decimal" step="0.1" id="inp-w-quick-wt" value="${esc(tdDisp)}" placeholder="${dispW != null ? `${dispW} ${wu}` : `Weight (${wu})`}" style="flex:1;min-width:0;min-height:38px;padding:6px 10px" />
+            <button type="button" class="m-btn primary sm" id="btn-w-quick-wt-save" style="min-height:38px;padding:0 14px;flex-shrink:0">Log ${wu}</button>
+          </div>
+        </div>`;
+      })() : ""}
+      ${(daily.resting_hr != null || daily.active_calories != null) ? `<div class="m-grid-2">
+        ${daily.resting_hr != null ? `<div class="m-card" style="border-left:3px solid #f43f5e;padding:12px">
+          <div class="m-kpi-lbl">❤️ Resting HR</div>
+          <div class="m-kpi-val" style="font-size:22px">${daily.resting_hr} <span class="m-muted" style="font-size:12px">bpm</span></div>
+        </div>` : ""}
+        ${daily.active_calories != null ? `<div class="m-card" style="border-left:3px solid #fb923c;padding:12px">
+          <div class="m-kpi-lbl">🔥 Active Cal</div>
+          <div class="m-kpi-val" style="font-size:22px">${Number(daily.active_calories).toLocaleString()} <span class="m-muted" style="font-size:12px">kcal</span></div>
+        </div>` : ""}
+      </div>` : ""}
 
       ${moodOn ? `<div class="m-card" style="border-left:3px solid var(--green)">
         <div class="m-card-title"><span>🙂 Mind &amp; Mood</span><span class="m-pill neutral">${daily.mood ? `${daily.mood}/5` : "—"}</span></div>
@@ -17100,8 +17174,11 @@
           </button>`).join("")}</div>`;
       };
       return `${backToMore}
-        <div class="m-card" style="padding:10px 12px;gap:6px">
-          <input class="m-input" type="search" id="m-settings-search" placeholder="Search settings (theme, cycle, detectors, dev, sim, plaid…)" value="${esc(state.settingsSearch || "")}" style="min-height:40px" autocomplete="off" />
+        <div class="m-card" style="padding:10px 12px;gap:6px;position:relative;z-index:10;isolation:isolate;overflow:visible">
+          <div style="display:flex;gap:6px;align-items:center">
+            <input class="m-input" type="search" inputmode="search" enterkeyhint="search" id="m-settings-search" placeholder="Search settings (theme, cycle, detectors, dev, sim, plaid…)" value="${esc(state.settingsSearch || "")}" style="flex:1;min-width:0;min-height:42px;position:relative;z-index:11;pointer-events:auto;touch-action:manipulation" autocomplete="off" />
+            ${sq ? `<button type="button" class="m-btn sm" id="btn-m-set-search-clear" style="min-height:42px;padding:0 10px;flex-shrink:0" aria-label="Clear search">×</button>` : ""}
+          </div>
         </div>
         <div id="m-settings-search-results">${renderSearchRes()}</div>
         <div id="m-settings-default-lists" style="${sq ? "display:none" : ""}">
@@ -23053,6 +23130,73 @@
       }
       if (target.closest("#btn-today-notif-dismiss")) { savePref("notif_prompt_dismissed", "1"); render(); return; }
       if (target.closest("#btn-today-notif-ics")) { exportCheckinIcsAlarms(); return; }
+  function openMobileGlobalSearchSheet() {
+    openSheet(`
+      <h3 style="margin:0 0 8px">🔍 Search Everything</h3>
+      <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px">
+        <input class="m-input" type="search" inputmode="search" enterkeyhint="search" id="m-glob-search-inp" placeholder="Rounds, courses, discs, transactions, bills, meds, notes, settings…" style="flex:1;min-width:0;min-height:42px" autocomplete="off" />
+      </div>
+      <div id="m-glob-search-results" style="max-height:55dvh;overflow-y:auto;display:flex;flex-direction:column;gap:5px">
+        <div class="m-muted" style="font-size:12px;text-align:center;padding:14px">Type to search across your entire LifeLedger.</div>
+      </div>
+    `, { skipAutoMode: true });
+    const inp = document.getElementById("m-glob-search-inp");
+    const out = document.getElementById("m-glob-search-results");
+    if (!inp || !out) return;
+    setTimeout(() => { try { inp.focus(); } catch {} }, 60);
+    const runSearch = () => {
+      const q = String(inp.value || "").trim().toLowerCase();
+      if (!q) { out.innerHTML = `<div class="m-muted" style="font-size:12px;text-align:center;padding:14px">Type to search across your entire LifeLedger.</div>`; return; }
+      const hits = [];
+      const addHit = (ico, title, sub, tab, moreSub = "", roundId = null) => {
+        if (hits.length >= 40) return;
+        const hay = `${title} ${sub}`.toLowerCase();
+        if (q.split(/\s+/).every((tok) => hay.includes(tok))) hits.push({ ico, title, sub, tab, moreSub, roundId });
+      };
+      tbl("transactions").forEach((r) => addHit("💳", r.merchant || r.description || "Transaction", `${r.date || ""} • ${money(r.amount || 0)} • ${r.category || ""}`, "money"));
+      tbl("accounts").forEach((r) => addHit("🏦", r.name || "Account", `${r.type || ""} • ${money(r.balance || 0)}`, "money"));
+      tbl("bills").forEach((r) => addHit("📅", r.name || "Bill", `${money(r.amount || 0)} • Due ${r.due_day || ""}`, "bills"));
+      tbl("reminders").forEach((r) => addHit("✓", r.title || "Reminder", `${r.due_date || ""} • ${r.category || ""}`, "tasks"));
+      tbl("disc_golf_rounds").forEach((r) => addHit("🥏", r.course_name || "Round", `${r.date || ""} • ${r.layout || ""} • ${r.holes_count || 18}H`, "dg_rounds", "", r.id));
+      tbl("disc_golf_courses").forEach((r) => addHit("📍", r.name || "Course", `${r.layout || ""} • ${r.holes_count || 18}H • ${r.location || ""}`, "dg_courses"));
+      tbl("disc_golf_discs").forEach((r) => addHit("🛸", r.name || "Disc", `${r.brand || ""} ${r.plastic || ""} ${r.disc_type || ""}`, "dg_bag"));
+      tbl("runs").forEach((r) => addHit("🏃", r.title || r.location || "Run", `${r.date || ""} • ${r.distance_mi || r.distance || 0} mi`, "run_log"));
+      tbl("wellness_workouts").forEach((r) => addHit("💪", r.type || r.name || "Workout", `${r.date || ""} • ${r.duration_min || 0} min`, "workouts"));
+      tbl("medications").forEach((r) => addHit("💊", r.name || "Medication", r.dosage || r.frequency || "", "meds"));
+      tbl("notes").forEach((r) => addHit("📝", r.title || "Note", String(r.content || "").slice(0, 60), "data"));
+      (window.__llSettingsSearchItems || []).forEach((s) => addHit(s.ico || "⚙", s.title, s.sub || "", "more", "settings"));
+
+      if (!hits.length) {
+        out.innerHTML = `<div class="m-muted" style="font-size:12px;text-align:center;padding:14px">No matches for "${esc(inp.value.trim())}".</div>`;
+        return;
+      }
+      out.innerHTML = hits.map((h, i) => `
+        <button type="button" class="m-menu-row" data-gs-idx="${i}" style="border:1px solid var(--border-subtle);border-radius:10px;padding:8px 10px">
+          <span class="m-menu-ico">${h.ico}</span>
+          <span class="m-menu-main"><div class="m-menu-title">${esc(h.title)}</div><div class="m-menu-sub">${esc(h.sub)}</div></span>
+          <span class="m-menu-chev">›</span>
+        </button>`).join("");
+      out.querySelectorAll("[data-gs-idx]").forEach((b) => {
+        b.onclick = () => {
+          const h = hits[Number(b.dataset.gsIdx)];
+          closeSheet();
+          if (h.roundId != null) {
+            const rd = tbl("disc_golf_rounds").find((x) => String(x.id) === String(h.roundId));
+            state.tab = "dg_rounds"; state.moreSub = ""; render();
+            if (rd) setTimeout(() => openDiscRoundSheet(rd), 80);
+            return;
+          }
+          state.tab = h.tab || "today";
+          state.moreSub = h.moreSub || "";
+          render();
+          window.scrollTo(0, 0);
+        };
+      });
+    };
+    inp.oninput = runSearch;
+  }
+
+      if (target.closest("#btn-hdr-search")) { openMobileGlobalSearchSheet(); return; }
       if (target.closest("#btn-hdr-notif")) { openMobileNotifCenter(); return; }
       if (target.closest("#btn-m-notif-inbox")) { openMobileNotifCenter(); return; }
       const openGigBtn = target.closest("[data-open-gig-log]");
@@ -24719,6 +24863,29 @@
     }
     const wVit = document.getElementById("btn-w-vitals");
     if (wVit) wVit.onclick = openVitalsSheet;
+    const wUnitTog = document.getElementById("btn-w-unit-tog");
+    if (wUnitTog) wUnitTog.onclick = () => {
+      const nextU = readPref("weight_unit", "lb") === "kg" ? "lb" : "kg";
+      savePref("weight_unit", nextU);
+      render();
+    };
+    const wQuickSave = document.getElementById("btn-w-quick-wt-save");
+    const wQuickInp = document.getElementById("inp-w-quick-wt");
+    if (wQuickSave && wQuickInp) {
+      wQuickSave.onclick = async () => {
+        const val = Number(wQuickInp.value);
+        if (!Number.isFinite(val) || val <= 0) { toast("Enter a valid weight.", true); wQuickInp.focus(); return; }
+        const wu = readPref("weight_unit", "lb") === "kg" ? "kg" : "lb";
+        const td = todayISO();
+        const arr = ensureTable("wellness_daily");
+        let row = arr.find((x) => x.date === td);
+        if (!row) { row = { id: nextId(arr), date: td }; arr.push(row); }
+        row.weight = wu === "kg" ? Math.round(val * 2.20462 * 10) / 10 : Math.round(val * 10) / 10;
+        await commitLocalEdit(`Logged ${val} ${wu} ⚖️`);
+      };
+    }
+    const setSearchClr = document.getElementById("btn-m-set-search-clear");
+    if (setSearchClr) setSearchClr.onclick = () => { state.settingsSearch = ""; render(); };
     document.querySelectorAll("[data-m-water-add]").forEach((b) => {
       b.onclick = () => addMobileWater(Number(b.dataset.mWaterAdd || 0), b.dataset.mWaterLbl || "Drink");
     });

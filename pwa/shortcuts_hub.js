@@ -97,21 +97,22 @@ window.MobileShortcutsHub = (function () {
       return "transaction";
     }
     if (kind === "health") {
-      const rows = tblFn("wellness_logs");
+      const rows = tblFn("wellness_daily");
       const existing = rows.find((r) => String(r.date || "").slice(0, 10) === dt) || {};
       const patch = { ...existing, date: dt };
       if (p.steps != null && p.steps !== "") patch.steps = Number(p.steps) || patch.steps;
       if (p.sleep_hours != null && p.sleep_hours !== "") patch.sleep_hours = Number(p.sleep_hours) || patch.sleep_hours;
-      if (p.weight_lbs != null && p.weight_lbs !== "") patch.weight_lbs = Number(p.weight_lbs) || patch.weight_lbs;
+      if (p.weight_lbs != null && p.weight_lbs !== "") patch.weight = Number(p.weight_lbs) || patch.weight;
+      if (p.weight != null && p.weight !== "") patch.weight = Number(p.weight) || patch.weight;
       if (p.water_oz != null && p.water_oz !== "") patch.water_oz = Number(p.water_oz) || patch.water_oz;
       if (p.resting_hr != null && p.resting_hr !== "") patch.resting_hr = Number(p.resting_hr) || patch.resting_hr;
       if (p.active_calories != null && p.active_calories !== "") patch.active_calories = Number(p.active_calories) || patch.active_calories;
       if (p.notes) patch.notes = String(p.notes).slice(0, 300);
-      upsertFn("wellness_logs", patch);
+      upsertFn("wellness_daily", patch);
       return "health";
     }
     if (kind === "workout") {
-      upsertFn("workouts", {
+      upsertFn("wellness_workouts", {
         date: dt,
         type: String(p.type || p.workout_type || "Workout").slice(0, 60),
         duration_min: Number(p.duration_min || p.minutes || 0) || 0,
@@ -565,7 +566,7 @@ window.MobileShortcutsHub = (function () {
       _updateHealthProgressDom(100, "Saving imported health days locally…", { tone: "info", title: "Finalizing Import…" });
       await new Promise((r) => setTimeout(r, 0));
 
-      const existing = tblFn("wellness_logs");
+      const existing = tblFn("wellness_daily");
       const exByDate = new Map();
       for (const r of existing) {
         const k = String(r.date || "").slice(0, 10);
@@ -574,11 +575,13 @@ window.MobileShortcutsHub = (function () {
       const days = Object.values(byDay).sort((a, b) => a.date.localeCompare(b.date)).slice(-180);
       for (const d of days) {
         const prev = exByDate.get(d.date) || {};
-        upsertFn("wellness_logs", { ...prev, ...d });
+        const merged = { ...prev, ...d };
+        if (d.weight_lbs != null && merged.weight == null) merged.weight = d.weight_lbs;
+        upsertFn("wellness_daily", merged);
       }
       let wkCnt = 0;
       for (const w of wkMap.slice(-120)) {
-        upsertFn("workouts", w);
+        upsertFn("wellness_workouts", w);
         wkCnt++;
       }
       if (saveLocalFn) await saveLocalFn();
