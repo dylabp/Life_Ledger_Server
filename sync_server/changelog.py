@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.33",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.33 — Bundle Mobile PWA v7.10.25 (Triple, Fly Bogey & Shot Analytics)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.25 paired with Finance_manager v7.10.25 (adds Triple Bogey +3 and Fly Bogey +4+ score categories/badges + saves doubles/triples/fly_bogeys on rounds).",
+        ],
+    },
+    {
         "version": "5.7.32",
         "date": "2026-12-25",
         "channel": "release",

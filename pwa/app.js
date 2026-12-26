@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.24";
+  const PWA_VERSION = "7.10.25";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -6114,7 +6114,9 @@
     if (d === -1) return "sc-birdie";
     if (d === 0) return "sc-par";
     if (d === 1) return "sc-bogey";
-    return "sc-dbl";
+    if (d === 2) return "sc-dbl";
+    if (d === 3) return "sc-triple";
+    return "sc-fly";
   }
 
   function openDiscRoundSheet(existing = null) {
@@ -10160,7 +10162,9 @@
     if (d === 0) return { lbl: "PAR", cls: "", pill: "neutral" };
     if (d === 1) return { lbl: "BOGEY", cls: "bogey", pill: "amber" };
     if (d === 2) return { lbl: "DOUBLE", cls: "double", pill: "red" };
-    return { lbl: `+${d}`, cls: "double", pill: "red" };
+    if (d === 3) return { lbl: "TRIPLE", cls: "triple", pill: "purple" };
+    if (d >= 4) return { lbl: d === 4 ? "FLY BOGEY" : `FLY +${d}`, cls: "fly", pill: "red" };
+    return { lbl: `+${d}`, cls: "fly", pill: "red" };
   }
   function openDgStartLiveSheet() {
     const courses = getKnownCourses();
@@ -10840,13 +10844,19 @@
       const scoresArr = ensureTable("disc_golf_scores");
       rd.players.forEach((p) => {
         const hs = Array.from({ length: rd.holes_count }, (_, i) => fillHole(p, i));
-        let aces = 0, birdies = 0, pars = 0, bogeys = 0;
+        let aces = 0, birdies = 0, pars = 0, bogeys = 0, doubles = 0, triples = 0, fly_bogeys = 0;
         hs.forEach((sc, i) => {
           const pr = Number(rd.hole_pars[i] || 3);
+          const df = sc - pr;
           if (sc === 1) aces += 1;
-          else if (sc < pr) birdies += 1;
-          else if (sc === pr) pars += 1;
-          else bogeys += 1;
+          else if (df < 0) birdies += 1;
+          else if (df === 0) pars += 1;
+          else {
+            bogeys += 1;
+            if (df === 2) doubles += 1;
+            else if (df === 3) triples += 1;
+            else if (df >= 4) fly_bogeys += 1;
+          }
         });
         const obs = (p.obs || []).reduce((a, b) => a + Number(b || 0), 0);
         scoresArr.push({
@@ -10856,7 +10866,7 @@
           is_me: p.is_me ? 1 : 0,
           total_score: hs.reduce((a, b) => a + b, 0),
           hole_scores: hs.join(","),
-          aces, birdies, pars, bogeys, ob_strokes: obs,
+          aces, birdies, pars, bogeys, doubles, triples, fly_bogeys, ob_strokes: obs,
           notes: "",
           is_demo: 0,
         });
@@ -14158,7 +14168,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.32",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.33",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",
