@@ -1425,10 +1425,67 @@ def make_handler(
                     if not sess:
                         return
                     cfg_s = store.get_settings(conn)
+                    uid_s = int(sess["user_id"])
+                    fols = store.list_community_follows(conn, uid_s)
                     self._send_json({
                         "enabled": bool(cfg_s.get("community_enabled", False)),
-                        "my_profile": store.get_community_profile(conn, int(sess["user_id"])),
+                        "my_profile": store.get_community_profile(conn, uid_s),
+                        "pending_follow_requests": len(fols["pending_requests"]),
+                        "following_count": len([f for f in fols["following"] if f["status"] == "accepted"]),
+                        "followers_count": len(fols["followers"]),
                     })
+                    return
+
+                if path == "/sync/v1/community/feed":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    qs = parse_qs(parsed.query)
+                    filt = (qs.get("filter", ["all"])[0] or "all").strip().lower()
+                    lim_r = (qs.get("limit", ["60"])[0] or "60").strip()
+                    lim = int(lim_r) if lim_r.isdigit() else 60
+                    self._send_json({"items": store.build_community_feed(conn, int(sess["user_id"]), filt=filt, limit=lim)})
+                    return
+
+                if path == "/sync/v1/community/leaderboards":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    qs = parse_qs(parsed.query)
+                    metric = (qs.get("metric", ["dg_rounds"])[0] or "dg_rounds").strip().lower()
+                    self._send_json(store.get_community_leaderboards(conn, int(sess["user_id"]), metric=metric))
+                    return
+
+                if path == "/sync/v1/community/follows":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    self._send_json(store.list_community_follows(conn, int(sess["user_id"])))
+                    return
+
+                if path == "/sync/v1/community/comments":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    qs = parse_qs(parsed.query)
+                    tuid_r = (qs.get("target_user_id", [""])[0] or "").strip()
+                    ik = (qs.get("item_key", [""])[0] or "").strip()
+                    if not tuid_r.isdigit() or not ik:
+                        self._send_error("target_user_id and item_key are required.", 400)
+                        return
+                    if not store.get_public_community_member(conn, int(tuid_r), int(sess["user_id"])):
+                        self._send_error("Profile is private or not found.", 404)
+                        return
+                    self._send_json({"comments": store.list_community_comments(conn, int(tuid_r), ik)})
                     return
 
                 if path == "/sync/v1/community/courses":
@@ -1479,7 +1536,7 @@ def make_handler(
                         return
                     self._send_json({
                         "enabled": True,
-                        "members": store.list_public_community_members(conn),
+                        "members": store.list_public_community_members(conn, viewer_user_id=int(sess["user_id"])),
                     })
                     return
 
@@ -3712,6 +3769,73 @@ def make_handler(
                     self._send_json({"ok": True, "profile": prof})
                     return
 
+                m_fol = re.fullmatch(r"/sync/v1/community/follow/(\d+)", path)
+                if m_fol:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    try:
+                        res = store.follow_community_member(conn, int(sess["user_id"]), int(m_fol.group(1)))
+                    except ValueError as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json(res)
+                    return
+
+                m_fresp = re.fullmatch(r"/sync/v1/community/follows/(\d+)/respond", path)
+                if m_fresp:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    try:
+                        res = store.respond_follow_request(conn, int(sess["user_id"]), int(m_fresp.group(1)), str(body.get("action") or ""))
+                    except ValueError as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json(res)
+                    return
+
+                if path == "/sync/v1/community/reactions":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    tuid = int(body.get("target_user_id") or 0)
+                    if not store.get_public_community_member(conn, tuid, int(sess["user_id"])):
+                        self._send_error("Profile is private or not found.", 404)
+                        return
+                    try:
+                        res = store.toggle_community_reaction(conn, int(sess["user_id"]), tuid, str(body.get("item_key") or ""), str(body.get("emoji") or "🔥"))
+                    except ValueError as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json(res)
+                    return
+
+                if path == "/sync/v1/community/comments":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    tuid = int(body.get("target_user_id") or 0)
+                    if not store.get_public_community_member(conn, tuid, int(sess["user_id"])):
+                        self._send_error("Profile is private or not found.", 404)
+                        return
+                    try:
+                        cm = store.add_community_comment(conn, int(sess["user_id"]), tuid, str(body.get("item_key") or ""), str(body.get("body") or ""))
+                    except ValueError as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json({"ok": True, "comment": cm}, 201)
+                    return
+
                 if path == "/sync/v1/community/rounds/tag":
                     sess = self._require_user(conn)
                     if not sess:
@@ -4289,6 +4413,31 @@ def make_handler(
                         self._send_error("Notification not found.", 404)
                         return
                     self._send_json({"ok": True, "notifications": store.list_all_notifications_admin(conn)})
+                    return
+
+                m_ufol = re.fullmatch(r"/sync/v1/community/follow/(\d+)", path)
+                if m_ufol:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    ok = store.unfollow_community_member(conn, int(sess["user_id"]), int(m_ufol.group(1)))
+                    self._send_json({"ok": ok})
+                    return
+
+                m_cdel = re.fullmatch(r"/sync/v1/community/comments/(\d+)", path)
+                if m_cdel:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    try:
+                        ok = store.delete_community_comment(conn, int(m_cdel.group(1)), int(sess["user_id"]), is_admin=(sess.get("role") == "admin"))
+                    except PermissionError as exc:
+                        self._send_error(str(exc), 403)
+                        return
+                    if not ok:
+                        self._send_error("Comment not found.", 404)
+                        return
+                    self._send_json({"ok": True})
                     return
 
                 m_ipdel = re.fullmatch(r"/sync/v1/admin/ip-bans/(\d+)", path)

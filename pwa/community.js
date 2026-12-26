@@ -288,7 +288,64 @@
     return Array.from(out);
   }
 
-  function buildDiscGolfSummary(roundsRaw, scoresRaw) {
+  function buildDiscGolfBagSummary(discsRaw, opts) {
+    const o = opts || {};
+    const list = Array.isArray(discsRaw) ? discsRaw : [];
+    const cats = {};
+    const stabs = {};
+    const discsOut = [];
+    let inBagCnt = 0;
+    let extrasCnt = 0;
+    list.forEach((d) => {
+      if (!d) return;
+      const st = String(d.status || "in_bag").toLowerCase();
+      if (st === "lost" || st === "sold" || st === "retired") return;
+      const catRaw = String(d.category_override || d.category || d.disc_type || "disc").toLowerCase();
+      if (catRaw === "mini_marker" || catRaw === "bag_gear" || d.is_gear) return;
+      if (st === "backup") {
+        extrasCnt += 1;
+        if (!o.share_dg_extras) return;
+      } else {
+        inBagCnt += 1;
+      }
+      const catLbl = catRaw.replace(/_/g, " ");
+      cats[catLbl] = (cats[catLbl] || 0) + 1;
+      const stabLbl = String(d.stability || "").trim() || (
+        (d.turn != null && d.turn !== "") || (d.fade != null && d.fade !== "")
+          ? ((Number(d.turn || 0) + Number(d.fade || 0)) >= 2 ? "Overstable" : ((Number(d.turn || 0) + Number(d.fade || 0)) <= -1 ? "Understable" : "Neutral"))
+          : "Unlisted"
+      );
+      stabs[stabLbl] = (stabs[stabLbl] || 0) + 1;
+      // Strictly strip photo_data, price, and private notes
+      discsOut.push({
+        name: String(d.name || d.mold || "Disc").slice(0, 48),
+        brand: String(d.brand || "").slice(0, 32),
+        plastic: String(d.plastic || "").slice(0, 32),
+        category: catLbl.slice(0, 24),
+        speed: d.speed != null && d.speed !== "" ? Number(d.speed) : null,
+        glide: d.glide != null && d.glide !== "" ? Number(d.glide) : null,
+        turn: d.turn != null && d.turn !== "" ? Number(d.turn) : null,
+        fade: d.fade != null && d.fade !== "" ? Number(d.fade) : null,
+        stability_num: d.stability_num != null && d.stability_num !== "" ? Number(d.stability_num) : null,
+        stability: stabLbl.slice(0, 20),
+        weight_g: d.weight_g != null && d.weight_g !== "" ? Number(d.weight_g) : null,
+        color_hex: String(d.color_hex || "#3b82f6").slice(0, 16),
+        status: st === "backup" ? "backup" : "in_bag",
+        aces: Number(d.aces || 0),
+      });
+    });
+    discsOut.sort((a, b) => (Number(b.speed || 0) - Number(a.speed || 0)) || String(a.name).localeCompare(String(b.name)));
+    return {
+      in_bag_count: inBagCnt,
+      extras_count: o.share_dg_extras ? extrasCnt : 0,
+      categories: cats,
+      stabilities: stabs,
+      discs: discsOut.slice(0, 150),
+    };
+  }
+
+  function buildDiscGolfSummary(roundsRaw, scoresRaw, opts) {
+    const o = opts || {};
     const rounds = Array.isArray(roundsRaw) ? roundsRaw : [];
     const scores = Array.isArray(scoresRaw) ? scoresRaw : [];
     const scoresByRound = new Map();
@@ -300,13 +357,9 @@
     });
 
     const normalized = [];
-    const courseCounts = new Map();
-    let totScore = 0;
-    let totDiff = 0;
-    let scoreCnt = 0;
-    let diffCnt = 0;
-    let bestScore = null;
-    let bestDiff = null;
+    const courseMap = new Map();
+    const recentAces = [];
+    let holesPlayed = 0;
     let aces = 0;
     let birdies = 0;
 
@@ -314,9 +367,11 @@
       if (!rd || Number(rd.exclude_from_stats || 0)) return;
       const rid = String(rd.id || "");
       const scList = Array.isArray(rd.scores) && rd.scores.length ? rd.scores : (scoresByRound.get(rid) || []);
-      const me = scList.find((s) => s && (s.is_me === 1 || s.is_me === true || _norm(s.player_name) === "me" || _norm(s.player_name) === "you")) || scList[0] || null;
+      const me = scList.find((s) => s && (s.is_me === 1 || s.is_me === true || _norm(s.player_name) === "me" || _norm(s.player_name) === "you") && !String(s.player_name || "").includes("+"))
+        || scList.find((s) => s && (s.is_me === 1 || s.is_me === true))
+        || scList[0] || null;
       const holes = Number(rd.holes_count || rd.holes || 18) || 18;
-      let par = Number(rd.total_par || rd.par || 0);
+      let par = Number(rd.total_par || rd.par || rd.course_par || 0);
       if (!par && rd.hole_pars) {
         par = String(rd.hole_pars).split(",").reduce((a, b) => a + (parseInt(b.trim(), 10) || 0), 0);
       }
@@ -326,20 +381,23 @@
       const rAces = me ? Number(me.aces || 0) : Number(rd.aces || 0);
       const rBirdies = me ? Number(me.birdies || 0) : Number(rd.birdies || 0);
       const cName = String(rd.course_name || rd.course || "Unknown Course").trim();
-      courseCounts.set(cName, (courseCounts.get(cName) || 0) + 1);
+      const cKey = _norm(cName);
+      if (!courseMap.has(cKey)) courseMap.set(cKey, { course_name: cName.slice(0, 64), rounds: 0, diff_sum: 0, diff_cnt: 0, best_diff: null, aces: 0, birdies: 0 });
+      const cm = courseMap.get(cKey);
+      cm.rounds += 1;
+      cm.aces += rAces;
+      cm.birdies += rBirdies;
+      if (diff !== null) {
+        cm.diff_sum += diff; cm.diff_cnt += 1;
+        if (cm.best_diff === null || diff < cm.best_diff) cm.best_diff = diff;
+      }
+      holesPlayed += holes;
       aces += rAces;
       birdies += rBirdies;
-      if (tScore > 0) {
-        totScore += tScore;
-        scoreCnt += 1;
-        if (bestScore === null || tScore < bestScore) bestScore = tScore;
+      if (rAces > 0) {
+        recentAces.push({ date: String(rd.date || ""), course_name: cName.slice(0, 64), aces: rAces });
       }
-      if (diff !== null) {
-        totDiff += diff;
-        diffCnt += 1;
-        if (bestDiff === null || diff < bestDiff) bestDiff = diff;
-      }
-      normalized.push({
+      const entry = {
         date: String(rd.date || ""),
         course_name: cName.slice(0, 64),
         layout: String(rd.layout || "").slice(0, 40),
@@ -349,16 +407,23 @@
         diff,
         aces: rAces,
         birdies: rBirdies,
-        players: scList.map((s) => String((s && s.player_name) || "").trim()).filter(Boolean).slice(0, 8),
-      });
+      };
+      if (o.share_dg_round_players) {
+        entry.players = scList.map((s) => String((s && s.player_name) || "").trim()).filter(Boolean).slice(0, 8);
+      }
+      normalized.push(entry);
     });
 
     normalized.sort((a, b) => String(b.date).localeCompare(String(a.date)));
-    let favCourse = "";
-    let favCnt = 0;
-    courseCounts.forEach((cnt, name) => {
-      if (cnt > favCnt) { favCnt = cnt; favCourse = name; }
-    });
+    recentAces.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const courseStats = Array.from(courseMap.values()).map((c) => ({
+      course_name: c.course_name,
+      rounds: c.rounds,
+      avg_diff: c.diff_cnt ? _round1(c.diff_sum / c.diff_cnt) : null,
+      best_diff: c.best_diff,
+      aces: c.aces,
+      birdies: c.birdies,
+    })).sort((a, b) => b.rounds - a.rounds);
 
     const std18 = normalized.filter((r) => r.holes_count === 18);
     const non18 = normalized.filter((r) => r.holes_count !== 18);
@@ -374,26 +439,39 @@
         if (bBestDf === null || r.diff < bBestDf) bBestDf = r.diff;
       }
     });
-    return {
+    const out = {
       rounds_count: normalized.length,
       rounds_18_count: std18.length,
       non_18_count: non18.length,
+      holes_played: holesPlayed,
       avg_score: bScCnt ? _round1(bTotSc / bScCnt) : null,
       avg_diff: bDfCnt ? _round1(bTotDf / bDfCnt) : null,
       best_score: bBestSc,
       best_diff: bBestDf,
       aces,
       birdies,
-      favorite_course: favCourse.slice(0, 64),
-      recent_rounds: normalized.slice(0, 30),
+      favorite_course: courseStats.length ? courseStats[0].course_name : "",
     };
+    if (o.share_dg_rounds !== false) out.recent_rounds = normalized.slice(0, 50);
+    if (o.share_dg_courses) out.course_stats = courseStats.slice(0, 40);
+    if (o.share_prs) out.recent_aces = recentAces.slice(0, 20);
+    return out;
   }
 
-  function buildRunningSummary(runsRaw) {
+  function buildRunningSummary(runsRaw, shoesRaw, opts) {
+    const o = opts || {};
     const runs = Array.isArray(runsRaw) ? runsRaw : [];
+    const shoesList = Array.isArray(shoesRaw) ? shoesRaw : [];
+    const shoeNameById = new Map();
+    shoesList.forEach((sh) => {
+      if (sh && sh.id != null) shoeNameById.set(String(sh.id), `${sh.brand || ""} ${sh.model || sh.name || ""}`.trim());
+    });
     let totalMi = 0;
     let totalSec = 0;
     let longest = 0;
+    let fastestPace = null;
+    let fastest5k = null;
+    let fastest10k = null;
     const recent = [];
     runs.forEach((r) => {
       if (!r) return;
@@ -405,23 +483,56 @@
         if (mi > longest) longest = mi;
       }
       if (sec > 0) totalSec += sec;
+      const paceSec = (mi > 0 && sec > 0) ? (sec / mi) : 0;
+      if (paceSec > 0 && mi >= 0.5 && (fastestPace === null || paceSec < fastestPace)) fastestPace = paceSec;
+      if (mi >= 3.05 && mi <= 3.3 && sec > 0 && (fastest5k === null || sec < fastest5k)) fastest5k = sec;
+      if (mi >= 6.1 && mi <= 6.5 && sec > 0 && (fastest10k === null || sec < fastest10k)) fastest10k = sec;
       recent.push({
         date: String(r.date || ""),
+        title: String(r.title || r.workout_type || r.run_type || "Run").slice(0, 48),
         distance_mi: _round2(mi),
         duration_min: _round1(durMin),
-        pace_str: mi > 0 && sec > 0 ? fmtPace(sec / mi) : "—",
+        pace_str: paceSec > 0 ? fmtPace(paceSec) : "—",
+        elevation_ft: r.elevation_gain_ft != null && r.elevation_gain_ft !== "" ? Math.round(Number(r.elevation_gain_ft)) : null,
+        shoe: r.shoe_id != null && shoeNameById.has(String(r.shoe_id)) ? shoeNameById.get(String(r.shoe_id)).slice(0, 40) : "",
       });
     });
     recent.sort((a, b) => String(b.date).localeCompare(String(a.date)));
     const avgPaceSec = totalMi > 0 && totalSec > 0 ? (totalSec / totalMi) : 0;
-    return {
+    const out = {
       runs_count: runs.length,
       total_miles: _round1(totalMi),
       longest_run_mi: _round2(longest),
       avg_pace_sec: Math.round(avgPaceSec),
       avg_pace_str: avgPaceSec > 0 ? fmtPace(avgPaceSec) : "—",
-      recent_runs: recent.slice(0, 20),
     };
+    if (o.share_runs_detail !== false) out.recent_runs = recent.slice(0, 40);
+    if (o.share_prs) {
+      const fmtDur = (s) => {
+        if (!s) return null;
+        const t = Math.round(s);
+        const h = Math.floor(t / 3600);
+        const m = Math.floor((t % 3600) / 60);
+        const sec = t % 60;
+        return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+      };
+      out.prs = {
+        longest_run_mi: _round2(longest),
+        fastest_pace_str: fastestPace ? fmtPace(fastestPace) : null,
+        fastest_5k_str: fmtDur(fastest5k),
+        fastest_10k_str: fmtDur(fastest10k),
+      };
+    }
+    if (o.share_running_shoes) {
+      out.shoes = shoesList.slice(0, 25).map((sh) => ({
+        brand: String(sh.brand || "").slice(0, 32),
+        model: String(sh.model || sh.name || "Running Shoe").slice(0, 48),
+        miles: _round1(Number(sh.current_miles != null ? sh.current_miles : (sh.total_miles || sh.miles || 0))),
+        max_miles: Number(sh.max_miles || 400),
+        status: String(sh.status || (sh.is_retired ? "retired" : "active")).slice(0, 16),
+      }));
+    }
+    return out;
   }
 
   function buildWellnessSummary(workoutsRaw) {
@@ -429,12 +540,15 @@
     const now = new Date();
     const cut30 = new Date(now.getTime() - 30 * 86400000).toISOString().slice(0, 10);
     const days = new Set();
+    const types = {};
     let w30 = 0;
     workouts.forEach((w) => {
       if (!w || !w.date) return;
       const d = String(w.date).slice(0, 10);
       days.add(d);
       if (d >= cut30) w30 += 1;
+      const ty = String(w.workout_type || w.type || "Workout").slice(0, 24);
+      types[ty] = (types[ty] || 0) + 1;
     });
     let streak = 0;
     for (let i = 0; i < 365; i++) {
@@ -446,6 +560,7 @@
       workouts_total: workouts.length,
       workouts_30d: w30,
       active_streak_days: streak,
+      workout_types: types,
     };
   }
 
@@ -453,16 +568,33 @@
     const r = records || {};
     const o = opts || {};
     const out = {};
-    if (o.share_disc_golf) {
-      out.disc_golf = buildDiscGolfSummary(r.disc_golf_rounds, r.disc_golf_scores);
+    if (o.share_disc_golf || o.share_dg_bag) {
+      const dg = o.share_disc_golf ? buildDiscGolfSummary(r.disc_golf_rounds, r.disc_golf_scores, o) : {};
+      if (o.share_dg_bag) {
+        dg.bag = buildDiscGolfBagSummary(r.disc_golf_discs, o);
+      }
+      out.disc_golf = dg;
     }
     if (o.share_running) {
-      out.running = buildRunningSummary(r.runs);
+      out.running = buildRunningSummary(r.runs, r.running_shoes, o);
     }
-    if (o.share_wellness) {
+    if (o.share_wellness || o.share_goals_habits) {
       out.wellness = buildWellnessSummary(r.workouts);
     }
     return out;
+  }
+
+  function compareBags(myBag, theirBag) {
+    const a = (myBag && Array.isArray(myBag.discs)) ? myBag.discs : [];
+    const b = (theirBag && Array.isArray(theirBag.discs)) ? theirBag.discs : [];
+    const aKeys = new Set(a.map((d) => _norm(d.name)).filter(Boolean));
+    const shared = b.filter((d) => aKeys.has(_norm(d.name))).map((d) => d.name);
+    const uniqShared = Array.from(new Set(shared));
+    return {
+      my_count: a.length,
+      their_count: b.length,
+      shared_molds: uniqShared,
+    };
   }
 
   function compareDiscGolf(mySum, theirSum) {
@@ -537,10 +669,12 @@
     linkPlayersBulk,
     unlinkPlayer,
     getLinkedPlayersForUser,
+    buildDiscGolfBagSummary,
     buildDiscGolfSummary,
     buildRunningSummary,
     buildWellnessSummary,
     buildPublicSummary,
+    compareBags,
     compareDiscGolf,
     compareRunning,
     fmtDiff,

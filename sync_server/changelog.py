@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.34",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.34 — Social Hub v2 Backend (Follows, Feed, Leaderboards, Bags, Reactions, Comments & Privacy)",
+        "highlights": [
+            "**Expanded `community_profiles` (Additive Migration):** Added 15 server-enforced privacy columns (`visibility_mode`, `share_dg_bag`, `share_dg_extras`, `share_dg_rounds`, `share_dg_round_players`, `share_dg_courses`, `share_runs_detail`, `share_running_shoes`, `share_prs`, `share_goals_habits`, `show_on_leaderboards`, `allow_follows`, `hide_from_directory`, `allow_round_tags`, `share_auto_publish`), raised `summary_json` limit to 256 KB, and enforced server-side stripping of disabled sub-fields, photos, prices, and notes.",
+            "**New Social Tables & APIs:** Added `community_follows`, `community_reactions`, and `community_comments` tables with `/community/feed`, `/community/leaderboards`, `/community/follow/<id>`, `/community/follows`, `/community/reactions`, and `/community/comments` endpoints. Enforced `allow_round_tags` on round tagging.",
+            "Bundled **Mobile PWA `v8.2.32`** paired with `Finance_manager v8.2.32`.",
+        ],
+    },
+    {
         "version": "6.0.33",
         "date": "2026-12-25",
         "channel": "release",

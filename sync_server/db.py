@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.33"
+SERVER_VERSION = "6.0.34"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -233,6 +233,21 @@ class SyncStore:
                     share_disc_golf INTEGER NOT NULL DEFAULT 0,
                     share_running INTEGER NOT NULL DEFAULT 0,
                     share_wellness INTEGER NOT NULL DEFAULT 0,
+                    visibility_mode TEXT NOT NULL DEFAULT 'server',
+                    share_dg_bag INTEGER NOT NULL DEFAULT 0,
+                    share_dg_extras INTEGER NOT NULL DEFAULT 0,
+                    share_dg_rounds INTEGER NOT NULL DEFAULT 0,
+                    share_dg_round_players INTEGER NOT NULL DEFAULT 0,
+                    share_dg_courses INTEGER NOT NULL DEFAULT 0,
+                    share_runs_detail INTEGER NOT NULL DEFAULT 0,
+                    share_running_shoes INTEGER NOT NULL DEFAULT 0,
+                    share_prs INTEGER NOT NULL DEFAULT 0,
+                    share_goals_habits INTEGER NOT NULL DEFAULT 0,
+                    show_on_leaderboards INTEGER NOT NULL DEFAULT 0,
+                    allow_follows INTEGER NOT NULL DEFAULT 1,
+                    hide_from_directory INTEGER NOT NULL DEFAULT 0,
+                    allow_round_tags INTEGER NOT NULL DEFAULT 1,
+                    share_auto_publish INTEGER NOT NULL DEFAULT 0,
                     summary_json TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -588,6 +603,66 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_shared_hunter_uid ON shared_hunter_logs(created_by_user_id, client_uid) WHERE client_uid != ''")
+            # Additive Social / Community v2 privacy columns (zero data loss)
+            cp_cols = {r["name"] for r in conn.execute("PRAGMA table_info(community_profiles)").fetchall()}
+            for _col_name, _col_def in (
+                ("visibility_mode", "TEXT NOT NULL DEFAULT 'server'"),
+                ("share_dg_bag", "INTEGER NOT NULL DEFAULT 0"),
+                ("share_dg_extras", "INTEGER NOT NULL DEFAULT 0"),
+                ("share_dg_rounds", "INTEGER NOT NULL DEFAULT 0"),
+                ("share_dg_round_players", "INTEGER NOT NULL DEFAULT 0"),
+                ("share_dg_courses", "INTEGER NOT NULL DEFAULT 0"),
+                ("share_runs_detail", "INTEGER NOT NULL DEFAULT 0"),
+                ("share_running_shoes", "INTEGER NOT NULL DEFAULT 0"),
+                ("share_prs", "INTEGER NOT NULL DEFAULT 0"),
+                ("share_goals_habits", "INTEGER NOT NULL DEFAULT 0"),
+                ("show_on_leaderboards", "INTEGER NOT NULL DEFAULT 0"),
+                ("allow_follows", "INTEGER NOT NULL DEFAULT 1"),
+                ("hide_from_directory", "INTEGER NOT NULL DEFAULT 0"),
+                ("allow_round_tags", "INTEGER NOT NULL DEFAULT 1"),
+                ("share_auto_publish", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if _col_name not in cp_cols:
+                    conn.execute(f"ALTER TABLE community_profiles ADD COLUMN {_col_name} {_col_def}")
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS community_follows (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    follower_id INTEGER NOT NULL,
+                    followee_id INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'accepted',
+                    created_at TEXT NOT NULL,
+                    UNIQUE(follower_id, followee_id),
+                    FOREIGN KEY (follower_id) REFERENCES users(id) ON DELETE CASCADE,
+                    FOREIGN KEY (followee_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS community_reactions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    target_user_id INTEGER NOT NULL,
+                    item_key TEXT NOT NULL,
+                    actor_user_id INTEGER NOT NULL,
+                    emoji TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(target_user_id, item_key, actor_user_id, emoji),
+                    FOREIGN KEY (target_user_id) REFERENCES users(id) ON DELETE CASCADE,
+                    FOREIGN KEY (actor_user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS community_comments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    target_user_id INTEGER NOT NULL,
+                    item_key TEXT NOT NULL,
+                    author_user_id INTEGER NOT NULL,
+                    body TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (target_user_id) REFERENCES users(id) ON DELETE CASCADE,
+                    FOREIGN KEY (author_user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_comm_rx_item ON community_reactions(target_user_id, item_key)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_comm_cm_item ON community_comments(target_user_id, item_key, created_at)")
             ts_seed = now_iso()
             for rdef in DEFAULT_SYSTEM_ROLES:
                 conn.execute(
@@ -2275,12 +2350,74 @@ class SyncStore:
 
     # --- OPT-IN COMMUNITY / PUBLIC MEMBER PROFILES (STRICTLY SEPARATE FROM E2EE VAULTS) ---
 
-    def _serialize_community_row(self, row: sqlite3.Row | dict[str, Any], include_detail: bool = True) -> dict[str, Any]:
+    _COMM_PRIV_COLS = (
+        "share_disc_golf",
+        "share_running",
+        "share_wellness",
+        "share_dg_bag",
+        "share_dg_extras",
+        "share_dg_rounds",
+        "share_dg_round_players",
+        "share_dg_courses",
+        "share_runs_detail",
+        "share_running_shoes",
+        "share_prs",
+        "share_goals_habits",
+        "show_on_leaderboards",
+        "allow_follows",
+        "hide_from_directory",
+        "allow_round_tags",
+        "share_auto_publish",
+    )
+
+    _COMM_EMOJIS = ("🔥", "🥏", "👏", "💪", "🏆", "⚡", "🎯")
+
+    def _is_accepted_follower(self, conn: sqlite3.Connection, viewer_id: int, target_id: int) -> bool:
+        if int(viewer_id) == int(target_id):
+            return True
+        row = conn.execute(
+            "SELECT 1 FROM community_follows WHERE follower_id = ? AND followee_id = ? AND status = 'accepted' LIMIT 1",
+            (int(viewer_id), int(target_id)),
+        ).fetchone()
+        return bool(row)
+
+    def _can_view_community_profile(self, conn: sqlite3.Connection, row: dict[str, Any], viewer_id: int) -> bool:
+        tuid = int(row["user_id"])
+        if tuid == int(viewer_id):
+            return True
+        if not bool(row.get("is_public")):
+            return False
+        vis = str(row.get("visibility_mode") or "server").strip().lower()
+        if vis == "private":
+            return False
+        if vis == "friends":
+            return self._is_accepted_follower(conn, viewer_id, tuid)
+        return True
+
+    def _serialize_community_row(self, row: sqlite3.Row | dict[str, Any], include_detail: bool = True, is_owner: bool = False) -> dict[str, Any]:
         d = dict(row)
         is_pub = bool(d.get("is_public"))
+        vis = str(d.get("visibility_mode") or "server").strip().lower()
+        if vis not in ("private", "friends", "server"):
+            vis = "server"
         sdg = bool(d.get("share_disc_golf"))
         srun = bool(d.get("share_running"))
         swel = bool(d.get("share_wellness"))
+        sbag = bool(d.get("share_dg_bag"))
+        sextras = bool(d.get("share_dg_extras"))
+        srounds = bool(d.get("share_dg_rounds"))
+        splayers = bool(d.get("share_dg_round_players"))
+        scourses = bool(d.get("share_dg_courses"))
+        srdet = bool(d.get("share_runs_detail"))
+        sshoes = bool(d.get("share_running_shoes"))
+        sprs = bool(d.get("share_prs"))
+        sgoals = bool(d.get("share_goals_habits"))
+        sboards = bool(d.get("show_on_leaderboards"))
+        afol = True if d.get("allow_follows") is None else bool(d.get("allow_follows"))
+        hdir = bool(d.get("hide_from_directory"))
+        atags = True if d.get("allow_round_tags") is None else bool(d.get("allow_round_tags"))
+        sauto = bool(d.get("share_auto_publish"))
+
         raw_sum: dict[str, Any] = {}
         try:
             parsed = json.loads(d.get("summary_json") or "{}")
@@ -2289,18 +2426,63 @@ class SyncStore:
         except Exception:
             raw_sum = {}
         summary: dict[str, Any] = {}
-        if is_pub or include_detail:
-            if sdg and isinstance(raw_sum.get("disc_golf"), dict):
-                dg = dict(raw_sum["disc_golf"])
-                if not include_detail:
-                    dg.pop("recent_rounds", None)
-                summary["disc_golf"] = dg
+        if is_pub or is_owner:
+            if (sdg or sbag) and isinstance(raw_sum.get("disc_golf"), dict):
+                dg_in = raw_sum["disc_golf"]
+                dg: dict[str, Any] = {}
+                if sdg:
+                    for k in ("rounds_count", "rounds_18_count", "non_18_count", "holes_played", "avg_score", "avg_diff", "best_score", "best_diff", "aces", "birdies", "favorite_course"):
+                        if k in dg_in:
+                            dg[k] = dg_in[k]
+                    if include_detail and srounds and isinstance(dg_in.get("recent_rounds"), list):
+                        rds_out = []
+                        for rd in dg_in["recent_rounds"][:50]:
+                            if not isinstance(rd, dict):
+                                continue
+                            rc = dict(rd)
+                            if not splayers:
+                                rc.pop("players", None)
+                            rds_out.append(rc)
+                        dg["recent_rounds"] = rds_out
+                    if include_detail and scourses and isinstance(dg_in.get("course_stats"), list):
+                        dg["course_stats"] = dg_in["course_stats"][:40]
+                    if include_detail and sprs and isinstance(dg_in.get("recent_aces"), list):
+                        dg["recent_aces"] = dg_in["recent_aces"][:20]
+                if sbag and isinstance(dg_in.get("bag"), dict):
+                    b_in = dg_in["bag"]
+                    if include_detail:
+                        discs_out = []
+                        for dc in (b_in.get("discs") or [])[:150]:
+                            if not isinstance(dc, dict):
+                                continue
+                            if str(dc.get("status") or "in_bag") == "backup" and not sextras:
+                                continue
+                            discs_out.append(dc)
+                        dg["bag"] = {
+                            "in_bag_count": int(b_in.get("in_bag_count") or 0),
+                            "extras_count": int(b_in.get("extras_count") or 0) if sextras else 0,
+                            "categories": b_in.get("categories") or {},
+                            "stabilities": b_in.get("stabilities") or {},
+                            "discs": discs_out,
+                        }
+                    else:
+                        dg["bag_count"] = int(b_in.get("in_bag_count") or 0)
+                if dg:
+                    summary["disc_golf"] = dg
             if srun and isinstance(raw_sum.get("running"), dict):
-                rn = dict(raw_sum["running"])
-                if not include_detail:
-                    rn.pop("recent_runs", None)
+                rn_in = raw_sum["running"]
+                rn: dict[str, Any] = {}
+                for k in ("runs_count", "total_miles", "longest_run_mi", "avg_pace_sec", "avg_pace_str"):
+                    if k in rn_in:
+                        rn[k] = rn_in[k]
+                if include_detail and srdet and isinstance(rn_in.get("recent_runs"), list):
+                    rn["recent_runs"] = rn_in["recent_runs"][:40]
+                if include_detail and sshoes and isinstance(rn_in.get("shoes"), list):
+                    rn["shoes"] = rn_in["shoes"][:25]
+                if include_detail and sprs and isinstance(rn_in.get("prs"), dict):
+                    rn["prs"] = rn_in["prs"]
                 summary["running"] = rn
-            if swel and isinstance(raw_sum.get("wellness"), dict):
+            if (swel or sgoals) and isinstance(raw_sum.get("wellness"), dict):
                 summary["wellness"] = dict(raw_sum["wellness"])
         return {
             "user_id": int(d["user_id"]),
@@ -2309,23 +2491,37 @@ class SyncStore:
             "avatar_emoji": str(d.get("avatar_emoji") or "👤").strip()[:8] or "👤",
             "bio": str(d.get("bio") or "").strip()[:140],
             "is_public": is_pub,
+            "visibility_mode": vis,
             "share_disc_golf": sdg,
             "share_running": srun,
             "share_wellness": swel,
+            "share_dg_bag": sbag,
+            "share_dg_extras": sextras,
+            "share_dg_rounds": srounds,
+            "share_dg_round_players": splayers,
+            "share_dg_courses": scourses,
+            "share_runs_detail": srdet,
+            "share_running_shoes": sshoes,
+            "share_prs": sprs,
+            "share_goals_habits": sgoals,
+            "show_on_leaderboards": sboards,
+            "allow_follows": afol,
+            "hide_from_directory": hdir,
+            "allow_round_tags": atags,
+            "share_auto_publish": sauto,
             "summary": summary,
             "updated_at": str(d.get("updated_at") or ""),
         }
 
     def get_community_profile(self, conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         row = conn.execute(
-            """SELECT u.id AS user_id, u.username,
-                      COALESCE(cp.is_public, 0) AS is_public,
-                      COALESCE(cp.display_name, '') AS display_name,
-                      COALESCE(cp.avatar_emoji, '👤') AS avatar_emoji,
-                      COALESCE(cp.bio, '') AS bio,
-                      COALESCE(cp.share_disc_golf, 0) AS share_disc_golf,
-                      COALESCE(cp.share_running, 0) AS share_running,
-                      COALESCE(cp.share_wellness, 0) AS share_wellness,
+            """SELECT u.id AS user_id, u.username, cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio,
+                      cp.share_disc_golf, cp.share_running, cp.share_wellness,
+                      cp.visibility_mode, cp.share_dg_bag, cp.share_dg_extras, cp.share_dg_rounds,
+                      cp.share_dg_round_players, cp.share_dg_courses, cp.share_runs_detail,
+                      cp.share_running_shoes, cp.share_prs, cp.share_goals_habits,
+                      cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
+                      cp.allow_round_tags, cp.share_auto_publish,
                       COALESCE(cp.summary_json, '{}') AS summary_json,
                       COALESCE(cp.updated_at, '') AS updated_at
                FROM users u
@@ -2341,97 +2537,223 @@ class SyncStore:
                 "avatar_emoji": "👤",
                 "bio": "",
                 "is_public": False,
+                "visibility_mode": "server",
                 "share_disc_golf": False,
                 "share_running": False,
                 "share_wellness": False,
+                "share_dg_bag": False,
+                "share_dg_extras": False,
+                "share_dg_rounds": False,
+                "share_dg_round_players": False,
+                "share_dg_courses": False,
+                "share_runs_detail": False,
+                "share_running_shoes": False,
+                "share_prs": False,
+                "share_goals_habits": False,
+                "show_on_leaderboards": False,
+                "allow_follows": True,
+                "hide_from_directory": False,
+                "allow_round_tags": True,
+                "share_auto_publish": False,
                 "summary": {},
                 "updated_at": "",
             }
-        return self._serialize_community_row(row, include_detail=True)
+        return self._serialize_community_row(row, include_detail=True, is_owner=True)
 
     def upsert_community_profile(self, conn: sqlite3.Connection, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
         cur = self.get_community_profile(conn, user_id)
         is_pub = bool(payload["is_public"]) if "is_public" in payload else cur["is_public"]
+        vis = str(payload.get("visibility_mode", cur.get("visibility_mode") or "server") or "server").strip().lower()
+        if vis not in ("private", "friends", "server"):
+            vis = "server"
+        if vis == "private":
+            is_pub = False
         display_name = str(payload.get("display_name", cur["display_name"]) or "").strip()[:48]
         avatar_emoji = str(payload.get("avatar_emoji", cur["avatar_emoji"]) or "👤").strip()[:8] or "👤"
         bio = str(payload.get("bio", cur["bio"]) or "").strip()[:140]
-        sdg = bool(payload["share_disc_golf"]) if "share_disc_golf" in payload else cur["share_disc_golf"]
-        srun = bool(payload["share_running"]) if "share_running" in payload else cur["share_running"]
-        swel = bool(payload["share_wellness"]) if "share_wellness" in payload else cur["share_wellness"]
+        flags: dict[str, bool] = {}
+        for k in self._COMM_PRIV_COLS:
+            flags[k] = bool(payload[k]) if k in payload else bool(cur.get(k, k in ("allow_follows", "allow_round_tags")))
 
         incoming_sum = payload.get("summary")
         if not isinstance(incoming_sum, dict):
             incoming_sum = cur.get("summary") or {}
 
-        # Strictly strip any category the user opted out of (or wipe everything when private)
+        # Strictly strip any category/sub-field the user opted out of (or wipe everything when private)
         clean_sum: dict[str, Any] = {}
         if is_pub:
-            if sdg and isinstance(incoming_sum.get("disc_golf"), dict):
-                dg = dict(incoming_sum["disc_golf"])
-                if isinstance(dg.get("recent_rounds"), list):
-                    dg["recent_rounds"] = dg["recent_rounds"][:30]
-                clean_sum["disc_golf"] = dg
-            if srun and isinstance(incoming_sum.get("running"), dict):
-                rn = dict(incoming_sum["running"])
-                if isinstance(rn.get("recent_runs"), list):
-                    rn["recent_runs"] = rn["recent_runs"][:20]
-                clean_sum["running"] = rn
-            if swel and isinstance(incoming_sum.get("wellness"), dict):
+            if (flags["share_disc_golf"] or flags["share_dg_bag"]) and isinstance(incoming_sum.get("disc_golf"), dict):
+                dg_in = incoming_sum["disc_golf"]
+                dg_out: dict[str, Any] = {}
+                if flags["share_disc_golf"]:
+                    for k in ("rounds_count", "rounds_18_count", "non_18_count", "holes_played", "avg_score", "avg_diff", "best_score", "best_diff", "aces", "birdies", "favorite_course"):
+                        if k in dg_in:
+                            dg_out[k] = dg_in[k]
+                    if flags["share_dg_rounds"] and isinstance(dg_in.get("recent_rounds"), list):
+                        rds = []
+                        for rd in dg_in["recent_rounds"][:50]:
+                            if not isinstance(rd, dict):
+                                continue
+                            rc = dict(rd)
+                            if not flags["share_dg_round_players"]:
+                                rc.pop("players", None)
+                            rds.append(rc)
+                        dg_out["recent_rounds"] = rds
+                    if flags["share_dg_courses"] and isinstance(dg_in.get("course_stats"), list):
+                        dg_out["course_stats"] = dg_in["course_stats"][:40]
+                    if flags["share_prs"] and isinstance(dg_in.get("recent_aces"), list):
+                        dg_out["recent_aces"] = dg_in["recent_aces"][:20]
+                if flags["share_dg_bag"] and isinstance(dg_in.get("bag"), dict):
+                    b_in = dg_in["bag"]
+                    discs = []
+                    for dc in (b_in.get("discs") or [])[:150]:
+                        if not isinstance(dc, dict):
+                            continue
+                        if str(dc.get("status") or "in_bag") == "backup" and not flags["share_dg_extras"]:
+                            continue
+                        # Never store photos or purchase prices server-side
+                        dc_clean = {k: v for k, v in dc.items() if k not in ("photo_data", "price", "notes")}
+                        discs.append(dc_clean)
+                    dg_out["bag"] = {
+                        "in_bag_count": int(b_in.get("in_bag_count") or 0),
+                        "extras_count": int(b_in.get("extras_count") or 0) if flags["share_dg_extras"] else 0,
+                        "categories": b_in.get("categories") or {},
+                        "stabilities": b_in.get("stabilities") or {},
+                        "discs": discs,
+                    }
+                if dg_out:
+                    clean_sum["disc_golf"] = dg_out
+            if flags["share_running"] and isinstance(incoming_sum.get("running"), dict):
+                rn_in = incoming_sum["running"]
+                rn_out: dict[str, Any] = {}
+                for k in ("runs_count", "total_miles", "longest_run_mi", "avg_pace_sec", "avg_pace_str"):
+                    if k in rn_in:
+                        rn_out[k] = rn_in[k]
+                if flags["share_runs_detail"] and isinstance(rn_in.get("recent_runs"), list):
+                    rn_out["recent_runs"] = rn_in["recent_runs"][:40]
+                if flags["share_running_shoes"] and isinstance(rn_in.get("shoes"), list):
+                    rn_out["shoes"] = [
+                        {k: v for k, v in sh.items() if k not in ("price", "photo_data")}
+                        for sh in rn_in["shoes"][:25] if isinstance(sh, dict)
+                    ]
+                if flags["share_prs"] and isinstance(rn_in.get("prs"), dict):
+                    rn_out["prs"] = dict(rn_in["prs"])
+                clean_sum["running"] = rn_out
+            if (flags["share_wellness"] or flags["share_goals_habits"]) and isinstance(incoming_sum.get("wellness"), dict):
                 clean_sum["wellness"] = dict(incoming_sum["wellness"])
 
         sum_json = json.dumps(clean_sum, separators=(",", ":"))
-        if len(sum_json.encode("utf-8")) > 65536:
-            raise ValueError("Public summary payload exceeds 64 KB limit.")
+        if len(sum_json.encode("utf-8")) > 262144:
+            raise ValueError("Public summary payload exceeds 256 KB limit.")
         now_s = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         conn.execute(
             """INSERT INTO community_profiles (
-                   user_id, is_public, display_name, avatar_emoji, bio,
-                   share_disc_golf, share_running, share_wellness, summary_json, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   user_id, is_public, visibility_mode, display_name, avatar_emoji, bio,
+                   share_disc_golf, share_running, share_wellness,
+                   share_dg_bag, share_dg_extras, share_dg_rounds, share_dg_round_players, share_dg_courses,
+                   share_runs_detail, share_running_shoes, share_prs, share_goals_habits,
+                   show_on_leaderboards, allow_follows, hide_from_directory, allow_round_tags, share_auto_publish,
+                   summary_json, updated_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET
                    is_public=excluded.is_public,
+                   visibility_mode=excluded.visibility_mode,
                    display_name=excluded.display_name,
                    avatar_emoji=excluded.avatar_emoji,
                    bio=excluded.bio,
                    share_disc_golf=excluded.share_disc_golf,
                    share_running=excluded.share_running,
                    share_wellness=excluded.share_wellness,
+                   share_dg_bag=excluded.share_dg_bag,
+                   share_dg_extras=excluded.share_dg_extras,
+                   share_dg_rounds=excluded.share_dg_rounds,
+                   share_dg_round_players=excluded.share_dg_round_players,
+                   share_dg_courses=excluded.share_dg_courses,
+                   share_runs_detail=excluded.share_runs_detail,
+                   share_running_shoes=excluded.share_running_shoes,
+                   share_prs=excluded.share_prs,
+                   share_goals_habits=excluded.share_goals_habits,
+                   show_on_leaderboards=excluded.show_on_leaderboards,
+                   allow_follows=excluded.allow_follows,
+                   hide_from_directory=excluded.hide_from_directory,
+                   allow_round_tags=excluded.allow_round_tags,
+                   share_auto_publish=excluded.share_auto_publish,
                    summary_json=excluded.summary_json,
                    updated_at=excluded.updated_at""",
             (
                 int(user_id),
                 1 if is_pub else 0,
+                vis,
                 display_name,
                 avatar_emoji,
                 bio,
-                1 if sdg else 0,
-                1 if srun else 0,
-                1 if swel else 0,
+                1 if flags["share_disc_golf"] else 0,
+                1 if flags["share_running"] else 0,
+                1 if flags["share_wellness"] else 0,
+                1 if flags["share_dg_bag"] else 0,
+                1 if flags["share_dg_extras"] else 0,
+                1 if flags["share_dg_rounds"] else 0,
+                1 if flags["share_dg_round_players"] else 0,
+                1 if flags["share_dg_courses"] else 0,
+                1 if flags["share_runs_detail"] else 0,
+                1 if flags["share_running_shoes"] else 0,
+                1 if flags["share_prs"] else 0,
+                1 if flags["share_goals_habits"] else 0,
+                1 if flags["show_on_leaderboards"] else 0,
+                1 if flags["allow_follows"] else 0,
+                1 if flags["hide_from_directory"] else 0,
+                1 if flags["allow_round_tags"] else 0,
+                1 if flags["share_auto_publish"] else 0,
                 sum_json,
                 now_s,
             ),
         )
         return self.get_community_profile(conn, user_id)
 
-    def list_public_community_members(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    def _follow_status_map(self, conn: sqlite3.Connection, viewer_id: int) -> tuple[dict[int, str], set[int]]:
+        outgoing: dict[int, str] = {}
+        incoming: set[int] = set()
+        for r in conn.execute("SELECT followee_id, status FROM community_follows WHERE follower_id = ?", (int(viewer_id),)).fetchall():
+            outgoing[int(r["followee_id"])] = str(r["status"])
+        for r in conn.execute("SELECT follower_id FROM community_follows WHERE followee_id = ? AND status = 'accepted'", (int(viewer_id),)).fetchall():
+            incoming.add(int(r["follower_id"]))
+        return outgoing, incoming
+
+    def list_public_community_members(self, conn: sqlite3.Connection, viewer_user_id: int | None = None) -> list[dict[str, Any]]:
         rows = conn.execute(
-            """SELECT u.id AS user_id, u.username,
-                      cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio,
-                      cp.share_disc_golf, cp.share_running, cp.share_wellness,
-                      cp.summary_json, cp.updated_at
+            """SELECT u.id AS user_id, u.username, cp.*,
+                      (SELECT COUNT(*) FROM community_follows f WHERE f.followee_id = u.id AND f.status = 'accepted') AS followers_count
                FROM community_profiles cp
                JOIN users u ON u.id = cp.user_id
                WHERE cp.is_public = 1 AND u.status = 'approved'
                ORDER BY LOWER(COALESCE(NULLIF(cp.display_name, ''), u.username)) ASC"""
         ).fetchall()
-        return [self._serialize_community_row(r, include_detail=False) for r in rows]
+        out_map, in_set = self._follow_status_map(conn, viewer_user_id) if viewer_user_id else ({}, set())
+        result: list[dict[str, Any]] = []
+        for r in rows:
+            rd = dict(r)
+            tuid = int(rd["user_id"])
+            is_owner = viewer_user_id is not None and tuid == int(viewer_user_id)
+            if bool(rd.get("hide_from_directory")) and not is_owner and out_map.get(tuid) != "accepted":
+                continue
+            can_full = True if viewer_user_id is None else self._can_view_community_profile(conn, rd, viewer_user_id)
+            ser = self._serialize_community_row(rd, include_detail=False, is_owner=is_owner)
+            if not can_full:
+                ser["summary"] = {}
+                ser["locked_friends_only"] = True
+            else:
+                ser["locked_friends_only"] = False
+            ser["followers_count"] = int(rd.get("followers_count") or 0)
+            ser["follow_status"] = out_map.get(tuid, "")
+            ser["is_following"] = out_map.get(tuid) == "accepted"
+            ser["is_mutual"] = out_map.get(tuid) == "accepted" and tuid in in_set
+            result.append(ser)
+        return result
 
     def get_public_community_member(self, conn: sqlite3.Connection, target_user_id: int, viewer_user_id: int) -> dict[str, Any] | None:
         row = conn.execute(
-            """SELECT u.id AS user_id, u.username,
-                      cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio,
-                      cp.share_disc_golf, cp.share_running, cp.share_wellness,
-                      cp.summary_json, cp.updated_at
+            """SELECT u.id AS user_id, u.username, cp.*,
+                      (SELECT COUNT(*) FROM community_follows f WHERE f.followee_id = u.id AND f.status = 'accepted') AS followers_count
                FROM community_profiles cp
                JOIN users u ON u.id = cp.user_id
                WHERE cp.user_id = ? AND u.status = 'approved'""",
@@ -2439,9 +2761,321 @@ class SyncStore:
         ).fetchone()
         if not row:
             return None
-        if int(target_user_id) != int(viewer_user_id) and not bool(row["is_public"]):
+        rd = dict(row)
+        is_owner = int(target_user_id) == int(viewer_user_id)
+        if not is_owner and not self._can_view_community_profile(conn, rd, viewer_user_id):
             return None
-        return self._serialize_community_row(row, include_detail=True)
+        ser = self._serialize_community_row(rd, include_detail=True, is_owner=is_owner)
+        out_map, in_set = self._follow_status_map(conn, viewer_user_id)
+        ser["followers_count"] = int(rd.get("followers_count") or 0)
+        ser["follow_status"] = out_map.get(int(target_user_id), "")
+        ser["is_following"] = out_map.get(int(target_user_id)) == "accepted"
+        ser["is_mutual"] = out_map.get(int(target_user_id)) == "accepted" and int(target_user_id) in in_set
+        ser["reactions"] = self.get_reactions_for_user(conn, int(target_user_id), int(viewer_user_id))
+        return ser
+
+    def follow_community_member(self, conn: sqlite3.Connection, follower_id: int, followee_id: int) -> dict[str, Any]:
+        if int(follower_id) == int(followee_id):
+            raise ValueError("You cannot follow yourself.")
+        target = conn.execute(
+            """SELECT u.id, u.status, COALESCE(cp.is_public, 0) AS is_public,
+                      COALESCE(cp.visibility_mode, 'server') AS visibility_mode,
+                      COALESCE(cp.allow_follows, 1) AS allow_follows
+               FROM users u LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE u.id = ?""",
+            (int(followee_id),),
+        ).fetchone()
+        if not target or str(target["status"]) != "approved":
+            raise ValueError("Member not found.")
+        if not bool(target["allow_follows"]):
+            raise ValueError("This member has disabled new follow requests.")
+        vis = str(target["visibility_mode"] or "server").lower()
+        status = "pending" if (vis == "friends" or not bool(target["is_public"])) else "accepted"
+        conn.execute(
+            """INSERT INTO community_follows (follower_id, followee_id, status, created_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(follower_id, followee_id) DO UPDATE SET status=excluded.status""",
+            (int(follower_id), int(followee_id), status, now_iso()),
+        )
+        return {"ok": True, "followee_id": int(followee_id), "status": status}
+
+    def unfollow_community_member(self, conn: sqlite3.Connection, follower_id: int, followee_id: int) -> bool:
+        cur = conn.execute("DELETE FROM community_follows WHERE follower_id = ? AND followee_id = ?", (int(follower_id), int(followee_id)))
+        return cur.rowcount > 0
+
+    def respond_follow_request(self, conn: sqlite3.Connection, owner_id: int, follower_id: int, action: str) -> dict[str, Any]:
+        act = str(action or "").strip().lower()
+        if act in ("approve", "accept"):
+            cur = conn.execute(
+                "UPDATE community_follows SET status = 'accepted' WHERE followee_id = ? AND follower_id = ?",
+                (int(owner_id), int(follower_id)),
+            )
+            if cur.rowcount == 0:
+                raise ValueError("Follow request not found.")
+            return {"ok": True, "status": "accepted"}
+        conn.execute("DELETE FROM community_follows WHERE followee_id = ? AND follower_id = ?", (int(owner_id), int(follower_id)))
+        return {"ok": True, "status": "declined"}
+
+    def list_community_follows(self, conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
+        def _q(sql: str) -> list[dict[str, Any]]:
+            return [dict(r) for r in conn.execute(sql, (int(user_id),)).fetchall()]
+        following = _q(
+            """SELECT u.id AS user_id, u.username, COALESCE(cp.display_name, '') AS display_name,
+                      COALESCE(cp.avatar_emoji, '👤') AS avatar_emoji, f.status, f.created_at
+               FROM community_follows f
+               JOIN users u ON u.id = f.followee_id
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE f.follower_id = ? ORDER BY f.created_at DESC"""
+        )
+        followers = _q(
+            """SELECT u.id AS user_id, u.username, COALESCE(cp.display_name, '') AS display_name,
+                      COALESCE(cp.avatar_emoji, '👤') AS avatar_emoji, f.status, f.created_at
+               FROM community_follows f
+               JOIN users u ON u.id = f.follower_id
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE f.followee_id = ? AND f.status = 'accepted' ORDER BY f.created_at DESC"""
+        )
+        pending = _q(
+            """SELECT u.id AS user_id, u.username, COALESCE(cp.display_name, '') AS display_name,
+                      COALESCE(cp.avatar_emoji, '👤') AS avatar_emoji, f.status, f.created_at
+               FROM community_follows f
+               JOIN users u ON u.id = f.follower_id
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE f.followee_id = ? AND f.status = 'pending' ORDER BY f.created_at DESC"""
+        )
+        return {"following": following, "followers": followers, "pending_requests": pending}
+
+    def get_reactions_for_user(self, conn: sqlite3.Connection, target_user_id: int, viewer_user_id: int) -> dict[str, Any]:
+        rows = conn.execute(
+            "SELECT item_key, emoji, actor_user_id FROM community_reactions WHERE target_user_id = ?",
+            (int(target_user_id),),
+        ).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            ik = str(r["item_key"])
+            em = str(r["emoji"])
+            bucket = out.setdefault(ik, {})
+            entry = bucket.setdefault(em, {"count": 0, "mine": False})
+            entry["count"] += 1
+            if int(r["actor_user_id"]) == int(viewer_user_id):
+                entry["mine"] = True
+        return out
+
+    def toggle_community_reaction(self, conn: sqlite3.Connection, actor_id: int, target_user_id: int, item_key: str, emoji: str) -> dict[str, Any]:
+        ik = str(item_key or "").strip()[:80]
+        em = str(emoji or "🔥").strip()[:8]
+        if not ik:
+            raise ValueError("item_key is required.")
+        if em not in self._COMM_EMOJIS:
+            raise ValueError("Unsupported reaction emoji.")
+        exists = conn.execute(
+            "SELECT id FROM community_reactions WHERE target_user_id = ? AND item_key = ? AND actor_user_id = ? AND emoji = ?",
+            (int(target_user_id), ik, int(actor_id), em),
+        ).fetchone()
+        if exists:
+            conn.execute("DELETE FROM community_reactions WHERE id = ?", (int(exists["id"]),))
+            active = False
+        else:
+            conn.execute(
+                "INSERT INTO community_reactions (target_user_id, item_key, actor_user_id, emoji, created_at) VALUES (?, ?, ?, ?, ?)",
+                (int(target_user_id), ik, int(actor_id), em, now_iso()),
+            )
+            active = True
+        cnt = int(conn.execute(
+            "SELECT COUNT(*) FROM community_reactions WHERE target_user_id = ? AND item_key = ? AND emoji = ?",
+            (int(target_user_id), ik, em),
+        ).fetchone()[0])
+        return {"ok": True, "active": active, "emoji": em, "count": cnt, "item_key": ik}
+
+    def list_community_comments(self, conn: sqlite3.Connection, target_user_id: int, item_key: str) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """SELECT c.id, c.target_user_id, c.item_key, c.author_user_id, c.body, c.created_at,
+                      u.username, COALESCE(cp.display_name, '') AS display_name, COALESCE(cp.avatar_emoji, '👤') AS avatar_emoji
+               FROM community_comments c
+               JOIN users u ON u.id = c.author_user_id
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE c.target_user_id = ? AND c.item_key = ?
+               ORDER BY c.id ASC LIMIT 100""",
+            (int(target_user_id), str(item_key or "")[:80]),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_community_comment(self, conn: sqlite3.Connection, author_id: int, target_user_id: int, item_key: str, body: str) -> dict[str, Any]:
+        ik = str(item_key or "").strip()[:80]
+        txt = str(body or "").strip()[:240]
+        if not ik or not txt:
+            raise ValueError("Comment text is required.")
+        cur = conn.execute(
+            "INSERT INTO community_comments (target_user_id, item_key, author_user_id, body, created_at) VALUES (?, ?, ?, ?, ?)",
+            (int(target_user_id), ik, int(author_id), txt, now_iso()),
+        )
+        conn.execute(
+            """DELETE FROM community_comments WHERE target_user_id = ? AND item_key = ?
+               AND id NOT IN (SELECT id FROM community_comments WHERE target_user_id = ? AND item_key = ? ORDER BY id DESC LIMIT 100)""",
+            (int(target_user_id), ik, int(target_user_id), ik),
+        )
+        row = conn.execute(
+            """SELECT c.id, c.target_user_id, c.item_key, c.author_user_id, c.body, c.created_at,
+                      u.username, COALESCE(cp.display_name, '') AS display_name, COALESCE(cp.avatar_emoji, '👤') AS avatar_emoji
+               FROM community_comments c JOIN users u ON u.id = c.author_user_id
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE c.id = ?""",
+            (int(cur.lastrowid),),
+        ).fetchone()
+        return dict(row) if row else {}
+
+    def delete_community_comment(self, conn: sqlite3.Connection, comment_id: int, actor_id: int, is_admin: bool = False) -> bool:
+        row = conn.execute("SELECT id, author_user_id, target_user_id FROM community_comments WHERE id = ?", (int(comment_id),)).fetchone()
+        if not row:
+            return False
+        if not is_admin and int(actor_id) not in (int(row["author_user_id"]), int(row["target_user_id"])):
+            raise PermissionError("You can only delete your own comments or comments on your profile.")
+        conn.execute("DELETE FROM community_comments WHERE id = ?", (int(comment_id),))
+        return True
+
+    def build_community_feed(self, conn: sqlite3.Connection, viewer_id: int, filt: str = "all", limit: int = 60) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """SELECT u.id AS user_id, u.username, cp.*
+               FROM community_profiles cp
+               JOIN users u ON u.id = cp.user_id
+               WHERE cp.is_public = 1 AND u.status = 'approved'"""
+        ).fetchall()
+        out_map, _ = self._follow_status_map(conn, viewer_id)
+        f = str(filt or "all").strip().lower()
+        items: list[dict[str, Any]] = []
+        cmt_counts = {
+            (int(r["target_user_id"]), str(r["item_key"])): int(r["cnt"])
+            for r in conn.execute("SELECT target_user_id, item_key, COUNT(*) AS cnt FROM community_comments GROUP BY target_user_id, item_key").fetchall()
+        }
+        rx_all = conn.execute("SELECT target_user_id, item_key, emoji, actor_user_id FROM community_reactions").fetchall()
+        rx_map: dict[tuple[int, str], dict[str, Any]] = {}
+        for r in rx_all:
+            k = (int(r["target_user_id"]), str(r["item_key"]))
+            b = rx_map.setdefault(k, {})
+            e = b.setdefault(str(r["emoji"]), {"count": 0, "mine": False})
+            e["count"] += 1
+            if int(r["actor_user_id"]) == int(viewer_id):
+                e["mine"] = True
+
+        for r in rows:
+            rd = dict(r)
+            uid = int(rd["user_id"])
+            is_owner = uid == int(viewer_id)
+            if not is_owner and not self._can_view_community_profile(conn, rd, viewer_id):
+                continue
+            if f == "following" and not is_owner and out_map.get(uid) != "accepted":
+                continue
+            ser = self._serialize_community_row(rd, include_detail=True, is_owner=is_owner)
+            author = {
+                "user_id": uid,
+                "username": ser["username"],
+                "display_name": ser["display_name"] or ser["username"],
+                "avatar_emoji": ser["avatar_emoji"],
+            }
+            dg = (ser["summary"] or {}).get("disc_golf") or {}
+            rn = (ser["summary"] or {}).get("running") or {}
+            if f in ("all", "following", "disc_golf", "aces"):
+                for idx, rnd in enumerate((dg.get("recent_rounds") or [])[:15]):
+                    if f == "aces" and int(rnd.get("aces") or 0) <= 0:
+                        continue
+                    ikey = f"dg:{rnd.get('date','')}:{rnd.get('course_name','')[:24]}:{rnd.get('total_score',0)}"
+                    items.append({
+                        "kind": "ace" if int(rnd.get("aces") or 0) > 0 else "disc_golf_round",
+                        "item_key": ikey,
+                        "date": str(rnd.get("date") or ""),
+                        "author": author,
+                        "title": f"{rnd.get('course_name') or 'Disc Golf Round'}",
+                        "subtitle": str(rnd.get("layout") or ""),
+                        "stats": {
+                            "holes": rnd.get("holes_count") or 18,
+                            "score": rnd.get("total_score"),
+                            "par": rnd.get("par"),
+                            "diff": rnd.get("diff"),
+                            "aces": int(rnd.get("aces") or 0),
+                            "birdies": int(rnd.get("birdies") or 0),
+                        },
+                        "players": rnd.get("players") or [],
+                        "reactions": rx_map.get((uid, ikey), {}),
+                        "comments_count": cmt_counts.get((uid, ikey), 0),
+                    })
+            if f in ("all", "following", "running"):
+                for run in (rn.get("recent_runs") or [])[:12]:
+                    ikey = f"run:{run.get('date','')}:{run.get('distance_mi',0)}:{run.get('duration_min',0)}"
+                    items.append({
+                        "kind": "run",
+                        "item_key": ikey,
+                        "date": str(run.get("date") or ""),
+                        "author": author,
+                        "title": str(run.get("title") or "Run"),
+                        "subtitle": str(run.get("shoe") or ""),
+                        "stats": {
+                            "distance_mi": run.get("distance_mi"),
+                            "duration_min": run.get("duration_min"),
+                            "pace_str": run.get("pace_str") or "—",
+                            "elevation_ft": run.get("elevation_ft"),
+                        },
+                        "reactions": rx_map.get((uid, ikey), {}),
+                        "comments_count": cmt_counts.get((uid, ikey), 0),
+                    })
+        items.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
+        return items[:max(10, min(120, int(limit)))]
+
+    def get_community_leaderboards(self, conn: sqlite3.Connection, viewer_id: int, metric: str = "dg_rounds") -> dict[str, Any]:
+        rows = conn.execute(
+            """SELECT u.id AS user_id, u.username, cp.*
+               FROM community_profiles cp
+               JOIN users u ON u.id = cp.user_id
+               WHERE cp.is_public = 1 AND cp.show_on_leaderboards = 1 AND u.status = 'approved'"""
+        ).fetchall()
+        m = str(metric or "dg_rounds").strip().lower()
+        entries: list[dict[str, Any]] = []
+        for r in rows:
+            rd = dict(r)
+            uid = int(rd["user_id"])
+            if uid != int(viewer_id) and not self._can_view_community_profile(conn, rd, viewer_id):
+                continue
+            ser = self._serialize_community_row(rd, include_detail=False, is_owner=(uid == int(viewer_id)))
+            dg = (ser["summary"] or {}).get("disc_golf") or {}
+            rn = (ser["summary"] or {}).get("running") or {}
+            wl = (ser["summary"] or {}).get("wellness") or {}
+            val = None
+            disp = ""
+            if m == "dg_rounds" and ser["share_disc_golf"]:
+                val = int(dg.get("rounds_count") or 0); disp = f"{val} rds"
+            elif m == "dg_best" and ser["share_disc_golf"] and dg.get("best_diff") is not None:
+                val = float(dg["best_diff"]); disp = "E" if val == 0 else (f"+{int(val)}" if val > 0 else f"{int(val)}")
+            elif m == "dg_avg" and ser["share_disc_golf"] and dg.get("avg_diff") is not None:
+                val = float(dg["avg_diff"]); disp = "E" if val == 0 else (f"+{val:.1f}" if val > 0 else f"{val:.1f}")
+            elif m == "dg_aces" and ser["share_disc_golf"]:
+                val = int(dg.get("aces") or 0); disp = f"{val} aces"
+            elif m == "dg_birdies" and ser["share_disc_golf"]:
+                val = int(dg.get("birdies") or 0); disp = f"{val} birdies"
+            elif m == "run_miles" and ser["share_running"]:
+                val = float(rn.get("total_miles") or 0); disp = f"{val:.1f} mi"
+            elif m == "run_longest" and ser["share_running"]:
+                val = float(rn.get("longest_run_mi") or 0); disp = f"{val:.2f} mi"
+            elif m == "run_pace" and ser["share_running"] and int(rn.get("avg_pace_sec") or 0) > 0:
+                val = int(rn["avg_pace_sec"]); disp = str(rn.get("avg_pace_str") or "—")
+            elif m == "workouts_30d" and (ser["share_wellness"] or ser["share_goals_habits"]):
+                val = int(wl.get("workouts_30d") or 0); disp = f"{val} workouts"
+            elif m == "streak" and (ser["share_wellness"] or ser["share_goals_habits"]):
+                val = int(wl.get("active_streak_days") or 0); disp = f"{val}d streak"
+            if val is None:
+                continue
+            entries.append({
+                "user_id": uid,
+                "username": ser["username"],
+                "display_name": ser["display_name"] or ser["username"],
+                "avatar_emoji": ser["avatar_emoji"],
+                "value": val,
+                "display": disp,
+                "is_me": uid == int(viewer_id),
+            })
+        asc = m in ("dg_best", "dg_avg", "run_pace")
+        entries.sort(key=lambda e: e["value"], reverse=not asc)
+        for i, e in enumerate(entries, start=1):
+            e["rank"] = i
+        return {"metric": m, "entries": entries[:50]}
 
     # ---------- Personal Bug Reports (Self-Hosted Only) ----------
 
@@ -2730,6 +3364,9 @@ class SyncStore:
         target = conn.execute("SELECT id, username, status FROM users WHERE id = ?", (to_user_id,)).fetchone()
         if not target or str(target["status"] or "") != "approved":
             raise ValueError("Target user not found or not approved.")
+        tp_row = conn.execute("SELECT allow_round_tags FROM community_profiles WHERE user_id = ?", (to_user_id,)).fetchone()
+        if tp_row is not None and not bool(tp_row["allow_round_tags"]):
+            raise ValueError("This member has turned off round tagging in their privacy settings.")
         course_name = str(payload.get("course_name") or "").strip()[:120]
         if not course_name:
             raise ValueError("Course name is required.")
