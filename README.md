@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v6.0.56`)
+# LifeLedger Sync Server (`v6.0.57`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.0.56` *(bundles Mobile PWA `v8.2.53` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.53`)
+**Current Version:** `v6.0.57` *(bundles Mobile PWA `v8.2.54` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.54`)
 
 ---
 
