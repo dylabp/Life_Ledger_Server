@@ -164,6 +164,7 @@ jobs:
       - name: Download package artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: server-*
           path: release-assets
           merge-multiple: true
 
