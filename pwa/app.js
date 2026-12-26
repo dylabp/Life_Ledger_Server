@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.26";
+  const PWA_VERSION = "7.10.27";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -867,7 +867,7 @@
   }
 
   function ensureValidTab() {
-    if (["hub", "plans", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_bag", "dg_pbs", "dg_social", "dg_live", "run_log", "run_shoes", "run_pbs", "run_social", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
+    if (["hub", "plans", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_courses", "dg_people", "dg_bag", "dg_pbs", "dg_social", "dg_live", "run_log", "run_shoes", "run_pbs", "run_social", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -6255,6 +6255,18 @@
             <div class="m-field"><label>Course Par</label><input class="m-input" type="number" id="mdg-cpar-tot" value="${totPar}" /></div>
           `}
           ${formMode === "advanced" ? `<div class="m-field"><label>Notes</label><textarea class="m-textarea" id="mdg-notes" style="min-height:48px" placeholder="Disc highlights, wind notes…">${esc(meta.notes)}</textarea></div>` : ""}
+          ${existing ? (() => {
+            const Comm = window.LifeLedgerCommunity;
+            const others = players.filter((p) => !p.is_me);
+            const linked = others.map((p) => ({ p, m: Comm ? Comm.getLinkedMember(p.name) : null })).filter((x) => x.m);
+            if (!linked.length) return "";
+            return `<div style="padding:9px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:6px">
+              <div style="font-size:11.5px;font-weight:700">📤 Send Round for Approval</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                ${linked.map(({ p, m }) => `<button type="button" class="m-btn primary sm" data-mdg-tag-uid="${m.user_id}" data-mdg-tag-pname="${esc(p.name)}" data-mdg-tag-uname="${esc(m.username)}">📤 @${esc(m.username)} (${esc(p.name)})</button>`).join("")}
+              </div>
+            </div>`;
+          })() : ""}
           <div class="m-btn-row">
             ${existing ? `<button type="button" class="m-btn danger" id="mdg-del">Delete</button>` : `<button type="button" class="m-btn" id="mdg-cancel">Cancel</button>`}
             <button type="submit" class="m-btn primary">${existing ? "Save Round" : "Save Round"}</button>
@@ -6325,6 +6337,51 @@
       if (cp) cp.onchange = (e) => { syncMeta(); customPar = e.target.checked; renderDgForm(); };
       const cancelBtn = document.getElementById("mdg-cancel");
       if (cancelBtn) cancelBtn.onclick = closeSheet;
+      document.querySelectorAll("[data-mdg-tag-uid]").forEach((btn) => {
+        btn.onclick = async () => {
+          const toUid = Number(btn.dataset.mdgTagUid);
+          const pname = btn.dataset.mdgTagPname || "";
+          const uname = btn.dataset.mdgTagUname || "member";
+          btn.disabled = true;
+          try {
+            const parTot = byHole ? holePars.reduce((a, b) => a + b, 0) : Number(meta.course_par || holeCount * 3);
+            const payload = {
+              to_user_id: toUid,
+              course_name: meta.course_name || existing.course_name || "Course",
+              layout: meta.layout || existing.layout || "Main 18",
+              date: meta.date || existing.date || todayISO(),
+              holes_count: holeCount,
+              course_par: parTot,
+              hole_pars: byHole ? holePars.join(",") : "",
+              active_pins_json: existing.active_pins_json || "{}",
+              shot_log_json: existing.shot_log_json || "[]",
+              weather: meta.weather || "",
+              wind: meta.wind || "",
+              notes: meta.notes || "",
+              scores: players.map((p) => {
+                const hs = byHole ? p.hole_scores.slice(0, holeCount) : [];
+                const tot = byHole ? hs.reduce((a, b) => a + b, 0) : Number(p.total_score || parTot);
+                return {
+                  player_name: p.name.trim(),
+                  is_me: p.is_me ? 1 : 0,
+                  is_recipient: p.name.trim().toLowerCase() === pname.trim().toLowerCase() ? 1 : 0,
+                  total_score: tot,
+                  hole_scores: byHole ? hs.join(",") : "",
+                  aces: byHole ? hs.filter((x) => x === 1).length : 0,
+                  birdies: byHole ? hs.filter((x, i) => x > 1 && x < (holePars[i] || 3)).length : 0,
+                  pars: byHole ? hs.filter((x, i) => x === (holePars[i] || 3)).length : 0,
+                  bogeys: byHole ? hs.filter((x, i) => x > (holePars[i] || 3)).length : 0,
+                  ob_strokes: Number(p.ob_strokes || 0),
+                };
+              }),
+            };
+            await api("/sync/v1/community/rounds/tag", { method: "POST", body: JSON.stringify(payload) });
+            toast(`📤 Sent to @${uname} — awaiting their approval!`);
+            btn.textContent = `✓ Sent to @${uname}`;
+            state.mCommunity = null;
+          } catch (err) { btn.disabled = false; toast(err.message || "Could not send round tag.", true); }
+        };
+      });
       const delBtn = document.getElementById("mdg-del");
       if (delBtn) delBtn.onclick = async () => {
         if (!confirm("Delete this round and its scores?")) return;
@@ -10950,14 +11007,64 @@
     });
     const courses = getKnownCourses();
     const people = getKnownPlayers("disc_golf");
+    const savedCourses = tbl("disc_golf_courses").filter((c) => c.is_active !== 0);
+    const savedPeople = getSavedPeople("disc_golf");
     const scoresFor = (rid) => allScores.filter((s) => String(s.round_id) === String(rid));
     const fmtPar = (d) => (d === 0 ? "E" : d > 0 ? `+${d}` : String(d));
+
+    const loadMobComm = () => {
+      if (state.mCommunity || state._mCommLoading) return;
+      state._mCommLoading = true;
+      api("/sync/v1/community/status").then(async (sr) => {
+        const en = Boolean(sr && sr.enabled);
+        let members = [], pendingRounds = [], sentRounds = [];
+        if (en) {
+          const [mr, pr, srr] = await Promise.all([
+            api("/sync/v1/community/members").catch(() => null),
+            api("/sync/v1/community/rounds/pending").catch(() => null),
+            api("/sync/v1/community/rounds/sent").catch(() => null),
+          ]);
+          members = (mr && mr.members) || [];
+          pendingRounds = (pr && pr.tags) || [];
+          sentRounds = (srr && srr.tags) || [];
+        }
+        state.mCommunity = { enabled: en, my_profile: (sr && sr.my_profile) || {}, members, pendingRounds, sentRounds };
+      }).catch(() => { state.mCommunity = { error: true, enabled: false, members: [], pendingRounds: [], sentRounds: [] }; }).finally(() => { state._mCommLoading = false; safeBgRender(); });
+    };
+    if (sub === "dg_social" || sub === "dg_people" || sub === "dg_rounds") loadMobComm();
+
+    const pendingTags = (state.mCommunity && Array.isArray(state.mCommunity.pendingRounds)) ? state.mCommunity.pendingRounds : [];
+    const renderPendingTagsCard = () => {
+      if (!pendingTags.length) return "";
+      return `<div class="m-card" style="border:1px solid var(--green);background:rgba(0,200,5,0.06)">
+        <div class="m-card-title"><span>📥 Pending Round Approvals</span><span class="m-pill green">${pendingTags.length}</span></div>
+        <div class="m-muted" style="font-size:11.5px">Nothing syncs into your rounds until you approve it was you.</div>
+        ${pendingTags.map((tg) => {
+          const scs = Array.isArray(tg.scores) ? tg.scores : [];
+          const recSc = scs.find((x) => x.is_recipient) || scs[0];
+          const pTot = Number(tg.course_par || (Number(tg.holes_count || 18) * 3));
+          const diff = recSc && recSc.total_score ? Number(recSc.total_score) - pTot : null;
+          return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
+            <div>
+              <strong>🥏 ${esc(tg.course_name)}</strong> <span class="m-muted" style="font-size:11.5px">${esc(tg.layout || "Main 18")}</span>
+              <div class="m-muted" style="font-size:11.5px">From <strong>@${esc(tg.from_username || "friend")}</strong> • ${esc(tg.date)}${recSc ? ` • You: <strong>${recSc.total_score}</strong>${diff !== null ? ` (${fmtPar(diff)})` : ""}` : ""}</div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" class="m-btn primary sm" style="flex:1" data-mdg-approve-tag="${tg.id}">✓ Approve &amp; Sync</button>
+              <button type="button" class="m-btn sm" data-mdg-decline-tag="${tg.id}">Decline</button>
+            </div>
+          </div>`;
+        }).join("")}
+      </div>`;
+    };
 
     const headerStrip = `
       <div class="m-card" style="padding:10px 12px;gap:8px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
           <div class="m-chip-bar" style="padding:0">
             <button type="button" class="m-chip ${sub === "dg_rounds" ? "active" : ""}" data-m-tab="dg_rounds">Rounds</button>
+            <button type="button" class="m-chip ${sub === "dg_courses" ? "active" : ""}" data-m-tab="dg_courses">📍 Courses</button>
+            <button type="button" class="m-chip ${sub === "dg_people" ? "active" : ""}" data-m-tab="dg_people">👥 People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>
             <button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>
             <button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>
             <button type="button" class="m-chip ${sub === "dg_social" ? "active" : ""}" data-m-tab="dg_social">🌐 Social</button>
@@ -10966,26 +11073,126 @@
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button type="button" class="m-btn primary sm" id="btn-dg-live-start">${getDgLiveRound() ? "▶ Resume Round" : "▶ Play Round"}</button>
           <button type="button" class="m-btn sm" id="btn-dg-add">+ Log Past</button>
-          <button type="button" class="m-btn sm" id="btn-dg-courses">📍 Courses (${courses.length})</button>
-          <button type="button" class="m-btn sm" id="btn-dg-people">👥 People (${people.length})</button>
         </div>
       </div>
     `;
 
+    if (sub === "dg_courses") {
+      const norm = (x) => String(x || "").trim().toLowerCase();
+      const cStats = (cName) => {
+        const k = norm(cName);
+        const rds = rounds.filter((r) => norm(r.course_name || r.course) === k);
+        let bestDiff = null, bestSc = null, sumSc = 0, cnt = 0;
+        rds.forEach((r) => {
+          const scs = scoresFor(r.id);
+          const me = scs.find((x) => x.is_me) || scs[0];
+          const sc = me ? Number(me.total_score || 0) : Number(r.score || r.total_score || 0);
+          const p = Number(r.course_par || r.par || (Number(r.holes_count || r.holes || 18) * 3));
+          if (sc > 0) { cnt++; sumSc += sc; if (bestDiff === null || (sc - p) < bestDiff) { bestDiff = sc - p; bestSc = sc; } }
+        });
+        return { rounds: rds, count: rds.length, bestSc, bestDiff, avgSc: cnt ? (sumSc / cnt).toFixed(1) : "—" };
+      };
+      const gpsCnt = (c) => {
+        let obj = {};
+        try { obj = typeof c.hole_pins_json === "string" ? JSON.parse(c.hole_pins_json || "{}") : (c.hole_pins_json || {}); } catch {}
+        let tees = 0, pins = 0;
+        Object.values(obj || {}).forEach((h) => {
+          if (!h || typeof h !== "object") return;
+          if (h.tee_lat != null && h.tee_lng != null) tees++;
+          Object.values(h.pins || {}).forEach((p) => { if (p && p.lat != null && p.lng != null) pins++; });
+        });
+        return { tees, pins };
+      };
+      return `${headerStrip}
+        <div class="m-card">
+          <div class="m-card-title"><span>📍 Courses (${savedCourses.length})</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-dg-course-shared">☁ Shared</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-course-new">+ New</button></div></div>
+          ${courses.length ? courses.map((c) => {
+            const st = cStats(c.name);
+            const g = gpsCnt(c);
+            return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                <div style="min-width:0">
+                  <strong>${esc(c.name)}</strong> ${c.fromHistory ? `<span class="m-pill neutral" style="font-size:9px">History</span>` : ""}
+                  <div class="m-muted" style="font-size:11.5px">${esc(c.layout || "Main 18")} • ${c.holes_count || 18}H • Par ${c.course_par || 54}${g.tees ? ` • Tee GPS ${g.tees}` : ""}${g.pins ? ` • Pin GPS ${g.pins}` : ""}</div>
+                </div>
+              </div>
+              <div class="m-kpi-grid-3">
+                <div class="m-kpi-mini"><span>Rounds</span><strong>${st.count}</strong></div>
+                <div class="m-kpi-mini"><span>Best</span><strong class="m-pos">${st.bestSc != null ? `${st.bestSc} (${fmtPar(st.bestDiff)})` : "—"}</strong></div>
+                <div class="m-kpi-mini"><span>Avg</span><strong>${st.avgSc}</strong></div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="m-btn primary sm" data-mdg-crs-play="${esc(c.name)}">▶ Play</button>
+                ${c.id ? `<button type="button" class="m-btn sm" data-mdg-crs-edit="${c.id}">Edit / GPS</button>` : `<button type="button" class="m-btn sm" data-mdg-crs-new-name="${esc(c.name)}">+ Save</button>`}
+                ${c.id ? `<button type="button" class="m-btn sm" data-mdg-crs-share="${c.id}">☁ Share</button>` : ""}
+              </div>
+            </div>`;
+          }).join("") : `<div class="m-muted" style="font-size:12.5px">No courses yet — tap <strong>+ New</strong> to create one!</div>`}
+        </div>`;
+    }
+
+    if (sub === "dg_people") {
+      const Comm = window.LifeLedgerCommunity;
+      const norm = (x) => String(x || "").trim().toLowerCase();
+      const pStats = (pName) => {
+        const k = norm(pName);
+        const rds = rounds.filter((r) => scoresFor(r.id).some((sc) => norm(sc.player_name) === k));
+        let wins = 0, losses = 0, ties = 0, sumDiff = 0, cnt = 0;
+        rds.forEach((r) => {
+          const scs = scoresFor(r.id);
+          const them = scs.find((sc) => norm(sc.player_name) === k);
+          const me = scs.find((sc) => sc.is_me);
+          const p = Number(r.course_par || r.par || (Number(r.holes_count || r.holes || 18) * 3));
+          if (!them) return;
+          const tSc = Number(them.total_score || 0);
+          if (tSc > 0) { cnt++; sumDiff += (tSc - p); }
+          if (me && norm(me.player_name) !== k && Number(me.total_score) > 0 && tSc > 0) {
+            if (tSc < Number(me.total_score)) wins++;
+            else if (tSc > Number(me.total_score)) losses++;
+            else ties++;
+          }
+        });
+        return { count: rds.length, wins, losses, ties, avgDiff: cnt ? (sumDiff / cnt).toFixed(1) : null };
+      };
+      const sentTags = (state.mCommunity && Array.isArray(state.mCommunity.sentRounds)) ? state.mCommunity.sentRounds : [];
+      return `${headerStrip}
+        ${renderPendingTagsCard()}
+        <div class="m-card">
+          <div class="m-card-title"><span>👥 People (${savedPeople.length})</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-m-soc-manage">🔗 Link</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ New</button></div></div>
+          ${people.length ? people.map((p) => {
+            const st = pStats(p.name);
+            const lk = Comm ? Comm.getLinkedMember(p.name) : null;
+            return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+                <strong style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span style="width:9px;height:9px;border-radius:50%;background:${esc(p.color_hex || "#3b82f6")};display:inline-block"></span>
+                  ${esc(p.name)}
+                  ${p.is_me ? `<span class="m-pill green" style="font-size:9px">You</span>` : ""}
+                  ${lk ? `<span class="m-pill blue" style="font-size:9px">@${esc(lk.username)}</span>` : ""}
+                  ${p.fromHistory ? `<span class="m-pill neutral" style="font-size:9px">History</span>` : ""}
+                </strong>
+                ${lk && !p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">Compare</button>` : ""}
+              </div>
+              <div class="m-kpi-grid-3">
+                <div class="m-kpi-mini"><span>Rounds</span><strong>${st.count}</strong></div>
+                <div class="m-kpi-mini"><span>${p.is_me ? "Status" : "vs You"}</span><strong>${p.is_me ? "You" : (st.wins || st.losses || st.ties ? `${st.wins}-${st.losses}-${st.ties}` : "—")}</strong></div>
+                <div class="m-kpi-mini"><span>Avg</span><strong>${st.avgDiff !== null ? (Number(st.avgDiff) > 0 ? `+${st.avgDiff}` : st.avgDiff) : "—"}</strong></div>
+              </div>
+            </div>`;
+          }).join("") : `<div class="m-muted" style="font-size:12.5px">No teammates yet — tap <strong>+ New</strong> to add one!</div>`}
+        </div>
+        ${sentTags.length ? `<div class="m-card">
+          <div class="m-card-title"><span>📤 Sent Approvals (${sentTags.length})</span></div>
+          ${sentTags.slice(0, 8).map((tg) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(tg.course_name)}</div><div class="m-row-sub">${esc(tg.date)} → @${esc(tg.to_username || "member")}</div></div><span class="m-pill ${tg.status === "approved" ? "green" : tg.status === "declined" ? "red" : "amber"}" style="font-size:10px;text-transform:capitalize">${esc(tg.status)}</span></div>`).join("")}
+        </div>` : ""}`;
+    }
+
     if (sub === "dg_social") {
       const comm = state.mCommunity || null;
-      if (!comm && !state._mCommLoading) {
-        state._mCommLoading = true;
-        api("/sync/v1/community/status").then(async (sr) => {
-          const en = Boolean(sr && sr.enabled);
-          let members = [];
-          if (en) { try { const mr = await api("/sync/v1/community/members"); members = (mr && mr.members) || []; } catch {} }
-          state.mCommunity = { enabled: en, my_profile: (sr && sr.my_profile) || {}, members };
-        }).catch(() => { state.mCommunity = { error: true, enabled: false, members: [] }; }).finally(() => { state._mCommLoading = false; safeBgRender(); });
-      }
       const Comm = window.LifeLedgerCommunity;
       const list = (comm && Array.isArray(comm.members)) ? comm.members.filter((m) => m.share_disc_golf) : [];
       return `${headerStrip}
+        ${renderPendingTagsCard()}
         <div class="m-card">
           <div class="m-card-title"><span>🌐 Disc Golf Social</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-m-soc-manage">Privacy &amp; Members</button></div>
           ${!comm ? `<div class="m-muted" style="font-size:12px">Loading server members…</div>`
@@ -11118,6 +11325,7 @@
     const visibleRounds = rounds.filter((r) => !cf || String(r.course_name || r.course || "").toLowerCase() === cf);
 
     return `${headerStrip}
+      ${renderPendingTagsCard()}
       ${courses.length > 1 ? `<div class="m-chip-bar"><button type="button" class="m-chip ${!cf ? "active" : ""}" data-dg-cfilter="">All Courses</button>${courses.map((c) => `<button type="button" class="m-chip ${cf === c.name.toLowerCase() ? "active" : ""}" data-dg-cfilter="${esc(c.name)}">${esc(c.name)}</button>`).join("")}</div>` : ""}
       <div class="m-card">
         <div class="m-card-title"><span>🥏 Rounds (${visibleRounds.length})</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" data-open-imp="udisc">⇪ UDisc</button></div>
@@ -18681,8 +18889,108 @@
     if (dgAdd) dgAdd.onclick = () => openDiscRoundSheet();
     const dgCourses = document.getElementById("btn-dg-courses");
     if (dgCourses) dgCourses.onclick = () => openCourseManagerSheet();
+    const dgCourseNew = document.getElementById("btn-dg-course-new");
+    if (dgCourseNew) dgCourseNew.onclick = () => openCourseManagerSheet(() => render(), null, false);
+    const dgCourseShared = document.getElementById("btn-dg-course-shared");
+    if (dgCourseShared) dgCourseShared.onclick = () => openCourseManagerSheet(() => render());
+    document.querySelectorAll("[data-mdg-crs-play]").forEach((b) => {
+      b.onclick = () => openDgStartLiveSheet();
+    });
+    document.querySelectorAll("[data-mdg-crs-edit]").forEach((b) => {
+      b.onclick = () => {
+        const hit = tbl("disc_golf_courses").find((c) => String(c.id) === b.dataset.mdgCrsEdit);
+        if (hit) openCourseManagerSheet(() => render(), hit, true);
+      };
+    });
+    document.querySelectorAll("[data-mdg-crs-new-name]").forEach((b) => {
+      b.onclick = () => openCourseManagerSheet(() => render(), { name: b.dataset.mdgCrsNewName, layout: "Main 18", holes_count: 18, course_par: 54 }, false);
+    });
+    document.querySelectorAll("[data-mdg-crs-share]").forEach((b) => {
+      b.onclick = async () => {
+        const hit = tbl("disc_golf_courses").find((c) => String(c.id) === b.dataset.mdgCrsShare);
+        if (!hit) return;
+        try {
+          const res = await api("/sync/v1/community/courses", { method: "POST", body: JSON.stringify(hit) });
+          toast(`☁ Shared "${hit.name}" (v${(res && res.course && res.course.version) || 1})!`);
+        } catch (err) { toast(err.message || "Could not share course.", true); }
+      };
+    });
     const dgPeople = document.getElementById("btn-dg-people");
     if (dgPeople) dgPeople.onclick = () => openPeopleManagerSheet("disc_golf");
+    const dgPeopleNew = document.getElementById("btn-dg-people-new");
+    if (dgPeopleNew) dgPeopleNew.onclick = () => openPeopleManagerSheet("disc_golf", () => render());
+    document.querySelectorAll("[data-mdg-approve-tag]").forEach((b) => {
+      b.onclick = async () => {
+        const tid = Number(b.dataset.mdgApproveTag);
+        const tag = ((state.mCommunity && state.mCommunity.pendingRounds) || []).find((x) => Number(x.id) === tid);
+        if (!tag || !state.snapshot) return;
+        b.disabled = true;
+        try {
+          const myProf = (state.mCommunity && state.mCommunity.my_profile) || {};
+          const roundsArr = ensureTable("disc_golf_rounds");
+          const scoresArr = ensureTable("disc_golf_scores");
+          const rid = nextId(roundsArr);
+          const scs = Array.isArray(tag.scores) ? tag.scores : [];
+          const recSc = scs.find((x) => x.is_recipient) || scs[0];
+          const meTot = recSc ? Number(recSc.total_score || 0) : 0;
+          roundsArr.push({
+            id: rid,
+            date: tag.date || todayISO(),
+            course_name: tag.course_name,
+            course: tag.course_name,
+            layout: tag.layout || "Main 18",
+            holes_count: tag.holes_count || 18,
+            holes: tag.holes_count || 18,
+            course_par: tag.course_par || 54,
+            par: tag.course_par || 54,
+            hole_pars: tag.hole_pars || "",
+            active_pins_json: tag.active_pins_json || "{}",
+            shot_log_json: tag.shot_log_json || "[]",
+            score: meTot,
+            total_score: meTot,
+            weather: tag.weather || "",
+            wind: tag.wind || "",
+            notes: `${tag.notes ? tag.notes + " • " : ""}Approved from @${tag.from_username || "friend"}`,
+            is_demo: 0,
+          });
+          scs.forEach((sc) => {
+            scoresArr.push({
+              id: nextId(scoresArr),
+              round_id: rid,
+              player_name: sc.is_recipient ? (myProf.display_name || sc.player_name) : (sc.is_me ? (tag.from_username || sc.player_name) : sc.player_name),
+              is_me: sc.is_recipient ? 1 : 0,
+              total_score: Number(sc.total_score || 0),
+              hole_scores: sc.hole_scores || "",
+              aces: Number(sc.aces || 0),
+              birdies: Number(sc.birdies || 0),
+              pars: Number(sc.pars || 0),
+              bogeys: Number(sc.bogeys || 0),
+              doubles: Number(sc.doubles || 0),
+              triples: Number(sc.triples || 0),
+              fly_bogeys: Number(sc.fly_bogeys || 0),
+              ob_strokes: Number(sc.ob_strokes || 0),
+              notes: sc.notes || "",
+              is_demo: 0,
+            });
+          });
+          await api(`/sync/v1/community/rounds/${tid}/respond`, { method: "POST", body: JSON.stringify({ action: "approve" }) });
+          state.mCommunity = null;
+          await commitLocalEdit(`✓ Approved & synced "${tag.course_name}"!`);
+        } catch (err) { b.disabled = false; toast(err.message || "Could not approve round.", true); }
+      };
+    });
+    document.querySelectorAll("[data-mdg-decline-tag]").forEach((b) => {
+      b.onclick = async () => {
+        const tid = Number(b.dataset.mdgDeclineTag);
+        b.disabled = true;
+        try {
+          await api(`/sync/v1/community/rounds/${tid}/respond`, { method: "POST", body: JSON.stringify({ action: "decline" }) });
+          state.mCommunity = null;
+          toast("Round tag declined.");
+          render();
+        } catch (err) { b.disabled = false; toast(err.message || "Could not decline round.", true); }
+      };
+    });
     const dgAddDisc = document.getElementById("btn-dg-add-disc");
     if (dgAddDisc) dgAddDisc.onclick = () => openDiscSheet();
     document.querySelectorAll("[data-dg-edit-disc]").forEach((el) => {

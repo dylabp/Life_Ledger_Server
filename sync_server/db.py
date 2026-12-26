@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "5.7.34"
+SERVER_VERSION = "5.7.35"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -252,6 +252,38 @@ class SyncStore:
                     version INTEGER NOT NULL DEFAULT 1,
                     updated_at TEXT NOT NULL
                 )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS shared_round_tags (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    from_user_id INTEGER NOT NULL,
+                    from_username TEXT NOT NULL DEFAULT '',
+                    to_user_id INTEGER NOT NULL,
+                    to_username TEXT NOT NULL DEFAULT '',
+                    course_name TEXT NOT NULL,
+                    layout TEXT NOT NULL DEFAULT 'Main 18',
+                    date TEXT NOT NULL,
+                    holes_count INTEGER NOT NULL DEFAULT 18,
+                    course_par INTEGER NOT NULL DEFAULT 54,
+                    hole_pars TEXT NOT NULL DEFAULT '',
+                    active_pins_json TEXT NOT NULL DEFAULT '{}',
+                    weather TEXT NOT NULL DEFAULT '',
+                    wind TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    scores_json TEXT NOT NULL DEFAULT '[]',
+                    shot_log_json TEXT NOT NULL DEFAULT '[]',
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL,
+                    responded_at TEXT,
+                    FOREIGN KEY (from_user_id) REFERENCES users(id) ON DELETE CASCADE,
+                    FOREIGN KEY (to_user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_shared_round_tags_to ON shared_round_tags(to_user_id, status)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_shared_round_tags_from ON shared_round_tags(from_user_id, created_at)"
             )
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS audit_log (
@@ -2501,3 +2533,149 @@ class SyncStore:
         else:
             rc = conn.execute("DELETE FROM shared_courses WHERE id = ? AND updated_by_user_id = ?", (int(course_id), int(user_id))).rowcount
         return bool(rc and rc > 0)
+
+    def _hydrate_round_tag(self, row: sqlite3.Row | None) -> dict[str, Any]:
+        if not row:
+            return {}
+        d = dict(row)
+        try:
+            d["scores"] = json.loads(d.get("scores_json") or "[]")
+        except Exception:
+            d["scores"] = []
+        try:
+            d["shot_log"] = json.loads(d.get("shot_log_json") or "[]")
+        except Exception:
+            d["shot_log"] = []
+        try:
+            d["active_pins"] = json.loads(d.get("active_pins_json") or "{}")
+        except Exception:
+            d["active_pins"] = {}
+        return d
+
+    def create_shared_round_tag(self, conn: sqlite3.Connection, from_user_id: int, from_username: str, payload: dict[str, Any]) -> dict[str, Any]:
+        to_user_id = int(payload.get("to_user_id") or 0)
+        if not to_user_id:
+            raise ValueError("Target user is required.")
+        if to_user_id == int(from_user_id):
+            raise ValueError("You cannot tag yourself on a round.")
+        target = conn.execute("SELECT id, username, status FROM users WHERE id = ?", (to_user_id,)).fetchone()
+        if not target or str(target["status"] or "") != "approved":
+            raise ValueError("Target user not found or not approved.")
+        course_name = str(payload.get("course_name") or "").strip()[:120]
+        if not course_name:
+            raise ValueError("Course name is required.")
+        layout = str(payload.get("layout") or "Main 18").strip()[:64]
+        date = str(payload.get("date") or now_iso()[:10]).strip()[:20]
+        hc = max(1, min(36, int(payload.get("holes_count") or 18)))
+        hp_str = str(payload.get("hole_pars") or "").strip()[:200]
+        hp_vals = [int(x) for x in hp_str.split(",") if x.strip().isdigit()][:hc] if hp_str else []
+        cpar = sum(hp_vals) if len(hp_vals) == hc else max(1, int(payload.get("course_par") or hc * 3))
+        raw_scores = payload.get("scores")
+        if isinstance(raw_scores, str):
+            try:
+                raw_scores = json.loads(raw_scores or "[]")
+            except Exception:
+                raw_scores = []
+        if not isinstance(raw_scores, list) or not raw_scores:
+            raise ValueError("At least one player score is required.")
+        clean_scores = []
+        for sc in raw_scores[:16]:
+            if not isinstance(sc, dict):
+                continue
+            pname = str(sc.get("player_name") or "").strip()[:80]
+            if not pname:
+                continue
+            clean_scores.append({
+                "player_name": pname,
+                "is_me": 1 if sc.get("is_me") else 0,
+                "is_recipient": 1 if sc.get("is_recipient") else 0,
+                "total_score": int(sc.get("total_score") or 0),
+                "hole_scores": str(sc.get("hole_scores") or "").strip()[:240],
+                "aces": int(sc.get("aces") or 0),
+                "birdies": int(sc.get("birdies") or 0),
+                "pars": int(sc.get("pars") or 0),
+                "bogeys": int(sc.get("bogeys") or 0),
+                "doubles": int(sc.get("doubles") or 0),
+                "triples": int(sc.get("triples") or 0),
+                "fly_bogeys": int(sc.get("fly_bogeys") or 0),
+                "ob_strokes": int(sc.get("ob_strokes") or 0),
+                "notes": str(sc.get("notes") or "").strip()[:200],
+            })
+        if not clean_scores:
+            raise ValueError("At least one valid player score is required.")
+        ap_raw = payload.get("active_pins_json")
+        ap_str = json.dumps(ap_raw) if isinstance(ap_raw, dict) else (str(ap_raw).strip()[:8000] if ap_raw else "{}")
+        sl_raw = payload.get("shot_log_json")
+        sl_str = json.dumps(sl_raw)[:48000] if isinstance(sl_raw, list) else (str(sl_raw).strip()[:48000] if sl_raw else "[]")
+
+        # Prevent duplicate pending invite for exact same round & recipient
+        dup = conn.execute(
+            """SELECT id FROM shared_round_tags
+               WHERE from_user_id = ? AND to_user_id = ? AND lower(course_name) = lower(?) AND date = ? AND status = 'pending'""",
+            (int(from_user_id), to_user_id, course_name, date),
+        ).fetchone()
+        if dup:
+            raise ValueError(f"Already sent to @{target['username']} and awaiting their approval.")
+
+        ts = now_iso()
+        cur = conn.execute(
+            """INSERT INTO shared_round_tags (
+                from_user_id, from_username, to_user_id, to_username,
+                course_name, layout, date, holes_count, course_par, hole_pars,
+                active_pins_json, weather, wind, notes, scores_json, shot_log_json,
+                status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)""",
+            (
+                int(from_user_id), str(from_username or "")[:64],
+                to_user_id, str(target["username"] or "")[:64],
+                course_name, layout, date, hc, cpar, hp_str,
+                ap_str,
+                str(payload.get("weather") or "").strip()[:60],
+                str(payload.get("wind") or "").strip()[:60],
+                str(payload.get("notes") or "").strip()[:500],
+                json.dumps(clean_scores)[:24000],
+                sl_str,
+                ts,
+            ),
+        )
+        row = conn.execute("SELECT * FROM shared_round_tags WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+        return self._hydrate_round_tag(row)
+
+    def list_pending_round_tags(self, conn: sqlite3.Connection, to_user_id: int) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """SELECT * FROM shared_round_tags
+               WHERE to_user_id = ? AND status = 'pending'
+               ORDER BY created_at DESC LIMIT 50""",
+            (int(to_user_id),),
+        ).fetchall()
+        return [self._hydrate_round_tag(r) for r in rows]
+
+    def list_sent_round_tags(self, conn: sqlite3.Connection, from_user_id: int) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """SELECT * FROM shared_round_tags
+               WHERE from_user_id = ?
+               ORDER BY created_at DESC LIMIT 50""",
+            (int(from_user_id),),
+        ).fetchall()
+        return [self._hydrate_round_tag(r) for r in rows]
+
+    def respond_shared_round_tag(self, conn: sqlite3.Connection, tag_id: int, user_id: int, action: str) -> dict[str, Any] | None:
+        act = str(action or "").strip().lower()
+        if act not in ("approve", "decline"):
+            raise ValueError("Action must be 'approve' or 'decline'.")
+        row = conn.execute(
+            "SELECT * FROM shared_round_tags WHERE id = ? AND to_user_id = ?",
+            (int(tag_id), int(user_id)),
+        ).fetchone()
+        if not row:
+            return None
+        if row["status"] != "pending":
+            return self._hydrate_round_tag(row)
+        new_status = "approved" if act == "approve" else "declined"
+        ts = now_iso()
+        conn.execute(
+            "UPDATE shared_round_tags SET status = ?, responded_at = ? WHERE id = ? AND to_user_id = ?",
+            (new_status, ts, int(tag_id), int(user_id)),
+        )
+        updated = conn.execute("SELECT * FROM shared_round_tags WHERE id = ?", (int(tag_id),)).fetchone()
+        return self._hydrate_round_tag(updated)

@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.35",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Minor v5.7.35 — Opt-In Social Round Tag Approval Queue & PWA v7.10.27",
+        "highlights": [
+            "**New `shared_round_tags` Approval Queue:** Added `POST /sync/v1/community/rounds/tag`, `GET /sync/v1/community/rounds/pending`, `GET /sync/v1/community/rounds/sent`, and `POST /sync/v1/community/rounds/<id>/respond` (all gated by `community_enabled`). Zero auto-injection — rounds wait until the tagged recipient explicitly approves or declines.",
+            "**Fixed `POST /sync/v1/community/courses` Routing:** Moved `POST /sync/v1/community/courses` and `POST /sync/v1/community/profile` out of `_handle_GET` into `_handle_POST` so course sharing via `POST` works cleanly alongside `PUT`.",
+            "**Bundled Mobile PWA `v7.10.27`:** Dedicated `📍 Courses` & `👥 People` tabs, opt-in round tagging, and Pending Round Approvals banner.",
+        ],
+    },
+    {
         "version": "5.7.34",
         "date": "2026-12-25",
         "channel": "release",

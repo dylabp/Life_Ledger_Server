@@ -1373,6 +1373,32 @@ def make_handler(
                     })
                     return
 
+                if path == "/sync/v1/community/rounds/pending":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_json({"enabled": False, "tags": []})
+                        return
+                    self._send_json({
+                        "enabled": True,
+                        "tags": store.list_pending_round_tags(conn, int(sess["user_id"])),
+                    })
+                    return
+
+                if path == "/sync/v1/community/rounds/sent":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_json({"enabled": False, "tags": []})
+                        return
+                    self._send_json({
+                        "enabled": True,
+                        "tags": store.list_sent_round_tags(conn, int(sess["user_id"])),
+                    })
+                    return
+
                 if path == "/sync/v1/community/members":
                     sess = self._require_user(conn)
                     if not sess:
@@ -1492,45 +1518,6 @@ def make_handler(
                         "settings": store.get_auto_backup_settings(conn),
                         "backups": store.list_server_backups(),
                     })
-                    return
-
-                if path == "/sync/v1/community/courses":
-                    sess = self._require_user(conn)
-                    if not sess:
-                        return
-                    if not store.get_settings(conn).get("community_enabled", False):
-                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
-                        return
-                    try:
-                        course = store.upsert_shared_course(conn, int(sess["user_id"]), str(sess.get("username") or ""), body)
-                    except (ValueError, TypeError) as exc:
-                        self._send_error(str(exc), 400)
-                        return
-                    store.log_event(conn, "community_course_shared", int(sess["user_id"]), None, f"{course.get('name')} ({course.get('layout')}) v{course.get('version')}")
-                    self._send_json({"ok": True, "course": course})
-                    return
-
-                if path == "/sync/v1/community/profile":
-                    sess = self._require_user(conn)
-                    if not sess:
-                        return
-                    wants_public = bool(body.get("is_public", False))
-                    if wants_public and not store.get_settings(conn).get("community_enabled", False):
-                        self._send_error("Member Profiles are disabled by your server admin.", 403)
-                        return
-                    try:
-                        prof = store.upsert_community_profile(conn, int(sess["user_id"]), body)
-                    except (ValueError, TypeError) as exc:
-                        self._send_error(str(exc), 400)
-                        return
-                    store.log_event(
-                        conn,
-                        "community_profile_updated",
-                        int(sess["user_id"]),
-                        None,
-                        f"public={int(prof['is_public'])} dg={int(prof['share_disc_golf'])} run={int(prof['share_running'])} well={int(prof['share_wellness'])}",
-                    )
-                    self._send_json({"ok": True, "profile": prof})
                     return
 
                 if path == "/sync/v1/admin/settings":
@@ -3490,6 +3477,94 @@ def make_handler(
                         conn.execute("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at = ''", (ts, target_uid))
                     store.log_event(conn, f"admin_{action}", adm["user_id"], target_uid, trow["username"])
                     self._send_json({"ok": True, "user_id": target_uid, "action": action})
+                    return
+
+                if path == "/sync/v1/community/courses":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    try:
+                        course = store.upsert_shared_course(conn, int(sess["user_id"]), str(sess.get("username") or ""), body)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "community_course_shared", int(sess["user_id"]), None, f"{course.get('name')} ({course.get('layout')}) v{course.get('version')}")
+                    self._send_json({"ok": True, "course": course})
+                    return
+
+                if path == "/sync/v1/community/profile":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    wants_public = bool(body.get("is_public", False))
+                    if wants_public and not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Member Profiles are disabled by your server admin.", 403)
+                        return
+                    try:
+                        prof = store.upsert_community_profile(conn, int(sess["user_id"]), body)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(
+                        conn,
+                        "community_profile_updated",
+                        int(sess["user_id"]),
+                        None,
+                        f"public={int(prof['is_public'])} dg={int(prof['share_disc_golf'])} run={int(prof['share_running'])} well={int(prof['share_wellness'])}",
+                    )
+                    self._send_json({"ok": True, "profile": prof})
+                    return
+
+                if path == "/sync/v1/community/rounds/tag":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    try:
+                        tag = store.create_shared_round_tag(conn, int(sess["user_id"]), str(sess.get("username") or ""), body)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(
+                        conn,
+                        "community_round_tagged",
+                        int(sess["user_id"]),
+                        int(tag.get("to_user_id") or 0) or None,
+                        f"{tag.get('course_name')} ({tag.get('date')}) -> @{tag.get('to_username')}",
+                    )
+                    self._send_json({"ok": True, "tag": tag})
+                    return
+
+                m_rresp = re.fullmatch(r"/sync/v1/community/rounds/(\d+)/respond", path)
+                if m_rresp:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    action = str(body.get("action") or "").strip().lower()
+                    try:
+                        res = store.respond_shared_round_tag(conn, int(m_rresp.group(1)), int(sess["user_id"]), action)
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    if not res:
+                        self._send_error("Pending round tag not found or not addressed to you.", 404)
+                        return
+                    store.log_event(
+                        conn,
+                        f"community_round_{res.get('status')}",
+                        int(sess["user_id"]),
+                        int(res.get("from_user_id") or 0) or None,
+                        f"tag#{res.get('id')} {res.get('course_name')} ({res.get('date')})",
+                    )
+                    self._send_json({"ok": True, "tag": res})
                     return
 
                 self._send_error("Not found.", 404)
