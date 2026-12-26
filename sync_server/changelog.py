@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.86",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.86 — Bundle Mobile PWA v8.2.84 (Priority Health Import Push & Diagnostics)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.84 paired with Desktop v8.2.84 (automatic non-destructive priority push after Apple Health imports, 365-day scan window, newline-safe XML tags, and exact zero-import diagnostics).",
+        ],
+    },
+    {
         "version": "6.0.85",
         "date": "2026-12-26",
         "channel": "release",

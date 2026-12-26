@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.83";
+  const PWA_VERSION = "8.2.84";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -22076,8 +22076,9 @@
     } catch {}
   }
 
+  let _mRescuedHealthOnce = false;
   function _migrateLegacyHealthImportTables() {
-    if (!state.snapshot || !state.snapshot.tables) return 0;
+    if (_mRescuedHealthOnce || !state.snapshot || !state.snapshot.tables) return 0;
     const t = state.snapshot.tables;
     let moved = 0;
     if (Array.isArray(t.wellness_logs) && t.wellness_logs.length) {
@@ -22117,11 +22118,23 @@
       });
       t.workouts = [];
     }
-    // Normalize any row that saved weight instead of weight_lbs
     (t.wellness_daily || []).forEach((w) => {
       if (w && w.weight_lbs == null && w.weight != null) { w.weight_lbs = Number(w.weight); moved++; }
     });
-    if (moved > 0) state.dirty = true;
+    if (moved > 0) {
+      _mRescuedHealthOnce = true;
+      state.dirty = true;
+      setTimeout(async () => {
+        try {
+          await enqueuePendingOp(`Rescued ${moved} Health rows`);
+          await saveEncryptedLocalSnapshot();
+          toast(`✨ Rescued ${moved} Apple Health rows into Wellness & Workouts!`);
+          if (navigator.onLine && state.auth && state.auth.token && state.syncState !== "quota") {
+            await pushLocalToServer({ silent: true });
+          }
+        } catch {}
+      }, 200);
+    }
     return moved;
   }
 
@@ -24052,7 +24065,20 @@
             arr.push({ ...obj, id: obj.id != null ? obj.id : maxId + 1 });
           },
           tbl,
-          () => { state.dirty = true; return saveEncryptedLocalSnapshot(); },
+          async (label) => {
+            state.dirty = true;
+            await enqueuePendingOp(label || "Apple Health import");
+            await saveEncryptedLocalSnapshot();
+            if (!navigator.onLine || !state.auth || !state.auth.token) {
+              return { synced: false, msg: "offline — will sync next time online" };
+            }
+            if (state.syncState === "quota") {
+              return { synced: false, error: true, msg: "server quota full" };
+            }
+            const ok = await pushLocalToServer({ silent: true });
+            if (ok) return { synced: true, rev: state.localRev };
+            return { synced: false, error: true, msg: state.syncMsg || "tap Sync to retry" };
+          },
           toast,
           safeBgRender,
           state

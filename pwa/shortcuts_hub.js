@@ -402,12 +402,16 @@ window.MobileShortcutsHub = (function () {
 
     const totalLabel = _fmtBytesMb(totalBytes);
     const CHUNK_BYTES = 4 * 1024 * 1024; // 4 MB chunks balance speed & tiny RAM even on 2+ GB exports
-    const cutoffIso = _isoDaysAgo(180);
+    const cutoffIso = _isoDaysAgo(365); // Scan last 365d so slightly older exports still populate cleanly; keep latest 180 days
     const byDay = Object.create(null);
     const getDay = (d) => (byDay[d] || (byDay[d] = { date: d }));
     const wkMap = [];
     const wkSeen = new Set();
     let matched = 0;
+    let totalRecsSeen = 0;
+    let skippedOld = 0;
+    let newestDateSeen = "";
+    let totalWksSeen = 0;
     let offset = 0;
     let carry = "";
     let chunkIdx = 0;
@@ -450,13 +454,16 @@ window.MobileShortcutsHub = (function () {
           carry = combined.slice(splitAt + 1);
           if (carry.length > 524288) carry = "";
 
-          // Scan only <Record ...> tags matching metrics we track (no giant-string regex)
+          // Scan only <Record ...> tags matching metrics we track (supports space, newline, or tab after <Record)
           let pos = 0;
-          while ((pos = body.indexOf("<Record ", pos)) !== -1) {
+          while ((pos = body.indexOf("<Record", pos)) !== -1) {
+            const nxt = body[pos + 7];
+            if (nxt !== " " && nxt !== "\n" && nxt !== "\r" && nxt !== "\t") { pos += 7; continue; }
             const tagEnd = body.indexOf(">", pos);
             if (tagEnd === -1) break;
             const tag = body.slice(pos, tagEnd + 1);
             pos = tagEnd + 1;
+            totalRecsSeen++;
             const hasRelevant =
               tag.includes("StepCount") ||
               tag.includes("BodyMass") ||
@@ -468,7 +475,9 @@ window.MobileShortcutsHub = (function () {
             const tp = _xmlAttr(tag, "type");
             const sd = _xmlAttr(tag, "startDate");
             const day = sd.slice(0, 10);
-            if (day.length !== 10 || day < cutoffIso) continue;
+            if (day.length !== 10) continue;
+            if (day > newestDateSeen) newestDateSeen = day;
+            if (day < cutoffIso) { skippedOld++; continue; }
 
             if (tp === "HKQuantityTypeIdentifierStepCount") {
               const val = Number(_xmlAttr(tag, "value"));
@@ -526,14 +535,19 @@ window.MobileShortcutsHub = (function () {
           }
 
           let wpos = 0;
-          while ((wpos = body.indexOf("<Workout ", wpos)) !== -1) {
+          while ((wpos = body.indexOf("<Workout", wpos)) !== -1) {
+            const wn = body[wpos + 8];
+            if (wn !== " " && wn !== "\n" && wn !== "\r" && wn !== "\t") { wpos += 8; continue; }
             const wEnd = body.indexOf(">", wpos);
             if (wEnd === -1) break;
             const wtag = body.slice(wpos, wEnd + 1);
             wpos = wEnd + 1;
+            totalWksSeen++;
             const sd = _xmlAttr(wtag, "startDate");
             const day = sd.slice(0, 10);
-            if (day.length !== 10 || day < cutoffIso) continue;
+            if (day.length !== 10) continue;
+            if (day > newestDateSeen) newestDateSeen = day;
+            if (day < cutoffIso) continue;
             const rawType = _xmlAttr(wtag, "workoutActivityType");
             if (!rawType) continue;
             let dur = Number(_xmlAttr(wtag, "duration") || 0);
@@ -613,10 +627,25 @@ window.MobileShortcutsHub = (function () {
         upsertFn("wellness_workouts", w);
         wkCnt++;
       }
-      if (saveLocalFn) await saveLocalFn();
-      sh.healthTone = "ok";
-      sh.healthMsg = `Imported ${days.length} daily summaries (${matched.toLocaleString()} samples) + ${wkCnt} workout(s) from ${totalLabel}! Raw XML is condensed so sync stays fast & tiny.`;
-      _updateHealthProgressDom(100, sh.healthMsg, { tone: "ok", title: "Apple Health Import Complete ✓", done: true });
+      if (days.length === 0 && wkCnt === 0) {
+        sh.healthTone = "err";
+        const hint = newestDateSeen
+          ? `Newest tracked record found: ${newestDateSeen} (window cutoff: ${cutoffIso}, skipped ${skippedOld.toLocaleString()} older).`
+          : `Saw ${totalRecsSeen.toLocaleString()} <Record> tags & ${totalWksSeen.toLocaleString()} <Workout> tags — none matched tracked Apple Health types.`;
+        sh.healthMsg = `No new Health data imported from ${totalLabel}. ${hint}`;
+        _updateHealthProgressDom(-1, sh.healthMsg, { tone: "err", title: "Nothing Imported (Check Details)", done: true });
+        toast(sh.healthMsg, true);
+        return;
+      }
+      _updateHealthProgressDom(100, `Saving ${days.length} days & ${wkCnt} workouts + priority-syncing to server…`, { tone: "info", title: "Priority Syncing…" });
+      let syncInfo = null;
+      if (saveLocalFn) syncInfo = await saveLocalFn(`Apple Health import (${days.length}d, ${wkCnt}w)`);
+      const syncSuffix = syncInfo && syncInfo.synced
+        ? ` • Synced to server (r${syncInfo.rev})`
+        : (syncInfo && syncInfo.msg ? ` • Saved locally (${syncInfo.msg})` : " • Saved locally");
+      sh.healthTone = (syncInfo && syncInfo.synced === false && syncInfo.error) ? "info" : "ok";
+      sh.healthMsg = `Imported ${days.length} days (${matched.toLocaleString()} samples) + ${wkCnt} workout(s) from ${totalLabel}${syncSuffix}!`;
+      _updateHealthProgressDom(100, sh.healthMsg, { tone: "ok", title: syncInfo && syncInfo.synced ? "Imported & Synced ✓" : "Imported Locally ✓", done: true });
       toast(sh.healthMsg);
     } catch (e) {
       sh.healthTone = "err";
