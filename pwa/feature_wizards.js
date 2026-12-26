@@ -425,7 +425,7 @@
         {
           id: "integrations", title: "GPS & UDisc CSV", desc: "Optional live distance & CSV import settings.",
           fields: [
-            { key: "dg_gps_enabled", type: "toggle", label: "Enable GPS distance-to-basket helper (experimental)", help: "Uses device location only during active rounds.", defaultDesk: "false", defaultMob: "0" },
+            { key: "dg_gps_enabled", type: "toggle", label: "Enable live GPS pin, tee & shot distance", help: "Uses device location during solo and collab room rounds.", defaultDesk: "true", defaultMob: "1" },
             { key: "dg_udisc_hint", type: "toggle", label: "Show quick UDisc CSV import shortcut", defaultDesk: "true", defaultMob: "1" },
           ],
         },

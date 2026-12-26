@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.73",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.73 — Bundle Mobile PWA v8.2.71 (Live GPS Out of Dev Settings)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.71 paired with Desktop v8.2.71 (moves Live GPS pin data and CSV import out of Developer Settings into normal Disc Golf settings for solo and room rounds).",
+        ],
+    },
+    {
         "version": "6.0.72",
         "date": "2026-12-26",
         "channel": "release",

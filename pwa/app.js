@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.70";
+  const PWA_VERSION = "8.2.71";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -3390,7 +3390,6 @@
     });
   }
   function isDevLegacyVaultEnabled() { return _readDevFlag("dev_legacy_vault_enabled", false); }
-  function isDevDgGpsEnabled() { return _readDevFlag("dev_dg_gps_enabled", false); }
   function isDevAngerEnabled() { return _readDevFlag("anger_mgmt_enabled", false); }
   function isDevHunterEnabled() { return _readDevFlag("hunter_tracker_enabled", false); }
   function isDevGulpEnabled() { return _readDevFlag("gulp_easter_egg_enabled", false); }
@@ -3627,9 +3626,7 @@
             ? (val ? "Credit Monitoring Helper enabled (Dev Beta) ★" : "Credit Monitoring Helper hidden.")
             : key === "dev_everything_tab_enabled"
               ? (val ? "Everything Archive tab enabled ∞" : "Everything Archive tab hidden.")
-              : key === "dev_dg_gps_enabled"
-                ? (val ? "Disc Golf GPS enabled (Dev Beta) 📍" : "Disc Golf GPS disabled.")
-                : key === "gulp_easter_egg_enabled"
+              : key === "gulp_easter_egg_enabled"
                   ? (val ? "Suck Dick Easter egg enabled (Dev Settings only)." : "Suck Dick Easter egg disabled.")
                   : key === "anger_mgmt_enabled"
                     ? (val ? "Anger Management enabled!" : "Anger Management disabled.")
@@ -12395,7 +12392,7 @@
     _dgGpsWatchId = null;
   }
   function isDgGpsActive() {
-    return readPref("dg_gps_enabled", "1") !== "0" || isDevDgGpsEnabled();
+    return readPref("dg_gps_enabled", "1") !== "0";
   }
   function isDgOptOn(key) {
     return readPref(key, "0") === "1";
@@ -14482,7 +14479,10 @@
         <div class="m-card">
           <div class="m-card-title"><span>⚙ Disc Golf Settings &amp; Rules</span></div>
           <div class="m-muted" style="font-size:11.5px">Optional scoring rules remain OFF by default.</div>
-          ${mRow("dg_gps_enabled", "📍 Live GPS Pin, Tee & Shot Distance", "Shows GPS card, Mark Tee/Pin, and distance measurements.", isDgGpsActive())}
+          ${mRow("dg_gps_enabled", "📍 Live GPS Pin, Tee & Shot Distance", "ON by default in solo and collab room live rounds. Shows live GPS card, Mark Tee/Pin, and distance measurements.", isDgGpsActive())}
+          <div style="padding:0 0 8px 34px">
+            <button type="button" class="m-btn sm" id="btn-mdg-imp-pins">⇪ Import Pin / Tee GPS CSV</button>
+          </div>
           ${mRow("dg_auto_import_courses", "🗺 Auto-Import & Match Courses (SD / WY)", "ON by default. Seeds Rapid City, Sioux Falls & Casper courses and auto-matches UDisc imports by name.", getMobileSetting("dg_auto_import_courses", "true") !== "false" && readPref("dg_auto_import_courses", "1") !== "0")}
           ${mRow("dg_auto_link_social", "🔗 Auto-Link Names to Social Accounts", "ON by default. Auto-matches imported & existing names (incl. scramble partners) to real accounts, or creates unclaimed placeholders an admin can link later.", getMobileSetting("dg_auto_link_social", "true") !== "false" && readPref("dg_auto_link_social", "1") !== "0")}
           ${mRow("dg_opt_shot_tracking", "🎯 Default New Rounds to Shots Tab", "Starts live rounds directly on the Shots tab.", isDgOptOn("dg_opt_shot_tracking"))}
@@ -15390,14 +15390,6 @@
           ${isDevCreditHelperEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-credit">⚡ Open Helper →</button>` : `<button type="button" class="m-btn sm" id="dev-open-credit-quick">Preview Parser</button>`}
         </div>
       </div>
-      <div class="m-card" style="padding:10px;gap:8px">
-        <div class="m-card-title" style="font-size:13px"><span>🥏 Disc Golf GPS (Dev Beta)</span><span class="m-pill ${isDevDgGpsEnabled() ? "green" : "neutral"}">${isDevDgGpsEnabled() ? "GPS ON" : "OFF"}</span></div>
-        <div class="m-row-sub">Adds live phone GPS distance &amp; bearing to the basket inside Live Round Mode. <em>Note: UDisc has no public API — tap Save Basket GPS at each pin once, or import a <code>hole,lat,lng</code> CSV.</em></div>
-        <div class="m-grid-2">
-          <button type="button" class="m-btn sm ${isDevDgGpsEnabled() ? "primary" : ""}" id="dev-toggle-dg-gps">GPS Distance: ${isDevDgGpsEnabled() ? "ON" : "OFF"}</button>
-          <button type="button" class="m-btn sm" id="dev-dg-imp-pins">⇪ Import Pin CSV</button>
-        </div>
-      </div>
       <div class="m-card" style="padding:10px;gap:8px;border:1px solid rgba(16,185,129,0.45)">
         <div class="m-card-title" style="font-size:13px"><span>🧪 Integration Simulator Lab</span><span class="m-pill green">10 Tests</span></div>
         <div class="m-row-sub">Tests Collab Rooms (live server + auto-cleanup), Garmin, Plaid + Robinhood/IRA/401k, Partial Guard, Social Privacy, E2EE Crypto, GPS Math, Bank Cleaner &amp; Mail Relay.</div>
@@ -15570,10 +15562,6 @@
       render();
       if (_isDevSheetOpen()) openDevModeSheet();
     };
-    const devDgGpsBtn = document.getElementById("dev-toggle-dg-gps");
-    if (devDgGpsBtn) devDgGpsBtn.onclick = async () => { const next = !isDevDgGpsEnabled(); if (!next) stopDgGpsWatch(); await setDevFlag("dev_dg_gps_enabled", next); if (_isDevSheetOpen()) openDevModeSheet(); };
-    const devDgImp = document.getElementById("dev-dg-imp-pins");
-    if (devDgImp) devDgImp.onclick = () => openDgImportPinsSheet("", "Main 18");
     const devOpenEv = document.getElementById("dev-open-ev");
     if (devOpenEv) devOpenEv.onclick = () => { closeSheet(); state.tab = "everything"; state.moreSub = ""; render(); window.scrollTo(0, 0); };
     const devUpd10Btn = document.getElementById("dev-toggle-upd10m");
@@ -24224,6 +24212,8 @@
         render();
       };
     });
+    const mdgImpPinsBtn = document.getElementById("btn-mdg-imp-pins");
+    if (mdgImpPinsBtn) mdgImpPinsBtn.onclick = () => openDgImportPinsSheet("", "Main 18", () => render());
     const mdgRepBtn = document.getElementById("btn-mdg-repair-rounds");
     if (mdgRepBtn) mdgRepBtn.onclick = async () => {
       const rArr = tbl("disc_golf_rounds");
