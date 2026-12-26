@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.40",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.40 — Bundle Mobile PWA v7.10.32 (Disc Golf Analytics & Settings Tabs)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.32 paired with Finance_manager v7.10.32 (adds dedicated Analytics & Settings tabs in Disc Golf, Score Distribution, Disc Distance bars, Lie Breakdown, and GPS coverage bars).",
+        ],
+    },
+    {
         "version": "5.7.39",
         "date": "2026-12-25",
         "channel": "release",

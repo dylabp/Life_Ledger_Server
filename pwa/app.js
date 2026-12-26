@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.31";
+  const PWA_VERSION = "7.10.32";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -867,7 +867,7 @@
   }
 
   function ensureValidTab() {
-    if (["hub", "plans", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_courses", "dg_people", "dg_bag", "dg_pbs", "dg_social", "dg_live", "run_log", "run_shoes", "run_pbs", "run_social", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
+    if (["hub", "plans", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_courses", "dg_people", "dg_analytics", "dg_settings", "dg_bag", "dg_pbs", "dg_social", "dg_live", "run_log", "run_shoes", "run_pbs", "run_social", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -11406,9 +11406,11 @@
             <button type="button" class="m-chip ${sub === "dg_rounds" ? "active" : ""}" data-m-tab="dg_rounds">Rounds</button>
             <button type="button" class="m-chip ${sub === "dg_courses" ? "active" : ""}" data-m-tab="dg_courses">📍 Courses</button>
             <button type="button" class="m-chip ${sub === "dg_people" ? "active" : ""}" data-m-tab="dg_people">👥 People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>
+            <button type="button" class="m-chip ${sub === "dg_analytics" ? "active" : ""}" data-m-tab="dg_analytics">📊 Analytics</button>
             <button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>
             <button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>
             <button type="button" class="m-chip ${sub === "dg_social" ? "active" : ""}" data-m-tab="dg_social">🌐 Social</button>
+            <button type="button" class="m-chip ${sub === "dg_settings" ? "active" : ""}" data-m-tab="dg_settings">⚙ Settings</button>
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -11450,13 +11452,16 @@
           ${courses.length ? courses.map((c) => {
             const st = cStats(c.name);
             const g = gpsCnt(c);
+            const hcTot = Math.max(1, Number(c.holes_count || 18));
+            const gPct = Math.min(100, Math.round(((Math.min(g.tees, hcTot) + Math.min(g.pins, hcTot)) / (hcTot * 2)) * 100));
             return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
                 <div style="min-width:0">
                   <strong>${esc(c.name)}</strong> ${c.fromHistory ? `<span class="m-pill neutral" style="font-size:9px">History</span>` : ""}
-                  <div class="m-muted" style="font-size:11.5px">${esc(c.layout || "Main 18")} • ${c.holes_count || 18}H • Par ${c.course_par || 54}${g.tees ? ` • Tee GPS ${g.tees}` : ""}${g.pins ? ` • Pin GPS ${g.pins}` : ""}</div>
+                  <div class="m-muted" style="font-size:11.5px">${esc(c.layout || "Main 18")} • ${c.holes_count || 18}H • Par ${c.course_par || 54}${g.tees ? ` • Tee ${g.tees}/${hcTot}` : ""}${g.pins ? ` • Pin ${g.pins}/${hcTot}` : ""}</div>
                 </div>
               </div>
+              <div class="m-progress" style="height:6px" title="GPS coverage ${gPct}%"><span style="width:${gPct}%;background:${gPct >= 80 ? "var(--green)" : "var(--blue)"}"></span></div>
               <div class="m-kpi-grid-3">
                 <div class="m-kpi-mini"><span>Rounds</span><strong>${st.count}</strong></div>
                 <div class="m-kpi-mini"><span>Best</span><strong class="m-pos">${st.bestSc != null ? `${st.bestSc} (${fmtPar(st.bestDiff)})` : "—"}</strong></div>
@@ -11526,6 +11531,107 @@
           <div class="m-card-title"><span>📤 Sent Approvals (${sentTags.length})</span></div>
           ${sentTags.slice(0, 8).map((tg) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(tg.course_name)}</div><div class="m-row-sub">${esc(tg.date)} → @${esc(tg.to_username || "member")}</div></div><span class="m-pill ${tg.status === "approved" ? "green" : tg.status === "declined" ? "red" : "amber"}" style="font-size:10px;text-transform:capitalize">${esc(tg.status)}</span></div>`).join("")}
         </div>` : ""}`;
+    }
+
+    if (sub === "dg_analytics") {
+      const counted = rounds.filter((r) => !Number(r.exclude_from_stats || 0));
+      const sd = { ace: 0, eagle: 0, birdie: 0, par: 0, bogey: 0, dbl: 0, triple: 0, fly: 0 };
+      const byDisc = {};
+      const byLie = {};
+      let totShots = 0, gpsShots = 0, longestFt = 0, sumFt = 0, measCnt = 0;
+      const rels = [];
+      counted.forEach((r) => {
+        const scs = scoresFor(r.id);
+        const me = scs.find((s) => s.is_me) || scs[0];
+        const par = Number(r.course_par || r.par || (Number(r.holes_count || r.holes || 18) * 3));
+        const tot = me ? Number(me.total_score || 0) : Number(r.score || r.total_score || 0);
+        if (tot > 0) rels.push(tot - par);
+        const parArr = String(r.hole_pars || "").split(",").map((x) => parseInt(x.trim(), 10));
+        const hsArr = me ? String(me.hole_scores || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0) : [];
+        hsArr.forEach((v, i) => {
+          const p = parArr[i] > 0 ? parArr[i] : 3;
+          const d = v - p;
+          if (v === 1) sd.ace++; else if (d <= -2) sd.eagle++; else if (d === -1) sd.birdie++; else if (d === 0) sd.par++;
+          else if (d === 1) sd.bogey++; else if (d === 2) sd.dbl++; else if (d === 3) sd.triple++; else sd.fly++;
+        });
+        let shots = [];
+        try { shots = typeof r.shot_log_json === "string" ? JSON.parse(r.shot_log_json || "[]") : (r.shot_log_json || []); } catch {}
+        if (Array.isArray(shots)) shots.forEach((sh) => {
+          if (!sh) return;
+          totShots++;
+          if (sh.lat != null && sh.lng != null) gpsShots++;
+          const ly = String(sh.lie || "Shot");
+          byLie[ly] = (byLie[ly] || 0) + 1;
+          const ft = Number(sh.dist_ft || 0);
+          if (ft > 0) { sumFt += ft; measCnt++; if (ft > longestFt) longestFt = ft; }
+          const dn = String(sh.disc_name || "").trim();
+          if (dn) {
+            if (!byDisc[dn]) byDisc[dn] = { disc: dn, throws: 0, maxFt: 0, sumFt: 0, cnt: 0 };
+            byDisc[dn].throws++;
+            if (ft > 0) { byDisc[dn].sumFt += ft; byDisc[dn].cnt++; byDisc[dn].maxFt = Math.max(byDisc[dn].maxFt, ft); }
+          }
+        });
+      });
+      const last5 = rels.slice(0, 5);
+      const l5Avg = last5.length ? (last5.reduce((a, b) => a + b, 0) / last5.length).toFixed(1) : "—";
+      const allAvg = rels.length ? (rels.reduce((a, b) => a + b, 0) / rels.length).toFixed(1) : "—";
+      const sdTot = Math.max(1, Object.values(sd).reduce((a, b) => a + b, 0));
+      const discList = Object.values(byDisc).sort((a, b) => b.maxFt - a.maxFt || b.throws - a.throws);
+      const maxDFt = Math.max(1, ...discList.map((d) => d.maxFt));
+      const lieList = Object.entries(byLie).sort((a, b) => b[1] - a[1]);
+      return `${headerStrip}
+        <div class="m-card m-card-hero">
+          <div class="m-card-title"><span>📊 Disc Golf Analytics</span><span class="m-pill neutral">${counted.length} counted</span></div>
+          <div class="m-kpi-grid-3">
+            <div class="m-kpi-mini"><span>Last 5</span><strong>${l5Avg === "—" ? "—" : (Number(l5Avg) > 0 ? `+${l5Avg}` : l5Avg)}</strong></div>
+            <div class="m-kpi-mini"><span>All Avg</span><strong>${allAvg === "—" ? "—" : (Number(allAvg) > 0 ? `+${allAvg}` : allAvg)}</strong></div>
+            <div class="m-kpi-mini"><span>Longest</span><strong class="m-pos">${longestFt ? `${longestFt} ft` : "—"}</strong></div>
+          </div>
+          <div class="m-muted" style="font-size:11.5px">${totShots} shots logged • ${gpsShots} GPS spots${measCnt ? ` • Avg ${Math.round(sumFt / measCnt)} ft` : ""}</div>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🎯 Score Distribution</span><span class="m-muted" style="font-size:11px">${sdTot} holes</span></div>
+          <div class="m-an-bars">
+            ${[["Ace", sd.ace, "#a78bfa"], ["Eagle", sd.eagle, "#00e676"], ["Birdie", sd.birdie, "#00c805"], ["Par", sd.par, "#94a3b8"], ["Bogey", sd.bogey, "#f5b942"], ["Double", sd.dbl, "#ef4444"], ["Triple", sd.triple, "#a855f7"], ["Fly +4", sd.fly, "#ec4899"]].map(([lbl, cnt, col]) => {
+              const pct = Math.round((cnt / sdTot) * 100);
+              return `<div class="m-an-bar-row"><div class="m-an-bar-lbl"><span style="color:${col}">${lbl}</span><strong>${cnt} (${pct}%)</strong></div><div class="m-an-bar-track"><span style="width:${pct}%;background:${col}"></span></div></div>`;
+            }).join("")}
+          </div>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🥏 Disc Distance Bars</span></div>
+          ${discList.length ? `<div class="m-an-bars">${discList.slice(0, 10).map((dr) => {
+            const pct = Math.round((dr.maxFt / maxDFt) * 100);
+            const avg = dr.cnt ? Math.round(dr.sumFt / dr.cnt) : 0;
+            return `<div class="m-an-bar-row"><div class="m-an-bar-lbl"><span>${esc(dr.disc)} (${dr.throws})</span><strong>${avg ? `${avg} / ` : ""}${dr.maxFt ? `${dr.maxFt} ft` : "—"}</strong></div><div class="m-an-bar-track"><span style="width:${pct}%;background:linear-gradient(90deg,#38bdf8,#00c805)"></span></div></div>`;
+          }).join("")}</div>` : `<div class="m-muted" style="font-size:12px">Use the <strong>🎯 Shots</strong> tab during live rounds to populate disc distance bars!</div>`}
+        </div>
+        ${lieList.length ? `<div class="m-card">
+          <div class="m-card-title"><span>📍 Shot Lie Breakdown</span></div>
+          <div class="m-an-bars">${lieList.map(([ly, cnt]) => {
+            const pct = Math.round((cnt / Math.max(1, totShots)) * 100);
+            return `<div class="m-an-bar-row"><div class="m-an-bar-lbl"><span>${esc(ly)}</span><strong>${cnt} (${pct}%)</strong></div><div class="m-an-bar-track"><span style="width:${pct}%;background:#38bdf8"></span></div></div>`;
+          }).join("")}</div>
+        </div>` : ""}`;
+    }
+
+    if (sub === "dg_settings") {
+      const mRow = (prefKey, lbl, desc, on) => `<label class="m-toggle-row" style="padding:8px 0;align-items:flex-start;gap:10px">
+        <input type="checkbox" class="m-row-check" data-mdg-set-pref="${prefKey}" ${on ? "checked" : ""} />
+        <span><strong style="display:block;font-size:13px">${lbl}</strong><span class="m-muted" style="font-size:11.5px">${desc}</span></span>
+      </label>`;
+      return `${headerStrip}
+        <div class="m-card">
+          <div class="m-card-title"><span>⚙ Disc Golf Settings &amp; Rules</span></div>
+          <div class="m-muted" style="font-size:11.5px">Optional scoring rules remain OFF by default.</div>
+          ${mRow("dg_gps_enabled", "📍 Live GPS Pin, Tee & Shot Distance", "Shows GPS card, Mark Tee/Pin, and distance measurements.", isDgGpsActive())}
+          ${mRow("dg_opt_shot_tracking", "🎯 Default New Rounds to Shots Tab", "Starts live rounds directly on the Shots tab.", isDgOptOn("dg_opt_shot_tracking"))}
+          ${mRow("dg_recent_discs_first", "🕒 Recent Discs First", "Shows recently thrown discs first in the shot picker.", _dgIsRecentFirst())}
+          ${mRow("dg_opt_water_hazard", "🌊 Water Hazard (+1 stroke)", "Shows Water +1 penalty shortcut.", isDgOptOn("dg_opt_water_hazard"))}
+          ${mRow("dg_opt_add_stroke", "➕ Add +1 Stroke Shortcut", "Shows quick +1 stroke button.", isDgOptOn("dg_opt_add_stroke"))}
+          ${mRow("dg_opt_mulligan", "🔁 Mulligan Logging", "Allow logging mulligans without penalty.", isDgOptOn("dg_opt_mulligan"))}
+          ${mRow("dg_opt_provisional", "❓ Provisional Throw Logging", "Track provisional throws separately.", isDgOptOn("dg_opt_provisional"))}
+        </div>`;
     }
 
     if (sub === "dg_social") {
@@ -19294,6 +19400,12 @@
     if (dgPeople) dgPeople.onclick = () => openPeopleManagerSheet("disc_golf");
     const dgPeopleNew = document.getElementById("btn-dg-people-new");
     if (dgPeopleNew) dgPeopleNew.onclick = () => openPeopleManagerSheet("disc_golf", () => render());
+    document.querySelectorAll("[data-mdg-set-pref]").forEach((cb) => {
+      cb.onchange = () => {
+        savePref(cb.dataset.mdgSetPref, cb.checked ? "1" : "0");
+        toast("Disc Golf setting saved!");
+      };
+    });
     document.querySelectorAll("[data-mdg-approve-tag]").forEach((b) => {
       b.onclick = async () => {
         const tid = Number(b.dataset.mdgApproveTag);
