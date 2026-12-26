@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.57";
+  const PWA_VERSION = "8.2.58";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -19575,7 +19575,11 @@
             </select>
           </div>
         </div>
-        <div class="m-field"><label>Next Due Date</label><input class="m-input" type="date" name="next_due_date" value="${esc(s.next_due_date || todayISO())}" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Next Due Date</label><input class="m-input" type="date" name="next_due_date" id="m-sub-due-date" value="${esc(s.next_due_date || todayISO())}" /></div>
+          <div class="m-field"><label>Due Day (1–31)</label><input class="m-input" type="number" min="1" max="31" inputmode="numeric" name="due_day" id="m-sub-due-day" value="${esc(s.due_day ?? (s.next_due_date ? Number(String(s.next_due_date).slice(8, 10)) || "" : ""))}" placeholder="25" /></div>
+        </div>
+        <div class="m-muted" style="font-size:11px;margin-top:-4px">Paying early marks it <strong>Paid early</strong> and keeps this due date anchored.</div>
         <div class="m-btn-row"><button type="button" class="m-btn" id="m-sub-cancel">Cancel</button><button type="submit" class="m-btn primary">${existing ? "Save Changes" : "Save Sub"}</button></div>
       </form>
     `);
@@ -19597,15 +19601,19 @@
       const freq = f.frequency.value;
       const isV = f.is_variable && f.is_variable.checked ? 1 : 0;
       const amt = f.amount.value !== "" ? Math.max(0, Number(f.amount.value)) : 0;
+      const ndVal = f.next_due_date.value || (existing ? existing.next_due_date : todayISO());
+      const ddRaw = f.due_day && f.due_day.value !== "" ? Math.max(1, Math.min(31, Number(f.due_day.value))) : (ndVal && ndVal.length >= 10 ? Number(ndVal.slice(8, 10)) || null : null);
       if (existing) {
         existing.name = f.name.value.trim();
         existing.amount = amt;
         existing.frequency = freq;
         existing.billing_cycle = freq;
-        existing.next_due_date = f.next_due_date.value || existing.next_due_date;
+        existing.next_due_date = ndVal;
+        existing.due_day = ddRaw;
+        existing.due_date_confirmed = 1;
         existing.is_variable = isV;
       } else {
-        arr.push({ id: nextId(arr), name: f.name.value.trim(), amount: amt, frequency: freq, billing_cycle: freq, next_due_date: f.next_due_date.value || todayISO(), is_variable: isV, status: "active", active: 1, is_demo: 0 });
+        arr.push({ id: nextId(arr), name: f.name.value.trim(), amount: amt, frequency: freq, billing_cycle: freq, next_due_date: ndVal, due_day: ddRaw, due_date_confirmed: 1, is_variable: isV, status: "active", active: 1, is_demo: 0 });
       }
       closeSheet();
       await commitLocalEdit(existing ? "Bill updated ✓" : "Subscription / bill added ↻");
@@ -19637,6 +19645,11 @@
       const f = e.target;
       const amt = Math.round(Math.max(0, Number(f.amount.value || 0)) * 100) / 100;
       const chDate = f.charge_date.value || todayISO();
+      const dueStr = String(s.next_due_date || "").slice(0, 10);
+      const daysEarly = (dueStr && chDate < dueStr) ? Math.max(0, Math.round((new Date(dueStr + "T12:00:00") - new Date(chDate + "T12:00:00")) / 86400000)) : 0;
+      const paidEarly = daysEarly > 0;
+      const baseNote = f.notes ? f.notes.value.trim() : "";
+      const effNote = paidEarly ? `${baseNote ? baseNote + " • " : ""}Paid early (${daysEarly}d before due ${dueStr})` : baseNote;
       const charges = ensureTable("subscription_charges");
       charges.push({
         id: nextId(charges),
@@ -19644,13 +19657,26 @@
         account_id: s.account_id || null,
         charge_date: chDate,
         amount: amt,
-        notes: f.notes ? f.notes.value.trim() : "",
+        source: paidEarly ? "manual_early" : "manual",
+        notes: effNote,
       });
+      if (paidEarly) {
+        s.early_paid_date = chDate;
+        s.early_paid_for_due = dueStr;
+        if (!s.due_day && dueStr.length >= 10) s.due_day = Number(dueStr.slice(8, 10)) || null;
+      }
       if (f.advance_due && f.advance_due.checked) {
-        s.next_due_date = advanceMobileDueDate(s.next_due_date || chDate, s.frequency || s.billing_cycle || "monthly");
+        // Always advance from the scheduled due date (preserving anchored due day), never from the early pay date
+        let nxt = advanceMobileDueDate(dueStr || chDate, s.frequency || s.billing_cycle || "monthly");
+        if (s.due_day && ["monthly", "quarterly", "semiannual", "annual", "yearly"].includes(String(s.frequency || s.billing_cycle || "monthly").toLowerCase())) {
+          const [ny, nm] = nxt.split("-").map(Number);
+          const maxD = new Date(ny, nm, 0).getDate();
+          nxt = `${ny}-${String(nm).padStart(2, "0")}-${String(Math.min(Number(s.due_day), maxD)).padStart(2, "0")}`;
+        }
+        s.next_due_date = nxt;
       }
       closeSheet();
-      await commitLocalEdit(`Logged ${money(amt)} for ${s.name} ✓`);
+      await commitLocalEdit(paidEarly ? `✓ Paid early (${daysEarly}d) — due date kept anchored (next: ${s.next_due_date})` : `Logged ${money(amt)} for ${s.name} ✓`);
     };
   }
 

@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.61",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.61 — Bundle Mobile PWA v8.2.58 (Early Bill Payments & Anchored Due Dates)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.58`** paired with `Finance_manager v8.2.58` (recognizes early bill/car payments without shifting anchored due dates and prompts to set missing due dates).",
+        ],
+    },
+    {
         "version": "6.0.60",
         "date": "2026-12-26",
         "channel": "release",
