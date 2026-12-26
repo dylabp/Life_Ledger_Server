@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.69",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.69 — Bundle Mobile PWA v8.2.65 (Paired with Deeper AI Assistant)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.65 paired with Desktop v8.2.65 (rich AI Data Guide, Live Analytics Digest, scalable Context Depth presets up to 200k chars, 45 actions, and high-risk guards for critical loan/bill terms).",
+        ],
+    },
+    {
         "version": "6.0.68",
         "date": "2026-12-26",
         "channel": "release",
