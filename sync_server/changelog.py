@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.44",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.44 — Bundle Mobile PWA v8.2.42 (Dev Integration Simulator Lab)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.42`** (`32` assets incl. `dev_sims.js`) paired with `Finance_manager v8.2.42`: adds the 10-test **Integration Simulator & Verification Lab** to Developer Mode on both Desktop and Mobile.",
+        ],
+    },
+    {
         "version": "6.0.43",
         "date": "2026-12-25",
         "channel": "release",

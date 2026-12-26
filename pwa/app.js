@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.41";
+  const PWA_VERSION = "8.2.42";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -14772,6 +14772,18 @@
           <button type="button" class="m-btn sm" id="dev-dg-imp-pins">⇪ Import Pin CSV</button>
         </div>
       </div>
+      <div class="m-card" style="padding:10px;gap:8px;border:1px solid rgba(16,185,129,0.45)">
+        <div class="m-card-title" style="font-size:13px"><span>🧪 Integration Simulator Lab</span><span class="m-pill green">10 Tests</span></div>
+        <div class="m-row-sub">Tests Collab Rooms (live server + auto-cleanup), Garmin, Plaid + Robinhood/IRA/401k, Partial Guard, Social Privacy, E2EE Crypto, GPS Math, Bank Cleaner &amp; Mail Relay.</div>
+        <div class="m-grid-2">
+          <button type="button" class="m-btn primary sm" id="dev-sims-run-all">▶ Run All Sims</button>
+          <button type="button" class="m-btn sm" id="dev-sims-copy-rep">📋 Copy Report</button>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          ${(window.LifeLedgerDevSims ? window.LifeLedgerDevSims.SIMS : []).map((s) => `<button type="button" class="m-chip" data-m-dev-sim="${esc(s.id)}" style="font-size:10.5px">${s.ico} ${esc(s.name.split(" ")[0])}</button>`).join("")}
+        </div>
+        <div id="m-dev-sims-results">${window.LifeLedgerDevSims ? window.LifeLedgerDevSims.renderResultsHtml(window._llMDevSimsLast || [], { mobile: true }) : `<div class="m-muted" style="font-size:11px">Reload PWA to load simulator module.</div>`}</div>
+      </div>
       <div class="m-card" style="padding:10px;gap:8px">
         <div class="m-card-title" style="font-size:13px"><span>∞ Everything Tab &amp; 10m Auto-Update</span><span class="m-pill neutral">Preferences</span></div>
         <div class="m-row-sub">Keep the scrollable <strong>Everything</strong> archive tucked in Dev Mode, and toggle automatic 10-minute background update checks.</div>
@@ -14840,6 +14852,69 @@
     if (devCredBtn) devCredBtn.onclick = async () => { await setDevFlag("dev_credit_sync_helper_enabled", !isDevCreditHelperEnabled()); openDevModeSheet(); };
     const devOpenCred = document.getElementById("dev-open-credit") || document.getElementById("dev-open-credit-quick");
     if (devOpenCred) devOpenCred.onclick = openCreditSyncHelperSheet;
+    const _mSimCtx = () => ({
+      platform: "mobile",
+      canSyncServer: Boolean(state.auth && state.auth.token),
+      syncFetch: async (method, path, body) => {
+        try {
+          const data = await api(path, { method, body: body != null ? JSON.stringify(body) : undefined });
+          return { ok: true, data };
+        } catch (err) {
+          return { ok: false, data: { error: err.message } };
+        }
+      },
+      rawFetch: async (path) => {
+        try {
+          const r = await fetch(path, { cache: "no-store" });
+          const data = await r.json().catch(() => ({}));
+          return { ok: r.ok, data };
+        } catch (err) {
+          return { ok: false, data: { error: err.message } };
+        }
+      },
+    });
+    const mSimsAll = document.getElementById("dev-sims-run-all");
+    if (mSimsAll && window.LifeLedgerDevSims) {
+      mSimsAll.onclick = async () => {
+        const resEl = document.getElementById("m-dev-sims-results");
+        mSimsAll.disabled = true; mSimsAll.textContent = "Running…";
+        try {
+          const all = await window.LifeLedgerDevSims.runAll(_mSimCtx(), (_r, list, idx, tot) => {
+            mSimsAll.textContent = `${idx}/${tot}…`;
+            if (resEl) resEl.innerHTML = window.LifeLedgerDevSims.renderResultsHtml(list, { mobile: true });
+          });
+          window._llMDevSimsLast = all;
+          if (resEl) resEl.innerHTML = window.LifeLedgerDevSims.renderResultsHtml(all, { mobile: true });
+          const pass = all.filter((x) => x.status === "PASS").length;
+          const fail = all.filter((x) => x.status === "FAIL").length;
+          toast(`Sims: ${pass} PASS / ${fail} FAIL`, fail > 0);
+        } finally { mSimsAll.disabled = false; mSimsAll.textContent = "▶ Run All Sims"; }
+      };
+    }
+    const mSimsCopy = document.getElementById("dev-sims-copy-rep");
+    if (mSimsCopy && window.LifeLedgerDevSims) {
+      mSimsCopy.onclick = () => {
+        const list = window._llMDevSimsLast || [];
+        if (!list.length) return toast("Run sims first.", true);
+        try { navigator.clipboard.writeText(window.LifeLedgerDevSims.formatReport(list)); } catch {}
+        toast("Copied sim report ✓");
+      };
+    }
+    document.querySelectorAll("[data-m-dev-sim]").forEach((b) => {
+      b.onclick = async () => {
+        if (!window.LifeLedgerDevSims) return;
+        const orig = b.textContent;
+        b.disabled = true; b.textContent = "…";
+        try {
+          const r = await window.LifeLedgerDevSims.runOne(b.dataset.mDevSim, _mSimCtx());
+          const prev = (window._llMDevSimsLast || []).filter((x) => x.id !== r.id);
+          window._llMDevSimsLast = [r, ...prev];
+          const resEl = document.getElementById("m-dev-sims-results");
+          if (resEl) resEl.innerHTML = window.LifeLedgerDevSims.renderResultsHtml(window._llMDevSimsLast, { mobile: true });
+          toast(`${r.ico} ${r.status}`, r.status === "FAIL");
+        } finally { b.disabled = false; b.textContent = orig; }
+      };
+    });
     const devEvBtn = document.getElementById("dev-toggle-ev");
     if (devEvBtn) devEvBtn.onclick = async () => { await setDevFlag("dev_everything_tab_enabled", !isDevEverythingTabEnabled()); render(); openDevModeSheet(); };
     const devDgGpsBtn = document.getElementById("dev-toggle-dg-gps");

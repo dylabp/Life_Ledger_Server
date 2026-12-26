@@ -1,4 +1,4 @@
-const PWA_VERSION = "8.2.41";
+const PWA_VERSION = "8.2.42";
 const CACHE_NAME = "lifeledger-mobile-" + PWA_VERSION;
 const SHELL_ASSETS = [
   "/m/",
@@ -18,6 +18,7 @@ const SHELL_ASSETS = [
   "/m/syllabus_parser.js?v=" + PWA_VERSION,
   "/m/bug_reporter.js?v=" + PWA_VERSION,
   "/m/dg_flight_helper.js?v=" + PWA_VERSION,
+  "/m/dev_sims.js?v=" + PWA_VERSION,
   "/m/pwa_store.js?v=" + PWA_VERSION,
   "/m/starter.js?v=" + PWA_VERSION,
   "/m/importers.js?v=" + PWA_VERSION,
