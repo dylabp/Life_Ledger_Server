@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LL Server" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6.0.26" />
-  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=6.0.26" />
-  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=6.0.26" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6.0.27" />
+  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=6.0.27" />
+  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=6.0.27" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>LifeLedger Sync Server (E2EE)</title>
   <link rel="stylesheet" href="/styles.css" />
@@ -30,7 +30,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v6.0.26</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v6.0.27</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -321,6 +321,7 @@
             <div class="muted small">Instantly allow or block all mobile PWA (<code>/m/</code>) &amp; mobile sync traffic without restarting the server. Works identically with terminal <code>block-mobile</code> / <code>allow-mobile</code>.</div>
           </div>
           <div class="actions-cell">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-adm-force-mobile" title="Refreshes app shell &amp; clears stale cache on mobile clients — user data stays completely safe">↻ Force Restart Mobile Clients</button>
             <button type="button" class="btn btn-danger btn-sm" id="btn-adm-mobile-toggle">Block Mobile Access</button>
           </div>
         </div>
@@ -1164,7 +1165,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v6.0.26</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v6.0.27</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1307,7 +1308,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v6.0.26 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v6.0.27 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.24";
+  const PWA_VERSION = "8.2.25";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -16041,6 +16041,7 @@
           ${sa.lastMsg ? `<div class="m-pill green" style="white-space:normal;text-align:left;line-height:1.35;padding:7px 10px;border-radius:10px">${esc(sa.lastMsg)}</div>` : ""}
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" id="btn-m-srv-check" ${busyDis}>↻ Check Updates</button>
+            <button type="button" class="m-btn sm" id="btn-m-srv-force-mobile" ${busyDis}>📱 Reload Mobile</button>
             <button type="button" class="m-btn sm" id="btn-m-srv-restart" ${busyDis}>⟳ Restart</button>
           </div>
           ${!srvUpdAdv ? `
@@ -20335,6 +20336,13 @@
         render(); return;
       }
       if (target.closest("#btn-m-srv-check")) { loadMobileServerAdmin(true); return; }
+      if (target.closest("#btn-m-srv-force-mobile")) {
+        if (!confirm("Force restart all connected mobile clients? Clears ONLY cached app files — encrypted data, unsynced edits, and sign-in stay safe.")) return;
+        api("/sync/v1/admin/updates/force-reload-mobile", { method: "POST", body: "{}" })
+          .then(() => toast("Safe mobile client refresh queued ✓"))
+          .catch((e) => toast(e.message || "Failed", true));
+        return;
+      }
       if (target.closest("#btn-m-srv-restart")) { triggerMobileServerRestart(); return; }
       if (target.closest("#btn-m-srv-git-pull")) {
         const br = getSelectedSrvBranch();

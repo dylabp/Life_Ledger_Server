@@ -309,6 +309,7 @@ window.MobileServerAdmin = (function () {
             <div class="m-card-title"><span>🔌 Access &amp; Relay Switches</span></div>
             <div class="m-btn-row">
               <button type="button" class="m-btn ${mb ? "danger" : "primary"} sm" id="btn-m-srv-toggle-mobile">📱 Mobile: ${mb ? "BLOCKED" : "ALLOWED"}</button>
+              <button type="button" class="m-btn sm" id="btn-msa-force-mobile">↻ Reload Mobile</button>
               <button type="button" class="m-btn ${mp && mp.enabled ? "primary" : ""} sm" id="btn-m-srv-toggle-mail">✉ Mail Relay: ${mp && mp.enabled ? "ON" : "OFF"}</button>
               <button type="button" class="m-btn ${tl && tl.enabled ? "primary" : ""} sm" id="btn-msa-toggle-teller">🏦 Teller: ${tl && tl.enabled ? "ON" : "OFF"}</button>
             </div>
@@ -507,6 +508,13 @@ window.MobileServerAdmin = (function () {
     if (nd) {
       api(`/sync/v1/admin/notifications/${nd.dataset.msaDelNotif}`, { method: "DELETE" })
         .then(() => { toast("Deleted broadcast"); loadTab(state, api, rerender, "notifications"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
+    if (target.closest("#btn-msa-force-mobile")) {
+      if (!confirm("Force restart all connected mobile clients? Clears ONLY cached app files — zero data loss.")) return true;
+      api("/sync/v1/admin/updates/force-reload-mobile", { method: "POST", body: "{}" })
+        .then(() => toast("Safe mobile client refresh queued ✓"))
         .catch((e) => toast(e.message || "Failed", true));
       return true;
     }

@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.27",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.27 — Force Restart Mobile Clients in Admin Controls & PWA v8.2.25",
+        "highlights": [
+            "**Server Admin Controls (`web/index.html`, `web/app.js`):** Added **`↻ Force Restart Mobile Clients`** right inside the **Mobile PWA Access Control** card as well (sharing the same safe handler as the Server Updater button).",
+            "Bundled **Mobile PWA `v8.2.25`** paired with `Finance_manager v8.2.25` (Desktop & Mobile Server Admin panels now both include Force Restart Mobile Clients).",
+        ],
+    },
+    {
         "version": "6.0.26",
         "date": "2026-12-25",
         "channel": "release",

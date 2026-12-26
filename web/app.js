@@ -1538,21 +1538,22 @@
     }
   });
   el("btn-upd-restart").addEventListener("click", () => triggerServerRestart());
+  const _triggerForceMobile = async (btn) => {
+    if (!confirm("Force restart all connected mobile clients?\n\nThis clears ONLY the cached app shell and reloads mobile devices safely. Encrypted data, unsynced edits, and sign-in sessions are NEVER overwritten or erased.")) return;
+    btn.disabled = true;
+    try {
+      const res = await api("POST", "/sync/v1/admin/updates/force-reload-mobile", {});
+      showAlert((res && res.message) || "Safe mobile client refresh queued!", "secure");
+    } catch (err) {
+      showAlert((err && err.message) || "Could not send mobile refresh signal.", "error");
+    } finally {
+      btn.disabled = false;
+    }
+  };
   const _fmBtn = el("btn-upd-force-mobile");
-  if (_fmBtn) {
-    _fmBtn.addEventListener("click", async () => {
-      if (!confirm("Force restart all connected mobile clients?\n\nThis clears ONLY the cached app shell and reloads mobile devices safely. Encrypted data, unsynced edits, and sign-in sessions are NEVER overwritten or erased.")) return;
-      _fmBtn.disabled = true;
-      try {
-        const res = await api("POST", "/sync/v1/admin/updates/force-reload-mobile", {});
-        showAlert((res && res.message) || "Safe mobile client refresh queued!", "secure");
-      } catch (err) {
-        showAlert((err && err.message) || "Could not send mobile refresh signal.", "error");
-      } finally {
-        _fmBtn.disabled = false;
-      }
-    });
-  }
+  if (_fmBtn) _fmBtn.addEventListener("click", () => _triggerForceMobile(_fmBtn));
+  const _admFmBtn = el("btn-adm-force-mobile");
+  if (_admFmBtn) _admFmBtn.addEventListener("click", () => _triggerForceMobile(_admFmBtn));
   const _rpNow = el("btn-srv-rp-now");
   if (_rpNow) _rpNow.addEventListener("click", () => triggerServerRestart(true));
   const _rpWait = el("btn-srv-rp-wait");
@@ -1857,7 +1858,7 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "6.0.26",
+      serverVersion: h.version || "6.0.27",
       pwaVersion: h.pwa_version || "8.0.0",
       search: state.aboutSearch || "",
     });
@@ -2191,7 +2192,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v6.0.26</strong>
+      <strong>Welcome to LifeLedger Sync Server v6.0.27</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>
