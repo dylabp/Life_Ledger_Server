@@ -66,21 +66,23 @@
     let dropMode = opts.startMode === "tee" ? "tee" : "pin"; // "tee" | "pin"
     let center = { lat: 39.8283, lng: -98.5795 };
     let zoom = 4;
+    const undoStack = [];
+    const PIN_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
-    const pickInitialCenter = (idx) => {
+    const centerOnHole = (idx, allowFallback) => {
       const pe = ensureEntry(idx);
       const pos = (pe.positions && pe.positions[pe.active]) || {};
       if (pe.tee_lat != null && pe.tee_lng != null) {
         center = { lat: Number(pe.tee_lat), lng: Number(pe.tee_lng) };
-        zoom = 18;
+        zoom = Math.max(zoom, 17);
         return true;
       }
       if (pos.lat != null && pos.lng != null) {
         center = { lat: Number(pos.lat), lng: Number(pos.lng) };
-        zoom = 18;
+        zoom = Math.max(zoom, 17);
         return true;
       }
-      // Fall back to nearest mapped hole on the same course
+      if (!allowFallback) return false;
       for (let k = 0; k < holesCount; k++) {
         const e = ensureEntry(k);
         const p = (e.positions && e.positions[e.active]) || {};
@@ -97,66 +99,73 @@
       }
       return false;
     };
-    const foundLocal = pickInitialCenter(holeIdx);
+    const foundLocal = centerOnHole(holeIdx, true);
 
-    // Overlay element (stacked cleanly above existing course modal)
     const old = document.getElementById("ll-dg-map-overlay");
     if (old) old.remove();
 
     const overlay = document.createElement("div");
     overlay.id = "ll-dg-map-overlay";
     overlay.style.cssText =
-      "position:fixed;inset:0;z-index:10050;background:rgba(5,9,18,0.82);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px";
+      "position:fixed;inset:0;z-index:10050;background:rgba(5,9,18,0.84);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:12px";
 
     overlay.innerHTML = `
-      <div style="width:min(960px,100%);max-height:94vh;background:var(--bg-card,#111827);border:1px solid var(--border,#273244);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,0.55)">
-        <div style="padding:12px 16px;border-bottom:1px solid var(--border,#273244);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <strong style="font-size:15px">🛰 Satellite Pin &amp; Tee Picker</strong>
-            <span class="badge badge-neutral" id="llm-hole-badge" style="font-size:11px">Hole ${holeIdx + 1}</span>
-            <span class="muted" id="llm-dist-badge" style="font-size:12px"></span>
+      <div style="width:min(1000px,100%);height:min(780px,94vh);background:var(--bg-card,#111827);border:1px solid var(--border,#273244);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,0.55)">
+        <div style="padding:10px 14px;border-bottom:1px solid var(--border,#273244);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0">
+            <strong style="font-size:15px">🛰 ${courseName}</strong>
+            <span id="llm-hole-badge" style="display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:800;background:rgba(56,189,248,0.18);border:1px solid rgba(56,189,248,0.5);color:#bae6fd">Hole ${holeIdx + 1} / ${holesCount}</span>
+            <span id="llm-dist-badge" style="font-size:12px;font-weight:700;color:#fde047"></span>
           </div>
-          <div style="display:flex;gap:6px;align-items:center">
+          <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
             <button type="button" class="btn btn-ghost btn-sm" id="llm-prev">‹ Prev</button>
             <button type="button" class="btn btn-ghost btn-sm" id="llm-next">Next ›</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="llm-close">✕</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="llm-close" aria-label="Close">✕</button>
           </div>
         </div>
 
-        <div style="padding:8px 14px;border-bottom:1px solid var(--border-subtle,#1f2937);display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--surface-2,#0f172a)">
-          <div style="display:flex;gap:4px">
-            <button type="button" class="btn btn-sm" id="llm-mode-tee">🏁 Drop Tee</button>
-            <button type="button" class="btn btn-sm" id="llm-mode-pin">🎯 Drop Pin</button>
+        <div style="padding:7px 12px;border-bottom:1px solid var(--border-subtle,#1f2937);background:var(--surface-2,#0f172a);display:flex;flex-direction:column;gap:6px">
+          <div id="llm-hole-strip" style="display:flex;gap:4px;overflow-x:auto;padding-bottom:2px"></div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <div style="display:flex;gap:4px;align-items:center">
+              <button type="button" class="btn btn-sm" id="llm-mode-tee">🏁 Drop Tee</button>
+              <button type="button" class="btn btn-sm" id="llm-mode-pin">🎯 Drop Pin A</button>
+            </div>
+            <div id="llm-pin-bar" style="display:flex;gap:3px;align-items:center"></div>
+            <div style="display:flex;gap:4px">
+              <button type="button" class="btn btn-ghost btn-sm" id="llm-layer-sat">Sat</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="llm-layer-str">Street</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="llm-fit-all" title="Fit all mapped holes">Fit</button>
+            </div>
+            <form id="llm-search-form" style="display:flex;gap:5px;flex:1;min-width:175px">
+              <input id="llm-search-inp" placeholder="Search park/address or paste lat,lng…" style="flex:1;min-width:110px;padding:4px 8px;font-size:12px;border-radius:8px;border:1px solid var(--border,#334155);background:var(--bg-elevated,#1e293b);color:inherit" value="${foundLocal ? "" : courseName}" />
+              <button type="submit" class="btn btn-ghost btn-sm">Go</button>
+            </form>
+            <button type="button" class="btn btn-ghost btn-sm" id="llm-my-gps" title="Center on your GPS">📡 GPS</button>
           </div>
-          <div style="display:flex;gap:4px">
-            <button type="button" class="btn btn-ghost btn-sm" id="llm-layer-sat">Satellite</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="llm-layer-str">Street</button>
-          </div>
-          <form id="llm-search-form" style="display:flex;gap:5px;flex:1;min-width:190px">
-            <input id="llm-search-inp" placeholder="Search park/address or paste lat,lng…" style="flex:1;min-width:120px;padding:4px 8px;font-size:12px;border-radius:8px;border:1px solid var(--border,#334155);background:var(--bg-elevated,#1e293b);color:inherit" value="${foundLocal ? "" : courseName}" />
-            <button type="submit" class="btn btn-ghost btn-sm">Go</button>
-          </form>
-          <button type="button" class="btn btn-ghost btn-sm" id="llm-my-gps" title="Center on your GPS">📡 My GPS</button>
         </div>
 
-        <div style="position:relative;flex:1;min-height:420px;background:#0b1220;overflow:hidden;user-select:none">
-          <canvas id="llm-canvas" style="width:100%;height:100%;display:block;cursor:crosshair"></canvas>
+        <div style="position:relative;flex:1;min-height:360px;background:#0b1220;overflow:hidden;user-select:none">
+          <canvas id="llm-canvas" style="width:100%;height:100%;display:block;cursor:crosshair;touch-action:none"></canvas>
           <div style="position:absolute;top:12px;right:12px;display:flex;flex-direction:column;gap:4px">
-            <button type="button" class="btn btn-sm" id="llm-zoom-in" style="width:32px;height:32px;padding:0;background:rgba(15,23,42,0.88);border:1px solid rgba(255,255,255,0.2)">+</button>
-            <button type="button" class="btn btn-sm" id="llm-zoom-out" style="width:32px;height:32px;padding:0;background:rgba(15,23,42,0.88);border:1px solid rgba(255,255,255,0.2)">−</button>
+            <button type="button" class="btn btn-sm" id="llm-zoom-in" style="width:32px;height:32px;padding:0;background:rgba(15,23,42,0.88);border:1px solid rgba(255,255,255,0.2);color:#fff">+</button>
+            <button type="button" class="btn btn-sm" id="llm-zoom-out" style="width:32px;height:32px;padding:0;background:rgba(15,23,42,0.88);border:1px solid rgba(255,255,255,0.2);color:#fff">−</button>
           </div>
-          <div id="llm-status" style="position:absolute;left:12px;bottom:10px;background:rgba(10,15,28,0.8);color:#e2e8f0;padding:4px 10px;border-radius:8px;font-size:11px;pointer-events:none">
-            Drag to pan • Scroll to zoom • Click to drop marker
+          <div id="llm-status" style="position:absolute;left:12px;bottom:10px;background:rgba(10,15,28,0.84);color:#e2e8f0;padding:4px 10px;border-radius:8px;font-size:11px;pointer-events:none">
+            Click map to place/move marker • Drag to pan • ←/→ arrows switch holes
           </div>
           <div id="llm-offline" style="display:none;position:absolute;top:12px;left:12px;background:rgba(120,53,15,0.92);color:#fef3c7;padding:5px 10px;border-radius:8px;font-size:11.5px">
             Map tiles unavailable (offline or blocked) — you can still paste <code>lat,lng</code> above.
           </div>
         </div>
 
-        <div style="padding:10px 16px;border-top:1px solid var(--border,#273244);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px">
-          <div id="llm-coords" class="muted" style="font-family:var(--mono,monospace);font-size:11.5px"></div>
-          <div style="display:flex;gap:8px;align-items:center">
-            <button type="button" class="btn btn-ghost btn-sm" id="llm-clear-hole">Clear Hole GPS</button>
+        <div style="padding:9px 14px;border-top:1px solid var(--border,#273244);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px">
+          <div id="llm-coords" style="font-family:var(--mono,monospace);font-size:11px;color:var(--text-sec,#cbd5e1)"></div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="btn btn-ghost btn-sm" id="llm-undo" disabled>↩ Undo</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="llm-clear-tee" title="Reset only this hole's tee">Clear Tee</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="llm-clear-pin" title="Reset only the active pin">Clear Pin</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="llm-clear-hole" title="Clear tee and active pin on this hole">Clear Hole</button>
             <button type="button" class="btn btn-primary btn-sm" id="llm-done">✓ Apply &amp; Done</button>
           </div>
         </div>
@@ -168,6 +177,17 @@
     const ctx = canvas.getContext("2d");
     const tileCache = new Map();
     let tileErrors = 0;
+
+    function snapshotHole(idx) {
+      const pe = ensureEntry(idx);
+      const posCopy = {};
+      Object.entries(pe.positions || {}).forEach(([k, v]) => { posCopy[k] = v ? { ...v } : v; });
+      return { idx, tee_lat: pe.tee_lat, tee_lng: pe.tee_lng, active: pe.active, positions: posCopy };
+    }
+    function pushUndo(idx) {
+      undoStack.push(snapshotHole(idx));
+      if (undoStack.length > 40) undoStack.shift();
+    }
 
     function getTile(l, z, tx, ty) {
       const maxIdx = Math.pow(2, z);
@@ -199,31 +219,114 @@
       return entry;
     }
 
+    function renderHoleStrip() {
+      const strip = overlay.querySelector("#llm-hole-strip");
+      if (!strip) return;
+      strip.innerHTML = Array.from({ length: holesCount }, (_, i) => {
+        const e = ensureEntry(i);
+        const pos = (e.positions && e.positions[e.active]) || {};
+        const hasT = e.tee_lat != null && e.tee_lng != null;
+        const hasP = pos.lat != null && pos.lng != null;
+        const isCur = i === holeIdx;
+        const dotT = hasT ? `<span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#10b981;margin-left:3px"></span>` : "";
+        const dotP = hasP ? `<span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ef4444;margin-left:2px"></span>` : "";
+        return `<button type="button" data-llm-h="${i}" style="flex-shrink:0;white-space:nowrap;padding:3px 8px;border-radius:8px;font-size:11px;font-weight:800;cursor:pointer;border:1px solid ${isCur ? "#38bdf8" : "rgba(148,163,184,0.28)"};background:${isCur ? "rgba(56,189,248,0.22)" : "rgba(15,23,42,0.55)"};color:${isCur ? "#f0f9ff" : "#cbd5e1"}">H${i + 1}${dotT}${dotP}</button>`;
+      }).join("");
+      strip.querySelectorAll("[data-llm-h]").forEach((b) => {
+        b.onclick = () => {
+          holeIdx = Number(b.dataset.llmH);
+          centerOnHole(holeIdx, false);
+          updateUi();
+          draw();
+        };
+      });
+      const curBtn = strip.querySelector(`[data-llm-h="${holeIdx}"]`);
+      if (curBtn && curBtn.scrollIntoView) { try { curBtn.scrollIntoView({ inline: "center", block: "nearest" }); } catch (_) {} }
+    }
+
+    function renderPinBar() {
+      const bar = overlay.querySelector("#llm-pin-bar");
+      if (!bar) return;
+      const pe = ensureEntry(holeIdx);
+      pe.positions = pe.positions && typeof pe.positions === "object" ? pe.positions : { A: { par: 3, dist: 0, note: "", lat: null, lng: null } };
+      const keys = Object.keys(pe.positions);
+      if (!keys.length) { pe.positions.A = { par: 3, dist: 0, note: "", lat: null, lng: null }; keys.push("A"); }
+      if (!pe.active || !pe.positions[pe.active]) pe.active = keys[0];
+      const nextL = PIN_LETTERS.find((lt) => !keys.includes(lt));
+      bar.innerHTML = keys.map((k) => {
+        const hasLL = pe.positions[k] && pe.positions[k].lat != null && pe.positions[k].lng != null;
+        const active = pe.active === k;
+        return `<button type="button" data-llm-pk="${k}" style="padding:2px 7px;border-radius:7px;font-size:11px;font-weight:800;cursor:pointer;border:1px solid ${active ? "#ef4444" : "rgba(148,163,184,0.3)"};background:${active ? "rgba(239,68,68,0.22)" : "transparent"};color:${active ? "#fecaca" : "#cbd5e1"}">${k}${hasLL ? "✓" : ""}</button>`;
+      }).join("") + (nextL ? `<button type="button" id="llm-add-pin" style="padding:2px 7px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;border:1px dashed rgba(148,163,184,0.45);background:transparent;color:#94a3b8" title="Add Pin ${nextL}">+ ${nextL}</button>` : "");
+      bar.querySelectorAll("[data-llm-pk]").forEach((b) => {
+        b.onclick = () => {
+          pe.active = b.dataset.llmPk;
+          dropMode = "pin";
+          updateUi();
+          draw();
+        };
+      });
+      const addBtn = bar.querySelector("#llm-add-pin");
+      if (addBtn) addBtn.onclick = () => {
+        pushUndo(holeIdx);
+        pe.positions[nextL] = { par: 3, dist: 0, note: "", lat: null, lng: null };
+        pe.active = nextL;
+        dropMode = "pin";
+        toast(`Hole ${holeIdx + 1}: switched to new Pin ${nextL} — click map to place`);
+        updateUi();
+        draw();
+      };
+    }
+
     function updateUi() {
       const pe = ensureEntry(holeIdx);
-      const pos = (pe.positions && pe.positions[pe.active]) || {};
-      overlay.querySelector("#llm-hole-badge").textContent = `Hole ${holeIdx + 1} • Pin ${pe.active}`;
+      pe.positions = pe.positions && typeof pe.positions === "object" ? pe.positions : { A: { par: 3, dist: 0, note: "", lat: null, lng: null } };
+      const pos = pe.positions[pe.active] || {};
+      const hasTee = pe.tee_lat != null && pe.tee_lng != null;
+      const hasPin = pos.lat != null && pos.lng != null;
+      overlay.querySelector("#llm-hole-badge").textContent = `Hole ${holeIdx + 1} / ${holesCount} • Pin ${pe.active}`;
       const mt = overlay.querySelector("#llm-mode-tee");
       const mp = overlay.querySelector("#llm-mode-pin");
       mt.className = `btn btn-sm ${dropMode === "tee" ? "btn-primary" : "btn-ghost"}`;
+      mt.textContent = hasTee ? "🏁 Move Tee" : "🏁 Drop Tee";
       mp.className = `btn btn-sm ${dropMode === "pin" ? "btn-primary" : "btn-ghost"}`;
-      mp.textContent = `🎯 Drop Pin ${pe.active}`;
+      mp.textContent = hasPin ? `🎯 Move Pin ${pe.active}` : `🎯 Drop Pin ${pe.active}`;
       overlay.querySelector("#llm-layer-sat").className = `btn btn-sm ${layer === "satellite" ? "btn-primary" : "btn-ghost"}`;
       overlay.querySelector("#llm-layer-str").className = `btn btn-sm ${layer === "street" ? "btn-primary" : "btn-ghost"}`;
-      overlay.querySelector("#llm-prev").disabled = holeIdx <= 0;
-      overlay.querySelector("#llm-next").disabled = holeIdx >= holesCount - 1;
+      const prevBtn = overlay.querySelector("#llm-prev");
+      const nextBtn = overlay.querySelector("#llm-next");
+      prevBtn.disabled = holeIdx <= 0;
+      nextBtn.disabled = holeIdx >= holesCount - 1;
+      prevBtn.style.opacity = holeIdx <= 0 ? "0.4" : "1";
+      nextBtn.style.opacity = holeIdx >= holesCount - 1 ? "0.4" : "1";
 
-      const tTxt = pe.tee_lat != null ? `${round6(pe.tee_lat)}, ${round6(pe.tee_lng)}` : "—";
-      const pTxt = pos.lat != null ? `${round6(pos.lat)}, ${round6(pos.lng)}` : "—";
+      const undoBtn = overlay.querySelector("#llm-undo");
+      const ctBtn = overlay.querySelector("#llm-clear-tee");
+      const cpBtn = overlay.querySelector("#llm-clear-pin");
+      const chBtn = overlay.querySelector("#llm-clear-hole");
+      undoBtn.disabled = undoStack.length === 0;
+      undoBtn.style.opacity = undoStack.length === 0 ? "0.4" : "1";
+      ctBtn.disabled = !hasTee;
+      ctBtn.style.opacity = hasTee ? "1" : "0.4";
+      cpBtn.textContent = `Clear Pin ${pe.active}`;
+      cpBtn.disabled = !hasPin;
+      cpBtn.style.opacity = hasPin ? "1" : "0.4";
+      chBtn.disabled = !hasTee && !hasPin;
+      chBtn.style.opacity = (hasTee || hasPin) ? "1" : "0.4";
+
+      const tTxt = hasTee ? `${round6(pe.tee_lat)}, ${round6(pe.tee_lng)}` : "—";
+      const pTxt = hasPin ? `${round6(pos.lat)}, ${round6(pos.lng)}` : "—";
       overlay.querySelector("#llm-coords").textContent = `🏁 Tee: ${tTxt}   |   🎯 Pin ${pe.active}: ${pTxt}`;
 
       let dBadge = "";
-      if (pe.tee_lat != null && pe.tee_lng != null && pos.lat != null && pos.lng != null) {
+      if (hasTee && hasPin) {
         const m = haversineMeters(Number(pe.tee_lat), Number(pe.tee_lng), Number(pos.lat), Number(pos.lng));
         const val = distUnit === "m" ? `${Math.round(m)} m` : `${Math.round(m * 3.28084)} ft`;
         dBadge = `Tee → Pin: ${val}`;
       }
       overlay.querySelector("#llm-dist-badge").textContent = dBadge;
+      renderHoleStrip();
+      renderPinBar();
     }
 
     function drawMarker(x, y, fill, label, small) {
@@ -259,13 +362,8 @@
       const cw = latLngToWorld(center.lat, center.lng, zoom);
       const topLeftX = cw.x - w / 2;
       const topLeftY = cw.y - h / 2;
-      const startTx = Math.floor(topLeftX / TILE_SIZE);
-      const endTx = Math.floor((topLeftX + w) / TILE_SIZE);
-      const startTy = Math.floor(topLeftY / TILE_SIZE);
-      const endTy = Math.floor((topLeftY + h) / TILE_SIZE);
-
-      for (let ty = startTy; ty <= endTy; ty++) {
-        for (let tx = startTx; tx <= endTx; tx++) {
+      for (let ty = Math.floor(topLeftY / TILE_SIZE); ty <= Math.floor((topLeftY + h) / TILE_SIZE); ty++) {
+        for (let tx = Math.floor(topLeftX / TILE_SIZE); tx <= Math.floor((topLeftX + w) / TILE_SIZE); tx++) {
           const t = getTile(layer, zoom, tx, ty);
           if (t && t.loaded) {
             ctx.drawImage(t.img, Math.round(tx * TILE_SIZE - topLeftX), Math.round(ty * TILE_SIZE - topLeftY), TILE_SIZE, TILE_SIZE);
@@ -285,16 +383,23 @@
         const p = (e.positions && e.positions[e.active]) || {};
         if (e.tee_lat != null && e.tee_lng != null) {
           const s = toScreen(e.tee_lat, e.tee_lng);
-          drawMarker(s.x, s.y, "rgba(16,185,129,0.55)", `${i + 1}`, true);
+          drawMarker(s.x, s.y, "rgba(16,185,129,0.58)", `${i + 1}`, true);
         }
         if (p.lat != null && p.lng != null) {
           const s = toScreen(p.lat, p.lng);
-          drawMarker(s.x, s.y, "rgba(239,68,68,0.55)", `${i + 1}`, true);
+          drawMarker(s.x, s.y, "rgba(239,68,68,0.58)", `${i + 1}`, true);
         }
       }
 
-      // Active hole line + Tee + Pin
+      // Active hole alternate pins (purple)
       const pe = ensureEntry(holeIdx);
+      Object.entries(pe.positions || {}).forEach(([pk, pv]) => {
+        if (pk === pe.active || !pv || pv.lat == null || pv.lng == null) return;
+        const s = toScreen(pv.lat, pv.lng);
+        drawMarker(s.x, s.y, "#a855f7", String(pk).slice(0, 2), true);
+      });
+
+      // Active hole line + Tee + Pin
       const pos = (pe.positions && pe.positions[pe.active]) || {};
       const hasTee = pe.tee_lat != null && pe.tee_lng != null;
       const hasPin = pos.lat != null && pos.lng != null;
@@ -331,7 +436,7 @@
       }
       if (hasTee) {
         const ts = toScreen(pe.tee_lat, pe.tee_lng);
-        drawMarker(ts.x, ts.y, "#10b981", "T", false);
+        drawMarker(ts.x, ts.y, "#10b981", `T`, false);
       }
       if (hasPin) {
         const ps = toScreen(pos.lat, pos.lng);
@@ -339,7 +444,6 @@
       }
     }
 
-    // Pan & click-to-drop handling
     let dragging = false;
     let moved = false;
     let startX = 0, startY = 0, startWorld = null;
@@ -371,13 +475,15 @@
         const wy = cw.y - rect.height / 2 + (e.clientY - rect.top);
         const ll = worldToLatLng(wx, wy, zoom);
         const pe = ensureEntry(holeIdx);
+        pushUndo(holeIdx);
         if (dropMode === "tee") {
           pe.tee_lat = round6(ll.lat);
           pe.tee_lng = round6(ll.lng);
-          toast(`Hole ${holeIdx + 1} Tee dropped (${pe.tee_lat}, ${pe.tee_lng})`);
+          toast(`Hole ${holeIdx + 1} Tee set (${pe.tee_lat}, ${pe.tee_lng})`);
         } else {
+          pe.positions = pe.positions || {};
           pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), lat: round6(ll.lat), lng: round6(ll.lng) };
-          toast(`Hole ${holeIdx + 1} Pin ${pe.active} dropped (${round6(ll.lat)}, ${round6(ll.lng)})`);
+          toast(`Hole ${holeIdx + 1} Pin ${pe.active} set (${round6(ll.lat)}, ${round6(ll.lng)})`);
         }
         updateUi();
         draw();
@@ -385,14 +491,25 @@
     });
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
-      const dz = e.deltaY < 0 ? 1 : -1;
-      zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom + dz));
+      zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom + (e.deltaY < 0 ? 1 : -1)));
       draw();
     }, { passive: false });
+
+    const onKeyDown = (e) => {
+      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+      if (e.key === "ArrowLeft" && holeIdx > 0) {
+        holeIdx -= 1; centerOnHole(holeIdx, false); updateUi(); draw();
+      } else if (e.key === "ArrowRight" && holeIdx < holesCount - 1) {
+        holeIdx += 1; centerOnHole(holeIdx, false); updateUi(); draw();
+      } else if (e.key === "Escape") {
+        closeAll();
+      }
+    };
 
     const closeAll = () => {
       overlay.remove();
       window.removeEventListener("resize", draw);
+      window.removeEventListener("keydown", onKeyDown);
       if (onApply) onApply();
     };
     overlay.querySelector("#llm-close").onclick = closeAll;
@@ -403,30 +520,71 @@
     overlay.querySelector("#llm-layer-str").onclick = () => { layer = "street"; tileErrors = 0; updateUi(); draw(); };
     overlay.querySelector("#llm-zoom-in").onclick = () => { zoom = Math.min(MAX_ZOOM, zoom + 1); draw(); };
     overlay.querySelector("#llm-zoom-out").onclick = () => { zoom = Math.max(MIN_ZOOM, zoom - 1); draw(); };
+    overlay.querySelector("#llm-fit-all").onclick = () => {
+      const pts = [];
+      for (let i = 0; i < holesCount; i++) {
+        const e = ensureEntry(i);
+        if (e.tee_lat != null && e.tee_lng != null) pts.push({ lat: Number(e.tee_lat), lng: Number(e.tee_lng) });
+        Object.values(e.positions || {}).forEach((p) => { if (p && p.lat != null && p.lng != null) pts.push({ lat: Number(p.lat), lng: Number(p.lng) }); });
+      }
+      if (!pts.length) { toast("No mapped points to fit yet."); return; }
+      const rect = canvas.getBoundingClientRect();
+      const f = fitPoints(pts, rect.width || 700, rect.height || 440);
+      center = f.center; zoom = f.zoom; draw();
+    };
     overlay.querySelector("#llm-prev").onclick = () => {
-      holeIdx = Math.max(0, holeIdx - 1);
-      const pe = ensureEntry(holeIdx);
-      const p = (pe.positions && pe.positions[pe.active]) || {};
-      if (pe.tee_lat != null && pe.tee_lng != null) center = { lat: Number(pe.tee_lat), lng: Number(pe.tee_lng) };
-      else if (p.lat != null && p.lng != null) center = { lat: Number(p.lat), lng: Number(p.lng) };
+      if (holeIdx <= 0) return;
+      holeIdx -= 1;
+      centerOnHole(holeIdx, false);
       updateUi(); draw();
     };
     overlay.querySelector("#llm-next").onclick = () => {
-      holeIdx = Math.min(holesCount - 1, holeIdx + 1);
+      if (holeIdx >= holesCount - 1) return;
+      holeIdx += 1;
+      centerOnHole(holeIdx, false);
+      updateUi(); draw();
+    };
+    overlay.querySelector("#llm-undo").onclick = () => {
+      const snap = undoStack.pop();
+      if (!snap) return;
+      const pe = ensureEntry(snap.idx);
+      pe.tee_lat = snap.tee_lat;
+      pe.tee_lng = snap.tee_lng;
+      pe.active = snap.active;
+      pe.positions = snap.positions;
+      holeIdx = snap.idx;
+      toast(`Undid last change on Hole ${holeIdx + 1}`);
+      updateUi(); draw();
+    };
+    overlay.querySelector("#llm-clear-tee").onclick = () => {
       const pe = ensureEntry(holeIdx);
-      const p = (pe.positions && pe.positions[pe.active]) || {};
-      if (pe.tee_lat != null && pe.tee_lng != null) center = { lat: Number(pe.tee_lat), lng: Number(pe.tee_lng) };
-      else if (p.lat != null && p.lng != null) center = { lat: Number(p.lat), lng: Number(p.lng) };
+      if (pe.tee_lat == null && pe.tee_lng == null) return;
+      pushUndo(holeIdx);
+      pe.tee_lat = null;
+      pe.tee_lng = null;
+      toast(`Cleared Hole ${holeIdx + 1} Tee — click map to place new Tee`);
+      updateUi(); draw();
+    };
+    overlay.querySelector("#llm-clear-pin").onclick = () => {
+      const pe = ensureEntry(holeIdx);
+      const pos = pe.positions && pe.positions[pe.active];
+      if (!pos || (pos.lat == null && pos.lng == null)) return;
+      pushUndo(holeIdx);
+      pos.lat = null;
+      pos.lng = null;
+      toast(`Cleared Hole ${holeIdx + 1} Pin ${pe.active} — click map to place new Pin ${pe.active}`);
       updateUi(); draw();
     };
     overlay.querySelector("#llm-clear-hole").onclick = () => {
       const pe = ensureEntry(holeIdx);
+      pushUndo(holeIdx);
       pe.tee_lat = null;
       pe.tee_lng = null;
       if (pe.positions && pe.positions[pe.active]) {
         pe.positions[pe.active].lat = null;
         pe.positions[pe.active].lng = null;
       }
+      toast(`Cleared Hole ${holeIdx + 1} Tee & Pin ${pe.active}`);
       updateUi(); draw();
     };
     overlay.querySelector("#llm-my-gps").onclick = () => {
@@ -470,6 +628,7 @@
     };
 
     window.addEventListener("resize", draw);
+    window.addEventListener("keydown", onKeyDown);
     updateUi();
     requestAnimationFrame(draw);
   }

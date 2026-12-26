@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.81",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.81 — Bundle Mobile PWA v8.2.79 (Overhauled Satellite Pin & Tee Picker)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.79 paired with Desktop v8.2.79 (fixes hidden hole indicator in Simple Mode and adds hole strip, pin switcher, separate Clear Tee/Clear Pin/Undo buttons, Fit all holes, and keyboard hole cycling).",
+        ],
+    },
+    {
         "version": "6.0.80",
         "date": "2026-12-26",
         "channel": "release",
