@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.46";
+  const PWA_VERSION = "7.10.47";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -12817,6 +12817,10 @@
       tabHtml = `
         <div class="m-card" style="padding:10px;font-size:12px;gap:6px;border-left:3px solid var(--red)">
           <div style="display:flex;justify-content:space-between;align-items:center"><strong>💥 Crash Outs (${crashLogs.length})</strong><span class="m-pill red">${unresCnt} open</span></div>
+          <div class="m-btn-row" style="margin-top:2px">
+            <button type="button" class="m-btn sm" id="m-hun-sync-shared">↻ Sync Shared</button>
+            <button type="button" class="m-btn sm" id="m-hun-push-shared">↑ Push Mine</button>
+          </div>
           ${coTopics.length ? `<div class="m-muted" style="font-size:11px">Top: ${coTopics.slice(0, 4).map(([k, v]) => `${esc(k)} (${v})`).join(" • ")}</div>` : ""}
           <form id="m-hun-co-form" style="display:flex;flex-direction:column;gap:6px;margin-top:4px">
             <select class="m-select" name="crashout_topic" style="min-height:36px;font-size:12.5px">
@@ -12927,6 +12931,61 @@
     document.querySelectorAll("[data-mh-tab]").forEach((b) => { b.onclick = () => openHunterSheet(b.dataset.mhTab); });
     const jc = document.getElementById("m-hun-jump-co"); if (jc) jc.onclick = () => openHunterSheet("crashouts");
     const jl = document.getElementById("m-hun-jump-late"); if (jl) jl.onclick = () => openHunterSheet("late");
+    const mhsBtn = document.getElementById("m-hun-sync-shared");
+    if (mhsBtn) mhsBtn.onclick = async () => {
+      try {
+        const res = await api("/sync/v1/hunter/logs");
+        const arr = ensureTable("hunter_logs");
+        const existingUids = new Set(arr.map((x) => String(x.shared_uid || "")).filter(Boolean));
+        let added = 0;
+        (res.logs || []).forEach((sl) => {
+          const uidKey = `srv_${sl.id}`;
+          if (existingUids.has(uidKey)) return;
+          arr.push({
+            id: nextId(arr), shared_uid: uidKey, shared_by: sl.created_by_username || "",
+            date: sl.log_date || todayISO(), time: sl.log_time || "",
+            activity: sl.activity || `Crash Out (${sl.crashout_topic || "Other"})`,
+            category: sl.category || "crashout", crashout_topic: sl.crashout_topic || "Other",
+            trigger_source: sl.crashout_topic || "Other", is_anger: 1,
+            anger_reason: sl.anger_reason || "", anger_intensity: Number(sl.chaos_level || 7),
+            chaos_level: Number(sl.chaos_level || 7), duration_mins: Number(sl.duration_mins || 0),
+            quote_said: sl.quote_said || "", resolved: Number(sl.resolved || 0),
+          });
+          existingUids.add(uidKey);
+          added++;
+        });
+        if (added) { markDirty(); await commitLocalEdit(`Synced ${added} shared crash out(s) ☁`); }
+        else toast(`Up to date (${(res.logs || []).length} shared) ✓`);
+        openHunterSheet("crashouts");
+      } catch (err) {
+        toast(err.status === 403 ? "Not on server Hunter Sync whitelist." : err.message, true);
+      }
+    };
+    const mhpBtn = document.getElementById("m-hun-push-shared");
+    if (mhpBtn) mhpBtn.onclick = async () => {
+      const localCo = tbl("hunter_logs").filter((r) => !r.shared_uid && ((r.category || "") === "crashout" || String(r.crashout_topic || "").trim() !== ""));
+      if (!localCo.length) { toast("No local crash outs to push."); return; }
+      try {
+        let okCnt = 0;
+        for (const r of localCo.slice(0, 40)) {
+          await api("/sync/v1/hunter/logs", {
+            method: "POST",
+            body: JSON.stringify({
+              client_uid: `mob_${r.id}_${r.date || ""}`,
+              log_date: r.date || todayISO(), log_time: r.time || "",
+              category: "crashout", crashout_topic: r.crashout_topic || r.trigger_source || "Other",
+              activity: r.activity || "", anger_reason: r.anger_reason || "",
+              quote_said: r.quote_said || "", chaos_level: Number(r.anger_intensity || r.chaos_level || 7),
+              duration_mins: Number(r.duration_mins || 0), resolved: Number(r.resolved || 0) === 1,
+            }),
+          });
+          okCnt++;
+        }
+        toast(`Shared ${okCnt} crash out(s) ✓`);
+      } catch (err) {
+        toast(err.status === 403 ? "Not on server Hunter Sync whitelist." : err.message, true);
+      }
+    };
     const coForm = document.getElementById("m-hun-co-form");
     if (coForm) coForm.onsubmit = (e) => {
       e.preventDefault();

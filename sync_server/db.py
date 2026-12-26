@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "5.7.54"
+SERVER_VERSION = "5.7.55"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -338,6 +338,7 @@ class SyncStore:
                 ("can_mobile", "INTEGER NOT NULL DEFAULT 1"),
                 ("can_backup", "INTEGER NOT NULL DEFAULT 1"),
                 ("can_shared_plaid", "INTEGER NOT NULL DEFAULT 0"),
+                ("can_hunter_sync", "INTEGER NOT NULL DEFAULT 0"),
                 ("is_banned", "INTEGER NOT NULL DEFAULT 0"),
                 ("ban_reason", "TEXT DEFAULT ''"),
                 ("banned_at", "TEXT DEFAULT ''"),
@@ -554,6 +555,26 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_shortcut_inbox_user ON shortcut_inbox(user_id, id)")
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS shared_hunter_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_by_user_id INTEGER NOT NULL,
+                    created_by_username TEXT NOT NULL DEFAULT '',
+                    log_date TEXT NOT NULL DEFAULT '',
+                    log_time TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT 'crashout',
+                    crashout_topic TEXT NOT NULL DEFAULT 'Other',
+                    activity TEXT NOT NULL DEFAULT 'Full crash out',
+                    anger_reason TEXT NOT NULL DEFAULT '',
+                    quote_said TEXT NOT NULL DEFAULT '',
+                    chaos_level INTEGER NOT NULL DEFAULT 7,
+                    duration_mins INTEGER NOT NULL DEFAULT 0,
+                    resolved INTEGER NOT NULL DEFAULT 0,
+                    client_uid TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                )"""
+            )
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_shared_hunter_uid ON shared_hunter_logs(created_by_user_id, client_uid) WHERE client_uid != ''")
             ts_seed = now_iso()
             for rdef in DEFAULT_SYSTEM_ROLES:
                 conn.execute(
@@ -1206,13 +1227,13 @@ class SyncStore:
 
     def get_user_permissions(self, conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         row = conn.execute(
-            "SELECT id, username, role, status, can_sync, can_mobile, can_backup, can_shared_plaid, is_banned, ban_reason, banned_at, last_ip FROM users WHERE id = ?",
+            "SELECT id, username, role, status, can_sync, can_mobile, can_backup, can_shared_plaid, can_hunter_sync, is_banned, ban_reason, banned_at, last_ip FROM users WHERE id = ?",
             (int(user_id),),
         ).fetchone()
         if not row:
             return {}
         d = dict(row)
-        for k in ("can_sync", "can_mobile", "can_backup", "can_shared_plaid", "is_banned"):
+        for k in ("can_sync", "can_mobile", "can_backup", "can_shared_plaid", "can_hunter_sync", "is_banned"):
             d[k] = bool(d.get(k))
         d.update(self.get_user_effective_role(conn, str(d.get("role") or "user")))
         return d
@@ -1233,12 +1254,88 @@ class SyncStore:
                 return int(val if val is not None else default_val)
             return 1 if updates[key] in (True, 1, "1", "true", "on") else 0
         cs, cm, cb, cp = _bf("can_sync", 1), _bf("can_mobile", 1), _bf("can_backup", 1), _bf("can_shared_plaid", 0)
+        ch = _bf("can_hunter_sync", 0)
         conn.execute(
-            "UPDATE users SET can_sync = ?, can_mobile = ?, can_backup = ?, can_shared_plaid = ? WHERE id = ?",
-            (cs, cm, cb, cp, int(user_id)),
+            "UPDATE users SET can_sync = ?, can_mobile = ?, can_backup = ?, can_shared_plaid = ?, can_hunter_sync = ? WHERE id = ?",
+            (cs, cm, cb, cp, ch, int(user_id)),
         )
-        self.log_event(conn, "admin_user_perms", actor_id, int(user_id), f"role={role} sync={cs} mobile={cm} backup={cb} shared_plaid={cp}")
+        self.log_event(conn, "admin_user_perms", actor_id, int(user_id), f"role={role} sync={cs} mobile={cm} backup={cb} shared_plaid={cp} hunter_sync={ch}")
         return self.get_user_permissions(conn, int(user_id))
+
+    def is_hunter_sync_allowed(self, conn: sqlite3.Connection, user_id: int) -> bool:
+        row = conn.execute("SELECT can_hunter_sync FROM users WHERE id = ?", (int(user_id),)).fetchone()
+        return bool(row and int(row["can_hunter_sync"] or 0) == 1)
+
+    def list_shared_hunter_logs(self, conn: sqlite3.Connection, limit: int = 200) -> dict[str, Any]:
+        lim = max(1, min(500, int(limit or 200)))
+        rows = conn.execute(
+            "SELECT * FROM shared_hunter_logs ORDER BY log_date DESC, id DESC LIMIT ?",
+            (lim,),
+        ).fetchall()
+        logs = [dict(r) for r in rows]
+        by_topic: dict[str, int] = {}
+        by_user: dict[str, int] = {}
+        unresolved = 0
+        for r in logs:
+            if int(r.get("resolved") or 0) != 1:
+                unresolved += 1
+            tp = str(r.get("crashout_topic") or "Other").strip() or "Other"
+            by_topic[tp] = by_topic.get(tp, 0) + 1
+            un = str(r.get("created_by_username") or "member").strip() or "member"
+            by_user[un] = by_user.get(un, 0) + 1
+        top_topic = max(by_topic.items(), key=lambda x: x[1])[0] if by_topic else ""
+        return {
+            "logs": logs,
+            "summary": {
+                "total": len(logs),
+                "unresolved": unresolved,
+                "top_topic": top_topic,
+                "by_topic": by_topic,
+                "by_user": by_user,
+            },
+        }
+
+    def add_shared_hunter_log(self, conn: sqlite3.Connection, user_id: int, username: str, data: dict[str, Any]) -> dict[str, Any]:
+        client_uid = str(data.get("client_uid") or "").strip()[:80]
+        if client_uid:
+            existing = conn.execute(
+                "SELECT * FROM shared_hunter_logs WHERE created_by_user_id = ? AND client_uid = ?",
+                (int(user_id), client_uid),
+            ).fetchone()
+            if existing:
+                return dict(existing)
+        tp = str(data.get("crashout_topic") or "Other").strip()[:60] or "Other"
+        rsn = str(data.get("anger_reason") or "").strip()[:300]
+        act = str(data.get("activity") or (f"Crash Out ({tp}): {rsn}" if rsn else f"Crash Out ({tp})")).strip()[:240]
+        cat = str(data.get("category") or "crashout").strip()[:30] or "crashout"
+        quote = str(data.get("quote_said") or "").strip()[:240]
+        ldate = str(data.get("log_date") or data.get("date") or now_iso()[:10]).strip()[:10]
+        ltime = str(data.get("log_time") or data.get("time") or "").strip()[:8]
+        chaos = max(1, min(10, int(data.get("chaos_level") or data.get("anger_intensity") or 7)))
+        dur = max(0, min(1440, int(data.get("duration_mins") or 0)))
+        resolved = 1 if data.get("resolved") in (True, 1, "1", "true") else 0
+        ts = now_iso()
+        cur = conn.execute(
+            """INSERT INTO shared_hunter_logs
+               (created_by_user_id, created_by_username, log_date, log_time, category, crashout_topic, activity, anger_reason, quote_said, chaos_level, duration_mins, resolved, client_uid, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (int(user_id), str(username or "")[:64], ldate, ltime, cat, tp, act, rsn, quote, chaos, dur, resolved, client_uid, ts),
+        )
+        row = conn.execute("SELECT * FROM shared_hunter_logs WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+        return dict(row) if row else {}
+
+    def toggle_shared_hunter_resolved(self, conn: sqlite3.Connection, log_id: int, resolved: bool | None = None) -> dict[str, Any] | None:
+        cur = conn.execute("SELECT * FROM shared_hunter_logs WHERE id = ?", (int(log_id),)).fetchone()
+        if not cur:
+            return None
+        new_r = (0 if int(cur["resolved"] or 0) == 1 else 1) if resolved is None else (1 if resolved else 0)
+        conn.execute("UPDATE shared_hunter_logs SET resolved = ? WHERE id = ?", (new_r, int(log_id)))
+        row = conn.execute("SELECT * FROM shared_hunter_logs WHERE id = ?", (int(log_id),)).fetchone()
+        return dict(row) if row else None
+
+    def delete_shared_hunter_log(self, conn: sqlite3.Connection, log_id: int) -> bool:
+        cur = conn.execute("DELETE FROM shared_hunter_logs WHERE id = ?", (int(log_id),))
+        return cur.rowcount > 0
 
     def is_audit_log_enabled(self, conn: sqlite3.Connection) -> bool:
         row = conn.execute("SELECT value FROM server_settings WHERE key = 'audit_log_enabled'").fetchone()

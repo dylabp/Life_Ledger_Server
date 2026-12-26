@@ -1348,6 +1348,37 @@ def make_handler(
                     self._send_json({"attachment": dict(row)})
                     return
 
+                # --- MASTER-WHITELISTED SHARED HUNTER CRASH OUT SYNC ---
+                if path == "/sync/v1/hunter/status":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    allowed = store.is_hunter_sync_allowed(conn, int(sess["user_id"]))
+                    cnt = int(conn.execute("SELECT COUNT(*) FROM shared_hunter_logs").fetchone()[0]) if allowed else 0
+                    self._send_json({"ok": True, "allowed": allowed, "count": cnt})
+                    return
+
+                if path == "/sync/v1/hunter/logs":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.is_hunter_sync_allowed(conn, int(sess["user_id"])):
+                        self._send_error("Account is not on the server master whitelist for Hunter Crash Out sync.", 403)
+                        return
+                    self._send_json({"ok": True, **store.list_shared_hunter_logs(conn, 250)})
+                    return
+
+                if path == "/sync/v1/admin/hunter-sync":
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    rows = conn.execute(
+                        "SELECT id, username, role, status, can_hunter_sync FROM users ORDER BY username COLLATE NOCASE ASC"
+                    ).fetchall()
+                    cnt = int(conn.execute("SELECT COUNT(*) FROM shared_hunter_logs").fetchone()[0])
+                    self._send_json({"ok": True, "users": [dict(r) for r in rows], "log_count": cnt})
+                    return
+
                 # --- OPT-IN COMMUNITY / MEMBER PROFILES (ZERO-KNOWLEDGE SAFE SUMMARY ONLY) ---
                 if path == "/sync/v1/community/status":
                     sess = self._require_user(conn)
@@ -1596,7 +1627,7 @@ def make_handler(
                     # Explicitly select metadata columns only — NEVER touch ciphertext, keys, or hashes.
                     rows = conn.execute(
                         """SELECT u.id, u.username, u.role, u.status, u.quota_bytes,
-                                  u.can_sync, u.can_mobile, u.can_backup, u.can_shared_plaid, u.is_banned, u.ban_reason, u.banned_at, u.last_ip,
+                                  u.can_sync, u.can_mobile, u.can_backup, u.can_shared_plaid, u.can_hunter_sync, u.is_banned, u.ban_reason, u.banned_at, u.last_ip,
                                   u.created_at, u.approved_at, u.last_login_at, u.last_sync_at,
                                   (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.revoked_at = '' AND s.expires_at >= ?) AS active_devices,
                                   (SELECT COALESCE(MAX(b.rev), 0) FROM sync_blobs b WHERE b.user_id = u.id) AS latest_rev,
@@ -3564,6 +3595,73 @@ def make_handler(
                         f"{tag.get('course_name')} ({tag.get('date')}) -> @{tag.get('to_username')}",
                     )
                     self._send_json({"ok": True, "tag": tag})
+                    return
+
+                # --- MASTER-WHITELISTED SHARED HUNTER CRASH OUT SYNC (POST) ---
+                if path == "/sync/v1/hunter/logs":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.is_hunter_sync_allowed(conn, int(sess["user_id"])):
+                        self._send_error("Account is not on the server master whitelist for Hunter Crash Out sync.", 403)
+                        return
+                    try:
+                        rec = store.add_shared_hunter_log(conn, int(sess["user_id"]), str(sess["username"]), body or {})
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "hunter_shared_log", int(sess["user_id"]), None, f"topic={rec.get('crashout_topic')}")
+                    self._send_json({"ok": True, "log": rec}, 201)
+                    return
+
+                m_hres = re.fullmatch(r"/sync/v1/hunter/logs/(\d+)/toggle-resolved", path)
+                if m_hres:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.is_hunter_sync_allowed(conn, int(sess["user_id"])):
+                        self._send_error("Account is not on the server master whitelist for Hunter Crash Out sync.", 403)
+                        return
+                    rv = body.get("resolved") if isinstance(body, dict) and "resolved" in body else None
+                    rec = store.toggle_shared_hunter_resolved(conn, int(m_hres.group(1)), None if rv is None else bool(rv))
+                    if not rec:
+                        self._send_error("Shared Hunter log not found.", 404)
+                        return
+                    self._send_json({"ok": True, "log": rec})
+                    return
+
+                m_hdel = re.fullmatch(r"/sync/v1/hunter/logs/(\d+)/delete", path)
+                if m_hdel:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.is_hunter_sync_allowed(conn, int(sess["user_id"])):
+                        self._send_error("Account is not on the server master whitelist for Hunter Crash Out sync.", 403)
+                        return
+                    ok = store.delete_shared_hunter_log(conn, int(m_hdel.group(1)))
+                    if not ok:
+                        self._send_error("Shared Hunter log not found.", 404)
+                        return
+                    self._send_json({"ok": True})
+                    return
+
+                if path == "/sync/v1/admin/hunter-sync/whitelist":
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    try:
+                        t_uid = int(body.get("user_id") or 0)
+                    except Exception:
+                        self._send_error("Invalid user_id.", 400)
+                        return
+                    allowed = 1 if body.get("allowed") in (True, 1, "1", "true", "on") else 0
+                    cur_u = conn.execute("SELECT id, username FROM users WHERE id = ?", (t_uid,)).fetchone()
+                    if not cur_u:
+                        self._send_error("User not found.", 404)
+                        return
+                    conn.execute("UPDATE users SET can_hunter_sync = ? WHERE id = ?", (allowed, t_uid))
+                    store.log_event(conn, "admin_hunter_whitelist", int(adm["user_id"]), t_uid, f"allowed={allowed}")
+                    self._send_json({"ok": True, "user_id": t_uid, "username": cur_u["username"], "can_hunter_sync": bool(allowed)})
                     return
 
                 m_rresp = re.fullmatch(r"/sync/v1/community/rounds/(\d+)/respond", path)

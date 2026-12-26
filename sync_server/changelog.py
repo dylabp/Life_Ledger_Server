@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.55",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v5.7.55 — Master-Whitelisted Shared Hunter Crash Out Counter Sync + PWA v7.10.47",
+        "highlights": [
+            "**Server Master Whitelist (`users.can_hunter_sync`, OFF by default):** Added a per-user **`Hunter Sync`** checkbox in the Admin Console User Permissions editor (plus `hunter-sync` badge in the Users table and `GET/POST /sync/v1/admin/hunter-sync`). Only explicitly whitelisted accounts can read, push, resolve, or delete shared Hunter Crash Out entries (HTTP `403` otherwise).",
+            "**Shared Hunter Logs Table & Endpoints (`sync_server/db.py`, `sync_server/app.py`):** Added `shared_hunter_logs` with `(created_by_user_id, client_uid)` deduplication and summary counts (`total`, `unresolved`, `top_topic`, `by_topic`, `by_user`), plus `GET /sync/v1/hunter/status`, `GET/POST /sync/v1/hunter/logs`, `/toggle-resolved`, and `/delete`.",
+            "**Bundled Mobile PWA v7.10.47:** Includes Mobile `↻ Sync Shared` and `↑ Push Mine` inside Hunter Tracker (`Crash Outs` tab).",
+        ],
+    },
+    {
         "version": "5.7.54",
         "date": "2026-12-25",
         "channel": "release",

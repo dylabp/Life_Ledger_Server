@@ -861,6 +861,7 @@
         if (u.can_mobile === 0) pBadges.push("no-mobile");
         if (u.can_backup === 0) pBadges.push("no-backup");
         if (u.can_shared_plaid === 1 || u.can_shared_plaid === true) pBadges.push("shared-plaid");
+        if (u.can_hunter_sync === 1 || u.can_hunter_sync === true) pBadges.push("hunter-sync");
         const metaLine = [u.last_ip ? ("IP " + u.last_ip) : "", pBadges.length ? pBadges.join(" · ") : ""].filter(Boolean).join(" • ");
         return (
           "<tr>" +
@@ -886,6 +887,7 @@
           el("adm-pe-mobile").checked = u.can_mobile !== 0;
           el("adm-pe-backup").checked = u.can_backup !== 0;
           if (el("adm-pe-shared-plaid")) el("adm-pe-shared-plaid").checked = u.can_shared_plaid === 1 || u.can_shared_plaid === true;
+          if (el("adm-pe-hunter-sync")) el("adm-pe-hunter-sync").checked = u.can_hunter_sync === 1 || u.can_hunter_sync === true;
           el("adm-perms-editor").classList.remove("hidden");
         });
       });
@@ -1305,6 +1307,7 @@
       can_mobile: el("adm-pe-mobile").checked,
       can_backup: el("adm-pe-backup").checked,
       can_shared_plaid: el("adm-pe-shared-plaid") ? el("adm-pe-shared-plaid").checked : false,
+      can_hunter_sync: el("adm-pe-hunter-sync") ? el("adm-pe-hunter-sync").checked : false,
     });
     if (!r.ok) return showAlert(r.data.error || "Could not update permissions.", "danger");
     showAlert("Updated user permissions!", "secure");
