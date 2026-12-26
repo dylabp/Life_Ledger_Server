@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.80",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.80 — Static Tee/Pin First-Write-Wins Merging & Live Collab Sync (PWA v8.2.78)",
+        "highlights": [
+            "Static-After-Placement Merging: Server course merging is now strictly fill-only by default so existing tees and pin coordinates can never be overwritten during automatic or collab syncs — only missing tees and additional pin letters can be added.",
+            "Live Collab Room Pin Sync: Submitting a collab score or tee/pin update merges newly placed tees and pins directly into the active collab room and mirrors them to shared courses automatically when enabled.",
+            "Bundled Mobile PWA v8.2.78 paired with Desktop v8.2.78.",
+        ],
+    },
+    {
         "version": "6.0.79",
         "date": "2026-12-26",
         "channel": "release",

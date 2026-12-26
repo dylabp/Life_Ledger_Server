@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.79"
+SERVER_VERSION = "6.0.80"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -3490,12 +3490,14 @@ class SyncStore:
             inc_pos = _extract_pins(hval)
             for pk, pv in inc_pos.items():
                 prev = cur_pos.get(pk) if isinstance(cur_pos.get(pk), dict) else {}
-                lat_v = pv.get("lat") if pv.get("lat") is not None else prev.get("lat")
-                lng_v = pv.get("lng") if pv.get("lng") is not None else prev.get("lng")
+                # Static-after-placement (first-write-wins): never overwrite an existing pin's lat/lng during merge
+                has_prev_ll = prev.get("lat") is not None and prev.get("lng") is not None
+                lat_v = prev.get("lat") if has_prev_ll else pv.get("lat")
+                lng_v = prev.get("lng") if has_prev_ll else pv.get("lng")
                 merged = {
-                    "par": int(pv.get("par") if pv.get("par") is not None else prev.get("par", 3)),
-                    "dist": int(pv.get("dist") if pv.get("dist") is not None else prev.get("dist", 0)),
-                    "note": str(pv.get("note") if pv.get("note") not in (None, "") else prev.get("note", "")),
+                    "par": int(prev.get("par") if prev.get("par") is not None else (pv.get("par") if pv.get("par") is not None else 3)),
+                    "dist": int(prev.get("dist") if prev.get("dist") not in (None, 0) else (pv.get("dist") if pv.get("dist") is not None else 0)),
+                    "note": str(prev.get("note") if prev.get("note") not in (None, "") else (pv.get("note") if pv.get("note") not in (None, "") else "")),
                     "lat": lat_v,
                     "lng": lng_v,
                 }
@@ -3503,9 +3505,10 @@ class SyncStore:
             if cur_pos:
                 cur["pins"] = cur_pos
             cur.pop("positions", None)
-            if hval.get("active"):
+            if not cur.get("active") and hval.get("active"):
                 cur["active"] = str(hval["active"])
-            if hval.get("tee_lat") is not None and hval.get("tee_lng") is not None:
+            # Static-after-placement: never overwrite an existing tee coordinate during merge
+            if (cur.get("tee_lat") is None or cur.get("tee_lng") is None) and hval.get("tee_lat") is not None and hval.get("tee_lng") is not None:
                 cur["tee_lat"] = hval.get("tee_lat")
                 cur["tee_lng"] = hval.get("tee_lng")
             if hval.get("source") and not cur.get("source"):
@@ -3534,6 +3537,11 @@ class SyncStore:
         hc = max(1, min(36, int(payload.get("holes_count") or 18)))
         replace_all = bool(payload.get("replace_all", False))
         existing_row = conn.execute("SELECT * FROM shared_courses WHERE course_key = ?", (key,)).fetchone()
+        if not existing_row:
+            existing_row = conn.execute(
+                "SELECT * FROM shared_courses WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND LOWER(TRIM(layout)) = LOWER(TRIM(?)) ORDER BY id ASC LIMIT 1",
+                (name, layout),
+            ).fetchone()
         ex_pins: dict[str, Any] = {}
         if existing_row:
             try:
@@ -4327,13 +4335,43 @@ class SyncStore:
                 finished, fin_at, ts, int(m["id"]),
             ),
         )
+        # Merge live tee/pin updates strictly fill-only (static after placement, zero conflicts)
+        inc_pins_raw = payload.get("hole_pins") if isinstance(payload.get("hole_pins"), dict) else None
+        if inc_pins_raw is None and payload.get("hole_pins_json"):
+            inc_pins_raw = self._safe_json_loads(payload.get("hole_pins_json"), {})
+        new_room_pins_json = None
+        if isinstance(inc_pins_raw, dict) and inc_pins_raw:
+            ex_room_pins = self._safe_json_loads(row["hole_pins_json"], {})
+            merged_room_pins = self._merge_hole_pins(ex_room_pins if isinstance(ex_room_pins, dict) else {}, inc_pins_raw, replace_all=False)
+            if merged_room_pins != ex_room_pins:
+                new_room_pins_json = json.dumps(merged_room_pins)[:64000]
+                conn.execute("UPDATE dg_collab_rooms SET hole_pins_json = ?, updated_at = ? WHERE id = ?", (new_room_pins_json, ts, int(room_id)))
+                # Mirror static fill-only tee/pin additions to shared_courses when auto_sync_courses is enabled
+                try:
+                    scfg = self.get_settings(conn)
+                    if scfg.get("community_enabled", False) and scfg.get("auto_sync_courses", True):
+                        urow = conn.execute("SELECT username FROM users WHERE id = ?", (int(user_id),)).fetchone()
+                        self.upsert_shared_course(conn, int(user_id), str((urow["username"] if urow else "") or ""), {
+                            "name": row["course_name"],
+                            "layout": row["layout"] or "Main 18",
+                            "holes_count": hc,
+                            "hole_pars": row["hole_pars"] or "",
+                            "hole_distances": row["hole_distances"] or "",
+                            "hole_labels": row["hole_labels"] or "",
+                            "hole_pins_json": new_room_pins_json,
+                            "distance_unit": row["distance_unit"] or "ft",
+                            "replace_all": False,
+                        })
+                except Exception:
+                    pass
         # Auto-complete when every joined/ready member has finished
         active_ms = conn.execute(
             "SELECT finished FROM dg_collab_room_members WHERE room_id = ? AND invite_status IN ('joined', 'ready')",
             (int(room_id),),
         ).fetchall()
         if row["status"] == "active" and active_ms and all(int(x["finished"] or 0) == 1 for x in active_ms):
-            hydrated = self._hydrate_dg_room(conn, row, int(user_id), include_members=True)
+            fresh_row = conn.execute("SELECT * FROM dg_collab_rooms WHERE id = ?", (int(room_id),)).fetchone() or row
+            hydrated = self._hydrate_dg_room(conn, fresh_row, int(user_id), include_members=True)
             shared_round = self._build_dg_collab_shared_round(hydrated, hydrated["members"])
             conn.execute(
                 "UPDATE dg_collab_rooms SET status = 'completed', completed_at = ?, shared_round_json = ?, updated_at = ? WHERE id = ?",

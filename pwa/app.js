@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.77";
+  const PWA_VERSION = "8.2.78";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -12248,6 +12248,7 @@
       self_scores: selfScores,
       self_obs: selfObs,
       self_shots: selfShots,
+      hole_pins_json: _normCoursePinsCanonical(rd.hole_pins || {}),
       play_mode: rd.play_mode === "shots" ? "shots" : "classic",
       finished: Boolean(finished),
     };
@@ -12261,6 +12262,81 @@
       payload.other_scores = otherScores;
     }
     return payload;
+  }
+  function _applyCollabRoomPinsToLive(cur, roomPinsJson) {
+    if (!cur || !roomPinsJson) return false;
+    const before = _normCoursePinsCanonical(cur.hole_pins || {});
+    const mergedStr = _mergeDgPins(before, _normCoursePinsCanonical(roomPinsJson));
+    if (_countDgCoursePins(mergedStr) <= _countDgCoursePins(before)) return false;
+    try {
+      const mergedObj = JSON.parse(mergedStr || "{}");
+      cur.hole_pins = cur.hole_pins || {};
+      Object.entries(mergedObj).forEach(([hk, hv]) => {
+        if (!hv || typeof hv !== "object") return;
+        const curE = cur.hole_pins[hk] && typeof cur.hole_pins[hk] === "object"
+          ? { ...cur.hole_pins[hk] }
+          : { active: hv.active || "A", tee_lat: null, tee_lng: null, positions: {} };
+        if ((curE.tee_lat == null || curE.tee_lng == null) && hv.tee_lat != null && hv.tee_lng != null) {
+          curE.tee_lat = hv.tee_lat;
+          curE.tee_lng = hv.tee_lng;
+        }
+        curE.positions = curE.positions && typeof curE.positions === "object" ? { ...curE.positions } : {};
+        const incP = hv.pins || hv.positions || {};
+        Object.entries(incP).forEach(([pk, pv]) => {
+          if (!pv || pv.lat == null || pv.lng == null) return;
+          if (!curE.positions[pk] || curE.positions[pk].lat == null || curE.positions[pk].lng == null) {
+            curE.positions[pk] = { par: Number(pv.par || 3), dist: Number(pv.dist || 0), note: pv.note || "", lat: pv.lat, lng: pv.lng };
+          }
+        });
+        cur.hole_pins[hk] = curE;
+      });
+      if (_dgLiveMapCtrl && _dgViewMode === "gps" && document.getElementById("dgl-gps-map-host")) {
+        const mapped = {};
+        Object.entries(cur.hole_pins).forEach(([k, v]) => {
+          mapped[k] = { active: v.active || "A", tee_lat: v.tee_lat, tee_lng: v.tee_lng, pins: v.positions || v.pins || {} };
+        });
+        _dgLiveMapCtrl.update({ coursePins: mapped });
+      }
+      return true;
+    } catch { return false; }
+  }
+  let _dgLiveCollabPollTimer = null;
+  function _ensureDgLiveCollabPoll() {
+    if (_dgLiveCollabPollTimer) return;
+    _dgLiveCollabPollTimer = setInterval(async () => {
+      const cur = getDgLiveRound();
+      if (state.tab !== "dg_live" || !cur || !cur.collab_room_id || !state.auth || !state.auth.token || !navigator.onLine) {
+        if (_dgLiveCollabPollTimer) { clearInterval(_dgLiveCollabPollTimer); _dgLiveCollabPollTimer = null; }
+        return;
+      }
+      if (cur.collab_status === "completed" || cur.collab_status === "cancelled") {
+        clearInterval(_dgLiveCollabPollTimer); _dgLiveCollabPollTimer = null;
+        return;
+      }
+      try {
+        const rr = await api(`/sync/v1/dg-rooms/${cur.collab_room_id}`);
+        if (rr && rr.room) {
+          const fresh = getDgLiveRound();
+          if (!fresh || Number(fresh.collab_room_id) !== Number(cur.collab_room_id)) return;
+          fresh.collab_members_live = (rr.room.members || []).map((m) => ({
+            user_id: m.user_id, name: m.display_name || m.username,
+            total_score: m.total_score || 0, finished: Boolean(m.finished),
+            play_mode: m.play_mode || "classic",
+            holes_done: (m.self_scores || []).filter((v) => Number(v || 0) > 0).length,
+            is_me: Boolean(m.is_me),
+          }));
+          const pinsAdded = _applyCollabRoomPinsToLive(fresh, rr.room.hole_pins_json);
+          fresh.collab_status = rr.room.status;
+          try { localStorage.setItem(DG_LIVE_KEY, JSON.stringify(fresh)); } catch {}
+          const el = document.getElementById("dgl-collab-strip-scores");
+          if (el) el.innerHTML = _renderDgCollabStripInner(fresh);
+          if (pinsAdded) {
+            toast("📍 Course tee/pin updated live from collab room!");
+            if (_dgViewMode !== "gps" && state.tab === "dg_live") render();
+          }
+        }
+      } catch {}
+    }, 6000);
   }
   function scheduleDgCollabScorePush(rd) {
     if (!rd || !rd.collab_room_id || !state.auth || !state.auth.token) return;
@@ -12290,6 +12366,7 @@
             });
           });
           cur.collab_members_shots = otherShots;
+          _applyCollabRoomPinsToLive(cur, res.room.hole_pins_json);
           cur.collab_status = res.room.status;
           try { localStorage.setItem(DG_LIVE_KEY, JSON.stringify(cur)); } catch {}
           const el = document.getElementById("dgl-collab-strip-scores");
@@ -13732,6 +13809,7 @@
     const rd = getDgLiveRound();
     if (!rd) return;
     if (isDgGpsActive()) _updateDgGpsCardDom();
+    if (rd.collab_room_id) _ensureDgLiveCollabPoll();
     const gpsMapHost = document.getElementById("dgl-gps-map-host");
     if (gpsMapHost && window.LifeLedgerMapPicker && window.LifeLedgerMapPicker.mountShotMap) {
       const mergedPins = {};
@@ -14004,13 +14082,25 @@
     const doSavePin = (pos, targetIdx) => {
       const hIdx = Math.max(0, Math.min(rd.holes_count - 1, Number(targetIdx ?? rd.hole_idx)));
       const pe = _dgGetHolePinEntry(rd, hIdx);
+      const existingPin = pe.positions[pe.active];
+      if (existingPin && existingPin.lat != null && existingPin.lng != null) {
+        const letters = ["A", "B", "C", "D", "E", "F", "G", "H"];
+        const nextLetter = letters.find((lt) => !pe.positions[lt] || pe.positions[lt].lat == null || pe.positions[lt].lng == null);
+        if (nextLetter && confirm(`Pin ${pe.active} on Hole ${hIdx + 1} is already placed (static).\n\nTap OK to add this as new Pin ${nextLetter} instead (keeps Pin ${pe.active} untouched).`)) {
+          pe.active = nextLetter;
+        } else {
+          toast(`Pin ${pe.active} stays static — switch pin letter to add another pin.`);
+          return;
+        }
+      }
       pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), par: rd.hole_pars[hIdx] || 3, lat: pos.lat, lng: pos.lng };
       const autoD = _dgAutoHoleDist(pe, hIdx);
       saveDgHolePin(rd.course_name, rd.layout, hIdx + 1, pos.lat, pos.lng);
       saveDgLiveRound(rd);
       let savedPreset = false;
       try { savedPreset = _dgSavePinToPreset(rd); } catch (err) { console.warn("Preset pin save warning:", err); }
-      toast(`H${hIdx + 1} Pin ${pe.active} mapped${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & saved ✓" : " (local) ✓"}`);
+      if (rd.collab_room_id) scheduleDgCollabScorePush(rd);
+      toast(`H${hIdx + 1} Pin ${pe.active} placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & synced ✓" : " (local) ✓"}`);
       render();
     };
     const spBtn = document.getElementById("dgl-save-pin");
@@ -14026,13 +14116,18 @@
     const doSaveTee = (pos, targetIdx) => {
       const hIdx = Math.max(0, Math.min(rd.holes_count - 1, Number(targetIdx ?? rd.hole_idx)));
       const pe = _dgGetHolePinEntry(rd, hIdx);
+      if (pe.tee_lat != null && pe.tee_lng != null) {
+        toast(`Hole ${hIdx + 1} Tee is already placed (static). Use Course Manager to replace if needed.`);
+        return;
+      }
       pe.tee_lat = pos.lat; pe.tee_lng = pos.lng;
       const autoD = _dgAutoHoleDist(pe, hIdx);
       saveDgHoleTee(rd.course_name, rd.layout, hIdx + 1, pos.lat, pos.lng);
       saveDgLiveRound(rd);
       let savedPreset = false;
       try { savedPreset = _dgSavePinToPreset(rd); } catch (err) { console.warn("Preset tee save warning:", err); }
-      toast(`H${hIdx + 1} Tee mapped${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & saved ✓" : " (local) ✓"}`);
+      if (rd.collab_room_id) scheduleDgCollabScorePush(rd);
+      toast(`H${hIdx + 1} Tee placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & synced ✓" : " (local) ✓"}`);
       render();
     };
     const stBtn = document.getElementById("dgl-save-tee");

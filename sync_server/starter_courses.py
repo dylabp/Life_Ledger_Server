@@ -168,7 +168,7 @@ def seed_starter_community_courses(conn: sqlite3.Connection, now_ts: str) -> int
     }
     added = 0
     for c in STARTER_COURSES:
-        ck = f"{c['name'].strip().lower()}||{c['layout'].strip().lower()}"
+        ck = f"{c['name'].strip().lower()}|{c['layout'].strip().lower()}"
         nk = _norm_course(c["name"])
         if nk in existing_keys:
             continue
