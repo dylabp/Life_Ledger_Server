@@ -1605,12 +1605,14 @@
       return;
     }
     const en = el("ra-enabled");
+    const ad = el("ra-auto-daily");
     const tgt = el("ra-target");
     const kp = el("ra-keep");
     const kpAll = el("ra-keep-all");
     const maxMb = el("ra-max-mb");
     const stEl = el("ra-status");
     if (en) en.checked = Boolean(ra.enabled);
+    if (ad) ad.checked = ra.auto_daily !== false;
     if (tgt && ra.target) tgt.value = ra.target;
     if (kp && ra.keep != null) kp.value = String(ra.keep);
     if (kpAll) kpAll.checked = Boolean(ra.keep_all);
@@ -1688,6 +1690,7 @@
       try {
         const r = await api("POST", "/sync/v1/admin/repo-archives/settings", {
           enabled: Boolean(el("ra-enabled") && el("ra-enabled").checked),
+          auto_daily: Boolean(el("ra-auto-daily") ? el("ra-auto-daily").checked : true),
           target: (el("ra-target") && el("ra-target").value) || "both",
           keep: Number((el("ra-keep") && el("ra-keep").value) || 5),
           keep_all: Boolean(el("ra-keep-all") && el("ra-keep-all").checked),
@@ -2127,7 +2130,7 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "6.0.89",
+      serverVersion: h.version || "6.0.90",
       pwaVersion: h.pwa_version || "8.0.0",
       search: state.aboutSearch || "",
     });
@@ -2461,7 +2464,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v6.0.89</strong>
+      <strong>Welcome to LifeLedger Sync Server v6.0.90</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>

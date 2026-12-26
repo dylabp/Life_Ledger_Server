@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LL Server" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6.0.89" />
-  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=6.0.89" />
-  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=6.0.89" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6.0.90" />
+  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=6.0.90" />
+  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=6.0.90" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>LifeLedger Sync Server (E2EE)</title>
   <link rel="stylesheet" href="/styles.css" />
@@ -30,7 +30,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v6.0.89</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v6.0.90</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -1045,6 +1045,10 @@
             <input type="checkbox" id="ra-enabled" />
             <span>Enable server-side Git repo archiving</span>
           </label>
+          <label class="ab-toggle">
+            <input type="checkbox" id="ra-auto-daily" />
+            <span>Auto-check daily &amp; on updates (only archives if changed)</span>
+          </label>
           <label class="ab-field">
             <span class="muted small">Repositories</span>
             <select id="ra-target" class="db-qe-input">
@@ -1277,7 +1281,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v6.0.89</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v6.0.90</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1420,7 +1424,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v6.0.89 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v6.0.90 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

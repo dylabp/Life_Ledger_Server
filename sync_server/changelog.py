@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.90",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.90 — Daily & Post-Update Auto Repo Archive Refresh",
+        "highlights": [
+            "Automatic Daily & On-Update Repo Archiving: When server-side Git repo archiving is enabled, the server now automatically checks configured repositories once every 24 hours and right after applying an update, writing a new bundle only if branches, tags, or commits actually changed.",
+            "Toggle Control in Admin Console: Added an Auto-check daily & on updates checkbox under Repo Archives (ON by default whenever archiving is enabled, toggleable anytime).",
+        ],
+    },
+    {
         "version": "6.0.89",
         "date": "2026-12-26",
         "channel": "release",

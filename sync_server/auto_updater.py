@@ -118,6 +118,11 @@ def check_and_apply_once(store, *, allow_restart: bool = True) -> dict[str, Any]
             store.log_event(c2, "auto_update_applied", None, None, f"{active_branch} -> {res.get('head_short') or res.get('updated_count') or 'ok'}")
         finally:
             c2.close()
+        try:
+            from . import repo_archive as ra_mod
+            ra_mod.maybe_auto_archive(store, force_check=True)
+        except Exception:
+            pass
         ver_str = str(res.get("head_short") or res.get("updated_count") or "latest")
         _META["last_action"] = f"updated {active_branch} -> {ver_str}"
         _META["last_error"] = ""
@@ -150,6 +155,11 @@ def start_auto_updater(store) -> None:
                 check_and_apply_once(store, allow_restart=True)
             except Exception as exc:
                 _META["last_error"] = str(exc)[:160]
+            try:
+                from . import repo_archive as ra_mod
+                ra_mod.maybe_auto_archive(store, force_check=False)
+            except Exception:
+                pass
             time.sleep(CHECK_INTERVAL_SECONDS)
 
     t = threading.Thread(target=_loop, daemon=True, name="ll-auto-updater")

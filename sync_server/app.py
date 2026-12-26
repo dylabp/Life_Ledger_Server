@@ -1751,6 +1751,7 @@ def make_handler(
                     info = ra_mod.list_archives(store.data_dir)
                     self._send_json({
                         "enabled": bool(st.get("dev_repo_archive_enabled", False)),
+                        "auto_daily": bool(st.get("dev_repo_archive_auto_daily", True)),
                         "target": str(st.get("dev_repo_archive_target", "both")),
                         "keep": int(st.get("dev_repo_archive_keep", 5)),
                         **info,
@@ -4284,6 +4285,8 @@ def make_handler(
                     patch = {}
                     if "enabled" in b:
                         patch["dev_repo_archive_enabled"] = bool(b.get("enabled"))
+                    if "auto_daily" in b:
+                        patch["dev_repo_archive_auto_daily"] = bool(b.get("auto_daily"))
                     if "target" in b:
                         patch["dev_repo_archive_target"] = str(b.get("target") or "both").strip().lower()
                     if "keep" in b:
@@ -4304,6 +4307,7 @@ def make_handler(
                     self._send_json({
                         "ok": True,
                         "enabled": bool(st.get("dev_repo_archive_enabled", False)),
+                        "auto_daily": bool(st.get("dev_repo_archive_auto_daily", True)),
                         "target": str(st.get("dev_repo_archive_target", "both")),
                         "keep": int(st.get("dev_repo_archive_keep", 5)),
                         "keep_all": bool(st.get("dev_repo_archive_keep_all", False)),
@@ -4561,6 +4565,8 @@ def make_handler(
                     patch = {}
                     if "enabled" in b:
                         patch["dev_repo_archive_enabled"] = bool(b.get("enabled"))
+                    if "auto_daily" in b:
+                        patch["dev_repo_archive_auto_daily"] = bool(b.get("auto_daily"))
                     if "target" in b:
                         patch["dev_repo_archive_target"] = str(b.get("target") or "both").strip().lower()
                     if "keep" in b:
@@ -4575,6 +4581,7 @@ def make_handler(
                     self._send_json({
                         "ok": True,
                         "enabled": bool(st.get("dev_repo_archive_enabled", False)),
+                        "auto_daily": bool(st.get("dev_repo_archive_auto_daily", True)),
                         "target": str(st.get("dev_repo_archive_target", "both")),
                         "keep": int(st.get("dev_repo_archive_keep", 5)),
                         "keep_all": bool(st.get("dev_repo_archive_keep_all", False)),

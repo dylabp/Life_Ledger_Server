@@ -14,9 +14,11 @@ Guarantees:
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +175,24 @@ def _prune_by_max_bytes(adir: Path, max_mb: int) -> int:
     return removed
 
 
+def _hash_mirror_refs(mirror_path: Path) -> str:
+    if not mirror_path.is_dir():
+        return ""
+    proc = _run_git(["show-ref"], cwd=mirror_path)
+    if proc.returncode != 0:
+        return ""
+    lines = sorted(ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip())
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+def _last_refs_path(data_dir: Path, repo_key: str) -> Path:
+    return _mirrors_dir(data_dir) / f"{repo_key}.last_refs"
+
+
+def _last_auto_check_path(data_dir: Path) -> Path:
+    return _archives_dir(data_dir) / ".last_auto_check"
+
+
 def archive_repo(
     data_dir: Path,
     repo_key: str,
@@ -180,6 +200,7 @@ def archive_repo(
     keep: int = 5,
     keep_all: bool = False,
     max_mb: int = 0,
+    only_if_changed: bool = False,
     source_override: Path | None = None,
 ) -> dict[str, Any]:
     """Mirror ``repo_key`` and write a complete portable ``.bundle`` containing all refs."""
@@ -206,6 +227,20 @@ def archive_repo(
         if proc.returncode != 0:
             raise RuntimeError((proc.stderr or proc.stdout or "git clone --mirror failed").strip()[:400])
 
+    refs_hash = _hash_mirror_refs(mirror_path)
+    last_refs_file = _last_refs_path(data_dir, rk)
+    has_existing = any(_SAFE_BUNDLE_RE.fullmatch(p.name) for p in adir.glob(f"{rk}-*.bundle"))
+    if only_if_changed and has_existing and refs_hash and last_refs_file.is_file():
+        prev_hash = last_refs_file.read_text(encoding="utf-8").strip()
+        if prev_hash == refs_hash:
+            return {
+                "ok": True,
+                "repo_key": rk,
+                "repo_label": meta["label"],
+                "skipped_unchanged": True,
+                "refs_hash": refs_hash[:12],
+            }
+
     ts = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%SZ")
     out_name = f"{rk}-{ts}.bundle"
     out_path = adir / out_name
@@ -215,6 +250,11 @@ def archive_repo(
 
     v_proc = _run_git(["bundle", "verify", str(out_path)], cwd=mirror_path)
     verified = v_proc.returncode == 0
+    if refs_hash:
+        try:
+            last_refs_file.write_text(refs_hash, encoding="utf-8")
+        except OSError:
+            pass
     pruned = _prune_repo_bundles(adir, rk, keep, keep_all=keep_all)
     pruned += _prune_by_max_bytes(adir, max_mb)
     st = out_path.stat()
@@ -226,6 +266,7 @@ def archive_repo(
         "size_bytes": int(st.st_size),
         "verified": verified,
         "pruned_count": pruned,
+        "refs_hash": refs_hash[:12] if refs_hash else "",
         "created_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
     }
 
@@ -237,6 +278,7 @@ def archive_target(
     keep: int = 5,
     keep_all: bool = False,
     max_mb: int = 0,
+    only_if_changed: bool = False,
     source_overrides: dict[str, Path] | None = None,
 ) -> dict[str, Any]:
     t = str(target or "both").strip().lower()
@@ -248,7 +290,7 @@ def archive_target(
     for k in keys:
         ov = (source_overrides or {}).get(k)
         try:
-            results.append(archive_repo(data_dir, k, keep=keep, keep_all=keep_all, max_mb=max_mb, source_override=ov))
+            results.append(archive_repo(data_dir, k, keep=keep, keep_all=keep_all, max_mb=max_mb, only_if_changed=only_if_changed, source_override=ov))
         except Exception as exc:
             errors.append({"repo_key": k, "error": str(exc)})
     return {
@@ -258,6 +300,65 @@ def archive_target(
         "errors": errors,
         "summary": list_archives(data_dir),
     }
+
+
+def maybe_auto_archive(
+    store,
+    *,
+    force_check: bool = False,
+    interval_seconds: int = 86400,
+    source_overrides: dict[str, Path] | None = None,
+) -> dict[str, Any]:
+    """Check GitHub daily (or immediately after an update) and archive only if refs changed."""
+    conn = store.connect()
+    try:
+        cfg = store.get_settings(conn)
+    finally:
+        conn.close()
+    if not bool(cfg.get("dev_repo_archive_enabled", False)):
+        return {"ran": False, "reason": "archive_disabled"}
+    if not force_check and not bool(cfg.get("dev_repo_archive_auto_daily", True)):
+        return {"ran": False, "reason": "auto_daily_disabled"}
+    if not git_available():
+        return {"ran": False, "reason": "git_missing"}
+    chk_file = _last_auto_check_path(store.data_dir)
+    now_ts = time.time()
+    if not force_check and chk_file.is_file():
+        try:
+            last_ts = float(chk_file.read_text(encoding="utf-8").strip())
+            if (now_ts - last_ts) < interval_seconds:
+                return {"ran": False, "reason": "not_due"}
+        except Exception:
+            pass
+    try:
+        chk_file.parent.mkdir(parents=True, exist_ok=True)
+        chk_file.write_text(str(int(now_ts)), encoding="utf-8")
+    except OSError:
+        pass
+    res = archive_target(
+        store.data_dir,
+        target=str(cfg.get("dev_repo_archive_target", "both")),
+        keep=int(cfg.get("dev_repo_archive_keep", 5)),
+        keep_all=bool(cfg.get("dev_repo_archive_keep_all", False)),
+        max_mb=int(cfg.get("dev_repo_archive_max_mb", 0)),
+        only_if_changed=True,
+        source_overrides=source_overrides,
+    )
+    created = [r for r in res.get("results", []) if not r.get("skipped_unchanged")]
+    skipped = [r for r in res.get("results", []) if r.get("skipped_unchanged")]
+    if created:
+        c2 = store.connect()
+        try:
+            store.log_event(
+                c2,
+                "repo_archive_auto",
+                None,
+                None,
+                f"created={len(created)} skipped={len(skipped)} files={','.join(r.get('filename', '') for r in created)}",
+            )
+        finally:
+            c2.close()
+    return {"ran": True, "created": len(created), "skipped_unchanged": len(skipped), "errors": res.get("errors") or []}
 
 
 def verify_archive(data_dir: Path, filename: str) -> dict[str, Any]:

@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.89"
+SERVER_VERSION = "6.0.90"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -1677,6 +1677,7 @@ class SyncStore:
                 "dev_auto_restart_after_update": _gb("dev_auto_restart_after_update", False),
                 "update_restart_prompt_dismissed": _gb("update_restart_prompt_dismissed", False),
                 "dev_repo_archive_enabled": _gb("dev_repo_archive_enabled", False),
+                "dev_repo_archive_auto_daily": _gb("dev_repo_archive_auto_daily", True),
                 "dev_repo_archive_target": str(rows.get("dev_repo_archive_target", "both") or "both").strip().lower()
                 if str(rows.get("dev_repo_archive_target", "both") or "both").strip().lower() in ("server", "app", "both")
                 else "both",
@@ -1766,6 +1767,7 @@ class SyncStore:
             "dev_auto_restart_after_update",
             "update_restart_prompt_dismissed",
             "dev_repo_archive_enabled",
+            "dev_repo_archive_auto_daily",
             "dev_repo_archive_keep_all",
         ):
             if bk in updates:
@@ -2251,6 +2253,7 @@ class SyncStore:
             "target": limits.get("dev_repo_archive_target", "both"),
             "keep": int(limits.get("dev_repo_archive_keep", 5)),
             "keep_all": bool(limits.get("dev_repo_archive_keep_all", False)),
+            "auto_daily": bool(limits.get("dev_repo_archive_auto_daily", True)),
             "max_mb": int(limits.get("dev_repo_archive_max_mb", 0)),
             "git_available": _ra_info["git_available"],
             "count": _ra_info["count"] if (_ra_enabled or _ra_info["count"] > 0) else 0,
