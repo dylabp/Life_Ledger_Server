@@ -164,8 +164,8 @@
     appVersion = "",
     serverVersion = "",
     pwaVersion = "",
-    schemaVersion = "28",
-    tableCount = "92",
+    schemaVersion = "29",
+    tableCount = "93",
     search = "",
     getWizardDone = null,
   } = {}) {

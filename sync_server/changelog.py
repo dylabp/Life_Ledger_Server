@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.1",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.1 — Bundle Mobile PWA v8.1.0 (Advanced Medication Dose Changes, Titration & History)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.1.0`** paired with `Finance_manager v8.1.0` (Schema `v29`): adds **↗ Dose** change sheet (Schedule Future 2-step titration/taper plan, Change Right Now, or Multi-Step Ramp), **Hist** sheet, **14-day Upcoming Dose Changes** banner, live active-step dose override + `∞ Ongoing` maintenance holds, `spacing_note` warning chip, per-step `pills_per_dose`, **GLP-1** & **SSRI Ramp+Hold** templates, and updated `about_catalog.js` (`93` core tables).",
+        ],
+    },
+    {
         "version": "6.0.0",
         "date": "2026-12-25",
         "channel": "release",

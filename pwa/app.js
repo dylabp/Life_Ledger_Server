@@ -11,7 +11,7 @@
   "use strict";
 
   const PWA_VERSION = "8.0.0";
-  const LOCAL_SCHEMA_VERSION = 28;
+  const LOCAL_SCHEMA_VERSION = 29;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;
@@ -6948,6 +6948,7 @@
           <div class="m-field"><label>Low Alert At</label><input class="m-input" type="number" step="any" name="refill_remind_at" value="${m.refill_remind_at != null ? esc(m.refill_remind_at) : 7}" placeholder="7" /></div>
         </div>
         <div class="m-field"><label>Purpose / Instructions</label><input class="m-input" name="purpose" value="${esc(m.purpose || m.instructions || "")}" placeholder="e.g. Blood pressure, Allergy, Sleep" /></div>
+        <div class="m-field"><label>Spacing / Interaction Note (optional)</label><input class="m-input" name="spacing_note" value="${esc(m.spacing_note || "")}" placeholder="e.g. Separate from iron/calcium by 4 hrs" /></div>
         <div class="m-field">
           <label>Color Tag</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -7079,6 +7080,7 @@
         instructions: f.purpose.value.trim(),
         take_with_food: f.take_with_food.checked ? 1 : 0,
         with_food: f.take_with_food.checked ? 1 : 0,
+        spacing_note: (f.spacing_note ? f.spacing_note.value : "").trim(),
         notes: f.notes.value.trim(),
         is_active: existing ? (f.is_active && f.is_active.checked ? 1 : 0) : 1,
       };
@@ -9272,6 +9274,7 @@
       label: String(s.label || `Step ${i + 1}`).trim(),
       duration_days: Math.max(1, Number(s.duration_days || 1)),
       dosage: String(s.dosage || "").trim(),
+      pills_per_dose: s.pills_per_dose != null && s.pills_per_dose !== "" ? Math.max(0, Number(s.pills_per_dose)) : 1,
       times: Array.isArray(s.times) ? s.times.map(String).filter(Boolean) : String(s.times || "").split(",").map((x) => x.trim()).filter(Boolean),
       with_food: Boolean(s.with_food),
       instructions: String(s.instructions || "").trim(),
@@ -9282,14 +9285,19 @@
     const startD = parseIso(startStr);
     const focusD = parseIso(focusStr);
     const totalDays = steps.reduce((sum, s) => sum + s.duration_days, 0);
+    const totalPillsNeeded = Math.round(steps.reduce((sum, s) => sum + s.duration_days * Math.max(1, (s.times || []).length || 1) * Number(s.pills_per_dose ?? 1), 0) * 100) / 100;
     const elapsed = Math.round((focusD - startD) / 86400000);
     const repeatLoop = Boolean(Number(pr.repeat_loop || 0) || pr.repeat_loop === true);
+    const holdFinalStep = Boolean(Number(pr.hold_final_step || 0) || pr.hold_final_step === true);
+    const overrideMedDose = pr.override_med_dose === undefined || pr.override_med_dose === null
+      ? true
+      : Boolean(Number(pr.override_med_dose || 0) || pr.override_med_dose === true);
     const isActive = Number(pr.is_active ?? 1) !== 0;
     const endD = new Date(startD.getTime() + Math.max(0, totalDays - 1) * 86400000);
-    let status = "active", activeStep = null, nextStep = null, stepIndex = -1, dayInStep = 0, daysLeft = 0, pct = 0, cycleNum = 1;
+    let status = "active", activeStep = null, nextStep = null, nextStepDate = null, stepIndex = -1, dayInStep = 0, daysLeft = 0, pct = 0, cycleNum = 1, isHolding = false;
     if (!steps.length || totalDays <= 0) status = "empty";
     else if (!isActive) status = "paused";
-    else if (elapsed < 0) { status = "upcoming"; nextStep = steps[0]; daysLeft = Math.abs(elapsed); }
+    else if (elapsed < 0) { status = "upcoming"; nextStep = steps[0]; nextStepDate = startStr; daysLeft = Math.abs(elapsed); }
     else if (repeatLoop) {
       const pos = elapsed % totalDays;
       cycleNum = Math.floor(elapsed / totalDays) + 1;
@@ -9299,10 +9307,19 @@
         if (pos < cur + steps[i].duration_days) {
           stepIndex = i; activeStep = steps[i]; dayInStep = (pos - cur) + 1; daysLeft = steps[i].duration_days - dayInStep + 1;
           nextStep = steps.length > 1 ? steps[(i + 1) % steps.length] : steps[i];
+          nextStepDate = fmtIso(new Date(focusD.getTime() + daysLeft * 86400000));
           break;
         }
         cur += steps[i].duration_days;
       }
+    } else if (elapsed >= totalDays && holdFinalStep) {
+      status = "active";
+      isHolding = true;
+      stepIndex = steps.length - 1;
+      activeStep = steps[stepIndex];
+      dayInStep = activeStep.duration_days + (elapsed - totalDays) + 1;
+      daysLeft = null;
+      pct = 100;
     } else if (elapsed >= totalDays) { status = "completed"; pct = 100; }
     else {
       pct = Math.round(((elapsed + 1) / totalDays) * 100);
@@ -9311,6 +9328,7 @@
         if (elapsed < cur + steps[i].duration_days) {
           stepIndex = i; activeStep = steps[i]; dayInStep = (elapsed - cur) + 1; daysLeft = steps[i].duration_days - dayInStep + 1;
           nextStep = (i + 1 < steps.length) ? steps[i + 1] : null;
+          if (nextStep) nextStepDate = fmtIso(new Date(focusD.getTime() + daysLeft * 86400000));
           break;
         }
         cur += steps[i].duration_days;
@@ -9327,12 +9345,176 @@
     const medObj = pr.med_id ? tbl("medications").find((m) => String(m.id) === String(pr.med_id)) : null;
     return {
       ...pr,
-      steps, timeline, total_days: totalDays, end_date: fmtIso(endD),
-      status, active_step: activeStep, next_step: nextStep, step_index: stepIndex,
-      day_in_step: dayInStep, days_left: daysLeft, pct, cycle_num: cycleNum,
-      repeat_loop: repeatLoop, is_active: isActive,
+      steps, timeline, total_days: totalDays, total_pills_needed: totalPillsNeeded, end_date: fmtIso(endD),
+      status, active_step: activeStep, next_step: nextStep, next_step_date: nextStepDate, step_index: stepIndex,
+      day_in_step: dayInStep, days_left: daysLeft, pct, cycle_num: cycleNum, is_holding: isHolding,
+      repeat_loop: repeatLoop, hold_final_step: holdFinalStep, override_med_dose: overrideMedDose, is_active: isActive,
       med_name: medObj ? medObj.name : "", med_icon: medObj ? (medObj.icon || "💊") : "📋",
     };
+  }
+
+  function openMobileDoseChangeSheet(med) {
+    const td = todayISO();
+    const curDose = getMedDosageText(med) || "Current dose";
+    const unitDef = med.dosage_unit || "mg";
+    const plus14 = new Date(`${td}T12:00:00`);
+    plus14.setDate(plus14.getDate() + 14);
+    const plus14Str = plus14.toISOString().slice(0, 10);
+    openSheet(`
+      <div class="m-card-title"><span>↗ Dose Change — ${esc(med.name)}</span></div>
+      <div class="m-muted" style="font-size:12px;margin-bottom:10px">Current saved dose: <strong>${esc(curDose)}</strong>. Schedule a future increase/taper, update right now, or build a multi-step ramp.</div>
+      <form id="m-med-cd-form" style="display:flex;flex-direction:column;gap:8px">
+        <div class="m-grid-2">
+          <label class="m-toggle-row" style="padding:6px 8px;background:var(--surface-2);border-radius:10px"><input type="radio" name="cd_mode" value="future" checked /><span>Future Change</span></label>
+          <label class="m-toggle-row" style="padding:6px 8px;background:var(--surface-2);border-radius:10px"><input type="radio" name="cd_mode" value="now" /><span>Right Now</span></label>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>New Dose *</label><input class="m-input" name="new_amount" type="number" step="any" required value="${med.dosage_amount != null ? esc(med.dosage_amount) : ""}" placeholder="e.g. 75" /></div>
+          <div class="m-field"><label>Unit</label><input class="m-input" name="new_unit" value="${esc(unitDef)}" placeholder="mg, mcg, mL" /></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Effective Date</label><input class="m-input" name="change_date" type="date" value="${plus14Str}" /></div>
+          <div class="m-field"><label>Reason</label>
+            <select class="m-select" name="reason">
+              <option value="titration">Titration (Increase)</option>
+              <option value="taper">Taper (Decrease)</option>
+              <option value="prescriber">Prescriber Change</option>
+              <option value="side_effects">Side Effects</option>
+              <option value="maintenance">Maintenance</option>
+            </select>
+          </div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Pills / Dose</label><input class="m-input" name="pills_per_dose" type="number" step="0.25" min="0" value="1" /></div>
+          <div class="m-field"><label>Prescriber</label><input class="m-input" name="prescriber" value="${esc(med.prescriber || "")}" placeholder="Dr. Name" /></div>
+        </div>
+        <div class="m-field" id="m-cd-pills-wrap" style="display:none"><label>Updated Supply Left (optional)</label><input class="m-input" name="pills_remaining" type="number" step="0.5" min="0" value="${med.pills_remaining != null ? esc(med.pills_remaining) : ""}" /></div>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="hold_ongoing" checked /><span>∞ Hold new dose ongoing after effective date</span></label>
+        <div class="m-field"><label>Notes</label><input class="m-input" name="notes" placeholder="e.g. Increase if tolerated well" /></div>
+        <div class="m-btn-row" style="margin-top:6px">
+          <button type="button" class="m-btn sm" id="btn-m-cd-multi">Multi-Step Ramp</button>
+          <button type="submit" class="m-btn primary">Save Change</button>
+        </div>
+      </form>
+    `);
+    const form = document.getElementById("m-med-cd-form");
+    if (!form) return;
+    form.querySelectorAll('input[name="cd_mode"]').forEach((r) => {
+      r.onchange = () => {
+        const isNow = form.querySelector('input[name="cd_mode"]:checked')?.value === "now";
+        const pw = document.getElementById("m-cd-pills-wrap");
+        if (pw) pw.style.display = isNow ? "" : "none";
+        if (isNow && form.change_date) form.change_date.value = td;
+      };
+    });
+    const multiBtn = document.getElementById("btn-m-cd-multi");
+    if (multiBtn) multiBtn.onclick = () => {
+      const baseTimes = getMedSlots(med);
+      openMedPlanSheet({
+        name: `${med.name} Ramp / Taper`,
+        med_id: med.id,
+        plan_type: "titration",
+        start_date: td,
+        color_hex: med.color_hex || "#3b82f6",
+        hold_final_step: 1,
+        override_med_dose: 1,
+        steps: [
+          { label: `Current (${curDose})`, duration_days: 14, dosage: curDose, pills_per_dose: 1, times: baseTimes.length ? baseTimes : ["08:00"], with_food: Boolean(med.take_with_food), instructions: "Starting phase." },
+          { label: "Next Step", duration_days: 14, dosage: "", pills_per_dose: 1, times: baseTimes.length ? baseTimes : ["08:00"], with_food: Boolean(med.take_with_food), instructions: "Step up/down dose." },
+        ],
+      }, true);
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const modeCd = form.querySelector('input[name="cd_mode"]:checked')?.value || "future";
+      const newAmt = form.new_amount.value !== "" ? Number(form.new_amount.value) : null;
+      const newUnit = (form.new_unit.value || unitDef).trim();
+      const newDose = newAmt != null ? `${newAmt} ${newUnit}` : "";
+      if (!newDose) return toast("Enter a new dose amount.", true);
+      const changeDate = (form.change_date.value || td).slice(0, 10);
+      const reason = form.reason.value || "titration";
+      const prescriber = (form.prescriber.value || "").trim();
+      const notes = (form.notes.value || "").trim();
+      const holdOngoing = Boolean(form.hold_ongoing && form.hold_ongoing.checked);
+      const pillsPerDose = Math.max(0, Number(form.pills_per_dose.value || 1));
+      const chgs = ensureTable("medication_dose_changes");
+      let stLbl = "completed";
+      if (modeCd === "future" && changeDate > td) {
+        const daysUntil = Math.max(1, Math.round((new Date(`${changeDate}T12:00:00`) - new Date(`${td}T12:00:00`)) / 86400000));
+        const baseTimes = getMedSlots(med);
+        const oldAmt = med.dosage_amount != null && med.dosage_amount !== "" ? Number(med.dosage_amount) : null;
+        const pType = (newAmt != null && oldAmt != null && newAmt > oldAmt) ? "titration" : ((newAmt != null && oldAmt != null && newAmt < oldAmt) ? "taper" : "custom");
+        const plans = ensureTable("medication_plans");
+        plans.push({
+          id: nextId(plans),
+          name: `${med.name}: ${curDose} → ${newDose}`.slice(0, 120),
+          med_id: med.id,
+          plan_type: pType,
+          start_date: td,
+          repeat_loop: 0,
+          hold_final_step: holdOngoing ? 1 : 0,
+          override_med_dose: 1,
+          color_hex: med.color_hex || "#3b82f6",
+          notes,
+          steps_json: JSON.stringify([
+            { label: `Current (${curDose})`, duration_days: daysUntil, dosage: curDose, pills_per_dose: 1, times: baseTimes.length ? baseTimes : ["08:00"], with_food: Boolean(med.take_with_food), instructions: "Continue current dose until scheduled change date." },
+            { label: `New Dose (${newDose})`, duration_days: 30, dosage: newDose, pills_per_dose: pillsPerDose, times: baseTimes.length ? baseTimes : ["08:00"], with_food: Boolean(med.take_with_food), instructions: notes || `Planned ${reason} from ${curDose} → ${newDose}.` },
+          ]),
+          is_active: 1,
+          created_at: new Date().toISOString(),
+        });
+        stLbl = "scheduled";
+      } else {
+        med.dosage_amount = newAmt;
+        med.dosage_unit = newUnit;
+        med.dosage = newDose;
+        if (prescriber) med.prescriber = prescriber;
+        if (form.pills_remaining && form.pills_remaining.value !== "") med.pills_remaining = Math.max(0, Number(form.pills_remaining.value));
+      }
+      chgs.push({
+        id: nextId(chgs),
+        med_id: med.id,
+        change_date: changeDate,
+        old_dose: curDose,
+        new_dose: newDose,
+        reason,
+        prescriber,
+        notes,
+        status: stLbl,
+        created_at: new Date().toISOString(),
+      });
+      closeSheet();
+      await commitLocalEdit(stLbl === "scheduled" ? `Scheduled ${curDose} → ${newDose} on ${changeDate} ↗` : `Updated dose to ${newDose} ✓`);
+    };
+  }
+
+  function openMobileMedHistorySheet(med) {
+    const chgs = tbl("medication_dose_changes")
+      .filter((c) => String(c.med_id) === String(med.id))
+      .sort((a, b) => String(b.change_date || "").localeCompare(String(a.change_date || "")) || Number(b.id || 0) - Number(a.id || 0));
+    const lgs = tbl("medication_logs")
+      .filter((l) => medLogMatches(l, med))
+      .sort((a, b) => String(b.log_date || b.date || "").localeCompare(String(a.log_date || a.date || "")) || Number(b.id || 0) - Number(a.id || 0))
+      .slice(0, 30);
+    openSheet(`
+      <div class="m-card-title"><span>📋 History — ${esc(med.name)}</span></div>
+      <div style="font-weight:700;font-size:12.5px;margin:4px 0 6px">Dose Changes (${chgs.length})</div>
+      ${chgs.length ? `<div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px">${chgs.map((c) => `
+        <div class="m-row" style="padding:8px 10px">
+          <div class="m-row-main">
+            <div class="m-row-title"><span class="m-muted">${esc(c.old_dose || "—")}</span> → <strong>${esc(c.new_dose)}</strong> <span class="m-pill ${c.status === "scheduled" ? "blue" : "green"}" style="font-size:9.5px">${esc(c.status)}</span></div>
+            <div class="m-row-sub">${esc(c.change_date)} • ${esc(c.reason || "change")}${c.notes ? ` • ${esc(c.notes)}` : ""}</div>
+          </div>
+        </div>`).join("")}</div>` : `<div class="m-muted" style="font-size:12px;margin-bottom:12px">No dose changes recorded yet. Tap <strong>↗ Dose</strong> on the med card to plan one.</div>`}
+      <div style="font-weight:700;font-size:12.5px;margin:4px 0 6px">Recent Logs (${lgs.length})</div>
+      ${lgs.length ? `<div style="display:flex;flex-direction:column;gap:6px">${lgs.map((lg) => `
+        <div class="m-row" style="padding:7px 10px">
+          <div class="m-row-main">
+            <div class="m-row-title">${esc(lg.log_date || lg.date || "")} <span class="m-muted" style="font-size:11.5px">${esc(lg.log_time || "")}</span> <span class="m-pill ${lg.status === "taken" ? "green" : "amber"}" style="font-size:9.5px">${esc(lg.status)}</span></div>
+            <div class="m-row-sub">${esc(lg.dose_taken || lg.side_effect_note || lg.notes || "—")}${lg.rating ? ` • ${"★".repeat(Number(lg.rating))}` : ""}</div>
+          </div>
+        </div>`).join("")}</div>` : `<div class="m-muted" style="font-size:12px">No dose logs yet.</div>`}
+    `);
   }
 
   function openMedPlanSheet(plan = null, isTemplate = false) {
@@ -9356,9 +9538,12 @@
         </div>
         <div class="m-grid-2">
           <div class="m-field"><label>Dose</label><input class="m-input" data-mp-i="${i}" data-mp-f="dosage" value="${esc(s.dosage || "")}" placeholder="e.g. 20 mg" /></div>
-          <div class="m-field"><label>Times</label><input class="m-input" data-mp-i="${i}" data-mp-f="times" value="${esc((s.times || []).join(", "))}" placeholder="08:00, 20:00" /></div>
+          <div class="m-field"><label>Pills / Dose</label><input class="m-input" type="number" step="0.25" min="0" data-mp-i="${i}" data-mp-f="pills_per_dose" value="${s.pills_per_dose != null ? Number(s.pills_per_dose) : 1}" /></div>
         </div>
-        <div class="m-field"><label>Instructions</label><input class="m-input" data-mp-i="${i}" data-mp-f="instructions" value="${esc(s.instructions || "")}" placeholder="e.g. Take with food; then switch" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Times</label><input class="m-input" data-mp-i="${i}" data-mp-f="times" value="${esc((s.times || []).join(", "))}" placeholder="08:00, 20:00" /></div>
+          <div class="m-field"><label>Instructions</label><input class="m-input" data-mp-i="${i}" data-mp-f="instructions" value="${esc(s.instructions || "")}" placeholder="e.g. Take with food" /></div>
+        </div>
         <label class="m-toggle-row" style="padding:2px 0"><input type="checkbox" class="m-row-check" data-mp-i="${i}" data-mp-f="with_food" ${s.with_food ? "checked" : ""} /><span>🍽 Take with food</span></label>
       </div>`).join("");
 
@@ -9379,6 +9564,8 @@
           ${meds.map((m) => `<option value="${esc(m.id)}" ${String(plan?.med_id || "") === String(m.id) ? "selected" : ""}>${esc(m.icon || "💊")} ${esc(m.name)}</option>`).join("")}
         </select>
       </div>
+      <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="mp-hold" ${plan?.hold_final_step ? "checked" : ""} /><span>∞ Hold final step ongoing (maintenance dose)</span></label>
+      <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="mp-override" ${plan?.override_med_dose === false || Number(plan?.override_med_dose) === 0 ? "" : "checked"} /><span>Override live dose while plan is active</span></label>
       <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="mp-loop" ${plan?.repeat_loop ? "checked" : ""} /><span>Repeat continuously as a cycle</span></label>
       <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px">
         <strong style="font-size:13px">Steps (in order)</strong>
@@ -9399,6 +9586,7 @@
         if (!steps[i]) return;
         if (f === "with_food") steps[i][f] = Boolean(el.checked);
         else if (f === "duration_days") steps[i][f] = Math.max(1, Number(el.value || 1));
+        else if (f === "pills_per_dose") steps[i][f] = Math.max(0, Number(el.value || 0));
         else if (f === "times") steps[i][f] = String(el.value || "").split(",").map((x) => x.trim()).filter(Boolean);
         else steps[i][f] = el.value;
       });
@@ -9428,12 +9616,14 @@
       const arr = ensureTable("medication_plans");
       const medVal = document.getElementById("mp-med").value;
       const rec = {
-        id: isEdit ? plan.id : nextId("medication_plans"),
+        id: isEdit ? plan.id : nextId(arr),
         name,
         plan_type: document.getElementById("mp-type").value || "taper",
         start_date: document.getElementById("mp-start").value || todayISO(),
         med_id: medVal ? (Number(medVal) || medVal) : null,
         repeat_loop: document.getElementById("mp-loop").checked ? 1 : 0,
+        hold_final_step: document.getElementById("mp-hold").checked ? 1 : 0,
+        override_med_dose: document.getElementById("mp-override").checked ? 1 : 0,
         color_hex: plan?.color_hex || "#30d158",
         notes: (document.getElementById("mp-notes").value || "").trim(),
         steps_json: JSON.stringify(steps),
@@ -9452,6 +9642,34 @@
   function renderMedsTab() {
     const allMeds = tbl("medications");
     const td = todayISO();
+    const plans = tbl("medication_plans").map((p) => computeMobileMedPlanState(p, td));
+    const activePlanByMed = {};
+    plans.forEach((p) => {
+      if (p.med_id != null && p.status === "active" && p.active_step && !activePlanByMed[String(p.med_id)]) {
+        activePlanByMed[String(p.med_id)] = p;
+      }
+    });
+    const in14 = new Date(`${td}T12:00:00`);
+    in14.setDate(in14.getDate() + 14);
+    const in14Str = in14.toISOString().slice(0, 10);
+    const upcomingChgs = [];
+    plans.forEach((p) => {
+      if (p.status === "active" && p.next_step && p.next_step_date && p.next_step_date >= td && p.next_step_date <= in14Str) {
+        const diff = Math.round((new Date(`${p.next_step_date}T12:00:00`) - new Date(`${td}T12:00:00`)) / 86400000);
+        upcomingChgs.push({ label: p.med_name || p.name, date: p.next_step_date, days_away: diff, detail: `${p.active_step?.dosage || p.active_step?.label || ""} → ${p.next_step.dosage || p.next_step.label}` });
+      }
+    });
+    tbl("medication_dose_changes").forEach((c) => {
+      if (c.status === "scheduled" && c.change_date && c.change_date >= td && c.change_date <= in14Str) {
+        const mObj = allMeds.find((x) => String(x.id) === String(c.med_id));
+        const lbl = mObj ? mObj.name : "Medication";
+        if (!upcomingChgs.some((u) => u.label === lbl && u.date === c.change_date)) {
+          const diff = Math.round((new Date(`${c.change_date}T12:00:00`) - new Date(`${td}T12:00:00`)) / 86400000);
+          upcomingChgs.push({ label: lbl, date: c.change_date, days_away: diff, detail: `${c.old_dose || "Current"} → ${c.new_dose}` });
+        }
+      }
+    });
+    upcomingChgs.sort((a, b) => a.days_away - b.days_away);
     const tLogs = tbl("medication_logs").filter((l) => String(l.log_date || l.date || "").slice(0, 10) === td);
     const activeMeds = allMeds.filter((m) => Number(m.is_active ?? m.active ?? 1) !== 0);
     const dueMeds = activeMeds.filter((m) => isMedDueToday(m, td));
@@ -9483,6 +9701,16 @@
         ${totalDoses ? `<div class="m-progress"><span style="width:${pct}%"></span></div>` : ""}
       </div>
 
+      ${upcomingChgs.length ? `
+        <div class="m-card" style="border-color:rgba(59,130,246,0.35);background:rgba(59,130,246,0.08);gap:6px">
+          <div class="m-card-title" style="color:var(--blue)"><span>↗ Upcoming Dose Changes (14d)</span><span class="m-pill blue" style="font-size:10px">${upcomingChgs.length}</span></div>
+          ${upcomingChgs.map((u) => `<div style="font-size:12px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <span><strong>${esc(u.label)}</strong>: ${esc(u.detail)}</span>
+            <span class="m-muted">${esc(u.date)} (${u.days_away === 0 ? "today" : `in ${u.days_away}d`})</span>
+          </div>`).join("")}
+        </div>
+      ` : ""}
+
       ${dueMeds.length ? `
         <div class="m-card">
           <div class="m-card-title"><span>Scheduled Today (${dueMeds.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="checkin">Check-In ›</button></div>
@@ -9495,22 +9723,29 @@
               }).length;
               const remindAt = m.refill_remind_at != null ? Number(m.refill_remind_at) : 7;
               const low = m.pills_remaining != null && m.pills_remaining !== "" && Number(m.pills_remaining) <= remindAt;
-              const doseTxt = getMedDosageText(m);
+              const ap = activePlanByMed[String(m.id)] || null;
+              const overrideDose = ap && ap.override_med_dose && ap.active_step && ap.active_step.dosage ? ap.active_step.dosage : "";
+              const doseTxt = overrideDose || getMedDosageText(m);
               return `
                 <div class="m-med-card" style="--med-c:${esc(m.color_hex || "var(--blue)")}">
                   <div class="m-med-head">
                     <div style="min-width:0;flex:1">
                       <div class="m-row-title" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                         <span>${esc(m.icon || "💊")} ${esc(m.name)}</span>
-                        ${doseTxt ? `<span class="m-pill neutral" style="font-size:10px">${esc(doseTxt)}</span>` : ""}
+                        ${doseTxt ? `<span class="m-pill ${overrideDose ? "blue" : "neutral"}" style="font-size:10px">${esc(doseTxt)}${overrideDose ? " · plan" : ""}</span>` : ""}
+                        ${ap && ap.is_holding ? `<span class="m-pill green" style="font-size:10px">∞ Ongoing</span>` : ""}
                         ${slots.length > 1 ? `<span class="m-pill ${takenCnt >= slots.length ? "green" : "blue"}" style="font-size:10px">${takenCnt}/${slots.length} today</span>` : ""}
                         ${low ? `<span class="m-pill red" style="font-size:10px">Low: ${m.pills_remaining} left</span>` : ""}
                       </div>
                       <div class="m-row-sub">${esc(medScheduleSummary(m))}${(m.purpose || m.instructions) ? ` • ${esc(m.purpose || m.instructions)}` : ""}${m.pills_remaining != null && m.pills_remaining !== "" && !low ? ` • ${m.pills_remaining} left` : ""}</div>
+                      ${m.spacing_note ? `<div style="font-size:11px;color:var(--amber);margin-top:2px">⚠ ${esc(m.spacing_note)}</div>` : ""}
+                      ${ap && ap.next_step && ap.next_step_date ? `<div style="font-size:11px;color:var(--blue);margin-top:2px">↗ Next step (${esc(ap.next_step.dosage || ap.next_step.label)}) on ${esc(ap.next_step_date)}</div>` : ""}
                     </div>
-                    <div style="display:flex;gap:5px;flex-shrink:0">
-                      ${low ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px;color:var(--amber);border-color:var(--amber)" data-m-med-refill="${esc(m.id)}">+30</button>` : ""}
-                      <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-m-med-edit="${esc(m.id)}">Edit</button>
+                    <div style="display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">
+                      ${low ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px;color:var(--amber);border-color:var(--amber)" data-m-med-refill="${esc(m.id)}">+30</button>` : ""}
+                      <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-m-med-dose="${esc(m.id)}">↗ Dose</button>
+                      <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-m-med-hist="${esc(m.id)}">Hist</button>
+                      <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-m-med-edit="${esc(m.id)}">Edit</button>
                     </div>
                   </div>
                   ${renderMedSlotRowsHtml(m, tLogs, false)}
@@ -9528,14 +9763,17 @@
               const prnToday = tLogs.filter((l) => medLogMatches(l, m) && l.status === "taken").length;
               const low = m.pills_remaining != null && m.pills_remaining !== "" && Number(m.pills_remaining) <= Number(m.refill_remind_at ?? 7);
               return `
-                <div class="m-row" style="gap:8px">
+                <div class="m-row" style="gap:8px;flex-wrap:wrap">
                   <div class="m-row-main">
                     <div class="m-row-title">${esc(m.icon || "💊")} ${esc(m.name)} ${prnToday ? `<span class="m-pill green" style="font-size:10px">×${prnToday} today</span>` : ""} ${low ? `<span class="m-pill red" style="font-size:10px">Low: ${m.pills_remaining}</span>` : ""}</div>
                     <div class="m-row-sub">${esc(getMedDosageText(m) || "As needed")}${m.pills_remaining != null && m.pills_remaining !== "" ? ` • ${m.pills_remaining} left` : ""}</div>
+                    ${m.spacing_note ? `<div style="font-size:11px;color:var(--amber)">⚠ ${esc(m.spacing_note)}</div>` : ""}
                   </div>
-                  <div style="display:flex;gap:5px;flex-shrink:0">
+                  <div style="display:flex;gap:4px;flex-shrink:0">
                     ${prnToday ? `<button type="button" class="m-btn sm" style="min-height:30px;padding:2px 8px;font-size:11px" data-m-med-slot="${esc(m.id)}|undo|prn">↺</button>` : ""}
                     <button type="button" class="m-btn primary sm" style="min-height:30px;padding:3px 10px;font-size:12px" data-m-med-slot="${esc(m.id)}|prn|prn">+ Log</button>
+                    <button type="button" class="m-btn sm" style="min-height:30px;padding:2px 7px;font-size:11px" data-m-med-dose="${esc(m.id)}">↗</button>
+                    <button type="button" class="m-btn sm" style="min-height:30px;padding:2px 7px;font-size:11px" data-m-med-hist="${esc(m.id)}">Hist</button>
                     <button type="button" class="m-btn sm" style="min-height:30px;padding:2px 8px;font-size:11px" data-m-med-edit="${esc(m.id)}">Edit</button>
                   </div>
                 </div>`;
@@ -9555,8 +9793,10 @@
                   <div class="m-row-title">${esc(m.icon || "💊")} ${esc(m.name)} ${paused ? `<span class="m-pill neutral" style="font-size:10px">Paused</span>` : ""}</div>
                   <div class="m-row-sub">${esc(getMedDosageText(m))}${getMedDosageText(m) ? " • " : ""}${esc(medScheduleSummary(m))}</div>
                 </div>
-                <div style="display:flex;gap:5px">
-                  ${m.pills_remaining != null && Number(m.pills_remaining) <= 7 ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-m-med-refill="${esc(m.id)}">+30</button>` : ""}
+                <div style="display:flex;gap:4px">
+                  ${m.pills_remaining != null && Number(m.pills_remaining) <= 7 ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-m-med-refill="${esc(m.id)}">+30</button>` : ""}
+                  <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-m-med-dose="${esc(m.id)}">↗</button>
+                  <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-m-med-hist="${esc(m.id)}">Hist</button>
                   <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-m-med-edit="${esc(m.id)}">Edit</button>
                 </div>
               </div>`;
@@ -9565,40 +9805,40 @@
         </details>
       ` : ""}
 
-      ${(() => {
-        const plans = tbl("medication_plans").map((p) => computeMobileMedPlanState(p, td));
-        return `<div class="m-card" style="gap:8px">
-          <div class="m-card-title"><span>📋 Plans &amp; Tapers (${plans.length})</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-m-med-plan-add">+ Plan</button></div>
-          <div class="m-chip-row">
-            <button type="button" class="m-chip" data-m-plan-tpl="taper">↘ Taper</button>
-            <button type="button" class="m-chip" data-m-plan-tpl="titration">↗ Ramp</button>
-            <button type="button" class="m-chip" data-m-plan-tpl="course">⏱ Course</button>
-            <button type="button" class="m-chip" data-m-plan-tpl="cycle">↻ 5/2 Cycle</button>
-          </div>
-          ${plans.length ? plans.map((p) => {
-            const st = p.active_step;
-            return `<div class="m-med-card" style="--med-c:${esc(p.color_hex || "var(--green)")};padding:10px;gap:5px">
-              <div class="m-med-head">
-                <div style="min-width:0;flex:1">
-                  <div class="m-row-title" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
-                    <span>${esc(p.med_icon || "📋")} ${esc(p.name)}</span>
-                    <span class="m-pill ${p.status === "active" ? "green" : p.status === "upcoming" ? "blue" : "neutral"}" style="font-size:10px">${esc(p.status)}${p.repeat_loop && p.status === "active" ? ` #${p.cycle_num}` : ""}</span>
-                  </div>
-                  <div class="m-row-sub">${p.status === "active" && st
-                    ? `<strong>Step ${p.step_index + 1}/${p.steps.length}: ${esc(st.label)}</strong>${st.dosage ? ` • ${esc(st.dosage)}` : ""} • Day ${p.day_in_step}/${st.duration_days}${p.next_step ? ` • Next: ${esc(p.next_step.label)}` : ""}`
-                    : `${esc(p.start_date)} • ${p.total_days}d (${p.steps.length} step${p.steps.length === 1 ? "" : "s"})`}</div>
-                  ${p.status === "active" && st && st.instructions ? `<div style="font-size:11.5px;margin-top:2px">📝 ${esc(st.instructions)}</div>` : ""}
+      <div class="m-card" style="gap:8px">
+        <div class="m-card-title"><span>📋 Plans &amp; Tapers (${plans.length})</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-m-med-plan-add">+ Plan</button></div>
+        <div class="m-chip-row">
+          <button type="button" class="m-chip" data-m-plan-tpl="taper">↘ Taper</button>
+          <button type="button" class="m-chip" data-m-plan-tpl="titration">↗ Ramp</button>
+          <button type="button" class="m-chip" data-m-plan-tpl="glp1">💉 GLP-1</button>
+          <button type="button" class="m-chip" data-m-plan-tpl="ssri_hold">∞ Ramp+Hold</button>
+          <button type="button" class="m-chip" data-m-plan-tpl="course">⏱ Course</button>
+          <button type="button" class="m-chip" data-m-plan-tpl="cycle">↻ 5/2 Cycle</button>
+        </div>
+        ${plans.length ? plans.map((p) => {
+          const st = p.active_step;
+          return `<div class="m-med-card" style="--med-c:${esc(p.color_hex || "var(--green)")};padding:10px;gap:5px">
+            <div class="m-med-head">
+              <div style="min-width:0;flex:1">
+                <div class="m-row-title" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+                  <span>${esc(p.med_icon || "📋")} ${esc(p.name)}</span>
+                  <span class="m-pill ${p.status === "active" ? "green" : p.status === "upcoming" ? "blue" : "neutral"}" style="font-size:10px">${esc(p.is_holding ? "ongoing" : p.status)}${p.repeat_loop && p.status === "active" ? ` #${p.cycle_num}` : ""}</span>
+                  ${p.hold_final_step ? `<span class="m-pill blue" style="font-size:9.5px">∞ Hold</span>` : ""}
                 </div>
-                <div style="display:flex;gap:4px;flex-shrink:0">
-                  ${p.med_id && p.status === "active" && st ? `<button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 9px;font-size:11px" data-m-plan-log="${esc(p.med_id)}|${esc(st.dosage || st.label || "")}">✓</button>` : ""}
-                  <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-m-plan-edit="${esc(p.id)}">Edit</button>
-                </div>
+                <div class="m-row-sub">${p.status === "active" && st
+                  ? `<strong>Step ${p.step_index + 1}/${p.steps.length}: ${esc(st.label)}</strong>${st.dosage ? ` • ${esc(st.dosage)}` : ""} • ${p.is_holding ? `Maintenance day ${p.day_in_step}` : `Day ${p.day_in_step}/${st.duration_days}`}${p.next_step ? ` • Next: ${esc(p.next_step.label)}${p.next_step_date ? ` (${esc(p.next_step_date)})` : ""}` : ""}`
+                  : `${esc(p.start_date)} • ${p.total_days}d (${p.steps.length} step${p.steps.length === 1 ? "" : "s"})${p.total_pills_needed ? ` • ~${p.total_pills_needed} pills` : ""}`}</div>
+                ${p.status === "active" && st && st.instructions ? `<div style="font-size:11.5px;margin-top:2px">📝 ${esc(st.instructions)}</div>` : ""}
               </div>
-              <div class="m-progress"><span style="width:${Math.min(100, Math.max(0, p.pct || 0))}%"></span></div>
-            </div>`;
-          }).join("") : `<div class="m-muted" style="font-size:12px">Multi-week tapers, courses, or custom step-by-step instructions. Tap a template or <strong>+ Plan</strong> to start.</div>`}
-        </div>`;
-      })()}
+              <div style="display:flex;gap:4px;flex-shrink:0">
+                ${p.med_id && p.status === "active" && st ? `<button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 9px;font-size:11px" data-m-plan-log="${esc(p.med_id)}|${esc(st.dosage || st.label || "")}">✓</button>` : ""}
+                <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-m-plan-edit="${esc(p.id)}">Edit</button>
+              </div>
+            </div>
+            <div class="m-progress"><span style="width:${Math.min(100, Math.max(0, p.pct || 0))}%"></span></div>
+          </div>`;
+        }).join("") : `<div class="m-muted" style="font-size:12px">Multi-week tapers, titrations, GLP-1 schedules, or maintenance holds. Tap a template or <strong>+ Plan</strong> to start.</div>`}
+      </div>
     `;
   }
 
@@ -15213,7 +15453,7 @@
         variant: "mobile",
         appVersion: PWA_VERSION,
         serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.34",
-        schemaVersion: String(LOCAL_SCHEMA_VERSION || 28),
+        schemaVersion: String(LOCAL_SCHEMA_VERSION || 29),
         tableCount: "73",
         search: state.aboutSearch || "",
         getWizardDone: (id) => (window.LifeLedgerFeatureWizards ? window.LifeLedgerFeatureWizards.isDone(id, getMobileSetting) : false),
@@ -17895,6 +18135,18 @@
         logMedDose(mid, st, slot || "");
         return;
       }
+      const medDoseBtn = target.closest("[data-m-med-dose]");
+      if (medDoseBtn) {
+        const hit = tbl("medications").find((m) => String(m.id) === String(medDoseBtn.dataset.mMedDose));
+        if (hit) openMobileDoseChangeSheet(hit);
+        return;
+      }
+      const medHistBtn = target.closest("[data-m-med-hist]");
+      if (medHistBtn) {
+        const hit = tbl("medications").find((m) => String(m.id) === String(medHistBtn.dataset.mMedHist));
+        if (hit) openMobileMedHistorySheet(hit);
+        return;
+      }
       const medEditBtn = target.closest("[data-m-med-edit]");
       if (medEditBtn) {
         const hit = tbl("medications").find((m) => String(m.id) === String(medEditBtn.dataset.mMedEdit));
@@ -17915,10 +18167,12 @@
       if (mPlanTplBtn) {
         const td = todayISO();
         const tpls = {
-          taper: { name: "Steroid Taper", plan_type: "taper", start_date: td, color_hex: "#f59e0b", repeat_loop: 0, steps: [{ label: "40 mg", duration_days: 3, dosage: "40 mg", times: ["08:00"], with_food: true, instructions: "Take with breakfast." }, { label: "30 mg", duration_days: 3, dosage: "30 mg", times: ["08:00"], with_food: true, instructions: "Step down." }, { label: "20 mg", duration_days: 3, dosage: "20 mg", times: ["08:00"], with_food: true, instructions: "Step down." }, { label: "10 mg", duration_days: 3, dosage: "10 mg", times: ["08:00"], with_food: true, instructions: "Final days, then stop." }] },
-          titration: { name: "Titration Ramp", plan_type: "titration", start_date: td, color_hex: "#3b82f6", repeat_loop: 0, steps: [{ label: "Week 1 Starter", duration_days: 7, dosage: "25 mg", times: ["08:00"], with_food: true, instructions: "Start low." }, { label: "Week 2 Step Up", duration_days: 7, dosage: "50 mg", times: ["08:00"], with_food: true, instructions: "Step up if tolerated." }, { label: "Maintenance", duration_days: 30, dosage: "100 mg", times: ["08:00"], with_food: true, instructions: "Full dose." }] },
-          course: { name: "10-Day Course", plan_type: "course", start_date: td, color_hex: "#10b981", repeat_loop: 0, steps: [{ label: "Full Course", duration_days: 10, dosage: "500 mg", times: ["08:00", "20:00"], with_food: true, instructions: "Finish all 10 days." }] },
-          cycle: { name: "5 On / 2 Off Cycle", plan_type: "cycle", start_date: td, color_hex: "#22c55e", repeat_loop: 1, steps: [{ label: "ON Days", duration_days: 5, dosage: "1 dose", times: ["08:00"], with_food: false, instructions: "Take normally." }, { label: "OFF Days", duration_days: 2, dosage: "Skip", times: [], with_food: false, instructions: "Rest days." }] },
+          taper: { name: "Steroid Taper", plan_type: "taper", start_date: td, color_hex: "#f59e0b", repeat_loop: 0, hold_final_step: 0, override_med_dose: 1, steps: [{ label: "40 mg", duration_days: 3, dosage: "40 mg", pills_per_dose: 2, times: ["08:00"], with_food: true, instructions: "Take with breakfast." }, { label: "30 mg", duration_days: 3, dosage: "30 mg", pills_per_dose: 1.5, times: ["08:00"], with_food: true, instructions: "Step down." }, { label: "20 mg", duration_days: 3, dosage: "20 mg", pills_per_dose: 1, times: ["08:00"], with_food: true, instructions: "Step down." }, { label: "10 mg", duration_days: 3, dosage: "10 mg", pills_per_dose: 0.5, times: ["08:00"], with_food: true, instructions: "Final days, then stop." }] },
+          titration: { name: "Titration Ramp", plan_type: "titration", start_date: td, color_hex: "#3b82f6", repeat_loop: 0, hold_final_step: 1, override_med_dose: 1, steps: [{ label: "Week 1 Starter", duration_days: 7, dosage: "25 mg", pills_per_dose: 0.5, times: ["08:00"], with_food: true, instructions: "Start low." }, { label: "Week 2 Step Up", duration_days: 7, dosage: "50 mg", pills_per_dose: 1, times: ["08:00"], with_food: true, instructions: "Step up if tolerated." }, { label: "Maintenance", duration_days: 30, dosage: "100 mg", pills_per_dose: 2, times: ["08:00"], with_food: true, instructions: "Full maintenance dose." }] },
+          glp1: { name: "GLP-1 Weekly Escalation", plan_type: "titration", start_date: td, color_hex: "#8b5cf6", repeat_loop: 0, hold_final_step: 1, override_med_dose: 1, steps: [{ label: "0.25 mg Starter", duration_days: 28, dosage: "0.25 mg", pills_per_dose: 1, times: ["08:00"], with_food: false, instructions: "Inject once weekly for 4 weeks." }, { label: "0.5 mg", duration_days: 28, dosage: "0.5 mg", pills_per_dose: 1, times: ["08:00"], with_food: false, instructions: "Step up if tolerated." }, { label: "1.0 mg Maintenance", duration_days: 28, dosage: "1.0 mg", pills_per_dose: 1, times: ["08:00"], with_food: false, instructions: "Ongoing maintenance dose." }] },
+          ssri_hold: { name: "SSRI Ramp & Hold", plan_type: "titration", start_date: td, color_hex: "#06b6d4", repeat_loop: 0, hold_final_step: 1, override_med_dose: 1, steps: [{ label: "Half Dose (Weeks 1-2)", duration_days: 14, dosage: "25 mg", pills_per_dose: 0.5, times: ["08:00"], with_food: true, instructions: "Half tablet to adjust smoothly." }, { label: "Target Dose (Ongoing)", duration_days: 30, dosage: "50 mg", pills_per_dose: 1, times: ["08:00"], with_food: true, instructions: "Hold at target dose unless prescriber adjusts." }] },
+          course: { name: "10-Day Course", plan_type: "course", start_date: td, color_hex: "#10b981", repeat_loop: 0, hold_final_step: 0, override_med_dose: 1, steps: [{ label: "Full Course", duration_days: 10, dosage: "500 mg", pills_per_dose: 1, times: ["08:00", "20:00"], with_food: true, instructions: "Finish all 10 days." }] },
+          cycle: { name: "5 On / 2 Off Cycle", plan_type: "cycle", start_date: td, color_hex: "#22c55e", repeat_loop: 1, hold_final_step: 0, override_med_dose: 1, steps: [{ label: "ON Days", duration_days: 5, dosage: "1 dose", pills_per_dose: 1, times: ["08:00"], with_food: false, instructions: "Take normally." }, { label: "OFF Days", duration_days: 2, dosage: "Skip", pills_per_dose: 0, times: [], with_food: false, instructions: "Rest days." }] },
         };
         openMedPlanSheet(tpls[mPlanTplBtn.dataset.mPlanTpl] || null, true);
         return;
