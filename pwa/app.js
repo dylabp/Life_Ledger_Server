@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.35";
+  const PWA_VERSION = "8.2.36";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4270,7 +4270,7 @@
             </div>
           ` : `<div class="m-muted" style="font-size:12px">Bag is private.</div>`)
           : profileSub === "rounds" ? `
-            <div style="max-height:42dvh;overflow-y:auto">${theirRounds.map((rd) => `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(rd.course_name)}</div><div class="m-row-sub">${esc(rd.date)}</div></div><strong>${Comm.fmtDiff(rd.diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared rounds.</div>`}</div>
+            <div style="max-height:42dvh;overflow-y:auto">${theirRounds.map((rd) => `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(rd.course_name)}${rd.is_scramble ? ` <span class="m-pill blue" style="font-size:9px">Scramble</span>` : ""}${rd.is_partial ? ` <span class="m-pill amber" style="font-size:9px">Partial</span>` : ""}</div><div class="m-row-sub">${esc(rd.date)}</div></div><strong>${rd.is_partial ? "—" : Comm.fmtDiff(rd.diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared rounds.</div>`}</div>
           ` : `
             ${theirShoes.length ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px">${theirShoes.map((s) => `<span class="m-pill neutral">👟 ${esc(s.brand)} ${esc(s.model)} (${s.miles} mi)</span>`).join("")}</div>` : ""}
             <div style="max-height:42dvh;overflow-y:auto">${theirRuns.map((r) => `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(r.title || "Run")}</div><div class="m-row-sub">${esc(r.date)} • ${esc(r.pace_str || "—")}</div></div><strong>${r.distance_mi} mi</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared runs.</div>`}</div>
@@ -13411,17 +13411,32 @@
         ` : ""}`;
     }
 
+    const _dgIsPart = (r, scs) => {
+      if (Number(r.is_partial || 0) === 1) return true;
+      const hc = Number(r.holes_count || r.holes || 18);
+      const me = (scs || []).find((s) => Number(s.is_me || 0) === 1) || (scs || [])[0];
+      if (me && me.hole_scores) {
+        const played = String(me.hole_scores).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0).length;
+        if (played > 0 && played < hc) return true;
+      }
+      return false;
+    };
     const cf = (state.dgCourseFilter || "").trim().toLowerCase();
     const rf = state.dgRoundFmtFilter || "all";
     const hf = state.dgHoleFilter || "all";
     const scrTotal = rounds.filter((r) => _dgIsRoundScramble(r, scoresFor(r.id))).length;
+    const partTotal = rounds.filter((r) => _dgIsPart(r, scoresFor(r.id))).length;
+    const exclTotal = rounds.filter((r) => Number(r.exclude_from_stats || 0) === 1).length;
     const h18Total = rounds.filter((r) => Number(r.holes_count || r.holes || 18) === 18).length;
     const non18Total = rounds.length - h18Total;
     const visibleRounds = rounds.filter((r) => {
       if (cf && String(r.course_name || r.course || "").toLowerCase() !== cf) return false;
-      const isS = _dgIsRoundScramble(r, scoresFor(r.id));
+      const scs = scoresFor(r.id);
+      const isS = _dgIsRoundScramble(r, scs);
       if (rf === "scramble" && !isS) return false;
       if (rf === "solo" && isS) return false;
+      if (rf === "partial" && !_dgIsPart(r, scs)) return false;
+      if (rf === "excluded" && Number(r.exclude_from_stats || 0) !== 1) return false;
       const is18 = Number(r.holes_count || r.holes || 18) === 18;
       if (hf === "18" && !is18) return false;
       if (hf === "non18" && is18) return false;
@@ -13430,15 +13445,17 @@
 
     return `${headerStrip}
       ${renderPendingTagsCard()}
-      ${scrTotal > 0 ? `<div class="m-chip-bar"><button type="button" class="m-chip ${rf === "all" ? "active" : ""}" data-dg-rfilter="all">All (${rounds.length})</button><button type="button" class="m-chip ${rf === "solo" ? "active" : ""}" data-dg-rfilter="solo">Solo (${rounds.length - scrTotal})</button><button type="button" class="m-chip ${rf === "scramble" ? "active" : ""}" data-dg-rfilter="scramble">🤝 Scramble (${scrTotal})</button></div>` : ""}
+      ${(scrTotal > 0 || partTotal > 0 || exclTotal > 0) ? `<div class="m-chip-bar"><button type="button" class="m-chip ${rf === "all" ? "active" : ""}" data-dg-rfilter="all">All (${rounds.length})</button>${scrTotal > 0 ? `<button type="button" class="m-chip ${rf === "solo" ? "active" : ""}" data-dg-rfilter="solo">Solo (${rounds.length - scrTotal})</button><button type="button" class="m-chip ${rf === "scramble" ? "active" : ""}" data-dg-rfilter="scramble">🤝 Scramble (${scrTotal})</button>` : ""}${partTotal > 0 ? `<button type="button" class="m-chip ${rf === "partial" ? "active" : ""}" data-dg-rfilter="partial">⚠ Partial (${partTotal})</button>` : ""}${exclTotal > 0 ? `<button type="button" class="m-chip ${rf === "excluded" ? "active" : ""}" data-dg-rfilter="excluded">🚫 Excluded (${exclTotal})</button>` : ""}</div>` : ""}
       ${non18Total > 0 ? `<div class="m-chip-bar"><button type="button" class="m-chip ${hf === "all" ? "active" : ""}" data-dg-hfilter="all">All Lengths</button><button type="button" class="m-chip ${hf === "18" ? "active" : ""}" data-dg-hfilter="18">18H (${h18Total})</button><button type="button" class="m-chip ${hf === "non18" ? "active" : ""}" data-dg-hfilter="non18">9H / Other (${non18Total})</button></div>` : ""}
       ${courses.length > 1 ? `<div class="m-chip-bar"><button type="button" class="m-chip ${!cf ? "active" : ""}" data-dg-cfilter="">All Courses</button>${courses.map((c) => `<button type="button" class="m-chip ${cf === c.name.toLowerCase() ? "active" : ""}" data-dg-cfilter="${esc(c.name)}">${esc(c.name)}</button>`).join("")}</div>` : ""}
       <div class="m-card">
         <div class="m-card-title"><span>🥏 Rounds (${visibleRounds.length})</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" data-open-imp="udisc">⇪ UDisc</button></div>
-        ${visibleRounds.length ? visibleRounds.slice(0, 30).map((r) => {
+        ${visibleRounds.length ? visibleRounds.map((r) => {
           const scs = scoresFor(r.id);
-          const me = scs.find((s) => s.is_me) || scs[0];
-          const sc = me ? Number(me.total_score || 0) : Number(r.score || r.total_score || 0);
+          const isPartR = _dgIsPart(r, scs);
+          const meHit = scs.find((s) => Number(s.is_me || 0) === 1) || null;
+          const shown = meHit || scs[0] || null;
+          const sc = shown ? Number(shown.total_score || 0) : Number(r.score || r.total_score || 0);
           const p = Number(r.course_par || r.par || (Number(r.holes_count || r.holes || 18) * 3));
           const d = sc - p;
           const parArr = (r.hole_pars || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
@@ -13459,10 +13476,10 @@
           return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:4px${Number(r.exclude_from_stats || 0) ? ";opacity:0.62" : ""}">
             <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" data-dg-edit-round="${r.id}">
               <div class="m-row-main">
-                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}${_dgIsRoundScramble(r, scs) ? ` <span class="m-pill blue" style="font-size:9px">${_dgFmtLabel(r.round_format)}</span>` : ""}${Number(r.exclude_from_stats || 0) ? ` <span class="m-pill amber" style="font-size:9px">🚫 Excluded</span>` : ""}${_dgCountMissingTeeShots(r) ? ` <span class="m-pill amber" style="font-size:9px">⚠ ${_dgCountMissingTeeShots(r)} no tee dist</span>` : ""}</div>
-                <div class="m-row-sub">${esc(r.date || "")} • ${r.holes_count || r.holes || 18}h${r.layout ? ` • ${esc(r.layout)}` : ""}${scs.length > 1 ? ` • ${scs.length} ${_dgIsRoundScramble(r, scs) ? "teams" : "players"}` : ""}</div>
+                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}${_dgIsRoundScramble(r, scs) ? ` <span class="m-pill blue" style="font-size:9px">${_dgFmtLabel(r.round_format)}</span>` : ""}${isPartR ? ` <span class="m-pill amber" style="font-size:9px">⚠ Partial</span>` : ""}${Number(r.exclude_from_stats || 0) ? ` <span class="m-pill amber" style="font-size:9px">🚫 Excluded</span>` : ""}${_dgCountMissingTeeShots(r) ? ` <span class="m-pill amber" style="font-size:9px">⚠ ${_dgCountMissingTeeShots(r)} no tee dist</span>` : ""}</div>
+                <div class="m-row-sub">${esc(r.date || "")} • ${r.holes_count || r.holes || 18}h${r.layout ? ` • ${esc(r.layout)}` : ""}${!meHit && shown ? ` • ${esc(shown.player_name)}` : ""}${scs.length > 1 ? ` • ${scs.length} ${_dgIsRoundScramble(r, scs) ? "teams" : "players"}` : ""}</div>
               </div>
-              <strong class="m-num ${d <= 0 ? "m-pos" : "m-neg"}">${sc} (${fmtPar(d)})</strong>
+              <strong class="m-num ${isPartR ? "" : (d <= 0 ? "m-pos" : "m-neg")}">${isPartR ? `${sc} (Partial)` : `${sc} (${fmtPar(d)})`}</strong>
             </div>
             ${scHtml}
           </div>`;

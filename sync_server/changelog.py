@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.38",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.38 — Bundle Mobile PWA v8.2.36 (Show All Rounds & Partial Filter)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.36`** paired with `Finance_manager v8.2.36`: removes the 30-round display cap on Mobile, adds **`⚠ Partial`** / **`🚫 Excluded`** filter chips, and labels partial rounds honestly across Rounds & Social Hub.",
+        ],
+    },
+    {
         "version": "6.0.37",
         "date": "2026-12-25",
         "channel": "release",
