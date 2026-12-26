@@ -16,7 +16,9 @@ const PORT = parseInt(process.env.SYNC_PORT || "8750", 10);
 const LOCAL_URL = `http://${HOST}:${PORT}`;
 const DATA_DIR = process.env.SYNC_SERVER_DATA_DIR
   ? path.resolve(process.env.SYNC_SERVER_DATA_DIR)
-  : path.join(ROOT_DIR, "data");
+  : (process.platform === "darwin" && ROOT_DIR.includes(".app/Contents/")
+      ? path.join(app.getPath("userData"), "data")
+      : path.join(ROOT_DIR, "data"));
 const CFG_FILE = path.join(DATA_DIR, "server-desktop.json");
 
 app.setName(APP_TITLE);
@@ -114,7 +116,9 @@ function findPython() {
     if (fs.existsSync(venvWinCon)) return venvWinCon;
     return "pythonw";
   }
-  if (fs.existsSync(venvPosix)) return venvPosix;
+  for (const c of [venvPosix, "/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"]) {
+    try { if (fs.existsSync(c)) return c; } catch {}
+  }
   return "python3";
 }
 
@@ -297,7 +301,18 @@ async function createWindow() {
   mainWindow.on("closed", () => { mainWindow = null; });
 }
 
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  if (process.platform === "darwin" && app.dock) {
+    try {
+      const ico = path.join(__dirname, "icon.png");
+      if (fs.existsSync(ico)) app.dock.setIcon(ico);
+    } catch {}
+  }
+  createWindow();
+});
+app.on("activate", () => {
+  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+});
 app.on("before-quit", () => {
   isQuitting = true;
   stopLocalBackend();

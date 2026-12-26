@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.16",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.16 — Native macOS Support (Apple Silicon & Intel .dmg / .zip + Electron macOS Fixes)",
+        "highlights": [
+            "**Native macOS Installers (`installers/build_macos_dmg.sh` + GitHub Actions):** Added automated CI builds producing `LifeLedger-Server-macOS-arm64.{dmg,zip}` and `LifeLedger-Server-macOS-x64.{dmg,zip}` with generated `AppIcon.icns` and ad-hoc signing.",
+            "**Electron macOS Polish (`electron/main.js`):** Added Homebrew/system `python3` detection (`/opt/homebrew/bin/python3`, `/usr/local/bin/python3`), writable `~/Library/Application Support/LifeLedger Server/data` default when launched from `/Applications`, Dock icon, and `activate` window reopen handler.",
+        ],
+    },
+    {
         "version": "6.0.15",
         "date": "2026-12-25",
         "channel": "release",
