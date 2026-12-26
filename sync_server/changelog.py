@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.57",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.57 — Sync Bundled Mobile PWA Version Label (v7.10.49)",
+        "highlights": [
+            "Synced bundled Mobile PWA version label with Finance_manager v7.10.49 (Desktop universal Simple/Basic/Advanced/Analyst differentiation across Home Apps, all 32 layouts, and every page).",
+        ],
+    },
+    {
         "version": "5.7.56",
         "date": "2026-12-25",
         "channel": "release",
