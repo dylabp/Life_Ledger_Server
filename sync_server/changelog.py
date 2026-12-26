@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.37",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.37 — Bundle Mobile PWA v8.2.35 (Honest Solo Best/Avg Comparison Math)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.35`** paired with `Finance_manager v8.2.35`: removes friend-score fallback and excludes scrambles, team rounds, partial rounds, and non-18H mixing from solo best/avg comparisons & H2H records.",
+        ],
+    },
+    {
         "version": "6.0.36",
         "date": "2026-12-25",
         "channel": "release",

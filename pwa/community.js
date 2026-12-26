@@ -363,39 +363,77 @@
     let aces = 0;
     let birdies = 0;
 
+    const _isScoreTeam = (sc) => {
+      if (!sc) return false;
+      if (Number(sc.is_team || 0) === 1 || sc.is_team === true) return true;
+      const nm = String(sc.player_name || "");
+      if (/[+&/]/.test(nm) && splitTeamNames(nm).length >= 2) return true;
+      if (Array.isArray(sc.team_members) && sc.team_members.length >= 2) return true;
+      return false;
+    };
+    const _isRoundScramble = (rd, scList) => {
+      if (!rd) return false;
+      if (Number(rd.is_scramble || 0) === 1 || rd.is_scramble === true) return true;
+      const fmt = String(rd.round_format || "singles").toLowerCase();
+      if (fmt && fmt !== "singles") return true;
+      return (scList || []).some(_isScoreTeam);
+    };
+    const _findMySolo = (scList) => {
+      const list = Array.isArray(scList) ? scList : [];
+      return list.find((s) => s && (s.is_me === 1 || s.is_me === true) && !_isScoreTeam(s))
+        || list.find((s) => s && (_norm(s.player_name) === "you" || _norm(s.player_name) === "me") && !_isScoreTeam(s))
+        || null;
+    };
+    const _isPartial = (rd, me, holes) => {
+      if (Number(rd.is_partial || 0) === 1 || rd.is_partial === true) return true;
+      if (me && (Number(me.is_partial || 0) === 1 || me.is_partial === true)) return true;
+      if (me && me.hole_scores) {
+        const played = String(me.hole_scores).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0).length;
+        if (played > 0 && played < holes) return true;
+      }
+      return false;
+    };
+
     rounds.forEach((rd) => {
       if (!rd || Number(rd.exclude_from_stats || 0)) return;
       const rid = String(rd.id || "");
       const scList = Array.isArray(rd.scores) && rd.scores.length ? rd.scores : (scoresByRound.get(rid) || []);
-      const me = scList.find((s) => s && (s.is_me === 1 || s.is_me === true || _norm(s.player_name) === "me" || _norm(s.player_name) === "you") && !String(s.player_name || "").includes("+"))
-        || scList.find((s) => s && (s.is_me === 1 || s.is_me === true))
-        || scList[0] || null;
+      const isScr = _isRoundScramble(rd, scList);
+      const me = isScr ? (scList.find((s) => s && (s.is_me === 1 || s.is_me === true)) || null) : _findMySolo(scList);
+      if (!me) return;
       const holes = Number(rd.holes_count || rd.holes || 18) || 18;
-      let par = Number(rd.total_par || rd.par || rd.course_par || 0);
-      if (!par && rd.hole_pars) {
-        par = String(rd.hole_pars).split(",").reduce((a, b) => a + (parseInt(b.trim(), 10) || 0), 0);
+      let par = 0;
+      if (rd.hole_pars) {
+        const hpVals = String(rd.hole_pars).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
+        if (hpVals.length === holes) par = hpVals.reduce((a, b) => a + b, 0);
       }
+      if (!par) par = Number(rd.course_par || rd.total_par || rd.par || 0);
       if (!par) par = holes * 3;
-      const tScore = me && Number(me.total_score) > 0 ? Number(me.total_score) : (Number(rd.score || rd.total_score || 0) || 0);
-      const diff = tScore > 0 ? (tScore - par) : null;
-      const rAces = me ? Number(me.aces || 0) : Number(rd.aces || 0);
-      const rBirdies = me ? Number(me.birdies || 0) : Number(rd.birdies || 0);
+      const isPart = _isPartial(rd, me, holes);
+      const tScore = Number(me.total_score || 0);
+      const diff = (!isPart && tScore > 0)
+        ? (me.to_par != null && me.to_par !== "" && Number.isFinite(Number(me.to_par)) ? Number(me.to_par) : (tScore - par))
+        : null;
+      const rAces = Number(me.aces || 0);
+      const rBirdies = Number(me.birdies || 0);
       const cName = String(rd.course_name || rd.course || "Unknown Course").trim();
       const cKey = _norm(cName);
-      if (!courseMap.has(cKey)) courseMap.set(cKey, { course_name: cName.slice(0, 64), rounds: 0, diff_sum: 0, diff_cnt: 0, best_diff: null, aces: 0, birdies: 0 });
-      const cm = courseMap.get(cKey);
-      cm.rounds += 1;
-      cm.aces += rAces;
-      cm.birdies += rBirdies;
-      if (diff !== null) {
-        cm.diff_sum += diff; cm.diff_cnt += 1;
-        if (cm.best_diff === null || diff < cm.best_diff) cm.best_diff = diff;
-      }
-      holesPlayed += holes;
-      aces += rAces;
-      birdies += rBirdies;
-      if (rAces > 0) {
-        recentAces.push({ date: String(rd.date || ""), course_name: cName.slice(0, 64), aces: rAces });
+      if (!isScr && !isPart && tScore > 0) {
+        if (!courseMap.has(cKey)) courseMap.set(cKey, { course_name: cName.slice(0, 64), rounds: 0, diff_sum: 0, diff_cnt: 0, best_diff: null, aces: 0, birdies: 0 });
+        const cm = courseMap.get(cKey);
+        cm.rounds += 1;
+        cm.aces += rAces;
+        cm.birdies += rBirdies;
+        if (diff !== null) {
+          cm.diff_sum += diff; cm.diff_cnt += 1;
+          if (cm.best_diff === null || diff < cm.best_diff) cm.best_diff = diff;
+        }
+        holesPlayed += holes;
+        aces += rAces;
+        birdies += rBirdies;
+        if (rAces > 0) {
+          recentAces.push({ date: String(rd.date || ""), course_name: cName.slice(0, 64), aces: rAces });
+        }
       }
       const entry = {
         date: String(rd.date || ""),
@@ -405,6 +443,8 @@
         par,
         total_score: tScore,
         diff,
+        is_scramble: isScr,
+        is_partial: isPart,
         aces: rAces,
         birdies: rBirdies,
       };
@@ -425,9 +465,10 @@
       birdies: c.birdies,
     })).sort((a, b) => b.rounds - a.rounds);
 
-    const std18 = normalized.filter((r) => r.holes_count === 18);
-    const non18 = normalized.filter((r) => r.holes_count !== 18);
-    const basis = std18.length ? std18 : normalized;
+    const validSolo = normalized.filter((r) => !r.is_scramble && !r.is_partial && r.total_score > 0 && r.diff !== null);
+    const std18 = validSolo.filter((r) => r.holes_count === 18);
+    const non18 = validSolo.filter((r) => r.holes_count !== 18);
+    const basis = std18.length ? std18 : validSolo;
     let bTotSc = 0, bTotDf = 0, bScCnt = 0, bDfCnt = 0, bBestSc = null, bBestDf = null;
     basis.forEach((r) => {
       if (r.total_score > 0) {
@@ -605,7 +646,7 @@
     const avgByCourse = (arr) => {
       const m = new Map();
       arr.forEach((rd) => {
-        if (!rd || !rd.course_name || rd.diff == null) return;
+        if (!rd || !rd.course_name || rd.diff == null || rd.is_scramble || rd.is_partial) return;
         const k = _norm(rd.course_name);
         if (!m.has(k)) m.set(k, { name: rd.course_name, sum: 0, cnt: 0, best: rd.diff });
         const e = m.get(k);

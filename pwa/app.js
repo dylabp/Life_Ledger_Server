@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.34";
+  const PWA_VERSION = "8.2.35";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -12956,11 +12956,16 @@
         const solo = [];
         rds.forEach((r) => {
           const scs = scoresFor(r.id);
+          if (_dgIsRoundScramble(r, scs)) return;
           const me = findMySolo(scs);
           if (!me) return;
-          const sc = Number(me.total_score || 0);
-          const p = Number(r.course_par || r.par || (Number(r.holes_count || r.holes || 18) * 3));
           const hc = Number(r.holes_count || r.holes || 18);
+          if (me.hole_scores) {
+            const played = String(me.hole_scores).split(",").map((v) => parseInt(v.trim(), 10)).filter((n) => n > 0).length;
+            if (played > 0 && played < hc) return;
+          }
+          const sc = Number(me.total_score || 0);
+          const p = Number(r.course_par || r.par || (hc * 3));
           if (sc > 0) solo.push({ sc, df: sc - p, hc });
         });
         const solo18 = solo.filter((x) => x.hc === 18);
@@ -13020,11 +13025,18 @@
         const rds = rounds.filter((r) => !Number(r.exclude_from_stats || 0) && scoresFor(r.id).some((sc) => norm(sc.player_name) === k));
         let wins = 0, losses = 0, ties = 0, sumDiff = 0, cnt = 0;
         rds.forEach((r) => {
+          if (Number(r.is_partial || 0)) return;
           const scs = scoresFor(r.id);
-          const them = scs.find((sc) => norm(sc.player_name) === k);
-          const me = scs.find((sc) => sc.is_me);
-          const p = Number(r.course_par || r.par || (Number(r.holes_count || r.holes || 18) * 3));
+          if (_dgIsRoundScramble(r, scs)) return;
+          const them = scs.find((sc) => !Number(sc.is_team || 0) && norm(sc.player_name) === k);
+          const me = scs.find((sc) => Number(sc.is_me || 0) === 1 && !Number(sc.is_team || 0));
+          const hc = Number(r.holes_count || r.holes || 18);
+          const p = Number(r.course_par || r.par || (hc * 3));
           if (!them) return;
+          if (them.hole_scores) {
+            const played = String(them.hole_scores).split(",").map((v) => parseInt(v.trim(), 10)).filter((n) => n > 0).length;
+            if (played > 0 && played < hc) return;
+          }
           const tSc = Number(them.total_score || 0);
           if (tSc > 0) { cnt++; sumDiff += (tSc - p); }
           if (me && norm(me.player_name) !== k && Number(me.total_score) > 0 && tSc > 0) {
