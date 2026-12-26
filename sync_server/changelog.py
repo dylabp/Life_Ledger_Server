@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.42",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.42 — Sync Bundled Mobile PWA Version Label (v7.10.34)",
+        "highlights": [
+            "Synced bundled Mobile PWA version label with Finance_manager v7.10.34 (Desktop always-visible Satellite Map buttons & inline Round Shot Route Map).",
+        ],
+    },
+    {
         "version": "5.7.41",
         "date": "2026-12-25",
         "channel": "release",
