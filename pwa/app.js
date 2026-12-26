@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.37";
+  const PWA_VERSION = "7.10.38";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -13259,129 +13259,131 @@
         </div>
         <div id="m-settings-search-results">${renderSearchRes()}</div>
         <div id="m-settings-default-lists" style="${sq ? "display:none" : ""}">
-        <div class="m-card m-card-hero" style="gap:9px">
-          <div class="m-card-title">
-            <span>✨ Your Setup</span>
-            <button type="button" class="m-pill neutral" id="btn-settings-quick-mode" style="border:none;cursor:pointer">${curTm === "Dark" ? "☀ Switch to Light" : "☾ Switch to Dark"}</button>
+        <div class="m-card m-settings-hero-slim">
+          <div class="m-settings-hero-info">
+            <div class="m-settings-hero-title">Quick Setup</div>
+            <div class="m-settings-hero-sub">${esc(curPreset.label)} • ${esc(getMobileThemeLabel(state.theme))} (${curTm}) • ${state.mode[0].toUpperCase() + state.mode.slice(1)}</div>
           </div>
-          <div class="m-muted" style="font-size:12px">${esc(curPreset.label)} • ${esc(getMobileThemeLabel(state.theme))} (${curTm}) • ${state.mode[0].toUpperCase() + state.mode.slice(1)} • ${esc(curHh)}</div>
-          <button type="button" class="m-btn primary sm" id="btn-redo-iface-setup">🧙 Full Setup Wizard (keeps all data)</button>
+          <div class="m-settings-hero-actions">
+            <button type="button" class="m-pill neutral" id="btn-settings-quick-mode" style="border:none;cursor:pointer">${curTm === "Dark" ? "☀ Light" : "☾ Dark"}</button>
+            <button type="button" class="m-btn primary sm" id="btn-redo-iface-setup">Wizard</button>
+          </div>
         </div>
 
-        <div class="m-an-subhdr" style="margin:8px 4px 4px">Personalization &amp; Layout</div>
+        <div class="m-an-subhdr m-set-hdr">Personalization</div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="appearance">
             <span class="m-menu-ico">🎨</span>
-            <span class="m-menu-main"><div class="m-menu-title">Appearance &amp; Themes</div><div class="m-menu-sub">${esc(getMobileThemeLabel(state.theme))} (${curTm}) • ${THEMES.length} themes, layouts &amp; styles</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Appearance &amp; Themes</div><div class="m-menu-sub">${esc(getMobileThemeLabel(state.theme))} • ${THEMES.length} themes &amp; styles</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="focus">
             <span class="m-menu-ico">📐</span>
-            <span class="m-menu-main"><div class="m-menu-title">Layouts, Sidebars &amp; Bottom Tabs</div><div class="m-menu-sub">${esc(curPreset.label)} • Pick tabs &amp; hide sections</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Layouts &amp; Bottom Tabs</div><div class="m-menu-sub">${esc(curPreset.label)} • Bar &amp; navigation</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="regional">
             <span class="m-menu-ico">🌍</span>
-            <span class="m-menu-main"><div class="m-menu-title">Region, Units &amp; Setup Studio</div><div class="m-menu-sub">Locale, units &amp; per-section layout/colors</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Region, Units &amp; Setup Studio</div><div class="m-menu-sub">Locale, units &amp; section styles</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
 
-        <div class="m-an-subhdr" style="margin:10px 4px 4px">Features &amp; Modules</div>
+        <div class="m-an-subhdr m-set-hdr">Modules</div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" id="btn-more-dis-tabs">
             <span class="m-menu-ico">🚫</span>
-            <span class="m-menu-main"><div class="m-menu-title">Show / Hide Entire Tabs</div><div class="m-menu-sub">Disable any tab or subtab you don't use${getDisabledTabs().size ? ` • ${getDisabledTabs().size} hidden` : ""}</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Show / Hide Tabs</div><div class="m-menu-sub">${getDisabledTabs().size ? `${getDisabledTabs().size} tab(s) hidden` : "Toggle any tab or subtab"}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="features">
             <span class="m-menu-ico">🧩</span>
-            <span class="m-menu-main"><div class="m-menu-title">Features &amp; Modules</div><div class="m-menu-sub">Cycle Tracker, Smart Detectors, Quick-Pay, Gig Work${enabledFeatCount ? ` • ${enabledFeatCount} active` : ""}</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Features &amp; Modules</div><div class="m-menu-sub">Cycle, detectors, quick-pay &amp; gig${enabledFeatCount ? ` • ${enabledFeatCount} on` : ""}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
 
-        <div class="m-an-subhdr" style="margin:10px 4px 4px">Privacy</div>
+        <div class="m-an-subhdr m-set-hdr">Privacy</div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="privacy">
             <span class="m-menu-ico">🕵️</span>
-            <span class="m-menu-main"><div class="m-menu-title">Privacy Center</div><div class="m-menu-sub">Profile visibility, mask, lock-screen pings, mail cache &amp; telemetry</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Privacy Center</div><div class="m-menu-sub">Visibility, mask, alerts &amp; telemetry</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
 
-        <div class="m-an-subhdr" style="margin:10px 4px 4px">Connections &amp; Sync</div>
+        <div class="m-an-subhdr m-set-hdr">Connections &amp; Sync</div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="account">
             <span class="m-menu-ico">🔒</span>
-            <span class="m-menu-main"><div class="m-menu-title">Account, Sync &amp; Security</div><div class="m-menu-sub">Sign-in, Face ID, 2FA, recovery &amp; backup</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Account, Sync &amp; Security</div><div class="m-menu-sub">Sign-in, Face ID, 2FA &amp; backups</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="bank_sync">
             <span class="m-menu-ico">🏦</span>
-            <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Free • Plaid)</div><div class="m-menu-sub">$0/mo Plaid Trial Plan • Connect banks &amp; loan matcher</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Plaid)</div><div class="m-menu-sub">Connect banks &amp; auto-import</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" id="btn-more-joint">
             <span class="m-menu-ico">👥</span>
-            <span class="m-menu-main"><div class="m-menu-title">Household &amp; Shared</div><div class="m-menu-sub">${esc(curHh)} • Local members or linked online accounts</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Household &amp; Shared</div><div class="m-menu-sub">${esc(curHh)} • Local or linked members</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="shortcuts">
             <span class="m-menu-ico">⚡</span>
-            <span class="m-menu-main"><div class="m-menu-title">iPhone Shortcuts &amp; Apple Health</div><div class="m-menu-sub">Health, Apple Pay, Siri, Shifts &amp; export.xml</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Shortcuts &amp; Apple Health</div><div class="m-menu-sub">Health, Apple Pay, Siri &amp; XML</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
 
-        <div class="m-an-subhdr" style="margin:10px 4px 4px">Notifications &amp; Data</div>
+        <div class="m-an-subhdr m-set-hdr">Notifications &amp; Data</div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="checkin_notif">
             <span class="m-menu-ico">🔔</span>
-            <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Notifications</div><div class="m-menu-sub">Focus Lv ${getFocusLevel()} (${esc(getFocusLevelCfg().label)}) • Schedule &amp; alarms</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Alerts</div><div class="m-menu-sub">Focus Lv ${getFocusLevel()} • ${esc(getFocusLevelCfg().label)}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" id="btn-open-mydata">
             <span class="m-menu-ico">💽</span>
-            <span class="m-menu-main"><div class="m-menu-title">My Data &amp; Storage</div><div class="m-menu-sub">Breakdown, cache locations, backups &amp; quota</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">My Data &amp; Storage</div><div class="m-menu-sub">Space breakdown, cache &amp; quota</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
 
-        <div class="m-an-subhdr" style="margin:10px 4px 4px">Advanced &amp; Developer</div>
+        <div class="m-an-subhdr m-set-hdr">Advanced &amp; Dev</div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="more_settings">
             <span class="m-menu-ico">🛠️</span>
-            <span class="m-menu-main"><div class="m-menu-title">Advanced Settings</div><div class="m-menu-sub">App behavior, defaults, sample data &amp; reset tools</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Advanced Settings</div><div class="m-menu-sub">Behavior, defaults &amp; reset tools</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="dev_settings">
             <span class="m-menu-ico">🧑‍💻</span>
-            <span class="m-menu-main"><div class="m-menu-title">Developer Settings</div><div class="m-menu-sub">Fresh Simulator, Force Wrapped, raw tools${isServerAdmin() ? " & Server Admin" : ""}</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Developer Settings</div><div class="m-menu-sub">Simulator, Wrapped &amp; raw tools${isServerAdmin() ? " • Admin" : ""}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
 
-        <div class="m-an-subhdr" style="margin:10px 4px 4px">Support &amp; Info</div>
+        <div class="m-an-subhdr m-set-hdr">Support</div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="updates">
             <span class="m-menu-ico">🔄</span>
-            <span class="m-menu-main"><div class="m-menu-title">Updates &amp; Version</div><div class="m-menu-sub">v${esc(PWA_VERSION)}${state.updateAvailable ? " • Update available!" : " • Check Server & GitHub"}</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Updates &amp; Version</div><div class="m-menu-sub">v${esc(PWA_VERSION)}${state.updateAvailable ? " • Update available" : " • Up to date"}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="help">
             <span class="m-menu-ico">❓</span>
-            <span class="m-menu-main"><div class="m-menu-title">Help &amp; Import Guides</div><div class="m-menu-sub">CSVs, app passwords, push alerts &amp; FAQ</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Help &amp; Guides</div><div class="m-menu-sub">CSVs, app passwords &amp; FAQ</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="bug_reporter">
             <span class="m-menu-ico">🐛</span>
-            <span class="m-menu-main"><div class="m-menu-title">Bug Reporter</div><div class="m-menu-sub">Personal issue log, corner button &amp; telemetry</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Bug Reporter</div><div class="m-menu-sub">Issue log &amp; optional telemetry</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="about">
             <span class="m-menu-ico">ℹ</span>
-            <span class="m-menu-main"><div class="m-menu-title">About &amp; Full Feature List</div><div class="m-menu-sub">Version, architecture, security &amp; all features</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">About LifeLedger</div><div class="m-menu-sub">Architecture, security &amp; features</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
@@ -14616,7 +14618,7 @@
           </div>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_nav_lbl" ${readPref("hide_nav_lbl", "0") === "1" ? "checked" : ""} /><span>Icon-only bottom navigation bar</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_fab" ${readPref("hide_fab", "0") === "1" ? "checked" : ""} /><span>Hide floating + quick-add button</span></label>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-adv-fw-auto" ${getMobileSetting("wizard_auto_prompt_enabled", "1") !== "0" ? "checked" : ""} /><span>Auto-prompt Guided Setup on first visit to each feature</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-adv-fw-auto" ${getMobileSetting("wizard_auto_prompt_enabled", "0") === "1" ? "checked" : ""} /><span>Show Guided Setup prompts &amp; banners on mobile tabs</span></label>
           <div class="m-btn-row" style="margin-top:4px">
             <button type="button" class="m-btn sm" id="btn-m-adv-fw-mark">✓ Mark All Seen</button>
             <button type="button" class="m-btn sm" id="btn-m-adv-fw-reset">↻ Reset Walkthroughs</button>
@@ -14670,7 +14672,7 @@
           <div class="m-card-title"><span>🧭 Full Guided Setup Studio</span><span class="m-pill green">${doneCnt}/${ws.length} ready</span></div>
           <div class="m-muted" style="font-size:12px">Interactive 6-step walkthrough: choose your sections, region &amp; units, global look &amp; focus level, reminders, and per-section layouts &amp; colors. <strong>Never overwrites existing data.</strong></div>
           <button type="button" class="m-btn primary" id="btn-m-launch-studio">✨ Launch Full Setup Tour</button>
-          <label class="m-toggle-row" style="padding:2px 0;min-height:auto;font-size:12px"><input type="checkbox" class="m-row-check" id="chk-m-fw-autoprompt" ${getMobileSetting("wizard_auto_prompt_enabled", "1") !== "0" ? "checked" : ""} /><span>Auto-prompt walkthrough on first visit to each feature</span></label>
+          <label class="m-toggle-row" style="padding:2px 0;min-height:auto;font-size:12px"><input type="checkbox" class="m-row-check" id="chk-m-fw-autoprompt" ${getMobileSetting("wizard_auto_prompt_enabled", "0") === "1" ? "checked" : ""} /><span>Show Guided Setup prompts &amp; banners on tabs</span></label>
           <div class="m-btn-row">
             <button type="button" class="m-btn sm" id="btn-m-fw-mark-all">✓ Mark All Seen</button>
             <button type="button" class="m-btn sm" id="btn-m-fw-reset-all">↻ Reset Walkthroughs</button>
@@ -15066,7 +15068,7 @@
 
     // Root More tab — Desktop-parity categorized hub with instant search, List/Grid toggle & collapsible zones
     const moreView = readPref("more_view", "list") === "grid" ? "grid" : "list";
-    const openZones = new Set(readJsonPref("more_open_zones", ["daily", "money", "tools"]) || []);
+    const openZones = new Set(readJsonPref("more_open_zones", ["daily"]) || []);
     const showJoint = sFlag("feature_joint_enabled") !== "false";
     const angerOn = isDevAngerEnabled();
     const hunterOn = isDevHunterEnabled();
@@ -17037,7 +17039,8 @@
       const backBar = needsBackBar ? `<button type="button" class="m-sub-back" id="btn-page-back">${backLabel}</button>` : "";
       const fwId = getActiveMobileWizardId(t);
       const FW = window.LifeLedgerFeatureWizards;
-      const fwBanner = (fwId && FW && !FW.isDone(fwId, getMobileSetting)) ? FW.renderBannerHtml(fwId, { isMobile: true }) : "";
+      const fwPromptsOn = getMobileSetting("wizard_auto_prompt_enabled", "0") === "1";
+      const fwBanner = (fwPromptsOn && fwId && FW && !FW.isDone(fwId, getMobileSetting)) ? FW.renderBannerHtml(fwId, { isMobile: true }) : "";
       let mainSecAttrs = "";
       if (fwId && FW) {
         const sk = FW.secKeys(fwId);
@@ -17050,7 +17053,7 @@
       }
       root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main"${mainSecAttrs}>${backBar}${fwBanner}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       bindAppEvents();
-      if (fwId && FW && !FW.isDone(fwId, getMobileSetting) && getMobileSetting("wizard_auto_prompt_enabled", "1") !== "0" && t !== "more" && t !== "today" && t !== "divisions" && t !== "everything" && t !== "data" && !_mFwAutoSeenThisSession.has(fwId)) {
+      if (fwPromptsOn && fwId && FW && !FW.isDone(fwId, getMobileSetting) && t !== "more" && t !== "today" && t !== "divisions" && t !== "everything" && t !== "data" && !_mFwAutoSeenThisSession.has(fwId)) {
         const sheetEl = document.querySelector("#m-modal-host .m-sheet");
         const sheetOpen = Boolean(sheetEl);
         if (!sheetOpen) {
@@ -18426,7 +18429,7 @@
     document.addEventListener("toggle", (e) => {
       const det = e.target;
       if (det && det.dataset && det.dataset.moreZoneDet) {
-        const cur = new Set(readJsonPref("more_open_zones", ["daily", "money", "tools"]) || []);
+        const cur = new Set(readJsonPref("more_open_zones", ["daily"]) || []);
         if (det.open) cur.add(det.dataset.moreZoneDet);
         else cur.delete(det.dataset.moreZoneDet);
         saveJsonPref("more_open_zones", [...cur]);

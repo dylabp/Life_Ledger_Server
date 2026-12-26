@@ -946,13 +946,11 @@
     if (!w) return "";
     if (isMobile) {
       return `
-        <div class="m-card m-fw-banner">
-          <div class="m-card-title"><span>${esc(w.icon)} Set Up ${esc(w.title)}</span><span class="m-pill blue">${w.steps.length}-step</span></div>
-          <div class="m-muted" style="font-size:12px;line-height:1.4">${esc(blankHint || w.subtitle)}</div>
-          <div class="m-muted" style="font-size:11px;color:var(--green,#00c805)">✓ Never overwrites or deletes your existing data.</div>
-          <div class="m-btn-row">
-            <button type="button" class="m-btn primary sm" data-fw-open="${esc(w.id)}">✨ Guided Setup</button>
-            <button type="button" class="m-btn sm" data-fw-skip="${esc(w.id)}">Don't Ask Again</button>
+        <div class="m-fw-banner" role="note">
+          <span class="m-fw-banner-txt">${esc(w.icon)} Set up <strong>${esc(w.title)}</strong></span>
+          <div class="m-fw-banner-acts">
+            <button type="button" class="m-fw-banner-go" data-fw-open="${esc(w.id)}">Setup</button>
+            <button type="button" class="m-fw-banner-x" data-fw-skip="${esc(w.id)}" aria-label="Dismiss setup banner">×</button>
           </div>
         </div>
       `;
