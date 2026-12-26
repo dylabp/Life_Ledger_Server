@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.50",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v5.7.50 — Zero-Knowledge Server Shrink Guard + Mobile PWA v7.10.42",
+        "highlights": [
+            "**Zero-Knowledge Shrink Overwrite Protection (`POST /sync/v1/blobs`):** Checks encrypted blob `size_bytes` without inspecting any plaintext. If `cur_rev >= 1`, `cur_size > 8 KB`, and an incoming push is under `25%` of the latest blob's size (without `X-LifeLedger-Allow-Shrink: 1`), the server blocks the overwrite with HTTP `409` (`code: 'shrink_blocked'`) and logs `blob_shrink_blocked` so opening `/m/` on a fresh desktop/browser cannot accidentally wipe real synced data.",
+            "**Bundled Mobile PWA v7.10.42:** Awaits initial server pull on fresh login/unlock, blocks unpulled pushes, detects client-side blank/shrink overwrites, and displays a clear Sync Protected banner with Retry Pull.",
+        ],
+    },
+    {
         "version": "5.7.49",
         "date": "2026-12-25",
         "channel": "release",

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.41";
+  const PWA_VERSION = "7.10.42";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -680,6 +680,8 @@
     auth: null,
     snapshot: null,
     localRev: 0,
+    hasPulledFromServer: false,
+    initialPullError: "",
     dirty: false,
     syncBusy: false,
     syncState: "idle",
@@ -1581,12 +1583,16 @@
       const res = await api("/sync/v1/blobs/latest");
       if (!res.exists || !res.blob) {
         state.localRev = 0;
+        state.hasPulledFromServer = true;
+        state.initialPullError = "";
         state.syncState = "ok";
         state.syncMsg = "Connected — no desktop snapshot yet.";
         return false;
       }
       const remoteRev = Number(res.latest_rev || res.blob.rev || 0);
       if (!force && !state.dirty && state.snapshot && remoteRev === state.localRev) {
+        state.hasPulledFromServer = true;
+        state.initialPullError = "";
         state.auth.last_sync_at = new Date().toISOString();
         await Store.setAuth(state.auth);
         state.syncState = "ok";
@@ -1627,6 +1633,8 @@
           if (typeof applyAppearancePrefs === "function") applyAppearancePrefs();
         }
         state.localRev = remoteRev;
+        state.hasPulledFromServer = true;
+        state.initialPullError = "";
         await saveEncryptedLocalSnapshot();
         pushSyncChangeLog({ remoteRev, localRev: prevLocalRev, action: "auto_merged", summary: m.summary, overrides: m.importantOverrides });
         let pushed = true;
@@ -1660,6 +1668,8 @@
         try { const rb = _getMobileSnapSetting(dec, "plaid_e2ee_bundle"); if (rb) mergeMobilePlaidSyncBundle(JSON.parse(rb)); } catch {}
       }
       state.localRev = remoteRev;
+      state.hasPulledFromServer = true;
+      state.initialPullError = "";
       state.dirty = false;
       await clearPendingOps();
       state.auth.last_rev = remoteRev;
@@ -1672,9 +1682,13 @@
       return true;
     } catch (err) {
       if (err.status === 401) { await handleRevokedSession(); return false; }
+      const isFreshUnpulled = !state.hasPulledFromServer && state.localRev === 0;
+      if (isFreshUnpulled && navigator.onLine) {
+        state.initialPullError = err.message || "Could not decrypt or fetch latest server snapshot.";
+      }
       state.syncState = navigator.onLine ? "err" : "offline";
       state.syncMsg = navigator.onLine ? err.message : "Offline — using encrypted local copy.";
-      if (!silent && navigator.onLine) toast(err.message, true);
+      if ((!silent || isFreshUnpulled) && navigator.onLine) toast(state.syncMsg, true);
       return false;
     } finally {
       state.syncBusy = false;
@@ -1783,26 +1797,45 @@
   async function pushLocalToServer({ overwrite = false, silent = false, allowBlankOverwrite = false } = {}) {
     if (state.simMode) { if (!silent) toast("Fresh Sim active — real cloud push paused."); return false; }
     if (!state.auth || !state.auth.token || !Crypto.isUnlocked() || !state.snapshot) return false;
-    // SAFETY GUARD: Never overwrite a populated server snapshot with a blank mobile snapshot!
-    if (!allowBlankOverwrite && _countMobileUserRows(state.snapshot) === 0) {
-      try {
-        const chk = await api("/sync/v1/blobs/latest");
-        if (chk && chk.exists && chk.blob && Number(chk.latest_rev || 0) > 0) {
-          let rRows = 0;
-          try {
-            const dec = await Crypto.decryptBlob(chk.blob, { user_id: state.auth.user_id, blob_type: "snapshot", key_epoch: chk.blob.key_epoch });
-            rRows = _countMobileUserRows(dec);
-          } catch {
-            rRows = Number(chk.blob.size_bytes || 0) > 2048 ? 1 : 0;
+    // SAFETY GUARD 1: On a fresh browser/device (no local rev, never pulled yet), NEVER push before pulling first!
+    if (!allowBlankOverwrite && !state.hasPulledFromServer && state.localRev === 0) {
+      state.syncState = "err";
+      state.syncMsg = "Blocked push until latest server snapshot is pulled.";
+      if (!silent) toast("⛔ Pull your latest server data before saving from a fresh browser!", true);
+      return false;
+    }
+    // SAFETY GUARD 2: Never overwrite a populated server snapshot with a blank or drastically shrunken snapshot!
+    if (!allowBlankOverwrite) {
+      const localRows = _countMobileUserRows(state.snapshot);
+      if (localRows === 0 || state.localRev === 0 || !state.hasPulledFromServer) {
+        try {
+          const chk = await api("/sync/v1/blobs/latest");
+          if (chk && chk.exists && chk.blob && Number(chk.latest_rev || 0) > 0) {
+            let rRows = 0;
+            try {
+              const dec = await Crypto.decryptBlob(chk.blob, { user_id: state.auth.user_id, blob_type: "snapshot", key_epoch: chk.blob.key_epoch });
+              rRows = _countMobileUserRows(dec);
+            } catch {
+              rRows = Number(chk.blob.size_bytes || 0) > 2048 ? 10 : 0;
+            }
+            const isShrink = rRows >= 10 && localRows < Math.max(3, Math.floor(rRows * 0.25));
+            if ((localRows === 0 && rRows > 0) || isShrink) {
+              state.syncState = "err";
+              state.initialPullError = `Blocked overwriting server r${chk.latest_rev} (${rRows}+ records) with ${localRows} local record(s).`;
+              state.syncMsg = state.initialPullError;
+              if (!silent) toast("⛔ Blocked shrinking/blank overwrite — tap Retry Pull or Restore Revision!", true);
+              return false;
+            }
           }
-          if (rRows > 0) {
+        } catch (chkErr) {
+          if (localRows === 0) {
             state.syncState = "err";
-            state.syncMsg = `Blocked blank overwrite (server r${chk.latest_rev} has ${rRows}+ records).`;
-            if (!silent) toast("⛔ Blocked blank overwrite — use Force Pull or Restore Revision!", true);
+            state.syncMsg = "Could not verify server snapshot before pushing blank data.";
+            if (!silent) toast("⛔ Could not verify server state — push blocked for safety.", true);
             return false;
           }
         }
-      } catch {}
+      }
     }
     state.syncBusy = true;
     state.syncState = "busy";
@@ -1824,8 +1857,10 @@
         }
       }
       const enc = await Crypto.encryptBlob(state.snapshot, { user_id: state.auth.user_id, blob_type: "snapshot", rev: nextRev });
+      const blobHeaders = allowBlankOverwrite ? { "X-LifeLedger-Allow-Shrink": "1" } : {};
       const res = await api("/sync/v1/blobs", {
         method: "POST",
+        headers: blobHeaders,
         body: JSON.stringify({
           base_rev: baseRev,
           key_epoch: enc.key_epoch,
@@ -1872,7 +1907,15 @@
         return false;
       }
       if (err.status === 409) {
-        const remoteRev = Number((err.data && err.data.latest_rev) || 0);
+        const d409 = (err.data && typeof err.data === "object") ? err.data : {};
+        if (d409.code === "shrink_blocked") {
+          state.syncState = "err";
+          state.initialPullError = `Server blocked overwriting r${d409.latest_rev} with a much smaller snapshot. Your cloud data is safe.`;
+          state.syncMsg = state.initialPullError;
+          if (!silent) toast("⛔ Server blocked shrinking overwrite — tap Retry Pull!", true);
+          return false;
+        }
+        const remoteRev = Number(d409.latest_rev || 0);
         // Attempt smart auto-merge before bothering the user!
         state.syncBusy = false;
         const mergedOk = await pullLatestFromServer({ force: false, silent });
@@ -8345,6 +8388,9 @@
           <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11px;flex-shrink:0" id="btn-srv-notif-dismiss" aria-label="Dismiss">×</button>
         </div>`
       : "";
+    const pullErrBanner = (state.initialPullError && state.connState === "online")
+      ? `<div class="m-banner err" style="margin:0 16px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="min-width:0"><strong>🛡 Sync Protected:</strong> ${esc(state.initialPullError)} Your server data was <strong>not</strong> overwritten.</div><button type="button" class="m-btn sm" style="min-height:30px;padding:3px 10px;font-size:11.5px;flex-shrink:0" id="btn-banner-retry-pull">Retry Pull</button></div>`
+      : "";
     const curLay = readPref("app_layout", "home_hub");
     const isDrawerL = curLay === "drawer_left" || curLay === "zen_focus";
     const isDrawerR = curLay === "drawer_right";
@@ -8368,6 +8414,7 @@
         </div>
       </header>
       ${connBanner}
+      ${pullErrBanner}
       ${srvNotifHtml}
     `;
   }
@@ -19017,6 +19064,10 @@
           if (keepLogin) await Store.setDeviceKey(Crypto.getRuntimeKey());
           else await Store.clearDeviceKey();
           await loadEncryptedLocalSnapshot();
+          if (!state.snapshot && state.localRev === 0 && navigator.onLine) {
+            await pullLatestFromServer({ silent: false }).catch(() => {});
+            state.screen = "app"; render(); fetchDevices(); return;
+          }
           state.screen = "app";
           render();
           await pullLatestFromServer({ silent: true });
@@ -19094,6 +19145,10 @@
         else await Store.clearDeviceKey();
         if (state.newRecoveryKey) { render(); return; }
         await loadEncryptedLocalSnapshot();
+        if (!state.snapshot && state.localRev === 0 && navigator.onLine) {
+          await pullLatestFromServer({ silent: false }).catch(() => {});
+          state.screen = "app"; render(); fetchDevices(); return;
+        }
         state.screen = "app"; render();
         await pullLatestFromServer({ silent: true }); fetchDevices();
       } catch (err) {
@@ -19173,6 +19228,8 @@
     if (hdrOpts) hdrOpts.onclick = openSectionOptionsSheet;
     const bannerRetry = document.getElementById("btn-banner-retry");
     if (bannerRetry) bannerRetry.onclick = async () => { await fetchHealth(); if (state.connState === "online") await syncNow(); render(); };
+    const bannerRetryPull = document.getElementById("btn-banner-retry-pull");
+    if (bannerRetryPull) bannerRetryPull.onclick = async () => { state.initialPullError = ""; await pullLatestFromServer({ force: true }); render(); };
     const srvNotifDis = document.getElementById("btn-srv-notif-dismiss");
     if (srvNotifDis) srvNotifDis.onclick = () => { if (state.srvNotifBanner) markSrvNotifSeen(state.srvNotifBanner.id); state.srvNotifBanner = null; render(); };
     const openMyData = document.getElementById("btn-open-mydata");
@@ -20065,6 +20122,9 @@
         if (keyHandle && keyHandle.dek && Crypto.restoreRuntimeKey(keyHandle)) {
           await loadEncryptedLocalSnapshot();
           if (hasBioScope("whole_app") && !state.bioUnlocked) { state.screen = "bio"; render(); return; }
+          if (!state.snapshot && state.localRev === 0 && navigator.onLine) {
+            await pullLatestFromServer({ silent: false }).catch(() => {});
+          }
           const prefDefTab = readPref("default_tab", "");
           if (prefDefTab && !isTabDisabled(prefDefTab)) state.tab = prefDefTab;
           try {

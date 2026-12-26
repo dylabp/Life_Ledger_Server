@@ -2344,13 +2344,39 @@ def make_handler(
 
                     conn.execute("BEGIN IMMEDIATE")
                     try:
-                        cur_rev = int(conn.execute("SELECT COALESCE(MAX(rev), 0) FROM sync_blobs WHERE user_id = ?", (sess["user_id"],)).fetchone()[0])
+                        cur_row = conn.execute(
+                            "SELECT COALESCE(MAX(rev), 0) AS r, COALESCE((SELECT size_bytes FROM sync_blobs WHERE user_id = ? ORDER BY rev DESC LIMIT 1), 0) AS sz FROM sync_blobs WHERE user_id = ?",
+                            (sess["user_id"], sess["user_id"]),
+                        ).fetchone()
+                        cur_rev = int(cur_row["r"] or 0)
+                        cur_size = int(cur_row["sz"] or 0)
                         if base_rev != cur_rev:
                             conn.execute("ROLLBACK")
                             self._send_error(
                                 f"Revision conflict: expected base_rev={cur_rev}, got {base_rev}.",
                                 409,
                                 {"latest_rev": cur_rev, "expected_base_rev": base_rev},
+                            )
+                            return
+                        allow_shrink = (self.headers.get("X-LifeLedger-Allow-Shrink") or "").strip() == "1"
+                        if cur_rev >= 1 and cur_size > 8192 and (size_bytes * 4) < cur_size and not allow_shrink:
+                            store.log_event(
+                                conn,
+                                "blob_shrink_blocked",
+                                sess["user_id"],
+                                sess["user_id"],
+                                f"r{cur_rev} ({cur_size}B) vs attempted ({size_bytes}B)",
+                            )
+                            conn.execute("COMMIT")
+                            self._send_error(
+                                f"Blocked overwriting server r{cur_rev} ({cur_size}B) with a drastically smaller snapshot ({size_bytes}B). Pull the latest revision first.",
+                                409,
+                                {
+                                    "code": "shrink_blocked",
+                                    "latest_rev": cur_rev,
+                                    "latest_size_bytes": cur_size,
+                                    "attempted_bytes": size_bytes,
+                                },
                             )
                             return
                         used = store.get_user_storage_bytes(conn, sess["user_id"])
