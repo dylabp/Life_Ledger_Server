@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.18",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.18 — Bundle Mobile PWA v8.2.16 (Home Hub Edit Mode, Drag Reorder & Icon Personalization)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.16`** paired with `Finance_manager v8.2.16`: adds iOS-style **Edit Mode** on the Home Hub with touch drag-and-drop reordering, top-right red `×` hide badges, **`+ Hidden`** restore sheet, and **`🎨 Personalize`** (custom name, emoji/photo icon, and tile color).",
+        ],
+    },
+    {
         "version": "6.0.17",
         "date": "2026-12-25",
         "channel": "release",

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.15";
+  const PWA_VERSION = "8.2.16";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -818,6 +818,7 @@
     focus: FOCUS_PRESETS[readPref("focus", "daily")] ? readPref("focus", "daily") : "daily",
     mode: MODE_LIST.includes(readPref("mode", "basic")) ? readPref("mode", "basic") : "basic",
     tab: readPref("app_layout", "home_hub") === "home_hub" ? "hub" : "today",
+    hubEditMode: false,
     authMode: "login",
     regVaultMode: "two_password",
     authMsg: "",
@@ -17790,9 +17791,45 @@
     return base.filter(([k]) => k === "more" || k === "today" || !isTabDisabled(k));
   }
 
-  function renderHomeHubTab() {
-    const net = computeNetSummary();
-    const tiles = getHubQuickLinks();
+  const M_HUB_QUICK_EMOJIS = [
+    "✦", "🏠", "☀️", "🌙", "⭐", "🔥", "⚡", "✨",
+    "💵", "💰", "💳", "🏦", "📈", "📊", "🎯", "🛒",
+    "📅", "🗓️", "📝", "☑", "🔁", "✉️", "🔔", "🔑",
+    "🏃", "🥏", "💪", "🧘", "❤️", "💊", "🥗", "🌸",
+    "🎓", "📚", "💼", "🚗", "🛠️", "🗄️", "📂", "🎨",
+    "🤖", "🛰️", "🛡️", "👥", "⚙️", "❓", "🎮", "🎵",
+  ];
+  const M_HUB_COLOR_SWATCHES = [
+    "#00c805", "#10b981", "#0ea5e9", "#3b82f6", "#6366f1",
+    "#8b5cf6", "#a855f7", "#ec4899", "#ef4444", "#f59e0b",
+    "#ff5000", "#64748b",
+  ];
+
+  function getHomeHubCustom() {
+    const raw = readJsonPref("home_hub_custom", {}) || {};
+    return {
+      order: Array.isArray(raw.order) ? raw.order.map(String) : [],
+      hidden: Array.isArray(raw.hidden) ? raw.hidden.map(String) : [],
+      labels: raw.labels && typeof raw.labels === "object" ? raw.labels : {},
+      icons: raw.icons && typeof raw.icons === "object" ? raw.icons : {},
+      colors: raw.colors && typeof raw.colors === "object" ? raw.colors : {},
+    };
+  }
+  function saveHomeHubCustom(obj) {
+    saveJsonPref("home_hub_custom", obj || {});
+  }
+  function renderHubIconHtml(ic) {
+    const str = String(ic || "").trim();
+    if (/^(data:image\/|https?:\/\/)/i.test(str)) {
+      return `<img class="m-hub-custom-img" src="${esc(str)}" alt="" draggable="false" />`;
+    }
+    return esc(str || "•");
+  }
+
+  function getAllHubTileDefs() {
+    const base = getHubQuickLinks().map(([k, ico, lbl, col]) => ({
+      key: k, kind: "tab", target: k, icon: ico, label: lbl, color: col,
+    }));
     const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
     const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
     const dietOn = readPref("feature_diet_tracker_enabled", "0") === "1";
@@ -17800,8 +17837,242 @@
     const srvAdmOn = isServerAdmin();
     const angerOn = isDevAngerEnabled();
     const hunterOn = isDevHunterEnabled();
+    base.push({ key: "more:file_cabinet", kind: "more", target: "file_cabinet", icon: "🗄️", label: "Files", color: "#0f766e" });
+    if (sdOn) base.push({ key: "more:smart_detectors", kind: "more", target: "smart_detectors", icon: "🛰️", label: "Detectors", color: "#f59e0b" });
+    if (cycOn) base.push({ key: "more:cycle_tracker", kind: "more", target: "cycle_tracker", icon: "🌸", label: "Cycle", color: "#ec4899" });
+    if (dietOn) base.push({ key: "more:diet_tracker", kind: "more", target: "diet_tracker", icon: "🥗", label: "Diet", color: "#10b981" });
+    if (wrOn) base.push({ key: "more:wrapped", kind: "more", target: "wrapped", icon: "✨", label: "Wrapped", color: "#a855f7" });
+    if (srvAdmOn) base.push({ key: "more:server_admin", kind: "more", target: "server_admin", icon: "🛡️", label: "Admin", color: "#2563eb" });
+    if (angerOn) base.push({ key: "egg:anger", kind: "anger", target: "1", icon: "🧘", label: "Calm", color: "#6366f1" });
+    if (hunterOn) base.push({ key: "egg:hunter", kind: "hunter", target: "1", icon: "🕵️", label: "Hunter", color: "#64748b" });
+
+    const c = getHomeHubCustom();
+    const hidSet = new Set(c.hidden);
+    const ordMap = new Map();
+    c.order.forEach((k, i) => { if (!ordMap.has(k)) ordMap.set(k, i); });
+    return base.map((d, idx) => ({
+      ...d,
+      defaultLabel: d.label,
+      defaultIcon: d.icon,
+      defaultColor: d.color,
+      label: c.labels[d.key] ? String(c.labels[d.key]) : d.label,
+      icon: c.icons[d.key] ? String(c.icons[d.key]) : d.icon,
+      color: c.colors[d.key] ? String(c.colors[d.key]) : d.color,
+      hidden: d.key !== "more" && hidSet.has(d.key),
+      _ord: ordMap.has(d.key) ? ordMap.get(d.key) : (10000 + idx),
+      _idx: idx,
+    })).sort((a, b) => a._ord - b._ord || a._idx - b._idx);
+  }
+
+  function openMobileHiddenHubSheet() {
+    const all = getAllHubTileDefs();
+    const hidden = all.filter((x) => x.hidden);
+    openSheet(`
+      <h3>Hidden Home Icons</h3>
+      <div class="m-muted" style="font-size:12px">Tap Restore to bring any icon back to your Home menu.</div>
+      <div class="m-pers-list">
+        ${hidden.length ? hidden.map((d) => `
+          <div class="m-row" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;border:none;gap:8px">
+            <span class="m-hub-ico" style="width:36px;height:36px;font-size:18px;border-radius:10px;--tile-col:${esc(d.color)};flex-shrink:0">${renderHubIconHtml(d.icon)}</span>
+            <div class="m-row-main"><div class="m-row-title">${esc(d.label)}</div></div>
+            <button type="button" class="m-btn primary sm" data-m-hub-restore="${esc(d.key)}">Restore</button>
+          </div>`).join("") : `<div class="m-muted" style="text-align:center;padding:12px">No hidden icons right now!</div>`}
+      </div>
+      <div class="m-btn-row">
+        ${hidden.length > 1 ? `<button type="button" class="m-btn sm" id="btn-m-hub-restore-all">Restore All</button>` : ""}
+        <button type="button" class="m-btn primary sm" id="btn-m-hub-hid-done">Done</button>
+      </div>
+    `);
+    document.querySelectorAll("[data-m-hub-restore]").forEach((b) => {
+      b.onclick = () => {
+        const c = getHomeHubCustom();
+        c.hidden = c.hidden.filter((x) => x !== b.dataset.mHubRestore);
+        saveHomeHubCustom(c);
+        toast("Restored icon!");
+        render();
+        openMobileHiddenHubSheet();
+      };
+    });
+    const ra = document.getElementById("btn-m-hub-restore-all");
+    if (ra) ra.onclick = () => {
+      const c = getHomeHubCustom();
+      c.hidden = [];
+      saveHomeHubCustom(c);
+      closeSheet();
+      toast("Restored all hidden icons!");
+      render();
+    };
+    document.getElementById("btn-m-hub-hid-done").onclick = closeSheet;
+  }
+
+  function openMobilePersonalizeSheet(targetKey) {
+    const all = getAllHubTileDefs();
+    if (!targetKey) {
+      openSheet(`
+        <h3>🎨 Personalize Home Icons</h3>
+        <div class="m-muted" style="font-size:12px">Tap any app to change its name, icon, or color.</div>
+        <div class="m-pers-list">
+          ${all.map((d) => `
+            <button type="button" class="m-row" data-m-pers-pick="${esc(d.key)}" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;border:none;gap:8px;text-align:left;cursor:pointer;color:var(--text)">
+              <span class="m-hub-ico" style="width:36px;height:36px;font-size:18px;border-radius:10px;--tile-col:${esc(d.color)};flex-shrink:0">${renderHubIconHtml(d.icon)}</span>
+              <div class="m-row-main"><div class="m-row-title">${esc(d.label)}</div><div class="m-row-sub">${d.hidden ? "Hidden" : esc(d.defaultLabel)}</div></div>
+              <span class="m-muted">›</span>
+            </button>`).join("")}
+        </div>
+        <button type="button" class="m-btn sm" id="btn-m-pers-cancel">Done</button>
+      `);
+      document.querySelectorAll("[data-m-pers-pick]").forEach((b) => {
+        b.onclick = () => openMobilePersonalizeSheet(b.dataset.mPersPick);
+      });
+      document.getElementById("btn-m-pers-cancel").onclick = closeSheet;
+      return;
+    }
+    const def = all.find((x) => x.key === targetKey);
+    if (!def) return;
+    let draftIcon = def.icon;
+    let draftColor = def.color;
+    openSheet(`
+      <h3>🎨 Personalize — ${esc(def.defaultLabel)}</h3>
+      <div class="m-pers-preview">
+        <span class="m-hub-ico" id="m-pers-prev-ico" style="--tile-col:${esc(draftColor)}">${renderHubIconHtml(draftIcon)}</span>
+        <strong id="m-pers-prev-lbl" style="font-size:13px">${esc(def.label)}</strong>
+      </div>
+      <div class="m-field"><label>Display Name</label><input class="m-input" id="m-pers-name" value="${esc(def.label === def.defaultLabel ? "" : def.label)}" placeholder="${esc(def.defaultLabel)} (default)" maxlength="24" /></div>
+      <div class="m-field">
+        <label>Icon (emoji, symbol, or photo)</label>
+        <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
+          <input class="m-input" id="m-pers-ico-inp" value="${/^data:image\//i.test(draftIcon) ? "" : esc(draftIcon)}" placeholder="${esc(def.defaultIcon)}" style="flex:1" />
+          <label class="m-btn sm" style="cursor:pointer;white-space:nowrap">Photo<input type="file" id="m-pers-img" accept="image/*" style="display:none" /></label>
+        </div>
+        <div class="m-emoji-grid">
+          ${M_HUB_QUICK_EMOJIS.map((em) => `<button type="button" class="m-emoji-btn ${draftIcon === em ? "active" : ""}" data-m-pers-em="${esc(em)}">${esc(em)}</button>`).join("")}
+        </div>
+      </div>
+      <div class="m-field">
+        <label>Tile Color</label>
+        <div class="m-swatch-row">
+          ${M_HUB_COLOR_SWATCHES.map((col) => `<button type="button" class="m-swatch-btn ${draftColor.toLowerCase() === col.toLowerCase() ? "active" : ""}" style="background:${col}" data-m-pers-col="${col}" aria-label="Pick color"></button>`).join("")}
+          <input type="color" id="m-pers-col-custom" value="${/^#[0-9a-f]{6}$/i.test(draftColor) ? draftColor : "#00c805"}" style="width:32px;height:30px;padding:0;border:none;border-radius:8px;background:transparent" />
+        </div>
+      </div>
+      ${def.kind === "tab" && def.key !== "more" && def.key !== "today" ? `<label class="m-toggle-row" style="font-size:12px"><input type="checkbox" class="m-row-check" id="m-pers-dis-tab" /><span>Also disable <strong>${esc(def.defaultLabel)}</strong> tab everywhere</span></label>` : ""}
+      <div class="m-btn-row">
+        <button type="button" class="m-btn sm" id="m-pers-all">← All</button>
+        <button type="button" class="m-btn sm" id="m-pers-reset">Reset</button>
+        <button type="button" class="m-btn primary sm" id="m-pers-save">Save</button>
+      </div>
+    `);
+    const prevIco = document.getElementById("m-pers-prev-ico");
+    const prevLbl = document.getElementById("m-pers-prev-lbl");
+    const nameInp = document.getElementById("m-pers-name");
+    const icoInp = document.getElementById("m-pers-ico-inp");
+    const upd = () => {
+      prevIco.style.setProperty("--tile-col", draftColor);
+      prevIco.innerHTML = renderHubIconHtml(draftIcon);
+      prevLbl.textContent = (nameInp.value || "").trim() || def.defaultLabel;
+    };
+    nameInp.oninput = upd;
+    icoInp.oninput = () => { draftIcon = (icoInp.value || "").trim() || def.defaultIcon; upd(); };
+    document.querySelectorAll("[data-m-pers-em]").forEach((b) => {
+      b.onclick = () => {
+        draftIcon = b.dataset.mPersEm;
+        icoInp.value = draftIcon;
+        document.querySelectorAll("[data-m-pers-em]").forEach((x) => x.classList.toggle("active", x === b));
+        upd();
+      };
+    });
+    document.querySelectorAll("[data-m-pers-col]").forEach((b) => {
+      b.onclick = () => {
+        draftColor = b.dataset.mPersCol;
+        document.getElementById("m-pers-col-custom").value = draftColor;
+        document.querySelectorAll("[data-m-pers-col]").forEach((x) => x.classList.toggle("active", x === b));
+        upd();
+      };
+    });
+    document.getElementById("m-pers-col-custom").oninput = (ev) => { draftColor = ev.target.value; upd(); };
+    const imgInp = document.getElementById("m-pers-img");
+    if (imgInp) imgInp.onchange = () => {
+      const f = imgInp.files && imgInp.files[0];
+      if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const cv = document.createElement("canvas");
+          cv.width = 96; cv.height = 96;
+          const ctx = cv.getContext("2d");
+          const s = Math.min(img.width, img.height);
+          ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 96, 96);
+          draftIcon = cv.toDataURL("image/png");
+          icoInp.value = "";
+          upd();
+        };
+        img.src = rd.result;
+      };
+      rd.readAsDataURL(f);
+    };
+    document.getElementById("m-pers-all").onclick = () => openMobilePersonalizeSheet(null);
+    document.getElementById("m-pers-reset").onclick = () => {
+      const c = getHomeHubCustom();
+      delete c.labels[targetKey];
+      delete c.icons[targetKey];
+      delete c.colors[targetKey];
+      saveHomeHubCustom(c);
+      closeSheet();
+      toast(`Reset "${def.defaultLabel}"!`);
+      render();
+    };
+    document.getElementById("m-pers-save").onclick = () => {
+      const c = getHomeHubCustom();
+      const lbl = (nameInp.value || "").trim();
+      if (lbl && lbl !== def.defaultLabel) c.labels[targetKey] = lbl; else delete c.labels[targetKey];
+      if (draftIcon && draftIcon !== def.defaultIcon) c.icons[targetKey] = draftIcon; else delete c.icons[targetKey];
+      if (draftColor && draftColor !== def.defaultColor) c.colors[targetKey] = draftColor; else delete c.colors[targetKey];
+      saveHomeHubCustom(c);
+      const disTab = document.getElementById("m-pers-dis-tab");
+      if (disTab && disTab.checked && def.kind === "tab") {
+        const ds = getDisabledTabs();
+        ds.add(def.key);
+        saveDisabledTabs(ds);
+      }
+      closeSheet();
+      toast(`Saved "${lbl || def.defaultLabel}"!`);
+      render();
+    };
+  }
+
+  function renderHomeHubTab() {
+    const net = computeNetSummary();
+    const editing = Boolean(state.hubEditMode);
+    const allDefs = getAllHubTileDefs();
+    const hiddenCount = allDefs.filter((x) => x.hidden).length;
+    const visDefs = allDefs.filter((x) => !x.hidden);
     const showKpis = !isTabDisabled("money");
+    const renderTile = (d) => {
+      const attr = d.kind === "tab" ? `data-m-tab="${esc(d.target)}"`
+        : d.kind === "more" ? `data-m-jump-more="${esc(d.target)}"`
+        : d.kind === "anger" ? `data-more-open-anger="1"`
+        : `data-more-open-hunter="1"`;
+      const canHide = d.key !== "more";
+      return `<div class="m-hub-tile-wrap${editing ? " editing" : ""}" data-m-hub-key="${esc(d.key)}">
+        ${editing && canHide ? `<button type="button" class="m-hub-edit-x" data-m-hub-hide="${esc(d.key)}" aria-label="Hide ${esc(d.label)}">×</button>` : ""}
+        ${editing ? `<button type="button" class="m-hub-edit-pen" data-m-hub-pers="${esc(d.key)}" aria-label="Personalize ${esc(d.label)}">✎</button>` : ""}
+        <button type="button" class="m-hub-tile" ${attr} data-m-hub-tile-key="${esc(d.key)}" style="--tile-col:${esc(d.color)}">
+          <span class="m-hub-ico">${renderHubIconHtml(d.icon)}</span>
+          <span class="m-hub-lbl">${esc(d.label)}</span>
+        </button>
+      </div>`;
+    };
     return `
+      ${editing ? `<div class="m-hub-edit-bar">
+        <div class="m-hub-edit-hint"><strong>Edit Mode:</strong> Drag to reorder • Tap <strong>×</strong> to hide • Tap icon to personalize</div>
+        <div class="m-hub-edit-actions">
+          <button type="button" class="m-btn sm" id="btn-m-hub-pers-all">🎨 Personalize</button>
+          ${hiddenCount > 0 ? `<button type="button" class="m-btn sm" id="btn-m-hub-hidden">+ Hidden (${hiddenCount})</button>` : ""}
+          <button type="button" class="m-btn sm" id="btn-m-hub-reset">↺ Reset</button>
+          <button type="button" class="m-btn primary sm" id="btn-m-hub-done">✓ Done</button>
+        </div>
+      </div>` : ""}
       ${showKpis ? `<div class="m-hub-kpis">
         <button type="button" class="m-hub-kpi" data-m-tab="money">
           <span class="m-hub-kpi-lbl">Net Worth</span>
@@ -17816,28 +18087,160 @@
           <strong class="m-hub-kpi-val m-num m-neg">${money(net.debt)}</strong>
         </button>
       </div>` : ""}
-      <div class="m-hub-grid">
-        ${tiles.map(([k, ico, lbl, col]) => `
-          <button type="button" class="m-hub-tile" data-m-tab="${k}" style="--tile-col:${col}">
-            <span class="m-hub-ico">${ico}</span>
-            <span class="m-hub-lbl">${esc(lbl)}</span>
-          </button>
-        `).join("")}
-        <button type="button" class="m-hub-tile" data-m-jump-more="file_cabinet" style="--tile-col:#0f766e"><span class="m-hub-ico">🗄️</span><span class="m-hub-lbl">Files</span></button>
-        ${sdOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="smart_detectors" style="--tile-col:#f59e0b"><span class="m-hub-ico">🛰️</span><span class="m-hub-lbl">Detectors</span></button>` : ""}
-        ${cycOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="cycle_tracker" style="--tile-col:#ec4899"><span class="m-hub-ico">🌸</span><span class="m-hub-lbl">Cycle</span></button>` : ""}
-        ${dietOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="diet_tracker" style="--tile-col:#10b981"><span class="m-hub-ico">🥗</span><span class="m-hub-lbl">Diet</span></button>` : ""}
-        ${wrOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="wrapped" style="--tile-col:#a855f7"><span class="m-hub-ico">✨</span><span class="m-hub-lbl">Wrapped</span></button>` : ""}
-        ${srvAdmOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="server_admin" style="--tile-col:#2563eb"><span class="m-hub-ico">🛡️</span><span class="m-hub-lbl">Admin</span></button>` : ""}
-        ${angerOn ? `<button type="button" class="m-hub-tile" data-more-open-anger="1" style="--tile-col:#6366f1"><span class="m-hub-ico">🧘</span><span class="m-hub-lbl">Calm</span></button>` : ""}
-        ${hunterOn ? `<button type="button" class="m-hub-tile" data-more-open-hunter="1" style="--tile-col:#64748b"><span class="m-hub-ico">🕵️</span><span class="m-hub-lbl">Hunter</span></button>` : ""}
+      <div class="m-hub-grid" id="m-hub-grid">
+        ${visDefs.map(renderTile).join("")}
       </div>
       <div class="m-hub-foot-pills">
+        ${!editing ? `<button type="button" class="m-chip" id="btn-m-hub-edit">✎ Edit${hiddenCount > 0 ? ` (${hiddenCount})` : ""}</button>` : ""}
         <button type="button" class="m-chip" data-m-jump-more="appearance">🎨 Themes</button>
         <button type="button" class="m-chip" data-m-jump-more="focus">📐 Layout</button>
         <button type="button" class="m-chip" data-m-jump-more="presets">🧩 Presets</button>
       </div>
     `;
+  }
+
+  function bindMobileHubEditEvents() {
+    const grid = document.getElementById("m-hub-grid");
+    if (!grid) return;
+    const enterBtn = document.getElementById("btn-m-hub-edit");
+    if (enterBtn) enterBtn.onclick = () => { state.hubEditMode = true; render(); };
+    const doneBtn = document.getElementById("btn-m-hub-done");
+    if (doneBtn) doneBtn.onclick = () => { state.hubEditMode = false; render(); };
+    const persAll = document.getElementById("btn-m-hub-pers-all");
+    if (persAll) persAll.onclick = () => openMobilePersonalizeSheet(null);
+    const hidBtn = document.getElementById("btn-m-hub-hidden");
+    if (hidBtn) hidBtn.onclick = () => openMobileHiddenHubSheet();
+    const rstBtn = document.getElementById("btn-m-hub-reset");
+    if (rstBtn) rstBtn.onclick = () => {
+      if (!confirm("Reset Home icon order, hidden icons, custom names, and colors?")) return;
+      saveHomeHubCustom({ order: [], hidden: [], labels: {}, icons: {}, colors: {} });
+      toast("Home icons reset!");
+      render();
+    };
+    grid.querySelectorAll("[data-m-hub-hide]").forEach((b) => {
+      b.onclick = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const k = b.dataset.mHubHide;
+        if (!k || k === "more") return;
+        const c = getHomeHubCustom();
+        if (!c.hidden.includes(k)) c.hidden.push(k);
+        saveHomeHubCustom(c);
+        toast("Hidden — tap + Hidden to restore.");
+        render();
+      };
+    });
+    grid.querySelectorAll("[data-m-hub-pers]").forEach((b) => {
+      b.onclick = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openMobilePersonalizeSheet(b.dataset.mHubPers);
+      };
+    });
+
+    if (!state.hubEditMode) {
+      let lpTimer = null;
+      let lpFired = false;
+      grid.querySelectorAll(".m-hub-tile").forEach((tile) => {
+        const start = () => {
+          lpFired = false;
+          lpTimer = setTimeout(() => {
+            lpFired = true;
+            state.hubEditMode = true;
+            if (navigator.vibrate) try { navigator.vibrate(18); } catch {}
+            render();
+          }, 460);
+        };
+        const stop = () => { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } };
+        tile.addEventListener("pointerdown", start);
+        tile.addEventListener("pointerup", stop);
+        tile.addEventListener("pointercancel", stop);
+        tile.addEventListener("pointermove", stop);
+        tile.addEventListener("click", (ev) => { if (lpFired) { ev.preventDefault(); ev.stopPropagation(); lpFired = false; } }, true);
+      });
+      return;
+    }
+
+    // Edit Mode: pointer-events drag & drop reordering + tap-to-personalize
+    let draggingWrap = null;
+    let dragKey = "";
+    let ghost = null;
+    let startX = 0, startY = 0, moved = false;
+    let overKey = "";
+    grid.querySelectorAll(".m-hub-tile").forEach((tile) => {
+      tile.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }, true);
+      tile.addEventListener("pointerdown", (ev) => {
+        if (ev.target.closest("[data-m-hub-hide],[data-m-hub-pers]")) return;
+        const wrap = tile.closest(".m-hub-tile-wrap");
+        if (!wrap) return;
+        draggingWrap = wrap;
+        dragKey = wrap.dataset.mHubKey || "";
+        startX = ev.clientX;
+        startY = ev.clientY;
+        moved = false;
+        overKey = "";
+        try { tile.setPointerCapture(ev.pointerId); } catch {}
+      });
+      tile.addEventListener("pointermove", (ev) => {
+        if (!draggingWrap) return;
+        const dx = ev.clientX - startX, dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) > 8) {
+          moved = true;
+          draggingWrap.classList.add("m-hub-dragging");
+          const icoEl = draggingWrap.querySelector(".m-hub-ico");
+          if (icoEl) {
+            ghost = icoEl.cloneNode(true);
+            ghost.className = "m-hub-ico m-hub-drag-ghost";
+            ghost.style.cssText += `;--tile-col:${tile.style.getPropertyValue("--tile-col") || "#00c805"};width:60px;height:60px`;
+            document.body.appendChild(ghost);
+          }
+        }
+        if (moved) {
+          ev.preventDefault();
+          if (ghost) { ghost.style.left = `${ev.clientX}px`; ghost.style.top = `${ev.clientY}px`; }
+          const elUnder = document.elementFromPoint(ev.clientX, ev.clientY);
+          const targetWrap = elUnder && elUnder.closest ? elUnder.closest(".m-hub-tile-wrap") : null;
+          const tKey = (targetWrap && targetWrap !== draggingWrap) ? (targetWrap.dataset.mHubKey || "") : "";
+          if (tKey !== overKey) {
+            grid.querySelectorAll(".m-hub-drag-over").forEach((x) => x.classList.remove("m-hub-drag-over"));
+            overKey = tKey;
+            if (targetWrap && tKey) targetWrap.classList.add("m-hub-drag-over");
+          }
+        }
+      });
+      const finish = () => {
+        if (!draggingWrap) return;
+        const k = dragKey;
+        const target = overKey;
+        const didMove = moved;
+        draggingWrap.classList.remove("m-hub-dragging");
+        grid.querySelectorAll(".m-hub-drag-over").forEach((x) => x.classList.remove("m-hub-drag-over"));
+        if (ghost) { ghost.remove(); ghost = null; }
+        draggingWrap = null;
+        dragKey = "";
+        overKey = "";
+        moved = false;
+        if (didMove && target && target !== k) {
+          const ord = getAllHubTileDefs().map((x) => x.key);
+          const fi = ord.indexOf(k), ti = ord.indexOf(target);
+          if (fi >= 0 && ti >= 0) {
+            const [mItem] = ord.splice(fi, 1);
+            ord.splice(ti, 0, mItem);
+            const c = getHomeHubCustom();
+            c.order = ord;
+            saveHomeHubCustom(c);
+            render();
+          }
+        } else if (!didMove && k) {
+          openMobilePersonalizeSheet(k);
+        }
+      };
+      tile.addEventListener("pointerup", finish);
+      tile.addEventListener("pointercancel", finish);
+    });
   }
 
   function renderDrawerHtml(side) {
@@ -18409,6 +18812,7 @@
       }
       root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main"${mainSecAttrs}>${backBar}${fwBanner}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       bindAppEvents();
+      if (t === "hub") bindMobileHubEditEvents();
       try { applyMobileListFilters(t); } catch (e) { console.warn("MobileFilter error:", e); }
       if (fwPromptsOn && fwId && FW && !FW.isDone(fwId, getMobileSetting) && t !== "more" && t !== "today" && t !== "divisions" && t !== "everything" && t !== "data" && !_mFwAutoSeenThisSession.has(fwId)) {
         const sheetEl = document.querySelector("#m-modal-host .m-sheet");
@@ -19259,6 +19663,7 @@
       }
       const jmpMore = target.closest("[data-m-jump-more]");
       if (jmpMore) {
+        if (state.hubEditMode && jmpMore.classList.contains("m-hub-tile")) return;
         state.mDrawerOpen = false;
         state.prevTab = state.tab;
         state.tab = "more";
@@ -19872,8 +20277,8 @@
       const moreVaultBtn = inRoot("[data-more-open-vault]");
       if (moreVaultBtn) { openVaultSheet(moreVaultBtn.dataset.moreOpenVault); return; }
       if (inRoot("[data-more-open-tax]")) { openMobileTaxSummarySheet(); return; }
-      if (inRoot("[data-more-open-anger]")) { if (isDevAngerEnabled()) openAngerSheet(); return; }
-      if (inRoot("[data-more-open-hunter]")) { if (isDevHunterEnabled()) openHunterSheet(); return; }
+      if (inRoot("[data-more-open-anger]")) { if (state.hubEditMode && target.closest(".m-hub-tile")) return; if (isDevAngerEnabled()) openAngerSheet(); return; }
+      if (inRoot("[data-more-open-hunter]")) { if (state.hubEditMode && target.closest(".m-hub-tile")) return; if (isDevHunterEnabled()) openHunterSheet(); return; }
       const moreTblBtn = inRoot("[data-more-open-tbl]");
       if (moreTblBtn) { openTableInspectorSheet(moreTblBtn.dataset.moreOpenTbl, moreTblBtn.dataset.moreOpenTblLbl || moreTblBtn.dataset.moreOpenTbl); return; }
       if (target.closest("#btn-m-ev-enable-dev")) { setDevFlag("dev_everything_tab_enabled", true).then(() => render()); return; }
