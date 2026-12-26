@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.50";
+  const PWA_VERSION = "7.10.51";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -446,6 +446,156 @@
   function saveDisabledTabs(setOrArr) {
     const clean = [...new Set(Array.from(setOrArr).filter((k) => k && k !== "more"))];
     saveJsonPref("disabled_tabs", clean);
+  }
+
+  function openIosWidgetSheet() {
+    const PRESETS = {
+      all_around: { name: "All-Around", title: "LifeLedger", slots: ["net_worth", "liquid_cash", "checkin_status", "bills_week", "meds_due", "tasks_due", "run_week_mi", "dg_last_round", "shift_today"] },
+      finances: { name: "Finances", title: "LifeLedger Money", slots: ["net_worth", "liquid_cash", "total_debt", "cashflow", "bills_week", "goals_progress", "tasks_due", "shift_today", "checkin_status"] },
+      running: { name: "Running", title: "LifeLedger Running", slots: ["run_week_mi", "run_month_mi", "run_last", "run_streak", "run_shoe_top", "sleep_last", "hydration_today", "steps_today", "checkin_status"] },
+      disc_golf: { name: "Disc Golf", title: "LifeLedger DG", slots: ["dg_rounds_month", "dg_last_round", "dg_best_round", "dg_bag_count", "run_week_mi", "hydration_today", "tasks_due", "shift_today", "checkin_status"] },
+      wellness: { name: "Wellness", title: "LifeLedger Wellness", slots: ["meds_due", "sleep_last", "hydration_today", "steps_today", "mood_today", "checkin_status", "run_week_mi", "tasks_due", "assignments_due"] },
+      student_work: { name: "School/Work", title: "LifeLedger Daily", slots: ["assignments_due", "tasks_due", "shift_today", "checkin_status", "mood_today", "meds_due", "bills_week", "liquid_cash", "due_total"] },
+    };
+    const CATALOG = [
+      ["net_worth", "Net Worth", "NW", true], ["liquid_cash", "Liquid Cash", "CASH", true],
+      ["total_debt", "Total Debt", "DEBT", true], ["cashflow", "Monthly Cashflow", "MO", true],
+      ["bills_week", "Bills (7d)", "BILLS", true], ["goals_progress", "Goals Saved", "GOALS", true],
+      ["run_week_mi", "Running (7d)", "RUN 7D", false], ["run_month_mi", "Running (Month)", "RUN MO", false],
+      ["run_last", "Last Run", "LAST RUN", false], ["run_streak", "Run Streak", "STREAK", false],
+      ["run_shoe_top", "Top Shoe", "SHOE", false], ["dg_rounds_month", "DG Rounds (30d)", "DG 30D", false],
+      ["dg_last_round", "Last DG Round", "LAST DG", false], ["dg_best_round", "Best DG Round", "BEST DG", false],
+      ["dg_bag_count", "Discs in Bag", "BAG", false], ["meds_due", "Meds Due", "MEDS", false],
+      ["sleep_last", "Sleep (Latest)", "SLEEP", false], ["hydration_today", "Water Today", "WATER", false],
+      ["steps_today", "Steps Today", "STEPS", false], ["mood_today", "Mood Today", "MOOD", false],
+      ["checkin_status", "Daily Check-In", "CHECK-IN", false], ["tasks_due", "Tasks Due", "TASKS", false],
+      ["assignments_due", "Homework (7d)", "SCHOOL", false], ["shift_today", "Shift Today", "SHIFT", false],
+      ["due_total", "Total Due", "DUE", false],
+    ];
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem("ll_m_ios_widget_cfg") || "null"); } catch {}
+    const cfg = saved && Array.isArray(saved.slots) && saved.slots.length === 9
+      ? saved
+      : { preset: "all_around", title: "LifeLedger", size: "medium", lanUrl: "", hideBalances: false, slots: [...PRESETS.all_around.slots] };
+
+    const computeVals = () => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const weekAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+      const monthAgo = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
+      const mStart = todayIso.slice(0, 8) + "01";
+      const accs = tbl("accounts");
+      let cash = 0, debt = 0, nw = 0;
+      accs.forEach((a) => {
+        const b = Number(a.balance || 0);
+        const isD = /credit|loan|mortgage|debt/i.test(String(a.type || ""));
+        if (isD) { debt += Math.abs(b); nw -= Math.abs(b); } else { if (/checking|savings/i.test(String(a.type || ""))) cash += b; nw += b; }
+      });
+      const runs = tbl("runs");
+      const rWk = runs.filter((r) => String(r.date || "") >= weekAgo).reduce((s, r) => s + Number(r.distance_mi || 0), 0);
+      const rMo = runs.filter((r) => String(r.date || "") >= mStart).reduce((s, r) => s + Number(r.distance_mi || 0), 0);
+      const lastRun = [...runs].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0];
+      const dgR = tbl("disc_golf_rounds").filter((r) => !Number(r.exclude_from_stats || 0));
+      const dg30 = dgR.filter((r) => String(r.date || "") >= monthAgo).length;
+      const dgBag = tbl("disc_golf_discs").filter((d) => /bag|active/i.test(String(d.status || "in_bag"))).length;
+      const dgScores = tbl("disc_golf_scores").filter((s) => Number(s.is_me || 0) === 1);
+      const lastDg = [...dgR].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0];
+      let lastDgTxt = "None", bestDgTxt = "None";
+      if (lastDg) {
+        const sc = dgScores.find((x) => String(x.round_id) === String(lastDg.id));
+        if (sc) { const df = Number(sc.total_score || 0) - Number(lastDg.course_par || 54); lastDgTxt = `${df === 0 ? "E" : df > 0 ? "+" + df : df}`; }
+      }
+      const diffs = dgR.map((r) => { const sc = dgScores.find((x) => String(x.round_id) === String(r.id)); return sc && Number(r.course_par || 0) > 0 ? Number(sc.total_score || 0) - Number(r.course_par) : null; }).filter((x) => x !== null);
+      if (diffs.length) { const bd = Math.min(...diffs); bestDgTxt = bd === 0 ? "E" : bd > 0 ? "+" + bd : String(bd); }
+      const ci = tbl("daily_checkins").find((c) => c.date === todayIso);
+      const wd = tbl("wellness_daily").find((w) => w.date === todayIso) || [...tbl("wellness_daily")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0];
+      const rems = tbl("reminders").filter((r) => !Number(r.is_completed || 0)).length;
+      const bills7 = tbl("subscriptions").filter((b) => String(b.status || "active") === "active" && b.next_due_date && b.next_due_date >= todayIso).length;
+      const asg = tbl("assignments").filter((a) => !/done|completed|submitted|graded/i.test(String(a.status || ""))).length;
+      const sh = tbl("work_shifts").find((s) => s.date === todayIso);
+      const goals = tbl("goals");
+      const gCur = goals.reduce((s, g) => s + Number(g.current_amount || 0), 0);
+      const gTgt = goals.reduce((s, g) => s + Number(g.target_amount || 0), 0);
+      const m = (v) => cfg.hideBalances ? "••••" : fmtMoney(v);
+      return {
+        net_worth: m(nw), liquid_cash: m(cash), total_debt: m(debt), cashflow: "Live on PC",
+        bills_week: `${bills7} active`, goals_progress: gTgt > 0 ? `${Math.round((gCur / gTgt) * 100)}%` : "None",
+        run_week_mi: `${rWk.toFixed(1)} mi`, run_month_mi: `${rMo.toFixed(1)} mi`,
+        run_last: lastRun ? `${Number(lastRun.distance_mi || 0).toFixed(1)} mi` : "None",
+        run_streak: "—", run_shoe_top: "—", dg_rounds_month: `${dg30} rnd`,
+        dg_last_round: lastDgTxt, dg_best_round: bestDgTxt, dg_bag_count: `${dgBag} discs`,
+        meds_due: "Check app", sleep_last: wd && wd.sleep_hours ? `${Number(wd.sleep_hours).toFixed(1)}h` : "—",
+        hydration_today: wd && wd.water_oz ? `${Math.round(Number(wd.water_oz))} oz` : "—",
+        steps_today: wd && wd.steps ? `${Number(wd.steps).toLocaleString()}` : "—",
+        mood_today: (ci && ci.mood_label) || "—", checkin_status: (ci && ci.completed_at) ? "Done" : "Pending",
+        tasks_due: rems ? `${rems} due` : "Clear", assignments_due: asg ? `${asg} due` : "Clear",
+        shift_today: sh ? `${sh.job_name || "Shift"} ${sh.start_time || ""}` : "None", due_total: `${rems + asg} due`,
+      };
+    };
+
+    const draw = () => {
+      const vals = computeVals();
+      const opts = (sel) => CATALOG.map(([k, lbl]) => `<option value="${esc(k)}" ${k === sel ? "selected" : ""}>${esc(lbl)} (${esc(vals[k] || "—")})</option>`).join("");
+      openSheet("📱 iPhone Home Screen Widget", `
+        <div class="m-muted" style="font-size:12px;margin-bottom:10px">Customize your data fields for the free iOS <strong>Scriptable</strong> app. Works offline via snapshot or live over your home Wi-Fi using your Desktop URL.</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+          ${Object.entries(PRESETS).map(([pid, p]) => `<button type="button" class="m-btn ${cfg.preset === pid ? "primary" : "ghost"} sm" data-miw-preset="${esc(pid)}">${esc(p.name)}</button>`).join("")}
+        </div>
+        <div class="m-field"><label>Title</label><input id="miw-title" value="${esc(cfg.title)}" /></div>
+        <div class="m-field"><label>Widget Size</label><select id="miw-size">
+          <option value="small" ${cfg.size === "small" ? "selected" : ""}>Small (4 slots)</option>
+          <option value="medium" ${cfg.size === "medium" ? "selected" : ""}>Medium (6 slots)</option>
+          <option value="large" ${cfg.size === "large" ? "selected" : ""}>Large (9 slots)</option>
+          <option value="lock" ${cfg.size === "lock" ? "selected" : ""}>Lock Screen (2 slots)</option>
+        </select></div>
+        <div class="m-field"><label>Optional Desktop LAN URL (live refresh)</label><input id="miw-url" value="${esc(cfg.lanUrl)}" placeholder="http://192.168.1.50:8742" /></div>
+        <label class="m-check" style="margin:6px 0 10px"><input type="checkbox" id="miw-hide" ${cfg.hideBalances ? "checked" : ""} /> Hide dollar amounts (••••)</label>
+        ${cfg.slots.map((sk, i) => `<div class="m-field"><label>Slot ${i + 1}</label><select data-miw-slot="${i}">${opts(sk)}</select></div>`).join("")}
+        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+          <button type="button" class="m-btn primary" id="btn-miw-copy">📋 Copy Script</button>
+          <button type="button" class="m-btn ghost" id="btn-miw-dl">⬇ Download .js</button>
+        </div>
+      `);
+      const save = () => {
+        cfg.title = (document.getElementById("miw-title")?.value || "LifeLedger").trim();
+        cfg.size = document.getElementById("miw-size")?.value || "medium";
+        cfg.lanUrl = (document.getElementById("miw-url")?.value || "").trim();
+        cfg.hideBalances = Boolean(document.getElementById("miw-hide")?.checked);
+        document.querySelectorAll("[data-miw-slot]").forEach((s) => { cfg.slots[Number(s.dataset.miwSlot)] = s.value; });
+        try { localStorage.setItem("ll_m_ios_widget_cfg", JSON.stringify(cfg)); } catch {}
+      };
+      const buildScript = () => {
+        save();
+        const v2 = computeVals();
+        const slots = cfg.slots.map((k) => {
+          const def = CATALOG.find((c) => c[0] === k) || CATALOG[0];
+          return { short: def[2], label: def[1], value: (cfg.hideBalances && def[3]) ? "••••" : (v2[k] || "—") };
+        });
+        const maxSlots = cfg.size === "lock" ? 2 : cfg.size === "small" ? 4 : cfg.size === "medium" ? 6 : 9;
+        const apiUrl = cfg.lanUrl ? `${cfg.lanUrl.replace(/\/+$/, "")}/api/widget/summary` : "";
+        return `// Variables used by Scriptable.\n// icon-color: green; icon-glyph: th-large;\nconst API_URL = ${JSON.stringify(apiUrl)};\nconst MAX_SLOTS = ${maxSlots};\nconst WIDGET_SIZE = ${JSON.stringify(cfg.size)};\nconst FALLBACK = ${JSON.stringify({ title: cfg.title, updated_at: new Date().toLocaleTimeString(), slots })};\nasync function load(){if(!API_URL.startsWith("http"))return FALLBACK;try{const r=new Request(API_URL);r.timeoutInterval=3;const j=await r.loadJSON();if(j&&Array.isArray(j.slots))return{title:j.widget_title||FALLBACK.title,updated_at:j.updated_at||"",slots:j.slots};}catch(e){}return FALLBACK;}\nconst d=await load();const items=(d.slots||[]).slice(0,MAX_SLOTS);const w=new ListWidget();w.backgroundColor=new Color("#0f141c");w.setPadding(12,14,12,14);\nconst h=w.addStack();const t=h.addText(d.title||"LifeLedger");t.textColor=new Color("#4ade80");t.font=Font.boldSystemFont(13);h.addSpacer();const u=h.addText(d.updated_at||"");u.textColor=new Color("#94a3b8");u.font=Font.systemFont(9);w.addSpacer(8);\nconst cols=WIDGET_SIZE==="small"||WIDGET_SIZE==="lock"?1:2;\nfor(let i=0;i<items.length;i+=cols){const row=w.addStack();row.spacing=8;for(let c=0;c<cols;c++){const it=items[i+c];if(!it){row.addSpacer();continue;}const b=row.addStack();b.layoutVertically();b.backgroundColor=new Color("#1a2230");b.cornerRadius=8;b.setPadding(6,8,6,8);const l=b.addText((it.short||it.label||"").toUpperCase());l.textColor=new Color("#94a3b8");l.font=Font.boldSystemFont(8);const vl=b.addText(String(it.value||"—"));vl.textColor=Color.white();vl.font=Font.boldSystemFont(12);vl.lineLimit=1;}w.addSpacer(6);}\nif(config.runsInWidget)Script.setWidget(w);else await w.presentMedium();Script.complete();`;
+      };
+      document.querySelectorAll("[data-miw-preset]").forEach((b) => {
+        b.onclick = () => {
+          const p = PRESETS[b.dataset.miwPreset];
+          if (!p) return;
+          cfg.preset = b.dataset.miwPreset; cfg.title = p.title; cfg.slots = [...p.slots];
+          try { localStorage.setItem("ll_m_ios_widget_cfg", JSON.stringify(cfg)); } catch {}
+          draw();
+        };
+      });
+      document.querySelectorAll("[data-miw-slot], #miw-title, #miw-size, #miw-url, #miw-hide").forEach((el) => el.addEventListener("change", save));
+      const cp = document.getElementById("btn-miw-copy");
+      if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(buildScript()); toast("Copied Scriptable script! Paste into Scriptable app."); } catch { toast("Use Download .js if clipboard blocked.", true); } };
+      const dl = document.getElementById("btn-miw-dl");
+      if (dl) dl.onclick = () => {
+        const blob = new Blob([buildScript()], { type: "text/javascript;charset=utf-8" });
+        const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "LifeLedgerWidget.js";
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        toast("Downloaded LifeLedgerWidget.js!");
+      };
+    };
+    draw();
   }
 
   function openDisableTabsSheet() {
@@ -13393,6 +13543,11 @@
             <span class="m-menu-main"><div class="m-menu-title">Module Presets</div><div class="m-menu-sub">${esc(curPreset.label)} • Presets by module</div></span>
             <span class="m-menu-chev">›</span>
           </button>
+          <button type="button" class="m-menu-row" id="btn-m-ios-widget">
+            <span class="m-menu-ico">📱</span>
+            <span class="m-menu-main"><div class="m-menu-title">iPhone Home Screen Widget</div><div class="m-menu-sub">Custom fields for Scriptable (Running, DG, Money &amp; more)</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
           <button type="button" class="m-menu-row" data-more-sub="regional">
             <span class="m-menu-ico">🌍</span>
             <span class="m-menu-main"><div class="m-menu-title">Region, Units &amp; Setup Studio</div><div class="m-menu-sub">Locale, units &amp; section styles</div></span>
@@ -18045,6 +18200,7 @@
       }
       if (target.closest("#btn-more-nav-edit")) { openNavEditorSheet(); return; }
       if (target.closest("#btn-more-dis-tabs")) { openDisableTabsSheet(); return; }
+      if (target.closest("#btn-m-ios-widget")) { openIosWidgetSheet(); return; }
       if (target.closest("#btn-more-people")) { openPeopleManagerSheet("disc_golf"); return; }
       if (target.closest("#btn-more-community") || target.closest("#btn-m-soc-manage")) { openCommunitySheet(); return; }
       const mSocCmp = target.closest("[data-m-soc-cmp]");

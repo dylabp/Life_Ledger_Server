@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.59",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v5.7.59 — Bundle Mobile PWA v7.10.51 (iPhone Scriptable Custom Widget Builder)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.51 paired with Finance_manager v7.10.51 (adds customizable iPhone Home Screen Widget builder for Scriptable inside Mobile Settings, matching the 26-field customizer for Linux KDE Plasma 6 and Windows Rainmeter).",
+        ],
+    },
+    {
         "version": "5.7.58",
         "date": "2026-12-25",
         "channel": "release",
