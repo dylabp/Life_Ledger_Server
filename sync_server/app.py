@@ -1669,6 +1669,61 @@ def make_handler(
                     })
                     return
 
+                if path == "/sync/v1/admin/repo-archives/settings":
+                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
+                    if not adm:
+                        return
+                    b = body or {}
+                    patch = {}
+                    if "enabled" in b:
+                        patch["dev_repo_archive_enabled"] = bool(b.get("enabled"))
+                    if "target" in b:
+                        patch["dev_repo_archive_target"] = str(b.get("target") or "both").strip().lower()
+                    if "keep" in b:
+                        patch["dev_repo_archive_keep"] = b.get("keep")
+                    st = store.update_settings(conn, patch)
+                    from . import repo_archive as ra_mod
+                    store.log_event(conn, "admin_repo_archive_settings", adm["user_id"], None, f"enabled={st.get('dev_repo_archive_enabled')} target={st.get('dev_repo_archive_target')}")
+                    self._send_json({
+                        "ok": True,
+                        "enabled": bool(st.get("dev_repo_archive_enabled", False)),
+                        "target": str(st.get("dev_repo_archive_target", "both")),
+                        "keep": int(st.get("dev_repo_archive_keep", 5)),
+                        **ra_mod.list_archives(store.data_dir),
+                    })
+                    return
+
+                if path == "/sync/v1/admin/repo-archives/run":
+                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
+                    if not adm:
+                        return
+                    from . import repo_archive as ra_mod
+                    st = store.get_settings(conn)
+                    b = body or {}
+                    tgt = str(b.get("target") or st.get("dev_repo_archive_target") or "both").strip().lower()
+                    keep = int(b.get("keep") or st.get("dev_repo_archive_keep") or 5)
+                    try:
+                        res = ra_mod.archive_target(store.data_dir, tgt, keep=keep)
+                    except (ValueError, RuntimeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "admin_repo_archive_run", adm["user_id"], None, f"target={tgt} ok={res.get('ok')}")
+                    self._send_json(res)
+                    return
+
+                if path == "/sync/v1/admin/repo-archives/verify":
+                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
+                    if not adm:
+                        return
+                    from . import repo_archive as ra_mod
+                    try:
+                        res = ra_mod.verify_archive(store.data_dir, str((body or {}).get("filename") or ""))
+                    except (ValueError, RuntimeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json(res)
+                    return
+
                 if path == "/sync/v1/admin/backups/settings":
                     adm = self._require_perm(conn, "manage_backups")
                     if not adm:
@@ -1707,6 +1762,42 @@ def make_handler(
                         "settings": store.get_auto_backup_settings(conn),
                         "backups": store.list_server_backups(),
                     })
+                    return
+
+                # --- SERVER-ONLY FULL GIT REPOSITORY ARCHIVE (DEV OPT-IN, OFF BY DEFAULT) ---
+                if path == "/sync/v1/admin/repo-archives":
+                    adm = self._require_perm(conn, ("manage_backups", "view_database", "manage_updates"))
+                    if not adm:
+                        return
+                    from . import repo_archive as ra_mod
+                    st = store.get_settings(conn)
+                    info = ra_mod.list_archives(store.data_dir)
+                    self._send_json({
+                        "enabled": bool(st.get("dev_repo_archive_enabled", False)),
+                        "target": str(st.get("dev_repo_archive_target", "both")),
+                        "keep": int(st.get("dev_repo_archive_keep", 5)),
+                        **info,
+                    })
+                    return
+
+                m_ra_dl = re.fullmatch(r"/sync/v1/admin/repo-archives/([A-Za-z0-9._-]+)/download", path)
+                if m_ra_dl:
+                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
+                    if not adm:
+                        return
+                    from . import repo_archive as ra_mod
+                    fpath = ra_mod.resolve_archive_path(store.data_dir, m_ra_dl.group(1))
+                    if not fpath:
+                        self._send_error("Repo archive not found.", 404)
+                        return
+                    raw = fpath.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Disposition", f'attachment; filename="{fpath.name}"')
+                    self.send_header("Content-Length", str(len(raw)))
+                    self._send_security_headers()
+                    self.end_headers()
+                    self.wfile.write(raw)
                     return
 
                 if path == "/sync/v1/admin/dependencies":
@@ -4280,6 +4371,61 @@ def make_handler(
                     self._send_json({"ok": True, "user_id": target_uid, "quota_bytes": qbytes, "quota_mb": qbytes // (1024 * 1024)})
                     return
 
+                if path == "/sync/v1/admin/repo-archives/settings":
+                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
+                    if not adm:
+                        return
+                    b = body or {}
+                    patch = {}
+                    if "enabled" in b:
+                        patch["dev_repo_archive_enabled"] = bool(b.get("enabled"))
+                    if "target" in b:
+                        patch["dev_repo_archive_target"] = str(b.get("target") or "both").strip().lower()
+                    if "keep" in b:
+                        patch["dev_repo_archive_keep"] = b.get("keep")
+                    st = store.update_settings(conn, patch)
+                    from . import repo_archive as ra_mod
+                    store.log_event(conn, "admin_repo_archive_settings", adm["user_id"], None, f"enabled={st.get('dev_repo_archive_enabled')} target={st.get('dev_repo_archive_target')}")
+                    self._send_json({
+                        "ok": True,
+                        "enabled": bool(st.get("dev_repo_archive_enabled", False)),
+                        "target": str(st.get("dev_repo_archive_target", "both")),
+                        "keep": int(st.get("dev_repo_archive_keep", 5)),
+                        **ra_mod.list_archives(store.data_dir),
+                    })
+                    return
+
+                if path == "/sync/v1/admin/repo-archives/run":
+                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
+                    if not adm:
+                        return
+                    from . import repo_archive as ra_mod
+                    st = store.get_settings(conn)
+                    b = body or {}
+                    tgt = str(b.get("target") or st.get("dev_repo_archive_target") or "both").strip().lower()
+                    keep = int(b.get("keep") or st.get("dev_repo_archive_keep") or 5)
+                    try:
+                        res = ra_mod.archive_target(store.data_dir, tgt, keep=keep)
+                    except (ValueError, RuntimeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "admin_repo_archive_run", adm["user_id"], None, f"target={tgt} ok={res.get('ok')}")
+                    self._send_json(res)
+                    return
+
+                if path == "/sync/v1/admin/repo-archives/verify":
+                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
+                    if not adm:
+                        return
+                    from . import repo_archive as ra_mod
+                    try:
+                        res = ra_mod.verify_archive(store.data_dir, str((body or {}).get("filename") or ""))
+                    except (ValueError, RuntimeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json(res)
+                    return
+
                 if path == "/sync/v1/admin/backups/settings":
                     adm = self._require_perm(conn, "manage_backups")
                     if not adm:
@@ -4571,6 +4717,20 @@ def make_handler(
                         return
                     store.log_event(conn, "admin_ip_unban", adm["user_id"], None, f"id={m_ipdel.group(1)}")
                     self._send_json({"ok": True, "ip_bans": store.list_ip_bans(conn)})
+                    return
+
+                m_radel = re.fullmatch(r"/sync/v1/admin/repo-archives/([A-Za-z0-9._-]+)", path)
+                if m_radel:
+                    adm = self._require_perm(conn, ("manage_backups", "manage_updates"))
+                    if not adm:
+                        return
+                    from . import repo_archive as ra_mod
+                    fname = m_radel.group(1)
+                    if not ra_mod.delete_archive(store.data_dir, fname):
+                        self._send_error("Repo archive not found.", 404)
+                        return
+                    store.log_event(conn, "admin_repo_archive_deleted", adm["user_id"], None, fname)
+                    self._send_json({"ok": True, "deleted": fname, **ra_mod.list_archives(store.data_dir)})
                     return
 
                 m_bdel = re.fullmatch(r"/sync/v1/admin/backups/([A-Za-z0-9._-]+)", path)

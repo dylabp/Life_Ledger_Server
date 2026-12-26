@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.44"
+SERVER_VERSION = "6.0.45"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -1587,6 +1587,11 @@ class SyncStore:
                 "dev_auto_update_alpha_enabled": _gb("dev_auto_update_alpha_enabled", False),
                 "dev_auto_restart_after_update": _gb("dev_auto_restart_after_update", False),
                 "update_restart_prompt_dismissed": _gb("update_restart_prompt_dismissed", False),
+                "dev_repo_archive_enabled": _gb("dev_repo_archive_enabled", False),
+                "dev_repo_archive_target": str(rows.get("dev_repo_archive_target", "both") or "both").strip().lower()
+                if str(rows.get("dev_repo_archive_target", "both") or "both").strip().lower() in ("server", "app", "both")
+                else "both",
+                "dev_repo_archive_keep": _gi("dev_repo_archive_keep", 5, 1, 50),
             }
         finally:
             if own:
@@ -1668,6 +1673,7 @@ class SyncStore:
             "dev_auto_update_alpha_enabled",
             "dev_auto_restart_after_update",
             "update_restart_prompt_dismissed",
+            "dev_repo_archive_enabled",
         ):
             if bk in updates:
                 bv = bool(updates[bk] in (True, 1, "1", "true", "on"))
@@ -1676,6 +1682,24 @@ class SyncStore:
                     "INSERT INTO server_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     (bk, "1" if bv else "0"),
                 )
+        if "dev_repo_archive_target" in updates:
+            rt = str(updates["dev_repo_archive_target"] or "both").strip().lower()
+            if rt in ("server", "app", "both"):
+                cur["dev_repo_archive_target"] = rt
+                conn.execute(
+                    "INSERT INTO server_settings (key, value) VALUES ('dev_repo_archive_target', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (rt,),
+                )
+        if "dev_repo_archive_keep" in updates:
+            try:
+                rk = max(1, min(50, int(updates["dev_repo_archive_keep"])))
+                cur["dev_repo_archive_keep"] = rk
+                conn.execute(
+                    "INSERT INTO server_settings (key, value) VALUES ('dev_repo_archive_keep', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (str(rk),),
+                )
+            except (TypeError, ValueError):
+                pass
         if cur.get("auto_import_starter_courses", True):
             try:
                 from .starter_courses import seed_starter_community_courses
@@ -2115,8 +2139,23 @@ class SyncStore:
             items.append(dict(r))
 
         items.sort(key=lambda it: str(it.get("created_at") or ""), reverse=True)
+        # Optional server-only Git repository archive metadata (included in DB Analytics when enabled or archives exist)
+        from . import repo_archive as _ra_mod
+        _ra_info = _ra_mod.list_archives(self.data_dir)
+        _ra_enabled = bool(limits.get("dev_repo_archive_enabled", False))
+        _ra_payload: dict[str, Any] = {
+            "enabled": _ra_enabled,
+            "target": limits.get("dev_repo_archive_target", "both"),
+            "keep": int(limits.get("dev_repo_archive_keep", 5)),
+            "git_available": _ra_info["git_available"],
+            "count": _ra_info["count"] if (_ra_enabled or _ra_info["count"] > 0) else 0,
+            "total_bytes": _ra_info["total_bytes"] if (_ra_enabled or _ra_info["count"] > 0) else 0,
+            "files": _ra_info["files"] if (_ra_enabled or _ra_info["count"] > 0) else [],
+            "latest_by_repo": _ra_info["latest_by_repo"] if (_ra_enabled or _ra_info["count"] > 0) else {},
+        }
         return {
             "metadata_only": True,
+            "repo_archives": _ra_payload,
             "db": {
                 "path": str(self.db_path),
                 "data_dir": str(self.data_dir),

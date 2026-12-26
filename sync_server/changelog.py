@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.45",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.45 — Optional Server-Only Full Git Repository Archive (OFF by Default)",
+        "highlights": [
+            "**Server-Only Full Git Repo Archiving (`sync_server/repo_archive.py`):** Optional admin/dev feature (**OFF by default**) that creates complete portable `.bundle` archives (all commits, branches & tags) of **Server (`Life_Ledger_Server`)**, **App (`Finance_manager`)**, or **Both** strictly inside `DATA_DIR/repo_archives/` so history survives if GitHub ever disappears. Never ships in client app downloads.",
+            "**Integrated into Database Analytics (`sync_server/db.py`, `web/index.html`, `web/app.js`):** Added `repo_archives` metadata to `/sync/v1/admin/database` and a **Full Git Repository Archives** card inside **Database** with **Archive Now**, **Verify**, **Download**, **Delete**, repository target selector, and retention pruning (zero inline `style=`).",
+        ],
+    },
+    {
         "version": "6.0.44",
         "date": "2026-12-25",
         "channel": "release",

@@ -1208,6 +1208,7 @@
       );
     }).join("") || '<tr><td colspan="8" class="muted">No encrypted objects saved yet.</td></tr>';
     loadBackupsSection();
+    renderRepoArchivesSection(d.repo_archives || null);
   }
 
   async function loadBackupsSection() {
@@ -1470,6 +1471,115 @@
   });
 
   // Bind UI controls
+  function renderRepoArchivesSection(ra) {
+    const tbody = el("ra-files-tbody");
+    if (!tbody) return;
+    if (!ra) {
+      tbody.innerHTML = '<tr><td colspan="5" class="muted">Repo archiving disabled or unavailable.</td></tr>';
+      return;
+    }
+    const en = el("ra-enabled");
+    const tgt = el("ra-target");
+    const kp = el("ra-keep");
+    const stEl = el("ra-status");
+    if (en) en.checked = Boolean(ra.enabled);
+    if (tgt && ra.target) tgt.value = ra.target;
+    if (kp && ra.keep != null) kp.value = String(ra.keep);
+    if (stEl) {
+      const gTxt = ra.git_available === false ? " • git CLI missing" : "";
+      stEl.textContent = "Archives: " + (ra.count || 0) + " • " + fmtBytes(ra.total_bytes || 0) + gTxt;
+    }
+    const files = ra.files || [];
+    tbody.innerHTML = files.length
+      ? files.map((f) => (
+          "<tr>" +
+          '<td class="mono small">' + esc(f.filename) + "</td>" +
+          "<td><strong>" + esc(f.repo_label || f.repo_key) + "</strong></td>" +
+          '<td class="right mono small">' + esc(fmtBytes(f.size_bytes)) + "</td>" +
+          '<td class="mono small muted">' + esc(fmtTime(f.created_at)) + "</td>" +
+          '<td class="right actions-cell">' +
+          '<button type="button" class="btn btn-ghost btn-xs" data-ra-verify="' + esc(f.filename) + '">Verify</button> ' +
+          '<button type="button" class="btn btn-ghost btn-xs" data-ra-dl="' + esc(f.filename) + '">Download</button> ' +
+          '<button type="button" class="btn btn-danger btn-xs" data-ra-del="' + esc(f.filename) + '">Delete</button>' +
+          "</td></tr>"
+        )).join("")
+      : '<tr><td colspan="5" class="muted">No repository bundles archived yet.</td></tr>';
+    tbody.querySelectorAll("[data-ra-verify]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const fn = btn.dataset.raVerify;
+        const r = await api("POST", "/sync/v1/admin/repo-archives/verify", { filename: fn });
+        if (!r.ok) return showAlert((r.data && r.data.error) || "Bundle verify failed.", "danger");
+        showAlert("Verified " + fn + " ✓", "secure");
+      });
+    });
+    tbody.querySelectorAll("[data-ra-dl]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const fn = btn.dataset.raDl;
+        const hdrs = state.token ? { Authorization: "Bearer " + state.token } : {};
+        const resp = await fetch("/sync/v1/admin/repo-archives/" + encodeURIComponent(fn) + "/download", { headers: hdrs });
+        if (!resp.ok) return showAlert("Could not download archive.", "danger");
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fn;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      });
+    });
+    tbody.querySelectorAll("[data-ra-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const fn = btn.dataset.raDel;
+        if (!window.confirm('Delete repo archive "' + fn + '"?')) return;
+        const r = await api("DELETE", "/sync/v1/admin/repo-archives/" + encodeURIComponent(fn));
+        if (!r.ok) return showAlert((r.data && r.data.error) || "Delete failed.", "danger");
+        showAlert("Deleted " + fn, "secure");
+        loadDatabasePage();
+      });
+    });
+  }
+
+  const raSaveBtn = el("btn-ra-save");
+  if (raSaveBtn) {
+    raSaveBtn.addEventListener("click", async () => {
+      const r = await api("POST", "/sync/v1/admin/repo-archives/settings", {
+        enabled: Boolean(el("ra-enabled") && el("ra-enabled").checked),
+        target: (el("ra-target") && el("ra-target").value) || "both",
+        keep: Number((el("ra-keep") && el("ra-keep").value) || 5),
+      });
+      if (!r.ok) return showAlert((r.data && r.data.error) || "Could not save repo archive settings.", "danger");
+      showAlert("Saved repo archive settings ✓", "secure");
+      loadDatabasePage();
+    });
+  }
+  const raRunBtn = el("btn-ra-run");
+  if (raRunBtn) {
+    raRunBtn.addEventListener("click", async () => {
+      raRunBtn.disabled = true;
+      const orig = raRunBtn.textContent;
+      raRunBtn.textContent = "Archiving…";
+      try {
+        const r = await api("POST", "/sync/v1/admin/repo-archives/run", {
+          target: (el("ra-target") && el("ra-target").value) || "both",
+          keep: Number((el("ra-keep") && el("ra-keep").value) || 5),
+        });
+        if (!r.ok && !(r.data && r.data.results && r.data.results.length)) {
+          showAlert((r.data && r.data.error) || "Repo archive failed.", "danger");
+        } else {
+          const okCnt = ((r.data && r.data.results) || []).length;
+          const errCnt = ((r.data && r.data.errors) || []).length;
+          showAlert("Archived " + okCnt + " repo(s)" + (errCnt ? " (" + errCnt + " error)" : " ✓"), errCnt ? "warn" : "secure");
+        }
+        loadDatabasePage();
+      } finally {
+        raRunBtn.disabled = false;
+        raRunBtn.textContent = orig;
+      }
+    });
+  }
+
   el("btn-db-refresh").addEventListener("click", () => loadDatabasePage());
   el("db-user-filter").addEventListener("change", () => loadDatabasePage());
   el("btn-db-check").addEventListener("click", async () => {
@@ -1858,7 +1968,7 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "6.0.44",
+      serverVersion: h.version || "6.0.45",
       pwaVersion: h.pwa_version || "8.0.0",
       search: state.aboutSearch || "",
     });
@@ -2192,7 +2302,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v6.0.44</strong>
+      <strong>Welcome to LifeLedger Sync Server v6.0.45</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>
