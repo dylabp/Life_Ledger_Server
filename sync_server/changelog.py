@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.79",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.79 — Automatic Shared Course Sync & Unified Pin Merging (PWA v8.2.77)",
+        "highlights": [
+            "New Server Setting (ON by Default): Added the Auto-sync Disc Golf course edits, tees & pins toggle in Server Admin Settings (Web & Mobile). When ON and Community is enabled, course edits, tees, and pins merge automatically across all accounts unless disabled by the admin.",
+            "Fixed Pin & Position Merging: Server course merging now reads both pins and positions structures and normalizes merged holes under pins so live-round tee and pin drops from Mobile merge cleanly with Desktop presets and starter courses without losing coordinates.",
+            "Bundled Mobile PWA v8.2.77 paired with Desktop v8.2.77.",
+        ],
+    },
+    {
         "version": "6.0.78",
         "date": "2026-12-26",
         "channel": "release",

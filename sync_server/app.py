@@ -1496,11 +1496,13 @@ def make_handler(
                     sess = self._require_user(conn)
                     if not sess:
                         return
-                    if not store.get_settings(conn).get("community_enabled", False):
+                    srv_cfg = store.get_settings(conn)
+                    if not srv_cfg.get("community_enabled", False):
                         self._send_error("Social / Community sharing is disabled by your server admin.", 403)
                         return
                     self._send_json({
                         "enabled": True,
+                        "auto_sync_courses": bool(srv_cfg.get("auto_sync_courses", True)),
                         "courses": store.list_shared_courses(conn),
                     })
                     return
@@ -3853,8 +3855,12 @@ def make_handler(
                     sess = self._require_user(conn)
                     if not sess:
                         return
-                    if not store.get_settings(conn).get("community_enabled", False):
+                    srv_cfg = store.get_settings(conn)
+                    if not srv_cfg.get("community_enabled", False):
                         self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    if body.get("auto") and not srv_cfg.get("auto_sync_courses", True):
+                        self._send_json({"ok": False, "skipped": True, "auto_sync_courses": False, "error": "Automatic course sync is disabled by your server admin."}, 403)
                         return
                     try:
                         course = store.upsert_shared_course(conn, int(sess["user_id"]), str(sess.get("username") or ""), body)
@@ -3862,7 +3868,7 @@ def make_handler(
                         self._send_error(str(exc), 400)
                         return
                     store.log_event(conn, "community_course_shared", int(sess["user_id"]), None, f"{course.get('name')} ({course.get('layout')}) v{course.get('version')}")
-                    self._send_json({"ok": True, "course": course})
+                    self._send_json({"ok": True, "course": course, "auto_sync_courses": bool(srv_cfg.get("auto_sync_courses", True))})
                     return
 
                 if path == "/sync/v1/community/profile":
@@ -4685,8 +4691,12 @@ def make_handler(
                     sess = self._require_user(conn)
                     if not sess:
                         return
-                    if not store.get_settings(conn).get("community_enabled", False):
+                    srv_cfg = store.get_settings(conn)
+                    if not srv_cfg.get("community_enabled", False):
                         self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    if body.get("auto") and not srv_cfg.get("auto_sync_courses", True):
+                        self._send_json({"ok": False, "skipped": True, "auto_sync_courses": False, "error": "Automatic course sync is disabled by your server admin."}, 403)
                         return
                     try:
                         course = store.upsert_shared_course(conn, int(sess["user_id"]), str(sess.get("username") or ""), body)
@@ -4694,7 +4704,7 @@ def make_handler(
                         self._send_error(str(exc), 400)
                         return
                     store.log_event(conn, "community_course_shared", int(sess["user_id"]), None, f"{course.get('name')} ({course.get('layout')}) v{course.get('version')}")
-                    self._send_json({"ok": True, "course": course})
+                    self._send_json({"ok": True, "course": course, "auto_sync_courses": bool(srv_cfg.get("auto_sync_courses", True))})
                     return
 
                 if path == "/sync/v1/community/profile":

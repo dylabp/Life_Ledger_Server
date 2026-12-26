@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.78"
+SERVER_VERSION = "6.0.79"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -1669,6 +1669,7 @@ class SyncStore:
                 "public_signup_enabled": _gb("public_signup_enabled", False),
                 "community_enabled": _gb("community_enabled", False),
                 "auto_import_starter_courses": _gb("auto_import_starter_courses", True),
+                "auto_sync_courses": _gb("auto_sync_courses", True),
                 "audit_log_enabled": _gb("audit_log_enabled", True),
                 "auto_update_main_enabled": _gb("auto_update_main_enabled", False),
                 "dev_auto_update_beta_enabled": _gb("dev_auto_update_beta_enabled", False),
@@ -1757,6 +1758,7 @@ class SyncStore:
         for bk in (
             "community_enabled",
             "auto_import_starter_courses",
+            "auto_sync_courses",
             "audit_log_enabled",
             "auto_update_main_enabled",
             "dev_auto_update_beta_enabled",
@@ -3454,33 +3456,60 @@ class SyncStore:
         return f"{str(name or '').strip().lower()}|{str(layout or 'Main 18').strip().lower()}"
 
     def _merge_hole_pins(self, existing: dict[str, Any], incoming: dict[str, Any], replace_all: bool = False) -> dict[str, Any]:
+        def _extract_pins(hval: dict[str, Any]) -> dict[str, Any]:
+            out_p: dict[str, Any] = {}
+            for key in ("pins", "positions"):
+                m = hval.get(key)
+                if isinstance(m, dict):
+                    for pk, pv in m.items():
+                        if isinstance(pv, dict):
+                            prev = out_p.get(pk) if isinstance(out_p.get(pk), dict) else {}
+                            out_p[str(pk)] = {**prev, **pv}
+            return out_p
+
         if replace_all or not existing:
-            return incoming if isinstance(incoming, dict) else {}
+            if not isinstance(incoming, dict):
+                return {}
+            norm: dict[str, Any] = {}
+            for hkey, hval in incoming.items():
+                if not isinstance(hval, dict):
+                    continue
+                entry = dict(hval)
+                merged_p = _extract_pins(hval)
+                if merged_p:
+                    entry["pins"] = merged_p
+                entry.pop("positions", None)
+                norm[str(hkey)] = entry
+            return norm
         out: dict[str, Any] = json.loads(json.dumps(existing))
         for hkey, hval in (incoming or {}).items():
             if not isinstance(hval, dict):
                 continue
-            cur = out.get(hkey) if isinstance(out.get(hkey), dict) else {"active": "A", "positions": {}}
-            cur_pos = cur.get("positions") if isinstance(cur.get("positions"), dict) else {}
-            inc_pos = hval.get("positions") if isinstance(hval.get("positions"), dict) else {}
+            cur = out.get(hkey) if isinstance(out.get(hkey), dict) else {"active": "A", "pins": {}}
+            cur_pos = _extract_pins(cur)
+            inc_pos = _extract_pins(hval)
             for pk, pv in inc_pos.items():
-                if not isinstance(pv, dict):
-                    continue
                 prev = cur_pos.get(pk) if isinstance(cur_pos.get(pk), dict) else {}
+                lat_v = pv.get("lat") if pv.get("lat") is not None else prev.get("lat")
+                lng_v = pv.get("lng") if pv.get("lng") is not None else prev.get("lng")
                 merged = {
                     "par": int(pv.get("par") if pv.get("par") is not None else prev.get("par", 3)),
                     "dist": int(pv.get("dist") if pv.get("dist") is not None else prev.get("dist", 0)),
                     "note": str(pv.get("note") if pv.get("note") not in (None, "") else prev.get("note", "")),
-                    "lat": pv.get("lat") if pv.get("lat") is not None else prev.get("lat"),
-                    "lng": pv.get("lng") if pv.get("lng") is not None else prev.get("lng"),
+                    "lat": lat_v,
+                    "lng": lng_v,
                 }
                 cur_pos[pk] = merged
-            cur["positions"] = cur_pos
+            if cur_pos:
+                cur["pins"] = cur_pos
+            cur.pop("positions", None)
             if hval.get("active"):
                 cur["active"] = str(hval["active"])
             if hval.get("tee_lat") is not None and hval.get("tee_lng") is not None:
                 cur["tee_lat"] = hval.get("tee_lat")
                 cur["tee_lng"] = hval.get("tee_lng")
+            if hval.get("source") and not cur.get("source"):
+                cur["source"] = str(hval["source"])
             out[hkey] = cur
         return out
 

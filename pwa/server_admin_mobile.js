@@ -232,6 +232,7 @@ window.MobileServerAdmin = (function () {
             <label class="m-check-row"><input type="checkbox" name="public_signup_enabled" ${cfg.public_signup_enabled ? "checked" : ""} /> <span>Allow Public Sign-Up</span></label>
             <label class="m-check-row"><input type="checkbox" name="community_enabled" ${cfg.community_enabled ? "checked" : ""} /> <span>Enable Community Courses &amp; Feed</span></label>
             <label class="m-check-row"><input type="checkbox" name="auto_import_starter_courses" ${cfg.auto_import_starter_courses !== false ? "checked" : ""} /> <span>Auto-import Starter Disc Golf Courses</span></label>
+            <label class="m-check-row"><input type="checkbox" name="auto_sync_courses" ${cfg.auto_sync_courses !== false ? "checked" : ""} /> <span>Auto-sync Course Tees, Pins &amp; Edits</span></label>
             <label class="m-check-row"><input type="checkbox" name="apply_quota_to_users" /> <span>Apply quota to all existing users</span></label>
             <button type="submit" class="m-btn primary sm">Save Limits</button>
           </form>
@@ -659,7 +660,7 @@ window.MobileServerAdmin = (function () {
       return true;
     }
     if (form.id === "msa-limits-form") {
-      api("/sync/v1/admin/settings", { method: "PUT", body: JSON.stringify({ max_users: Number(fd.get("max_users")), default_quota_mb: Number(fd.get("default_quota_mb")), max_revisions: Number(fd.get("max_revisions")), max_backups_per_user: Number(fd.get("max_backups_per_user")), max_upload_mb: Number(fd.get("max_upload_mb")), public_signup_enabled: Boolean(fd.get("public_signup_enabled")), community_enabled: Boolean(fd.get("community_enabled")), auto_import_starter_courses: Boolean(fd.get("auto_import_starter_courses")), apply_quota_to_users: Boolean(fd.get("apply_quota_to_users")) }) })
+      api("/sync/v1/admin/settings", { method: "PUT", body: JSON.stringify({ max_users: Number(fd.get("max_users")), default_quota_mb: Number(fd.get("default_quota_mb")), max_revisions: Number(fd.get("max_revisions")), max_backups_per_user: Number(fd.get("max_backups_per_user")), max_upload_mb: Number(fd.get("max_upload_mb")), public_signup_enabled: Boolean(fd.get("public_signup_enabled")), community_enabled: Boolean(fd.get("community_enabled")), auto_import_starter_courses: Boolean(fd.get("auto_import_starter_courses")), auto_sync_courses: Boolean(fd.get("auto_sync_courses")), apply_quota_to_users: Boolean(fd.get("apply_quota_to_users")) }) })
         .then(() => { toast("Limits saved ✓"); loadTab(state, api, rerender, "overview"); })
         .catch((e) => toast(e.message || "Failed", true));
       return true;

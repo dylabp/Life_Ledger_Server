@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.76";
+  const PWA_VERSION = "8.2.77";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4629,16 +4629,161 @@
       }
       if (!cur.active && hv.active) cur.active = hv.active;
       const curP = (cur.pins && typeof cur.pins === "object") ? { ...cur.pins } : {};
-      if (hv.pins && typeof hv.pins === "object") {
-        Object.entries(hv.pins).forEach(([pk, pv]) => {
-          if (!pv || typeof pv !== "object") return;
-          if ((!curP[pk] || curP[pk].lat == null || curP[pk].lng == null) && pv.lat != null && pv.lng != null) curP[pk] = { ...pv };
+      if (cur.positions && typeof cur.positions === "object") {
+        Object.entries(cur.positions).forEach(([pk, pv]) => {
+          if (pv && typeof pv === "object" && (!curP[pk] || curP[pk].lat == null || curP[pk].lng == null)) curP[pk] = { ...pv };
         });
+        delete cur.positions;
       }
+      ["pins", "positions"].forEach((key) => {
+        if (hv[key] && typeof hv[key] === "object") {
+          Object.entries(hv[key]).forEach(([pk, pv]) => {
+            if (!pv || typeof pv !== "object") return;
+            if ((!curP[pk] || curP[pk].lat == null || curP[pk].lng == null) && pv.lat != null && pv.lng != null) curP[pk] = { ...pv };
+          });
+        }
+      });
       if (Object.keys(curP).length) cur.pins = curP;
       keep[hk] = cur;
     });
     return JSON.stringify(keep);
+  }
+
+  function _normCoursePinsCanonical(raw) {
+    let obj = {};
+    try { obj = typeof raw === "string" ? JSON.parse(raw || "{}") : (raw || {}); } catch { return "{}"; }
+    if (!obj || typeof obj !== "object") return "{}";
+    const out = {};
+    Object.entries(obj).forEach(([hk, hv]) => {
+      if (!hv || typeof hv !== "object") return;
+      const entry = { ...hv };
+      const pMap = {};
+      ["pins", "positions"].forEach((k) => {
+        if (hv[k] && typeof hv[k] === "object") {
+          Object.entries(hv[k]).forEach(([pk, pv]) => {
+            if (pv && typeof pv === "object") pMap[String(pk)] = { ...(pMap[String(pk)] || {}), ...pv };
+          });
+        }
+      });
+      if (Object.keys(pMap).length) entry.pins = pMap;
+      delete entry.positions;
+      out[String(hk)] = entry;
+    });
+    return JSON.stringify(out);
+  }
+
+  let _mAutoSyncCoursesDisabled = false;
+  let _mAutoPullCoursesAt = 0;
+  const _mAutoPushCourseTimers = new Map();
+  function autoPushSharedCourse(courseObj) {
+    if (!courseObj || !courseObj.name || !state.auth || !state.auth.token || !navigator.onLine) return;
+    if (_mAutoSyncCoursesDisabled) return;
+    const ck = `${normDgCourseName(courseObj.name)}|${String(courseObj.layout || "Main 18").trim().toLowerCase()}`;
+    if (_mAutoPushCourseTimers.has(ck)) clearTimeout(_mAutoPushCourseTimers.get(ck));
+    const snap = {
+      name: String(courseObj.name || "").trim(),
+      layout: String(courseObj.layout || "Main 18").trim(),
+      pin_config: String(courseObj.pin_config || "").trim(),
+      holes_count: Number(courseObj.holes_count || 18),
+      course_par: Number(courseObj.course_par || 54),
+      hole_pars: String(courseObj.hole_pars || ""),
+      hole_distances: String(courseObj.hole_distances || ""),
+      hole_labels: String(courseObj.hole_labels || ""),
+      hole_notes_json: typeof courseObj.hole_notes_json === "string" ? courseObj.hole_notes_json : JSON.stringify(courseObj.hole_notes_json || {}),
+      hole_pins_json: _normCoursePinsCanonical(courseObj.hole_pins_json),
+      distance_unit: String(courseObj.distance_unit || "ft"),
+      location: String(courseObj.location || ""),
+      notes: String(courseObj.notes || ""),
+      replace_all: false,
+      auto: true,
+    };
+    _mAutoPushCourseTimers.set(ck, setTimeout(async () => {
+      _mAutoPushCourseTimers.delete(ck);
+      try {
+        await api("/sync/v1/community/courses", { method: "POST", body: JSON.stringify(snap) });
+      } catch (err) {
+        if (err && (err.status === 403 || /disabled/i.test(String(err.message || "")))) {
+          _mAutoSyncCoursesDisabled = true;
+        }
+      }
+    }, 1200));
+  }
+
+  async function autoPullSharedCourses({ force = false, silent = true } = {}) {
+    if (!state.auth || !state.auth.token || !navigator.onLine) return { changed: false, added: 0, merged: 0 };
+    if (!force && (Date.now() - _mAutoPullCoursesAt) < 180000) return { changed: false, added: 0, merged: 0 };
+    if (!force && _mAutoSyncCoursesDisabled) return { changed: false, added: 0, merged: 0 };
+    _mAutoPullCoursesAt = Date.now();
+    try {
+      const res = await api("/sync/v1/community/courses");
+      if (!res || res.enabled === false || res.auto_sync_courses === false) {
+        _mAutoSyncCoursesDisabled = true;
+        return { changed: false, added: 0, merged: 0 };
+      }
+      _mAutoSyncCoursesDisabled = false;
+      const sharedList = Array.isArray(res.courses) ? res.courses : [];
+      if (!sharedList.length || !state.snapshot) return { changed: false, added: 0, merged: 0 };
+      const arr = ensureTable("disc_golf_courses");
+      let added = 0;
+      let merged = 0;
+      const updatedNames = [];
+      sharedList.forEach((sc) => {
+        if (!sc || !sc.name) return;
+        const scNorm = normDgCourseName(sc.name);
+        const scLay = String(sc.layout || "Main 18").trim().toLowerCase();
+        const match = arr.find((x) => normDgCourseName(x.name) === scNorm && String(x.layout || "Main 18").trim().toLowerCase() === scLay)
+          || arr.find((x) => normDgCourseName(x.name) === scNorm && Number(x.holes_count || 18) === Number(sc.holes_count || 18));
+        const scPinsNorm = _normCoursePinsCanonical(sc.hole_pins_json);
+        if (!match) {
+          arr.push({
+            id: nextId(arr),
+            name: sc.name,
+            layout: sc.layout || "Main 18",
+            pin_config: sc.pin_config || "",
+            holes_count: Number(sc.holes_count || 18),
+            course_par: Number(sc.course_par || 54),
+            hole_pars: sc.hole_pars || "",
+            hole_distances: sc.hole_distances || "",
+            hole_labels: sc.hole_labels || "",
+            hole_notes_json: sc.hole_notes_json || "{}",
+            hole_pins_json: scPinsNorm,
+            distance_unit: sc.distance_unit || "ft",
+            location: sc.location || "",
+            notes: sc.notes || "",
+            is_active: 1,
+          });
+          added++;
+          updatedNames.push(sc.name);
+          return;
+        }
+        const beforePins = _normCoursePinsCanonical(match.hole_pins_json);
+        const nextPins = _mergeDgPins(beforePins, scPinsNorm);
+        let didChange = false;
+        if (_countDgCoursePins(nextPins) > _countDgCoursePins(beforePins)) {
+          match.hole_pins_json = nextPins;
+          didChange = true;
+        }
+        if (!match.hole_distances && sc.hole_distances) { match.hole_distances = sc.hole_distances; didChange = true; }
+        if (!match.hole_labels && sc.hole_labels) { match.hole_labels = sc.hole_labels; didChange = true; }
+        if (!match.location && sc.location) { match.location = sc.location; didChange = true; }
+        if ((!match.hole_notes_json || match.hole_notes_json === "{}") && sc.hole_notes_json && sc.hole_notes_json !== "{}") { match.hole_notes_json = sc.hole_notes_json; didChange = true; }
+        if (didChange) {
+          merged++;
+          updatedNames.push(match.name);
+        }
+      });
+      if (added || merged) {
+        markDirty();
+        if (!silent) toast(`☁ Synced ${updatedNames.length} course${updatedNames.length === 1 ? "" : "s"} (${updatedNames.slice(0, 2).join(", ")})`);
+        if (state.tab === "dg_courses" || state.tab === "dg_rounds") render();
+      }
+      return { changed: Boolean(added || merged), added, merged };
+    } catch (err) {
+      if (err && (err.status === 403 || /disabled/i.test(String(err.message || "")))) {
+        _mAutoSyncCoursesDisabled = true;
+      }
+      return { changed: false, added: 0, merged: 0 };
+    }
   }
 
   function _dedupeDgCoursesList(rows) {
@@ -5678,10 +5823,15 @@
         const arr = ensureTable("disc_golf_courses");
         if (editingCourse && editingCourse.id) {
           const idx = arr.findIndex((x) => String(x.id) === String(editingCourse.id));
-          if (idx >= 0) arr[idx] = { ...arr[idx], ...rec };
+          if (idx >= 0) {
+            arr[idx] = { ...arr[idx], ...rec };
+            autoPushSharedCourse(arr[idx]);
+          }
           await commitLocalEdit(`Updated "${rec.name}" 📍`);
         } else {
-          arr.push({ id: nextId(arr), ...rec });
+          const created = { id: nextId(arr), ...rec };
+          arr.push(created);
+          autoPushSharedCourse(created);
           await commitLocalEdit(`Saved "${rec.name}" (${holesCount}H • Par ${rec.course_par}) 📍`);
         }
         openCourseManagerSheet(onCloseRefresh, null, false);
@@ -12662,11 +12812,12 @@
     if (rd.hole_distances && rd.hole_distances.some((x) => Number(x || 0) > 0)) c.hole_distances = rd.hole_distances.join(",");
     if (rd.hole_labels && rd.hole_labels.some((l, i) => l && l !== String(i + 1))) c.hole_labels = rd.hole_labels.join(",");
     if (rd.hole_notes) c.hole_notes_json = JSON.stringify(rd.hole_notes);
-    if (rd.hole_pins) c.hole_pins_json = JSON.stringify(rd.hole_pins);
+    if (rd.hole_pins) c.hole_pins_json = _normCoursePinsCanonical(rd.hole_pins);
     if (!c.distance_unit) c.distance_unit = rd.distance_unit || "ft";
     const bf = rd.hole_pins ? _dgBackfillTeeDistances(rd.course_name, rd.hole_pins) : 0;
     if (bf > 0) toast(`✨ Backfilled ${bf} past tee shot distance(s)!`);
     markDirty();
+    autoPushSharedCourse(c);
     return true;
   }
   let _dgGpsErrMsg = "";
@@ -12831,6 +12982,22 @@
         }
       });
       if (!cnt) { toast("No valid hole,lat,lng rows found.", true); return; }
+      const cHit = tbl("disc_golf_courses").find((c) => normDgCourseName(c.name) === normDgCourseName(cn));
+      if (cHit) {
+        const csvPins = {};
+        String(f.csv.value || "").split(/\r?\n/).forEach((ln) => {
+          const ps = ln.split(",").map((s) => s.trim());
+          const h = parseInt(ps[0], 10);
+          const lat = parseFloat(ps[1]);
+          const lng = parseFloat(ps[2]);
+          if (h >= 1 && h <= 36 && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+            csvPins[String(h)] = { active: "A", pins: { A: { lat, lng } } };
+          }
+        });
+        cHit.hole_pins_json = _mergeDgPins(cHit.hole_pins_json, csvPins);
+        markDirty();
+        autoPushSharedCourse(cHit);
+      }
       closeSheet();
       toast(`Imported ${cnt} basket pin(s) for ${cn} 📍`);
       if (onDone) onDone();
@@ -14425,6 +14592,7 @@
       }).catch(() => { state.mCommunity = { error: true, enabled: false, members: [], pendingRounds: [], sentRounds: [] }; }).finally(() => { state._mCommLoading = false; safeBgRender(); });
     };
     if (sub === "dg_social" || sub === "dg_people" || sub === "dg_rounds") loadMobComm();
+    if (sub === "dg_courses" || sub === "dg_rounds") autoPullSharedCourses({ silent: true }).catch(() => {});
 
     const pendingTags = (state.mCommunity && Array.isArray(state.mCommunity.pendingRounds)) ? state.mCommunity.pendingRounds : [];
     const renderPendingTagsCard = () => {
@@ -25152,7 +25320,7 @@
           setTimeout(() => checkScheduledMobileReminders(), 1200);
           if (navigator.onLine) {
             hydrateMailCacheFromIdb().catch(() => {});
-            pullLatestFromServer({ silent: true }).then(() => { syncMobilePushSchedulesToServer({ silent: true }); }).catch(() => {}); fetchDevices(); pollServerNotifications(); refreshMobileAuthRole(); fetchWebPushStatus({ autoSync: true }).then(() => { syncMobilePushSchedulesToServer({ silent: true }); });
+            pullLatestFromServer({ silent: true }).then(() => { syncMobilePushSchedulesToServer({ silent: true }); autoPullSharedCourses({ silent: true }).catch(() => {}); }).catch(() => {}); fetchDevices(); pollServerNotifications(); refreshMobileAuthRole(); fetchWebPushStatus({ autoSync: true }).then(() => { syncMobilePushSchedulesToServer({ silent: true }); });
             if (state.serverHealth && state.serverHealth.pwa_version && state.serverHealth.pwa_version !== PWA_VERSION) {
               state.updateAvailable = true;
               render();
