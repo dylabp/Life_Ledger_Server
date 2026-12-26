@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.21";
+  const PWA_VERSION = "8.2.22";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1531,6 +1531,49 @@
     try { if (Store.clearSyncQueue) await Store.clearSyncQueue(); } catch {}
   }
 
+  let _mForceReloading = false;
+  async function handleServerForceReload(data) {
+    if (_mForceReloading || state.simMode) return;
+    const tok = String((data && data.pwa_force_reload_token) || "").trim();
+    if (!tok) return;
+    let seen = "";
+    try { seen = localStorage.getItem("ll_m_seen_force_reload_tok") || ""; } catch {}
+    if (seen === tok) return;
+    if (!seen) {
+      const atMs = data && data.pwa_force_reload_at ? Date.parse(String(data.pwa_force_reload_at)) : 0;
+      if (!Number.isFinite(atMs) || (Date.now() - atMs) > 10 * 60 * 1000) {
+        try { localStorage.setItem("ll_m_seen_force_reload_tok", tok); } catch {}
+        return;
+      }
+    }
+    _mForceReloading = true;
+    try { localStorage.setItem("ll_m_seen_force_reload_tok", tok); } catch {}
+    toast("Server requested a safe refresh — your data is safe…");
+    if (state.dirty && navigator.onLine && state.auth && state.auth.token && !state.syncBusy) {
+      try { await Promise.race([pushLocalToServer({ silent: true }), new Promise((r) => setTimeout(r, 4000))]); } catch {}
+    }
+    try {
+      if (window.caches && caches.keys) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+    } catch {}
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.race([Promise.all(regs.map((r) => r.update())), new Promise((r) => setTimeout(r, 2000))]);
+      }
+    } catch {}
+    setTimeout(() => {
+      try {
+        const base = window.location.pathname || "/m/";
+        window.location.replace(`${base}?r=${Date.now()}`);
+      } catch {
+        window.location.reload();
+      }
+    }, 350);
+  }
+
   async function fetchHealth() {
     if (!navigator.onLine) {
       state.connState = "offline";
@@ -1550,6 +1593,9 @@
       state.connErr = "";
       state.heartbeatMs = Math.max(1, Date.now() - t0);
       state.lastHeartbeatAt = new Date().toISOString();
+      if (data && data.pwa_force_reload_token) {
+        handleServerForceReload(data);
+      }
       if (data && data.pwa_version && data.pwa_version !== PWA_VERSION) {
         state.updateAvailable = true;
         state.versionWarning = `Server bundles Mobile PWA v${data.pwa_version} while this copy is v${PWA_VERSION}. Sync still works safely — reload/update when convenient.`;

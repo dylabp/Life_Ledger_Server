@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.24",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.24 — Force Restart Mobile Clients Button in Server Updater (Zero Data Loss)",
+        "highlights": [
+            "**Admin Force Reload (`POST /sync/v1/admin/updates/force-reload-mobile`):** New **`📱 Force Restart Mobile Clients`** button in the Server Updater header broadcasts a unique `pwa_force_reload_token` via `/sync/v1/health` so connected phones clear stale static caches, update their Service Worker, and reload safely — **never** touching encrypted data, unsynced edits, or sign-in sessions.",
+            "**Audit Logging:** Logs `admin_mobile_force_reload` whenever triggered.",
+            "Bundled **Mobile PWA `v8.2.22`** paired with `Finance_manager v8.2.22`.",
+        ],
+    },
+    {
         "version": "6.0.23",
         "date": "2026-12-25",
         "channel": "release",

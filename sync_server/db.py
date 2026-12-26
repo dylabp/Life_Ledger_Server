@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.23"
+SERVER_VERSION = "6.0.24"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -1445,6 +1445,42 @@ class SyncStore:
         finally:
             if own:
                 c.close()
+
+    def get_mobile_force_reload(self, conn: sqlite3.Connection | None = None) -> dict[str, str]:
+        own = conn is None
+        c = self.connect() if own else conn
+        try:
+            rows = {
+                r["key"]: str(r["value"] or "")
+                for r in c.execute(
+                    "SELECT key, value FROM server_settings WHERE key IN ('pwa_force_reload_token', 'pwa_force_reload_at')"
+                ).fetchall()
+            }
+            return {
+                "token": rows.get("pwa_force_reload_token", ""),
+                "at": rows.get("pwa_force_reload_at", ""),
+            }
+        finally:
+            if own:
+                c.close()
+
+    def set_mobile_force_reload(self, conn: sqlite3.Connection) -> dict[str, str]:
+        import secrets as _secrets
+        import time as _time
+        tok = f"{int(_time.time())}-{_secrets.token_hex(4)}"
+        at = now_iso()
+        conn.execute(
+            "INSERT INTO server_settings (key, value) VALUES ('pwa_force_reload_token', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (tok,),
+        )
+        conn.execute(
+            "INSERT INTO server_settings (key, value) VALUES ('pwa_force_reload_at', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (at,),
+        )
+        conn.commit()
+        return {"token": tok, "at": at}
 
     def update_settings(
         self,

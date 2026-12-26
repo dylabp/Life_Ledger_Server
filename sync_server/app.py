@@ -1184,6 +1184,8 @@ def make_handler(
                         "pwa_enabled": PWA_DIR.is_dir() and not m_blocked,
                         "mobile_blocked": m_blocked,
                         "pwa_version": _read_pwa_version(),
+                        "pwa_force_reload_token": (mfr := store.get_mobile_force_reload(conn))["token"],
+                        "pwa_force_reload_at": mfr["at"],
                         "approval_required": not pub_su,
                         "smtp_enabled": mailer.is_smtp_configured(),
                         "mail_proxy": mail_proxy.get_mail_proxy_info(db_override=store.get_mail_proxy_override(conn)),
@@ -2739,6 +2741,22 @@ def make_handler(
                             res = sync_from_github_zip(store, branch=str(body.get("branch") or ""), sha=str(body.get("sha") or ""))
                         elif sub == "upload-zip":
                             res = apply_update_zip_base64(store, str(body.get("zip_base64") or ""))
+                        elif sub == "force-reload-mobile":
+                            fr = store.set_mobile_force_reload(conn)
+                            store.log_event(
+                                conn,
+                                "admin_mobile_force_reload",
+                                adm["user_id"],
+                                None,
+                                f"Queued safe mobile client refresh ({fr['token']})",
+                            )
+                            self._send_json({
+                                "ok": True,
+                                "token": fr["token"],
+                                "at": fr["at"],
+                                "message": "Sent safe refresh signal to all connected mobile clients — app cache reloads automatically with zero data loss.",
+                            })
+                            return
                         elif sub == "restart":
                             import sys as _sys
                             store.log_event(conn, "admin_server_restart", adm["user_id"], None, "Restart requested via updater")
