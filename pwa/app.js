@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.20";
+  const PWA_VERSION = "8.2.21";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -12595,17 +12595,25 @@
 
     if (sub === "dg_courses") {
       const norm = (x) => String(x || "").trim().toLowerCase();
+      const findMySolo = (scs) => (scs || []).find((x) => Number(x.is_me || 0) === 1 && !Number(x.is_team || 0)) || null;
       const cStats = (cName) => {
         const k = norm(cName);
-        const rds = rounds.filter((r) => norm(r.course_name || r.course) === k && !Number(r.exclude_from_stats || 0));
-        let bestDiff = null, bestSc = null, sumSc = 0, cnt = 0;
+        const rds = rounds.filter((r) => norm(r.course_name || r.course) === k && !Number(r.exclude_from_stats || 0) && !Number(r.is_partial || 0));
+        const solo = [];
         rds.forEach((r) => {
           const scs = scoresFor(r.id);
-          const me = scs.find((x) => x.is_me) || scs[0];
-          const sc = me ? Number(me.total_score || 0) : Number(r.score || r.total_score || 0);
+          const me = findMySolo(scs);
+          if (!me) return;
+          const sc = Number(me.total_score || 0);
           const p = Number(r.course_par || r.par || (Number(r.holes_count || r.holes || 18) * 3));
-          if (sc > 0) { cnt++; sumSc += sc; if (bestDiff === null || (sc - p) < bestDiff) { bestDiff = sc - p; bestSc = sc; } }
+          const hc = Number(r.holes_count || r.holes || 18);
+          if (sc > 0) solo.push({ sc, df: sc - p, hc });
         });
+        const solo18 = solo.filter((x) => x.hc === 18);
+        const useSet = solo18.length ? solo18 : solo;
+        let bestDiff = null, bestSc = null, sumSc = 0;
+        useSet.forEach((x) => { sumSc += x.sc; if (bestDiff === null || x.df < bestDiff) { bestDiff = x.df; bestSc = x.sc; } });
+        const cnt = useSet.length;
         return { rounds: rds, count: rds.length, bestSc, bestDiff, avgSc: cnt ? (sumSc / cnt).toFixed(1) : "—" };
       };
       const gpsCnt = (c) => {
@@ -12723,9 +12731,10 @@
       const rels = [];
       counted.forEach((r) => {
         const scs = scoresFor(r.id);
-        const me = scs.find((s) => s.is_me) || scs[0];
+        const me = scs.find((s) => Number(s.is_me || 0) === 1 && !Number(s.is_team || 0)) || null;
+        if (!me) return;
         const par = Number(r.course_par || r.par || (Number(r.holes_count || r.holes || 18) * 3));
-        const tot = me ? Number(me.total_score || 0) : Number(r.score || r.total_score || 0);
+        const tot = Number(me.total_score || 0);
         if (tot > 0) rels.push(tot - par);
         const parArr = String(r.hole_pars || "").split(",").map((x) => parseInt(x.trim(), 10));
         const hsArr = me ? String(me.hole_scores || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0) : [];
@@ -12801,7 +12810,7 @@
           let dT = 0, aT = 0, ptT = 0, bestS = null;
           scrRounds.forEach((r) => {
             const scs = scoresFor(r.id);
-            const me = scs.find((s) => s.is_me) || scs[0];
+            const me = scs.find((s) => Number(s.is_me || 0) === 1) || null;
             if (me) {
               const par = Number(r.course_par || r.par || 54);
               const tot = Number(me.total_score || par);
@@ -12979,8 +12988,9 @@
         const cn = r.course_name || r.course || "Course";
         const par = Number(r.course_par || r.par || 54);
         const scs = scoresFor(r.id);
-        const me = scs.find((s) => s.is_me) || scs[0];
-        const tot = me ? Number(me.total_score || par) : Number(r.score || r.total_score || par);
+        const me = scs.find((s) => Number(s.is_me || 0) === 1 && !Number(s.is_team || 0)) || null;
+        if (!me) return null;
+        const tot = Number(me.total_score || par);
         const d = tot - par;
         if (!cMap[cn]) cMap[cn] = { name: cn, rounds: 0, sum: 0, best: 999 };
         cMap[cn].rounds++; cMap[cn].sum += d; cMap[cn].best = Math.min(cMap[cn].best, d);

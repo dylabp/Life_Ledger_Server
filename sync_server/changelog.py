@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.23",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.23 — Bundle Mobile PWA v8.2.21 (Fix Disc Golf Course Best Score Fallback)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.21`** paired with `Finance_manager v8.2.21`: stops Disc Golf Courses & Stats from falling back to another player's score (`scs[0]`), excludes team/partial rounds, and separates 18-hole vs non-18 rounds.",
+        ],
+    },
+    {
         "version": "6.0.22",
         "date": "2026-12-25",
         "channel": "release",
