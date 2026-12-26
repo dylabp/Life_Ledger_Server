@@ -84,7 +84,10 @@ window.MobileServerAdmin = (function () {
 
   function getTabs(state) {
     const t = [{ id: "overview", label: "📊 Overview" }];
-    if (hasPerm(state, ["manage_users", "manage_roles", "delete_users"])) t.push({ id: "users", label: "👥 Users & Roles" });
+    if (hasPerm(state, ["manage_users", "manage_roles", "delete_users"])) {
+      t.push({ id: "users", label: "👥 Users & Roles" });
+      t.push({ id: "whitelists", label: "🧾 Whitelists" });
+    }
     if (hasPerm(state, ["manage_ip_bans", "manage_proxies"])) t.push({ id: "access", label: "🚧 Access & Bans" });
     if (hasPerm(state, ["view_database", "manage_backups"])) t.push({ id: "database", label: "🗄 DB & Backups" });
     if (hasPerm(state, "manage_notifications")) t.push({ id: "notifications", label: "🔔 Alerts & Push" });
@@ -112,6 +115,7 @@ window.MobileServerAdmin = (function () {
         dbCheck: null,
         backups: [],
         backupCfg: null,
+        hunterLogCount: 0,
         notifs: [],
         pushUsage: null,
         webpush: null,
@@ -156,9 +160,12 @@ window.MobileServerAdmin = (function () {
           jobs.push(api("/sync/v1/admin/plaid-proxy").then((r) => { x.plaid = r; }).catch(() => {}));
           jobs.push(api("/sync/v1/admin/teller-proxy").then((r) => { x.teller = r; }).catch(() => {}));
         }
+      } else if (active === "whitelists") {
+        jobs.push(api("/sync/v1/admin/users").then((r) => { x.users = (r && r.users) || []; }).catch((e) => { x.err = (e && e.message) || "Could not load users."; }));
+        jobs.push(api("/sync/v1/admin/hunter-sync").then((r) => { if (r) x.hunterLogCount = Number(r.log_count || 0); }).catch(() => {}));
       } else if (active === "database") {
-        if (hasPerm(state, "view_database")) jobs.push(api("/sync/v1/admin/database?limit=40").then((r) => { x.database = r; }).catch(() => {}));
-        if (hasPerm(state, ["manage_backups", "view_database"])) jobs.push(api("/sync/v1/admin/backups").then((r) => { if (r) { x.backups = r.backups || []; x.backupCfg = r.settings || null; } }).catch(() => {}));
+        if (hasPerm(state, "view_database")) jobs.push(api("/sync/v1/admin/database?limit=40").then((r) => { x.database = r; }).catch((e) => { x.err = (e && e.message) || "Could not load database stats."; }));
+        if (hasPerm(state, ["manage_backups", "view_database"])) jobs.push(api("/sync/v1/admin/backups").then((r) => { if (r) { x.backups = r.backups || []; x.backupCfg = r.settings || null; } }).catch((e) => { if (!x.err) x.err = (e && e.message) || "Could not load backups."; }));
       } else if (active === "notifications") {
         jobs.push(api("/sync/v1/admin/notifications").then((r) => { if (r) { x.notifs = r.notifications || []; x.pushUsage = r.push_usage || null; x.webpush = r.webpush || null; } }).catch(() => {}));
       } else if (active === "security") {
@@ -223,6 +230,9 @@ window.MobileServerAdmin = (function () {
             <label class="m-label">Max Cloud Backups<input class="m-input" type="number" name="max_backups_per_user" value="${esc(cfg.max_backups_per_user)}" min="0" max="10" /></label>
             <label class="m-label">Max Upload Body (MB)<input class="m-input" type="number" name="max_upload_mb" value="${esc(cfg.max_upload_mb)}" min="10" max="4096" /></label>
             <label class="m-check-row"><input type="checkbox" name="public_signup_enabled" ${cfg.public_signup_enabled ? "checked" : ""} /> <span>Allow Public Sign-Up</span></label>
+            <label class="m-check-row"><input type="checkbox" name="community_enabled" ${cfg.community_enabled ? "checked" : ""} /> <span>Enable Community Courses &amp; Feed</span></label>
+            <label class="m-check-row"><input type="checkbox" name="auto_import_starter_courses" ${cfg.auto_import_starter_courses !== false ? "checked" : ""} /> <span>Auto-import Starter Disc Golf Courses</span></label>
+            <label class="m-check-row"><input type="checkbox" name="apply_quota_to_users" /> <span>Apply quota to all existing users</span></label>
             <button type="submit" class="m-btn primary sm">Save Limits</button>
           </form>
         ` : ""}
@@ -339,20 +349,80 @@ window.MobileServerAdmin = (function () {
       `;
     }
 
+    if (active === "whitelists") {
+      const users = x.users || [];
+      return `
+        <div class="m-card">
+          <div class="m-card-title"><span>🧾 Feature Whitelists (${users.length})</span><button type="button" class="m-btn sm" data-msa-refresh="whitelists">↻</button></div>
+          <div class="m-row-sub" style="margin-bottom:6px">Hunter Crash-Out Sync logs: <strong>${esc(x.hunterLogCount || 0)}</strong>. Toggle per-account access below.</div>
+          ${users.map((u) => {
+            const mk = (k, lbl, checked) => `<label class="m-check-row" style="font-size:12px"><input type="checkbox" data-msa-wl-uid="${esc(u.id)}" data-msa-wl-key="${k}" ${checked ? "checked" : ""} /> <span>${lbl}</span></label>`;
+            return `<div style="border-top:1px solid var(--m-border);padding:8px 0">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><strong>${esc(u.username)}</strong><span class="m-pill neutral">${esc(u.role || "user")}</span></div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
+                ${mk("can_hunter_sync", "Hunter Sync", u.can_hunter_sync === 1 || u.can_hunter_sync === true)}
+                ${mk("can_shared_plaid", "Shared Plaid", u.can_shared_plaid === 1 || u.can_shared_plaid === true)}
+                ${mk("can_sync", "Sync", u.can_sync !== 0)}
+                ${mk("can_mobile", "Mobile PWA", u.can_mobile !== 0)}
+                ${mk("can_backup", "Cloud Backup", u.can_backup !== 0)}
+              </div>
+            </div>`;
+          }).join("") || `<div class="m-row-sub">No accounts loaded yet.</div>`}
+        </div>
+      `;
+    }
+
     if (active === "database") {
       const db = x.database;
       const baks = x.backups || [];
+      const bcfg = x.backupCfg;
+      const canBak = hasPerm(state, "manage_backups");
+      const canDel = hasPerm(state, "delete_users");
+      const dbMeta = (db && db.db) || {};
+      const totals = (db && db.totals) || {};
+      const counts = (db && db.table_counts) || {};
+      const disk = (db && db.disk) || {};
+      const perUser = db && Array.isArray(db.users) ? db.users : [];
+      const archs = db && Array.isArray(db.archived_vaults) ? db.archived_vaults : [];
       return `
         ${hasPerm(state, "view_database") ? `
           <div class="m-card">
-            <div class="m-card-title"><span>🗄 Database Inspector</span><button type="button" class="m-btn sm" id="btn-msa-db-check">✓ Check</button></div>
+            <div class="m-card-title"><span>🗄 Database Inspector</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" data-msa-refresh="database">↻</button><button type="button" class="m-btn sm" id="btn-msa-db-check">✓ Check</button></div></div>
             ${x.dbCheck ? `<div class="m-pill ${x.dbCheck.ok ? "green" : "red"}">${esc(x.dbCheck.ok ? "Integrity OK" : (x.dbCheck.messages || []).join("; "))}</div>` : ""}
-            ${db ? `<div class="m-row-sub">DB: <strong>${fmtBytes(db.db_size_bytes || (db.file && db.file.db_bytes) || 0)}</strong> • Blobs: ${fmtBytes((db.storage && db.storage.blobs_bytes) || 0)} • Backups: ${fmtBytes((db.storage && db.storage.backups_bytes) || 0)}</div>` : ""}
+            ${db ? `
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
+                <div class="m-kpi"><div class="m-kpi-label">DB (+WAL/SHM)</div><div class="m-kpi-value" style="font-size:15px">${fmtBytes(dbMeta.total_db_files_bytes || dbMeta.db_size_bytes || 0)}</div></div>
+                <div class="m-kpi"><div class="m-kpi-label">Disk Free</div><div class="m-kpi-value" style="font-size:15px">${fmtBytes(disk.free_bytes || 0)}</div></div>
+                <div class="m-kpi"><div class="m-kpi-label">Sync Blobs</div><div class="m-kpi-value" style="font-size:15px">${fmtBytes(totals.blob_bytes || 0)}</div><div class="m-kpi-sub">${esc(counts.sync_blobs || 0)} rows</div></div>
+                <div class="m-kpi"><div class="m-kpi-label">Backups + Att.</div><div class="m-kpi-value" style="font-size:15px">${fmtBytes((totals.backup_bytes || 0) + (totals.attachment_bytes || 0))}</div><div class="m-kpi-sub">${esc((counts.sync_backups || 0) + (counts.sync_attachments || 0))} rows</div></div>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:8px">
+                ${Object.entries(counts).map(([k, v]) => `<span class="m-pill neutral" style="font-size:10px">${esc(k)}: ${esc(v)}</span>`).join("")}
+              </div>
+              ${perUser.length ? `
+                <div style="font-weight:700;font-size:12px;margin-top:10px">Per-User Storage</div>
+                ${perUser.map((u) => `<div style="display:flex;justify-content:space-between;border-top:1px solid var(--m-border);padding:6px 0;font-size:12px"><span><strong>${esc(u.username)}</strong> (${esc(u.blob_count || 0)} blobs)</span><span class="m-num">${fmtBytes(u.used_bytes || 0)} / ${fmtBytes(u.quota_bytes || 0)}</span></div>`).join("")}
+              ` : ""}
+              ${archs.length ? `
+                <div style="font-weight:700;font-size:12px;margin-top:10px">Archived Vaults (${archs.length})</div>
+                ${archs.map((a) => `<div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--m-border);padding:6px 0;font-size:12px"><div><strong>${esc(a.username)}</strong> • ${fmtBytes(a.total_bytes || 0)}<div class="m-row-sub">${esc(a.reason || "")}</div></div>${canDel ? `<button type="button" class="m-btn danger sm" data-msa-del-arch="${esc(a.id)}">Del</button>` : ""}</div>`).join("")}
+              ` : ""}
+            ` : `<div class="m-row-sub">${x.loading ? "Loading database stats…" : "Tap ↻ to load database stats."}</div>`}
           </div>
         ` : ""}
         <div class="m-card">
-          <div class="m-card-title"><span>💾 Server Backups (${baks.length})</span>${hasPerm(state, "manage_backups") ? `<button type="button" class="m-btn primary sm" id="btn-msa-bak-run">Run Now</button>` : ""}</div>
-          ${baks.slice(0, 12).map((b) => `<div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--m-border);padding:8px 0;gap:6px"><div style="min-width:0;overflow:hidden;text-overflow:ellipsis"><code style="font-size:11px">${esc(b.filename || b.name)}</code><div class="m-row-sub">${fmtBytes(b.size_bytes || b.size || 0)}</div></div>${hasPerm(state, "manage_backups") ? `<button type="button" class="m-btn danger sm" data-msa-del-bak="${esc(b.filename || b.name)}">Del</button>` : ""}</div>`).join("") || `<div class="m-row-sub">No backups yet.</div>`}
+          <div class="m-card-title"><span>💾 Server Backups (${baks.length})</span>${canBak ? `<button type="button" class="m-btn primary sm" id="btn-msa-bak-run">Run Now</button>` : ""}</div>
+          ${canBak && bcfg ? `
+            <form id="msa-bak-cfg-form" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--m-border)">
+              <label class="m-check-row"><input type="checkbox" name="enabled" ${bcfg.enabled ? "checked" : ""} /> <span>Enable Automatic Backups</span></label>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <label class="m-label">Interval (hrs)<input class="m-input" type="number" name="interval_hours" min="1" max="168" value="${esc(bcfg.interval_hours || 24)}" /></label>
+                <label class="m-label">Keep Count<input class="m-input" type="number" name="keep_count" min="1" max="50" value="${esc(bcfg.keep_count || 7)}" /></label>
+              </div>
+              <button type="submit" class="m-btn sm">Save Backup Schedule</button>
+            </form>
+          ` : ""}
+          ${baks.slice(0, 12).map((b) => `<div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--m-border);padding:8px 0;gap:6px"><div style="min-width:0;overflow:hidden;text-overflow:ellipsis"><code style="font-size:11px">${esc(b.filename || b.name)}</code><div class="m-row-sub">${fmtBytes(b.size_bytes || b.size || 0)}</div></div>${canBak ? `<button type="button" class="m-btn danger sm" data-msa-del-bak="${esc(b.filename || b.name)}">Del</button>` : ""}</div>`).join("") || `<div class="m-row-sub">No backups yet.</div>`}
         </div>
       `;
     }
@@ -531,6 +601,14 @@ window.MobileServerAdmin = (function () {
         .catch((e) => toast(e.message || "Failed", true));
       return true;
     }
+    const archDel = target.closest("[data-msa-del-arch]");
+    if (archDel) {
+      if (!confirm("Permanently delete this archived vault?")) return true;
+      api(`/sync/v1/admin/archives/${archDel.dataset.msaDelArch}/delete`, { method: "POST", body: "{}" })
+        .then(() => { toast("Archive deleted"); loadTab(state, api, rerender, "database"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
     if (target.closest("#btn-msa-clr-logs")) {
       api("/sync/v1/admin/security/clear-logs", { method: "POST", body: JSON.stringify({ include_events: false }) })
         .then(() => { toast("Logs cleared ✓"); loadTab(state, api, rerender, "security"); })
@@ -549,6 +627,18 @@ window.MobileServerAdmin = (function () {
         .catch((e) => { target.checked = !en; toast(e.message || "Failed", true); });
       return true;
     }
+    if (target.matches && target.matches("input[data-msa-wl-uid]")) {
+      const uid = Number(target.dataset.msaWlUid);
+      const key = target.dataset.msaWlKey;
+      const val = Boolean(target.checked);
+      target.disabled = true;
+      const req = key === "can_hunter_sync"
+        ? api("/sync/v1/admin/hunter-sync/whitelist", { method: "POST", body: JSON.stringify({ user_id: uid, allowed: val }) })
+        : api(`/sync/v1/admin/users/${uid}/permissions`, { method: "PUT", body: JSON.stringify({ [key]: val }) });
+      req.then(() => { toast("Whitelist updated ✓"); loadTab(state, api, rerender, "whitelists"); })
+        .catch((e) => { target.checked = !val; target.disabled = false; toast(e.message || "Failed", true); });
+      return true;
+    }
     if (target.matches && target.matches("[data-msa-role-sel]")) {
       api(`/sync/v1/admin/users/${target.dataset.msaRoleSel}/role`, { method: "PUT", body: JSON.stringify({ role: target.value }) })
         .then(() => { toast(`Role set to ${target.value}`); loadTab(state, api, rerender, "users"); })
@@ -562,8 +652,14 @@ window.MobileServerAdmin = (function () {
     const { state, api, toast, rerender } = ctx;
     const x = ensureStore(state);
     const fd = new FormData(form);
+    if (form.id === "msa-bak-cfg-form") {
+      api("/sync/v1/admin/backups/settings", { method: "PUT", body: JSON.stringify({ enabled: Boolean(fd.get("enabled")), interval_hours: Number(fd.get("interval_hours")), keep_count: Number(fd.get("keep_count")) }) })
+        .then(() => { toast("Backup schedule saved ✓"); loadTab(state, api, rerender, "database"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
     if (form.id === "msa-limits-form") {
-      api("/sync/v1/admin/settings", { method: "PUT", body: JSON.stringify({ max_users: Number(fd.get("max_users")), default_quota_mb: Number(fd.get("default_quota_mb")), max_revisions: Number(fd.get("max_revisions")), max_backups_per_user: Number(fd.get("max_backups_per_user")), max_upload_mb: Number(fd.get("max_upload_mb")), public_signup_enabled: Boolean(fd.get("public_signup_enabled")) }) })
+      api("/sync/v1/admin/settings", { method: "PUT", body: JSON.stringify({ max_users: Number(fd.get("max_users")), default_quota_mb: Number(fd.get("default_quota_mb")), max_revisions: Number(fd.get("max_revisions")), max_backups_per_user: Number(fd.get("max_backups_per_user")), max_upload_mb: Number(fd.get("max_upload_mb")), public_signup_enabled: Boolean(fd.get("public_signup_enabled")), community_enabled: Boolean(fd.get("community_enabled")), auto_import_starter_courses: Boolean(fd.get("auto_import_starter_courses")), apply_quota_to_users: Boolean(fd.get("apply_quota_to_users")) }) })
         .then(() => { toast("Limits saved ✓"); loadTab(state, api, rerender, "overview"); })
         .catch((e) => toast(e.message || "Failed", true));
       return true;

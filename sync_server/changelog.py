@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.32",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.32 — Bundle Mobile PWA v8.2.30 (Fixed Admin Database Page & Parity)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.30`** paired with `Finance_manager v8.2.30`: fixed **Database Inspector** payload mapping (`db`, `totals`, `table_counts`, `disk`, `users`, `archived_vaults`), surfaced errors cleanly, and added Mobile **🧾 Whitelists**, **Backup Schedule**, and **Community / Starter Courses** toggles.",
+        ],
+    },
+    {
         "version": "6.0.31",
         "date": "2026-12-25",
         "channel": "release",
