@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.56";
+  const PWA_VERSION = "8.2.57";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -19438,16 +19438,56 @@
   }
 
   function openMobileAccountHistorySheet(acc) {
-    const snaps = tbl("balance_snapshots").filter((s) => Number(s.account_id) === Number(acc.id)).sort((x, y) => String(x.date).localeCompare(String(y.date)));
+    const aid = Number(acc.id);
+    const today = todayISO();
+    const snaps = tbl("balance_snapshots").filter((s) => Number(s.account_id) === aid).sort((x, y) => String(x.date).localeCompare(String(y.date)));
     const isLiab = LIABILITY_TYPES.has(String(acc.type || "").toLowerCase());
-    let svgHtml = `<div class="m-muted" style="font-size:12px;text-align:center;padding:18px 0">Add 2+ entries to graph balance changes over time.</div>`;
-    if (snaps.length >= 2) {
-      const vals = snaps.map((s) => Number(s.balance || 0));
+    const snapMap = {};
+    snaps.forEach((s) => { const ds = String(s.date || "").slice(0, 10); if (ds) snapMap[ds] = Number(s.balance || 0); });
+    const txs = tbl("transactions").filter((t) => (Number(t.account_id) === aid || Number(t.to_account_id) === aid) && t.date);
+    const deltaMap = {};
+    txs.forEach((t) => {
+      const ds = String(t.date || "").slice(0, 10);
+      if (!ds || ds > today) return;
+      const amt = Math.abs(Number(t.amount || 0));
+      if (amt <= 0) return;
+      const typ = String(t.type || "").toLowerCase();
+      const srcId = t.account_id != null ? Number(t.account_id) : -1;
+      const dstId = t.to_account_id != null ? Number(t.to_account_id) : -1;
+      let chg = 0;
+      if (srcId === aid && dstId !== aid) {
+        if (isLiab) chg = ["expense", "charge", "fee", "interest", "transfer"].includes(typ) ? amt : (["payment", "refund", "income", "deposit"].includes(typ) ? -amt : 0);
+        else chg = ["income", "deposit", "refund", "interest", "dividend"].includes(typ) ? amt : (["expense", "payment", "withdrawal", "fee", "transfer"].includes(typ) ? -amt : 0);
+      } else if (dstId === aid && srcId !== aid) {
+        chg = isLiab ? -amt : amt;
+      }
+      if (chg !== 0) deltaMap[ds] = (deltaMap[ds] || 0) + chg;
+    });
+    const allDates = Array.from(new Set([...Object.keys(snapMap), ...Object.keys(deltaMap), today])).filter(Boolean).sort();
+    const curBal = Number(acc.balance || 0);
+    let runBal = curBal;
+    const series = [];
+    for (let i = allDates.length - 1; i >= 0; i--) {
+      const ds = allDates[i];
+      if (Object.prototype.hasOwnProperty.call(snapMap, ds)) runBal = snapMap[ds];
+      else if (ds === today) runBal = curBal;
+      series.push({ date: ds, balance: Math.round(runBal * 100) / 100 });
+      if (deltaMap[ds]) runBal -= deltaMap[ds];
+    }
+    if (allDates.length && deltaMap[allDates[0]] && !Object.prototype.hasOwnProperty.call(snapMap, allDates[0])) {
+      const pd = new Date(allDates[0] + "T12:00:00");
+      pd.setDate(pd.getDate() - 1);
+      series.push({ date: pd.toISOString().slice(0, 10), balance: Math.round(runBal * 100) / 100 });
+    }
+    series.reverse();
+    let svgHtml = `<div class="m-muted" style="font-size:12px;text-align:center;padding:18px 0">Add 2+ entries or transactions to graph balance changes over time.</div>`;
+    if (series.length >= 2) {
+      const vals = series.map((s) => Number(s.balance || 0));
       const mn = Math.min(...vals), mx = Math.max(...vals), span = Math.max(1, mx - mn);
       const W = 300, H = 90, P = 8;
       const pts = vals.map((v, i) => `${(P + (i / (vals.length - 1)) * (W - 2 * P)).toFixed(1)},${(H - P - ((v - mn) / span) * (H - 2 * P)).toFixed(1)}`).join(" ");
       const col = isLiab ? (vals[vals.length - 1] <= vals[0] ? "#00c805" : "#ff5000") : (vals[vals.length - 1] >= vals[0] ? "#00c805" : "#ff5000");
-      svgHtml = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:96px;display:block"><polyline fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/></svg><div style="display:flex;justify-content:space-between;font-size:10.5px" class="m-muted"><span>${esc(snaps[0].date)} (${money(vals[0])})</span><span>${esc(snaps[snaps.length - 1].date)} (${money(vals[vals.length - 1])})</span></div>`;
+      svgHtml = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:96px;display:block"><polyline fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/></svg><div style="display:flex;justify-content:space-between;font-size:10.5px" class="m-muted"><span>${esc(series[0].date)} (${money(vals[0])})</span><span>${esc(series[series.length - 1].date)} (${money(vals[vals.length - 1])})</span></div>`;
     }
     openSheet(`
       <h3>📈 ${esc(acc.name)} History</h3>
