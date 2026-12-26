@@ -2124,6 +2124,12 @@
     else { state.connState = "offline"; state.syncState = "offline"; state.syncMsg = "Saved locally (offline)"; render(); }
   }
 
+  function markDirty() {
+    if (state.simMode) return;
+    state.dirty = true;
+    try { saveEncryptedLocalSnapshot(); } catch {}
+  }
+
   function getBackupStatus() {
     const lastIso = readPref("last_backup_at", "");
     const lastMs = lastIso ? Date.parse(lastIso) : 0;
@@ -10688,6 +10694,7 @@
   /* ---------- Mobile Disc Golf Live Round Mode (UDisc-style scorecard + optional Dev GPS) ---------- */
   const DG_LIVE_KEY = "ll_m_dg_live_round";
   const DG_PINS_KEY = "ll_m_dg_pins";
+  const DG_TEES_KEY = "ll_m_dg_tees";
   let _dgGpsWatchId = null;
   let _dgLastPos = null;
   let _dgThrowStart = null;
@@ -10803,6 +10810,20 @@
     all[key][String(holeNum)] = { lat: Number(lat), lng: Number(lng) };
     try { localStorage.setItem(DG_PINS_KEY, JSON.stringify(all)); } catch {}
   }
+  function getAllDgTees() {
+    try { const o = JSON.parse(localStorage.getItem(DG_TEES_KEY) || "{}"); return (o && typeof o === "object") ? o : {}; } catch { return {}; }
+  }
+  function getDgCourseTees(courseName, layout) {
+    const all = getAllDgTees();
+    return all[_dgCoursePinKey(courseName, layout)] || {};
+  }
+  function saveDgHoleTee(courseName, layout, holeNum, lat, lng) {
+    const all = getAllDgTees();
+    const key = _dgCoursePinKey(courseName, layout);
+    all[key] = all[key] || {};
+    all[key][String(holeNum)] = { lat: Number(lat), lng: Number(lng) };
+    try { localStorage.setItem(DG_TEES_KEY, JSON.stringify(all)); } catch {}
+  }
   function _haversineFeet(lat1, lon1, lat2, lon2) {
     const R = 6371000;
     const dLat = (lat2 - lat1) * Math.PI / 180;
@@ -10834,18 +10855,28 @@
     const k = String(hIdx + 1);
     rd.hole_pins = rd.hole_pins && typeof rd.hole_pins === "object" ? rd.hole_pins : {};
     if (!rd.hole_pins[k] || !rd.hole_pins[k].positions) {
+      const fbTee = getDgCourseTees(rd.course_name, rd.layout)[k] || null;
+      const fbPin = getDgCoursePins(rd.course_name, rd.layout)[k] || null;
       rd.hole_pins[k] = {
         active: "A",
-        tee_lat: null, tee_lng: null,
+        tee_lat: fbTee ? Number(fbTee.lat) : null,
+        tee_lng: fbTee ? Number(fbTee.lng) : null,
         positions: {
           A: {
             par: Number((rd.hole_pars && rd.hole_pars[hIdx]) || 3),
             dist: Number((rd.hole_distances && rd.hole_distances[hIdx]) || 0),
             note: (rd.hole_notes && rd.hole_notes[k]) || "",
-            lat: null, lng: null,
+            lat: fbPin ? Number(fbPin.lat) : null,
+            lng: fbPin ? Number(fbPin.lng) : null,
           },
         },
       };
+    } else if (rd.hole_pins[k].tee_lat == null || rd.hole_pins[k].tee_lng == null) {
+      const fbTee = getDgCourseTees(rd.course_name, rd.layout)[k] || null;
+      if (fbTee && fbTee.lat != null && fbTee.lng != null) {
+        rd.hole_pins[k].tee_lat = Number(fbTee.lat);
+        rd.hole_pins[k].tee_lng = Number(fbTee.lng);
+      }
     }
     return rd.hole_pins[k];
   }
@@ -10910,23 +10941,37 @@
       return;
     }
     if (showToast) toast("📡 Getting GPS fix…");
+    const onSuccess = (pos) => {
+      _dgGpsErrMsg = "";
+      _dgLastPos = {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        accFt: Math.round((pos.coords.accuracy || 0) * 3.28084),
+      };
+      if (state.tab === "dg_live") _updateDgGpsCardDom();
+      if (onPos) onPos(_dgLastPos);
+    };
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        _dgGpsErrMsg = "";
-        _dgLastPos = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accFt: Math.round((pos.coords.accuracy || 0) * 3.28084),
-        };
-        if (state.tab === "dg_live") _updateDgGpsCardDom();
-        if (onPos) onPos(_dgLastPos);
-      },
+      onSuccess,
       (err) => {
+        // Retry once with coarse/cached fix under heavy trees or iOS cold-start timeouts
+        if (err && (err.code === 2 || err.code === 3)) {
+          navigator.geolocation.getCurrentPosition(
+            onSuccess,
+            (err2) => {
+              _dgGpsErrMsg = _dgFormatGpsErr(err2);
+              if (showToast) toast(_dgGpsErrMsg, true);
+              if (state.tab === "dg_live") _updateDgGpsCardDom();
+            },
+            { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 }
+          );
+          return;
+        }
         _dgGpsErrMsg = _dgFormatGpsErr(err);
         if (showToast) toast(_dgGpsErrMsg, true);
         if (state.tab === "dg_live") _updateDgGpsCardDom();
       },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 12000 }
     );
   }
   function ensureDgGpsWatch() {
@@ -11949,34 +11994,49 @@
       }
       return 0;
     };
-    const doSavePin = (pos) => {
-      const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
-      pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), par: rd.hole_pars[rd.hole_idx] || 3, lat: pos.lat, lng: pos.lng };
-      const autoD = _dgAutoHoleDist(pe, rd.hole_idx);
-      saveDgHolePin(rd.course_name, rd.layout, rd.hole_idx + 1, pos.lat, pos.lng);
-      const savedPreset = _dgSavePinToPreset(rd);
+    const doSavePin = (pos, targetIdx) => {
+      const hIdx = Math.max(0, Math.min(rd.holes_count - 1, Number(targetIdx ?? rd.hole_idx)));
+      const pe = _dgGetHolePinEntry(rd, hIdx);
+      pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), par: rd.hole_pars[hIdx] || 3, lat: pos.lat, lng: pos.lng };
+      const autoD = _dgAutoHoleDist(pe, hIdx);
+      saveDgHolePin(rd.course_name, rd.layout, hIdx + 1, pos.lat, pos.lng);
       saveDgLiveRound(rd);
-      toast(`Pin ${pe.active} mapped${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & saved ✓" : ""}`);
+      let savedPreset = false;
+      try { savedPreset = _dgSavePinToPreset(rd); } catch (err) { console.warn("Preset pin save warning:", err); }
+      toast(`H${hIdx + 1} Pin ${pe.active} mapped${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & saved ✓" : " (local) ✓"}`);
       render();
     };
     const spBtn = document.getElementById("dgl-save-pin");
     if (spBtn) spBtn.onclick = () => {
-      if (_dgLastPos) doSavePin(_dgLastPos);
-      else requestDgGpsFix(doSavePin, true);
+      const targetIdx = rd.hole_idx;
+      if (_dgLastPos) doSavePin(_dgLastPos, targetIdx);
+      else {
+        spBtn.disabled = true;
+        requestDgGpsFix((p) => { spBtn.disabled = false; doSavePin(p, targetIdx); }, true);
+        setTimeout(() => { try { spBtn.disabled = false; } catch {} }, 25000);
+      }
     };
-    const doSaveTee = (pos) => {
-      const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
+    const doSaveTee = (pos, targetIdx) => {
+      const hIdx = Math.max(0, Math.min(rd.holes_count - 1, Number(targetIdx ?? rd.hole_idx)));
+      const pe = _dgGetHolePinEntry(rd, hIdx);
       pe.tee_lat = pos.lat; pe.tee_lng = pos.lng;
-      const autoD = _dgAutoHoleDist(pe, rd.hole_idx);
-      const savedPreset = _dgSavePinToPreset(rd);
+      const autoD = _dgAutoHoleDist(pe, hIdx);
+      saveDgHoleTee(rd.course_name, rd.layout, hIdx + 1, pos.lat, pos.lng);
       saveDgLiveRound(rd);
-      toast(`Hole ${rd.hole_idx + 1} Tee mapped${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & saved ✓" : ""}`);
+      let savedPreset = false;
+      try { savedPreset = _dgSavePinToPreset(rd); } catch (err) { console.warn("Preset tee save warning:", err); }
+      toast(`H${hIdx + 1} Tee mapped${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & saved ✓" : " (local) ✓"}`);
       render();
     };
     const stBtn = document.getElementById("dgl-save-tee");
     if (stBtn) stBtn.onclick = () => {
-      if (_dgLastPos) doSaveTee(_dgLastPos);
-      else requestDgGpsFix(doSaveTee, true);
+      const targetIdx = rd.hole_idx;
+      if (_dgLastPos) doSaveTee(_dgLastPos, targetIdx);
+      else {
+        stBtn.disabled = true;
+        requestDgGpsFix((p) => { stBtn.disabled = false; doSaveTee(p, targetIdx); }, true);
+        setTimeout(() => { try { stBtn.disabled = false; } catch {} }, 25000);
+      }
     };
     const manPinBtn = document.getElementById("dgl-manual-pin");
     if (manPinBtn) manPinBtn.onclick = () => {
@@ -12003,14 +12063,14 @@
         const tLL = parseLL(e.target.tee_ll.value);
         const pLL = parseLL(e.target.pin_ll.value);
         if (!tLL && !pLL) { toast("Enter at least one valid lat,lng pair.", true); return; }
-        if (tLL) { pe.tee_lat = tLL.lat; pe.tee_lng = tLL.lng; }
+        if (tLL) { pe.tee_lat = tLL.lat; pe.tee_lng = tLL.lng; saveDgHoleTee(rd.course_name, rd.layout, rd.hole_idx + 1, tLL.lat, tLL.lng); }
         if (pLL) {
           pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), par: rd.hole_pars[rd.hole_idx] || 3, lat: pLL.lat, lng: pLL.lng };
           saveDgHolePin(rd.course_name, rd.layout, rd.hole_idx + 1, pLL.lat, pLL.lng);
         }
         const autoD = _dgAutoHoleDist(pe, rd.hole_idx);
-        _dgSavePinToPreset(rd);
         saveDgLiveRound(rd);
+        try { _dgSavePinToPreset(rd); } catch (err) { console.warn("Manual preset save warning:", err); }
         closeSheet();
         toast(`Saved GPS${autoD ? ` • Auto dist: ${autoD}${rd.distance_unit || "ft"}` : ""} 📍`);
         render();

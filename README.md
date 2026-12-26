@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v6.0.5`)
+# LifeLedger Sync Server (`v6.0.6`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.0.5` *(bundles Mobile PWA `v8.2.3` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.3`)
+**Current Version:** `v6.0.6` *(bundles Mobile PWA `v8.2.4` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.4`)
 
 ---
 
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.0.5` (Current)** — Bundles **Mobile PWA `v8.2.3`**: consistent **`E`** (Even) formatting everywhere and separated **18-hole** vs **9-hole / non-18** stats & filters.
+- **`v6.0.6` (Current)** — Bundles **Mobile PWA `v8.2.4`**: fixed Mobile Live Round Tee & Pin GPS saving (`markDirty` fix, tee `localStorage` fallback, hole-index capture & coarse GPS retry).
+- **`v6.0.5`** — Bundles **Mobile PWA `v8.2.3`**: consistent **`E`** (Even) formatting everywhere and separated **18-hole** vs **9-hole / non-18** stats & filters.
 - **`v6.0.4`** — Bundles **Mobile PWA `v8.2.2`**: separated **Members & Compare**, **My Privacy Settings** (own account only), **Link Imported Players**, and admin-only **Server Admin** button.
 - **`v6.0.3`** — Bundles **Mobile PWA `v8.2.1`**: fuzzy canonical/alias social linking across imported, existing & scramble rounds with 1-click **Bulk Link & Send**.
 - **`v6.0.2`** — Bundles **Mobile PWA `v8.2.0`** (Schema `v30`): Disc Golf Scramble / Doubles mode, UDisc `Player + Player` auto-detection/backfill, Team Builder, Drive/Approach/Putt attribution, partner synergy & solo PB separation.

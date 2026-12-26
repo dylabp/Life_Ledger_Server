@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.6",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.6 — Bundle Mobile PWA v8.2.4 (Fix Live Round Tee & Pin GPS Saving)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.4`** paired with `Finance_manager v8.2.4`: fixes `ReferenceError: markDirty is not defined` inside `_dgSavePinToPreset()` / `_dgBackfillTeeDistances()`, adds `localStorage` tee GPS fallback mirroring pins, captures hole index at tap time, guards double-taps, and adds automatic coarse GPS retry.",
+        ],
+    },
+    {
         "version": "6.0.5",
         "date": "2026-12-25",
         "channel": "release",
