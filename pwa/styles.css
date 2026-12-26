@@ -3652,3 +3652,64 @@ html, body {
     padding-right: max(12px, var(--safe-right));
   }
 }
+
+/* Universal In-Page List Filter Bar (Mobile) */
+.m-lf-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  margin: 4px 0 6px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle, var(--border));
+}
+.m-lf-bar:focus-within {
+  border-color: var(--accent, var(--blue));
+}
+.m-lf-ico {
+  font-size: 12px;
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+.m-lf-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  padding: 4px 0;
+  outline: none;
+}
+.m-lf-input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+.m-lf-count {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-hover, rgba(128, 128, 128, 0.2));
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.m-lf-clear {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 17px;
+  line-height: 1;
+  padding: 0 4px;
+  cursor: pointer;
+}
+.m-lf-hidden { display: none !important; }
+.m-lf-empty {
+  padding: 14px 8px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}

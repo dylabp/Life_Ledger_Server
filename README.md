@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v6.0.8`)
+# LifeLedger Sync Server (`v6.0.9`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.0.8` *(bundles Mobile PWA `v8.2.6` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.6`)
+**Current Version:** `v6.0.9` *(bundles Mobile PWA `v8.2.7` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.7`)
 
 ---
 
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.0.8` (Current)** — Bundled Mobile PWA `v8.2.6` (ranked typo-tolerant search across Settings & More, `Simple / Basic / Advanced / Analyst` mode search entry + always-visible selector in Module Presets).
+- **`v6.0.9` (Current)** — Bundled Mobile PWA `v8.2.7` (universal typo-tolerant in-page search bars across Disc Golf My Bag/Rounds/Courses/People, Running, Accounts, Bills, Goals, Meds, School, Work, Vehicles, etc.).
+- **`v6.0.8`** — Bundled Mobile PWA `v8.2.6` (ranked typo-tolerant search across Settings & More, `Simple / Basic / Advanced / Analyst` mode search entry + always-visible selector in Module Presets).
 - **`v6.0.7`** — Fixed Mobile PWA infinite update loop (`no-store` for `index.html`/`sw.js`/`pwa_version.json`, bundled `PWA_VERSION = "8.2.5"`, SW unregister + cache-bust reload).
 - **`v6.0.6`** — Bundles **Mobile PWA `v8.2.4`**: fixed Mobile Live Round Tee & Pin GPS saving (`markDirty` fix, tee `localStorage` fallback, hole-index capture & coarse GPS retry).
 - **`v6.0.5`** — Bundles **Mobile PWA `v8.2.3`**: consistent **`E`** (Even) formatting everywhere and separated **18-hole** vs **9-hole / non-18** stats & filters.

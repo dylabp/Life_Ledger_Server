@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.6";
+  const PWA_VERSION = "8.2.7";
   const LOCAL_SCHEMA_VERSION = 30;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -18256,6 +18256,7 @@
       }
       root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main"${mainSecAttrs}>${backBar}${fwBanner}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       bindAppEvents();
+      try { applyMobileListFilters(t); } catch (e) { console.warn("MobileFilter error:", e); }
       if (fwPromptsOn && fwId && FW && !FW.isDone(fwId, getMobileSetting) && t !== "more" && t !== "today" && t !== "divisions" && t !== "everything" && t !== "data" && !_mFwAutoSeenThisSession.has(fwId)) {
         const sheetEl = document.querySelector("#m-modal-host .m-sheet");
         const sheetOpen = Boolean(sheetEl);
@@ -18269,6 +18270,124 @@
         }
       }
     }
+  }
+
+  // Universal typo-tolerant in-page list filter bars across Mobile tabs
+  const _mListFilterQueries = Object.create(null);
+  const _mFilterSkipTabs = new Set([
+    "hub", "today", "checkin", "analytics", "mydata", "everything", "data",
+    "more", "mail", "dg_live", "dg_analytics", "dg_settings", "dg_social",
+    "run_social", "divisions", "plans",
+  ]);
+  const _mFilterPlaceholders = {
+    dg_bag: "Search My Bag (disc, brand, plastic, flight #, type)…",
+    dg_rounds: "Search rounds (course, layout, player, scramble, date)…",
+    dg_courses: "Search courses (name, layout, location, notes)…",
+    dg_people: "Search people (name, alias, @username)…",
+    dg_pbs: "Search disc golf PBs…",
+    run_log: "Search runs (title, type, location, shoe, date)…",
+    run_shoes: "Search shoes (name, brand, status)…",
+    run_pbs: "Search running PBs…",
+    money: "Search accounts (name, bank, type, notes)…",
+    bills: "Search bills & subscriptions…",
+    goals: "Search goals (name, category, target)…",
+    tasks: "Search tasks & reminders…",
+    routines: "Search routines & habits…",
+    meds: "Search medications, plans & history…",
+    workouts: "Search workouts & exercises…",
+    wellness: "Search logs & supplements…",
+    shopping: "Search shopping list…",
+    school: "Search classes & assignments…",
+    work: "Search shifts, jobs & paystubs…",
+    vehicles: "Search vehicles & records…",
+    invest: "Search investments & holdings…",
+    planner: "Search planner items…",
+    calendar: "Search calendar items…",
+  };
+  function _mFilterNorm(s) {
+    return String(s || "").toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim();
+  }
+  function _mFilterDamerau1(a, b) {
+    if (a === b) return true;
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, diff = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; continue; }
+      if (++diff > 1) return false;
+      if (a.length === b.length && a[i] === b[j + 1] && a[i + 1] === b[j]) { i += 2; j += 2; }
+      else if (a.length > b.length) i++;
+      else if (b.length > a.length) j++;
+      else { i++; j++; }
+    }
+    return diff + (a.length - i) + (b.length - j) <= 1;
+  }
+  function _mFilterMatches(text, rawQ) {
+    const q = _mFilterNorm(rawQ);
+    if (!q) return true;
+    const terms = q.split(/\s+/).filter(Boolean);
+    const hay = _mFilterNorm(text);
+    const words = hay.split(/\s+/).filter(Boolean);
+    for (const tok of terms) {
+      if (hay.includes(tok)) continue;
+      if (tok.length >= 5 && words.some((w) => w.length >= 4 && _mFilterDamerau1(tok, w))) continue;
+      return false;
+    }
+    return true;
+  }
+  function applyMobileListFilters(tab) {
+    if (!tab || _mFilterSkipTabs.has(tab)) return;
+    const main = document.querySelector(".m-main");
+    if (!main) return;
+    const cards = Array.from(main.querySelectorAll(".m-card"));
+    cards.forEach((card, idx) => {
+      if (card.querySelector('input[type="search"]:not(.m-lf-input), input[id*="search" i]:not(.m-lf-input), input[id*="filter" i]:not(.m-lf-input), #ms-db-q, #m-tx-search')) return;
+      if (card.querySelector(".m-lf-bar")) return;
+      const rows = Array.from(card.querySelectorAll(":scope > .m-row, :scope > .m-menu-row, :scope > .m-item, :scope > .m-dg-row, :scope > .m-row-list > .m-row, :scope > div > .m-row"));
+      if (rows.length < 2) return;
+      const key = `${tab}:${idx}`;
+      const ph = _mFilterPlaceholders[tab] || "Search / filter list…";
+      const bar = document.createElement("div");
+      bar.className = "m-lf-bar";
+      bar.innerHTML =
+        `<span class="m-lf-ico" aria-hidden="true">🔍</span>` +
+        `<input type="search" class="m-lf-input" placeholder="${ph.replace(/"/g, "&quot;")}" autocomplete="off" />` +
+        `<span class="m-lf-count" style="display:none"></span>` +
+        `<button type="button" class="m-lf-clear" style="display:none" aria-label="Clear filter">×</button>`;
+      const emptyEl = document.createElement("div");
+      emptyEl.className = "m-lf-empty";
+      emptyEl.style.display = "none";
+      const input = bar.querySelector(".m-lf-input");
+      const countEl = bar.querySelector(".m-lf-count");
+      const clearBtn = bar.querySelector(".m-lf-clear");
+      const titleEl = card.querySelector(":scope > .m-card-title");
+      if (titleEl && titleEl.nextSibling) card.insertBefore(bar, titleEl.nextSibling);
+      else card.insertBefore(bar, card.firstChild);
+      card.appendChild(emptyEl);
+
+      const saved = _mListFilterQueries[key] || "";
+      if (saved) input.value = saved;
+      const run = () => {
+        const q = input.value.trim();
+        _mListFilterQueries[key] = input.value;
+        let shown = 0;
+        rows.forEach((r) => {
+          const ok = !q || _mFilterMatches(r.textContent || "", q);
+          r.classList.toggle("m-lf-hidden", !ok);
+          if (ok) shown++;
+        });
+        clearBtn.style.display = q ? "" : "none";
+        countEl.style.display = q ? "" : "none";
+        if (q) countEl.textContent = `${shown}/${rows.length}`;
+        emptyEl.style.display = q && shown === 0 ? "" : "none";
+        if (q && shown === 0) emptyEl.textContent = `No matches for "${q}"`;
+      };
+      input.addEventListener("input", run);
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && input.value) { ev.preventDefault(); input.value = ""; run(); }
+      });
+      clearBtn.addEventListener("click", () => { input.value = ""; run(); input.focus(); });
+      if (saved) run();
+    });
   }
 
   async function openSamplePacksSheet() {

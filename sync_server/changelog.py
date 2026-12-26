@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.9",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.9 — Bundle Mobile PWA v8.2.7 (Universal In-Page Search Across Every Module)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.7`** paired with `Finance_manager v8.2.7`: adds compact, typo-tolerant `🔍` in-page list filter bars across Disc Golf (**My Bag**, **Rounds**, **Courses**, **People**, **PBs**), Running, Accounts, Bills, Goals, Tasks, Routines, Medications, Workouts, Wellness, Shopping, School, Work, Vehicles, Investments, Planner, and Calendar.",
+        ],
+    },
+    {
         "version": "6.0.8",
         "date": "2026-12-25",
         "channel": "release",
