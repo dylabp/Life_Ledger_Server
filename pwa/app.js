@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.18";
+  const PWA_VERSION = "8.2.19";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4580,29 +4580,106 @@
         try {
           const res = await api("/sync/v1/community/courses");
           const sharedList = (res && res.courses) || [];
+          const avatarBg = (name) => {
+            const colors = ["#00c805", "#3b82f6", "#8b5cf6", "#ec4899", "#f59e0b", "#0ea5e9", "#10b981", "#ef4444"];
+            let h = 0; const str = String(name || "M");
+            for (let i = 0; i < str.length; i++) h = ((h * 31) + str.charCodeAt(i)) >>> 0;
+            return colors[h % colors.length];
+          };
+          const initialsOf = (name) => {
+            const parts = String(name || "M").trim().split(/\s+/).filter(Boolean);
+            if (!parts.length) return "M";
+            return parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : parts[0].slice(0, 2).toUpperCase();
+          };
+          const fmtWhen = (raw) => {
+            if (!raw) return "Recently";
+            const ms = Date.parse(String(raw));
+            if (!Number.isFinite(ms)) return "Recently";
+            const mins = Math.max(0, Math.round((Date.now() - ms) / 60000));
+            if (mins < 2) return "Just now";
+            if (mins < 60) return `${mins}m ago`;
+            const hrs = Math.round(mins / 60);
+            if (hrs < 24) return `${hrs}h ago`;
+            const days = Math.round(hrs / 24);
+            if (days < 14) return `${days}d ago`;
+            return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+          };
           openSheet(`
-            <h3>☁ Shared Server Courses</h3>
-            <div class="m-muted" style="font-size:12px">Sync courses, rotating pins (A/B/C/D/E) &amp; mapped GPS from friends on your server.</div>
-            <div style="max-height:50dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;margin-top:6px">
+            <h3>🥏 Community Courses</h3>
+            <div class="m-muted" style="font-size:12px">Courses mapped by you and your friends. Your past rounds always stay safe.</div>
+            ${sharedList.length >= 3 ? `<input class="m-input" type="search" id="m-sc-search" placeholder="Search courses or friends…" autocomplete="off" />` : ""}
+            <div class="m-sc-feed" id="m-sc-feed">
               ${sharedList.length ? sharedList.map((sc, i) => {
                 const match = courses.find((x) => String(x.name || "").trim().toLowerCase() === String(sc.name || "").trim().toLowerCase() && String(x.layout || "Main 18").trim().toLowerCase() === String(sc.layout || "Main 18").trim().toLowerCase());
                 const cntP = (pj) => { let o = {}, t = 0, p = 0; try { o = typeof pj === "string" ? JSON.parse(pj || "{}") : (pj || {}); } catch {} Object.values(o || {}).forEach((h) => { if (!h || typeof h !== "object") return; if (h.tee_lat != null && h.tee_lng != null) t++; Object.values(h.pins || {}).forEach((x) => { if (x && x.lat != null && x.lng != null) p++; }); }); return { t, p }; };
                 const sg = cntP(sc.hole_pins_json);
                 const lg = match ? cntP(match.hole_pins_json) : null;
-                return `<div class="m-row" style="flex-direction:column;align-items:stretch;background:var(--surface-2);border-radius:10px;padding:9px;border:none;gap:6px">
-                  <div class="m-row-main">
-                    <div class="m-row-title">${esc(sc.name)} <span class="m-pill blue" style="font-size:9px">v${sc.version || 1}</span></div>
-                    <div class="m-row-sub">${esc(sc.layout || "Main 18")} • ${sc.holes_count || 18}H • Par ${sc.course_par || 54} • ${esc(sc.updated_by_name || "Member")}</div>
-                    <div class="m-muted" style="font-size:10.5px">Server: ${sg.t} tees, ${sg.p} pins${lg ? ` • Local: ${lg.t} tees, ${lg.p} pins` : ""}</div>
+                const diff = match ? ((sg.t + sg.p) - (lg.t + lg.p)) : (sg.t + sg.p);
+                const author = sc.updated_by_name || "Friend";
+                const badge = !match
+                  ? `<span class="m-pill blue" style="font-size:9.5px">New</span>`
+                  : diff > 0
+                    ? `<span class="m-pill green" style="font-size:9.5px">Updated</span>`
+                    : `<span class="m-pill neutral" style="font-size:9.5px">Saved</span>`;
+                const noteTxt = !match
+                  ? `Not on your phone yet — tap <strong>Add Course</strong> to save it.`
+                  : diff > 0
+                    ? `${esc(author)}'s copy has <strong>+${diff} more mapped spot${diff === 1 ? "" : "s"}</strong>.`
+                    : diff < 0
+                      ? `Your phone has <strong>+${Math.abs(diff)} more mapped spot${Math.abs(diff) === 1 ? "" : "s"}</strong> — share it!`
+                      : `You already have this course saved.`;
+                const primaryBtn = !match
+                  ? `<button type="button" class="m-btn primary sm" style="flex:1" data-m-pull-sc="${i}" data-m-pull-mode="overwrite">+ Add Course</button>`
+                  : diff > 0
+                    ? `<button type="button" class="m-btn primary sm" style="flex:1" data-m-pull-sc="${i}" data-m-pull-mode="merge">✨ Get New Pins</button>`
+                    : diff < 0
+                      ? `<button type="button" class="m-btn primary sm" style="flex:1" data-m-push-ow-sc="${i}">↑ Share My Update</button>`
+                      : `<button type="button" class="m-btn sm" style="flex:1" data-m-pull-sc="${i}" data-m-pull-mode="merge">✓ Up to Date</button>`;
+                return `<article class="m-sc-card" data-m-sc-search="${esc((sc.name + " " + (sc.layout || "") + " " + (sc.location || "") + " " + author).toLowerCase())}">
+                  <div class="m-sc-head">
+                    <div class="m-sc-avatar" style="background:${avatarBg(author)}">${esc(initialsOf(author))}</div>
+                    <div class="m-sc-author">
+                      <div class="m-sc-author-name">${esc(author)}</div>
+                      <div class="m-sc-meta">${esc(fmtWhen(sc.updated_at))} • Update #${sc.version || 1}</div>
+                    </div>
+                    ${badge}
                   </div>
-                  <div style="display:flex;gap:5px;flex-wrap:wrap">
-                    ${match ? `<button type="button" class="m-btn primary sm" style="flex:1" data-m-pull-sc="${i}" data-m-pull-mode="merge">⤓ Merge Pins</button><button type="button" class="m-btn sm" data-m-pull-sc="${i}" data-m-pull-mode="overwrite">↻ Overwrite</button><button type="button" class="m-btn sm" data-m-push-ow-sc="${i}">↑ Push</button>` : `<button type="button" class="m-btn primary sm" style="flex:1" data-m-pull-sc="${i}" data-m-pull-mode="overwrite">⬇ Download</button>`}
+                  <div>
+                    <div class="m-sc-title">${esc(sc.name)}</div>
+                    <div class="m-sc-sub">${esc(sc.layout || "Main 18")}${sc.location ? ` • 📍 ${esc(sc.location)}` : ""}</div>
                   </div>
-                </div>`;
-              }).join("") : `<div class="m-muted" style="font-size:12px;text-align:center;padding:10px">No shared courses yet — tap ☁ on any course preset!</div>`}
+                  <div class="m-sc-pills">
+                    <span class="m-sc-pill">🥏 ${sc.holes_count || 18} Holes</span>
+                    <span class="m-sc-pill">Par ${sc.course_par || 54}</span>
+                    ${sg.t ? `<span class="m-sc-pill">🎯 ${sg.t} Tees</span>` : ""}
+                    ${sg.p ? `<span class="m-sc-pill">📍 ${sg.p} Pins</span>` : ""}
+                  </div>
+                  <div class="m-sc-note">${noteTxt}</div>
+                  <div class="m-sc-foot">
+                    ${primaryBtn}
+                    ${match ? `<details class="m-sc-more">
+                      <summary>More ▾</summary>
+                      <div class="m-sc-more-menu">
+                        <button type="button" class="m-btn sm" data-m-pull-sc="${i}" data-m-pull-mode="merge">Combine mine + friend's pins</button>
+                        <button type="button" class="m-btn sm" data-m-pull-sc="${i}" data-m-pull-mode="overwrite">Use friend's exact version</button>
+                        <button type="button" class="m-btn sm" data-m-push-ow-sc="${i}">Replace shared copy with mine</button>
+                      </div>
+                    </details>` : ""}
+                  </div>
+                </article>`;
+              }).join("") : `<div class="m-muted" style="font-size:12px;text-align:center;padding:12px">No community courses yet — tap ☁ on any course to share it!</div>`}
             </div>
             <button type="button" class="m-btn sm" id="msc-back">← Back</button>
           `);
+          const mscSearch = document.getElementById("m-sc-search");
+          if (mscSearch) {
+            mscSearch.addEventListener("input", () => {
+              const q = String(mscSearch.value || "").trim().toLowerCase();
+              document.querySelectorAll("#m-sc-feed [data-m-sc-search]").forEach((el) => {
+                el.style.display = (!q || (el.getAttribute("data-m-sc-search") || "").includes(q)) ? "" : "none";
+              });
+            });
+          }
           document.getElementById("msc-back").onclick = () => openCourseManagerSheet(onCloseRefresh);
           document.querySelectorAll("[data-m-pull-sc]").forEach((pb) => {
             pb.onclick = async () => {
@@ -4611,7 +4688,7 @@
               if (!sc) return;
               const arr = ensureTable("disc_golf_courses");
               const match = arr.find((x) => String(x.name || "").trim().toLowerCase() === String(sc.name || "").trim().toLowerCase() && String(x.layout || "Main 18").trim().toLowerCase() === String(sc.layout || "Main 18").trim().toLowerCase());
-              if (match && mode === "overwrite" && !confirm(`Overwrite local "${sc.name}" with server v${sc.version || 1}? Existing rounds stay untouched.`)) return;
+              if (match && mode === "overwrite" && !confirm(`Replace your local "${sc.name}" with the shared version? Your past rounds stay safe.`)) return;
               const mergePins = (aJ, bJ) => {
                 let a = {}, b = {};
                 try { a = typeof aJ === "string" ? JSON.parse(aJ || "{}") : (aJ || {}); } catch {}
@@ -4640,7 +4717,7 @@
               let bfPins = {};
               try { bfPins = typeof rec.hole_pins_json === "string" ? JSON.parse(rec.hole_pins_json || "{}") : (rec.hole_pins_json || {}); } catch {}
               const bfCnt = _dgBackfillTeeDistances(rec.name, bfPins);
-              await commitLocalEdit(`${mode === "merge" && match ? "Merged" : "Synced"} "${sc.name}" from server ☁${bfCnt ? ` • Backfilled ${bfCnt} tee shot(s)!` : ""}`);
+              await commitLocalEdit(`${mode === "merge" && match ? "Updated" : "Added"} "${sc.name}"${bfCnt ? ` • Updated ${bfCnt} tee shot(s)!` : ""}`);
               openCourseManagerSheet(onCloseRefresh);
             };
           });
@@ -4649,12 +4726,12 @@
               const sc = sharedList[Number(pb.dataset.mPushOwSc)];
               if (!sc) return;
               const match = courses.find((x) => String(x.name || "").trim().toLowerCase() === String(sc.name || "").trim().toLowerCase() && String(x.layout || "Main 18").trim().toLowerCase() === String(sc.layout || "Main 18").trim().toLowerCase());
-              if (!match || !confirm(`Push your local "${match.name}" and OVERWRITE server v${sc.version || 1}?`)) return;
+              if (!match || !confirm(`Share your version of "${match.name}" as the newest version for everyone?`)) return;
               try {
                 const pr = await api("/sync/v1/community/courses", { method: "POST", body: JSON.stringify({ ...match, replace_all: true }) });
-                toast(`☁ Overwrote server "${match.name}" (v${(pr && pr.course && pr.course.version) || "?"})!`);
+                toast(`Shared your update for "${match.name}"!`);
                 shBtn.click();
-              } catch (err) { toast(err.message || "Could not push course update.", true); }
+              } catch (err) { toast(err.message || "Could not share your update.", true); }
             };
           });
         } catch (err) { toast(err.message || "Community sharing disabled or offline.", true); }

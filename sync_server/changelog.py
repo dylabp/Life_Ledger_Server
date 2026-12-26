@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.21",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.21 — Bundle Mobile PWA v8.2.19 (Social-Style Community Courses Feed)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.19`** paired with `Finance_manager v8.2.19`: redesigned Shared Server Courses into a friendly social-style **Community Courses** feed with contributor avatars, status badges, stat pills, plain-English buttons, and tidy `More ▾` options.",
+        ],
+    },
+    {
         "version": "6.0.20",
         "date": "2026-12-25",
         "channel": "release",
