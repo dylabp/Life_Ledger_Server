@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.80";
+  const PWA_VERSION = "8.2.81";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -23830,7 +23830,15 @@
         return;
       }
       if (t && t.id === "m-srv-zip-input" && t.files && t.files[0]) { handleMobileServerZipUpload(t.files[0]); return; }
-      if (t && t.id === "inp-m-health-xml" && t.files && t.files[0] && window.MobileShortcutsHub) {
+      if (t && t.id === "inp-m-health-xml") {
+        if (!t.files || !t.files[0]) {
+          toast("No export.xml selected.", true);
+          return;
+        }
+        if (!window.MobileShortcutsHub || !window.MobileShortcutsHub.importAppleHealthXml) {
+          toast("Apple Health importer failed to load — refresh the app and try again.", true);
+          return;
+        }
         window.MobileShortcutsHub.importAppleHealthXml(
           t.files[0],
           (tableName, obj) => {

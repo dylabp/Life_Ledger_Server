@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.83",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.83 — Bundle Mobile PWA v8.2.81 (2+ GB Apple Health Progress HUD)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.81 paired with Desktop v8.2.81 (floating top progress HUD with MB/GB, speed, ETA, Cancel, 4 MB chunks, FileReader fallback, 20-second read timeout, and clear error banners for large Apple Health export.xml imports).",
+        ],
+    },
+    {
         "version": "6.0.82",
         "date": "2026-12-26",
         "channel": "release",

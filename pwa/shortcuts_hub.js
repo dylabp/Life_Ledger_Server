@@ -225,16 +225,128 @@ window.MobileShortcutsHub = (function () {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
-  function _updateHealthProgressDom(pct, msg) {
+  function _fmtBytesMb(bytes) {
+    const mb = Number(bytes || 0) / (1024 * 1024);
+    if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+    return `${mb.toFixed(1)} MB`;
+  }
+
+  function _ensureFloatingHealthHud(onCancel) {
+    let hud = document.getElementById("m-health-xml-hud");
+    if (!hud) {
+      hud = document.createElement("div");
+      hud.id = "m-health-xml-hud";
+      hud.style.cssText =
+        "position:fixed;top:max(12px,env(safe-area-inset-top));left:12px;right:12px;z-index:10090;" +
+        "background:var(--surface,#111827);color:var(--text,#f8fafc);border:1px solid var(--border,#334155);" +
+        "border-radius:14px;padding:10px 12px;box-shadow:0 14px 36px rgba(0,0,0,0.48);font-size:12px;" +
+        "display:flex;flex-direction:column;gap:6px";
+      hud.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <strong id="m-hx-hud-title" style="font-size:12.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Apple Health Import</strong>
+          <button type="button" id="m-hx-hud-act" style="border:1px solid var(--border,#475569);background:var(--surface-2,#1e293b);color:inherit;border-radius:8px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0">Cancel</button>
+        </div>
+        <div id="m-hx-hud-msg" style="font-size:11.5px;line-height:1.35;opacity:.92"></div>
+        <div id="m-hx-hud-track" style="height:7px;border-radius:999px;background:rgba(148,163,184,0.22);overflow:hidden">
+          <div id="m-hx-hud-bar" style="height:100%;width:0%;background:var(--green,#00c805);transition:width 0.14s linear"></div>
+        </div>
+      `;
+      document.body.appendChild(hud);
+    }
+    const act = hud.querySelector("#m-hx-hud-act");
+    if (act) {
+      act.textContent = onCancel ? "Cancel" : "Dismiss";
+      act.onclick = onCancel ? onCancel : () => hud.remove();
+    }
+    hud.style.display = "flex";
+    return hud;
+  }
+
+  function _updateHealthProgressDom(pct, msg, opts = {}) {
+    const tone = opts.tone || "info"; // "info" | "ok" | "err"
+    const borderCol = tone === "err" ? "#ef4444" : (tone === "ok" ? "#22c55e" : "var(--border,#334155)");
+    const barCol = tone === "err" ? "#ef4444" : (tone === "ok" ? "#22c55e" : "var(--green,#00c805)");
+
     const txtEl = document.getElementById("m-health-xml-status");
     if (txtEl) {
       txtEl.textContent = msg;
       txtEl.style.display = "";
+      txtEl.className = `m-pill ${tone === "err" ? "red" : (tone === "ok" ? "green" : "blue")}`;
     }
     const barWrap = document.getElementById("m-health-xml-prog-wrap");
     if (barWrap) barWrap.style.display = pct >= 0 ? "" : "none";
     const bar = document.getElementById("m-health-xml-bar");
-    if (bar && pct >= 0) bar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    if (bar && pct >= 0) {
+      bar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+      bar.style.background = barCol;
+    }
+
+    const hud = document.getElementById("m-health-xml-hud");
+    if (hud) {
+      hud.style.borderColor = borderCol;
+      const hm = hud.querySelector("#m-hx-hud-msg");
+      const hb = hud.querySelector("#m-hx-hud-bar");
+      const ht = hud.querySelector("#m-hx-hud-title");
+      const ha = hud.querySelector("#m-hx-hud-act");
+      const htr = hud.querySelector("#m-hx-hud-track");
+      if (ht && opts.title) ht.textContent = opts.title;
+      if (hm) hm.textContent = msg;
+      if (hb && pct >= 0) {
+        hb.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+        hb.style.background = barCol;
+      }
+      if (htr) htr.style.display = pct >= 0 ? "" : "none";
+      if (ha && opts.done) {
+        ha.textContent = "Dismiss";
+        ha.onclick = () => hud.remove();
+      }
+    }
+  }
+
+  function _readBlobChunkWithTimeout(blob, timeoutMs = 20000) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error("Read timed out — make sure export.xml is downloaded locally on your device (not iCloud Drive) and keep the screen awake."));
+      }, timeoutMs);
+
+      const finishOk = (txt) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(String(txt || ""));
+      };
+      const finishErr = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err || new Error("Could not read file chunk."));
+      };
+
+      const useFileReader = () => {
+        try {
+          const fr = new FileReader();
+          fr.onload = () => finishOk(fr.result || "");
+          fr.onerror = () => finishErr(fr.error || new Error("FileReader failed."));
+          fr.onabort = () => finishErr(new Error("File read aborted."));
+          fr.readAsText(blob);
+        } catch (e) {
+          finishErr(e);
+        }
+      };
+
+      if (blob && typeof blob.text === "function") {
+        try {
+          blob.text().then(finishOk, () => useFileReader());
+        } catch {
+          useFileReader();
+        }
+      } else {
+        useFileReader();
+      }
+    });
   }
 
   function _parseAppleHealthDateMs(s) {
@@ -248,18 +360,36 @@ window.MobileShortcutsHub = (function () {
 
   async function importAppleHealthXml(file, upsertFn, tblFn, saveLocalFn, toast, rerender, state) {
     const sh = ensureStore(state);
-    if (!file || sh.importing) return;
+    if (sh.importing) {
+      toast("An Apple Health import is already running — watch the top progress bar.");
+      return;
+    }
+    if (!file) {
+      toast("No file selected.", true);
+      return;
+    }
     const fname = String(file.name || "export.xml");
     if (/\.zip$/i.test(fname)) {
       sh.healthMsg = "You picked a .zip file — tap export.zip once in the iOS Files app to unzip it, then select export.xml inside apple_health_export/.";
+      _ensureFloatingHealthHud(null);
+      _updateHealthProgressDom(-1, sh.healthMsg, { tone: "err", title: "Unzip Required", done: true });
       toast(sh.healthMsg, true);
       rerender();
       return;
     }
 
     const totalBytes = Number(file.size || 0);
-    const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
-    const CHUNK_BYTES = 1024 * 1024; // 1 MB chunks keep peak RAM tiny even on 100-500 MB iPhone exports
+    if (totalBytes <= 0) {
+      sh.healthMsg = `${fname} appears to be 0 bytes (empty or still downloading from iCloud Drive). Download it locally first and try again.`;
+      _ensureFloatingHealthHud(null);
+      _updateHealthProgressDom(-1, sh.healthMsg, { tone: "err", title: "Empty / Unavailable File", done: true });
+      toast(sh.healthMsg, true);
+      rerender();
+      return;
+    }
+
+    const totalLabel = _fmtBytesMb(totalBytes);
+    const CHUNK_BYTES = 4 * 1024 * 1024; // 4 MB chunks balance speed & tiny RAM even on 2+ GB exports
     const cutoffIso = _isoDaysAgo(180);
     const byDay = Object.create(null);
     const getDay = (d) => (byDay[d] || (byDay[d] = { date: d }));
@@ -270,15 +400,34 @@ window.MobileShortcutsHub = (function () {
     let carry = "";
     let chunkIdx = 0;
     let lastUiAt = 0;
+    const startedAt = Date.now();
 
     sh.importing = true;
-    sh.healthMsg = `Starting streaming import of ${fname} (${totalMb} MB)…`;
+    sh.cancelRequested = false;
+    sh.healthTone = "info";
+    sh.healthMsg = `Starting import of ${fname} (${totalLabel})…`;
+    _ensureFloatingHealthHud(() => {
+      sh.cancelRequested = true;
+      _updateHealthProgressDom(
+        totalBytes > 0 ? Math.round((offset / totalBytes) * 100) : 0,
+        "Cancelling import…",
+        { tone: "info", title: "Cancelling…" }
+      );
+    });
+    _updateHealthProgressDom(0, sh.healthMsg, { tone: "info", title: `Importing ${fname} (${totalLabel})` });
     rerender();
 
     try {
       while (offset < totalBytes) {
+        if (sh.cancelRequested) {
+          sh.healthTone = "info";
+          sh.healthMsg = `Import cancelled at ${_fmtBytesMb(offset)} / ${totalLabel}.`;
+          _updateHealthProgressDom(-1, sh.healthMsg, { tone: "info", title: "Import Cancelled", done: true });
+          toast("Apple Health import cancelled.");
+          return;
+        }
         const end = Math.min(offset + CHUNK_BYTES, totalBytes);
-        const piece = await file.slice(offset, end).text();
+        const piece = await _readBlobChunkWithTimeout(file.slice(offset, end), 20000);
         offset = end;
         const combined = carry + piece;
         let splitAt = combined.lastIndexOf(">");
@@ -347,7 +496,6 @@ window.MobileShortcutsHub = (function () {
               matched++;
             } else if (tp === "HKCategoryTypeIdentifierSleepAnalysis") {
               const v = _xmlAttr(tag, "value");
-              // Only count actual asleep intervals (avoid double-counting InBed / Awake)
               if (v.includes("Asleep")) {
                 const ed = _xmlAttr(tag, "endDate");
                 const t0 = _parseAppleHealthDateMs(sd);
@@ -365,7 +513,6 @@ window.MobileShortcutsHub = (function () {
             }
           }
 
-          // Scan <Workout ...> tags (note: match space or > so WorkoutEvent/WorkoutRoute are skipped!)
           let wpos = 0;
           while ((wpos = body.indexOf("<Workout ", wpos)) !== -1) {
             const wEnd = body.indexOf(">", wpos);
@@ -400,16 +547,22 @@ window.MobileShortcutsHub = (function () {
         if (now - lastUiAt > 120 || offset >= totalBytes) {
           lastUiAt = now;
           const pct = totalBytes > 0 ? Math.round((offset / totalBytes) * 100) : 100;
-          const curMb = (offset / (1024 * 1024)).toFixed(1);
-          _updateHealthProgressDom(pct, `Reading ${curMb} / ${totalMb} MB (${pct}%) • ${matched.toLocaleString()} samples, ${wkMap.length} workouts…`);
+          const elapsedSec = Math.max(0.2, (now - startedAt) / 1000);
+          const mbPerSec = (offset / (1024 * 1024)) / elapsedSec;
+          const remSec = mbPerSec > 0.1 ? Math.round(((totalBytes - offset) / (1024 * 1024)) / mbPerSec) : 0;
+          const etaTxt = remSec > 0 ? ` • ~${remSec >= 60 ? `${Math.ceil(remSec / 60)}m` : `${remSec}s`} left` : "";
+          _updateHealthProgressDom(
+            pct,
+            `${_fmtBytesMb(offset)} / ${totalLabel} (${pct}%) • ${mbPerSec.toFixed(1)} MB/s${etaTxt} • ${matched.toLocaleString()} samples, ${wkMap.length} workouts`,
+            { tone: "info", title: `Importing ${fname} (${pct}%)` }
+          );
         }
-        // Yield every chunk so iOS Safari stays responsive & garbage-collects immediately
-        if (chunkIdx % 1 === 0) {
+        if (chunkIdx % 2 === 0 || offset >= totalBytes) {
           await new Promise((r) => setTimeout(r, 0));
         }
       }
 
-      _updateHealthProgressDom(100, "Saving imported health days locally…");
+      _updateHealthProgressDom(100, "Saving imported health days locally…", { tone: "info", title: "Finalizing Import…" });
       await new Promise((r) => setTimeout(r, 0));
 
       const existing = tblFn("wellness_logs");
@@ -429,13 +582,18 @@ window.MobileShortcutsHub = (function () {
         wkCnt++;
       }
       if (saveLocalFn) await saveLocalFn();
-      sh.healthMsg = `Imported ${days.length} day(s) of Health data (${matched.toLocaleString()} samples) + ${wkCnt} workout(s) from ${totalMb} MB!`;
+      sh.healthTone = "ok";
+      sh.healthMsg = `Imported ${days.length} day(s) of Health data (${matched.toLocaleString()} samples) + ${wkCnt} workout(s) from ${totalLabel}!`;
+      _updateHealthProgressDom(100, sh.healthMsg, { tone: "ok", title: "Apple Health Import Complete ✓", done: true });
       toast(sh.healthMsg);
     } catch (e) {
-      sh.healthMsg = `Import error: ${(e && e.message) || "Could not read export.xml"}`;
+      sh.healthTone = "err";
+      sh.healthMsg = `Import failed at ${_fmtBytesMb(offset)} / ${totalLabel}: ${(e && e.message) || "Could not read export.xml"}`;
+      _updateHealthProgressDom(-1, sh.healthMsg, { tone: "err", title: "Apple Health Import Failed", done: true });
       toast(sh.healthMsg, true);
     } finally {
       sh.importing = false;
+      sh.cancelRequested = false;
       const inp = document.getElementById("inp-m-health-xml");
       if (inp) { try { inp.value = ""; } catch {} }
       rerender();
@@ -678,13 +836,15 @@ window.MobileShortcutsHub = (function () {
           <li>Open the <strong>Files</strong> app → tap <code>export.zip</code> once to unzip it (creates an <code>apple_health_export</code> folder).</li>
           <li>Tap the button below and select <code>export.xml</code> inside that folder.</li>
         </ol>
-        <div class="m-muted" style="font-size:11px;margin-bottom:8px">Streams 1 MB at a time so even 100–500+ MB files never crash your phone. Imports the last 180 days of Steps, Sleep, Weight, Active Energy, Resting HR, Water + recent Workouts.</div>
-        <div id="m-health-xml-status" class="m-pill blue" style="white-space:normal;text-align:left;padding:7px 10px;margin-bottom:8px;${sh.healthMsg ? "" : "display:none"}">${esc(sh.healthMsg || "")}</div>
-        <div id="m-health-xml-prog-wrap" style="display:${sh.importing ? "" : "none"};height:6px;border-radius:999px;background:rgba(128,128,128,0.2);overflow:hidden;margin-bottom:8px">
-          <div id="m-health-xml-bar" style="height:100%;width:0%;background:var(--green,#00c805);transition:width 0.12s linear"></div>
+        <div class="m-muted" style="font-size:11px;margin-bottom:8px">Streams 4 MB at a time with a live top progress bar, speed, ETA &amp; Cancel button — works even on 1–2+ GB iPhone exports (keep screen awake &amp; ensure the file is downloaded locally, not still in iCloud Drive). Imports the last 180 days of Steps, Sleep, Weight, Active Energy, Resting HR, Water + recent Workouts.</div>
+        <div id="m-health-xml-status" class="m-pill ${sh.healthTone === "err" ? "red" : (sh.healthTone === "ok" ? "green" : "blue")}" style="white-space:normal;text-align:left;padding:7px 10px;margin-bottom:8px;${sh.healthMsg ? "" : "display:none"}">${esc(sh.healthMsg || "")}</div>
+        <div id="m-health-xml-prog-wrap" style="display:${sh.importing ? "" : "none"};height:7px;border-radius:999px;background:rgba(128,128,128,0.2);overflow:hidden;margin-bottom:8px">
+          <div id="m-health-xml-bar" style="height:100%;width:0%;background:var(--green,#00c805);transition:width 0.14s linear"></div>
         </div>
-        <button type="button" class="m-btn primary sm" id="btn-m-health-xml-pick" ${sh.importing ? "disabled" : ""}>${sh.importing ? "Importing…" : "📂 Choose export.xml"}</button>
-        <input type="file" id="inp-m-health-xml" accept=".xml,text/xml" style="display:none" />
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:relative">
+          <label for="inp-m-health-xml" class="m-btn primary sm" id="btn-m-health-xml-pick" style="display:inline-flex;align-items:center;cursor:pointer;${sh.importing ? "opacity:.5;pointer-events:none" : ""}">${sh.importing ? "Importing…" : "📂 Choose export.xml"}</label>
+          <input type="file" id="inp-m-health-xml" accept=".xml,text/xml,application/xml" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" ${sh.importing ? "disabled" : ""} />
+        </div>
       </div>
 
       <div class="m-card">
@@ -789,8 +949,7 @@ window.MobileShortcutsHub = (function () {
     const gBtn = target.closest("[data-m-sc-guide]");
     if (gBtn) { sh.guideOpen = gBtn.dataset.mScGuide; rerender(); return true; }
     if (target.closest("#btn-m-health-xml-pick")) {
-      const inp = document.getElementById("inp-m-health-xml");
-      if (inp) inp.click();
+      // Native <label for="inp-m-health-xml"> triggers the picker directly on iOS Safari without double-click issues
       return true;
     }
     return false;
