@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.26";
+  const PWA_VERSION = "8.2.27";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -18008,6 +18008,106 @@
       labels: raw.labels && typeof raw.labels === "object" ? raw.labels : {},
       icons: raw.icons && typeof raw.icons === "object" ? raw.icons : {},
       colors: raw.colors && typeof raw.colors === "object" ? raw.colors : {},
+      home_keys: Array.isArray(raw.home_keys) ? raw.home_keys.map(String) : [],
+      other_keys: Array.isArray(raw.other_keys) ? raw.other_keys.map(String) : [],
+      groups: Array.isArray(raw.groups)
+        ? raw.groups.filter((g) => g && g.id && g.name).map((g) => ({
+            id: String(g.id),
+            name: String(g.name),
+            keys: Array.isArray(g.keys) ? g.keys.map(String) : [],
+          }))
+        : [],
+    };
+  }
+  function getMobileHubAppZone(c, key) {
+    for (const g of (c.groups || [])) {
+      if ((g.keys || []).includes(key)) return `group:${g.id}`;
+    }
+    if ((c.home_keys || []).includes(key)) return "home";
+    if ((c.other_keys || []).includes(key)) return "other";
+    return "home";
+  }
+  function applyMobileHubAppZone(c, key, zone) {
+    c.home_keys = (c.home_keys || []).filter((k) => k !== key);
+    c.other_keys = (c.other_keys || []).filter((k) => k !== key);
+    c.groups = (c.groups || []).map((g) => ({ ...g, keys: (g.keys || []).filter((k) => k !== key) }));
+    if (zone === "home") c.home_keys.push(key);
+    else if (zone === "other") c.other_keys.push(key);
+    else if (zone && zone.startsWith("group:")) {
+      const gid = zone.slice(6);
+      const hit = c.groups.find((g) => g.id === gid);
+      if (hit && !hit.keys.includes(key)) hit.keys.push(key);
+    }
+  }
+  function openMobileHubGroupSheet(groupId) {
+    const c = getHomeHubCustom();
+    const grp = (c.groups || []).find((g) => g.id === groupId);
+    if (!grp) return;
+    const all = getAllHubTileDefs().filter((x) => !x.hidden);
+    const gApps = grp.keys.map((k) => all.find((d) => d.key === k)).filter(Boolean);
+    openSheet(`
+      <h3>📁 ${esc(grp.name)}</h3>
+      ${gApps.length ? `<div class="m-hub-grid" style="margin:6px 0">
+        ${gApps.map((d) => {
+          const attr = d.kind === "tab" ? `data-m-grp-tab="${esc(d.target)}"`
+            : d.kind === "more" ? `data-m-grp-more="${esc(d.target)}"`
+            : d.kind === "anger" ? `data-m-grp-egg="anger"`
+            : `data-m-grp-egg="hunter"`;
+          return `<button type="button" class="m-hub-tile" ${attr} style="--tile-col:${esc(d.color)}">
+            <span class="m-hub-ico">${renderHubIconHtml(d.icon)}</span>
+            <span class="m-hub-lbl">${esc(d.label)}</span>
+          </button>`;
+        }).join("")}
+      </div>` : `<div class="m-muted" style="text-align:center;padding:14px">Empty folder — tap <strong>Edit</strong> to drag apps inside!</div>`}
+      <div class="m-btn-row">
+        <button type="button" class="m-btn sm" id="btn-m-grp-edit">✎ Edit Folder</button>
+        <button type="button" class="m-btn primary sm" id="btn-m-grp-close">Done</button>
+      </div>
+    `);
+    document.querySelectorAll("[data-m-grp-tab]").forEach((b) => {
+      b.onclick = () => { closeSheet(); state.prevTab = state.tab; state.tab = b.dataset.mGrpTab; render(); };
+    });
+    document.querySelectorAll("[data-m-grp-more]").forEach((b) => {
+      b.onclick = () => { closeSheet(); state.prevTab = state.tab; state.tab = "more"; state.moreSub = b.dataset.mGrpMore; render(); };
+    });
+    document.querySelectorAll("[data-m-grp-egg]").forEach((b) => {
+      b.onclick = () => { closeSheet(); if (b.dataset.mGrpEgg === "anger" && isDevAngerEnabled()) openAngerSheet(); else if (isDevHunterEnabled()) openHunterSheet(); };
+    });
+    document.getElementById("btn-m-grp-edit").onclick = () => { closeSheet(); state.hubEditMode = true; render(); };
+    document.getElementById("btn-m-grp-close").onclick = closeSheet;
+  }
+  function openMobileCreateGroupSheet(existingId = null) {
+    const c = getHomeHubCustom();
+    const ex = existingId ? (c.groups || []).find((g) => g.id === existingId) : null;
+    const suggs = ["Daily", "Money", "Sports", "School", "Work", "Health", "Tools"];
+    openSheet(`
+      <h3>${ex ? `Rename Folder — ${esc(ex.name)}` : "📁 New Home Folder"}</h3>
+      <div class="m-field"><label>Folder Name</label><input class="m-input" id="m-grp-name" value="${esc(ex ? ex.name : "")}" placeholder="e.g. Sports & Fitness" maxlength="22" /></div>
+      ${!ex ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${suggs.map((sg) => `<button type="button" class="m-chip" data-m-grp-sugg="${sg}">${sg}</button>`).join("")}</div>` : ""}
+      <div class="m-btn-row">
+        <button type="button" class="m-btn sm" id="btn-m-grp-cancel">Cancel</button>
+        <button type="button" class="m-btn primary sm" id="btn-m-grp-save">${ex ? "Save" : "Create"}</button>
+      </div>
+    `);
+    document.querySelectorAll("[data-m-grp-sugg]").forEach((b) => {
+      b.onclick = () => { document.getElementById("m-grp-name").value = b.dataset.mGrpSugg; };
+    });
+    document.getElementById("btn-m-grp-cancel").onclick = closeSheet;
+    document.getElementById("btn-m-grp-save").onclick = () => {
+      const nm = (document.getElementById("m-grp-name").value || "").trim();
+      if (!nm) { toast("Enter a folder name.", true); return; }
+      const cur = getHomeHubCustom();
+      if (ex) {
+        const hit = (cur.groups || []).find((g) => g.id === existingId);
+        if (hit) hit.name = nm;
+      } else {
+        cur.groups = cur.groups || [];
+        cur.groups.push({ id: `g_${Date.now().toString(36)}`, name: nm, keys: [] });
+      }
+      saveHomeHubCustom(cur);
+      closeSheet();
+      toast(ex ? `Renamed to "${nm}"!` : `Created folder "${nm}"!`);
+      render();
     };
   }
   function isThemeSyncEnabled() {
@@ -18197,6 +18297,12 @@
           <input type="color" id="m-pers-col-custom" value="${/^#[0-9a-f]{6}$/i.test(draftColor) ? draftColor : "#00c805"}" style="width:32px;height:30px;padding:0;border:none;border-radius:8px;background:transparent" />
         </div>
       </div>
+      ${(() => {
+        const curC = getHomeHubCustom();
+        const curZ = getMobileHubAppZone(curC, targetKey);
+        const gOpts = (curC.groups || []).map((g) => `<option value="group:${esc(g.id)}" ${curZ === "group:" + g.id ? "selected" : ""}>📁 ${esc(g.name)}</option>`).join("");
+        return `<div class="m-field"><label>Placement (Home / More Apps / Folder)</label><select class="m-select" id="m-pers-zone"><option value="home" ${curZ === "home" ? "selected" : ""}>🏠 Home Screen</option><option value="other" ${curZ === "other" ? "selected" : ""}>⊞ More Apps</option>${gOpts}</select></div>`;
+      })()}
       ${def.kind === "tab" && def.key !== "more" && def.key !== "today" ? `<label class="m-toggle-row" style="font-size:12px"><input type="checkbox" class="m-row-check" id="m-pers-dis-tab" /><span>Also disable <strong>${esc(def.defaultLabel)}</strong> tab everywhere</span></label>` : ""}
       <div class="m-btn-row">
         <button type="button" class="m-btn sm" id="m-pers-all">← All</button>
@@ -18270,6 +18376,8 @@
       if (lbl && lbl !== def.defaultLabel) c.labels[targetKey] = lbl; else delete c.labels[targetKey];
       if (draftIcon && draftIcon !== def.defaultIcon) c.icons[targetKey] = draftIcon; else delete c.icons[targetKey];
       if (draftColor && draftColor !== def.defaultColor) c.colors[targetKey] = draftColor; else delete c.colors[targetKey];
+      const zSel = document.getElementById("m-pers-zone");
+      if (zSel && zSel.value) applyMobileHubAppZone(c, targetKey, zSel.value);
       saveHomeHubCustom(c);
       const disTab = document.getElementById("m-pers-dis-tab");
       if (disTab && disTab.checked && def.kind === "tab") {
@@ -18372,10 +18480,34 @@
         </button>
       </div>`;
     };
+    const customHub = getHomeHubCustom();
+    const inGrpSet = new Set();
+    const hubGroups = (customHub.groups || []).map((g) => {
+      const gDefs = [];
+      (g.keys || []).forEach((k) => {
+        const hit = visDefs.find((d) => d.key === k);
+        if (hit && !inGrpSet.has(k)) { inGrpSet.add(k); gDefs.push(hit); }
+      });
+      return { id: g.id, name: g.name, defs: gDefs };
+    });
+    const otherSet = new Set(customHub.other_keys || []);
+    const homeDefs = visDefs.filter((d) => !inGrpSet.has(d.key) && !otherSet.has(d.key));
+    const moreDefs = visDefs.filter((d) => !inGrpSet.has(d.key) && otherSet.has(d.key));
+    const renderFolder = (g) => {
+      const minis = g.defs.slice(0, 4).map((d) => `<span class="m-hub-folder-mini" style="--tile-col:${esc(d.color)}">${renderHubIconHtml(d.icon)}</span>`).join("");
+      return `<div class="m-hub-folder-wrap" data-m-hub-drop-zone="group:${esc(g.id)}">
+        <button type="button" class="m-hub-tile" data-m-hub-open-group="${esc(g.id)}">
+          <span class="m-hub-folder-ico">${minis || `<span style="grid-column:1 / -1;grid-row:1 / -1;display:grid;place-items:center;font-size:18px;opacity:0.6">📁</span>`}</span>
+          <span class="m-hub-lbl">${esc(g.name)}</span>
+        </button>
+      </div>`;
+    };
     return `
+      <div id="m-hub-root">
       ${editing ? `<div class="m-hub-edit-bar">
-        <div class="m-hub-edit-hint"><strong>Edit Mode:</strong> Drag to reorder • Tap <strong>×</strong> to hide • Tap icon to personalize</div>
+        <div class="m-hub-edit-hint"><strong>Edit Mode:</strong> Drag icons between Home, More Apps &amp; Folders • <strong>×</strong> hides • Tap icon to personalize</div>
         <div class="m-hub-edit-actions">
+          <button type="button" class="m-btn sm" id="btn-m-hub-add-group">📁 + Group</button>
           <button type="button" class="m-btn sm" id="btn-m-hub-ov-cfg">⚙ Overview</button>
           <button type="button" class="m-btn sm" id="btn-m-hub-pers-all">🎨 Personalize</button>
           ${hiddenCount > 0 ? `<button type="button" class="m-btn sm" id="btn-m-hub-hidden">+ Hidden (${hiddenCount})</button>` : ""}
@@ -18392,9 +18524,33 @@
           </button>`;
         }).join("")}
       </div>` : ""}
-      <div class="m-hub-grid" id="m-hub-grid">
-        ${visDefs.map(renderTile).join("")}
+      <div class="m-hub-zone-box${editing ? " editing-zone" : ""}" data-m-hub-drop-zone="home">
+        ${editing ? `<div class="m-hub-zone-hdr"><span>Home Screen (${homeDefs.length})</span><span>Drop to pin</span></div>` : ""}
+        <div class="m-hub-grid" id="m-hub-grid">
+          ${homeDefs.map(renderTile).join("")}
+          ${!editing ? hubGroups.map(renderFolder).join("") : ""}
+        </div>
+        ${editing && !homeDefs.length ? `<div class="m-muted" style="text-align:center;font-size:11.5px;padding:10px">Drag apps here</div>` : ""}
       </div>
+      ${editing ? hubGroups.map((g) => `
+        <div class="m-hub-group-edit" data-m-hub-drop-zone="group:${esc(g.id)}">
+          <div class="m-hub-group-edit-hdr">
+            <strong style="font-size:12.5px">📁 ${esc(g.name)} <span class="m-muted" style="font-weight:500">(${g.defs.length})</span></strong>
+            <div style="display:flex;gap:5px">
+              <button type="button" class="m-btn sm" data-m-hub-rename-grp="${esc(g.id)}">Rename</button>
+              <button type="button" class="m-btn sm" style="color:#ef4444" data-m-hub-del-grp="${esc(g.id)}">Delete</button>
+            </div>
+          </div>
+          ${g.defs.length ? `<div class="m-hub-grid">${g.defs.map(renderTile).join("")}</div>` : `<div class="m-muted" style="text-align:center;font-size:11px;padding:8px">Drag apps here or set in ✎ Personalize</div>`}
+        </div>`).join("") : ""}
+      ${(moreDefs.length || editing) ? `
+        <details class="m-hub-more-details" ${editing ? "open" : ""}>
+          <summary class="m-hub-more-summary"><span>More Apps</span><span class="m-pill neutral">${moreDefs.length}</span></summary>
+          <div class="m-hub-zone-box${editing ? " editing-zone" : ""}" data-m-hub-drop-zone="other" style="margin-top:8px">
+            ${editing ? `<div class="m-hub-zone-hdr"><span>More Apps (${moreDefs.length})</span><span>Drop off main Home</span></div>` : ""}
+            ${moreDefs.length ? `<div class="m-hub-grid">${moreDefs.map(renderTile).join("")}</div>` : `<div class="m-muted" style="text-align:center;font-size:11.5px;padding:10px">Drag apps here to move to More Apps</div>`}
+          </div>
+        </details>` : ""}
       <div class="m-hub-foot-pills">
         ${!editing ? `<button type="button" class="m-chip" id="btn-m-hub-ov-cfg">⚙ Overview${showOv ? "" : " (Off)"}</button>` : ""}
         ${!editing ? `<button type="button" class="m-chip" id="btn-m-hub-edit">✎ Edit${hiddenCount > 0 ? ` (${hiddenCount})` : ""}</button>` : ""}
@@ -18402,14 +18558,36 @@
         <button type="button" class="m-chip" data-m-jump-more="focus">📐 Layout</button>
         <button type="button" class="m-chip" data-m-jump-more="presets">🧩 Presets</button>
       </div>
+      </div>
     `;
   }
 
   function bindMobileHubEditEvents() {
-    const grid = document.getElementById("m-hub-grid");
+    const grid = document.getElementById("m-hub-root") || document.getElementById("m-hub-grid");
     if (!grid) return;
     const ovBtn = document.getElementById("btn-m-hub-ov-cfg");
     if (ovBtn) ovBtn.onclick = () => openMobileHomeOvSheet();
+    const addGrp = document.getElementById("btn-m-hub-add-group");
+    if (addGrp) addGrp.onclick = () => openMobileCreateGroupSheet(null);
+    grid.querySelectorAll("[data-m-hub-open-group]").forEach((b) => {
+      b.onclick = () => openMobileHubGroupSheet(b.dataset.mHubOpenGroup);
+    });
+    grid.querySelectorAll("[data-m-hub-rename-grp]").forEach((b) => {
+      b.onclick = () => openMobileCreateGroupSheet(b.dataset.mHubRenameGrp);
+    });
+    grid.querySelectorAll("[data-m-hub-del-grp]").forEach((b) => {
+      b.onclick = () => {
+        const gid = b.dataset.mHubDelGrp;
+        const c = getHomeHubCustom();
+        const grp = (c.groups || []).find((g) => g.id === gid);
+        if (!grp || !confirm(`Delete folder "${grp.name}"? Apps inside move safely to More Apps.`)) return;
+        grp.keys.forEach((k) => { if (!c.other_keys.includes(k)) c.other_keys.push(k); });
+        c.groups = (c.groups || []).filter((g) => g.id !== gid);
+        saveHomeHubCustom(c);
+        toast(`Removed "${grp.name}" (apps moved to More Apps).`);
+        render();
+      };
+    });
     const enterBtn = document.getElementById("btn-m-hub-edit");
     if (enterBtn) enterBtn.onclick = () => { state.hubEditMode = true; render(); };
     const doneBtn = document.getElementById("btn-m-hub-done");
@@ -18420,8 +18598,8 @@
     if (hidBtn) hidBtn.onclick = () => openMobileHiddenHubSheet();
     const rstBtn = document.getElementById("btn-m-hub-reset");
     if (rstBtn) rstBtn.onclick = () => {
-      if (!confirm("Reset Home icon order, hidden icons, custom names, and colors?")) return;
-      saveHomeHubCustom({ order: [], hidden: [], labels: {}, icons: {}, colors: {} });
+      if (!confirm("Reset Home icon order, hidden icons, folders, custom names, and colors?")) return;
+      saveHomeHubCustom({ order: [], hidden: [], labels: {}, icons: {}, colors: {}, home_keys: [], other_keys: [], groups: [] });
       toast("Home icons reset!");
       render();
     };
@@ -18511,11 +18689,13 @@
           if (ghost) { ghost.style.left = `${ev.clientX}px`; ghost.style.top = `${ev.clientY}px`; }
           const elUnder = document.elementFromPoint(ev.clientX, ev.clientY);
           const targetWrap = elUnder && elUnder.closest ? elUnder.closest(".m-hub-tile-wrap") : null;
-          const tKey = (targetWrap && targetWrap !== draggingWrap) ? (targetWrap.dataset.mHubKey || "") : "";
+          const targetZone = (!targetWrap && elUnder && elUnder.closest) ? elUnder.closest("[data-m-hub-drop-zone]") : null;
+          const tKey = (targetWrap && targetWrap !== draggingWrap) ? (targetWrap.dataset.mHubKey || "") : (targetZone ? `zone:${targetZone.dataset.mHubDropZone}` : "");
           if (tKey !== overKey) {
-            grid.querySelectorAll(".m-hub-drag-over").forEach((x) => x.classList.remove("m-hub-drag-over"));
+            grid.querySelectorAll(".m-hub-drag-over,.zone-drag-over").forEach((x) => x.classList.remove("m-hub-drag-over", "zone-drag-over"));
             overKey = tKey;
-            if (targetWrap && tKey) targetWrap.classList.add("m-hub-drag-over");
+            if (targetWrap && targetWrap !== draggingWrap) targetWrap.classList.add("m-hub-drag-over");
+            else if (targetZone) targetZone.classList.add("zone-drag-over");
           }
         }
       });
@@ -18525,13 +18705,18 @@
         const target = overKey;
         const didMove = moved;
         draggingWrap.classList.remove("m-hub-dragging");
-        grid.querySelectorAll(".m-hub-drag-over").forEach((x) => x.classList.remove("m-hub-drag-over"));
+        grid.querySelectorAll(".m-hub-drag-over,.zone-drag-over").forEach((x) => x.classList.remove("m-hub-drag-over", "zone-drag-over"));
         if (ghost) { ghost.remove(); ghost = null; }
         draggingWrap = null;
         dragKey = "";
         overKey = "";
         moved = false;
-        if (didMove && target && target !== k) {
+        if (didMove && target && target.startsWith("zone:")) {
+          const c = getHomeHubCustom();
+          applyMobileHubAppZone(c, k, target.slice(5));
+          saveHomeHubCustom(c);
+          render();
+        } else if (didMove && target && target !== k) {
           const ord = getAllHubTileDefs().map((x) => x.key);
           const fi = ord.indexOf(k), ti = ord.indexOf(target);
           if (fi >= 0 && ti >= 0) {
@@ -18539,6 +18724,9 @@
             ord.splice(ti, 0, mItem);
             const c = getHomeHubCustom();
             c.order = ord;
+            const targetWrapEl = grid.querySelector(`.m-hub-tile-wrap[data-m-hub-key="${target}"]`);
+            const targetZoneEl = targetWrapEl ? targetWrapEl.closest("[data-m-hub-drop-zone]") : null;
+            if (targetZoneEl && targetZoneEl.dataset.mHubDropZone) applyMobileHubAppZone(c, k, targetZoneEl.dataset.mHubDropZone);
             saveHomeHubCustom(c);
             render();
           }

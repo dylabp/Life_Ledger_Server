@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.29",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.29 — Bundle Mobile PWA v8.2.27 (Home/More Switching & Apple-Style Folders)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.27`** paired with `Finance_manager v8.2.27`: move apps between **Home Screen**, **More Apps**, and custom **Apple-style Folders/Groups** (`📁 + Group`, 2×2 mini-icon preview, drag-and-drop zones & **Placement** selector in Personalize).",
+        ],
+    },
+    {
         "version": "6.0.28",
         "date": "2026-12-25",
         "channel": "release",
