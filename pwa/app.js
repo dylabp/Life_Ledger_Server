@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.30";
+  const PWA_VERSION = "8.2.31";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -6664,7 +6664,7 @@
         </div>
         <div class="m-grid-2">
           <div class="m-field"><label>Type (auto)</label><select class="m-select" name="category_override" id="mdisc-cat-ov"><option value="" ${!curCatOv ? "selected" : ""}>Auto (${esc(DISC_CAT_LABELS[initAuto] || initAuto)})</option>${DISC_CAT_BASIC.map((c) => `<option value="${c}" ${curCatOv === c ? "selected" : ""}>${DISC_CAT_LABELS[c]}</option>`).join("")}${showAdvTypes ? `<optgroup label="Advanced Types">${DISC_CAT_ADVANCED.map((c) => `<option value="${c}" ${curCatOv === c ? "selected" : ""}>${DISC_CAT_LABELS[c]}</option>`).join("")}</optgroup>` : ""}<optgroup label="Minis &amp; Bag Gear">${DISC_CAT_GEAR.map((c) => `<option value="${c}" ${curCatOv === c ? "selected" : ""}>${DISC_CAT_LABELS[c]}</option>`).join("")}</optgroup></select></div>
-          <div class="m-field"><label>Status</label><select class="m-select" name="status">${["in_bag", "backup", "lost", "retired"].map((s) => `<option value="${s}" ${(existing ? existing.status : "in_bag") === s ? "selected" : ""}>${s.replace("_", " ")}</option>`).join("")}</select></div>
+          <div class="m-field"><label>Status</label><select class="m-select" name="status">${["in_bag", "backup", "lost", "retired"].map((s) => `<option value="${s}" ${(existing ? existing.status : "in_bag") === s ? "selected" : ""}>${s === "backup" ? "extras" : s.replace("_", " ")}</option>`).join("")}</select></div>
         </div>
         <div class="m-field" id="mdisc-flight-wrap">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">

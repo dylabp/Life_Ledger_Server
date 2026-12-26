@@ -1,7 +1,7 @@
 {
   "name": "lifeledger-server-desktop",
   "productName": "LifeLedger Server",
-  "version": "6.0.32",
+  "version": "6.0.33",
   "description": "Standalone Electron desktop app for LifeLedger Sync Server (Local or Live Website URL)",
   "main": "main.js",
   "private": true

@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.33",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.33 — Bundle Mobile PWA v8.2.31 ('Extras' Label in Disc Golf My Bag)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.31`** paired with `Finance_manager v8.2.31`: renamed the Disc Golf **My Bag** `backup` status display label to **Extras** (underlying DB value unchanged).",
+        ],
+    },
+    {
         "version": "6.0.32",
         "date": "2026-12-25",
         "channel": "release",
