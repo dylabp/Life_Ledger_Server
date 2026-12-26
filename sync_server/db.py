@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.52"
+SERVER_VERSION = "6.0.53"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -2906,6 +2906,7 @@ class SyncStore:
             ser["follow_status"] = out_map.get(tuid, "")
             ser["is_following"] = out_map.get(tuid) == "accepted"
             ser["is_mutual"] = out_map.get(tuid) == "accepted" and tuid in in_set
+            ser["is_self"] = bool(is_owner)
             ser["is_dummy"] = False
             result.append(ser)
         # Also include unclaimed dummy placeholder players so anyone can compare against them immediately

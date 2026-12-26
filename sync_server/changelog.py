@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.53",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.53 — Social Hub My Profile & Compare (+ is_self flag, PWA v8.2.50)",
+        "highlights": [
+            "**Added `is_self` & `user_id` Flags (`sync_server/db.py`, `sync_server/app.py`):** `/sync/v1/community/members` now flags your own profile with `is_self: true`, and `/sync/v1/community/status` returns `user_id` so Desktop & Mobile always separate **My Profile** from followable players.",
+            "Bundled **Mobile PWA `v8.2.50`** paired with `Finance_manager v8.2.50` (My Profile tab, advanced Players filters, Compare view, and no Follow button on self/unclaimed placeholders).",
+        ],
+    },
+    {
         "version": "6.0.52",
         "date": "2026-12-26",
         "channel": "release",
