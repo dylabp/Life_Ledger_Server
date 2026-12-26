@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.45";
+  const PWA_VERSION = "7.10.46";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1159,10 +1159,10 @@
   function openSheet(html, opts = {}) {
     const host = document.getElementById("m-modal-host");
     if (!host) return;
-    host.innerHTML = `<div class="m-sheet" role="dialog" aria-modal="true"><div class="m-sheet-close-bar"><button type="button" class="m-sheet-x" id="m-sheet-x-close" aria-label="Close">×</button></div>${html}</div>`;
+    host.innerHTML = `<div class="m-sheet" role="dialog" aria-modal="true"><div class="m-sheet-close-bar"><button type="button" class="m-sheet-x" id="m-sheet-x-close" aria-label="Close">×</button></div><div class="m-sheet-body">${html}</div></div>`;
     host.classList.remove("hidden");
     const xBtn = document.getElementById("m-sheet-x-close");
-    if (xBtn) xBtn.onclick = closeSheet;
+    if (xBtn) xBtn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); closeSheet(); };
     host.onclick = (e) => { if (e.target === host) closeSheet(); };
     const sForm = host.querySelector("form");
     // Universal Basic / Advanced toggle (+ All Fields only when a form has type-conditional fields)
@@ -1285,6 +1285,15 @@
       if (host && !host.classList.contains("hidden")) closeSheet();
     }
   });
+  document.addEventListener("click", (e) => {
+    if (e.target && e.target.closest && e.target.closest("#m-sheet-x-close, #dev-close, [data-sheet-close]")) {
+      const host = document.getElementById("m-modal-host");
+      if (host && !host.classList.contains("hidden")) {
+        e.preventDefault();
+        closeSheet();
+      }
+    }
+  }, true);
 
   async function api(path, opts = {}) {
     const headers = { "Content-Type": "application/json", "X-LifeLedger-Client": "mobile", ...(opts.headers || {}) };
@@ -12485,7 +12494,8 @@
       </div>
       <button type="button" class="m-btn sm" id="dev-close">Close</button>
     `);
-    document.getElementById("dev-close").onclick = closeSheet;
+    const devCloseBtn = document.getElementById("dev-close");
+    if (devCloseBtn) devCloseBtn.onclick = closeSheet;
     document.querySelectorAll("[data-dev-layout]").forEach((b) => {
       b.onclick = () => { savePref("dev_layout", b.dataset.devLayout); applyAppearancePrefs(); render(); openDevModeSheet(); };
     });

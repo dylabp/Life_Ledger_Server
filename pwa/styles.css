@@ -651,56 +651,70 @@ html[data-theme="warm_sand"] .m-row-check:checked {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: rgba(0, 0, 0, 0.65);
+  background: rgba(0, 0, 0, 0.68);
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 16px;
+  padding: calc(max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)) + 12px) max(12px, env(safe-area-inset-right, 0px)) calc(max(var(--safe-bot, 0px), env(safe-area-inset-bottom, 0px)) + 12px) max(12px, env(safe-area-inset-left, 0px));
 }
 .m-sheet {
   position: relative;
   width: 100%;
   max-width: 520px;
-  max-height: 86dvh;
-  overflow-x: hidden;
-  overflow-y: auto;
+  max-height: 100%;
+  overflow: hidden;
   box-sizing: border-box;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 20px;
-  padding: 14px 16px calc(var(--safe-bot) + 18px);
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0;
 }
 .m-sheet-close-bar {
-  position: sticky;
-  top: -14px;
-  z-index: 6;
+  flex: 0 0 auto;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  margin: -14px -16px -4px;
-  padding: 10px 12px 6px;
-  background: linear-gradient(180deg, var(--surface) 72%, rgba(0, 0, 0, 0));
-  pointer-events: none;
+  padding: 8px 10px 6px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border-subtle);
+  z-index: 20;
+  pointer-events: auto;
 }
 .m-sheet-x {
   pointer-events: auto;
-  width: 34px;
-  height: 34px;
+  touch-action: manipulation;
+  width: 38px;
+  height: 38px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text);
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 700;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+.m-sheet-x:active {
+  transform: scale(0.92);
+  background: var(--border);
+}
+.m-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px calc(var(--safe-bot, 0px) + 18px);
 }
 .m-hdr-back {
   width: 34px;
@@ -2935,6 +2949,7 @@ html[data-theme="win98"][data-mode="dark"] .m-btn.primary, html[data-theme="win9
   overflow: hidden !important;
 }
 .m-sheet.m-sheet-fullscreen .m-sheet-close-bar { display: none !important; }
+.m-sheet.m-sheet-fullscreen .m-sheet-body { padding: 0; height: 100%; overflow: hidden; }
 .m-note-fs-form {
   display: flex;
   flex-direction: column;
@@ -3549,8 +3564,11 @@ html, body {
     max-width: 680px;
     max-height: 84dvh;
     border-radius: 22px;
-    padding: 18px 22px 22px;
+    padding: 0;
     box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  }
+  .m-sheet-body {
+    padding: 14px 22px 22px;
   }
   /* Keep Zen/Editorial layouts comfortably readable on iPad */
   html[data-app-layout="zen_focus"] .m-app,

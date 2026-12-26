@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.54",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Hotfix v5.7.54 — Bundle Mobile PWA v7.10.46 (Fix Dev Settings × Close Button)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.46 paired with Finance_manager v7.10.46 (pins the sheet close bar outside the scrolling .m-sheet-body so × and Close stay reliably tappable on tall menus like Developer Mode on iPhone/PWA).",
+        ],
+    },
+    {
         "version": "5.7.53",
         "date": "2026-12-25",
         "channel": "release",
