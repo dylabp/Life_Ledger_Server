@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.40",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.40 — Disc Golf Collaboration Rooms API & Mobile PWA v8.2.38",
+        "highlights": [
+            "**Collab Rooms Backend (`sync_server/db.py`, `sync_server/app.py`):** Added `dg_collab_rooms` & `dg_collab_room_members` SQLite tables and `/sync/v1/dg-rooms` endpoints (`list`, `create`, `get`, `join`, `join-by-code`, `decline`, `ready`, `invite`, `settings`, `start`, `score`, `finalize`, `claim`, `cancel`). Auto-completes when every joined player finishes, builds a canonical shared round snapshot, and enforces owner-only `track_others_mode` (**OFF by default always**) with hole-by-hole discrepancy comparison.",
+            "Bundled **Mobile PWA `v8.2.38`** paired with `Finance_manager v8.2.38`.",
+        ],
+    },
+    {
         "version": "6.0.39",
         "date": "2026-12-25",
         "channel": "release",

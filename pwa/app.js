@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.37";
+  const PWA_VERSION = "8.2.38";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -11242,6 +11242,451 @@
       if (!rd) localStorage.removeItem(DG_LIVE_KEY);
       else localStorage.setItem(DG_LIVE_KEY, JSON.stringify(rd));
     } catch {}
+    if (rd && rd.collab_room_id) scheduleDgCollabScorePush(rd);
+  }
+  let _dgCollabPushTimer = null;
+  let _dgCollabPollTimer = null;
+  function _buildDgCollabScorePayload(rd, finished = false) {
+    const me = (rd.players || []).find((p) => p.is_me) || (rd.players || [])[0];
+    const hc = Number(rd.holes_count || 18);
+    const selfScores = me ? Array.from({ length: hc }, (_, i) => (me.scores && me.scores[i] > 0 ? Number(me.scores[i]) : null)) : [];
+    const selfObs = me ? Array.from({ length: hc }, (_, i) => Number((me.obs && me.obs[i]) || 0)) : [];
+    const selfShots = (rd.shot_log || []).slice(0, 280);
+    const payload = {
+      self_scores: selfScores,
+      self_obs: selfObs,
+      self_shots: selfShots,
+      play_mode: rd.play_mode === "shots" ? "shots" : "classic",
+      finished: Boolean(finished),
+    };
+    if (rd.collab_track_others) {
+      const otherScores = {};
+      (rd.players || []).forEach((p) => {
+        if (!p.is_me && p.collab_user_id) {
+          otherScores[String(p.collab_user_id)] = Array.from({ length: hc }, (_, i) => (p.scores && p.scores[i] > 0 ? Number(p.scores[i]) : null));
+        }
+      });
+      payload.other_scores = otherScores;
+    }
+    return payload;
+  }
+  function scheduleDgCollabScorePush(rd) {
+    if (!rd || !rd.collab_room_id || !state.auth || !state.auth.has_token) return;
+    if (_dgCollabPushTimer) clearTimeout(_dgCollabPushTimer);
+    _dgCollabPushTimer = setTimeout(async () => {
+      try {
+        const cur = getDgLiveRound();
+        if (!cur || Number(cur.collab_room_id) !== Number(rd.collab_room_id)) return;
+        const res = await api(`/sync/v1/dg-rooms/${cur.collab_room_id}/score`, {
+          method: "POST",
+          body: JSON.stringify(_buildDgCollabScorePayload(cur, false)),
+        });
+        if (res && res.room) {
+          cur.collab_members_live = (res.room.members || []).map((m) => ({
+            user_id: m.user_id, name: m.display_name || m.username,
+            total_score: m.total_score || 0, finished: Boolean(m.finished),
+            play_mode: m.play_mode || "classic",
+            holes_done: (m.self_scores || []).filter((v) => Number(v || 0) > 0).length,
+            is_me: Boolean(m.is_me),
+          }));
+          cur.collab_status = res.room.status;
+          try { localStorage.setItem(DG_LIVE_KEY, JSON.stringify(cur)); } catch {}
+          const el = document.getElementById("dgl-collab-strip-scores");
+          if (el) el.innerHTML = _renderDgCollabStripInner(cur);
+        }
+      } catch {}
+    }, 1100);
+  }
+  function _renderDgCollabStripInner(rd) {
+    const ms = Array.isArray(rd.collab_members_live) ? rd.collab_members_live : [];
+    if (!ms.length) return `<span class="m-muted" style="font-size:11px">Waiting for live updates…</span>`;
+    return ms.map((m) => `<span class="m-pill ${m.finished ? "green" : (m.is_me ? "blue" : "neutral")}" style="font-size:10px;padding:2px 7px">${esc(m.name)}: ${m.total_score || 0} (${m.holes_done || 0}/${rd.holes_count})${m.finished ? " ✓" : ""}</span>`).join("");
+  }
+  async function _saveCollabSharedRoundCopy(claimRes) {
+    if (!state.snapshot || !claimRes || !claimRes.shared_round) return false;
+    const sr = claimRes.shared_round;
+    const marker = `[Collab #${sr.room_code || claimRes.room_code || ""}]`;
+    const roundsArr = ensureTable("disc_golf_rounds");
+    const existing = roundsArr.find((r) => String(r.notes || "").includes(marker));
+    const scoresArr = ensureTable("disc_golf_scores");
+    const hc = Number(sr.holes_count || 18);
+    const parTot = Number(sr.course_par || hc * 3);
+    const meSc = (sr.scores || []).find((s) => Number(s.is_me || 0) === 1) || (sr.scores || [])[0];
+    const meTot = meSc ? Number(meSc.total_score || 0) : 0;
+    let rid;
+    if (existing) {
+      rid = existing.id;
+      existing.course_par = parTot;
+      existing.par = parTot;
+      existing.hole_pars = sr.hole_pars || existing.hole_pars;
+      existing.shot_log_json = JSON.stringify(sr.shot_log || []);
+      existing.score = meTot;
+      existing.total_score = meTot;
+      existing.notes = `Shared Collab Round ${marker}`;
+      for (let i = scoresArr.length - 1; i >= 0; i--) {
+        if (String(scoresArr[i].round_id) === String(rid)) scoresArr.splice(i, 1);
+      }
+    } else {
+      rid = nextId(roundsArr);
+      roundsArr.push({
+        id: rid,
+        date: sr.date || todayISO(),
+        course_name: sr.course_name || "Course",
+        course: sr.course_name || "Course",
+        layout: sr.layout || `Main ${hc}`,
+        holes_count: hc,
+        holes: hc,
+        course_par: parTot,
+        par: parTot,
+        hole_pars: sr.hole_pars || Array(hc).fill(3).join(","),
+        round_format: sr.round_format || "singles",
+        is_scramble: sr.round_format && sr.round_format !== "singles" ? 1 : 0,
+        shot_log_json: JSON.stringify(sr.shot_log || []),
+        score: meTot,
+        total_score: meTot,
+        weather: "",
+        wind: "",
+        notes: `Shared Collab Round ${marker}`,
+        is_demo: 0,
+      });
+    }
+    (sr.scores || []).forEach((sc) => {
+      scoresArr.push({
+        id: nextId(scoresArr),
+        round_id: rid,
+        player_name: Number(sc.is_me || 0) === 1 ? "You" : (sc.player_name || sc.username || "Player"),
+        is_me: Number(sc.is_me || 0) === 1 ? 1 : 0,
+        total_score: Number(sc.total_score || 0),
+        hole_scores: String(sc.hole_scores || ""),
+        aces: Number(sc.aces || 0),
+        birdies: Number(sc.birdies || 0),
+        pars: Number(sc.pars || 0),
+        bogeys: Number(sc.bogeys || 0),
+        doubles: Number(sc.doubles || 0),
+        triples: Number(sc.triples || 0),
+        fly_bogeys: Number(sc.fly_bogeys || 0),
+        ob_strokes: Number(sc.ob_strokes || 0),
+        notes: sc.play_mode ? `Mode: ${sc.play_mode}` : "",
+        is_demo: 0,
+      });
+    });
+    await commitLocalEdit(`Saved Collab Round #${sr.room_code || ""} (${sr.course_name}) 🥏`);
+    return true;
+  }
+  function _renderCollabComparisonMobile(cmp) {
+    if (!cmp || !Array.isArray(cmp.players)) return "";
+    return `<div class="m-card" style="padding:10px;margin-top:8px">
+      <div class="m-card-title"><span>🔍 Score Comparison</span><span class="m-pill ${cmp.all_match ? "green" : "amber"}">${cmp.all_match ? "All Match ✓" : `${cmp.total_mismatches} diff${cmp.total_mismatches === 1 ? "" : "s"}`}</span></div>
+      ${cmp.players.map((p) => {
+        const diffs = p.hole_mismatches || [];
+        return `<div style="padding:6px 0;border-top:1px solid var(--border)">
+          <div style="display:flex;justify-content:space-between;font-size:12.5px"><strong>${esc(p.name)}</strong><span>Own: <strong>${p.self_total || 0}</strong></span></div>
+          ${(p.reports || []).map((r) => `<div class="m-muted" style="font-size:11px">Tracked by ${esc(r.reporter_name)}: <strong>${r.total_score || 0}</strong>${r.total_diff ? ` (Δ ${r.total_diff > 0 ? "+" : ""}${r.total_diff})` : " (match)"}</div>`).join("")}
+          ${diffs.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">${diffs.slice(0, 8).map((d) => `<span class="m-pill amber" style="font-size:9.5px">H${d.hole}: self ${d.self_score ?? "—"} vs ${d.reported.map((x) => `${x.reporter} ${x.score}`).join("/")}</span>`).join("")}</div>` : ""}
+        </div>`;
+      }).join("")}
+    </div>`;
+  }
+  function _startDgLiveFromCollabRoom(room) {
+    const hc = Math.max(1, Number(room.holes_count || 18));
+    const parToks = String(room.hole_pars || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
+    const holePars = Array.from({ length: hc }, (_, i) => parToks[i] || 3);
+    const distToks = String(room.hole_distances || "").split(",").map((x) => parseInt(x.trim(), 10) || 0);
+    const holeDists = Array.from({ length: hc }, (_, i) => distToks[i] || 0);
+    const lblToks = String(room.hole_labels || "").split(",").map((x) => x.trim()).filter(Boolean);
+    const holeLabels = Array.from({ length: hc }, (_, i) => lblToks[i] || String(i + 1));
+    let hpins = {};
+    try { hpins = typeof room.hole_pins_json === "string" ? JSON.parse(room.hole_pins_json || "{}") : (room.hole_pins_json || {}); } catch {}
+    const meM = room.my_member || (room.members || []).find((m) => m.is_me) || { play_mode: "classic", self_scores: [], self_obs: [], self_shots: [] };
+    const trackOthers = Boolean(room.track_others_mode);
+    const activeMs = (room.members || []).filter((m) => m.invite_status === "joined" || m.invite_status === "ready");
+    const players = (trackOthers ? activeMs : [meM]).map((m) => {
+      const isMe = Boolean(m.is_me);
+      const preSc = isMe ? (m.self_scores || []) : ((meM.other_scores && meM.other_scores[String(m.user_id)]) || []);
+      return {
+        name: isMe ? "You" : (m.display_name || m.username || "Player"),
+        is_me: isMe,
+        collab_user_id: m.user_id,
+        is_team: false,
+        is_cali: false,
+        team_members: [],
+        scores: Array.from({ length: hc }, (_, i) => (preSc[i] > 0 ? Number(preSc[i]) : null)),
+        obs: isMe ? Array.from({ length: hc }, (_, i) => Number((m.self_obs && m.self_obs[i]) || 0)) : Array(hc).fill(0),
+      };
+    });
+    const live = {
+      started_at: room.started_at || new Date().toISOString(),
+      date: String(room.started_at || todayISO()).slice(0, 10),
+      course_id: null,
+      course_name: room.course_name,
+      layout: room.layout || `Main ${hc}`,
+      holes_count: hc,
+      hole_pars: holePars,
+      hole_distances: holeDists,
+      hole_labels: holeLabels,
+      hole_notes: {},
+      hole_pins: hpins || {},
+      round_format: room.round_format || "singles",
+      is_scramble: 0,
+      team_stats: { teams: [], holes: {} },
+      shot_log: Array.isArray(meM.self_shots) ? meM.self_shots : [],
+      round_disc_ids: null,
+      recent_discs: [],
+      play_mode: meM.play_mode === "shots" ? "shots" : "classic",
+      distance_unit: room.distance_unit || "ft",
+      modified_from_preset: false,
+      hole_idx: 0,
+      players,
+      collab_room_id: room.id,
+      collab_room_code: room.room_code,
+      collab_track_others: trackOthers,
+      collab_status: room.status,
+      collab_members_live: activeMs.map((m) => ({
+        user_id: m.user_id, name: m.display_name || m.username,
+        total_score: m.total_score || 0, finished: Boolean(m.finished),
+        play_mode: m.play_mode || "classic",
+        holes_done: (m.self_scores || []).filter((v) => Number(v || 0) > 0).length,
+        is_me: Boolean(m.is_me),
+      })),
+    };
+    saveDgLiveRound(live);
+    _dgViewMode = live.play_mode === "shots" ? "shots" : "play";
+    _dgShowMoreDiscs = false;
+    _dgSelectedLie = "";
+    _dgThrowStart = null;
+    if (_dgCollabPollTimer) { clearInterval(_dgCollabPollTimer); _dgCollabPollTimer = null; }
+    closeSheet();
+    state.tab = "dg_live";
+    render();
+    window.scrollTo(0, 0);
+  }
+  async function openDgCollabSheet(openRoomId = null) {
+    if (_dgCollabPollTimer) { clearInterval(_dgCollabPollTimer); _dgCollabPollTimer = null; }
+    if (!state.auth || !state.auth.has_token) {
+      openSheet(`<h3>🤝 Collab Rounds</h3><div class="m-muted" style="font-size:12.5px;margin-bottom:10px">Sign in to your sync server to play shared live rounds with friends.</div><button type="button" class="m-btn primary" id="mdgc-ok">Done</button>`, { skipAutoMode: true });
+      document.getElementById("mdgc-ok").onclick = closeSheet;
+      return;
+    }
+    let listData = { enabled: false, rooms: [], users: [] };
+    try { listData = await api("/sync/v1/dg-rooms"); } catch (err) {
+      openSheet(`<h3>🤝 Collab Rounds</h3><div class="m-muted" style="font-size:12.5px;margin-bottom:10px">${esc(err.message || "Could not load collab rooms.")}</div><button type="button" class="m-btn primary" id="mdgc-ok">Done</button>`, { skipAutoMode: true });
+      document.getElementById("mdgc-ok").onclick = closeSheet;
+      return;
+    }
+    if (!listData.enabled) {
+      openSheet(`<h3>🤝 Collab Rounds</h3><div class="m-muted" style="font-size:12.5px;margin-bottom:10px">Community / Collab features are disabled on this server. Enable them in Server Admin → Overview.</div><button type="button" class="m-btn primary" id="mdgc-ok">Done</button>`, { skipAutoMode: true });
+      document.getElementById("mdgc-ok").onclick = closeSheet;
+      return;
+    }
+    let mode = openRoomId ? "room" : "list";
+    let activeRoom = null;
+    if (openRoomId) {
+      try { const rr = await api(`/sync/v1/dg-rooms/${openRoomId}`); activeRoom = rr && rr.room; } catch { mode = "list"; }
+    }
+    const stopPoll = () => { if (_dgCollabPollTimer) { clearInterval(_dgCollabPollTimer); _dgCollabPollTimer = null; } };
+    const startPoll = () => {
+      stopPoll();
+      _dgCollabPollTimer = setInterval(async () => {
+        if (mode !== "room" || !activeRoom || !document.getElementById("mdgc-room-root")) { stopPoll(); return; }
+        if (activeRoom.status === "completed" || activeRoom.status === "cancelled") { stopPoll(); return; }
+        try {
+          const rr = await api(`/sync/v1/dg-rooms/${activeRoom.id}`);
+          if (rr && rr.room) { activeRoom = rr.room; renderBody(); }
+        } catch {}
+      }, 4500);
+    };
+    const renderBody = () => {
+      const rooms = listData.rooms || [];
+      const users = listData.users || [];
+      const courses = tbl("disc_golf_courses");
+      if (mode === "create") {
+        openSheet(`
+          <button type="button" class="m-btn sm" id="mdgc-back" style="margin-bottom:8px">‹ Back</button>
+          <h3>➕ New Collab Round</h3>
+          <div class="m-field"><label>Course</label>
+            <select id="mdgc-course-sel">${courses.map((c) => `<option value="${c.id}">${esc(c.name)} (${c.holes_count || 18}H • Par ${c.course_par || 54})</option>`).join("")}<option value="__custom">Custom course…</option></select>
+          </div>
+          <div class="m-field" id="mdgc-custom-wrap" style="${courses.length ? "display:none" : ""}"><label>Custom Course Name</label><input type="text" id="mdgc-custom-name" placeholder="e.g. Jackson Park" /></div>
+          <div class="m-field"><label>Your Score Mode</label>
+            <select id="mdgc-my-mode"><option value="classic">Classic (Stroke +/-)</option><option value="shots">🎯 Shot-by-Shot</option></select>
+          </div>
+          <div class="m-field"><label>Invite Users on This Server</label>
+            <div style="display:flex;flex-direction:column;gap:5px;max-height:28dvh;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px">
+              ${users.length ? users.map((u) => `<label style="display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" class="mdgc-inv-chk" value="${u.user_id}" /> ${esc(u.avatar_emoji || "👤")} <strong>${esc(u.display_name)}</strong> <span class="m-muted">@${esc(u.username)}</span></label>`).join("") : `<div class="m-muted" style="font-size:12px">No other approved users yet — share your room code after creating!</div>`}
+            </div>
+          </div>
+          <details style="margin:8px 0;padding:8px 10px;border:1px solid var(--border);border-radius:10px">
+            <summary style="font-size:12px;font-weight:700;cursor:pointer">⚙ Advanced (Room Owner)</summary>
+            <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;margin-top:8px">
+              <input type="checkbox" id="mdgc-track-others" />
+              <span>Let each player also record others' scores &amp; compare cards at the end <span class="m-muted">(off by default)</span></span>
+            </label>
+          </details>
+          <button type="button" class="m-btn primary" id="mdgc-create-go" style="width:100%">Create Room</button>
+        `, { skipAutoMode: true });
+        document.getElementById("mdgc-back").onclick = () => { mode = "list"; renderBody(); };
+        const cSel = document.getElementById("mdgc-course-sel");
+        if (cSel) cSel.onchange = () => { document.getElementById("mdgc-custom-wrap").style.display = cSel.value === "__custom" ? "" : "none"; };
+        document.getElementById("mdgc-create-go").onclick = async () => {
+          const cv = cSel ? cSel.value : "__custom";
+          const c = courses.find((x) => String(x.id) === String(cv));
+          const cName = c ? c.name : (document.getElementById("mdgc-custom-name").value || "").trim();
+          if (!cName) return toast("Pick or enter a course name.", true);
+          const invited = Array.from(document.querySelectorAll(".mdgc-inv-chk:checked")).map((el) => Number(el.value));
+          const trackOthers = Boolean(document.getElementById("mdgc-track-others") && document.getElementById("mdgc-track-others").checked);
+          const myMode = document.getElementById("mdgc-my-mode").value;
+          try {
+            const res = await api("/sync/v1/dg-rooms", {
+              method: "POST",
+              body: JSON.stringify({
+                course_name: cName,
+                layout: c ? (c.layout || "Main 18") : "Main 18",
+                holes_count: c ? Number(c.holes_count || 18) : 18,
+                hole_pars: c ? (c.hole_pars || "") : "",
+                hole_distances: c ? (c.hole_distances || "") : "",
+                hole_labels: c ? (c.hole_labels || "") : "",
+                hole_pins_json: c ? (c.hole_pins_json || "{}") : "{}",
+                distance_unit: (c && c.distance_unit) || "ft",
+                invited_user_ids: invited,
+                track_others_mode: trackOthers,
+                play_mode: myMode,
+              }),
+            });
+            activeRoom = res.room;
+            mode = "room";
+            renderBody();
+            startPoll();
+          } catch (err) { toast(err.message || "Could not create room.", true); }
+        };
+        return;
+      }
+      if (mode === "room" && activeRoom) {
+        const r = activeRoom;
+        const me = r.my_member || (r.members || []).find((m) => m.is_me);
+        const isInv = me && me.invite_status === "invited";
+        const isReady = me && me.invite_status === "ready";
+        const myMode = (me && me.play_mode) || "classic";
+        const members = r.members || [];
+        openSheet(`<div id="mdgc-room-root">
+          <button type="button" class="m-btn sm" id="mdgc-back" style="margin-bottom:8px">‹ All Rooms</button>
+          <div class="m-card" style="padding:12px;margin-bottom:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <div><div style="font-weight:800;font-size:15px">🥏 ${esc(r.course_name)}</div><div class="m-muted" style="font-size:11.5px">${esc(r.layout)} • ${r.holes_count}H (Par ${r.course_par})</div></div>
+              <span class="m-pill ${r.status === "active" ? "green" : r.status === "completed" ? "blue" : "amber"}">${esc(r.status)}</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;padding:6px 10px;background:var(--surface-2);border-radius:8px">
+              <span style="font-size:11.5px">Room Code: <strong style="font-family:monospace;font-size:14px;letter-spacing:1.5px">${esc(r.room_code)}</strong></span>
+              <button type="button" class="m-btn sm" id="mdgc-copy-code">Copy</button>
+            </div>
+            ${r.track_others_mode ? `<div class="m-pill amber" style="margin-top:6px;font-size:10px">🔍 Track Others &amp; Compare ON</div>` : ""}
+          </div>
+          <div class="m-card" style="padding:10px;margin-bottom:8px">
+            <div class="m-card-title"><span>👥 Players (${members.length})</span><button type="button" class="m-btn sm" id="mdgc-refresh-room" style="min-height:24px;padding:1px 7px;font-size:11px">↻</button></div>
+            ${members.map((m) => `<div class="m-row" style="padding:5px 0">
+              <div class="m-row-main"><div class="m-row-title">${esc(m.display_name || m.username)}${m.role === "owner" ? ` <span class="m-pill blue" style="font-size:9px">Owner</span>` : ""}${m.is_me ? ` <span class="m-pill neutral" style="font-size:9px">You</span>` : ""}</div>
+              <div class="m-row-sub">${m.play_mode === "shots" ? "🎯 Shots" : "Classic"} • ${esc(m.invite_status)}${m.finished ? " • Finished ✓" : ""}</div></div>
+              <strong>${r.status === "lobby" ? "" : (m.total_score || 0)}</strong>
+            </div>`).join("")}
+          </div>
+          ${r.status === "lobby" ? `
+            ${isInv ? `<div style="display:flex;gap:8px;margin-bottom:8px"><button type="button" class="m-btn primary" style="flex:1" id="mdgc-join">✓ Join Room</button><button type="button" class="m-btn danger" id="mdgc-decline">Decline</button></div>` : `
+              <div class="m-card" style="padding:10px;margin-bottom:8px">
+                <div style="font-size:12px;font-weight:700;margin-bottom:6px">Your Scoring Mode</div>
+                <div style="display:flex;gap:6px;margin-bottom:8px">
+                  <button type="button" class="m-btn ${myMode === "classic" ? "primary" : ""} sm" style="flex:1" data-mdgc-pmode="classic">Classic (+/-)</button>
+                  <button type="button" class="m-btn ${myMode === "shots" ? "primary" : ""} sm" style="flex:1" data-mdgc-pmode="shots">🎯 By Shot</button>
+                </div>
+                <button type="button" class="m-btn ${isReady ? "" : "primary"} sm" style="width:100%" id="mdgc-ready-btn">${isReady ? "✓ Ready (tap to unready)" : "✓ Mark Ready"}</button>
+              </div>
+              ${r.is_owner ? `
+                <details style="margin-bottom:8px;padding:8px 10px;border:1px solid var(--border);border-radius:10px">
+                  <summary style="font-size:12px;font-weight:700;cursor:pointer">⚙ Advanced (Owner)</summary>
+                  <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-top:6px"><input type="checkbox" id="mdgc-owner-track" ${r.track_others_mode ? "checked" : ""} /> Let each player record others' scores &amp; compare at end</label>
+                </details>
+                <div style="display:flex;gap:8px">
+                  <button type="button" class="m-btn primary" style="flex:1" id="mdgc-start-btn">▶ Start Round on Course</button>
+                  <button type="button" class="m-btn danger sm" id="mdgc-cancel-btn">Cancel</button>
+                </div>
+              ` : `<div class="m-muted" style="font-size:12px;text-align:center">Waiting for room owner to start the round…</div>`}
+            `}
+          ` : r.status === "active" ? `
+            <button type="button" class="m-btn primary" style="width:100%;margin-bottom:8px" id="mdgc-enter-live">▶ ${getDgLiveRound() && Number(getDgLiveRound().collab_room_id) === Number(r.id) ? "Resume My Round" : "Open My Live Round"}</button>
+            ${r.is_owner ? `<button type="button" class="m-btn sm" style="width:100%" id="mdgc-finalize-btn">🏁 Finalize Shared Round Now</button>` : ""}
+          ` : r.status === "completed" ? `
+            <button type="button" class="m-btn primary" style="width:100%;margin-bottom:8px" id="mdgc-claim-btn">${me && me.synced_copy ? "↻ Update My Local Copy" : "💾 Save My Copy to Rounds"}</button>
+            ${r.track_others_mode ? _renderCollabComparisonMobile(r.comparison || (r.shared_round && r.shared_round.comparison)) : ""}
+          ` : ""}
+        </div>`, { skipAutoMode: true });
+        document.getElementById("mdgc-back").onclick = async () => { stopPoll(); try { listData = await api("/sync/v1/dg-rooms"); } catch {} mode = "list"; renderBody(); };
+        document.getElementById("mdgc-copy-code").onclick = () => { try { navigator.clipboard.writeText(r.room_code); } catch {} toast(`Copied ${r.room_code}`); };
+        document.getElementById("mdgc-refresh-room").onclick = async () => { try { const rr = await api(`/sync/v1/dg-rooms/${r.id}`); activeRoom = rr.room; renderBody(); } catch {} };
+        const jb = document.getElementById("mdgc-join");
+        if (jb) jb.onclick = async () => { const rr = await api(`/sync/v1/dg-rooms/${r.id}/join`, { method: "POST", body: "{}" }); activeRoom = rr.room; renderBody(); };
+        const db = document.getElementById("mdgc-decline");
+        if (db) db.onclick = async () => { await api(`/sync/v1/dg-rooms/${r.id}/decline`, { method: "POST", body: "{}" }); toast("Declined."); mode = "list"; listData = await api("/sync/v1/dg-rooms"); renderBody(); };
+        document.querySelectorAll("[data-mdgc-pmode]").forEach((b) => { b.onclick = async () => { const rr = await api(`/sync/v1/dg-rooms/${r.id}/ready`, { method: "POST", body: JSON.stringify({ ready: isReady, play_mode: b.dataset.mdgcPmode }) }); activeRoom = rr.room; renderBody(); }; });
+        const rb = document.getElementById("mdgc-ready-btn");
+        if (rb) rb.onclick = async () => { const rr = await api(`/sync/v1/dg-rooms/${r.id}/ready`, { method: "POST", body: JSON.stringify({ ready: !isReady, play_mode: myMode }) }); activeRoom = rr.room; renderBody(); };
+        const ot = document.getElementById("mdgc-owner-track");
+        if (ot) ot.onchange = async () => { const rr = await api(`/sync/v1/dg-rooms/${r.id}/settings`, { method: "POST", body: JSON.stringify({ track_others_mode: ot.checked }) }); activeRoom = rr.room; renderBody(); };
+        const sb = document.getElementById("mdgc-start-btn");
+        if (sb) sb.onclick = async () => { const rr = await api(`/sync/v1/dg-rooms/${r.id}/start`, { method: "POST", body: "{}" }); activeRoom = rr.room; _startDgLiveFromCollabRoom(activeRoom); };
+        const cb = document.getElementById("mdgc-cancel-btn");
+        if (cb) cb.onclick = async () => { if (!confirm("Cancel this collab room?")) return; await api(`/sync/v1/dg-rooms/${r.id}/cancel`, { method: "POST", body: "{}" }); stopPoll(); listData = await api("/sync/v1/dg-rooms"); mode = "list"; renderBody(); };
+        const el = document.getElementById("mdgc-enter-live");
+        if (el) el.onclick = () => _startDgLiveFromCollabRoom(r);
+        const fb = document.getElementById("mdgc-finalize-btn");
+        if (fb) fb.onclick = async () => { if (!confirm("Finalize this shared round now with current scores?")) return; const rr = await api(`/sync/v1/dg-rooms/${r.id}/finalize`, { method: "POST", body: "{}" }); activeRoom = rr.room; renderBody(); };
+        const cl = document.getElementById("mdgc-claim-btn");
+        if (cl) cl.onclick = async () => {
+          try {
+            const cr = await api(`/sync/v1/dg-rooms/${r.id}/claim`, { method: "POST", body: "{}" });
+            await _saveCollabSharedRoundCopy(cr);
+            const rr = await api(`/sync/v1/dg-rooms/${r.id}`);
+            activeRoom = rr.room;
+            renderBody();
+          } catch (err) { toast(err.message || "Could not save copy.", true); }
+        };
+        return;
+      }
+      openSheet(`
+        <h3>🤝 Collab Rounds</h3>
+        <div class="m-muted" style="font-size:12px;margin-bottom:8px">Play together on the same sync server. Each player records their own card (Classic or Shots) and gets a shared copy when everyone finishes.</div>
+        <button type="button" class="m-btn primary" id="mdgc-new-btn" style="width:100%;margin-bottom:8px">➕ Create Collab Room</button>
+        <div style="display:flex;gap:6px;margin-bottom:10px">
+          <input type="text" id="mdgc-code-in" placeholder="Join by room code…" maxlength="8" style="flex:1;text-transform:uppercase" />
+          <button type="button" class="m-btn sm" id="mdgc-code-go">Join</button>
+        </div>
+        <div style="max-height:46dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+          ${rooms.length ? rooms.map((rm) => `<button type="button" class="m-card" style="text-align:left;padding:10px;border:1px solid var(--border);cursor:pointer;width:100%" data-mdgc-open="${rm.id}">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <strong>${esc(rm.course_name)} <span class="m-muted" style="font-size:11px">#${esc(rm.room_code)}</span></strong>
+              <span class="m-pill ${rm.status === "active" ? "green" : rm.status === "completed" ? "blue" : "amber"}" style="font-size:9.5px">${esc(rm.status)}</span>
+            </div>
+            <div class="m-muted" style="font-size:11px">${rm.joined_count || 1}/${(rm.members || []).length} joined • ${rm.finished_count || 0} finished${rm.my_member && rm.my_member.invite_status === "invited" ? " • <strong>Invited!</strong>" : ""}</div>
+          </button>`).join("") : `<div class="m-muted" style="font-size:12px;text-align:center;padding:14px">No collab rooms yet.</div>`}
+        </div>
+      `, { skipAutoMode: true });
+      document.getElementById("mdgc-new-btn").onclick = () => { mode = "create"; renderBody(); };
+      document.getElementById("mdgc-code-go").onclick = async () => {
+        const code = (document.getElementById("mdgc-code-in").value || "").trim().toUpperCase();
+        if (!code) return toast("Enter a room code.", true);
+        try {
+          const rr = await api("/sync/v1/dg-rooms/join-by-code", { method: "POST", body: JSON.stringify({ room_code: code }) });
+          activeRoom = rr.room; mode = "room"; renderBody(); startPoll();
+        } catch (err) { toast(err.message || "Could not join room.", true); }
+      };
+      document.querySelectorAll("[data-mdgc-open]").forEach((b) => {
+        b.onclick = async () => {
+          try {
+            const rr = await api(`/sync/v1/dg-rooms/${b.dataset.mdgcOpen}`);
+            activeRoom = rr.room; mode = "room"; renderBody(); startPoll();
+          } catch (err) { toast(err.message || "Could not open room.", true); }
+        };
+      });
+    };
+    renderBody();
+    if (mode === "room" && activeRoom) startPoll();
   }
   function _dgCoursePinKey(name, layout) {
     return `${String(name || "").trim().toLowerCase()}|${String(layout || "main 18").trim().toLowerCase()}`;
@@ -12221,6 +12666,10 @@
             <button type="button" class="dg-live-seg-btn ${_dgViewMode === "shots" ? "active" : ""}" data-dgl-vmode="shots">🎯 Shots${countedShots.length ? ` (${countedShots.length})` : ""}</button>
             <button type="button" class="dg-live-seg-btn ${_dgViewMode === "scorecard" ? "active" : ""}" data-dgl-vmode="scorecard">Card</button>
           </div>
+          ${rd.collab_room_id ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;margin-top:4px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border)">
+            <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;min-width:0;overflow:hidden"><strong style="font-size:10px;white-space:nowrap">🤝 #${esc(rd.collab_room_code || "")}</strong><span id="dgl-collab-strip-scores" style="display:flex;gap:4px;flex-wrap:wrap">${_renderDgCollabStripInner(rd)}</span></div>
+            <button type="button" class="m-btn sm" id="dgl-collab-open" style="min-height:22px;padding:1px 7px;font-size:10px">Room</button>
+          </div>` : ""}
         </div>
         ${body}
         <div class="dg-live-footer">
@@ -12695,9 +13144,36 @@
       toast("Live round discarded.");
       render();
     };
+    const colOpen = document.getElementById("dgl-collab-open");
+    if (colOpen && rd.collab_room_id) colOpen.onclick = () => openDgCollabSheet(rd.collab_room_id);
     const finBtn = document.getElementById("dgl-finish");
     if (finBtn) finBtn.onclick = async () => {
       if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
+      if (rd.collab_room_id && state.auth && state.auth.has_token) {
+        try {
+          const pushRes = await api(`/sync/v1/dg-rooms/${rd.collab_room_id}/score`, {
+            method: "POST",
+            body: JSON.stringify(_buildDgCollabScorePayload(rd, true)),
+          });
+          stopDgGpsWatch();
+          saveDgLiveRound(null);
+          if (pushRes && pushRes.room && pushRes.room.status === "completed") {
+            const cr = await api(`/sync/v1/dg-rooms/${rd.collab_room_id}/claim`, { method: "POST", body: "{}" });
+            await _saveCollabSharedRoundCopy(cr);
+            state.tab = "dg_rounds";
+            render();
+            openDgCollabSheet(pushRes.room.id);
+            return;
+          }
+          state.tab = "dg_rounds";
+          toast("Submitted to Collab Room! Waiting for teammates to finish.");
+          render();
+          openDgCollabSheet(rd.collab_room_id);
+          return;
+        } catch (err) {
+          toast(`Room sync failed (${err.message}); saving locally instead.`, true);
+        }
+      }
       const parTot = rd.hole_pars.reduce((a, b) => a + Number(b || 3), 0);
       const meP = rd.players.find((p) => p.is_me) || rd.players[0];
       const fillHole = (p, i) => (p.scores[i] === null || p.scores[i] === undefined) ? Number(rd.hole_pars[i] || 3) : Number(p.scores[i]);
@@ -12971,6 +13447,7 @@
         </div>
         <div class="dg-hub-actions">
           <button type="button" class="m-btn primary sm" id="btn-dg-live-start">${getDgLiveRound() ? "▶ Resume Round" : "▶ Play Round"}</button>
+          <button type="button" class="m-btn sm" id="btn-dg-collab">🤝 Collab</button>
           <button type="button" class="m-btn sm" id="btn-dg-add">+ Log Past</button>
         </div>
       </div>
@@ -22363,6 +22840,8 @@
     if (msOpenDb) msOpenDb.onclick = () => openSupplementsSheet("database");
     const dgLiveStart = document.getElementById("btn-dg-live-start");
     if (dgLiveStart) dgLiveStart.onclick = () => { if (getDgLiveRound()) { state.tab = "dg_live"; render(); window.scrollTo(0, 0); } else openDgStartLiveSheet(); };
+    const dgCollabBtn = document.getElementById("btn-dg-collab");
+    if (dgCollabBtn) dgCollabBtn.onclick = () => openDgCollabSheet();
     const dgLiveResume = document.getElementById("btn-resume-dg-live");
     if (dgLiveResume) dgLiveResume.onclick = () => { state.tab = "dg_live"; render(); window.scrollTo(0, 0); };
     const dgAdd = document.getElementById("btn-dg-add");

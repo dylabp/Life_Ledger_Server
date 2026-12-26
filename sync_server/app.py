@@ -1515,6 +1515,37 @@ def make_handler(
                     })
                     return
 
+                # --- DISC GOLF COLLABORATION ROOMS (GET) ---
+                if path == "/sync/v1/dg-rooms":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_json({"enabled": False, "rooms": [], "users": []})
+                        return
+                    self._send_json({
+                        "enabled": True,
+                        "my_user_id": int(sess["user_id"]),
+                        "rooms": store.list_dg_collab_rooms(conn, int(sess["user_id"])),
+                        "users": store.list_dg_collab_users(conn, int(sess["user_id"])),
+                    })
+                    return
+
+                m_dgr_get = re.fullmatch(r"/sync/v1/dg-rooms/(\d+)", path)
+                if m_dgr_get:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    room = store.get_dg_collab_room(conn, int(m_dgr_get.group(1)), int(sess["user_id"]))
+                    if not room:
+                        self._send_error("Collab room not found or access denied.", 404)
+                        return
+                    self._send_json({"enabled": True, "room": room})
+                    return
+
                 if path == "/sync/v1/community/rounds/sent":
                     sess = self._require_user(conn)
                     if not sess:
@@ -3924,6 +3955,94 @@ def make_handler(
                     conn.execute("UPDATE users SET can_hunter_sync = ? WHERE id = ?", (allowed, t_uid))
                     store.log_event(conn, "admin_hunter_whitelist", int(adm["user_id"]), t_uid, f"allowed={allowed}")
                     self._send_json({"ok": True, "user_id": t_uid, "username": cur_u["username"], "can_hunter_sync": bool(allowed)})
+                    return
+
+                # --- DISC GOLF COLLABORATION ROOMS (POST) ---
+                if path == "/sync/v1/dg-rooms":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    try:
+                        room = store.create_dg_collab_room(conn, int(sess["user_id"]), str(sess.get("username") or ""), body or {})
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "dg_collab_created", int(sess["user_id"]), None, f"room={room.get('room_code')} course={room.get('course_name')}")
+                    self._send_json({"ok": True, "room": room}, 201)
+                    return
+
+                if path == "/sync/v1/dg-rooms/join-by-code":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    try:
+                        room = store.join_dg_collab_room_by_code(conn, str((body or {}).get("room_code") or ""), int(sess["user_id"]), str(sess.get("username") or ""))
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json({"ok": True, "room": room})
+                    return
+
+                m_dgr_act = re.fullmatch(r"/sync/v1/dg-rooms/(\d+)/(join|decline|ready|invite|settings|start|score|finalize|claim|cancel)", path)
+                if m_dgr_act:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    rid = int(m_dgr_act.group(1))
+                    act = m_dgr_act.group(2)
+                    uid = int(sess["user_id"])
+                    uname = str(sess.get("username") or "")
+                    b = body or {}
+                    try:
+                        if act == "join":
+                            room = store.join_dg_collab_room(conn, rid, uid, uname)
+                            if not room:
+                                self._send_error("Collab room not found.", 404); return
+                            self._send_json({"ok": True, "room": room})
+                        elif act == "decline":
+                            store.decline_dg_collab_room(conn, rid, uid)
+                            self._send_json({"ok": True})
+                        elif act == "ready":
+                            room = store.set_dg_collab_ready(conn, rid, uid, bool(b.get("ready", True)), str(b.get("play_mode") or "classic"))
+                            if not room:
+                                self._send_error("You are not in this room.", 404); return
+                            self._send_json({"ok": True, "room": room})
+                        elif act == "invite":
+                            room = store.invite_dg_collab_members(conn, rid, uid, b.get("user_ids") or [])
+                            self._send_json({"ok": True, "room": room})
+                        elif act == "settings":
+                            room = store.update_dg_collab_settings(conn, rid, uid, b)
+                            self._send_json({"ok": True, "room": room})
+                        elif act == "start":
+                            room = store.start_dg_collab_room(conn, rid, uid)
+                            store.log_event(conn, "dg_collab_started", uid, None, f"room={room.get('room_code')}")
+                            self._send_json({"ok": True, "room": room})
+                        elif act == "score":
+                            room = store.submit_dg_collab_score(conn, rid, uid, b)
+                            self._send_json({"ok": True, "room": room})
+                        elif act == "finalize":
+                            room = store.finalize_dg_collab_room(conn, rid, uid)
+                            store.log_event(conn, "dg_collab_finalized", uid, None, f"room={room.get('room_code')}")
+                            self._send_json({"ok": True, "room": room})
+                        elif act == "claim":
+                            res = store.claim_dg_collab_room_copy(conn, rid, uid)
+                            self._send_json(res)
+                        elif act == "cancel":
+                            ok = store.cancel_dg_collab_room(conn, rid, uid)
+                            if not ok:
+                                self._send_error("Room not found.", 404); return
+                            self._send_json({"ok": True})
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
                     return
 
                 m_rresp = re.fullmatch(r"/sync/v1/community/rounds/(\d+)/respond", path)

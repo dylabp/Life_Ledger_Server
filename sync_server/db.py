@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.39"
+SERVER_VERSION = "6.0.40"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -307,6 +307,62 @@ class SyncStore:
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_shared_round_tags_from ON shared_round_tags(from_user_id, created_at)"
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS dg_collab_rooms (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    room_code TEXT NOT NULL UNIQUE,
+                    owner_user_id INTEGER NOT NULL,
+                    owner_username TEXT NOT NULL DEFAULT '',
+                    course_name TEXT NOT NULL,
+                    layout TEXT NOT NULL DEFAULT 'Main 18',
+                    holes_count INTEGER NOT NULL DEFAULT 18,
+                    course_par INTEGER NOT NULL DEFAULT 54,
+                    hole_pars TEXT NOT NULL DEFAULT '',
+                    hole_distances TEXT NOT NULL DEFAULT '',
+                    hole_labels TEXT NOT NULL DEFAULT '',
+                    hole_pins_json TEXT NOT NULL DEFAULT '{}',
+                    distance_unit TEXT NOT NULL DEFAULT 'ft',
+                    round_format TEXT NOT NULL DEFAULT 'singles',
+                    track_others_mode INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'lobby',
+                    created_at TEXT NOT NULL,
+                    started_at TEXT,
+                    completed_at TEXT,
+                    updated_at TEXT NOT NULL,
+                    shared_round_json TEXT NOT NULL DEFAULT '{}',
+                    FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS dg_collab_room_members (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    room_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    username TEXT NOT NULL DEFAULT '',
+                    display_name TEXT NOT NULL DEFAULT '',
+                    role TEXT NOT NULL DEFAULT 'player',
+                    invite_status TEXT NOT NULL DEFAULT 'invited',
+                    play_mode TEXT NOT NULL DEFAULT 'classic',
+                    self_scores_json TEXT NOT NULL DEFAULT '[]',
+                    self_obs_json TEXT NOT NULL DEFAULT '[]',
+                    self_shots_json TEXT NOT NULL DEFAULT '[]',
+                    other_scores_json TEXT NOT NULL DEFAULT '{}',
+                    total_score INTEGER NOT NULL DEFAULT 0,
+                    finished INTEGER NOT NULL DEFAULT 0,
+                    finished_at TEXT,
+                    synced_copy INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(room_id, user_id),
+                    FOREIGN KEY (room_id) REFERENCES dg_collab_rooms(id) ON DELETE CASCADE,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_dg_collab_members_user ON dg_collab_room_members(user_id, invite_status)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_dg_collab_rooms_status ON dg_collab_rooms(status, updated_at)"
             )
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS audit_log (
@@ -3506,3 +3562,620 @@ class SyncStore:
         )
         updated = conn.execute("SELECT * FROM shared_round_tags WHERE id = ?", (int(tag_id),)).fetchone()
         return self._hydrate_round_tag(updated)
+
+    # ------------------------------------------------------------------
+    # Multiplayer Disc Golf Collaboration Rooms
+    # ------------------------------------------------------------------
+    def _gen_dg_room_code(self, conn: sqlite3.Connection) -> str:
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        for _ in range(30):
+            code = "".join(secrets.choice(alphabet) for _ in range(6))
+            if not conn.execute("SELECT 1 FROM dg_collab_rooms WHERE room_code = ?", (code,)).fetchone():
+                return code
+        return secrets.token_hex(3).upper()
+
+    def _safe_json_loads(self, raw: Any, default: Any) -> Any:
+        if isinstance(raw, (list, dict)):
+            return raw
+        try:
+            v = json.loads(str(raw or ""))
+            return v if type(v) is type(default) else default
+        except Exception:
+            return default
+
+    def _dg_room_user_label(self, conn: sqlite3.Connection, user_id: int, fallback_username: str = "") -> tuple[str, str]:
+        row = conn.execute(
+            """SELECT u.username, cp.display_name
+               FROM users u
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE u.id = ?""",
+            (int(user_id),),
+        ).fetchone()
+        if not row:
+            u = str(fallback_username or "").strip()[:64]
+            return u, u
+        uname = str(row["username"] or fallback_username or "").strip()[:64]
+        dname = str(row["display_name"] or uname).strip()[:64]
+        return uname, dname
+
+    def _compute_dg_collab_comparison(self, holes_count: int, members: list[dict[str, Any]]) -> dict[str, Any]:
+        """Compare each player's own recorded hole scores against what other players recorded for them."""
+        by_uid = {int(m["user_id"]): m for m in members if m.get("invite_status") in ("joined", "ready")}
+        players_cmp: list[dict[str, Any]] = []
+        total_mismatches = 0
+        for target_uid, target_m in by_uid.items():
+            own_sc = target_m.get("self_scores") or []
+            reports: list[dict[str, Any]] = []
+            hole_diffs: list[dict[str, Any]] = []
+            for rep_uid, rep_m in by_uid.items():
+                if rep_uid == target_uid:
+                    continue
+                other_map = rep_m.get("other_scores") or {}
+                rep_sc = other_map.get(str(target_uid))
+                if not isinstance(rep_sc, list) or not any(v not in (None, "", 0) for v in rep_sc):
+                    continue
+                rep_tot = sum(int(v) for v in rep_sc[:holes_count] if str(v).isdigit() and int(v) > 0)
+                own_tot = sum(int(v) for v in own_sc[:holes_count] if str(v).isdigit() and int(v) > 0)
+                reports.append({
+                    "reporter_user_id": rep_uid,
+                    "reporter_name": rep_m.get("display_name") or rep_m.get("username") or f"User {rep_uid}",
+                    "scores": rep_sc[:holes_count],
+                    "total_score": rep_tot,
+                    "total_diff": rep_tot - own_tot if (own_tot > 0 and rep_tot > 0) else 0,
+                })
+            for h in range(holes_count):
+                own_v = own_sc[h] if h < len(own_sc) and str(own_sc[h]).isdigit() and int(own_sc[h]) > 0 else None
+                rep_vals = []
+                any_diff = False
+                for r in reports:
+                    rv = r["scores"][h] if h < len(r["scores"]) and str(r["scores"][h]).isdigit() and int(r["scores"][h]) > 0 else None
+                    if rv is not None:
+                        rep_vals.append({"reporter": r["reporter_name"], "score": int(rv)})
+                        if own_v is not None and int(rv) != int(own_v):
+                            any_diff = True
+                if any_diff:
+                    total_mismatches += 1
+                    hole_diffs.append({"hole": h + 1, "self_score": int(own_v) if own_v is not None else None, "reported": rep_vals})
+            players_cmp.append({
+                "user_id": target_uid,
+                "name": target_m.get("display_name") or target_m.get("username") or f"User {target_uid}",
+                "self_scores": own_sc[:holes_count],
+                "self_total": int(target_m.get("total_score") or 0),
+                "reports": reports,
+                "hole_mismatches": hole_diffs,
+            })
+        return {
+            "total_mismatches": total_mismatches,
+            "all_match": total_mismatches == 0,
+            "players": players_cmp,
+        }
+
+    def _build_dg_collab_shared_round(self, room: dict[str, Any], members: list[dict[str, Any]]) -> dict[str, Any]:
+        hc = max(1, min(36, int(room.get("holes_count") or 18)))
+        par_toks = [int(x.strip()) for x in str(room.get("hole_pars") or "").split(",") if x.strip().isdigit() and int(x.strip()) > 0]
+        pars = [par_toks[i] if i < len(par_toks) else 3 for i in range(hc)]
+        cpar = sum(pars)
+        active_members = [m for m in members if m.get("invite_status") in ("joined", "ready")]
+        scores_out: list[dict[str, Any]] = []
+        combined_shots: list[dict[str, Any]] = []
+        for m in active_members:
+            raw_sc = m.get("self_scores") or []
+            raw_obs = m.get("self_obs") or []
+            hs: list[int] = []
+            for i in range(hc):
+                v = raw_sc[i] if i < len(raw_sc) else None
+                try:
+                    iv = int(v) if v not in (None, "") else 0
+                except Exception:
+                    iv = 0
+                hs.append(iv if iv > 0 else 0)
+            played_pairs = [(i, v) for i, v in enumerate(hs) if v > 0]
+            aces = birdies = pars_hit = bogeys = doubles = triples = fly_bogeys = 0
+            for i, sc_v in played_pairs:
+                pv = pars[i] if i < len(pars) else 3
+                df = sc_v - pv
+                if sc_v == 1:
+                    aces += 1
+                elif df < 0:
+                    birdies += 1
+                elif df == 0:
+                    pars_hit += 1
+                else:
+                    bogeys += 1
+                    if df == 2:
+                        doubles += 1
+                    elif df == 3:
+                        triples += 1
+                    elif df >= 4:
+                        fly_bogeys += 1
+            tot = sum(v for _, v in played_pairs)
+            obs_tot = sum(int(x) for x in raw_obs[:hc] if str(x).isdigit())
+            p_label = m.get("display_name") or m.get("username") or f"User {m['user_id']}"
+            scores_out.append({
+                "user_id": int(m["user_id"]),
+                "username": str(m.get("username") or ""),
+                "player_name": p_label,
+                "play_mode": str(m.get("play_mode") or "classic"),
+                "total_score": tot,
+                "hole_scores": ",".join(str(v) for v in hs),
+                "played_holes": len(played_pairs),
+                "is_partial": len(played_pairs) > 0 and len(played_pairs) < hc,
+                "aces": aces,
+                "birdies": birdies,
+                "pars": pars_hit,
+                "bogeys": bogeys,
+                "doubles": doubles,
+                "triples": triples,
+                "fly_bogeys": fly_bogeys,
+                "ob_strokes": obs_tot,
+            })
+            for sh in (m.get("self_shots") or [])[:300]:
+                if isinstance(sh, dict):
+                    sc_copy = dict(sh)
+                    sc_copy["player_user_id"] = int(m["user_id"])
+                    sc_copy["player_name"] = p_label
+                    combined_shots.append(sc_copy)
+        out: dict[str, Any] = {
+            "room_id": int(room["id"]),
+            "room_code": str(room.get("room_code") or ""),
+            "date": str(room.get("completed_at") or room.get("started_at") or room.get("created_at") or now_iso())[:10],
+            "course_name": str(room.get("course_name") or ""),
+            "layout": str(room.get("layout") or f"Main {hc}"),
+            "holes_count": hc,
+            "course_par": cpar,
+            "hole_pars": ",".join(str(x) for x in pars),
+            "hole_distances": str(room.get("hole_distances") or ""),
+            "hole_labels": str(room.get("hole_labels") or ""),
+            "hole_pins_json": str(room.get("hole_pins_json") or "{}"),
+            "distance_unit": str(room.get("distance_unit") or "ft"),
+            "round_format": str(room.get("round_format") or "singles"),
+            "track_others_mode": bool(int(room.get("track_others_mode") or 0)),
+            "scores": scores_out,
+            "shot_log": combined_shots[:600],
+            "completed_at": str(room.get("completed_at") or now_iso()),
+        }
+        if out["track_others_mode"]:
+            out["comparison"] = self._compute_dg_collab_comparison(hc, members)
+        return out
+
+    def _hydrate_dg_room(self, conn: sqlite3.Connection, row: sqlite3.Row | dict[str, Any], viewer_id: int, include_members: bool = True) -> dict[str, Any]:
+        r = dict(row)
+        rid = int(r["id"])
+        track_others = bool(int(r.get("track_others_mode") or 0))
+        d: dict[str, Any] = {
+            "id": rid,
+            "room_code": str(r.get("room_code") or ""),
+            "owner_user_id": int(r["owner_user_id"]),
+            "owner_username": str(r.get("owner_username") or ""),
+            "is_owner": int(r["owner_user_id"]) == int(viewer_id),
+            "course_name": str(r.get("course_name") or ""),
+            "layout": str(r.get("layout") or "Main 18"),
+            "holes_count": int(r.get("holes_count") or 18),
+            "course_par": int(r.get("course_par") or 54),
+            "hole_pars": str(r.get("hole_pars") or ""),
+            "hole_distances": str(r.get("hole_distances") or ""),
+            "hole_labels": str(r.get("hole_labels") or ""),
+            "hole_pins_json": str(r.get("hole_pins_json") or "{}"),
+            "distance_unit": str(r.get("distance_unit") or "ft"),
+            "round_format": str(r.get("round_format") or "singles"),
+            "track_others_mode": track_others,
+            "status": str(r.get("status") or "lobby"),
+            "created_at": str(r.get("created_at") or ""),
+            "started_at": r.get("started_at"),
+            "completed_at": r.get("completed_at"),
+            "updated_at": str(r.get("updated_at") or ""),
+            "shared_round": self._safe_json_loads(r.get("shared_round_json"), {}),
+        }
+        if include_members:
+            mrows = conn.execute(
+                "SELECT * FROM dg_collab_room_members WHERE room_id = ? ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, id ASC",
+                (rid,),
+            ).fetchall()
+            members: list[dict[str, Any]] = []
+            for mr in mrows:
+                md = dict(mr)
+                uid = int(md["user_id"])
+                m_obj: dict[str, Any] = {
+                    "user_id": uid,
+                    "username": str(md.get("username") or ""),
+                    "display_name": str(md.get("display_name") or md.get("username") or ""),
+                    "role": str(md.get("role") or "player"),
+                    "invite_status": str(md.get("invite_status") or "invited"),
+                    "play_mode": str(md.get("play_mode") or "classic"),
+                    "self_scores": self._safe_json_loads(md.get("self_scores_json"), []),
+                    "self_obs": self._safe_json_loads(md.get("self_obs_json"), []),
+                    "self_shots": self._safe_json_loads(md.get("self_shots_json"), []) if (uid == int(viewer_id) or d["status"] == "completed") else [],
+                    "shots_count": len(self._safe_json_loads(md.get("self_shots_json"), [])),
+                    "total_score": int(md.get("total_score") or 0),
+                    "finished": bool(int(md.get("finished") or 0)),
+                    "finished_at": md.get("finished_at"),
+                    "synced_copy": bool(int(md.get("synced_copy") or 0)),
+                    "is_me": uid == int(viewer_id),
+                    "updated_at": str(md.get("updated_at") or ""),
+                }
+                if track_others:
+                    m_obj["other_scores"] = self._safe_json_loads(md.get("other_scores_json"), {})
+                members.append(m_obj)
+            d["members"] = members
+            me_m = next((m for m in members if m["user_id"] == int(viewer_id)), None)
+            d["my_member"] = me_m
+            active_ms = [m for m in members if m["invite_status"] in ("joined", "ready")]
+            d["joined_count"] = len(active_ms)
+            d["ready_count"] = sum(1 for m in active_ms if m["invite_status"] == "ready")
+            d["finished_count"] = sum(1 for m in active_ms if m["finished"])
+            if track_others:
+                d["comparison"] = self._compute_dg_collab_comparison(d["holes_count"], members)
+        return d
+
+    def list_dg_collab_users(self, conn: sqlite3.Connection, exclude_user_id: int) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """SELECT u.id AS user_id, u.username, cp.display_name, cp.avatar_emoji
+               FROM users u
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE u.status = 'approved' AND u.id != ?
+               ORDER BY COALESCE(NULLIF(cp.display_name, ''), u.username) COLLATE NOCASE ASC
+               LIMIT 200""",
+            (int(exclude_user_id),),
+        ).fetchall()
+        return [
+            {
+                "user_id": int(r["user_id"]),
+                "username": str(r["username"] or ""),
+                "display_name": str(r["display_name"] or r["username"] or ""),
+                "avatar_emoji": str(r["avatar_emoji"] or "👤"),
+            }
+            for r in rows
+        ]
+
+    def list_dg_collab_rooms(self, conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """SELECT r.* FROM dg_collab_rooms r
+               WHERE r.owner_user_id = ?
+                  OR EXISTS (SELECT 1 FROM dg_collab_room_members m WHERE m.room_id = r.id AND m.user_id = ? AND m.invite_status != 'declined')
+               ORDER BY CASE r.status WHEN 'active' THEN 0 WHEN 'lobby' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END,
+                        r.updated_at DESC
+               LIMIT 40""",
+            (int(user_id), int(user_id)),
+        ).fetchall()
+        return [self._hydrate_dg_room(conn, r, int(user_id), include_members=True) for r in rows]
+
+    def get_dg_collab_room(self, conn: sqlite3.Connection, room_id: int, viewer_id: int) -> dict[str, Any] | None:
+        row = conn.execute("SELECT * FROM dg_collab_rooms WHERE id = ?", (int(room_id),)).fetchone()
+        if not row:
+            return None
+        is_member = (
+            int(row["owner_user_id"]) == int(viewer_id)
+            or conn.execute(
+                "SELECT 1 FROM dg_collab_room_members WHERE room_id = ? AND user_id = ?",
+                (int(room_id), int(viewer_id)),
+            ).fetchone() is not None
+        )
+        if not is_member:
+            return None
+        return self._hydrate_dg_room(conn, row, int(viewer_id), include_members=True)
+
+    def create_dg_collab_room(self, conn: sqlite3.Connection, owner_user_id: int, owner_username: str, payload: dict[str, Any]) -> dict[str, Any]:
+        course_name = str(payload.get("course_name") or "").strip()[:100]
+        if not course_name:
+            raise ValueError("Course name is required.")
+        hc = max(1, min(36, int(payload.get("holes_count") or 18)))
+        layout = str(payload.get("layout") or f"Main {hc}").strip()[:60]
+        hp_raw = payload.get("hole_pars")
+        if isinstance(hp_raw, list):
+            pars = [max(1, min(9, int(x or 3))) for x in hp_raw[:hc]]
+        else:
+            pars = [max(1, min(9, int(x.strip()))) for x in str(hp_raw or "").split(",") if x.strip().isdigit()][:hc]
+        while len(pars) < hc:
+            pars.append(3)
+        cpar = sum(pars)
+        hd_raw = payload.get("hole_distances")
+        hd_str = ",".join(str(x) for x in hd_raw[:hc]) if isinstance(hd_raw, list) else str(hd_raw or "").strip()[:400]
+        hl_raw = payload.get("hole_labels")
+        hl_str = ",".join(str(x).strip()[:8] for x in hl_raw[:hc]) if isinstance(hl_raw, list) else str(hl_raw or "").strip()[:300]
+        pins_raw = payload.get("hole_pins_json") or payload.get("hole_pins") or "{}"
+        pins_str = json.dumps(pins_raw)[:48000] if isinstance(pins_raw, (dict, list)) else str(pins_raw)[:48000]
+        dist_unit = "m" if str(payload.get("distance_unit") or "ft").lower() == "m" else "ft"
+        rnd_fmt = str(payload.get("round_format") or "singles").strip().lower()[:24] or "singles"
+        # ALWAYS off by default unless room owner explicitly enables track_others_mode
+        track_others = 1 if bool(payload.get("track_others_mode", False)) else 0
+        play_mode = "shots" if str(payload.get("play_mode") or "classic").lower() == "shots" else "classic"
+        code = self._gen_dg_room_code(conn)
+        ts = now_iso()
+        cur = conn.execute(
+            """INSERT INTO dg_collab_rooms (
+                room_code, owner_user_id, owner_username, course_name, layout, holes_count,
+                course_par, hole_pars, hole_distances, hole_labels, hole_pins_json,
+                distance_unit, round_format, track_others_mode, status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'lobby', ?, ?)""",
+            (
+                code, int(owner_user_id), str(owner_username or "")[:64], course_name, layout, hc,
+                cpar, ",".join(str(x) for x in pars), hd_str, hl_str, pins_str,
+                dist_unit, rnd_fmt, track_others, ts, ts,
+            ),
+        )
+        rid = int(cur.lastrowid)
+        ou, od = self._dg_room_user_label(conn, int(owner_user_id), owner_username)
+        conn.execute(
+            """INSERT INTO dg_collab_room_members (
+                room_id, user_id, username, display_name, role, invite_status, play_mode, updated_at
+            ) VALUES (?, ?, ?, ?, 'owner', 'joined', ?, ?)""",
+            (rid, int(owner_user_id), ou, od, play_mode, ts),
+        )
+        invited_ids = payload.get("invited_user_ids") or []
+        if isinstance(invited_ids, list):
+            seen = {int(owner_user_id)}
+            for raw_uid in invited_ids[:16]:
+                try:
+                    tuid = int(raw_uid)
+                except Exception:
+                    continue
+                if tuid in seen or tuid <= 0:
+                    continue
+                seen.add(tuid)
+                tu = conn.execute("SELECT id, username FROM users WHERE id = ? AND status = 'approved'", (tuid,)).fetchone()
+                if not tu:
+                    continue
+                un, dn = self._dg_room_user_label(conn, tuid, str(tu["username"] or ""))
+                conn.execute(
+                    """INSERT OR IGNORE INTO dg_collab_room_members (
+                        room_id, user_id, username, display_name, role, invite_status, play_mode, updated_at
+                    ) VALUES (?, ?, ?, ?, 'player', 'invited', 'classic', ?)""",
+                    (rid, tuid, un, dn, ts),
+                )
+        row = conn.execute("SELECT * FROM dg_collab_rooms WHERE id = ?", (rid,)).fetchone()
+        return self._hydrate_dg_room(conn, row, int(owner_user_id), include_members=True)
+
+    def join_dg_collab_room(self, conn: sqlite3.Connection, room_id: int, user_id: int, username: str) -> dict[str, Any] | None:
+        row = conn.execute("SELECT * FROM dg_collab_rooms WHERE id = ?", (int(room_id),)).fetchone()
+        if not row:
+            return None
+        if row["status"] == "cancelled":
+            raise ValueError("This room was cancelled.")
+        ts = now_iso()
+        un, dn = self._dg_room_user_label(conn, int(user_id), username)
+        existing = conn.execute(
+            "SELECT id, invite_status FROM dg_collab_room_members WHERE room_id = ? AND user_id = ?",
+            (int(room_id), int(user_id)),
+        ).fetchone()
+        if existing:
+            if existing["invite_status"] in ("invited", "declined"):
+                conn.execute(
+                    "UPDATE dg_collab_room_members SET invite_status = 'joined', username = ?, display_name = ?, updated_at = ? WHERE id = ?",
+                    (un, dn, ts, int(existing["id"])),
+                )
+        else:
+            conn.execute(
+                """INSERT INTO dg_collab_room_members (
+                    room_id, user_id, username, display_name, role, invite_status, play_mode, updated_at
+                ) VALUES (?, ?, ?, ?, 'player', 'joined', 'classic', ?)""",
+                (int(room_id), int(user_id), un, dn, ts),
+            )
+        conn.execute("UPDATE dg_collab_rooms SET updated_at = ? WHERE id = ?", (ts, int(room_id)))
+        return self.get_dg_collab_room(conn, int(room_id), int(user_id))
+
+    def join_dg_collab_room_by_code(self, conn: sqlite3.Connection, code: str, user_id: int, username: str) -> dict[str, Any]:
+        c = str(code or "").strip().upper()
+        if len(c) < 4:
+            raise ValueError("Enter a valid room code.")
+        row = conn.execute("SELECT id FROM dg_collab_rooms WHERE UPPER(room_code) = ?", (c,)).fetchone()
+        if not row:
+            raise ValueError("No collab room found with that code.")
+        res = self.join_dg_collab_room(conn, int(row["id"]), int(user_id), username)
+        if not res:
+            raise ValueError("Could not join room.")
+        return res
+
+    def decline_dg_collab_room(self, conn: sqlite3.Connection, room_id: int, user_id: int) -> bool:
+        ts = now_iso()
+        cur = conn.execute(
+            "UPDATE dg_collab_room_members SET invite_status = 'declined', updated_at = ? WHERE room_id = ? AND user_id = ? AND role != 'owner'",
+            (ts, int(room_id), int(user_id)),
+        )
+        return cur.rowcount > 0
+
+    def set_dg_collab_ready(self, conn: sqlite3.Connection, room_id: int, user_id: int, ready: bool, play_mode: str = "classic") -> dict[str, Any] | None:
+        m = conn.execute(
+            "SELECT * FROM dg_collab_room_members WHERE room_id = ? AND user_id = ?",
+            (int(room_id), int(user_id)),
+        ).fetchone()
+        if not m:
+            return None
+        pm = "shots" if str(play_mode or "").lower() == "shots" else "classic"
+        st = "ready" if ready else "joined"
+        ts = now_iso()
+        conn.execute(
+            "UPDATE dg_collab_room_members SET invite_status = ?, play_mode = ?, updated_at = ? WHERE id = ?",
+            (st, pm, ts, int(m["id"])),
+        )
+        conn.execute("UPDATE dg_collab_rooms SET updated_at = ? WHERE id = ?", (ts, int(room_id)))
+        return self.get_dg_collab_room(conn, int(room_id), int(user_id))
+
+    def invite_dg_collab_members(self, conn: sqlite3.Connection, room_id: int, owner_user_id: int, user_ids: list[Any]) -> dict[str, Any]:
+        row = conn.execute("SELECT * FROM dg_collab_rooms WHERE id = ?", (int(room_id),)).fetchone()
+        if not row:
+            raise ValueError("Room not found.")
+        if int(row["owner_user_id"]) != int(owner_user_id):
+            raise ValueError("Only the room owner can invite players.")
+        ts = now_iso()
+        for raw_uid in (user_ids or [])[:16]:
+            try:
+                tuid = int(raw_uid)
+            except Exception:
+                continue
+            if tuid <= 0:
+                continue
+            tu = conn.execute("SELECT id, username FROM users WHERE id = ? AND status = 'approved'", (tuid,)).fetchone()
+            if not tu:
+                continue
+            un, dn = self._dg_room_user_label(conn, tuid, str(tu["username"] or ""))
+            conn.execute(
+                """INSERT OR IGNORE INTO dg_collab_room_members (
+                    room_id, user_id, username, display_name, role, invite_status, play_mode, updated_at
+                ) VALUES (?, ?, ?, ?, 'player', 'invited', 'classic', ?)""",
+                (int(room_id), tuid, un, dn, ts),
+            )
+        conn.execute("UPDATE dg_collab_rooms SET updated_at = ? WHERE id = ?", (ts, int(room_id)))
+        return self._hydrate_dg_room(conn, row, int(owner_user_id), include_members=True)
+
+    def update_dg_collab_settings(self, conn: sqlite3.Connection, room_id: int, owner_user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        row = conn.execute("SELECT * FROM dg_collab_rooms WHERE id = ?", (int(room_id),)).fetchone()
+        if not row:
+            raise ValueError("Room not found.")
+        if int(row["owner_user_id"]) != int(owner_user_id):
+            raise ValueError("Only the room owner can update room settings.")
+        if row["status"] in ("completed", "cancelled"):
+            raise ValueError("Cannot edit a finished or cancelled room.")
+        track_others = int(row["track_others_mode"] or 0)
+        if "track_others_mode" in payload:
+            track_others = 1 if bool(payload.get("track_others_mode")) else 0
+        ts = now_iso()
+        conn.execute(
+            "UPDATE dg_collab_rooms SET track_others_mode = ?, updated_at = ? WHERE id = ?",
+            (track_others, ts, int(room_id)),
+        )
+        updated = conn.execute("SELECT * FROM dg_collab_rooms WHERE id = ?", (int(room_id),)).fetchone()
+        return self._hydrate_dg_room(conn, updated, int(owner_user_id), include_members=True)
+
+    def start_dg_collab_room(self, conn: sqlite3.Connection, room_id: int, owner_user_id: int) -> dict[str, Any]:
+        row = conn.execute("SELECT * FROM dg_collab_rooms WHERE id = ?", (int(room_id),)).fetchone()
+        if not row:
+            raise ValueError("Room not found.")
+        if int(row["owner_user_id"]) != int(owner_user_id):
+            raise ValueError("Only the room owner can start the round.")
+        if row["status"] == "active":
+            return self._hydrate_dg_room(conn, row, int(owner_user_id), include_members=True)
+        if row["status"] != "lobby":
+            raise ValueError("Room is not in lobby state.")
+        ts = now_iso()
+        conn.execute(
+            "UPDATE dg_collab_rooms SET status = 'active', started_at = ?, updated_at = ? WHERE id = ?",
+            (ts, ts, int(room_id)),
+        )
+        updated = conn.execute("SELECT * FROM dg_collab_rooms WHERE id = ?", (int(room_id),)).fetchone()
+        return self._hydrate_dg_room(conn, updated, int(owner_user_id), include_members=True)
+
+    def submit_dg_collab_score(self, conn: sqlite3.Connection, room_id: int, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        row = conn.execute("SELECT * FROM dg_collab_rooms WHERE id = ?", (int(room_id),)).fetchone()
+        if not row:
+            raise ValueError("Room not found.")
+        if row["status"] == "cancelled":
+            raise ValueError("Room was cancelled.")
+        m = conn.execute(
+            "SELECT * FROM dg_collab_room_members WHERE room_id = ? AND user_id = ?",
+            (int(room_id), int(user_id)),
+        ).fetchone()
+        if not m:
+            raise ValueError("You are not a member of this room.")
+        hc = max(1, min(36, int(row["holes_count"] or 18)))
+        track_others = bool(int(row["track_others_mode"] or 0))
+        raw_sc = payload.get("self_scores")
+        clean_sc: list[int | None] = []
+        if isinstance(raw_sc, list):
+            for i in range(hc):
+                v = raw_sc[i] if i < len(raw_sc) else None
+                try:
+                    iv = int(v) if v not in (None, "") else 0
+                except Exception:
+                    iv = 0
+                clean_sc.append(iv if 1 <= iv <= 30 else None)
+        else:
+            clean_sc = self._safe_json_loads(m["self_scores_json"], [])
+        raw_obs = payload.get("self_obs")
+        clean_obs = [max(0, min(20, int(x or 0))) for x in raw_obs[:hc]] if isinstance(raw_obs, list) else self._safe_json_loads(m["self_obs_json"], [])
+        raw_shots = payload.get("self_shots")
+        clean_shots = [s for s in raw_shots[:300] if isinstance(s, dict)] if isinstance(raw_shots, list) else self._safe_json_loads(m["self_shots_json"], [])
+        pm = "shots" if str(payload.get("play_mode") or m["play_mode"] or "classic").lower() == "shots" else "classic"
+        tot = sum(int(v) for v in clean_sc if isinstance(v, int) and v > 0)
+        other_json = str(m["other_scores_json"] or "{}")
+        if track_others and isinstance(payload.get("other_scores"), dict):
+            clean_other: dict[str, list[int | None]] = {}
+            for k, arr in list(payload["other_scores"].items())[:20]:
+                if not str(k).isdigit() or int(k) == int(user_id) or not isinstance(arr, list):
+                    continue
+                c_arr: list[int | None] = []
+                for i in range(hc):
+                    vv = arr[i] if i < len(arr) else None
+                    try:
+                        ivv = int(vv) if vv not in (None, "") else 0
+                    except Exception:
+                        ivv = 0
+                    c_arr.append(ivv if 1 <= ivv <= 30 else None)
+                clean_other[str(int(k))] = c_arr
+            other_json = json.dumps(clean_other)[:24000]
+        finished = 1 if payload.get("finished") else int(m["finished"] or 0)
+        ts = now_iso()
+        fin_at = ts if (finished and not m["finished_at"]) else m["finished_at"]
+        inv_st = m["invite_status"] if m["invite_status"] in ("joined", "ready") else "joined"
+        conn.execute(
+            """UPDATE dg_collab_room_members SET
+                invite_status = ?, play_mode = ?, self_scores_json = ?, self_obs_json = ?,
+                self_shots_json = ?, other_scores_json = ?, total_score = ?,
+                finished = ?, finished_at = ?, updated_at = ?
+               WHERE id = ?""",
+            (
+                inv_st, pm, json.dumps(clean_sc)[:4000], json.dumps(clean_obs)[:2000],
+                json.dumps(clean_shots)[:64000], other_json, tot,
+                finished, fin_at, ts, int(m["id"]),
+            ),
+        )
+        # Auto-complete when every joined/ready member has finished
+        active_ms = conn.execute(
+            "SELECT finished FROM dg_collab_room_members WHERE room_id = ? AND invite_status IN ('joined', 'ready')",
+            (int(room_id),),
+        ).fetchall()
+        if row["status"] == "active" and active_ms and all(int(x["finished"] or 0) == 1 for x in active_ms):
+            hydrated = self._hydrate_dg_room(conn, row, int(user_id), include_members=True)
+            shared_round = self._build_dg_collab_shared_round(hydrated, hydrated["members"])
+            conn.execute(
+                "UPDATE dg_collab_rooms SET status = 'completed', completed_at = ?, shared_round_json = ?, updated_at = ? WHERE id = ?",
+                (ts, json.dumps(shared_round)[:128000], ts, int(room_id)),
+            )
+        else:
+            conn.execute("UPDATE dg_collab_rooms SET updated_at = ? WHERE id = ?", (ts, int(room_id)))
+        return self.get_dg_collab_room(conn, int(room_id), int(user_id)) or {}
+
+    def finalize_dg_collab_room(self, conn: sqlite3.Connection, room_id: int, owner_user_id: int) -> dict[str, Any]:
+        row = conn.execute("SELECT * FROM dg_collab_rooms WHERE id = ?", (int(room_id),)).fetchone()
+        if not row:
+            raise ValueError("Room not found.")
+        if int(row["owner_user_id"]) != int(owner_user_id):
+            raise ValueError("Only the room owner can finalize the round.")
+        ts = now_iso()
+        hydrated = self._hydrate_dg_room(conn, row, int(owner_user_id), include_members=True)
+        shared_round = self._build_dg_collab_shared_round(hydrated, hydrated["members"])
+        conn.execute(
+            "UPDATE dg_collab_rooms SET status = 'completed', completed_at = ?, shared_round_json = ?, updated_at = ? WHERE id = ?",
+            (ts, json.dumps(shared_round)[:128000], ts, int(room_id)),
+        )
+        return self.get_dg_collab_room(conn, int(room_id), int(owner_user_id)) or {}
+
+    def claim_dg_collab_room_copy(self, conn: sqlite3.Connection, room_id: int, user_id: int) -> dict[str, Any]:
+        room = self.get_dg_collab_room(conn, int(room_id), int(user_id))
+        if not room:
+            raise ValueError("Room not found or access denied.")
+        sr = room.get("shared_round") or {}
+        if not sr or not sr.get("scores"):
+            sr = self._build_dg_collab_shared_round(room, room.get("members") or [])
+        oriented_scores = []
+        for sc in sr.get("scores") or []:
+            sc_c = dict(sc)
+            sc_c["is_me"] = 1 if int(sc.get("user_id") or 0) == int(user_id) else 0
+            oriented_scores.append(sc_c)
+        sr_out = dict(sr)
+        sr_out["scores"] = oriented_scores
+        ts = now_iso()
+        conn.execute(
+            "UPDATE dg_collab_room_members SET synced_copy = 1, updated_at = ? WHERE room_id = ? AND user_id = ?",
+            (ts, int(room_id), int(user_id)),
+        )
+        return {"ok": True, "room_id": int(room_id), "room_code": room["room_code"], "shared_round": sr_out}
+
+    def cancel_dg_collab_room(self, conn: sqlite3.Connection, room_id: int, owner_user_id: int) -> bool:
+        row = conn.execute("SELECT owner_user_id FROM dg_collab_rooms WHERE id = ?", (int(room_id),)).fetchone()
+        if not row:
+            return False
+        if int(row["owner_user_id"]) != int(owner_user_id):
+            raise ValueError("Only the room owner can cancel this room.")
+        ts = now_iso()
+        conn.execute("UPDATE dg_collab_rooms SET status = 'cancelled', updated_at = ? WHERE id = ?", (ts, int(room_id)))
+        return True
