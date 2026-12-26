@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.42";
+  const PWA_VERSION = "7.10.43";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -73,7 +73,7 @@
   }
 
   const APP_LAYOUTS = [
-    ["home_hub", "App Icon Hub (Default)", "Big App Icons • Simple Home Grid", "nobar"],
+    ["home_hub", "Simple Mode (Default)", "Big App Icons • Calm Home Grid", "nobar"],
     ["airy_cards", "Airy Spacious", "Calm Bottom Bar", "bar"],
     ["bottom_bar", "Bottom Bar", "Classic iOS (1–5 Tabs)", "bar"],
     ["power_8", "8-Tab Power Bar", "Max Desktop-Like Bar", "bar"],
@@ -1666,6 +1666,13 @@
       state.snapshot = dec;
       if (isMobilePlaidSyncEnabled() || _getMobileSnapSetting(dec, "plaid_sync_keys_e2ee") === "true" || _getMobileSnapSetting(dec, "plaid_sync_keys_e2ee") === "1") {
         try { const rb = _getMobileSnapSetting(dec, "plaid_e2ee_bundle"); if (rb) mergeMobilePlaidSyncBundle(JSON.parse(rb)); } catch {}
+      }
+      if (readPref("theme_sync_enabled", "0") === "1" || _getMobileSnapSetting(dec, "theme_sync_enabled") === "true") {
+        const rTh = _getMobileSnapSetting(dec, "theme");
+        const rMd = _getMobileSnapSetting(dec, "theme_mode");
+        if (rTh) { state.theme = String(rTh); savePref("theme", state.theme); }
+        if (rMd === "light" || rMd === "dark") { state.themeMode = rMd; savePref("theme_mode", rMd); }
+        if (typeof applyTheme === "function") applyTheme(state.theme, state.themeMode);
       }
       state.localRev = remoteRev;
       state.hasPulledFromServer = true;
@@ -16506,6 +16513,11 @@
     const tiles = getHubQuickLinks();
     const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
     const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
+    const dietOn = readPref("feature_diet_tracker_enabled", "0") === "1";
+    const wrOn = Boolean(window.LifeLedgerWrapped && window.LifeLedgerWrapped.shouldShowTab({ dev_wrapped_force_enabled: readPref("dev_wrapped_force_enabled", "0"), wrapped_dismissed_year: readPref("wrapped_dismissed_year", "") }));
+    const srvAdmOn = isServerAdmin();
+    const angerOn = isDevAngerEnabled();
+    const hunterOn = isDevHunterEnabled();
     const showKpis = !isTabDisabled("money");
     return `
       ${showKpis ? `<div class="m-hub-kpis">
@@ -16529,9 +16541,14 @@
             <span class="m-hub-lbl">${esc(lbl)}</span>
           </button>
         `).join("")}
+        <button type="button" class="m-hub-tile" data-m-jump-more="file_cabinet" style="--tile-col:#0f766e"><span class="m-hub-ico">🗄️</span><span class="m-hub-lbl">Files</span></button>
         ${sdOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="smart_detectors" style="--tile-col:#f59e0b"><span class="m-hub-ico">🛰️</span><span class="m-hub-lbl">Detectors</span></button>` : ""}
         ${cycOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="cycle_tracker" style="--tile-col:#ec4899"><span class="m-hub-ico">🌸</span><span class="m-hub-lbl">Cycle</span></button>` : ""}
-        ${readPref("feature_diet_tracker_enabled", "0") === "1" ? `<button type="button" class="m-hub-tile" data-m-jump-more="diet_tracker" style="--tile-col:#10b981"><span class="m-hub-ico">🥗</span><span class="m-hub-lbl">Diet</span></button>` : ""}
+        ${dietOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="diet_tracker" style="--tile-col:#10b981"><span class="m-hub-ico">🥗</span><span class="m-hub-lbl">Diet</span></button>` : ""}
+        ${wrOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="wrapped" style="--tile-col:#a855f7"><span class="m-hub-ico">✨</span><span class="m-hub-lbl">Wrapped</span></button>` : ""}
+        ${srvAdmOn ? `<button type="button" class="m-hub-tile" data-m-jump-more="server_admin" style="--tile-col:#2563eb"><span class="m-hub-ico">🛡️</span><span class="m-hub-lbl">Admin</span></button>` : ""}
+        ${angerOn ? `<button type="button" class="m-hub-tile" data-more-open-anger="1" style="--tile-col:#6366f1"><span class="m-hub-ico">🧘</span><span class="m-hub-lbl">Calm</span></button>` : ""}
+        ${hunterOn ? `<button type="button" class="m-hub-tile" data-more-open-hunter="1" style="--tile-col:#64748b"><span class="m-hub-ico">🕵️</span><span class="m-hub-lbl">Hunter</span></button>` : ""}
       </div>
       <div class="m-hub-foot-pills">
         <button type="button" class="m-chip" data-m-jump-more="appearance">🎨 Themes</button>
@@ -17727,6 +17744,17 @@
         document.getElementById("mveh-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("vehicles"); arr.push({ id: nextId(arr), name: f.name.value.trim(), mileage: Number(f.mileage.value || 0) }); closeSheet(); await commitLocalEdit("Vehicle saved 🚗"); };
         return;
       }
+      const pushThemeIfSynced = () => {
+        if (readPref("theme_sync_enabled", "0") === "1" && state.snapshot && !state.simMode) {
+          setMobileSetting("theme", state.theme);
+          setMobileSetting("theme_mode", state.themeMode || "dark");
+          setMobileSetting("theme_sync_enabled", "true");
+          if (state.hasPulledFromServer && navigator.onLine) {
+            state.dirty = true;
+            pushLocalToServer({ silent: true }).catch(() => {});
+          }
+        }
+      };
       const thModeBtn = inRoot("button[data-more-theme-mode]");
       if (thModeBtn) {
         try { localStorage.removeItem("ll_m_colors"); } catch {}
@@ -17735,6 +17763,7 @@
         state.themeMode = tm;
         state.theme = applyTheme(tk, tm);
         savePref("theme", state.theme);
+        pushThemeIfSynced();
         toast(`${getMobileThemeLabel(state.theme)} — ${tm === "light" ? "Light" : "Dark"} mode`);
         render();
         return;
@@ -17745,6 +17774,7 @@
         savePref("theme_mode", tm);
         state.themeMode = tm;
         state.theme = applyTheme(state.theme, tm);
+        pushThemeIfSynced();
         toast(`${getMobileThemeLabel(state.theme)} — ${tm === "light" ? "Light" : "Dark"} mode`);
         render();
         return;
@@ -17759,6 +17789,7 @@
         state.themeMode = nextM;
         state.theme = applyTheme(tk, nextM);
         savePref("theme", state.theme);
+        pushThemeIfSynced();
         toast(`${getMobileThemeLabel(state.theme)} — ${nextM === "light" ? "Light" : "Dark"} mode`);
         render();
         return;
@@ -20132,6 +20163,7 @@
             if (hMatch && hMatch[1] && !isTabDisabled(hMatch[1])) state.tab = hMatch[1];
           } catch {}
           state.screen = "app"; render();
+          setTimeout(() => maybeShowMobileFreshStartPopup(), 350);
           setTimeout(() => checkScheduledMobileReminders(), 1200);
           if (navigator.onLine) {
             hydrateMailCacheFromIdb().catch(() => {});
@@ -20175,6 +20207,75 @@
       }
     });
   }
+  function maybeShowMobileFreshStartPopup() {
+    try {
+      if (state.simMode) return;
+      if (readPref("fresh_start_prompt_v71043_done", "0") === "1") return;
+      const backup = {
+        app_layout: readPref("app_layout", "home_hub"),
+        focus: readPref("focus", "daily"),
+        mode: readPref("mode", "basic"),
+        theme: readPref("theme", "obsidian"),
+        theme_mode: readPref("theme_mode", "dark"),
+        wizard_auto_prompt_enabled: getMobileSetting("wizard_auto_prompt_enabled", "0"),
+      };
+      saveJsonPref("prev_setup_v71043", backup);
+      // Apply calm Simple Mode defaults + reset wizard flags (NEVER touches user data!)
+      const FW = window.LifeLedgerFeatureWizards;
+      if (FW && typeof FW.resetAllDonePatch === "function") {
+        Object.entries(FW.resetAllDonePatch("mobile")).forEach(([k, v]) => setMobileSetting(k, v));
+      }
+      savePref("app_layout", "home_hub");
+      savePref("mode", "simple");
+      savePref("theme", "obsidian");
+      savePref("theme_mode", "dark");
+      setMobileSetting("wizard_auto_prompt_enabled", "0");
+      state.mode = "simple";
+      state.themeMode = "dark";
+      state.theme = applyTheme("obsidian", "dark");
+      state.tab = "hub";
+      applyAppearancePrefs();
+      render();
+      openSheet(`
+        <h3>✨ Fresh Start: Simple Mode</h3>
+        <div class="m-muted" style="font-size:12.5px;line-height:1.45">
+          We switched to the calmer iPhone-style <strong>Simple Mode</strong> home icon screen and reset setup walkthroughs so everything feels clean and easy to use.
+        </div>
+        <div class="m-banner ok" style="font-size:12px">
+          🛡 <strong>Your data is 100% safe.</strong> Only layout, theme, and setup defaults were refreshed.
+        </div>
+        <div class="m-muted" style="font-size:11.5px">Like how you had it before? Tap <strong>Keep My Current Setup</strong> to restore it immediately.</div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn" id="btn-m-fs-keep">Keep Current Setup</button>
+          <button type="button" class="m-btn primary" id="btn-m-fs-start">Start Fresh</button>
+        </div>
+      `);
+      const kBtn = document.getElementById("btn-m-fs-keep");
+      const sBtn = document.getElementById("btn-m-fs-start");
+      if (kBtn) kBtn.onclick = () => {
+        const prev = readJsonPref("prev_setup_v71043", {}) || {};
+        if (prev.app_layout) savePref("app_layout", prev.app_layout);
+        if (prev.focus) { savePref("focus", prev.focus); state.focus = prev.focus; }
+        if (prev.mode) { savePref("mode", prev.mode); state.mode = prev.mode; }
+        if (prev.theme) { savePref("theme", prev.theme); state.theme = prev.theme; }
+        if (prev.theme_mode) { savePref("theme_mode", prev.theme_mode); state.themeMode = prev.theme_mode; }
+        if (prev.wizard_auto_prompt_enabled != null) setMobileSetting("wizard_auto_prompt_enabled", prev.wizard_auto_prompt_enabled);
+        state.theme = applyTheme(state.theme, state.themeMode);
+        if (readPref("app_layout", "home_hub") !== "home_hub") state.tab = "today";
+        savePref("fresh_start_prompt_v71043_done", "1");
+        closeSheet();
+        applyAppearancePrefs();
+        render();
+        toast("Restored your previous setup ✓");
+      };
+      if (sBtn) sBtn.onclick = () => {
+        savePref("fresh_start_prompt_v71043_done", "1");
+        closeSheet();
+        toast("Welcome to Simple Mode! Switch anytime in Themes or Layout.");
+      };
+    } catch {}
+  }
+
   // ---- v7.1.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {

@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.51",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.51 — Bundle Mobile PWA v7.10.43 (Simple Mode Default, Admin Tile & Theme Sync)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.43 paired with Finance_manager v7.10.43 (Simple Mode home icon default, Admin & gated tiles on Home View, one-time Fresh Start popup with Keep Current Setup bypass, and two-way theme sync on clean pulls/edits).",
+        ],
+    },
+    {
         "version": "5.7.50",
         "date": "2026-12-25",
         "channel": "release",
