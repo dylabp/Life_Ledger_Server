@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.38";
+  const PWA_VERSION = "8.2.39";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -11271,7 +11271,7 @@
     return payload;
   }
   function scheduleDgCollabScorePush(rd) {
-    if (!rd || !rd.collab_room_id || !state.auth || !state.auth.has_token) return;
+    if (!rd || !rd.collab_room_id || !state.auth || !state.auth.token) return;
     if (_dgCollabPushTimer) clearTimeout(_dgCollabPushTimer);
     _dgCollabPushTimer = setTimeout(async () => {
       try {
@@ -11462,7 +11462,7 @@
   }
   async function openDgCollabSheet(openRoomId = null) {
     if (_dgCollabPollTimer) { clearInterval(_dgCollabPollTimer); _dgCollabPollTimer = null; }
-    if (!state.auth || !state.auth.has_token) {
+    if (!state.auth || !state.auth.token) {
       openSheet(`<h3>🤝 Collab Rounds</h3><div class="m-muted" style="font-size:12.5px;margin-bottom:10px">Sign in to your sync server to play shared live rounds with friends.</div><button type="button" class="m-btn primary" id="mdgc-ok">Done</button>`, { skipAutoMode: true });
       document.getElementById("mdgc-ok").onclick = closeSheet;
       return;
@@ -13149,7 +13149,7 @@
     const finBtn = document.getElementById("dgl-finish");
     if (finBtn) finBtn.onclick = async () => {
       if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
-      if (rd.collab_room_id && state.auth && state.auth.has_token) {
+      if (rd.collab_room_id && state.auth && state.auth.token) {
         try {
           const pushRes = await api(`/sync/v1/dg-rooms/${rd.collab_room_id}/score`, {
             method: "POST",

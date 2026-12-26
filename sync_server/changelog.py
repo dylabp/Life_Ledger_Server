@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.41",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.41 — Bundle Mobile PWA v8.2.39 (Collab Rooms Auth Fix)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.39`** paired with `Finance_manager v8.2.39`: fixes the false sign-in prompt in Mobile Disc Golf Collab Rooms (`state.auth.token`).",
+        ],
+    },
+    {
         "version": "6.0.40",
         "date": "2026-12-25",
         "channel": "release",
