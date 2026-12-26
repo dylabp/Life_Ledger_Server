@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.87",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.87 — Bundle Mobile PWA v8.2.86 (Experimental 2nd Plaid Dev Account)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.86 paired with Desktop v8.2.86 (experimental second Plaid developer account toggle off by default, up to 20 linked banks, per-slot routing, step-by-step instructions, and E2EE bundle support). The existing stateless Plaid proxy already relays per-request keys with zero storage.",
+        ],
+    },
+    {
         "version": "6.0.86",
         "date": "2026-12-26",
         "channel": "release",

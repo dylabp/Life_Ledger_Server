@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.84";
+  const PWA_VERSION = "8.2.86";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2863,23 +2863,49 @@
   }
 
   // Per-User Free Plaid Bank Sync (Local keys & tokens stay strictly in localStorage — NEVER stored on server or in snapshot!)
+  function _normMobilePlaidSlot(slot) {
+    const s = String(slot || "").trim().toLowerCase();
+    return (s === "secondary" || s === "2" || s === "slot2" || s === "app2" || s === "b") ? "secondary" : "primary";
+  }
   function getMobilePlaidCfg() {
     try {
       const o = JSON.parse(localStorage.getItem("ll_m_plaid_cfg") || "{}");
       const env = ["production", "sandbox", "development"].includes(o.env) ? o.env : "production";
+      const sEnv = ["production", "sandbox", "development"].includes(o.secondary_env) ? o.secondary_env : "production";
       return {
         client_id: String(o.client_id || "").trim(),
         secret: String(o.secret || "").trim(),
         env,
+        secondary_enabled: Boolean(o.secondary_enabled),
+        secondary_label: String(o.secondary_label || "").trim() || "Plaid Dev Account 2",
+        secondary_client_id: String(o.secondary_client_id || "").trim(),
+        secondary_secret: String(o.secondary_secret || "").trim(),
+        secondary_env: sEnv,
+        default_slot: _normMobilePlaidSlot(o.default_slot),
       };
-    } catch { return { client_id: "", secret: "", env: "production" }; }
+    } catch {
+      return {
+        client_id: "", secret: "", env: "production",
+        secondary_enabled: false, secondary_label: "Plaid Dev Account 2",
+        secondary_client_id: "", secondary_secret: "", secondary_env: "production",
+        default_slot: "primary",
+      };
+    }
   }
   function saveMobilePlaidCfg(cfg) {
     try {
+      const prev = getMobilePlaidCfg();
+      const merged = { ...prev, ...(cfg || {}) };
       const clean = {
-        client_id: String((cfg && cfg.client_id) || "").trim(),
-        secret: String((cfg && cfg.secret) || "").trim(),
-        env: ["production", "sandbox", "development"].includes(cfg && cfg.env) ? cfg.env : "production",
+        client_id: String(merged.client_id || "").trim(),
+        secret: String(merged.secret || "").trim(),
+        env: ["production", "sandbox", "development"].includes(merged.env) ? merged.env : "production",
+        secondary_enabled: Boolean(merged.secondary_enabled),
+        secondary_label: String(merged.secondary_label || "").trim().slice(0, 60) || "Plaid Dev Account 2",
+        secondary_client_id: String(merged.secondary_client_id || "").trim(),
+        secondary_secret: String(merged.secondary_secret || "").trim(),
+        secondary_env: ["production", "sandbox", "development"].includes(merged.secondary_env) ? merged.secondary_env : "production",
+        default_slot: _normMobilePlaidSlot(merged.default_slot),
       };
       localStorage.setItem("ll_m_plaid_cfg", JSON.stringify(clean));
     } catch {}
@@ -2896,33 +2922,45 @@
   function buildMobilePlaidSyncBundle() {
     const cfg = getMobilePlaidCfg();
     return {
-      v: 1,
+      v: 2,
       updated_at: new Date().toISOString(),
       client_id: cfg.client_id || "",
       secret: cfg.secret || "",
       env: cfg.env || "production",
-      enrollments: getMobilePlaidEnrs(),
+      secondary_enabled: Boolean(cfg.secondary_enabled),
+      secondary_label: cfg.secondary_label || "Plaid Dev Account 2",
+      secondary_client_id: cfg.secondary_client_id || "",
+      secondary_secret: cfg.secondary_secret || "",
+      secondary_env: cfg.secondary_env || "production",
+      enrollments: getMobilePlaidEnrs().map((e) => ({ ...e, app_slot: _normMobilePlaidSlot(e && e.app_slot) })),
     };
   }
   function mergeMobilePlaidSyncBundle(bundle) {
     if (!bundle || typeof bundle !== "object") return false;
     let changed = false;
     const curCfg = getMobilePlaidCfg();
-    if ((!curCfg.client_id && bundle.client_id) || (!curCfg.secret && bundle.secret)) {
-      saveMobilePlaidCfg({
-        client_id: curCfg.client_id || bundle.client_id || "",
-        secret: curCfg.secret || bundle.secret || "",
-        env: curCfg.client_id ? curCfg.env : (bundle.env || "production"),
-      });
+    const patch = {};
+    if (!curCfg.client_id && bundle.client_id) { patch.client_id = bundle.client_id; patch.env = bundle.env || curCfg.env; }
+    if (!curCfg.secret && bundle.secret) patch.secret = bundle.secret;
+    if (!curCfg.secondary_client_id && bundle.secondary_client_id) { patch.secondary_client_id = bundle.secondary_client_id; patch.secondary_env = bundle.secondary_env || curCfg.secondary_env; }
+    if (!curCfg.secondary_secret && bundle.secondary_secret) patch.secondary_secret = bundle.secondary_secret;
+    if (bundle.secondary_label && (!curCfg.secondary_client_id || curCfg.secondary_label === "Plaid Dev Account 2")) patch.secondary_label = bundle.secondary_label;
+    if (bundle.secondary_enabled === true && (bundle.secondary_client_id || curCfg.secondary_client_id) && !curCfg.secondary_enabled) patch.secondary_enabled = true;
+    if (Object.keys(patch).length) {
+      saveMobilePlaidCfg(patch);
       changed = true;
     }
     const curEnrs = getMobilePlaidEnrs();
     const remEnrs = Array.isArray(bundle.enrollments) ? bundle.enrollments : [];
     for (const re of remEnrs) {
       if (!re || !re.access_token) continue;
-      const dup = curEnrs.some((x) => x.access_token === re.access_token || (re.item_id && x.item_id === re.item_id));
-      if (!dup) {
-        curEnrs.push(re);
+      const reSlot = _normMobilePlaidSlot(re.app_slot);
+      const ex = curEnrs.find((x) => x.access_token === re.access_token || (re.item_id && x.item_id === re.item_id));
+      if (!ex) {
+        curEnrs.push({ ...re, app_slot: reSlot });
+        changed = true;
+      } else if (reSlot === "secondary" && _normMobilePlaidSlot(ex.app_slot) !== "secondary") {
+        ex.app_slot = "secondary";
         changed = true;
       }
     }
@@ -2940,16 +2978,25 @@
       return { enabled: false, error: err.message || "Unreachable" };
     }
   }
-  async function mobilePlaidReq(path, body = {}, accessToken = "") {
+  async function mobilePlaidReq(path, body = {}, accessToken = "", slot = "primary") {
     const cfg = getMobilePlaidCfg();
+    const sl = _normMobilePlaidSlot(slot);
+    const useCid = sl === "secondary" ? cfg.secondary_client_id : cfg.client_id;
+    const useSec = sl === "secondary" ? cfg.secondary_secret : cfg.secret;
+    const useEnv = sl === "secondary" ? (cfg.secondary_env || "production") : (cfg.env || "production");
+    if (sl === "secondary" && !(useCid && useSec)) {
+      const e = new Error(`Enter & save ${cfg.secondary_label || "Plaid Dev Account 2"} keys before using Slot 2.`);
+      e.status = 400; e.code = "secondary_not_ready";
+      throw e;
+    }
     const headers = { "Content-Type": "application/json", "Accept": "application/json" };
     if (state.auth && state.auth.token) headers["Authorization"] = `Bearer ${state.auth.token}`;
     if (accessToken) headers["X-Plaid-Access-Token"] = accessToken;
     // Always send user's own free Plaid keys when saved locally (0 host quota used, never stored on server!)
-    if (cfg.client_id && cfg.secret) {
-      headers["X-Plaid-Client-Id"] = cfg.client_id;
-      headers["X-Plaid-Secret"] = cfg.secret;
-      headers["X-Plaid-Env"] = cfg.env || "production";
+    if (useCid && useSec) {
+      headers["X-Plaid-Client-Id"] = useCid;
+      headers["X-Plaid-Secret"] = useSec;
+      headers["X-Plaid-Env"] = useEnv;
     }
     const r = await fetch(`/api/plaid-proxy${path}`, {
       method: "POST",
@@ -3042,38 +3089,46 @@
       toast("All accounts are already linked!");
     }
   }
-  async function openMobilePlaidConnect(mode = "bank") {
+  async function openMobilePlaidConnect(mode = "bank", explicitSlot = null) {
     const cfg = getMobilePlaidCfg();
-    const hasOwn = Boolean(cfg.client_id && cfg.secret);
+    const slotSel = document.getElementById("sel-m-plaid-slot");
+    const slot = _normMobilePlaidSlot(explicitSlot || (slotSel && slotSel.value) || (cfg.secondary_enabled && cfg.secondary_client_id && cfg.secondary_secret && cfg.default_slot === "secondary" ? "secondary" : "primary"));
+    const slotLbl = slot === "secondary" ? (cfg.secondary_label || "Plaid Dev Account 2") : "App 1";
+    const hasOwn = slot === "secondary"
+      ? Boolean(cfg.secondary_enabled && cfg.secondary_client_id && cfg.secondary_secret)
+      : Boolean(cfg.client_id && cfg.secret);
     const info = state.plaidProxyInfo || await fetchMobilePlaidProxyConfig();
     state.plaidProxyInfo = info;
+    if (slot === "secondary" && !hasOwn) {
+      toast(`Enable & save ${slotLbl} keys before linking through Slot 2.`, true); render(); return;
+    }
     if (hasOwn && info && info.allow_user_keys === false) {
       toast("Per-user Plaid relay is disabled by the server admin.", true); return;
     }
-    if (!hasOwn && !(info && info.can_use_shared)) {
+    if (slot === "primary" && !hasOwn && !(info && info.can_use_shared)) {
       toast("Paste your own free Plaid keys below (10 free banks at dashboard.plaid.com/signup) or ask admin for Shared Plaid Key access.", true);
       render(); return;
     }
     const isInv = mode === "investments";
     try {
-      toast("Opening Plaid Link…");
+      toast(`Opening Plaid Link (${slotLbl})…`);
       const lt = await mobilePlaidReq("/link/token/create", {
         client_name: "LifeLedger Mobile",
         language: "en",
         country_codes: ["US"],
-        user: { client_user_id: "ll_mobile_local" },
+        user: { client_user_id: slot === "secondary" ? "ll_mobile_local_2" : "ll_mobile_local" },
         products: isInv ? ["investments"] : ["transactions"],
-      });
+      }, "", slot);
       if (!lt || !lt.link_token) { toast("Plaid did not return a link_token.", true); return; }
       const Plaid = await loadPlaidLinkWidget();
       Plaid.create({
         token: lt.link_token,
         onSuccess: async (publicToken, metadata) => {
           try {
-            const ex = await mobilePlaidReq("/item/public_token/exchange", { public_token: publicToken });
+            const ex = await mobilePlaidReq("/item/public_token/exchange", { public_token: publicToken }, "", slot);
             const tok = String(ex.access_token || "").trim();
             if (!tok) throw new Error("No access_token returned.");
-            const accResp = await mobilePlaidReq("/accounts/get", {}, tok);
+            const accResp = await mobilePlaidReq("/accounts/get", {}, tok, slot);
             const rawAccs = Array.isArray(accResp.accounts) ? accResp.accounts : [];
             const inst = (metadata && metadata.institution && metadata.institution.name) || (isInv ? "Connected Brokerage" : "Connected Bank");
             const enrs = getMobilePlaidEnrs();
@@ -3081,6 +3136,7 @@
               id: `pl_${Date.now()}`,
               institution_name: inst,
               access_token: tok,
+              app_slot: slot,
               item_id: String(ex.item_id || (accResp.item && accResp.item.item_id) || ""),
               sync_cursor: "",
               status: "active",
@@ -3101,7 +3157,7 @@
               await createMissingMobilePlaidAccounts(enrs.length - 1);
               await syncMobilePlaidInvestments(enrs.length - 1);
             } else {
-              toast(`Connected ${inst} (${rawAccs.length} account(s))! Tap + Add Missing below.`);
+              toast(`Connected ${inst} via ${slotLbl} (${rawAccs.length} account(s))! Tap + Add Missing below.`);
             }
             render();
           } catch (err) { toast(err.message, true); }
@@ -3133,7 +3189,8 @@
       });
       if (!Object.keys(invMap).length) continue;
       try {
-        const hRes = await mobilePlaidReq("/investments/holdings/get", {}, enr.access_token);
+        const enrSlot = _normMobilePlaidSlot(enr.app_slot);
+        const hRes = await mobilePlaidReq("/investments/holdings/get", {}, enr.access_token, enrSlot);
         const secMap = {};
         (hRes.securities || []).forEach((s) => { if (s && s.security_id) secMap[s.security_id] = s; });
         (hRes.accounts || []).forEach((pa) => {
@@ -3166,7 +3223,7 @@
         });
         // Pull recent IRA contributions & investment transactions
         try {
-          const txRes = await mobilePlaidReq("/investments/transactions/get", { start_date: startIso, end_date: todayIso, options: { count: 150, offset: 0 } }, enr.access_token);
+          const txRes = await mobilePlaidReq("/investments/transactions/get", { start_date: startIso, end_date: todayIso, options: { count: 150, offset: 0 } }, enr.access_token, _normMobilePlaidSlot(enr.app_slot));
           (txRes.investment_transactions || []).forEach((itx) => {
             const hit = invMap[itx.account_id];
             if (!hit || !hit.la || !itx.investment_transaction_id) return;
@@ -3201,10 +3258,14 @@
     }
   }
   function openMobilePlaidPasteTokenSheet() {
+    const pCfg = getMobilePlaidCfg();
+    const secOk = Boolean(pCfg.secondary_enabled && pCfg.secondary_client_id && pCfg.secondary_secret);
+    const defSlot = secOk && pCfg.default_slot === "secondary" ? "secondary" : "primary";
     openSheet(`
       <h3>Paste Plaid Access Token</h3>
       <form id="m-plaid-paste-form" style="display:flex;flex-direction:column;gap:10px">
         <div class="m-muted" style="font-size:12px">Token stays strictly in this phone's localStorage and is never stored on the server.</div>
+        ${secOk ? `<div><label class="m-label">Plaid Dev Account Slot</label><select class="m-select" name="slot"><option value="primary" ${defSlot === "primary" ? "selected" : ""}>App 1</option><option value="secondary" ${defSlot === "secondary" ? "selected" : ""}>${esc(pCfg.secondary_label)}</option></select></div>` : ""}
         <div><label class="m-label">Institution Name</label><input class="m-input" name="inst" placeholder="e.g. Chase, Discover" /></div>
         <div><label class="m-label">Plaid Access Token</label><input class="m-input" name="token" placeholder="access-production-..." required autocomplete="off" /></div>
         <button type="submit" class="m-btn primary">Connect Token</button>
@@ -3214,9 +3275,10 @@
       ev.preventDefault();
       const instIn = ev.target.inst.value.trim();
       const tok = ev.target.token.value.trim();
+      const slot = _normMobilePlaidSlot(ev.target.slot && ev.target.slot.value);
       if (!tok) return;
       try {
-        const accResp = await mobilePlaidReq("/accounts/get", {}, tok);
+        const accResp = await mobilePlaidReq("/accounts/get", {}, tok, slot);
         const rawAccs = Array.isArray(accResp.accounts) ? accResp.accounts : [];
         const inst = instIn || "Connected Bank";
         const enrs = getMobilePlaidEnrs();
@@ -3224,6 +3286,7 @@
           id: `pl_${Date.now()}`,
           institution_name: inst,
           access_token: tok,
+          app_slot: slot,
           item_id: String((accResp.item && accResp.item.item_id) || ""),
           sync_cursor: "",
           status: "active",
@@ -3285,7 +3348,7 @@
     if (am) am.onclick = async () => { closeSheet(); await createMissingMobilePlaidAccounts(ei); };
     document.getElementById("btn-m-pl-del").onclick = async () => {
       if (!confirm(`Disconnect "${enr.institution_name}" from this phone? Historical transactions stay safe.`)) return;
-      try { if (enr.access_token) await mobilePlaidReq("/item/remove", {}, enr.access_token); } catch {}
+      try { if (enr.access_token) await mobilePlaidReq("/item/remove", {}, enr.access_token, _normMobilePlaidSlot(enr.app_slot)); } catch {}
       saveMobilePlaidEnrs(getMobilePlaidEnrs().filter((_, i) => i !== ei));
       closeSheet(); toast("Bank disconnected."); render();
     };
@@ -3298,7 +3361,7 @@
       const newTok = ev.target.new_tok ? ev.target.new_tok.value.trim() : "";
       if (newTok) {
         try {
-          const accResp = await mobilePlaidReq("/accounts/get", {}, newTok);
+          const accResp = await mobilePlaidReq("/accounts/get", {}, newTok, _normMobilePlaidSlot(cur.app_slot));
           const rawAccs = Array.isArray(accResp.accounts) ? accResp.accounts : [];
           const byId = Object.fromEntries((cur.accounts || []).map((x) => [x.account_id, x]));
           cur.access_token = newTok;
@@ -3840,7 +3903,7 @@
           pages += 1;
           const payload = { count: 250 };
           if (cursor) payload.cursor = cursor;
-          const res = await mobilePlaidReq("/transactions/sync", payload, enr.access_token);
+          const res = await mobilePlaidReq("/transactions/sync", payload, enr.access_token, _normMobilePlaidSlot(enr.app_slot));
           const upserts = [...(res.added || []), ...(res.modified || [])];
           for (const rt of upserts) {
             const ma = mapped[String(rt.account_id || "")];
@@ -3924,8 +3987,9 @@
         // Pull LIVE balances from Plaid (/accounts/balance/get -> fallback /accounts/get)
         try {
           let bRes = null;
-          try { bRes = await mobilePlaidReq("/accounts/balance/get", {}, enr.access_token); }
-          catch { bRes = await mobilePlaidReq("/accounts/get", {}, enr.access_token); }
+          const bSlot = _normMobilePlaidSlot(enr.app_slot);
+          try { bRes = await mobilePlaidReq("/accounts/balance/get", {}, enr.access_token, bSlot); }
+          catch { bRes = await mobilePlaidReq("/accounts/get", {}, enr.access_token, bSlot); }
           for (const pa of (bRes && bRes.accounts) || []) {
             const ma = mapped[String(pa.account_id || "")];
             if (!ma) continue;
@@ -17943,8 +18007,15 @@
       const canShared = Boolean(plInfo && plInfo.can_use_shared);
       const allowUserKeys = !plInfo || plInfo.allow_user_keys !== false;
       const plaidActive = (hasOwnKeys && allowUserKeys) || canShared;
+      const secOn = Boolean(pCfg.secondary_enabled);
+      const secReady = Boolean(pCfg.secondary_client_id && pCfg.secondary_secret);
+      const secLabel = pCfg.secondary_label || "Plaid Dev Account 2";
+      const priCnt = plEnrs.filter((x) => _normMobilePlaidSlot(x && x.app_slot) !== "secondary").length;
+      const secCnt = plEnrs.filter((x) => _normMobilePlaidSlot(x && x.app_slot) === "secondary").length;
+      const maxItems = (secOn && secReady) ? 20 : 10;
+      const activeSlot = (secOn && secReady && pCfg.default_slot === "secondary") ? "secondary" : "primary";
       const badgeCls = hasOwnKeys && allowUserKeys ? "green" : (canShared ? "blue" : "amber");
-      const badgeTxt = hasOwnKeys && allowUserKeys ? "My Own Keys ✓" : (canShared ? "Shared Host Key ✓" : (plInfo ? "Keys Needed" : "Checking…"));
+      const badgeTxt = hasOwnKeys && allowUserKeys ? `My Keys (${plEnrs.length}/${maxItems})` : (canShared ? "Shared Host Key ✓" : (plInfo ? "Keys Needed" : "Checking…"));
       const proxyReady = Boolean(pInfo && pInfo.enabled);
       const classicSet = isDevClassicSettings();
       return `${backToSettings}
@@ -17979,8 +18050,12 @@
           ${plInfo && !allowUserKeys && hasOwnKeys ? `<div class="m-banner warn" style="font-size:11.5px">Per-user Plaid key relay is disabled by your server admin.</div>` : ""}
           ${plInfo && !hasOwnKeys && !canShared && plInfo.reason ? `<div class="m-banner warn" style="font-size:11.5px">${esc(plInfo.reason)}</div>` : ""}
           <div class="m-btn-row" style="margin-top:6px;flex-wrap:wrap">
-            <button type="button" class="m-btn primary sm" id="btn-m-plaid-connect" ${plaidActive ? "" : "disabled"}>＋ Add a Bank</button>
-            <button type="button" class="m-btn sm" id="btn-m-plaid-connect-inv" ${plaidActive ? "" : "disabled"}>📈 Brokerage / IRA</button>
+            ${secOn ? `<select class="m-select" id="sel-m-plaid-slot" style="min-height:34px;font-size:12px;width:auto;flex:1 1 160px">
+              <option value="primary" ${activeSlot === "primary" ? "selected" : ""}>App 1 (${priCnt}/10)${priCnt >= 10 ? " — Full" : ""}</option>
+              <option value="secondary" ${activeSlot === "secondary" ? "selected" : ""} ${secReady ? "" : "disabled"}>${esc(secLabel)} (${secCnt}/10)${secReady ? (secCnt >= 10 ? " — Full" : "") : " — Keys Needed"}</option>
+            </select>` : ""}
+            <button type="button" class="m-btn primary sm" id="btn-m-plaid-connect" ${plaidActive || (secOn && secReady && allowUserKeys) ? "" : "disabled"}>＋ Add a Bank</button>
+            <button type="button" class="m-btn sm" id="btn-m-plaid-connect-inv" ${plaidActive || (secOn && secReady && allowUserKeys) ? "" : "disabled"}>📈 Brokerage / IRA</button>
             <button type="button" class="m-btn sm" id="btn-m-plaid-sync" ${plEnrs.length ? "" : "disabled"}>↻ Sync Now</button>
             <button type="button" class="m-btn sm" id="btn-m-plaid-sync-inv" ${plEnrs.length ? "" : "disabled"}>📊 Holdings</button>
             <button type="button" class="m-btn sm" id="btn-m-plaid-refresh">↻ Check Server</button>
@@ -18025,6 +18100,46 @@
             </div>
           </form>
         </details>
+        <div class="m-card" style="border-left:4px solid #8b5cf6;gap:8px">
+          <div class="m-card-title">
+            <span>🧪 2nd Plaid Dev Acc (Up to 20)</span>
+            <span class="m-pill ${secOn ? (secReady ? "green" : "amber") : "neutral"}">${secOn ? (secReady ? `${secCnt}/10 Used` : "Needs Keys") : "OFF"}</span>
+          </div>
+          <label class="m-toggle-row" style="padding:0;min-height:auto;gap:8px">
+            <input type="checkbox" class="m-row-check" id="chk-m-plaid-sec-en" ${secOn ? "checked" : ""} />
+            <span style="font-size:12.5px"><strong>Enable Experimental 2nd Account</strong></span>
+          </label>
+          ${secOn ? `
+            ${priCnt >= 10 && !secReady ? `<div class="m-banner warn" style="font-size:11.5px">App 1 hit <strong>${priCnt}/10</strong> links. Add your second Plaid dev account keys below to unlock slots 11–20.</div>` : ""}
+            <form id="m-plaid-sec-form" style="display:flex;flex-direction:column;gap:8px">
+              <div><label class="m-label">Display Label (optional)</label><input class="m-input" name="secondary_label" value="${esc(secLabel)}" placeholder="Plaid Dev Account 2" maxlength="60" /></div>
+              <div><label class="m-label">App 2 Client ID</label><input class="m-input" name="secondary_client_id" value="${esc(pCfg.secondary_client_id)}" placeholder="Paste 2nd client_id" autocomplete="off" /></div>
+              <div><label class="m-label">App 2 Secret ${pCfg.secondary_secret ? "(saved — leave blank to keep)" : ""}</label><input class="m-input" type="password" name="secondary_secret" placeholder="${pCfg.secondary_secret ? "•••••••• (saved locally)" : "Paste 2nd production/sandbox secret"}" autocomplete="new-password" /></div>
+              <div>
+                <label class="m-label">App 2 Environment</label>
+                <select class="m-select" name="secondary_env">
+                  <option value="production" ${pCfg.secondary_env === "production" ? "selected" : ""}>production (10 more live banks)</option>
+                  <option value="sandbox" ${pCfg.secondary_env === "sandbox" ? "selected" : ""}>sandbox (Test Banks)</option>
+                </select>
+              </div>
+              <div class="m-btn-row">
+                <button type="submit" class="m-btn primary sm">✓ Save Account 2</button>
+                <button type="button" class="m-btn sm" id="btn-m-plaid-sec-test">Test App 2</button>
+                ${secReady || pCfg.secondary_client_id ? `<button type="button" class="m-btn sm" id="btn-m-plaid-sec-clear" style="color:#f87171">Clear</button>` : ""}
+              </div>
+            </form>
+            <details style="font-size:11.5px;background:var(--surface-2);border-radius:10px;padding:8px 10px" ${secReady ? "" : "open"}>
+              <summary style="cursor:pointer;font-weight:700">📖 How to Create a 2nd Plaid Dev Account</summary>
+              <ol style="margin:6px 0 0;padding-left:16px;line-height:1.5;display:flex;flex-direction:column;gap:4px">
+                <li>Open a private browser tab and sign up at <code>dashboard.plaid.com/signup</code> with a <strong>separate email</strong> (or alias like <code>you+plaid2@domain.com</code>).</li>
+                <li>Open <code>dashboard.plaid.com/trial-plan</code> to unlock 10 more free live connections ($0/mo).</li>
+                <li>Go to <strong>Developers → Keys</strong> and copy that 2nd account's <code>client_id</code> and <code>production</code> <code>secret</code>.</li>
+                <li>Save &amp; test above, then select <strong>${esc(secLabel)}</strong> from the dropdown when tapping <strong>＋ Add a Bank</strong>!</li>
+              </ol>
+              <div class="m-muted" style="font-size:10.5px;margin-top:6px">Combined capacity: <strong>${plEnrs.length}/${maxItems}</strong>. Existing banks stay pinned to their original Plaid account.</div>
+            </details>
+          ` : `<div class="m-muted" style="font-size:11.5px">Experimental &amp; OFF by default. Lets you connect a second free Plaid dev account for up to <strong>20</strong> linked banks &amp; brokerages.</div>`}
+        </div>
         ${plEnrs.length ? plEnrs.map((e, ei) => {
           const accs = e.accounts || [];
           const unmap = accs.filter((a) => !a.local_account_id).length;
@@ -18032,7 +18147,8 @@
           return `<div class="m-card" style="gap:8px">
             <div class="m-card-title">
               <span>🏛 ${esc(e.institution_name || "Connected Bank")}</span>
-              <span style="display:flex;gap:6px;align-items:center">
+              <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
+                ${secOn || _normMobilePlaidSlot(e.app_slot) === "secondary" ? `<span class="m-pill ${_normMobilePlaidSlot(e.app_slot) === "secondary" ? "blue" : "neutral"}" style="font-size:9.5px">${_normMobilePlaidSlot(e.app_slot) === "secondary" ? esc(secLabel) : "App 1"}</span>` : ""}
                 <span class="m-pill ${e.status === "active" ? "green" : "amber"}">${e.status === "active" ? "Connected ✓" : "Needs Reconnect"}</span>
                 ${bsAdv ? `<button type="button" class="m-pill red" style="border:none;cursor:pointer" data-m-plaid-del="${ei}">Remove</button>` : ""}
               </span>
@@ -23772,6 +23888,19 @@
         saveMobilePlaidCfg({ client_id: "", secret: "", env: "production" });
         toast("Local Plaid keys cleared."); render(); return;
       }
+      if (inRoot("#btn-m-plaid-sec-clear")) {
+        if (!confirm("Clear saved keys for Second Plaid Dev Account on this phone? Existing banks stay listed.")) return;
+        saveMobilePlaidCfg({ secondary_client_id: "", secondary_secret: "", default_slot: "primary" });
+        toast("Account 2 keys cleared."); render(); return;
+      }
+      if (inRoot("#btn-m-plaid-sec-test")) {
+        const sc = getMobilePlaidCfg();
+        if (!sc.secondary_client_id || !sc.secondary_secret) { toast("Enter & save Account 2 Client ID and Secret first.", true); return; }
+        mobilePlaidReq("/link/token/create", { client_name: "LifeLedger Mobile", language: "en", country_codes: ["US"], user: { client_user_id: "ll_mobile_test_2" }, products: ["transactions"] }, "", "secondary")
+          .then((r) => toast(r && r.link_token ? `${sc.secondary_label} verified (${sc.secondary_env}) ✓` : "Plaid did not return a link_token.", !(r && r.link_token)))
+          .catch((err) => toast(err.message, true));
+        return;
+      }
       const mPlEdit = inRoot("button[data-m-plaid-edit]");
       if (mPlEdit) { openMobilePlaidEditSheet(Number(mPlEdit.dataset.mPlaidEdit)); return; }
       const mPlAddMiss = inRoot("button[data-m-plaid-addmiss]");
@@ -23921,6 +24050,22 @@
       }
       if (window.MobileServerAdmin && e.target && window.MobileServerAdmin.handleSubmit(e.target, { state, api, toast, rerender: safeBgRender })) {
         e.preventDefault();
+        return;
+      }
+      if (e.target && e.target.id === "m-plaid-sec-form") {
+        e.preventDefault();
+        const f = e.target;
+        const prev = getMobilePlaidCfg();
+        const lbl = (f.secondary_label && f.secondary_label.value || "Plaid Dev Account 2").trim();
+        const cid = (f.secondary_client_id && f.secondary_client_id.value || "").trim();
+        const secIn = (f.secondary_secret && f.secondary_secret.value || "").trim();
+        const env = (f.secondary_env && f.secondary_env.value) || "production";
+        if (!cid) { toast("Enter App 2 Plaid Client ID.", true); return; }
+        const sec = secIn || prev.secondary_secret;
+        if (!sec) { toast("Enter App 2 Plaid Secret.", true); return; }
+        saveMobilePlaidCfg({ secondary_enabled: true, secondary_label: lbl, secondary_client_id: cid, secondary_secret: sec, secondary_env: env });
+        toast(`Saved ${lbl} locally (${env}) ✓`);
+        render();
         return;
       }
       if (e.target && e.target.id === "m-plaid-keys-form") {
@@ -24846,6 +24991,16 @@
         if (Array.isArray(sArr)) { const ix = sArr.findIndex((r) => r && r.key === "plaid_e2ee_bundle"); if (ix >= 0) sArr.splice(ix, 1); }
       }
       await commitLocalEdit(mPlSyncChk.checked ? "Plaid E2EE sync ON (encrypted client-side) ✓" : "Plaid E2EE sync OFF — keys stay local.");
+    };
+    const mPlSecChk = document.getElementById("chk-m-plaid-sec-en");
+    if (mPlSecChk) mPlSecChk.onchange = () => {
+      saveMobilePlaidCfg({ secondary_enabled: mPlSecChk.checked });
+      toast(mPlSecChk.checked ? "🧪 2nd Plaid Dev Account enabled (experimental)!" : "2nd Plaid Dev Account turned OFF.");
+      render();
+    };
+    const mPlSlotSel = document.getElementById("sel-m-plaid-slot");
+    if (mPlSlotSel) mPlSlotSel.onchange = () => {
+      saveMobilePlaidCfg({ default_slot: mPlSlotSel.value });
     };
     const mPlCleanChk = document.getElementById("chk-m-plaid-clean-desc");
     if (mPlCleanChk) mPlCleanChk.onchange = async () => {
