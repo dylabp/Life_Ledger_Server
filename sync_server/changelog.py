@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.42",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.42 — Bundle Mobile PWA v8.2.40 (Minimal-First Defaults)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.40`** paired with `Finance_manager v8.2.40`: starts fresh accounts minimal (core basics only) and auto-disables unused non-essential tabs on existing accounts with zero data loss, plus adds a **`🌱 Minimal`** preset.",
+        ],
+    },
+    {
         "version": "6.0.41",
         "date": "2026-12-25",
         "channel": "release",

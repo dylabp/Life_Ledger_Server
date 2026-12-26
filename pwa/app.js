@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.39";
+  const PWA_VERSION = "8.2.40";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -435,9 +435,75 @@
     ["more", "⋯", "More"],
   ];
 
+  const MOBILE_CORE_TABS = new Set(["today", "divisions", "money", "tasks", "more"]);
+  const DEFAULT_MOBILE_DISABLED_TABS = ALL_MOBILE_TABS.map((t) => t[0]).filter((k) => !MOBILE_CORE_TABS.has(k));
+  const MOBILE_TAB_DATA_TABLES = {
+    checkin: ["daily_checkins"],
+    calendar: ["appointments", "external_events"],
+    planner: ["planner_blocks", "planner_daily"],
+    bills: ["subscriptions", "subscription_charges"],
+    goals: ["goals"],
+    plans: ["financial_plans"],
+    shopping: ["shopping_items"],
+    routines: ["routines", "routine_logs"],
+    meds: ["medications", "medication_logs", "supplements", "supplement_logs"],
+    wellness: ["wellness_daily", "wellness_workouts", "workout_plans"],
+    dg_rounds: ["disc_golf_rounds", "disc_golf_discs"],
+    dg_courses: ["disc_golf_rounds", "disc_golf_discs"],
+    dg_people: ["disc_golf_rounds", "disc_golf_discs"],
+    dg_analytics: ["disc_golf_rounds", "disc_golf_discs"],
+    dg_bag: ["disc_golf_rounds", "disc_golf_discs"],
+    dg_pbs: ["disc_golf_rounds", "disc_golf_discs"],
+    dg_social: ["disc_golf_rounds", "disc_golf_discs"],
+    dg_settings: ["disc_golf_rounds", "disc_golf_discs"],
+    run_log: ["runs", "running_shoes"],
+    run_shoes: ["runs", "running_shoes"],
+    run_pbs: ["runs", "running_shoes"],
+    run_social: ["runs", "running_shoes"],
+    work: ["paystubs", "jobs", "work_shifts", "spark_entries"],
+    school: ["school_semesters", "school_courses", "assignments"],
+    vehicles: ["vehicles", "vehicle_maintenance", "vehicle_odometer_logs"],
+    invest: ["holdings", "ira_contributions", "four01k_contributions"],
+    mail: ["email_accounts"],
+    data: [],
+    analytics: [],
+    everything: [],
+  };
+  function _recordMobileTabInteraction(k) {
+    if (!k || MOBILE_CORE_TABS.has(k) || k === "dg_live") return;
+    try {
+      const cur = new Set(readJsonPref("interacted_tabs", []));
+      if (cur.has(k)) return;
+      cur.add(k);
+      saveJsonPref("interacted_tabs", Array.from(cur));
+    } catch {}
+  }
+  function applyMobileMinimalDefaultsMigration() {
+    if (!state.snapshot || !state.snapshot.tables) return;
+    try {
+      if (localStorage.getItem("ll_m_minimal_defaults_v1_done") === "true") return;
+      const tbls = state.snapshot.tables || {};
+      const hasReal = (name) => {
+        const arr = tbls[name];
+        if (!Array.isArray(arr) || !arr.length) return false;
+        return arr.some((r) => r && Number(r.is_demo || 0) === 0);
+      };
+      const interacted = new Set(readJsonPref("interacted_tabs", []));
+      const curDis = new Set(Array.isArray(readJsonPref("disabled_tabs", null)) ? readJsonPref("disabled_tabs", []) : []);
+      Object.entries(MOBILE_TAB_DATA_TABLES).forEach(([tabKey, tNames]) => {
+        if (MOBILE_CORE_TABS.has(tabKey) || curDis.has(tabKey)) return;
+        const used = tNames.some(hasReal) || interacted.has(tabKey);
+        if (!used) curDis.add(tabKey);
+      });
+      saveDisabledTabs(curDis);
+      localStorage.setItem("ll_m_minimal_defaults_v1_done", "true");
+    } catch {}
+  }
+
   function getDisabledTabs() {
-    const arr = readJsonPref("disabled_tabs", []);
-    return new Set(Array.isArray(arr) ? arr : []);
+    const raw = readJsonPref("disabled_tabs", null);
+    if (!Array.isArray(raw)) return new Set(DEFAULT_MOBILE_DISABLED_TABS);
+    return new Set(raw);
   }
   function isTabDisabled(k) {
     if (!k || k === "more") return false; // Always keep More/Settings reachable
@@ -651,6 +717,7 @@
         `).join("")}
       </div>
       <div class="m-btn-row">
+        <button type="button" class="m-btn" id="btn-dis-tabs-minimal">🌱 Minimal</button>
         <button type="button" class="m-btn" id="btn-dis-tabs-reset">Show All</button>
         <button type="button" class="m-btn primary" id="btn-dis-tabs-done">Done</button>
       </div>
@@ -663,6 +730,12 @@
         saveDisabledTabs(cur);
       };
     });
+    const minBtn = document.getElementById("btn-dis-tabs-minimal");
+    if (minBtn) minBtn.onclick = () => {
+      saveDisabledTabs(DEFAULT_MOBILE_DISABLED_TABS);
+      toast("Minimal mode applied — only core basics shown 🌱");
+      openDisableTabsSheet();
+    };
     document.getElementById("btn-dis-tabs-reset").onclick = () => {
       saveDisabledTabs([]);
       toast("All tabs enabled ✓");
@@ -20215,6 +20288,11 @@
 
   function render() {
     if (typeof window._llHubCleanupDrag === "function") window._llHubCleanupDrag();
+    if (state.screen === "app" && state.snapshot && state.snapshot.tables) {
+      applyMobileMinimalDefaultsMigration();
+      _recordMobileTabInteraction(state.tab);
+      if (isTabDisabled(state.tab)) state.tab = "divisions";
+    }
     const root = document.getElementById("app");
     if (!root) return;
     if (state.screen === "auth") { root.innerHTML = renderAuthScreen(); bindAuthEvents(); return; }
