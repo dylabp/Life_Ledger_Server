@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.25",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.25 — Bundle Mobile PWA v8.2.23 (No weight listed checkmark in Disc Golf My Bag)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.23`** paired with `Finance_manager v8.2.23`: adds **`No weight listed`** checkbox directly below the Weight input when creating or editing discs.",
+        ],
+    },
+    {
         "version": "6.0.24",
         "date": "2026-12-25",
         "channel": "release",

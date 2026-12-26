@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.22";
+  const PWA_VERSION = "8.2.23";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -6655,7 +6655,7 @@
           </div>
         </div>
         <div class="m-grid-2">
-          <div class="m-field"><label>Weight (g)</label><input class="m-input" type="number" name="weight_g" value="${esc((existing && existing.weight_g) || "")}" placeholder="175" /></div>
+          <div class="m-field"><label>Weight (g)</label><input class="m-input" type="number" name="weight_g" id="mdisc-weight-inp" value="${esc((existing && existing.weight_g != null) ? existing.weight_g : "")}" placeholder="175" ${existing && (existing.weight_g == null || existing.weight_g === "") ? "disabled" : ""} /><label class="m-toggle-row" style="font-size:11.5px;padding:4px 0 0;gap:6px"><input type="checkbox" class="m-row-check" id="mdisc-no-weight" ${existing && (existing.weight_g == null || existing.weight_g === "") ? "checked" : ""} /><span>No weight listed</span></label></div>
           <div class="m-field"><label>Aces / Price ($)</label><div class="m-grid-2" style="gap:6px"><input class="m-input" type="number" name="aces" value="${esc((existing && existing.aces) || 0)}" title="Aces" style="padding:10px 6px;text-align:center" /><input class="m-input" type="number" step="0.01" inputmode="decimal" name="price" value="${esc((existing && existing.price) || "")}" placeholder="$" style="padding:10px 6px;text-align:center" /></div></div>
         </div>
         ${mGearPhotoFieldHtml("mdisc")}
@@ -6698,6 +6698,14 @@
     };
     if (mHas5th) mHas5th.addEventListener("change", syncM5th);
     syncM5th();
+    const mNoWt = document.getElementById("mdisc-no-weight");
+    const mWtInp = document.getElementById("mdisc-weight-inp");
+    if (mNoWt && mWtInp) {
+      mNoWt.addEventListener("change", () => {
+        if (mNoWt.checked) { mWtInp.value = ""; mWtInp.disabled = true; }
+        else { mWtInp.disabled = false; mWtInp.focus(); }
+      });
+    }
     ["speed", "glide", "turn", "fade"].forEach((k) => mDiscForm && mDiscForm[k] && mDiscForm[k].addEventListener("input", syncMAutoCat));
     mDiscForm.onsubmit = async (e) => {
       e.preventDefault();
@@ -6719,7 +6727,7 @@
         name: f.name.value.trim(), brand: f.brand.value.trim(), plastic: f.plastic.value.trim(),
         category: effCat, disc_type: effCat, category_override: catOv, status: f.status.value,
         speed: spV, glide: glV, turn: tnV, fade: fdV, stability_num: snV,
-        weight_g: f.weight_g.value ? Number(f.weight_g.value) : null,
+        weight_g: (mNoWt && mNoWt.checked) ? null : (f.weight_g.value ? Number(f.weight_g.value) : null),
         aces: Number(f.aces.value || 0),
         price: f.price.value ? Number(f.price.value) : null,
         color_hex: (existing && existing.color_hex) || "#3b82f6", notes: (existing && existing.notes) || "", photo_data: photoVal,
