@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.32";
+  const PWA_VERSION = "8.2.33";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -18922,20 +18922,42 @@
       };
     });
 
+    const clearMobileHubArtifacts = () => {
+      if (window._llHubLpTimer) { clearTimeout(window._llHubLpTimer); window._llHubLpTimer = null; }
+      document.querySelectorAll(".m-hub-drag-ghost").forEach((el) => el.remove());
+      document.querySelectorAll(".m-hub-dragging,.m-hub-drag-over,.zone-drag-over").forEach((el) => {
+        el.classList.remove("m-hub-dragging", "m-hub-drag-over", "zone-drag-over");
+      });
+    };
+    window._llHubCleanupDrag = clearMobileHubArtifacts;
+    clearMobileHubArtifacts();
+    if (!window._llHubGlobalBound) {
+      window._llHubGlobalBound = true;
+      window.addEventListener("blur", clearMobileHubArtifacts);
+      window.addEventListener("pagehide", clearMobileHubArtifacts);
+      document.addEventListener("visibilitychange", () => { if (document.hidden) clearMobileHubArtifacts(); });
+      window.addEventListener("scroll", () => { if (window._llHubLpTimer) { clearTimeout(window._llHubLpTimer); window._llHubLpTimer = null; } }, { passive: true, capture: true });
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && state.hubEditMode) { clearMobileHubArtifacts(); state.hubEditMode = false; render(); }
+      });
+    }
+
     if (!state.hubEditMode) {
-      let lpTimer = null;
       let lpFired = false;
+      const stop = () => { if (window._llHubLpTimer) { clearTimeout(window._llHubLpTimer); window._llHubLpTimer = null; } };
       grid.querySelectorAll(".m-hub-tile").forEach((tile) => {
         const start = () => {
           lpFired = false;
-          lpTimer = setTimeout(() => {
+          stop();
+          window._llHubLpTimer = setTimeout(() => {
+            window._llHubLpTimer = null;
+            if (!document.body.contains(tile) || (state.tab !== "home" && state.tab !== "hub")) return;
             lpFired = true;
             state.hubEditMode = true;
             if (navigator.vibrate) try { navigator.vibrate(18); } catch {}
             render();
-          }, 460);
+          }, 480);
         };
-        const stop = () => { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } };
         tile.addEventListener("pointerdown", start);
         tile.addEventListener("pointerup", stop);
         tile.addEventListener("pointercancel", stop);
@@ -18945,12 +18967,29 @@
       return;
     }
 
-    // Edit Mode: pointer-events drag & drop reordering + tap-to-personalize
+    // Edit Mode: pointer-events drag & drop reordering + tap-to-personalize (leak-proof cleanup)
     let draggingWrap = null;
+    let activeTile = null;
+    let activePtrId = null;
     let dragKey = "";
     let ghost = null;
     let startX = 0, startY = 0, moved = false;
     let overKey = "";
+    let finishing = false;
+    const cleanupDrag = () => {
+      if (activeTile && activePtrId !== null) {
+        try { activeTile.releasePointerCapture(activePtrId); } catch {}
+      }
+      if (draggingWrap) draggingWrap.classList.remove("m-hub-dragging");
+      if (ghost) { ghost.remove(); ghost = null; }
+      clearMobileHubArtifacts();
+      draggingWrap = null;
+      activeTile = null;
+      activePtrId = null;
+      dragKey = "";
+      overKey = "";
+      moved = false;
+    };
     grid.querySelectorAll(".m-hub-tile").forEach((tile) => {
       tile.addEventListener("click", (ev) => {
         ev.preventDefault();
@@ -18960,25 +18999,30 @@
         if (ev.target.closest("[data-m-hub-hide],[data-m-hub-pers]")) return;
         const wrap = tile.closest(".m-hub-tile-wrap");
         if (!wrap) return;
+        cleanupDrag();
         draggingWrap = wrap;
+        activeTile = tile;
+        activePtrId = ev.pointerId;
         dragKey = wrap.dataset.mHubKey || "";
         startX = ev.clientX;
         startY = ev.clientY;
         moved = false;
         overKey = "";
-        try { tile.setPointerCapture(ev.pointerId); } catch {}
       });
       tile.addEventListener("pointermove", (ev) => {
-        if (!draggingWrap) return;
+        if (!draggingWrap || (activePtrId !== null && ev.pointerId !== activePtrId)) return;
         const dx = ev.clientX - startX, dy = ev.clientY - startY;
-        if (!moved && Math.hypot(dx, dy) > 8) {
+        if (!moved && Math.hypot(dx, dy) > 10) {
           moved = true;
+          try { tile.setPointerCapture(ev.pointerId); } catch {}
           draggingWrap.classList.add("m-hub-dragging");
           const icoEl = draggingWrap.querySelector(".m-hub-ico");
           if (icoEl) {
+            clearMobileHubArtifacts();
+            draggingWrap.classList.add("m-hub-dragging");
             ghost = icoEl.cloneNode(true);
             ghost.className = "m-hub-ico m-hub-drag-ghost";
-            ghost.style.cssText += `;--tile-col:${tile.style.getPropertyValue("--tile-col") || "#00c805"};width:60px;height:60px`;
+            ghost.style.cssText += `;pointer-events:none;position:fixed;z-index:9999;--tile-col:${tile.style.getPropertyValue("--tile-col") || "#00c805"};width:60px;height:60px`;
             document.body.appendChild(ghost);
           }
         }
@@ -18997,43 +19041,47 @@
           }
         }
       });
-      const finish = () => {
-        if (!draggingWrap) return;
+      const finish = (ev) => {
+        if (!draggingWrap || finishing) return;
+        if (ev && activePtrId !== null && ev.pointerId !== undefined && ev.pointerId !== activePtrId) return;
+        finishing = true;
         const k = dragKey;
         const target = overKey;
         const didMove = moved;
-        draggingWrap.classList.remove("m-hub-dragging");
-        grid.querySelectorAll(".m-hub-drag-over,.zone-drag-over").forEach((x) => x.classList.remove("m-hub-drag-over", "zone-drag-over"));
-        if (ghost) { ghost.remove(); ghost = null; }
-        draggingWrap = null;
-        dragKey = "";
-        overKey = "";
-        moved = false;
-        if (didMove && target && target.startsWith("zone:")) {
-          const c = getHomeHubCustom();
-          applyMobileHubAppZone(c, k, target.slice(5));
-          saveHomeHubCustom(c);
-          render();
-        } else if (didMove && target && target !== k) {
-          const ord = getAllHubTileDefs().map((x) => x.key);
-          const fi = ord.indexOf(k), ti = ord.indexOf(target);
-          if (fi >= 0 && ti >= 0) {
-            const [mItem] = ord.splice(fi, 1);
-            ord.splice(ti, 0, mItem);
+        const canceled = ev && (ev.type === "pointercancel" || ev.type === "lostpointercapture");
+        cleanupDrag();
+        try {
+          if (!canceled && didMove && target && target.startsWith("zone:")) {
             const c = getHomeHubCustom();
-            c.order = ord;
-            const targetWrapEl = grid.querySelector(`.m-hub-tile-wrap[data-m-hub-key="${target}"]`);
-            const targetZoneEl = targetWrapEl ? targetWrapEl.closest("[data-m-hub-drop-zone]") : null;
-            if (targetZoneEl && targetZoneEl.dataset.mHubDropZone) applyMobileHubAppZone(c, k, targetZoneEl.dataset.mHubDropZone);
+            applyMobileHubAppZone(c, k, target.slice(5));
             saveHomeHubCustom(c);
             render();
+          } else if (!canceled && didMove && target && target !== k) {
+            const ord = getAllHubTileDefs().map((x) => x.key);
+            const fi = ord.indexOf(k), ti = ord.indexOf(target);
+            if (fi >= 0 && ti >= 0) {
+              const [mItem] = ord.splice(fi, 1);
+              ord.splice(ti, 0, mItem);
+              const c = getHomeHubCustom();
+              c.order = ord;
+              const targetWrapEl = grid.querySelector(`.m-hub-tile-wrap[data-m-hub-key="${target}"]`);
+              const targetZoneEl = targetWrapEl ? targetWrapEl.closest("[data-m-hub-drop-zone]") : null;
+              if (targetZoneEl && targetZoneEl.dataset.mHubDropZone) applyMobileHubAppZone(c, k, targetZoneEl.dataset.mHubDropZone);
+              saveHomeHubCustom(c);
+              render();
+            }
+          } else if (!canceled && !didMove && k) {
+            openMobilePersonalizeSheet(k);
           }
-        } else if (!didMove && k) {
-          openMobilePersonalizeSheet(k);
+        } catch (err) {
+          toast((err && err.message) || "Move canceled — try again.", true);
+        } finally {
+          finishing = false;
         }
       };
       tile.addEventListener("pointerup", finish);
       tile.addEventListener("pointercancel", finish);
+      tile.addEventListener("lostpointercapture", finish);
     });
   }
 
@@ -19524,6 +19572,7 @@
   }
 
   function render() {
+    if (typeof window._llHubCleanupDrag === "function") window._llHubCleanupDrag();
     const root = document.getElementById("app");
     if (!root) return;
     if (state.screen === "auth") { root.innerHTML = renderAuthScreen(); bindAuthEvents(); return; }

@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.35",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.35 — Bundle Mobile PWA v8.2.33 (Home Screen Edit Mode Freeze Fixes)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.33`** paired with `Finance_manager v8.2.33`: eliminates stuck drag ghosts, frozen pointer capture, leaked long-press timers, and interrupted drag lockups in **Edit Home**.",
+        ],
+    },
+    {
         "version": "6.0.34",
         "date": "2026-12-25",
         "channel": "release",
