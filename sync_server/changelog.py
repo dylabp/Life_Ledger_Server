@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.37",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.37 — Bundle Mobile PWA v7.10.29 (Don't Count Rounds)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.29 paired with Finance_manager v7.10.29 (adds 'Don't count in stats' toggle on Disc Golf rounds, excluding skewed/bad imports from stats, PBs, leaderboards, and Social summaries).",
+        ],
+    },
+    {
         "version": "5.7.36",
         "date": "2026-12-25",
         "channel": "release",

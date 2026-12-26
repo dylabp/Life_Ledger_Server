@@ -118,7 +118,7 @@
     let birdies = 0;
 
     rounds.forEach((rd) => {
-      if (!rd) return;
+      if (!rd || Number(rd.exclude_from_stats || 0)) return;
       const rid = String(rd.id || "");
       const scList = Array.isArray(rd.scores) && rd.scores.length ? rd.scores : (scoresByRound.get(rid) || []);
       const me = scList.find((s) => s && (s.is_me === 1 || s.is_me === true || _norm(s.player_name) === "me" || _norm(s.player_name) === "you")) || scList[0] || null;

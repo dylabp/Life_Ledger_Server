@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.28";
+  const PWA_VERSION = "7.10.29";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -6258,6 +6258,10 @@
             <div class="m-field"><label>Course Par</label><input class="m-input" type="number" id="mdg-cpar-tot" value="${totPar}" /></div>
           `}
           ${formMode === "advanced" ? `<div class="m-field"><label>Notes</label><textarea class="m-textarea" id="mdg-notes" style="min-height:48px" placeholder="Disc highlights, wind notes…">${esc(meta.notes)}</textarea></div>` : ""}
+          <label class="m-toggle-row">
+            <input type="checkbox" id="mdg-exclude" ${existing && Number(existing.exclude_from_stats || 0) ? "checked" : ""} />
+            <span>🚫 Don't count in stats (bad or skewed import)</span>
+          </label>
           ${existing ? (() => {
             const Comm = window.LifeLedgerCommunity;
             const others = players.filter((p) => !p.is_me);
@@ -6418,6 +6422,7 @@
           weather: (meta.weather || "").trim(),
           wind: (meta.wind || "").trim(),
           notes: (meta.notes || "").trim(),
+          exclude_from_stats: (document.getElementById("mdg-exclude") && document.getElementById("mdg-exclude").checked) ? 1 : 0,
         };
         let rid;
         if (existing) {
@@ -11342,7 +11347,7 @@
       const norm = (x) => String(x || "").trim().toLowerCase();
       const cStats = (cName) => {
         const k = norm(cName);
-        const rds = rounds.filter((r) => norm(r.course_name || r.course) === k);
+        const rds = rounds.filter((r) => norm(r.course_name || r.course) === k && !Number(r.exclude_from_stats || 0));
         let bestDiff = null, bestSc = null, sumSc = 0, cnt = 0;
         rds.forEach((r) => {
           const scs = scoresFor(r.id);
@@ -11397,7 +11402,7 @@
       const norm = (x) => String(x || "").trim().toLowerCase();
       const pStats = (pName) => {
         const k = norm(pName);
-        const rds = rounds.filter((r) => scoresFor(r.id).some((sc) => norm(sc.player_name) === k));
+        const rds = rounds.filter((r) => !Number(r.exclude_from_stats || 0) && scoresFor(r.id).some((sc) => norm(sc.player_name) === k));
         let wins = 0, losses = 0, ties = 0, sumDiff = 0, cnt = 0;
         rds.forEach((r) => {
           const scs = scoresFor(r.id);
@@ -11509,7 +11514,9 @@
     }
 
     if (sub === "dg_pbs") {
-      const diffs = rounds.map((r) => {
+      const countedRounds = rounds.filter((r) => !Number(r.exclude_from_stats || 0));
+      const countedIds = new Set(countedRounds.map((r) => String(r.id)));
+      const diffs = countedRounds.map((r) => {
         const sc = scoresFor(r.id);
         const me = sc.find((s) => s.is_me) || sc[0];
         const tot = me ? Number(me.total_score || 0) : Number(r.score || r.total_score || 0);
@@ -11518,11 +11525,11 @@
       });
       const best = diffs.length ? Math.min(...diffs) : null;
       const avg = diffs.length ? (diffs.reduce((a, b) => a + b, 0) / diffs.length).toFixed(1) : "—";
-      const totBird = allScores.filter((s) => s.is_me).reduce((a, s) => a + Number(s.birdies || 0), 0);
-      const totAces = allScores.filter((s) => s.is_me).reduce((a, s) => a + Number(s.aces || 0), 0);
+      const totBird = allScores.filter((s) => s.is_me && countedIds.has(String(s.round_id))).reduce((a, s) => a + Number(s.birdies || 0), 0);
+      const totAces = allScores.filter((s) => s.is_me && countedIds.has(String(s.round_id))).reduce((a, s) => a + Number(s.aces || 0), 0);
       // Player leaderboard
       const pMap = {};
-      rounds.forEach((r) => {
+      countedRounds.forEach((r) => {
         const par = Number(r.course_par || r.par || 54);
         const scs = scoresFor(r.id);
         const winScore = scs.length ? Math.min(...scs.map((s) => Number(s.total_score || 999))) : 999;
@@ -11541,7 +11548,7 @@
       const leaders = Object.values(pMap).sort((a, b) => (a.sum / a.rounds) - (b.sum / b.rounds));
       // Course breakdown
       const cMap = {};
-      rounds.forEach((r) => {
+      countedRounds.forEach((r) => {
         const cn = r.course_name || r.course || "Course";
         const par = Number(r.course_par || r.par || 54);
         const scs = scoresFor(r.id);
@@ -11560,7 +11567,7 @@
             <div class="m-kpi"><div class="m-kpi-lbl">Best vs Par</div><div class="m-kpi-val m-pos">${best == null ? "—" : fmtPar(best)}</div></div>
             <div class="m-kpi"><div class="m-kpi-lbl">Avg vs Par</div><div class="m-kpi-val">${avg === "—" ? "—" : (Number(avg) > 0 ? "+" + avg : avg)}</div></div>
           </div>
-          <div class="m-muted" style="font-size:12px">${rounds.length} rounds • ${totBird} birdies • ${totAces} aces • ${courses.length} courses</div>
+          <div class="m-muted" style="font-size:12px">${countedRounds.length} rounds${rounds.length - countedRounds.length ? ` (${rounds.length - countedRounds.length} excluded)` : ""} • ${totBird} birdies • ${totAces} aces • ${courses.length} courses</div>
         </div>
         ${adv && dgCfg.show_leaderboard !== false && leaders.length ? `
           <div class="m-card">
@@ -11611,10 +11618,10 @@
                 </tbody>
               </table>
             </div>` : "";
-          return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:4px">
+          return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:4px${Number(r.exclude_from_stats || 0) ? ";opacity:0.62" : ""}">
             <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" data-dg-edit-round="${r.id}">
               <div class="m-row-main">
-                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}${_dgCountMissingTeeShots(r) ? ` <span class="m-pill amber" style="font-size:9px">⚠ ${_dgCountMissingTeeShots(r)} no tee dist</span>` : ""}</div>
+                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}${Number(r.exclude_from_stats || 0) ? ` <span class="m-pill amber" style="font-size:9px">🚫 Excluded</span>` : ""}${_dgCountMissingTeeShots(r) ? ` <span class="m-pill amber" style="font-size:9px">⚠ ${_dgCountMissingTeeShots(r)} no tee dist</span>` : ""}</div>
                 <div class="m-row-sub">${esc(r.date || "")} • ${r.holes_count || r.holes || 18}h${r.layout ? ` • ${esc(r.layout)}` : ""}${scs.length > 1 ? ` • ${scs.length} players` : ""}</div>
               </div>
               <strong class="m-num ${d <= 0 ? "m-pos" : "m-neg"}">${sc} (${fmtPar(d)})</strong>
