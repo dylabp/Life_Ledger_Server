@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.77",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.77 — Bundle Mobile PWA v8.2.75 (Clear All Notifications)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.75 paired with Desktop v8.2.75 (adds a prominent Clear All button, persistent clearing of server alerts across polls, and per-item remove buttons inside the mobile bell Notification Center).",
+        ],
+    },
+    {
         "version": "6.0.76",
         "date": "2026-12-26",
         "channel": "release",

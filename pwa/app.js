@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.74";
+  const PWA_VERSION = "8.2.75";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5949,6 +5949,33 @@
     });
     return out;
   }
+  function readClearedSrvKeys() {
+    try { const obj = JSON.parse(localStorage.getItem("ll_m_cleared_srv_keys") || "{}"); return (obj && typeof obj === "object" && !Array.isArray(obj)) ? obj : {}; } catch { return {}; }
+  }
+  function isSrvNotifCleared(n, clearedKeys) {
+    if (!n) return true;
+    const keys = clearedKeys || readClearedSrvKeys();
+    const maxCleared = Number(keys[srvNotifDedupKey(n)] || 0);
+    return maxCleared > 0 && Number(n.id || 0) <= maxCleared;
+  }
+  function markSrvNotifsClearedBatch(notifs) {
+    const arr = (Array.isArray(notifs) ? notifs : []).filter(Boolean);
+    if (!arr.length) return;
+    markSrvNotifsSeenBatch(arr);
+    const keys = readClearedSrvKeys();
+    let changed = false;
+    arr.forEach((n) => {
+      const k = srvNotifDedupKey(n);
+      const nid = Number(n.id || 0);
+      if (k && nid > Number(keys[k] || 0)) {
+        keys[k] = nid;
+        changed = true;
+      }
+    });
+    if (changed) {
+      try { localStorage.setItem("ll_m_cleared_srv_keys", JSON.stringify(keys)); } catch {}
+    }
+  }
   function dismissSrvNotif(notif) {
     if (!notif) return;
     const key = srvNotifDedupKey(notif);
@@ -5965,7 +5992,8 @@
     try {
       const res = await api("/sync/v1/notifications");
       const rawList = Array.isArray(res && res.notifications) ? res.notifications : [];
-      const list = dedupeSrvNotifications(rawList);
+      const clearedKeys = readClearedSrvKeys();
+      const list = dedupeSrvNotifications(rawList).filter((n) => !isSrvNotifCleared(n, clearedKeys));
       state.srvNotifications = list;
       const delivery = readPref("notif_delivery", "both");
       const minRank = notifSevRank(readPref("notif_min_sev", "info"));
@@ -6141,7 +6169,9 @@
     const localUnread = readNotifInbox().filter((x) => !x.read).length;
     const seenSrv = readSeenSrvNotifs();
     const seenKeys = readSeenSrvKeys();
-    const srvUnread = dedupeSrvNotifications(state.srvNotifications || []).filter((n) => !isSrvNotifSeen(n, seenSrv, seenKeys)).length;
+    const clearedKeys = readClearedSrvKeys();
+    const srvUnread = dedupeSrvNotifications(state.srvNotifications || [])
+      .filter((n) => !isSrvNotifCleared(n, clearedKeys) && !isSrvNotifSeen(n, seenSrv, seenKeys)).length;
     return localUnread + srvUnread;
   }
   function isNotifSnoozed(slot) {
@@ -6161,13 +6191,17 @@
   }
   function openMobileNotifCenter() {
     const inbox = readNotifInbox();
-    const srvList = dedupeSrvNotifications(state.srvNotifications || []).slice(0, 10);
+    const clearedKeys = readClearedSrvKeys();
+    const srvList = dedupeSrvNotifications(state.srvNotifications || [])
+      .filter((n) => !isSrvNotifCleared(n, clearedKeys))
+      .slice(0, 10);
+    const hasAny = inbox.length > 0 || srvList.length > 0;
     openSheet(`
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <h3 style="margin:0">🔔 Notification Center</h3>
-        <div style="display:flex;gap:6px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-nc-read-all">Mark Read</button>
-          <button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-nc-clear">Clear</button>
+          <button type="button" class="m-pill" style="border:1px solid var(--red,#ef4444);background:transparent;color:var(--red,#ef4444);cursor:pointer;${hasAny ? "" : "opacity:.45"}" id="btn-nc-clear" ${hasAny ? "" : "disabled"}>🗑 Clear All</button>
         </div>
       </div>
       <div class="m-btn-row" style="margin:6px 0">
@@ -6175,11 +6209,12 @@
         <button type="button" class="m-btn sm" data-nc-snooze-all="60">💤 Snooze 1h</button>
         <button type="button" class="m-btn sm" data-nc-open-set="1">⚙ Settings</button>
       </div>
-      ${srvList.length ? `<div class="m-an-subhdr">Server &amp; Security Alerts</div>${srvList.map((n) => `
+      ${srvList.length ? `<div class="m-an-subhdr">Server &amp; Security Alerts (${srvList.length})</div>${srvList.map((n) => `
         <div class="m-row" style="flex-direction:column;align-items:flex-start;gap:4px">
           <div style="display:flex;justify-content:space-between;width:100%;gap:6px;align-items:center">
-            <strong style="font-size:13px">${esc(n.title)}</strong>
+            <strong style="font-size:13px;flex:1;min-width:0">${esc(n.title)}</strong>
             <span class="m-pill ${(n.severity === "critical" || n.severity === "security") ? "red" : n.severity === "warn" ? "amber" : "blue"}">${esc(n.severity || "info")}</span>
+            <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 7px;font-size:11px;flex-shrink:0" data-nc-del-srv="${esc(String(n.id))}" aria-label="Clear alert">×</button>
           </div>
           <div class="m-row-sub">${esc(n.message)}</div>
         </div>`).join("")}` : ""}
@@ -6187,9 +6222,10 @@
       <div style="max-height:46dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
         ${inbox.length ? inbox.map((it) => `
           <div class="m-card" style="padding:10px;gap:5px;border-left:3px solid ${it.read ? "var(--border-subtle)" : it.severity === "critical" ? "var(--red)" : "var(--blue)"}">
-            <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">
-              <strong style="font-size:13px">${esc(it.title)}</strong>
-              <span class="m-muted" style="font-size:10.5px">${esc((it.ts || "").slice(11, 16))}</span>
+            <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+              <strong style="font-size:13px;flex:1;min-width:0">${esc(it.title)}</strong>
+              <span class="m-muted" style="font-size:10.5px;flex-shrink:0">${esc((it.ts || "").slice(11, 16))}</span>
+              <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 7px;font-size:11px;flex-shrink:0" data-nc-del-local="${esc(String(it.id))}" aria-label="Remove notification">×</button>
             </div>
             <div class="m-row-sub">${esc(it.body)}</div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px">
@@ -6211,18 +6247,41 @@
       openMobileNotifCenter();
       render();
     };
-    document.getElementById("btn-nc-clear").onclick = () => {
+    const clearBtn = document.getElementById("btn-nc-clear");
+    if (clearBtn) clearBtn.onclick = () => {
       saveNotifInbox([]);
-      markSrvNotifsSeenBatch(state.srvNotifications || []);
+      markSrvNotifsClearedBatch(state.srvNotifications || []);
       if (state.auth && state.auth.token && navigator.onLine) {
         api("/sync/v1/notifications/clear-easter-egg", { method: "POST", body: "{}" }).catch(() => {});
       }
       state.srvNotifBanner = null;
       state.srvNotifications = [];
-      toast("Cleared alert history.");
+      toast("Cleared all notifications.");
       openMobileNotifCenter();
       render();
     };
+    document.querySelectorAll("[data-nc-del-srv]").forEach((b) => b.onclick = () => {
+      const targetId = String(b.dataset.ncDelSrv || "");
+      const hit = (state.srvNotifications || []).find((n) => String(n.id) === targetId);
+      if (hit) {
+        markSrvNotifsClearedBatch([hit]);
+        if (String(hit.category || "") === "easter_egg" && state.auth && state.auth.token && navigator.onLine) {
+          api("/sync/v1/notifications/clear-easter-egg", { method: "POST", body: "{}" }).catch(() => {});
+        }
+        if (state.srvNotifBanner && srvNotifDedupKey(state.srvNotifBanner) === srvNotifDedupKey(hit)) {
+          state.srvNotifBanner = null;
+        }
+        state.srvNotifications = (state.srvNotifications || []).filter((n) => srvNotifDedupKey(n) !== srvNotifDedupKey(hit));
+      }
+      openMobileNotifCenter();
+      render();
+    });
+    document.querySelectorAll("[data-nc-del-local]").forEach((b) => b.onclick = () => {
+      const targetId = String(b.dataset.ncDelLocal || "");
+      saveNotifInbox(readNotifInbox().filter((it) => String(it.id) !== targetId));
+      openMobileNotifCenter();
+      render();
+    });
     document.getElementById("btn-nc-test").onclick = () => { sendMobileNotification("LifeLedger Test Alert", "Notification Center & alerts are working! 🎉", { force: true, category: "test", nav: "checkin" }); openMobileNotifCenter(); };
     document.querySelectorAll("[data-nc-snooze-all]").forEach((b) => b.onclick = () => { snoozeNotifSlot("global", Number(b.dataset.ncSnoozeAll || 60)); closeSheet(); });
     document.querySelectorAll("[data-nc-snooze]").forEach((b) => b.onclick = () => { const [sl, m] = b.dataset.ncSnooze.split("|"); snoozeNotifSlot(sl, Number(m || 60)); });
