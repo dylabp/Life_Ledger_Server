@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.64",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.64 — Bundle Mobile PWA v8.2.61 (Clean Classic Sidebar)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.61`** paired with `Finance_manager v8.2.61` (hides redundant Home Apps button from classic sidebar-only mode).",
+        ],
+    },
+    {
         "version": "6.0.63",
         "date": "2026-12-26",
         "channel": "release",
