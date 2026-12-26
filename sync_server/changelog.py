@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.50",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.50 — Bundle Mobile PWA v8.2.47 (Paired with Desktop Import & Theme Toggle Fix)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.47`** paired with `Finance_manager v8.2.47` (fixes Desktop Simple Home `⇪ Import` navigation and Light/Dark toggle normalization for `obsidian` → `dark`).",
+        ],
+    },
+    {
         "version": "6.0.49",
         "date": "2026-12-26",
         "channel": "release",
