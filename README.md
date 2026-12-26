@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v5.7.57`)
+# LifeLedger Sync Server (`v5.7.58`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v5.7.57` *(bundles Mobile PWA `v7.10.49` at `/m/`)*  
-**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v7.10.49`)
+**Current Version:** `v5.7.58` *(bundles Mobile PWA `v7.10.50` at `/m/`)*  
+**Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v7.10.50`)
 
 ---
 
@@ -91,7 +91,7 @@
 
 ## Recent Releases
 
-- **`v5.7.57` (Current)** — Bundled Mobile PWA **`v7.10.49`** paired with Desktop universal **Simple / Basic / Advanced / Analyst** mode system across Home Apps, all 32 layouts, and every page.
+- **`v5.7.58` (Current)** — Added native **Server AppImages (Ubuntu & CachyOS/Arch)**, **`.deb`**, **`.pkg.tar.zst`**, and **Windows `LifeLedger-Server-Setup.exe`** to GitHub Releases, plus bundled Mobile PWA **`v7.10.50`**.
 - **`v5.7.15`** — **Privacy & Sign-Up Visibility** section header in Admin Console and bundled Mobile PWA **`v7.10.7`** (dedicated Privacy section & Privacy Center).
 - **`v5.7.14`** — Distinct sky-blue server-rack icon suite (`electron/icon.*`, `web/server-icon.svg`) & bundled Mobile PWA **`v7.10.6`** (dynamic icons & Theme Sync).
 - **`v5.7.12`–`v5.7.13`** — Built-in **Bug Reports** tab & API (disabled by default; sends admin push alert on submission) & bundled Mobile PWA **`v7.10.4`–`v7.10.5`**.

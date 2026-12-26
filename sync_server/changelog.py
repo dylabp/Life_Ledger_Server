@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.58",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v5.7.58 — Add Server Linux AppImages (Ubuntu & CachyOS/Arch), .deb, .pkg.tar.zst & Windows Setup EXE",
+        "highlights": [
+            "**Full Native Server Releases (`installers/`, `.github/workflows/build-release.yml`):** Added automated GitHub Actions builds for **`LifeLedger-Server-Ubuntu-x86_64.AppImage`**, **`LifeLedger-Server-CachyOS-Arch-x86_64.AppImage`**, **`LifeLedger-Server-Ubuntu-amd64.deb`**, **`LifeLedger-Server-CachyOS-Arch-x86_64.pkg.tar.zst`**, and **`LifeLedger-Server-Setup.exe`** (Windows NSIS installer with bundled Electron runtime), alongside the portable ZIP, Linux tarball, Windows ZIP, and Docker image.",
+            "**Persistent Data Outside AppImage:** `AppRun` stores server data cleanly under `~/.local/share/lifeledger-server/data` via `SYNC_SERVER_DATA_DIR`, and `LifeLedger-Server.nsi` preserves `data/` and `.env` across upgrades and uninstall.",
+            "**Bundled Mobile PWA v7.10.50.**",
+        ],
+    },
+    {
         "version": "5.7.57",
         "date": "2026-12-25",
         "channel": "release",

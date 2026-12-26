@@ -31,7 +31,7 @@ jobs:
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME#v}"
           else
-            VER=$(python3 -c 'import re, pathlib; m = re.search(r"SERVER_VERSION\s*=\s*\"([^\"]+)\"", pathlib.Path("sync_server/db.py").read_text()); print(m.group(1) if m else "2.6.0")')
+            VER=$(python3 -c 'import re, pathlib; m = re.search(r"SERVER_VERSION\s*=\s*\"([^\"]+)\"", pathlib.Path("sync_server/db.py").read_text()); print(m.group(1) if m else "5.7.0")')
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "Building LifeLedger Sync Server packages for v$VER"
@@ -55,6 +55,75 @@ jobs:
         with:
           name: server-packages
           path: dist/*
+
+  build-linux-installers:
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Linux packaging deps & download Electron runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fuse libfuse2 squashfs-tools curl unzip zstd dpkg-dev
+          ELECTRON_VER="v34.3.0"
+          curl -fSL -o /tmp/electron.zip "https://github.com/electron/electron/releases/download/${ELECTRON_VER}/electron-${ELECTRON_VER}-linux-x64.zip"
+          mkdir -p /tmp/electron-dist
+          unzip -q /tmp/electron.zip -d /tmp/electron-dist
+          curl -fSL -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x /tmp/appimagetool
+      - name: Build AppImage, .deb & Arch/CachyOS package
+        run: |
+          chmod +x installers/build_appimage.sh installers/build_deb.sh installers/build_arch_pkg.sh
+          ELECTRON_DIST_DIR=/tmp/electron-dist APPIMAGETOOL=/tmp/appimagetool APPIMAGE_EXTRACT_AND_RUN=1 OUT_APPIMAGE="$PWD/dist/LifeLedger-Server-Ubuntu-x86_64.AppImage" ./installers/build_appimage.sh
+          cp dist/LifeLedger-Server-Ubuntu-x86_64.AppImage dist/LifeLedger-Server-CachyOS-Arch-x86_64.AppImage
+          ./installers/build_deb.sh
+          ./installers/build_arch_pkg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-linux-installers
+          path: |
+            dist/LifeLedger-Server-Ubuntu-x86_64.AppImage
+            dist/LifeLedger-Server-Ubuntu-amd64.deb
+            dist/LifeLedger-Server-CachyOS-Arch-x86_64.AppImage
+            dist/LifeLedger-Server-CachyOS-Arch-x86_64.pkg.tar.zst
+
+  build-windows-installer:
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NSIS
+        run: choco install nsis -y
+      - name: Download Electron Windows runtime
+        shell: pwsh
+        run: |
+          $ver = "v34.3.0"
+          $zip = "$env:TEMP\electron-win.zip"
+          Invoke-WebRequest -Uri "https://github.com/electron/electron/releases/download/$ver/electron-$ver-win32-x64.zip" -OutFile $zip
+          New-Item -ItemType Directory -Force -Path electron-runtime | Out-Null
+          Expand-Archive -Path $zip -DestinationPath electron-runtime -Force
+      - name: Build LifeLedger-Server-Setup.exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $ref = "${{ github.ref_name }}"
+          if ($ref -match "^v(.+)$") {
+            $ver = $Matches[1]
+          } else {
+            $line = Select-String -Path "sync_server\db.py" -Pattern '^SERVER_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
+            $ver = if ($line) { $line.Matches[0].Groups[1].Value } else { "5.7.0" }
+          }
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) { $makensis = "C:\Program Files (x86)\NSIS\makensis.exe" }
+          & $makensis "/DAPP_VERSION=$ver" "/DHAS_ELECTRON_RUNTIME=1" "installers\LifeLedger-Server.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-windows-installer
+          path: dist/LifeLedger-Server-Setup.exe
 
   build-docker:
     runs-on: ubuntu-latest
@@ -89,14 +158,14 @@ jobs:
 
   publish-release:
     runs-on: ubuntu-latest
-    needs: build-packages
+    needs: [build-packages, build-linux-installers, build-windows-installer]
     if: always() && needs.build-packages.result == 'success'
     steps:
       - name: Download package artifacts
         uses: actions/download-artifact@v4
         with:
-          name: server-packages
-          path: dist
+          path: release-assets
+          merge-multiple: true
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -104,7 +173,13 @@ jobs:
           tag_name: v${{ needs.build-packages.outputs.version }}
           name: LifeLedger Sync Server v${{ needs.build-packages.outputs.version }}
           generate_release_notes: true
+          fail_on_unmatched_files: false
           files: |
-            dist/lifeledger-server-portable.zip
-            dist/lifeledger-server-linux.tar.gz
-            dist/lifeledger-server-windows.zip
+            release-assets/lifeledger-server-portable.zip
+            release-assets/lifeledger-server-linux.tar.gz
+            release-assets/lifeledger-server-windows.zip
+            release-assets/LifeLedger-Server-Ubuntu-x86_64.AppImage
+            release-assets/LifeLedger-Server-Ubuntu-amd64.deb
+            release-assets/LifeLedger-Server-CachyOS-Arch-x86_64.AppImage
+            release-assets/LifeLedger-Server-CachyOS-Arch-x86_64.pkg.tar.zst
+            release-assets/LifeLedger-Server-Setup.exe
