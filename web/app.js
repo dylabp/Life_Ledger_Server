@@ -2072,7 +2072,14 @@
     }
     list.innerHTML = rows.map((entry) => {
       const badgeCls = entry.channel === "release" ? "badge-green" : "badge-blue";
-      const items = (entry.highlights || []).map((h) => "<li>" + esc(h) + "</li>").join("");
+      const items = (entry.highlights || []).map((h) => {
+        const clean = String(h || "").replace(/\*\*/g, "").replace(/`/g, "").trim();
+        const ci = clean.indexOf(":");
+        if (ci > 2 && ci <= 64 && !clean.slice(0, ci).includes("http")) {
+          return "<li><strong>" + esc(clean.slice(0, ci + 1)) + "</strong>" + esc(clean.slice(ci + 1)) + "</li>";
+        }
+        return "<li>" + esc(clean) + "</li>";
+      }).join("");
       return '<div class="cl-entry">' +
         '<div class="cl-head">' +
           '<div class="cl-title">' + esc(entry.title || ("v" + entry.version)) + '</div>' +
@@ -2093,7 +2100,7 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "6.0.64",
+      serverVersion: h.version || "6.0.65",
       pwaVersion: h.pwa_version || "8.0.0",
       search: state.aboutSearch || "",
     });
@@ -2427,7 +2434,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v6.0.64</strong>
+      <strong>Welcome to LifeLedger Sync Server v6.0.65</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>

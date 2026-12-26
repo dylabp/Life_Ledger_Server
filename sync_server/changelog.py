@@ -4,12 +4,22 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.65",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.65 — Cleaner, Easier-to-Read Changelog",
+        "highlights": [
+            "Removed raw formatting noise: Stripped markdown asterisks, backticks, and file-path dumps across all 191 server changelog entries.",
+            "Better readability: Server Admin Panel changelog bullets now bold each short heading cleanly and match Desktop v8.2.62.",
+        ],
+    },
+    {
         "version": "6.0.64",
         "date": "2026-12-26",
         "channel": "release",
         "title": "Release v6.0.64 — Bundle Mobile PWA v8.2.61 (Clean Classic Sidebar)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.61`** paired with `Finance_manager v8.2.61` (hides redundant Home Apps button from classic sidebar-only mode).",
+            "Bundled Mobile PWA v8.2.61 paired with Finance_manager v8.2.61 (hides redundant Home Apps button from classic sidebar-only mode).",
         ],
     },
     {
@@ -18,7 +28,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.63 — Bundle Mobile PWA v8.2.60 (Auto-Recognize Spark / OnePay Deposits)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.60`** paired with `Finance_manager v8.2.60` (auto-recognizes incoming Spark, OnePay, direct deposit & enabled gig payouts on Desktop and Mobile).",
+            "Bundled Mobile PWA v8.2.60 paired with Finance_manager v8.2.60 (auto-recognizes incoming Spark, OnePay, direct deposit & enabled gig payouts on Desktop and Mobile).",
         ],
     },
     {
@@ -27,7 +37,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.62 — Bundle Mobile PWA v8.2.59 (My Day Auto-Detects Paid Plaid Bills)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.59`** paired with `Finance_manager v8.2.59` (My Day recognizes loans/bills already paid via Plaid and blocks duplicate manual transactions).",
+            "Bundled Mobile PWA v8.2.59 paired with Finance_manager v8.2.59 (My Day recognizes loans/bills already paid via Plaid and blocks duplicate manual transactions).",
         ],
     },
     {
@@ -36,7 +46,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.61 — Bundle Mobile PWA v8.2.58 (Early Bill Payments & Anchored Due Dates)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.58`** paired with `Finance_manager v8.2.58` (recognizes early bill/car payments without shifting anchored due dates and prompts to set missing due dates).",
+            "Bundled Mobile PWA v8.2.58 paired with Finance_manager v8.2.58 (recognizes early bill/car payments without shifting anchored due dates and prompts to set missing due dates).",
         ],
     },
     {
@@ -45,7 +55,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.60 — Bundle Mobile PWA v8.2.57 (Transaction-Backed Balance History Charts)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.57`** paired with `Finance_manager v8.2.57` (fixes blank desktop Balance History chart and backfills Desktop + Mobile account history graphs from transactions and current balance).",
+            "Bundled Mobile PWA v8.2.57 paired with Finance_manager v8.2.57 (fixes blank desktop Balance History chart and backfills Desktop + Mobile account history graphs from transactions and current balance).",
         ],
     },
     {
@@ -54,7 +64,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.59 — Bundle Mobile PWA v8.2.56 (Paired with Non-Fullscreen Desktop Scaling Fix)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.56`** paired with `Finance_manager v8.2.56` (responsive Accounts & Debts cards, wrapping topbar/card headers, Simple Mode button sizing fix, and narrow-desktop grid breakpoints).",
+            "Bundled Mobile PWA v8.2.56 paired with Finance_manager v8.2.56 (responsive Accounts & Debts cards, wrapping topbar/card headers, Simple Mode button sizing fix, and narrow-desktop grid breakpoints).",
         ],
     },
     {
@@ -63,7 +73,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.58 — Bundle Mobile PWA v8.2.55 (Auto-Clean Bank/OFX/Plaid Names)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.55`** paired with `Finance_manager v8.2.55` (auto-clean verbose OFX/bank/Plaid names ON by default, strips bare `Withdrawal`/action prefixes, adds auto lenders, and fixes Subscriptions card overflow).",
+            "Bundled Mobile PWA v8.2.55 paired with Finance_manager v8.2.55 (auto-clean verbose OFX/bank/Plaid names ON by default, strips bare Withdrawal/action prefixes, adds auto lenders, and fixes Subscriptions card overflow).",
         ],
     },
     {
@@ -72,7 +82,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.57 — Bundle Mobile PWA v8.2.54 (Paired with Customizable Desktop Graphs)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.54`** paired with `Finance_manager v8.2.54` (reconstructed timeframe-responsive finance charts, multi-series overlays, and per-chart field/style customization).",
+            "Bundled Mobile PWA v8.2.54 paired with Finance_manager v8.2.54 (reconstructed timeframe-responsive finance charts, multi-series overlays, and per-chart field/style customization).",
         ],
     },
     {
@@ -81,7 +91,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.56 — Bundle Mobile PWA v8.2.53 (Extra-Hole 21H+ Layout Separation)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.53`** paired with `Finance_manager v8.2.53` (keeps extra-hole 21H+ & non-18 layouts separate from standard 18-hole hole stats, averages, and Social course bests).",
+            "Bundled Mobile PWA v8.2.53 paired with Finance_manager v8.2.53 (keeps extra-hole 21H+ & non-18 layouts separate from standard 18-hole hole stats, averages, and Social course bests).",
         ],
     },
     {
@@ -90,8 +100,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.55 — Canonical Starter Course Dedup (+ PWA v8.2.52)",
         "highlights": [
-            "**Starter Community Course Dedup (`sync_server/starter_courses.py`):** `seed_starter_community_courses()` now checks normalized suffix-stripped course names before inserting so starter courses never duplicate existing friend-shared courses (e.g. `Jackson Park DGC` vs `Jackson Park`).",
-            "Bundled **Mobile PWA `v8.2.52`** paired with `Finance_manager v8.2.52` (auto-merges duplicate starter & user courses while preserving user-mapped GPS pins).",
+            "Starter Community Course Dedup: seed_starter_community_courses now checks normalized suffix-stripped course names before inserting so starter courses never duplicate existing friend-shared courses (e.g. Jackson Park DGC vs Jackson Park).",
+            "Bundled Mobile PWA v8.2.52 paired with Finance_manager v8.2.52 (auto-merges duplicate starter & user courses while preserving user-mapped GPS pins).",
         ],
     },
     {
@@ -100,7 +110,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.54 — Bundle Mobile PWA v8.2.51 (Unified Leaderboard Name Merging)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.51`** paired with `Finance_manager v8.2.51` (merges `You` + your real name and case/space variants into single rows on Player & Team Leaderboards).",
+            "Bundled Mobile PWA v8.2.51 paired with Finance_manager v8.2.51 (merges You + your real name and case/space variants into single rows on Player & Team Leaderboards).",
         ],
     },
     {
@@ -109,8 +119,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.53 — Social Hub My Profile & Compare (+ is_self flag, PWA v8.2.50)",
         "highlights": [
-            "**Added `is_self` & `user_id` Flags (`sync_server/db.py`, `sync_server/app.py`):** `/sync/v1/community/members` now flags your own profile with `is_self: true`, and `/sync/v1/community/status` returns `user_id` so Desktop & Mobile always separate **My Profile** from followable players.",
-            "Bundled **Mobile PWA `v8.2.50`** paired with `Finance_manager v8.2.50` (My Profile tab, advanced Players filters, Compare view, and no Follow button on self/unclaimed placeholders).",
+            "Added is_self & user_id Flags: /sync/v1/community/members now flags your own profile with is_self: true, and /sync/v1/community/status returns user_id so Desktop & Mobile always separate My Profile from followable players.",
+            "Bundled Mobile PWA v8.2.50 paired with Finance_manager v8.2.50 (My Profile tab, advanced Players filters, Compare view, and no Follow button on self/unclaimed placeholders).",
         ],
     },
     {
@@ -119,9 +129,9 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.52 — Unclaimed Placeholder Players & Admin Claim/Link Panel (+ PWA v8.2.49)",
         "highlights": [
-            "**Unclaimed Placeholder (`👻`) Players (`sync_server/db.py`, `sync_server/app.py`):** Added isolated `dummy_players` and `dummy_round_tags` tables (strictly separate from `users` — zero login, session, or E2EE key surface). Clients can auto-match or create placeholders via `POST /sync/v1/community/dummy-players/ensure`, compare stats immediately via `/sync/v1/community/members` (negative synthetic IDs), and queue round tags until claimed.",
-            "**Admin Panel → Unclaimed Players Tab (`web/index.html`, `web/app.js`):** New tab for admins/staff to pre-create placeholders, **Link** any unclaimed placeholder to a real signed-up user (automatically migrating queued round tags into their Approvals inbox), **Unlink**, **Merge**, **Edit/Rename**, or **Delete** placeholders (strictly `0` inline `style=` attributes).",
-            "Bundled **Mobile PWA `v8.2.49`** paired with `Finance_manager v8.2.49` (automated social linking, claimed-placeholder auto-upgrades, and auto-scramble conversion).",
+            "Unclaimed Placeholder (👻) Players: Added isolated dummy_players and dummy_round_tags tables (strictly separate from users — zero login, session, or E2EE key surface). Clients can auto-match or create placeholders via POST /sync/v1/community/dummy-players/ensure, compare stats immediately via /sync/v1/community/members (negative synthetic IDs), and queue round tags until claimed.",
+            "Admin Panel → Unclaimed Players Tab: New tab for admins/staff to pre-create placeholders, Link any unclaimed placeholder to a real signed-up user (automatically migrating queued round tags into their Approvals inbox), Unlink, Merge, Edit/Rename, or Delete placeholders (strictly 0 inline style= attributes).",
+            "Bundled Mobile PWA v8.2.49 paired with Finance_manager v8.2.49 (automated social linking, claimed-placeholder auto-upgrades, and auto-scramble conversion).",
         ],
     },
     {
@@ -130,7 +140,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.51 — Bundle Mobile PWA v8.2.48 (People Deduplication & Merge)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.48`** paired with `Finance_manager v8.2.48`: canonical People deduplication, scramble team splitting, alias/You folding, one-tap Cleanup & Merge on Mobile, and duplicate prevention across Desktop & Backend.",
+            "Bundled Mobile PWA v8.2.48 paired with Finance_manager v8.2.48: canonical People deduplication, scramble team splitting, alias/You folding, one-tap Cleanup & Merge on Mobile, and duplicate prevention across Desktop & Backend.",
         ],
     },
     {
@@ -139,7 +149,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.50 — Bundle Mobile PWA v8.2.47 (Paired with Desktop Import & Theme Toggle Fix)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.47`** paired with `Finance_manager v8.2.47` (fixes Desktop Simple Home `⇪ Import` navigation and Light/Dark toggle normalization for `obsidian` → `dark`).",
+            "Bundled Mobile PWA v8.2.47 paired with Finance_manager v8.2.47 (fixes Desktop Simple Home ⇪ Import navigation and Light/Dark toggle normalization for obsidian → dark).",
         ],
     },
     {
@@ -148,7 +158,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.49 — Bundle Mobile PWA v8.2.46 (Paired with Desktop Startup Hotfix)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.46`** paired with `Finance_manager v8.2.46` hotfix (fixes missing `import threading` in Desktop `backend/server.py`).",
+            "Bundled Mobile PWA v8.2.46 paired with Finance_manager v8.2.46 hotfix (fixes missing import threading in Desktop backend/server.py).",
         ],
     },
     {
@@ -157,7 +167,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.48 — Bundle Mobile PWA v8.2.45 (iOS-Safe Offline Backups & Risk Notice)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.45`** paired with `Finance_manager v8.2.45`: defers offline backups off UI, adds iOS storage quota pre-checks (ring of 2 on iOS), and pushes clear data-risk notices if storage is tight or running in a non-standalone Safari tab.",
+            "Bundled Mobile PWA v8.2.45 paired with Finance_manager v8.2.45: defers offline backups off UI, adds iOS storage quota pre-checks (ring of 2 on iOS), and pushes clear data-risk notices if storage is tight or running in a non-standalone Safari tab.",
         ],
     },
     {
@@ -166,7 +176,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.47 — Bundle Mobile PWA v8.2.44 (Auto Offline Backups)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.44`** paired with `Finance_manager v8.2.44`: encrypted automatic offline backups in IndexedDB (last 5, every 24h, ON by default) with a one-time upgrade notice.",
+            "Bundled Mobile PWA v8.2.44 paired with Finance_manager v8.2.44: encrypted automatic offline backups in IndexedDB (last 5, every 24h, ON by default) with a one-time upgrade notice.",
         ],
     },
     {
@@ -175,7 +185,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.46 — Bundle Mobile PWA v8.2.43 (Universal Quick Add)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.43`** paired with `Finance_manager v8.2.43`: expands Quick Add to cover enabled modules while automatically omitting disabled tabs.",
+            "Bundled Mobile PWA v8.2.43 paired with Finance_manager v8.2.43: expands Quick Add to cover enabled modules while automatically omitting disabled tabs.",
         ],
     },
     {
@@ -184,8 +194,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.45 — Optional Server-Only Full Git Repository Archive (OFF by Default)",
         "highlights": [
-            "**Server-Only Full Git Repo Archiving (`sync_server/repo_archive.py`):** Optional admin/dev feature (**OFF by default**) that creates complete portable `.bundle` archives (all commits, branches & tags) of **Server (`Life_Ledger_Server`)**, **App (`Finance_manager`)**, or **Both** strictly inside `DATA_DIR/repo_archives/` so history survives if GitHub ever disappears. Never ships in client app downloads.",
-            "**Integrated into Database Analytics (`sync_server/db.py`, `web/index.html`, `web/app.js`):** Added `repo_archives` metadata to `/sync/v1/admin/database` and a **Full Git Repository Archives** card inside **Database** with **Archive Now**, **Verify**, **Download**, **Delete**, repository target selector, and retention pruning (zero inline `style=`).",
+            "Server-Only Full Git Repo Archiving: Optional admin/dev feature (OFF by default) that creates complete portable.bundle archives (all commits, branches & tags) of Server (Life_Ledger_Server), App (Finance_manager), or Both strictly inside DATA_DIR/repo_archives/ so history survives if GitHub ever disappears. Never ships in client app downloads.",
+            "Integrated into Database Analytics: Added repo_archives metadata to /sync/v1/admin/database and a Full Git Repository Archives card inside Database with Archive Now, Verify, Download, Delete, repository target selector, and retention pruning (zero inline style=).",
         ],
     },
     {
@@ -194,7 +204,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.44 — Bundle Mobile PWA v8.2.42 (Dev Integration Simulator Lab)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.42`** (`32` assets incl. `dev_sims.js`) paired with `Finance_manager v8.2.42`: adds the 10-test **Integration Simulator & Verification Lab** to Developer Mode on both Desktop and Mobile.",
+            "Bundled Mobile PWA v8.2.42 (32 assets incl. dev_sims.js) paired with Finance_manager v8.2.42: adds the 10-test Integration Simulator & Verification Lab to Developer Mode on both Desktop and Mobile.",
         ],
     },
     {
@@ -203,8 +213,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.43 — Plaid Investments Relay Endpoints & Mobile PWA v8.2.41",
         "highlights": [
-            "**Plaid Proxy Investments Support (`sync_server/plaid_proxy.py`):** Whitelisted `/investments/holdings/get`, `/investments/transactions/get`, and `/accounts/balance/get` (with sanitized `start_date`, `end_date`, and `options` forwarding) so Robinhood, Fidelity, Vanguard, Schwab, IRAs, and 401(k)s work cleanly over the zero-storage stateless Plaid relay.",
-            "Bundled **Mobile PWA `v8.2.41`** paired with `Finance_manager v8.2.41`.",
+            "Plaid Proxy Investments Support: Whitelisted /investments/holdings/get, /investments/transactions/get, and /accounts/balance/get (with sanitized start_date, end_date, and options forwarding) so Robinhood, Fidelity, Vanguard, Schwab, IRAs, and 401(k)s work cleanly over the zero-storage stateless Plaid relay.",
+            "Bundled Mobile PWA v8.2.41 paired with Finance_manager v8.2.41.",
         ],
     },
     {
@@ -213,7 +223,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.42 — Bundle Mobile PWA v8.2.40 (Minimal-First Defaults)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.40`** paired with `Finance_manager v8.2.40`: starts fresh accounts minimal (core basics only) and auto-disables unused non-essential tabs on existing accounts with zero data loss, plus adds a **`🌱 Minimal`** preset.",
+            "Bundled Mobile PWA v8.2.40 paired with Finance_manager v8.2.40: starts fresh accounts minimal (core basics only) and auto-disables unused non-essential tabs on existing accounts with zero data loss, plus adds a 🌱 Minimal preset.",
         ],
     },
     {
@@ -222,7 +232,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.41 — Bundle Mobile PWA v8.2.39 (Collab Rooms Auth Fix)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.39`** paired with `Finance_manager v8.2.39`: fixes the false sign-in prompt in Mobile Disc Golf Collab Rooms (`state.auth.token`).",
+            "Bundled Mobile PWA v8.2.39 paired with Finance_manager v8.2.39: fixes the false sign-in prompt in Mobile Disc Golf Collab Rooms (state.auth.token).",
         ],
     },
     {
@@ -231,8 +241,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.40 — Disc Golf Collaboration Rooms API & Mobile PWA v8.2.38",
         "highlights": [
-            "**Collab Rooms Backend (`sync_server/db.py`, `sync_server/app.py`):** Added `dg_collab_rooms` & `dg_collab_room_members` SQLite tables and `/sync/v1/dg-rooms` endpoints (`list`, `create`, `get`, `join`, `join-by-code`, `decline`, `ready`, `invite`, `settings`, `start`, `score`, `finalize`, `claim`, `cancel`). Auto-completes when every joined player finishes, builds a canonical shared round snapshot, and enforces owner-only `track_others_mode` (**OFF by default always**) with hole-by-hole discrepancy comparison.",
-            "Bundled **Mobile PWA `v8.2.38`** paired with `Finance_manager v8.2.38`.",
+            "Collab Rooms Backend: Added dg_collab_rooms & dg_collab_room_members SQLite tables and /sync/v1/dg-rooms endpoints (list, create, get, join, join-by-code, decline, ready, invite, settings, start, score, finalize, claim, cancel). Auto-completes when every joined player finishes, builds a canonical shared round snapshot, and enforces owner-only track_others_mode (OFF by default always) with hole-by-hole discrepancy comparison.",
+            "Bundled Mobile PWA v8.2.38 paired with Finance_manager v8.2.38.",
         ],
     },
     {
@@ -241,8 +251,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.39 — Strip Partial Disc Golf Rounds Server-Side & Bundle Mobile PWA v8.2.37",
         "highlights": [
-            "**Server-Side Partial Round Stripping (`sync_server/db.py`):** `_serialize_community_row`, `update_community_profile`, and `build_community_feed` now automatically strip any `is_partial`, `exclude_from_stats`, or `0 < played_holes < holes_count` rounds so incomplete rounds never pollute Social Feed, Member Profiles, or older cached payloads.",
-            "Bundled **Mobile PWA `v8.2.37`** paired with `Finance_manager v8.2.37`.",
+            "Server-Side Partial Round Stripping: _serialize_community_row, update_community_profile, and build_community_feed now automatically strip any is_partial, exclude_from_stats, or 0 < played_holes < holes_count rounds so incomplete rounds never pollute Social Feed, Member Profiles, or older cached payloads.",
+            "Bundled Mobile PWA v8.2.37 paired with Finance_manager v8.2.37.",
         ],
     },
     {
@@ -251,7 +261,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.38 — Bundle Mobile PWA v8.2.36 (Show All Rounds & Partial Filter)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.36`** paired with `Finance_manager v8.2.36`: removes the 30-round display cap on Mobile, adds **`⚠ Partial`** / **`🚫 Excluded`** filter chips, and labels partial rounds honestly across Rounds & Social Hub.",
+            "Bundled Mobile PWA v8.2.36 paired with Finance_manager v8.2.36: removes the 30-round display cap on Mobile, adds ⚠ Partial / 🚫 Excluded filter chips, and labels partial rounds honestly across Rounds & Social Hub.",
         ],
     },
     {
@@ -260,7 +270,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.37 — Bundle Mobile PWA v8.2.35 (Honest Solo Best/Avg Comparison Math)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.35`** paired with `Finance_manager v8.2.35`: removes friend-score fallback and excludes scrambles, team rounds, partial rounds, and non-18H mixing from solo best/avg comparisons & H2H records.",
+            "Bundled Mobile PWA v8.2.35 paired with Finance_manager v8.2.35: removes friend-score fallback and excludes scrambles, team rounds, partial rounds, and non-18H mixing from solo best/avg comparisons & H2H records.",
         ],
     },
     {
@@ -269,9 +279,9 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.36 — Preserve Shared Rounds/Runs Migration, my_user_id & Auto-Publish Default",
         "highlights": [
-            "**Safe Migration (`comm_v2_migrated_defaults`):** Existing public profiles with `share_disc_golf=1` or `share_running=1` now keep `share_dg_rounds=1`, `share_runs_detail=1`, and `share_auto_publish=1` enabled instead of dropping to `0` after upgrading to Social Hub v2.",
-            "**Status Metadata:** Added `my_user_id` to `GET /sync/v1/community/status` so clients reliably exclude your own account from round-tag recipients, and defaulted `share_auto_publish` to `true`.",
-            "Bundled **Mobile PWA `v8.2.34`** paired with `Finance_manager v8.2.34`.",
+            "Safe Migration (comm_v2_migrated_defaults): Existing public profiles with share_disc_golf=1 or share_running=1 now keep share_dg_rounds=1, share_runs_detail=1, and share_auto_publish=1 enabled instead of dropping to 0 after upgrading to Social Hub v2.",
+            "Status Metadata: Added my_user_id to GET /sync/v1/community/status so clients reliably exclude your own account from round-tag recipients, and defaulted share_auto_publish to true.",
+            "Bundled Mobile PWA v8.2.34 paired with Finance_manager v8.2.34.",
         ],
     },
     {
@@ -280,7 +290,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.35 — Bundle Mobile PWA v8.2.33 (Home Screen Edit Mode Freeze Fixes)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.33`** paired with `Finance_manager v8.2.33`: eliminates stuck drag ghosts, frozen pointer capture, leaked long-press timers, and interrupted drag lockups in **Edit Home**.",
+            "Bundled Mobile PWA v8.2.33 paired with Finance_manager v8.2.33: eliminates stuck drag ghosts, frozen pointer capture, leaked long-press timers, and interrupted drag lockups in Edit Home.",
         ],
     },
     {
@@ -289,9 +299,9 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.34 — Social Hub v2 Backend (Follows, Feed, Leaderboards, Bags, Reactions, Comments & Privacy)",
         "highlights": [
-            "**Expanded `community_profiles` (Additive Migration):** Added 15 server-enforced privacy columns (`visibility_mode`, `share_dg_bag`, `share_dg_extras`, `share_dg_rounds`, `share_dg_round_players`, `share_dg_courses`, `share_runs_detail`, `share_running_shoes`, `share_prs`, `share_goals_habits`, `show_on_leaderboards`, `allow_follows`, `hide_from_directory`, `allow_round_tags`, `share_auto_publish`), raised `summary_json` limit to 256 KB, and enforced server-side stripping of disabled sub-fields, photos, prices, and notes.",
-            "**New Social Tables & APIs:** Added `community_follows`, `community_reactions`, and `community_comments` tables with `/community/feed`, `/community/leaderboards`, `/community/follow/<id>`, `/community/follows`, `/community/reactions`, and `/community/comments` endpoints. Enforced `allow_round_tags` on round tagging.",
-            "Bundled **Mobile PWA `v8.2.32`** paired with `Finance_manager v8.2.32`.",
+            "Expanded community_profiles (Additive Migration): Added 15 server-enforced privacy columns (visibility_mode, share_dg_bag, share_dg_extras, share_dg_rounds, share_dg_round_players, share_dg_courses, share_runs_detail, share_running_shoes, share_prs, share_goals_habits, show_on_leaderboards, allow_follows, hide_from_directory, allow_round_tags, share_auto_publish), raised summary_json limit to 256 KB, and enforced server-side stripping of disabled sub-fields, photos, prices, and notes.",
+            "New Social Tables & APIs: Added community_follows, community_reactions, and community_comments tables with /community/feed, /community/leaderboards, /community/follow/<id>, /community/follows, /community/reactions, and /community/comments endpoints. Enforced allow_round_tags on round tagging.",
+            "Bundled Mobile PWA v8.2.32 paired with Finance_manager v8.2.32.",
         ],
     },
     {
@@ -300,7 +310,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.33 — Bundle Mobile PWA v8.2.31 ('Extras' Label in Disc Golf My Bag)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.31`** paired with `Finance_manager v8.2.31`: renamed the Disc Golf **My Bag** `backup` status display label to **Extras** (underlying DB value unchanged).",
+            "Bundled Mobile PWA v8.2.31 paired with Finance_manager v8.2.31: renamed the Disc Golf My Bag backup status display label to Extras (underlying DB value unchanged).",
         ],
     },
     {
@@ -309,7 +319,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.32 — Bundle Mobile PWA v8.2.30 (Fixed Admin Database Page & Parity)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.30`** paired with `Finance_manager v8.2.30`: fixed **Database Inspector** payload mapping (`db`, `totals`, `table_counts`, `disk`, `users`, `archived_vaults`), surfaced errors cleanly, and added Mobile **🧾 Whitelists**, **Backup Schedule**, and **Community / Starter Courses** toggles.",
+            "Bundled Mobile PWA v8.2.30 paired with Finance_manager v8.2.30: fixed Database Inspector payload mapping (db, totals, table_counts, disk, users, archived_vaults), surfaced errors cleanly, and added Mobile 🧾 Whitelists, Backup Schedule, and Community / Starter Courses toggles.",
         ],
     },
     {
@@ -318,7 +328,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.31 — Bundle Mobile PWA v8.2.29 (Loan Subsidy, Deferred Dates & Balance History)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.29`** paired with `Finance_manager v8.2.29`: **Subsidized / Unsubsidized** loan types, future monthly payment start dates / deferment flags, automatic `balance_snapshots` recording on Mobile account edits, and an inline SVG **Balance History Graph & Fixer** sheet.",
+            "Bundled Mobile PWA v8.2.29 paired with Finance_manager v8.2.29: Subsidized / Unsubsidized loan types, future monthly payment start dates / deferment flags, automatic balance_snapshots recording on Mobile account edits, and an inline SVG Balance History Graph & Fixer sheet.",
         ],
     },
     {
@@ -327,8 +337,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.30 — User-Scoped Easter Egg Notification Relay & Mobile PWA v8.2.28",
         "highlights": [
-            "**User-Scoped Relay Endpoint (`POST /sync/v1/easter-egg/gulp`):** Authenticated endpoint that delivers `\"*gulp gulp gulp*\"` strictly to the calling user's own devices (`audience=\"user\"`, `target_user_id=uid`) via in-app notification + Web Push — never broadcasts to other accounts.",
-            "Bundled **Mobile PWA `v8.2.28`** paired with `Finance_manager v8.2.28` (strictly opt-in Dev Settings Easter Egg module beside Hunter Tracker).",
+            "User-Scoped Relay Endpoint (POST /sync/v1/easter-egg/gulp): Authenticated endpoint that delivers \"*gulp gulp gulp*\" strictly to the calling user's own devices (audience=\"user\", target_user_id=uid) via in-app notification + Web Push — never broadcasts to other accounts.",
+            "Bundled Mobile PWA v8.2.28 paired with Finance_manager v8.2.28 (strictly opt-in Dev Settings Easter Egg module beside Hunter Tracker).",
         ],
     },
     {
@@ -337,7 +347,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.29 — Bundle Mobile PWA v8.2.27 (Home/More Switching & Apple-Style Folders)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.27`** paired with `Finance_manager v8.2.27`: move apps between **Home Screen**, **More Apps**, and custom **Apple-style Folders/Groups** (`📁 + Group`, 2×2 mini-icon preview, drag-and-drop zones & **Placement** selector in Personalize).",
+            "Bundled Mobile PWA v8.2.27 paired with Finance_manager v8.2.27: move apps between Home Screen, More Apps, and custom Apple-style Folders/Groups (📁 + Group, 2×2 mini-icon preview, drag-and-drop zones & Placement selector in Personalize).",
         ],
     },
     {
@@ -346,7 +356,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.28 — Sync Bundled Mobile PWA v8.2.26 Parity",
         "highlights": [
-            "Locked bundled **Mobile PWA `v8.2.26`** to match `Finance_manager v8.2.26` (Desktop Home & Global Search Changelog visibility + live version subtitle).",
+            "Locked bundled Mobile PWA v8.2.26 to match Finance_manager v8.2.26 (Desktop Home & Global Search Changelog visibility + live version subtitle).",
         ],
     },
     {
@@ -355,8 +365,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.27 — Force Restart Mobile Clients in Admin Controls & PWA v8.2.25",
         "highlights": [
-            "**Server Admin Controls (`web/index.html`, `web/app.js`):** Added **`↻ Force Restart Mobile Clients`** right inside the **Mobile PWA Access Control** card as well (sharing the same safe handler as the Server Updater button).",
-            "Bundled **Mobile PWA `v8.2.25`** paired with `Finance_manager v8.2.25` (Desktop & Mobile Server Admin panels now both include Force Restart Mobile Clients).",
+            "Server Admin Controls: Added ↻ Force Restart Mobile Clients right inside the Mobile PWA Access Control card as well (sharing the same safe handler as the Server Updater button).",
+            "Bundled Mobile PWA v8.2.25 paired with Finance_manager v8.2.25 (Desktop & Mobile Server Admin panels now both include Force Restart Mobile Clients).",
         ],
     },
     {
@@ -365,9 +375,9 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.26 — Starter Disc Golf Courses (Rapid City SD, Sioux Falls SD, Casper WY) & Admin Toggle",
         "highlights": [
-            "**Verified Regional Starter Courses (`sync_server/starter_courses.py`):** Additively seeds **8 real courses** into Community Courses on startup (**Jackson Park**, **Robbinsdale Park**, **Tuthill Park**, **Spencer Park**, **Tomar Park**, **Big Sioux Recreation Area**, **Casper Main Course**, **Bullsnake Alley**) with verified PDGA Hole 1 Tee / park entrance GPS pins — never overwrites friend-mapped pins.",
-            "**Admin Toggle (`auto_import_starter_courses`, ON by default):** Disablable anytime in Server Admin Settings (`#adm-auto-starter-courses`).",
-            "Bundled **Mobile PWA `v8.2.24`** paired with `Finance_manager v8.2.24` (fuzzy course auto-matching on UDisc import + starter course seeding).",
+            "Verified Regional Starter Courses: Additively seeds 8 real courses into Community Courses on startup (Jackson Park, Robbinsdale Park, Tuthill Park, Spencer Park, Tomar Park, Big Sioux Recreation Area, Casper Main Course, Bullsnake Alley) with verified PDGA Hole 1 Tee / park entrance GPS pins — never overwrites friend-mapped pins.",
+            "Admin Toggle (auto_import_starter_courses, ON by default): Disablable anytime in Server Admin Settings (#adm-auto-starter-courses).",
+            "Bundled Mobile PWA v8.2.24 paired with Finance_manager v8.2.24 (fuzzy course auto-matching on UDisc import + starter course seeding).",
         ],
     },
     {
@@ -376,7 +386,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.25 — Bundle Mobile PWA v8.2.23 (No weight listed checkmark in Disc Golf My Bag)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.23`** paired with `Finance_manager v8.2.23`: adds **`No weight listed`** checkbox directly below the Weight input when creating or editing discs.",
+            "Bundled Mobile PWA v8.2.23 paired with Finance_manager v8.2.23: adds No weight listed checkbox directly below the Weight input when creating or editing discs.",
         ],
     },
     {
@@ -385,9 +395,9 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.24 — Force Restart Mobile Clients Button in Server Updater (Zero Data Loss)",
         "highlights": [
-            "**Admin Force Reload (`POST /sync/v1/admin/updates/force-reload-mobile`):** New **`📱 Force Restart Mobile Clients`** button in the Server Updater header broadcasts a unique `pwa_force_reload_token` via `/sync/v1/health` so connected phones clear stale static caches, update their Service Worker, and reload safely — **never** touching encrypted data, unsynced edits, or sign-in sessions.",
-            "**Audit Logging:** Logs `admin_mobile_force_reload` whenever triggered.",
-            "Bundled **Mobile PWA `v8.2.22`** paired with `Finance_manager v8.2.22`.",
+            "Admin Force Reload (POST /sync/v1/admin/updates/force-reload-mobile): New 📱 Force Restart Mobile Clients button in the Server Updater header broadcasts a unique pwa_force_reload_token via /sync/v1/health so connected phones clear stale static caches, update their Service Worker, and reload safely — never touching encrypted data, unsynced edits, or sign-in sessions.",
+            "Audit Logging: Logs admin_mobile_force_reload whenever triggered.",
+            "Bundled Mobile PWA v8.2.22 paired with Finance_manager v8.2.22.",
         ],
     },
     {
@@ -396,7 +406,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.23 — Bundle Mobile PWA v8.2.21 (Fix Disc Golf Course Best Score Fallback)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.21`** paired with `Finance_manager v8.2.21`: stops Disc Golf Courses & Stats from falling back to another player's score (`scs[0]`), excludes team/partial rounds, and separates 18-hole vs non-18 rounds.",
+            "Bundled Mobile PWA v8.2.21 paired with Finance_manager v8.2.21: stops Disc Golf Courses & Stats from falling back to another player's score (scs[0]), excludes team/partial rounds, and separates 18-hole vs non-18 rounds.",
         ],
     },
     {
@@ -405,7 +415,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.22 — Bundle Mobile PWA v8.2.20 (Toggleable Configurable Home Overview Strip)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.20`** paired with `Finance_manager v8.2.20`: adds a **`⚙ Overview`** toggle & field picker (**ON by default**) at the top of the Home Hub (Net Worth, Cash, Debt, Check-In, Run 7d, Disc Golf, Reminders, Sync).",
+            "Bundled Mobile PWA v8.2.20 paired with Finance_manager v8.2.20: adds a ⚙ Overview toggle & field picker (ON by default) at the top of the Home Hub (Net Worth, Cash, Debt, Check-In, Run 7d, Disc Golf, Reminders, Sync).",
         ],
     },
     {
@@ -414,7 +424,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.21 — Bundle Mobile PWA v8.2.19 (Social-Style Community Courses Feed)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.19`** paired with `Finance_manager v8.2.19`: redesigned Shared Server Courses into a friendly social-style **Community Courses** feed with contributor avatars, status badges, stat pills, plain-English buttons, and tidy `More ▾` options.",
+            "Bundled Mobile PWA v8.2.19 paired with Finance_manager v8.2.19: redesigned Shared Server Courses into a friendly social-style Community Courses feed with contributor avatars, status badges, stat pills, plain-English buttons, and tidy More ▾ options.",
         ],
     },
     {
@@ -423,7 +433,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.20 — Bundle Mobile PWA v8.2.18 (Theme & Layout Sync ON by Default)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.18`** paired with `Finance_manager v8.2.18`: **theme, mode & layout sync** is now **ON by default** across devices (syncing theme, light/dark mode, layout, density, card style & Home Hub customizations unless explicitly disabled).",
+            "Bundled Mobile PWA v8.2.18 paired with Finance_manager v8.2.18: theme, mode & layout sync is now ON by default across devices (syncing theme, light/dark mode, layout, density, card style & Home Hub customizations unless explicitly disabled).",
         ],
     },
     {
@@ -432,8 +442,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.19 — Hidden Windows Auto-Restart Subprocess & PWA v8.2.17 Parity",
         "highlights": [
-            "**Windows Console Suppression (`sync_server/auto_updater.py`):** Added `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` and `DEVNULL` stdio on Windows self-restart `Popen` so background updates never flash a terminal window.",
-            "Locked bundled **Mobile PWA `v8.2.17`** to match `Finance_manager v8.2.17`.",
+            "Windows Console Suppression: Added CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP and DEVNULL stdio on Windows self-restart Popen so background updates never flash a terminal window.",
+            "Locked bundled Mobile PWA v8.2.17 to match Finance_manager v8.2.17.",
         ],
     },
     {
@@ -442,7 +452,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.18 — Bundle Mobile PWA v8.2.16 (Home Hub Edit Mode, Drag Reorder & Icon Personalization)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.16`** paired with `Finance_manager v8.2.16`: adds iOS-style **Edit Mode** on the Home Hub with touch drag-and-drop reordering, top-right red `×` hide badges, **`+ Hidden`** restore sheet, and **`🎨 Personalize`** (custom name, emoji/photo icon, and tile color).",
+            "Bundled Mobile PWA v8.2.16 paired with Finance_manager v8.2.16: adds iOS-style Edit Mode on the Home Hub with touch drag-and-drop reordering, top-right red × hide badges, + Hidden restore sheet, and 🎨 Personalize (custom name, emoji/photo icon, and tile color).",
         ],
     },
     {
@@ -451,17 +461,17 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.17 — Bundle Mobile PWA v8.2.15 (Repo-Style Shared Course Merge/Overwrite/Push)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.15`** paired with `Finance_manager v8.2.15`: adds tee/pin count comparison plus **Merge Pins**, **Overwrite**, and **Push Overwrite** (`replace_all: true`) inside **Shared Server Courses**, with error handling on overwrite pushes.",
+            "Bundled Mobile PWA v8.2.15 paired with Finance_manager v8.2.15: adds tee/pin count comparison plus Merge Pins, Overwrite, and Push Overwrite (replace_all: true) inside Shared Server Courses, with error handling on overwrite pushes.",
         ],
     },
     {
         "version": "6.0.16",
         "date": "2026-12-25",
         "channel": "release",
-        "title": "Release v6.0.16 — Native macOS Support (Apple Silicon & Intel .dmg / .zip + Electron macOS Fixes)",
+        "title": "Release v6.0.16 — Native macOS Support (Apple Silicon & Intel.dmg /.zip + Electron macOS Fixes)",
         "highlights": [
-            "**Native macOS Installers (`installers/build_macos_dmg.sh` + GitHub Actions):** Added automated CI builds producing `LifeLedger-Server-macOS-arm64.{dmg,zip}` and `LifeLedger-Server-macOS-x64.{dmg,zip}` with generated `AppIcon.icns` and ad-hoc signing.",
-            "**Electron macOS Polish (`electron/main.js`):** Added Homebrew/system `python3` detection (`/opt/homebrew/bin/python3`, `/usr/local/bin/python3`), writable `~/Library/Application Support/LifeLedger Server/data` default when launched from `/Applications`, Dock icon, and `activate` window reopen handler.",
+            "Native macOS Installers (installers/build_macos_dmg.sh + GitHub Actions): Added automated CI builds producing LifeLedger-Server-macOS-arm64.{dmg,zip} and LifeLedger-Server-macOS-x64.{dmg,zip} with generated AppIcon.icns and ad-hoc signing.",
+            "Electron macOS Polish: Added Homebrew/system python3 detection (/opt/homebrew/bin/python3, /usr/local/bin/python3), writable ~/Library/Application Support/LifeLedger Server/data default when launched from /Applications, Dock icon, and activate window reopen handler.",
         ],
     },
     {
@@ -470,7 +480,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.15 — Bundle Mobile PWA v8.2.13 (Safe Recipient Matching on Incoming Round Approvals)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.13`** paired with `Finance_manager v8.2.13`: prevents incoming round tag approval from ever flipping `is_me` onto the sender when `is_recipient` is missing.",
+            "Bundled Mobile PWA v8.2.13 paired with Finance_manager v8.2.13: prevents incoming round tag approval from ever flipping is_me onto the sender when is_recipient is missing.",
         ],
     },
     {
@@ -479,9 +489,9 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.14 — Fix False-Positive Sync Rate-Limit Lockouts During PWA Reloads & Photo Uploads",
         "highlights": [
-            "**Exempt Static PWA Shell Assets from API Rate Limit:** `GET /m/*` (31+ assets per reload/update) and root static files no longer consume the per-IP sync/API rate-limit bucket (active flood blocks still apply).",
-            "**Realistic Household / Multi-Device Ceiling:** Raised `general_limiter` from `120` → **`360` req / 60s** and `auto_block_strikes` from `10` → **`25`**, preventing false 15-minute lockouts when refreshing Mobile PWA or uploading disc/shoe photos across shared Wi-Fi.",
-            "**Instant Unblock:** `clear_blocks()` now also clears `_hits` so clicking **Clear Rate Limits / Unblock** in the Admin Security tab restores sync access immediately without waiting for the 60s sliding window to drain.",
+            "Exempt Static PWA Shell Assets from API Rate Limit: GET /m/* (31+ assets per reload/update) and root static files no longer consume the per-IP sync/API rate-limit bucket (active flood blocks still apply).",
+            "Realistic Household / Multi-Device Ceiling: Raised general_limiter from 120 → 360 req / 60s and auto_block_strikes from 10 → 25, preventing false 15-minute lockouts when refreshing Mobile PWA or uploading disc/shoe photos across shared Wi-Fi.",
+            "Instant Unblock: clear_blocks now also clears _hits so clicking Clear Rate Limits / Unblock in the Admin Security tab restores sync access immediately without waiting for the 60s sliding window to drain.",
         ],
     },
     {
@@ -490,7 +500,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.13 — Bundle Mobile PWA v8.2.11 (Social Approve All / Decline All & Opt-In Auto-Approve)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.11`** paired with `Finance_manager v8.2.11`: adds **`✓ Approve All` / `Decline All`** buttons for incoming social round/match approvals, brings pending match approvals to **Running → Social**, and adds opt-in **`Auto-Approve Incoming Matches`** (strictly **OFF by default**).",
+            "Bundled Mobile PWA v8.2.11 paired with Finance_manager v8.2.11: adds ✓ Approve All / Decline All buttons for incoming social round/match approvals, brings pending match approvals to Running → Social, and adds opt-in Auto-Approve Incoming Matches (strictly OFF by default).",
         ],
     },
     {
@@ -499,7 +509,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.12 — Bundle Mobile PWA v8.2.10 (Optional Disc Golf Flight Path & Range Helper)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.10`** paired with `Finance_manager v8.2.10`: adds opt-in **Flight Path & Range Helper** (off by default) showing first/second flight directions (Turn → Fade), mini SVG arc, and est. distance range in **My Bag** and live-round disc pickers with `RHBH / LHBH / RHFH / LHFH` mirroring and `stability_override` support.",
+            "Bundled Mobile PWA v8.2.10 paired with Finance_manager v8.2.10: adds opt-in Flight Path & Range Helper (off by default) showing first/second flight directions (Turn → Fade), mini SVG arc, and est. distance range in My Bag and live-round disc pickers with RHBH / LHBH / RHFH / LHFH mirroring and stability_override support.",
         ],
     },
     {
@@ -508,7 +518,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.11 — Bundle Mobile PWA v8.2.9 (Optional / Blank Disc Golf Flight #s & Weight, Schema v31)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.9`** paired with `Finance_manager v8.2.9` (Schema `v31`): allows discs with blank/partial flight numbers and weight (`null` instead of forced `5/4/0/1`), displays unlisted specs cleanly in My Bag, and skips unlisted discs from stability/speed charts.",
+            "Bundled Mobile PWA v8.2.9 paired with Finance_manager v8.2.9 (Schema v31): allows discs with blank/partial flight numbers and weight (null instead of forced 5/4/0/1), displays unlisted specs cleanly in My Bag, and skips unlisted discs from stability/speed charts.",
         ],
     },
     {
@@ -517,7 +527,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.10 — Bundle Mobile PWA v8.2.8 (Fix Negative Numbers on iOS / Mobile)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.8`** paired with `Finance_manager v8.2.8`: fixes negative number entry on iOS/Android numeric keypads for **Disc Golf My Bag** (`Turn`, `Fade`, `Stability`), **Account Current Balance**, and **Starting Checking** via `type=\"text\"` + **1-tap `±` sign toggle buttons** and safe `parseSigned()` parsing.",
+            "Bundled Mobile PWA v8.2.8 paired with Finance_manager v8.2.8: fixes negative number entry on iOS/Android numeric keypads for Disc Golf My Bag (Turn, Fade, Stability), Account Current Balance, and Starting Checking via type=\"text\" + 1-tap ± sign toggle buttons and safe parseSigned parsing.",
         ],
     },
     {
@@ -526,7 +536,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.9 — Bundle Mobile PWA v8.2.7 (Universal In-Page Search Across Every Module)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.7`** paired with `Finance_manager v8.2.7`: adds compact, typo-tolerant `🔍` in-page list filter bars across Disc Golf (**My Bag**, **Rounds**, **Courses**, **People**, **PBs**), Running, Accounts, Bills, Goals, Tasks, Routines, Medications, Workouts, Wellness, Shopping, School, Work, Vehicles, Investments, Planner, and Calendar.",
+            "Bundled Mobile PWA v8.2.7 paired with Finance_manager v8.2.7: adds compact, typo-tolerant 🔍 in-page list filter bars across Disc Golf (My Bag, Rounds, Courses, People, PBs), Running, Accounts, Bills, Goals, Tasks, Routines, Medications, Workouts, Wellness, Shopping, School, Work, Vehicles, Investments, Planner, and Calendar.",
         ],
     },
     {
@@ -535,7 +545,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.8 — Bundle Mobile PWA v8.2.6 (Smarter Fuzzy Search & Mode Switcher Discovery)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.6`** paired with `Finance_manager v8.2.6`: adds ranked, typo-tolerant search (incl. transposition typos like `anaylst`) across Mobile Settings and More menus, adds dedicated `Simple / Basic / Advanced / Analyst Modes` search entry, exposes `Global Detail Depth (Mode)` directly in Module Presets, and indexes Scramble/Doubles, Bulk Link, Medication Dose Changes, Scriptable Widgets, and Whitelists.",
+            "Bundled Mobile PWA v8.2.6 paired with Finance_manager v8.2.6: adds ranked, typo-tolerant search (incl. transposition typos like anaylst) across Mobile Settings and More menus, adds dedicated Simple / Basic / Advanced / Analyst Modes search entry, exposes Global Detail Depth (Mode) directly in Module Presets, and indexes Scramble/Doubles, Bulk Link, Medication Dose Changes, Scriptable Widgets, and Whitelists.",
         ],
     },
     {
@@ -544,8 +554,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.7 — Fix Mobile PWA Infinite Update Loop (no-store Headers + Bundled v8.2.5)",
         "highlights": [
-            "Served `/m/index.html`, `/m/sw.js`, and `/m/pwa_version.json` with `Cache-Control: no-store, must-revalidate` (and `no-cache, must-revalidate` for `app.js`/`styles.css`/`manifest.webmanifest`) so iOS Safari never re-serves stale PWA shells.",
-            "Bundled **Mobile PWA `v8.2.5`** paired with `Finance_manager v8.2.5` (fixes hardcoded `PWA_VERSION = \"8.0.0\"` loop inside `app.js`, unregisters stale SWs before reload, and adds `?_ll_r=` cache-busting).",
+            "Served /m/index.html, /m/sw.js, and /m/pwa_version.json with Cache-Control: no-store, must-revalidate (and no-cache, must-revalidate for app.js/styles.css/manifest.webmanifest) so iOS Safari never re-serves stale PWA shells.",
+            "Bundled Mobile PWA v8.2.5 paired with Finance_manager v8.2.5 (fixes hardcoded PWA_VERSION = \"8.0.0\" loop inside app.js, unregisters stale SWs before reload, and adds ?_ll_r= cache-busting).",
         ],
     },
     {
@@ -554,7 +564,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.6 — Bundle Mobile PWA v8.2.4 (Fix Live Round Tee & Pin GPS Saving)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.4`** paired with `Finance_manager v8.2.4`: fixes `ReferenceError: markDirty is not defined` inside `_dgSavePinToPreset()` / `_dgBackfillTeeDistances()`, adds `localStorage` tee GPS fallback mirroring pins, captures hole index at tap time, guards double-taps, and adds automatic coarse GPS retry.",
+            "Bundled Mobile PWA v8.2.4 paired with Finance_manager v8.2.4: fixes ReferenceError: markDirty is not defined inside _dgSavePinToPreset / _dgBackfillTeeDistances, adds localStorage tee GPS fallback mirroring pins, captures hole index at tap time, guards double-taps, and adds automatic coarse GPS retry.",
         ],
     },
     {
@@ -563,7 +573,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.5 — Bundle Mobile PWA v8.2.3 (Disc Golf 'E' Formatting & Separate 9-Hole Stats)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.3`** paired with `Finance_manager v8.2.3`: formats all `0`/`0.0` to-par scores as **`E`** (Even), separates **18-hole** stats & averages from **9-hole / non-18** layouts (preventing fake progression dips), and adds `18H` / `9H / Other` filters.",
+            "Bundled Mobile PWA v8.2.3 paired with Finance_manager v8.2.3: formats all 0/0.0 to-par scores as E (Even), separates 18-hole stats & averages from 9-hole / non-18 layouts (preventing fake progression dips), and adds 18H / 9H / Other filters.",
         ],
     },
     {
@@ -572,7 +582,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.4 — Bundle Mobile PWA v8.2.2 (Revamped Social Linking & Privacy Separation)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.2`** paired with `Finance_manager v8.2.2`: separates **Members & Compare**, **My Privacy Settings** (own account only), **Link Imported Players**, and admin-only **Server Admin** navigation.",
+            "Bundled Mobile PWA v8.2.2 paired with Finance_manager v8.2.2: separates Members & Compare, My Privacy Settings (own account only), Link Imported Players, and admin-only Server Admin navigation.",
         ],
     },
     {
@@ -581,7 +591,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.3 — Bundle Mobile PWA v8.2.1 (Fuzzy Bulk Social Linking)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.1`** paired with `Finance_manager v8.2.1`: upgrades `community.js` with canonical/fuzzy/alias matching (`Tristan`, `tristan `, `TRISTN`, `Tristan M.`, `Tristän`, `Dylan + Tristan`) and adds 1-click **Bulk Link & Send** sheets across People, People Manager, and Round Edit views.",
+            "Bundled Mobile PWA v8.2.1 paired with Finance_manager v8.2.1: upgrades community.js with canonical/fuzzy/alias matching (Tristan, tristan, TRISTN, Tristan M., Tristän, Dylan + Tristan) and adds 1-click Bulk Link & Send sheets across People, People Manager, and Round Edit views.",
         ],
     },
     {
@@ -590,7 +600,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.2 — Bundle Mobile PWA v8.2.0 (Disc Golf Scramble / Doubles Mode & UDisc Backfill)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.2.0`** paired with `Finance_manager v8.2.0` (Schema `v30`): adds UDisc `Player A + Player B` scramble auto-detection & automatic legacy backfill, built-in **Scramble / Alt Shot / Worst Shot / Best Score** live scoring with **Team Builder** & **Cali rule**, hole-by-hole **Drive / Approach / Putt** attribution (`CTP` / `Parked` / `Long Putt`), live Drive/Putt % bars, `All / Solo / Scramble` filters, solo PB separation, and **Partner Synergy** analytics.",
+            "Bundled Mobile PWA v8.2.0 paired with Finance_manager v8.2.0 (Schema v30): adds UDisc Player A + Player B scramble auto-detection & automatic legacy backfill, built-in Scramble / Alt Shot / Worst Shot / Best Score live scoring with Team Builder & Cali rule, hole-by-hole Drive / Approach / Putt attribution (CTP / Parked / Long Putt), live Drive/Putt % bars, All / Solo / Scramble filters, solo PB separation, and Partner Synergy analytics.",
         ],
     },
     {
@@ -599,7 +609,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v6.0.1 — Bundle Mobile PWA v8.1.0 (Advanced Medication Dose Changes, Titration & History)",
         "highlights": [
-            "Bundled **Mobile PWA `v8.1.0`** paired with `Finance_manager v8.1.0` (Schema `v29`): adds **↗ Dose** change sheet (Schedule Future 2-step titration/taper plan, Change Right Now, or Multi-Step Ramp), **Hist** sheet, **14-day Upcoming Dose Changes** banner, live active-step dose override + `∞ Ongoing` maintenance holds, `spacing_note` warning chip, per-step `pills_per_dose`, **GLP-1** & **SSRI Ramp+Hold** templates, and updated `about_catalog.js` (`93` core tables).",
+            "Bundled Mobile PWA v8.1.0 paired with Finance_manager v8.1.0 (Schema v29): adds ↗ Dose change sheet (Schedule Future 2-step titration/taper plan, Change Right Now, or Multi-Step Ramp), Hist sheet, 14-day Upcoming Dose Changes banner, live active-step dose override + ∞ Ongoing maintenance holds, spacing_note warning chip, per-step pills_per_dose, GLP-1 & SSRI Ramp+Hold templates, and updated about_catalog.js (93 core tables).",
         ],
     },
     {
@@ -608,9 +618,9 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Major Release v6.0.0 — Full Security Hardening, E2EE Safeguards & Complete Alignment (+ PWA v8.0.0)",
         "highlights": [
-            "**Security Audit & Hardening (Zero Backdoors / Zero Hardcoded Secrets Verified):** Authenticated `sessions` **before** buffering large upload bodies (closes pre-auth OOM DoS); fixed HTTP verb confusion on Teller/Plaid/Mail proxy routes (`POST` no longer executes `DELETE`); enforced per-user `can_sync` and `can_backup` permissions across blobs, backups, keystores & linked-blob pushes; added atomic `BEGIN IMMEDIATE` SHA-256 verification & pruning on `POST /sync/v1/links/:id/blobs`; blocked cross-user Web Push subscription hijacking and hardened SSRF fail-closed/IPv4-mapped checks in `webpush.py`; added TOTP replay tracking (`totp_last_step`), 5-attempt cap (`pending_auth_tokens.attempts`), atomic 2FA consumption, and IP ban checks; refused silent plaintext SMTP downgrade when `STARTTLS` is unsupported; replaced regex HTML sanitization with a strict stdlib `HTMLParser` allowlist in `mail_proxy.py`; clamped `kdf_iterations` to `[100k, 1M]`; fixed `DELETE /community/courses/:id` admin check; scoped bug-report counts for non-admins; blocked non-admins from deleting roles holding `manage_roles`; added zip-bomb/symlink checks in `updater.py`; enforced `0700`/`0600` POSIX permissions on `data/` and `sync_server.db`; added `/server-icon.svg` to `STATIC_FILES`, missing CORS headers, and `danger`→`critical` notification mapping.",
-            "**Web Console & Electron Hardening:** Blocked Single-Password users from sending raw master passwords in plaintext from `web/app.js` login (checks `/sync/v1/auth/params` first); hardened Server Electron with `sandbox: true`, `will-navigate` origin allowlist, full HTML escaping in `promptLiveUrl`, and `0.0.0.0`→`127.0.0.1` normalization.",
-            "**Efficiency & Complete Version Alignment:** Untracked rebuilt `lifeledger-server-portable.zip` from git (still published on every GitHub Release with AppImages, `.pkg.tar.zst`, `.deb`, `.exe`, `.tar.gz`, and Docker), aligned `electron/package.json` (`4.18.2` → `6.0.0`), updater/proxy User-Agents, installer fallbacks, `README.md`, `ARCHITECTURE.md`, and bundled **Mobile PWA `v8.0.0`**.",
+            "Security Audit & Hardening (Zero Backdoors / Zero Hardcoded Secrets Verified): Authenticated sessions before buffering large upload bodies (closes pre-auth OOM DoS); fixed HTTP verb confusion on Teller/Plaid/Mail proxy routes (POST no longer executes DELETE); enforced per-user can_sync and can_backup permissions across blobs, backups, keystores & linked-blob pushes; added atomic BEGIN IMMEDIATE SHA-256 verification & pruning on POST /sync/v1/links/:id/blobs; blocked cross-user Web Push subscription hijacking and hardened SSRF fail-closed/IPv4-mapped checks in webpush.py; added TOTP replay tracking (totp_last_step), 5-attempt cap (pending_auth_tokens.attempts), atomic 2FA consumption, and IP ban checks; refused silent plaintext SMTP downgrade when STARTTLS is unsupported; replaced regex HTML sanitization with a strict stdlib HTMLParser allowlist in mail_proxy.py; clamped kdf_iterations to [100k, 1M]; fixed DELETE /community/courses/:id admin check; scoped bug-report counts for non-admins; blocked non-admins from deleting roles holding manage_roles; added zip-bomb/symlink checks in updater.py; enforced 0700/0600 POSIX permissions on data/ and sync_server.db; added /server-icon.svg to STATIC_FILES, missing CORS headers, and danger→critical notification mapping.",
+            "Web Console & Electron Hardening: Blocked Single-Password users from sending raw master passwords in plaintext from web/app.js login (checks /sync/v1/auth/params first); hardened Server Electron with sandbox: true, will-navigate origin allowlist, full HTML escaping in promptLiveUrl, and 0.0.0.0→127.0.0.1 normalization.",
+            "Efficiency & Complete Version Alignment: Untracked rebuilt lifeledger-server-portable.zip from git (still published on every GitHub Release with AppImages,.pkg.tar.zst,.deb,.exe,.tar.gz, and Docker), aligned electron/package.json (4.18.2 → 6.0.0), updater/proxy User-Agents, installer fallbacks, README.md, ARCHITECTURE.md, and bundled Mobile PWA v8.0.0.",
         ],
     },
     {
@@ -626,11 +636,11 @@ SERVER_CHANGELOG = [
         "version": "5.7.58",
         "date": "2026-12-25",
         "channel": "release",
-        "title": "Release v5.7.58 — Add Server Linux AppImages (Ubuntu & CachyOS/Arch), .deb, .pkg.tar.zst & Windows Setup EXE",
+        "title": "Release v5.7.58 — Add Server Linux AppImages (Ubuntu & CachyOS/Arch),.deb,.pkg.tar.zst & Windows Setup EXE",
         "highlights": [
-            "**Full Native Server Releases (`installers/`, `.github/workflows/build-release.yml`):** Added automated GitHub Actions builds for **`LifeLedger-Server-Ubuntu-x86_64.AppImage`**, **`LifeLedger-Server-CachyOS-Arch-x86_64.AppImage`**, **`LifeLedger-Server-Ubuntu-amd64.deb`**, **`LifeLedger-Server-CachyOS-Arch-x86_64.pkg.tar.zst`**, and **`LifeLedger-Server-Setup.exe`** (Windows NSIS installer with bundled Electron runtime), alongside the portable ZIP, Linux tarball, Windows ZIP, and Docker image.",
-            "**Persistent Data Outside AppImage:** `AppRun` stores server data cleanly under `~/.local/share/lifeledger-server/data` via `SYNC_SERVER_DATA_DIR`, and `LifeLedger-Server.nsi` preserves `data/` and `.env` across upgrades and uninstall.",
-            "**Bundled Mobile PWA v7.10.50.**",
+            "Full Native Server Releases (installers/,.github/workflows/build-release.yml): Added automated GitHub Actions builds for LifeLedger-Server-Ubuntu-x86_64.AppImage, LifeLedger-Server-CachyOS-Arch-x86_64.AppImage, LifeLedger-Server-Ubuntu-amd64.deb, LifeLedger-Server-CachyOS-Arch-x86_64.pkg.tar.zst, and LifeLedger-Server-Setup.exe (Windows NSIS installer with bundled Electron runtime), alongside the portable ZIP, Linux tarball, Windows ZIP, and Docker image.",
+            "Persistent Data Outside AppImage: AppRun stores server data cleanly under ~/.local/share/lifeledger-server/data via SYNC_SERVER_DATA_DIR, and LifeLedger-Server.nsi preserves data/ and.env across upgrades and uninstall.",
+            "Bundled Mobile PWA v7.10.50.",
         ],
     },
     {
@@ -648,8 +658,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v5.7.56 — Dedicated Feature Whitelists Tab on Server Console + PWA v7.10.48",
         "highlights": [
-            "**Server Console `Whitelists` Tab (`web/index.html`, `web/app.js`, `web/styles.css`):** Added a dedicated **Whitelists** tab (visible to staff with `manage_users` or `manage_roles`) featuring KPI cards (**Total Accounts**, **Hunter Sync Allowed**, **Shared Crash Outs**), **`↻ Refresh`**, and a centered per-account feature whitelist matrix controlling **Hunter Sync**, **Shared Plaid**, **Core Sync**, **Mobile**, and **Backups** with zero inline styles.",
-            "**Bundled Mobile PWA v7.10.48:** Paired with Finance_manager v7.10.48 (Desktop Server Admin **Whitelists** tab).",
+            "Server Console Whitelists Tab: Added a dedicated Whitelists tab (visible to staff with manage_users or manage_roles) featuring KPI cards (Total Accounts, Hunter Sync Allowed, Shared Crash Outs), ↻ Refresh, and a centered per-account feature whitelist matrix controlling Hunter Sync, Shared Plaid, Core Sync, Mobile, and Backups with zero inline styles.",
+            "Bundled Mobile PWA v7.10.48: Paired with Finance_manager v7.10.48 (Desktop Server Admin Whitelists tab).",
         ],
     },
     {
@@ -658,9 +668,9 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v5.7.55 — Master-Whitelisted Shared Hunter Crash Out Counter Sync + PWA v7.10.47",
         "highlights": [
-            "**Server Master Whitelist (`users.can_hunter_sync`, OFF by default):** Added a per-user **`Hunter Sync`** checkbox in the Admin Console User Permissions editor (plus `hunter-sync` badge in the Users table and `GET/POST /sync/v1/admin/hunter-sync`). Only explicitly whitelisted accounts can read, push, resolve, or delete shared Hunter Crash Out entries (HTTP `403` otherwise).",
-            "**Shared Hunter Logs Table & Endpoints (`sync_server/db.py`, `sync_server/app.py`):** Added `shared_hunter_logs` with `(created_by_user_id, client_uid)` deduplication and summary counts (`total`, `unresolved`, `top_topic`, `by_topic`, `by_user`), plus `GET /sync/v1/hunter/status`, `GET/POST /sync/v1/hunter/logs`, `/toggle-resolved`, and `/delete`.",
-            "**Bundled Mobile PWA v7.10.47:** Includes Mobile `↻ Sync Shared` and `↑ Push Mine` inside Hunter Tracker (`Crash Outs` tab).",
+            "Server Master Whitelist (users.can_hunter_sync, OFF by default): Added a per-user Hunter Sync checkbox in the Admin Console User Permissions editor (plus hunter-sync badge in the Users table and GET/POST /sync/v1/admin/hunter-sync). Only explicitly whitelisted accounts can read, push, resolve, or delete shared Hunter Crash Out entries (HTTP 403 otherwise).",
+            "Shared Hunter Logs Table & Endpoints: Added shared_hunter_logs with (created_by_user_id, client_uid) deduplication and summary counts (total, unresolved, top_topic, by_topic, by_user), plus GET /sync/v1/hunter/status, GET/POST /sync/v1/hunter/logs, /toggle-resolved, and /delete.",
+            "Bundled Mobile PWA v7.10.47: Includes Mobile ↻ Sync Shared and ↑ Push Mine inside Hunter Tracker (Crash Outs tab).",
         ],
     },
     {
@@ -669,7 +679,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Hotfix v5.7.54 — Bundle Mobile PWA v7.10.46 (Fix Dev Settings × Close Button)",
         "highlights": [
-            "Bundled Mobile PWA v7.10.46 paired with Finance_manager v7.10.46 (pins the sheet close bar outside the scrolling .m-sheet-body so × and Close stay reliably tappable on tall menus like Developer Mode on iPhone/PWA).",
+            "Bundled Mobile PWA v7.10.46 paired with Finance_manager v7.10.46 (pins the sheet close bar outside the scrolling.m-sheet-body so × and Close stay reliably tappable on tall menus like Developer Mode on iPhone/PWA).",
         ],
     },
     {
@@ -678,7 +688,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Hotfix v5.7.53 — Bundle Mobile PWA v7.10.45 (Fixes 'Loading LifeLedger…' Crash)",
         "highlights": [
-            "Bundled Mobile PWA v7.10.45 paired with Finance_manager v7.10.45 (fixes startup TDZ ReferenceError inside applyAppearancePrefs() that left /m/ stuck on 'Loading LifeLedger…'; verified both unauth and auth Hub boots in Node VM).",
+            "Bundled Mobile PWA v7.10.45 paired with Finance_manager v7.10.45 (fixes startup TDZ ReferenceError inside applyAppearancePrefs that left /m/ stuck on 'Loading LifeLedger…'; verified both unauth and auth Hub boots in Node VM).",
         ],
     },
     {
@@ -705,8 +715,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v5.7.50 — Zero-Knowledge Server Shrink Guard + Mobile PWA v7.10.42",
         "highlights": [
-            "**Zero-Knowledge Shrink Overwrite Protection (`POST /sync/v1/blobs`):** Checks encrypted blob `size_bytes` without inspecting any plaintext. If `cur_rev >= 1`, `cur_size > 8 KB`, and an incoming push is under `25%` of the latest blob's size (without `X-LifeLedger-Allow-Shrink: 1`), the server blocks the overwrite with HTTP `409` (`code: 'shrink_blocked'`) and logs `blob_shrink_blocked` so opening `/m/` on a fresh desktop/browser cannot accidentally wipe real synced data.",
-            "**Bundled Mobile PWA v7.10.42:** Awaits initial server pull on fresh login/unlock, blocks unpulled pushes, detects client-side blank/shrink overwrites, and displays a clear Sync Protected banner with Retry Pull.",
+            "Zero-Knowledge Shrink Overwrite Protection (POST /sync/v1/blobs): Checks encrypted blob size_bytes without inspecting any plaintext. If cur_rev >= 1, cur_size > 8 KB, and an incoming push is under 25% of the latest blob's size (without X-LifeLedger-Allow-Shrink: 1), the server blocks the overwrite with HTTP 409 (code: 'shrink_blocked') and logs blob_shrink_blocked so opening /m/ on a fresh desktop/browser cannot accidentally wipe real synced data.",
+            "Bundled Mobile PWA v7.10.42: Awaits initial server pull on fresh login/unlock, blocks unpulled pushes, detects client-side blank/shrink overwrites, and displays a clear Sync Protected banner with Retry Pull.",
         ],
     },
     {
@@ -841,9 +851,9 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Minor v5.7.35 — Opt-In Social Round Tag Approval Queue & PWA v7.10.27",
         "highlights": [
-            "**New `shared_round_tags` Approval Queue:** Added `POST /sync/v1/community/rounds/tag`, `GET /sync/v1/community/rounds/pending`, `GET /sync/v1/community/rounds/sent`, and `POST /sync/v1/community/rounds/<id>/respond` (all gated by `community_enabled`). Zero auto-injection — rounds wait until the tagged recipient explicitly approves or declines.",
-            "**Fixed `POST /sync/v1/community/courses` Routing:** Moved `POST /sync/v1/community/courses` and `POST /sync/v1/community/profile` out of `_handle_GET` into `_handle_POST` so course sharing via `POST` works cleanly alongside `PUT`.",
-            "**Bundled Mobile PWA `v7.10.27`:** Dedicated `📍 Courses` & `👥 People` tabs, opt-in round tagging, and Pending Round Approvals banner.",
+            "New shared_round_tags Approval Queue: Added POST /sync/v1/community/rounds/tag, GET /sync/v1/community/rounds/pending, GET /sync/v1/community/rounds/sent, and POST /sync/v1/community/rounds/<id>/respond (all gated by community_enabled). Zero auto-injection — rounds wait until the tagged recipient explicitly approves or declines.",
+            "Fixed POST /sync/v1/community/courses Routing: Moved POST /sync/v1/community/courses and POST /sync/v1/community/profile out of _handle_GET into _handle_POST so course sharing via POST works cleanly alongside PUT.",
+            "Bundled Mobile PWA v7.10.27: Dedicated 📍 Courses & 👥 People tabs, opt-in round tagging, and Pending Round Approvals banner.",
         ],
     },
     {
@@ -870,7 +880,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Patch v5.7.32 — Bundle Mobile PWA v7.10.24 (Eliminate Live Round Overflow)",
         "highlights": [
-            "Bundled Mobile PWA v7.10.24 paired with Finance_manager v7.10.24 (replaced 520px-wide .m-hstat bar with 4-col .dg-stats-4 grid, added html/body overflow-x:clip, WebKit flex-scroll containment, and !important mobile layout overrides).",
+            "Bundled Mobile PWA v7.10.24 paired with Finance_manager v7.10.24 (replaced 520px-wide.m-hstat bar with 4-col.dg-stats-4 grid, added html/body overflow-x:clip, WebKit flex-scroll containment, and !important mobile layout overrides).",
         ],
     },
     {
@@ -888,8 +898,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Patch v5.7.30 — Social Shared Disc Golf Courses & Smart Pin/GPS Merge",
         "highlights": [
-            "Added `shared_courses` table + `GET/POST/PUT/DELETE /sync/v1/community/courses` endpoints (gated by `community_enabled`).",
-            "Smart server-side `hole_pins_json` merge preserves every friend's mapped tee & rotating pin GPS coordinates (A/B/C/D/E) with version tracking and creator/admin-only delete.",
+            "Added shared_courses table + GET/POST/PUT/DELETE /sync/v1/community/courses endpoints (gated by community_enabled).",
+            "Smart server-side hole_pins_json merge preserves every friend's mapped tee & rotating pin GPS coordinates (A/B/C/D/E) with version tracking and creator/admin-only delete.",
             "Bundled Mobile PWA v7.10.22 paired with Finance_manager v7.10.22.",
         ],
     },
@@ -1016,8 +1026,8 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v5.7.16 — Toggleable Audit Log (ON by Default) & PWA v7.10.8",
         "highlights": [
-            "Added `audit_log_enabled` server setting (ON by default), `is_audit_log_enabled()` check in `log_event()` (with `force=True` for pause/resume transitions), and `clear_audit_log()`.",
-            "Added `POST /sync/v1/admin/audit/toggle`, `POST /sync/v1/admin/audit/clear`, and included `enabled` in `GET /sync/v1/admin/audit`.",
+            "Added audit_log_enabled server setting (ON by default), is_audit_log_enabled check in log_event (with force=True for pause/resume transitions), and clear_audit_log.",
+            "Added POST /sync/v1/admin/audit/toggle, POST /sync/v1/admin/audit/clear, and included enabled in GET /sync/v1/admin/audit.",
             "Added live Recording/Paused badge, Record Audit Log checkbox, and Clear Log button in the Admin Console Audit Log card (0 inline styles). Bundled Mobile PWA v7.10.8.",
         ],
     },
@@ -1037,7 +1047,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v5.7.14 — Distinct Server Icon Suite & PWA v7.10.6",
         "highlights": [
-            "Added distinct sky-blue server-rack icon suite (`electron/icon.{svg,png,ico}`, `web/server-icon.svg`, `web/apple-touch-icon.png`) differentiating Sync Server from main LifeLedger app.",
+            "Added distinct sky-blue server-rack icon suite (electron/icon.{svg,png,ico}, web/server-icon.svg, web/apple-touch-icon.png) differentiating Sync Server from main LifeLedger app.",
             "Bundled Mobile PWA v7.10.6 (dynamic icon picker + opt-in Theme Sync).",
         ],
     },
@@ -1047,7 +1057,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v5.7.13 — Bug Reports Disabled by Default + Admin Push Alert & PWA v7.10.5",
         "highlights": [
-            "Disabled Bug Reports by default (`bug_reports_enabled=False`; returns `403` when off) and wired `category='bug_report'` admin push notifications on new submissions.",
+            "Disabled Bug Reports by default (bug_reports_enabled=False; returns 403 when off) and wired category='bug_report' admin push notifications on new submissions.",
             "Bundled Mobile PWA v7.10.5.",
         ],
     },
@@ -1057,7 +1067,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v5.7.12 — Personal Bug Reports Tab/API & PWA v7.10.4",
         "highlights": [
-            "Added `bug_reports` SQLite table, `/sync/v1/bug-reports` & `/sync/v1/admin/bug-reports/*` endpoints, and CSP-safe Bug Reports tab in Admin Console.",
+            "Added bug_reports SQLite table, /sync/v1/bug-reports & /sync/v1/admin/bug-reports/* endpoints, and CSP-safe Bug Reports tab in Admin Console.",
             "Bundled Mobile PWA v7.10.4.",
         ],
     },
@@ -1067,7 +1077,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Release v5.7.11 — Push Scheduler Grace Window, Tab Routing & PWA v7.10.3",
         "highlights": [
-            "Updated `sync_server/push_scheduler.py` with 5-minute grace window, exact `/m/#tab=...` deep-link routing, retry on transient failure, and `last_push_error` diagnostics.",
+            "Updated sync_server/push_scheduler.py with 5-minute grace window, exact /m/#tab=... deep-link routing, retry on transient failure, and last_push_error diagnostics.",
             "Bundled Mobile PWA v7.10.3 (comprehensive mobile notification fixes).",
         ],
     },
@@ -1090,7 +1100,7 @@ SERVER_CHANGELOG = [
             "v5.7.4: Bundled PWA v7.9.7 (promoted normal Settings & search indexing).",
             "v5.7.3: Bundled PWA v7.9.6 (Disc Golf & Running Social tabs, Mini Markers/Gear).",
             "v5.7.2: Bundled PWA v7.9.5 (Syllabus Importer & Semester Prep Setup Wizard).",
-            "v5.7.1: Added server-gated opt-in Member Profiles & Compare API (`/sync/v1/community/*`, zero financial/private data shared).",
+            "v5.7.1: Added server-gated opt-in Member Profiles & Compare API (/sync/v1/community/*, zero financial/private data shared).",
             "v5.7.0: Polished Server Updater with Simple/Advanced mode and bundled PWA v7.9.3.",
         ],
     },
@@ -1101,7 +1111,7 @@ SERVER_CHANGELOG = [
         "title": "Release v4.18.0 — Closed-App iOS Push (pywebpush), Scheduler & Limits, Deps GUI, Electron App & PWA v6.18.0",
         "highlights": [
             "Added optional pywebpush>=2.0.0 W3C Web Push (VAPID/APNs/FCM) in sync_server/webpush.py with graceful fallback, 0600 VAPID key generation, HTTPS/SSRF endpoint validation, and 404/410 pruning.",
-            "Added opt-in background push reminder scheduler (sync_server/push_scheduler.py), push_schedules + push_usage_daily tables, bandwidth tracking, and enforceable Admin limits (schedules/user, pushes/user/day, global/day, payload bytes).",
+            "Added opt-in background push reminder scheduler, push_schedules + push_usage_daily tables, bandwidth tracking, and enforceable Admin limits (schedules/user, pushes/user/day, global/day, payload bytes).",
             "Added System Dependencies & Environment card in Admin Console (Python, pip, Git CLI, pywebpush) with 1-click install + allowlisted fallback script downloads (.sh/.bat/requirements.txt).",
             "Added zero-dependency Electron desktop app wrapper (electron/main.js, run-server-desktop.sh/.bat, install-server-desktop.sh) supporting both Local Server and Live Website URL modes.",
             "Added auto-installing install-server.sh / install-server.bat scripts, updated Dockerfile (requirements.txt + pwa/), and bundled Mobile PWA v6.18.0.",
@@ -1113,7 +1123,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Server v4.17.0 — Bundle Mobile PWA v6.17.0 (Type-First Vault & Full-Screen Notes Editor)",
         "highlights": [
-            "Bundled LifeLedger Mobile PWA v6.17.0 (/m/) featuring type-first Safe & Vault item entry with '+' All-Fields toggle, full-screen edge-to-edge Notes Editor with live word count, and fixed #m-modal-host .m-sheet detection.",
+            "Bundled LifeLedger Mobile PWA v6.17.0 (/m/) featuring type-first Safe & Vault item entry with '+' All-Fields toggle, full-screen edge-to-edge Notes Editor with live word count, and fixed #m-modal-host.m-sheet detection.",
             "Paired with Finance_manager v6.17.0.",
         ],
     },
@@ -1226,7 +1236,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Hotfix v4.10.1 — Bundle Mobile PWA v6.10.1 (8-Tab Mail Fix & Settings Scope Fix)",
         "highlights": [
-            "Bundled LifeLedger Mobile PWA v6.10.1 (/m/) fixing 6/8-tab Mail bounce-back to Today, promoting sFlag() globally to fix Settings/Household/Interface Wizard crashes, and passing full 28-tab / 18-sub-page / 56-theme VM test sweep (0 issues).",
+            "Bundled LifeLedger Mobile PWA v6.10.1 (/m/) fixing 6/8-tab Mail bounce-back to Today, promoting sFlag globally to fix Settings/Household/Interface Wizard crashes, and passing full 28-tab / 18-sub-page / 56-theme VM test sweep (0 issues).",
             "Paired with Finance_manager v6.10.1.",
         ],
     },
@@ -1246,7 +1256,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Hotfix v4.9.1 — Bundle Mobile PWA v6.9.1 (Startup Hang Fix)",
         "highlights": [
-            "Bundled LifeLedger Mobile PWA v6.9.1 (/m/) fixing the applyTheme() Temporal Dead Zone boot crash that stalled the app on 'Loading LifeLedger…'.",
+            "Bundled LifeLedger Mobile PWA v6.9.1 (/m/) fixing the applyTheme Temporal Dead Zone boot crash that stalled the app on 'Loading LifeLedger…'.",
             "Paired with Finance_manager v6.9.1.",
         ],
     },
@@ -1370,7 +1380,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Server v4.0.0 — Overhaul Bank Sync: Plaid Free Tier Proxy ($0/mo, No Certs) & Deprecate Teller.io",
         "highlights": [
-            "Added stateless zero-storage Plaid Free Tier Proxy (sync_server/plaid_proxy.py, /api/plaid-proxy/*) with live Admin Dashboard Control (GET/PUT /sync/v1/admin/plaid-proxy) — $0/mo, up to 10 live US/Canada banks on Plaid's Trial Plan, zero .pem cert files required, secret masked & never exposed to clients.",
+            "Added stateless zero-storage Plaid Free Tier Proxy (sync_server/plaid_proxy.py, /api/plaid-proxy/*) with live Admin Dashboard Control (GET/PUT /sync/v1/admin/plaid-proxy) — $0/mo, up to 10 live US/Canada banks on Plaid's Trial Plan, zero.pem cert files required, secret masked & never exposed to clients.",
             "Marked Teller.io proxy clearly as Legacy / Deprecated (collapsed section) since Teller.io discontinued its developer API.",
             "Updated PWA CSP to allow https://cdn.plaid.com and https://*.plaid.com for Plaid Link, added redacted /api/plaid-proxy/[redacted] request logging, and bundled Mobile PWA v6.0.0.",
         ],
@@ -1391,7 +1401,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Server v3.8.0 — Live Admin Dashboard Control for Bank Sync (Teller.io Proxy)",
         "highlights": [
-            "Added Bank Sync (Teller.io Proxy) Control card directly in the Admin Dashboard (GET/PUT /sync/v1/admin/teller-proxy) — toggle Bank Sync ON/OFF live and configure TELLER_APP_ID, TELLER_ENV, certificate.pem, and private_key.pem paths without editing .env or restarting the server.",
+            "Added Bank Sync (Teller.io Proxy) Control card directly in the Admin Dashboard (GET/PUT /sync/v1/admin/teller-proxy) — toggle Bank Sync ON/OFF live and configure TELLER_APP_ID, TELLER_ENV, certificate.pem, and private_key.pem paths without editing.env or restarting the server.",
             "Fixed PUT /sync/v1/admin/mobile-access to accept both blocked and mobile_blocked payload keys.",
             "Strictly preserves zero-inline-style CSP on the Admin Console and never exposes cert/key paths to non-admin clients.",
         ],
@@ -1400,9 +1410,9 @@ SERVER_CHANGELOG = [
         "version": "3.7.1",
         "date": "2026-12-23",
         "channel": "release",
-        "title": "Server v3.7.1 — Auto-Load .env on Windows/Linux & Safe Teller Proxy Diagnostics",
+        "title": "Server v3.7.1 — Auto-Load.env on Windows/Linux & Safe Teller Proxy Diagnostics",
         "highlights": [
-            "Added pure-stdlib _load_dotenv_file() on server startup so Windows (run-server.bat), systemd, and direct python -m launches load TELLER_*, SMTP_*, MAIL_PROXY_*, and SYNC_* from .env automatically.",
+            "Added pure-stdlib _load_dotenv_file on server startup so Windows (run-server.bat), systemd, and direct python -m launches load TELLER_*, SMTP_*, MAIL_PROXY_*, and SYNC_* from.env automatically.",
             "Added safe boolean diagnostics & human-readable reason message to GET /api/teller-proxy/config (never leaks cert/key file paths or secrets) when Teller proxy is not enabled yet.",
             "Bundled Mobile PWA v5.8.1.",
         ],
@@ -1413,7 +1423,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Server v3.7.0 — Bundled Mobile PWA v5.8.0 (Gig Work Presets & Expanded Notification Center)",
         "highlights": [
-            "Bundled Mobile PWA v5.8.0 with multi-platform Gig Work presets & custom schedules (Spark, DoorDash, Instacart, Uber, Lyft, Stride…) and the expanded Mobile Notification Center Inbox, snooze, digest mode, haptic patterns & multi-platform .ics alarm export.",
+            "Bundled Mobile PWA v5.8.0 with multi-platform Gig Work presets & custom schedules (Spark, DoorDash, Instacart, Uber, Lyft, Stride…) and the expanded Mobile Notification Center Inbox, snooze, digest mode, haptic patterns & multi-platform.ics alarm export.",
         ],
     },
     {
@@ -1431,7 +1441,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Server v3.5.0 — Bundled Mobile PWA v5.6.0 with Admin Server Updater & Live Switches",
         "highlights": [
-            "Bundled Mobile PWA v5.6.0 adding an admin-only Server Updates & Admin screen directly inside the phone app (Git pull, branch switching across master / Beta / ALPHA, Direct Cloud Update, .zip package upload, restart with auto health polling, commit rollback, and live Mobile Mail Relay / Mobile Access toggles).",
+            "Bundled Mobile PWA v5.6.0 adding an admin-only Server Updates & Admin screen directly inside the phone app (Git pull, branch switching across master / Beta / ALPHA, Direct Cloud Update,.zip package upload, restart with auto health polling, commit rollback, and live Mobile Mail Relay / Mobile Access toggles).",
             "Works seamlessly alongside the existing admin-only /sync/v1/admin/updates/* endpoints, Admin Web Console (/), and Desktop App Sync Admin updater.",
         ],
     },
@@ -1441,7 +1451,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Server v3.4.0 — Live Admin Toggle for Mobile Mail Relay & Remote Image CSP",
         "highlights": [
-            "Added live Admin Dashboard control card (Mobile Mail Relay Control, GET/PUT /sync/v1/admin/mail-proxy) persisted in server_settings — allow or disable Mobile Mail immediately without editing .env or restarting the server.",
+            "Added live Admin Dashboard control card (Mobile Mail Relay Control, GET/PUT /sync/v1/admin/mail-proxy) persisted in server_settings — allow or disable Mobile Mail immediately without editing.env or restarting the server.",
             "Updated PWA Content-Security-Policy img-src to 'self' data: https: so opt-in HTML email remote images render cleanly inside sandboxed iframes (strict CSP 'self' on Admin Console untouched).",
             "Bundled Mobile PWA v5.5.0 with opt-in local mail cache, Auto-load remote images toggle, and per-message Load Images button.",
         ],
@@ -1465,10 +1475,10 @@ SERVER_CHANGELOG = [
         "highlights": [
             "Two-Mode E2EE Auth: Mode B (Two-Password Mode, default) and Mode A (Single-Password Mode verifying client-derived auth_hash double-hashed at rest — plaintext passwords never sent to or stored on the server), plus atomic /sync/v1/me/auth-mode switching and anti-enumeration /sync/v1/auth/params.",
             "Pure-stdlib SMTP Email Service (sync_server/mailer.py via SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_USE_SSL, SYNC_PUBLIC_BASE_URL) that gracefully disables Email OTP & Reset when unset while keeping TOTP fully active.",
-            "Pure-stdlib RFC 6238 TOTP (sync_server/totp.py) with Encrypt-then-MAC secret storage (data/.totp_key, 0600) and ISO/IEC 18004 QR Code SVG data-URI generator (strict CSP, 0 inline styles).",
+            "Pure-stdlib RFC 6238 TOTP with Encrypt-then-MAC secret storage (data/.totp_key, 0600) and ISO/IEC 18004 QR Code SVG data-URI generator (strict CSP, 0 inline styles).",
             "Email OTP (6-digit hashed, 10m expiry, max 5 attempts, 60s resend cooldown), 8 single-use hashed backup codes, 5m pending_auth_tokens 2FA challenge, and single-use 15m Email Password Reset (revokes all sessions without touching encrypted vault blobs).",
-            "Multi-Branch Auto Updater (master / Beta / ALPHA): fetches all remote branches even on single-branch clones, switches cleanly across diverged histories without touching data/ or .env, and displays live status chips for all 3 branches.",
-            "Bundled Mobile PWA v5.3.0 (independent Mobile Display Layout setting, .m-focus-grid collision fix, de-cluttered Settings & Account/Security, zero duplicate IDs).",
+            "Multi-Branch Auto Updater (master / Beta / ALPHA): fetches all remote branches even on single-branch clones, switches cleanly across diverged histories without touching data/ or.env, and displays live status chips for all 3 branches.",
+            "Bundled Mobile PWA v5.3.0 (independent Mobile Display Layout setting,.m-focus-grid collision fix, de-cluttered Settings & Account/Security, zero duplicate IDs).",
         ],
     },
     {
@@ -1478,7 +1488,7 @@ SERVER_CHANGELOG = [
         "title": "Server v3.2.0-beta.2 — Multi-Branch Auto Updater Fix (master / Beta / ALPHA)",
         "highlights": [
             "Fixed single-branch clone trap: Git fetch now fetches all remote branches (+refs/heads/*:refs/remotes/origin/*) so master, Beta, and ALPHA always appear in the updater.",
-            "Fixed clean branch switching (git checkout -B <branch> origin/<branch>) when switching between master, Beta, and ALPHA or recovering from detached HEAD rollbacks — without wiping data/ or .env.",
+            "Fixed clean branch switching (git checkout -B <branch> origin/<branch>) when switching between master, Beta, and ALPHA or recovering from detached HEAD rollbacks — without wiping data/ or.env.",
             "Added live All-3-Branches overview bar in the Admin Updater UI showing exact tip commit, date, subject, and ahead/behind status for master, Beta, and ALPHA (strict CSP, 0 inline styles).",
             "Fixed diverged-branch status messages, case-variant resolution on Direct Cloud Update, and false 'Update check complete' banner when fetch fails.",
         ],
@@ -1490,7 +1500,7 @@ SERVER_CHANGELOG = [
         "title": "Server v3.2.0-beta.1 — Beta Promotion (Two-Mode E2EE, 2FA, Email Reset & Mobile PWA v5.3.0-beta.1)",
         "highlights": [
             "Promoted Two-Mode E2EE Auth (Single-Password / Two-Password), pure-stdlib SMTP mailer, RFC 6238 TOTP + QR SVG generator, Email OTP, 8 single-use backup codes, and Email Password Reset to Beta.",
-            "Bundled Mobile PWA v5.3.0-beta.1 featuring the independent Mobile Display Layout setting, fixed .m-focus-grid collision, and de-cluttered Settings & Account screens.",
+            "Bundled Mobile PWA v5.3.0-beta.1 featuring the independent Mobile Display Layout setting, fixed.m-focus-grid collision, and de-cluttered Settings & Account screens.",
         ],
     },
     {
@@ -1499,12 +1509,12 @@ SERVER_CHANGELOG = [
         "channel": "alpha",
         "title": "Server v3.2.0-alpha.2 — SMTP Email Service, 2FA (TOTP + Email OTP + Backup Codes) & Password Reset (Phase 2)",
         "highlights": [
-            "Added pure-stdlib SMTP email sender (sync_server/mailer.py) via SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_USE_SSL, and optional SYNC_PUBLIC_BASE_URL — gracefully disables Email OTP & Email Reset if unset while keeping TOTP fully functional.",
-            "Added pure-stdlib RFC 6238 TOTP module (sync_server/totp.py) with at-rest Encrypt-then-MAC secret sealing (data/.totp_key, chmod 0600) and a built-in pure-Python QR Code SVG data-URI generator (strict CSP 'self' + data:, 0 inline styles).",
+            "Added pure-stdlib SMTP email sender via SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_USE_SSL, and optional SYNC_PUBLIC_BASE_URL — gracefully disables Email OTP & Email Reset if unset while keeping TOTP fully functional.",
+            "Added pure-stdlib RFC 6238 TOTP module with at-rest Encrypt-then-MAC secret sealing (data/.totp_key, chmod 0600) and a built-in pure-Python QR Code SVG data-URI generator (strict CSP 'self' + data:, 0 inline styles).",
             "Added Email OTP (cryptographically random 6-digit codes stored PBKDF2-hashed, 10-min expiry, max 5 attempts, 60s resend cooldown) and 8 single-use hashed backup codes.",
             "Added short-lived 5-min pending_auth_tokens 2FA login challenge (/sync/v1/auth/2fa/verify & /send-email-otp) keeping Single-Password Mode vault_key strictly in client RAM until 2FA succeeds.",
             "Added single-use 15-min Email Password Reset (/sync/v1/auth/password-reset/request, /inspect, /confirm) that updates auth_hash/password and revokes all active sessions without ever touching encrypted vault blobs.",
-            "Added verified wipe cleanup for backup_codes, email_otp_codes, pending_auth_tokens, and password_reset_tokens inside permanently_delete_user().",
+            "Added verified wipe cleanup for backup_codes, email_otp_codes, pending_auth_tokens, and password_reset_tokens inside permanently_delete_user.",
             "Bundled Mobile PWA v5.3.0-alpha.2.",
         ],
     },
@@ -1581,7 +1591,7 @@ SERVER_CHANGELOG = [
         "channel": "alpha",
         "title": "Server v3.0.0-alpha.1 — Optional Stateless Teller.io Proxy (Phase 1)",
         "highlights": [
-            "Added optional zero-storage, zero-logging stateless Teller.io mTLS proxy at /api/teller-proxy/* (configured via TELLER_APP_ID, TELLER_ENV, TELLER_CERT_PATH, TELLER_KEY_PATH, and TELLER_PROXY_REQUIRE_AUTH=1 in server .env).",
+            "Added optional zero-storage, zero-logging stateless Teller.io mTLS proxy at /api/teller-proxy/* (configured via TELLER_APP_ID, TELLER_ENV, TELLER_CERT_PATH, TELLER_KEY_PATH, and TELLER_PROXY_REQUIRE_AUTH=1 in server.env).",
             "Strictly whitelists Teller read/disconnect endpoints (zero SSRF risk), forwards user's X-Teller-Access-Token per request without logging/caching tokens or transaction payloads, scrubs proxy sub-paths from RAM request logs, and returns Cache-Control: no-store.",
             "Exposed safe teller_proxy capability metadata (enabled, app_id, env, require_auth — never cert/key paths) on /sync/v1/health and /api/teller-proxy/config.",
             "Added X-Teller-Access-Token to CORS allowed headers in preparation for future mobile PWA support.",
@@ -1623,7 +1633,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Server v2.10.2 — Bundle Mobile PWA v4.10.2 (Fixes Login/Checkbox/Settings Click Bug)",
         "highlights": [
-            "Bundled LifeLedger Mobile PWA v4.10.2 (/m/) fixing the root cause where target.closest('[data-app-layout]') matched <html data-app-layout>, triggering render() on every click across Login, Unlock, Settings, Notifications, and checkboxes.",
+            "Bundled LifeLedger Mobile PWA v4.10.2 (/m/) fixing the root cause where target.closest('[data-app-layout]') matched <html data-app-layout>, triggering render on every click across Login, Unlock, Settings, Notifications, and checkboxes.",
         ],
     },
     {
@@ -1703,7 +1713,7 @@ SERVER_CHANGELOG = [
         "channel": "release",
         "title": "Server v2.6.0 — Automated Linux/Windows/Docker Releases & Bundle Mobile PWA v4.6.0",
         "highlights": [
-            "Added GitHub Actions release workflow (.github/workflows/build-release.yml) publishing Portable ZIP, Linux .tar.gz, Windows .zip, and Docker GHCR images (ghcr.io/dylabp/life_ledger_server) on v* tags or manual runs.",
+            "Added GitHub Actions release workflow (.github/workflows/build-release.yml) publishing Portable ZIP, Linux.tar.gz, Windows.zip, and Docker GHCR images (ghcr.io/dylabp/life_ledger_server) on v* tags or manual runs.",
             "Bundled LifeLedger Mobile PWA v4.6.0 (/m/) featuring Slate Indigo & Warm Sand themes, mobile touch fixes, password-verified Recovery Key rotation, and password-gated Sync Conflict comparison.",
         ],
     },
@@ -1736,7 +1746,7 @@ SERVER_CHANGELOG = [
             "Eliminated attack surfaces: URL-decoded path traversal/dotfile/DB-extension blocking on /m/, chunked/oversized/malformed JSON rejection (16 KB cap on non-blob routes), generic 500 errors, and generic Server: LifeLedger header.",
             "Added full HTTP security headers: nosniff, DENY, no-referrer, Permissions-Policy, CORP, COOP, and conditional HSTS behind HTTPS reverse proxies.",
             "Added Admin Notifications & Security Alerts system (GET /sync/v1/notifications, Admin CRUD & auto-alert toggles for pending users, login abuse, flood blocks, and 85% quota warnings).",
-            "Bundled Mobile PWA v4.3.0 (/m/) featuring ultra-customizable notifications (delivery style, quiet hours, priority filter, 8 category toggles, server alert polling, and iOS .ics alarm export).",
+            "Bundled Mobile PWA v4.3.0 (/m/) featuring ultra-customizable notifications (delivery style, quiet hours, priority filter, 8 category toggles, server alert polling, and iOS.ics alarm export).",
         ],
     },
     {
@@ -1766,7 +1776,7 @@ SERVER_CHANGELOG = [
             "Added built-in Server Changelog tab in the Web Console (public read-only GET /sync/v1/changelog endpoint) with All / Releases / Updates filtering.",
             "Fixed the last 2 inline style= attributes in web/index.html so strict CSP style-src 'self' enforcement is 100% clean across the entire Web Console.",
             "Overhauled README.md with a clear, non-technical quick start at the top and a deep developer & security architecture guide below.",
-            "Bundled LifeLedger Mobile PWA v4.0.0 (/m/) featuring expanded Master Feature Switches, custom Check-In schedules, iOS .ics alarms, full focus presets, and hardened importers.",
+            "Bundled LifeLedger Mobile PWA v4.0.0 (/m/) featuring expanded Master Feature Switches, custom Check-In schedules, iOS.ics alarms, full focus presets, and hardened importers.",
             "Updated Connect & Info guidance to point cleanly to LifeLedger Desktop v4.0.0 and accurate session persistence wording.",
         ],
     },
