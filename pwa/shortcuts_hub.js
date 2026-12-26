@@ -76,25 +76,82 @@ window.MobileShortcutsHub = (function () {
     }
   }
 
+  const _LIAB_TYPES = new Set(["credit_card", "pay_in_4", "student_loan", "car_loan", "auto_loan", "loan", "mortgage", "debt", "personal_loan"]);
+
+  function _matchShortcutAccount(label, tblFn) {
+    const raw = String(label || "").trim().toLowerCase();
+    if (!raw) return null;
+    const accs = (typeof tblFn === "function" ? tblFn("accounts") : []) || [];
+    return accs.find((a) => String(a.name || "").trim().toLowerCase() === raw)
+      || accs.find((a) => raw.length >= 3 && String(a.name || "").toLowerCase().includes(raw))
+      || accs.find((a) => a.payment_match_code && String(a.payment_match_code).toLowerCase().split(/[,;|]/).some((c) => c.trim().length >= 3 && raw.includes(c.trim())))
+      || accs.find((a) => a.mask && String(a.mask).trim().length >= 4 && raw.includes(String(a.mask).trim().toLowerCase()))
+      || accs.find((a) => raw.length >= 3 && String(a.institution || "").toLowerCase().includes(raw))
+      || null;
+  }
+
   function _applyItemToDb(item, upsertFn, tblFn) {
     const kind = String(item.kind || "generic").toLowerCase();
     const p = item.payload || {};
     const dt = String(p.date || (p.timestamp ? String(p.timestamp).slice(0, 10) : "") || _todayStr()).slice(0, 10);
 
     if (kind === "transaction") {
-      let amt = Number(String(p.amount ?? 0).replace(/[^0-9.-]/g, ""));
-      if (!Number.isFinite(amt)) amt = 0;
-      const type = String(p.type || (amt > 0 && p.is_income ? "income" : "expense")).toLowerCase();
-      if (type === "expense" && amt > 0) amt = -Math.abs(amt);
+      const rawAmt = Number(String(p.amount ?? 0).replace(/[^0-9.-]/g, ""));
+      const amt = Number.isFinite(rawAmt) ? Math.round(Math.abs(rawAmt) * 100) / 100 : 0;
+      let type = String(p.type || "").toLowerCase();
+      if (!["expense", "income", "payment", "refund", "deposit", "transfer"].includes(type)) {
+        type = (rawAmt > 0 && p.is_income) ? "income" : "expense";
+      }
+      const matchedAcc = _matchShortcutAccount(p.card || p.account || p.account_name, tblFn);
+      const merch = String(p.merchant || p.payee || p.name || "Apple Pay").slice(0, 120);
+      const desc = String(p.description || merch).slice(0, 160);
       upsertFn("transactions", {
         date: dt,
-        merchant: String(p.merchant || p.payee || p.name || "Apple Pay").slice(0, 120),
+        account_id: matchedAcc ? Number(matchedAcc.id) : null,
+        description: desc,
+        merchant: merch,
         amount: amt,
         type,
+        source: "ios_shortcut",
+        status: "posted",
         category: String(p.category || "Uncategorized").slice(0, 60),
         notes: String(p.notes || (p.card ? `Card: ${p.card}` : "Imported via iPhone Shortcut")).slice(0, 300),
+        is_demo: 0,
       });
+      // Update matched account running balance (respecting balance_locked)
+      if (matchedAcc && amt > 0 && Number(matchedAcc.balance_locked || 0) !== 1) {
+        const isLiab = _LIAB_TYPES.has(String(matchedAcc.type || "").toLowerCase());
+        let delta = 0;
+        if (isLiab) {
+          delta = type === "expense" ? amt : (["payment", "refund", "income", "deposit"].includes(type) ? -amt : 0);
+        } else {
+          delta = ["income", "deposit", "refund"].includes(type) ? amt : (["expense", "payment"].includes(type) ? -amt : 0);
+        }
+        if (delta !== 0) {
+          const curBal = Number(matchedAcc.balance || 0);
+          matchedAcc.balance = Math.round((isLiab ? Math.max(0, curBal + delta) : curBal + delta) * 100) / 100;
+        }
+      }
       return "transaction";
+    }
+    if (kind === "balance") {
+      const matchedAcc = _matchShortcutAccount(p.card || p.account || p.account_name || p.name, tblFn);
+      const nextBal = Number(String(p.balance ?? p.amount ?? "").replace(/[^0-9.-]/g, ""));
+      if (matchedAcc && Number.isFinite(nextBal)) {
+        const cleanBal = Math.round(nextBal * 100) / 100;
+        matchedAcc.balance = cleanBal;
+        const snaps = (typeof tblFn === "function" ? tblFn("balance_snapshots") : []) || [];
+        const exSnap = snaps.find((s) => Number(s.account_id) === Number(matchedAcc.id) && String(s.date || "").slice(0, 10) === dt);
+        if (exSnap) exSnap.balance = cleanBal;
+        else upsertFn("balance_snapshots", { date: dt, account_id: Number(matchedAcc.id), balance: cleanBal });
+        return "balance";
+      }
+      upsertFn("notes", {
+        title: `Unmatched Balance Update (${dt})`,
+        content: `Card/Account: ${String(p.card || p.account || "?")}\nBalance: ${String(p.balance ?? p.amount ?? "?")}`,
+        category: "Shortcuts",
+      });
+      return "generic";
     }
     if (kind === "health") {
       const rows = tblFn("wellness_daily");
@@ -740,14 +797,15 @@ window.MobileShortcutsHub = (function () {
       {
         id: "apple_pay",
         title: "💳 Apple Pay / Wallet Auto-Log",
-        subtitle: "Logs every tap-to-pay purchase automatically",
+        subtitle: "Logs tap-to-pay & updates Apple Card balance automatically",
         endpoint: `${base}/sync/v1/ingest/transaction`,
         token: tok,
-        body: `{\n  "merchant": "Merchant (from Shortcut Input)",\n  "amount": -12.50,\n  "card": "Apple Card",\n  "category": "Dining",\n  "notes": "Auto-logged from Apple Pay"\n}`,
+        body: `{\n  "merchant": "Merchant (from Shortcut Input)",\n  "amount": 12.50,\n  "type": "expense",\n  "card": "Apple Card",\n  "category": "Dining",\n  "notes": "Auto-logged from Apple Pay"\n}`,
         fields: [
           ["merchant", "text", "Pick Shortcut Input → Merchant."],
-          ["amount", "number", "Use a negative number for expenses (e.g. -12.50)."],
-          ["card", "text", "Optional card label (e.g. Apple Card)."],
+          ["amount", "number", "Dollar amount (positive works; sign is handled by type)."],
+          ["type", "text", "expense (default), payment, refund, or income."],
+          ["card", "text", "Exact account name (e.g. Apple Card) — links transaction & updates its running balance!"],
           ["category", "text", "Optional category name."],
         ],
         steps: [
@@ -755,7 +813,27 @@ window.MobileShortcutsHub = (function () {
           "Pick your cards (Apple Card, Debit, Credit) → choose 'Run Immediately'.",
           "Add 'Get Contents of URL' → POST to the Endpoint URL below.",
           "Show More → Header: X-Shortcut-Token = your token. Request Body = JSON.",
-          "Map Shortcut Input's Merchant & Amount (prefix expense amounts with '-').",
+          "Set card to 'Apple Card' (matching your account name) so balance updates automatically on pull!",
+        ],
+      },
+      {
+        id: "balance",
+        title: "💵 Set Apple Card / Account Balance",
+        subtitle: "One-tap Shortcut to update your live Wallet balance",
+        endpoint: `${base}/sync/v1/ingest/balance`,
+        token: tok,
+        body: `{\n  "card": "Apple Card",\n  "balance": 142.38,\n  "notes": "Updated from Apple Wallet"\n}`,
+        fields: [
+          ["card", "text", "Account name, last 4 digits, or Loan # match code (e.g. Apple Card)."],
+          ["balance", "number", "Exact balance owed (or checking balance). Also saves a history snapshot!"],
+          ["notes", "text", "Optional note."],
+        ],
+        steps: [
+          "Create a new Shortcut named 'Update Apple Card Balance'.",
+          "Add 'Ask for Input' (Number) with prompt: 'Current Apple Card balance?'.",
+          "Add 'Get Contents of URL' → POST to the Endpoint URL below with X-Shortcut-Token header.",
+          "In JSON Body, set card = 'Apple Card' and balance = Provided Input.",
+          "Pin to Home Screen or Back Tap for 2-second balance sync anytime!",
         ],
       },
       {

@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.88"
+SERVER_VERSION = "6.0.89"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -1243,7 +1243,7 @@ class SyncStore:
         return int(row["user_id"])
 
     def enqueue_shortcut_items(self, conn: sqlite3.Connection, user_id: int, kind: str, items: list[dict[str, Any]], source: str = "ios_shortcut") -> list[int]:
-        allowed_kinds = {"health", "transaction", "medication", "reminder", "note", "shift", "gig", "workout", "generic"}
+        allowed_kinds = {"health", "transaction", "balance", "medication", "reminder", "note", "shift", "gig", "workout", "generic"}
         k = str(kind or "generic").strip().lower()
         if k not in allowed_kinds:
             k = "generic"

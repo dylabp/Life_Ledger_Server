@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.89",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.89 — Bundle Mobile PWA v8.2.88 & Balance Shortcut Ingest",
+        "highlights": [
+            "Added balance as an accepted Shortcut ingest kind so iPhone Shortcuts can queue one-tap Apple Card or account balance updates.",
+            "Bundled Mobile PWA v8.2.88 paired with Desktop v8.2.88 (fixed iPhone Widgets sheet crash, Shortcut card-to-account mapping with running balance updates, and Set Balance Shortcut guide).",
+        ],
+    },
+    {
         "version": "6.0.88",
         "date": "2026-12-26",
         "channel": "release",

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.87";
+  const PWA_VERSION = "8.2.88";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -549,13 +549,7 @@
       const weekAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
       const monthAgo = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
       const mStart = todayIso.slice(0, 8) + "01";
-      const accs = tbl("accounts");
-      let cash = 0, debt = 0, nw = 0;
-      accs.forEach((a) => {
-        const b = Number(a.balance || 0);
-        const isD = /credit|loan|mortgage|debt/i.test(String(a.type || ""));
-        if (isD) { debt += Math.abs(b); nw -= Math.abs(b); } else { if (/checking|savings/i.test(String(a.type || ""))) cash += b; nw += b; }
-      });
+      const { cash, debt, netWorth: nw } = computeNetSummary();
       const runs = tbl("runs");
       const rWk = runs.filter((r) => String(r.date || "") >= weekAgo).reduce((s, r) => s + Number(r.distance_mi || 0), 0);
       const rMo = runs.filter((r) => String(r.date || "") >= mStart).reduce((s, r) => s + Number(r.distance_mi || 0), 0);
@@ -601,7 +595,7 @@
       const goals = tbl("goals");
       const gCur = goals.reduce((s, g) => s + Number(g.current_amount || 0), 0);
       const gTgt = goals.reduce((s, g) => s + Number(g.target_amount || 0), 0);
-      const m = (v) => cfg.hideBalances ? "••••" : fmtMoney(v);
+      const m = (v) => cfg.hideBalances ? "••••" : money(v);
       return {
         net_worth: m(nw), liquid_cash: m(cash), total_debt: m(debt), cashflow: "Live on PC",
         bills_week: `${bills7} active`, goals_progress: gTgt > 0 ? `${Math.round((gCur / gTgt) * 100)}%` : "None",
@@ -621,26 +615,39 @@
     const draw = () => {
       const vals = computeVals();
       const opts = (sel) => CATALOG.map(([k, lbl]) => `<option value="${esc(k)}" ${k === sel ? "selected" : ""}>${esc(lbl)} (${esc(vals[k] || "—")})</option>`).join("");
-      openSheet("📱 iPhone Home Screen Widget", `
-        <div class="m-muted" style="font-size:12px;margin-bottom:10px">Customize your data fields for the free iOS <strong>Scriptable</strong> app. Works offline via snapshot or live over your home Wi-Fi using your Desktop URL.</div>
+      openSheet(`
+        <h3>📱 iPhone Home Screen Widget</h3>
+        <div class="m-muted" style="font-size:12px;margin-bottom:10px">Build a custom iPhone Home Screen or Lock Screen widget using the free <strong>Scriptable</strong> app. Shows your live snapshot offline — or auto-refreshes over Wi-Fi via your Desktop LAN URL.</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
-          ${Object.entries(PRESETS).map(([pid, p]) => `<button type="button" class="m-btn ${cfg.preset === pid ? "primary" : "ghost"} sm" data-miw-preset="${esc(pid)}">${esc(p.name)}</button>`).join("")}
+          ${Object.entries(PRESETS).map(([pid, p]) => `<button type="button" class="m-btn ${cfg.preset === pid ? "primary" : ""} sm" data-miw-preset="${esc(pid)}">${esc(p.name)}</button>`).join("")}
         </div>
-        <div class="m-field"><label>Title</label><input id="miw-title" value="${esc(cfg.title)}" /></div>
-        <div class="m-field"><label>Widget Size</label><select id="miw-size">
-          <option value="small" ${cfg.size === "small" ? "selected" : ""}>Small (4 slots)</option>
-          <option value="medium" ${cfg.size === "medium" ? "selected" : ""}>Medium (6 slots)</option>
-          <option value="large" ${cfg.size === "large" ? "selected" : ""}>Large (9 slots)</option>
-          <option value="lock" ${cfg.size === "lock" ? "selected" : ""}>Lock Screen (2 slots)</option>
-        </select></div>
-        <div class="m-field"><label>Optional Desktop LAN URL (live refresh)</label><input id="miw-url" value="${esc(cfg.lanUrl)}" placeholder="http://192.168.1.50:8742" /></div>
-        <label class="m-check" style="margin:6px 0 10px"><input type="checkbox" id="miw-hide" ${cfg.hideBalances ? "checked" : ""} /> Hide dollar amounts (••••)</label>
-        ${cfg.slots.map((sk, i) => `<div class="m-field"><label>Slot ${i + 1}</label><select data-miw-slot="${i}">${opts(sk)}</select></div>`).join("")}
-        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <div class="m-field"><label class="m-label">Widget Title</label><input class="m-input" id="miw-title" value="${esc(cfg.title)}" /></div>
+          <div class="m-field"><label class="m-label">Widget Size</label><select class="m-select" id="miw-size">
+            <option value="small" ${cfg.size === "small" ? "selected" : ""}>Small (4 slots)</option>
+            <option value="medium" ${cfg.size === "medium" ? "selected" : ""}>Medium (6 slots)</option>
+            <option value="large" ${cfg.size === "large" ? "selected" : ""}>Large (9 slots)</option>
+            <option value="lock" ${cfg.size === "lock" ? "selected" : ""}>Lock Screen (2 slots)</option>
+          </select></div>
+          <div class="m-field"><label class="m-label">Optional Desktop LAN URL (live refresh)</label><input class="m-input" id="miw-url" value="${esc(cfg.lanUrl)}" placeholder="http://192.168.1.50:8742" /></div>
+          <label class="m-toggle-row" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" id="miw-hide" ${cfg.hideBalances ? "checked" : ""} /><span>Hide dollar amounts (••••)</span></label>
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px">
+            ${cfg.slots.map((sk, i) => `<div class="m-field"><label class="m-label">Slot ${i + 1}</label><select class="m-select" data-miw-slot="${i}" style="font-size:12px;min-height:36px">${opts(sk)}</select></div>`).join("")}
+          </div>
+        </div>
+        <div class="m-btn-row" style="margin-top:12px">
           <button type="button" class="m-btn primary" id="btn-miw-copy">📋 Copy Script</button>
-          <button type="button" class="m-btn ghost" id="btn-miw-dl">⬇ Download .js</button>
+          <button type="button" class="m-btn" id="btn-miw-dl">⬇ Download .js</button>
         </div>
-      `);
+        <details style="margin-top:10px;padding:8px 10px;border-radius:10px;background:var(--surface-2);font-size:11.5px;line-height:1.5">
+          <summary style="cursor:pointer;font-weight:700">📖 3-Step iPhone Setup (Free Scriptable App)</summary>
+          <ol style="margin:6px 0 0;padding-left:16px;display:flex;flex-direction:column;gap:4px">
+            <li>Install <strong>Scriptable</strong> (free on the App Store).</li>
+            <li>Tap <strong>Copy Script</strong> above → open Scriptable → tap <strong>＋</strong> → paste → name it <em>LifeLedger</em>.</li>
+            <li>Long-press your iPhone Home Screen → <strong>＋</strong> → add a <strong>Scriptable</strong> widget → edit widget → pick <em>LifeLedger</em>!</li>
+          </ol>
+        </details>
+      `, { skipAutoMode: true });
       const save = () => {
         cfg.title = (document.getElementById("miw-title")?.value || "LifeLedger").trim();
         cfg.size = document.getElementById("miw-size")?.value || "medium";
