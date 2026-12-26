@@ -210,7 +210,9 @@
       user_id: Number(member.user_id),
       username: String(member.username || ""),
       display_name: String(member.display_name || member.username || ""),
-      avatar_emoji: String(member.avatar_emoji || "👤"),
+      avatar_emoji: String(member.avatar_emoji || (member.is_dummy ? "👻" : "👤")),
+      is_dummy: Boolean(member.is_dummy || Number(member.user_id) < 0),
+      dummy_id: member.dummy_id != null ? Number(member.dummy_id) : (Number(member.user_id) < 0 ? -Number(member.user_id) : null),
       player_name: String(playerName).trim(),
       aliases: Array.from(aliasSet),
     };
@@ -249,7 +251,9 @@
       user_id: Number(member.user_id),
       username: String(member.username || ""),
       display_name: String(member.display_name || member.username || ""),
-      avatar_emoji: String(member.avatar_emoji || "👤"),
+      avatar_emoji: String(member.avatar_emoji || (member.is_dummy ? "👻" : "👤")),
+      is_dummy: Boolean(member.is_dummy || Number(member.user_id) < 0),
+      dummy_id: member.dummy_id != null ? Number(member.dummy_id) : (Number(member.user_id) < 0 ? -Number(member.user_id) : null),
       player_name: primaryName,
       aliases: Array.from(aliasSet),
     };
@@ -723,6 +727,187 @@
     ];
   }
 
+  function buildDummyPlayerSummary(playerName, rounds, scores) {
+    const ck = canonicalName(playerName);
+    if (!ck || !Array.isArray(rounds) || !rounds.length) return null;
+    const scByRd = new Map();
+    if (Array.isArray(scores)) {
+      scores.forEach((s) => {
+        if (!s) return;
+        const rid = String(s.round_id);
+        if (!scByRd.has(rid)) scByRd.set(rid, []);
+        scByRd.get(rid).push(s);
+      });
+    }
+    const diffs = [], rawScores = [], recent = [];
+    const courseCnt = {};
+    let rounds18 = 0, non18 = 0, holesPlayed = 0, aces = 0, birdies = 0;
+    rounds.forEach((r) => {
+      if (!r || Number(r.exclude_from_stats || 0) || Number(r.is_partial || 0)) return;
+      const scs = Array.isArray(r.scores) ? r.scores : (scByRd.get(String(r.id)) || []);
+      const isScr = _isScrambleRound(r, scs);
+      if (isScr) return;
+      const hit = scs.find((sc) => !Number(sc.is_team || 0) && canonicalName(sc.player_name) === ck);
+      if (!hit) return;
+      const hc = Number(r.holes_count || r.holes || 18);
+      const cp = Number(r.course_par || r.par || hc * 3);
+      if (hit.hole_scores) {
+        const played = String(hit.hole_scores).split(",").map((v) => parseInt(v.trim(), 10)).filter((n) => n > 0).length;
+        if (played > 0 && played < hc) return;
+      }
+      const tot = Number(hit.total_score || 0);
+      if (tot <= 0) return;
+      const df = hit.to_par != null ? Number(hit.to_par) : (tot - cp);
+      if (hc === 18) rounds18++; else non18++;
+      holesPlayed += hc;
+      aces += Number(hit.aces || 0);
+      birdies += Number(hit.birdies || 0);
+      diffs.push(df);
+      rawScores.push(tot);
+      const cn = String(r.course_name || r.course || "").trim();
+      if (cn) courseCnt[cn] = (courseCnt[cn] || 0) + 1;
+      recent.push({ date: String(r.date || ""), course_name: cn, layout: String(r.layout || ""), holes_count: hc, total_score: tot, diff: df, is_scramble: false, is_partial: false });
+    });
+    if (!diffs.length) return null;
+    const fav = Object.entries(courseCnt).sort((a, b) => b[1] - a[1])[0];
+    return {
+      disc_golf: {
+        rounds_count: diffs.length,
+        rounds_18_count: rounds18,
+        non_18_count: non18,
+        holes_played: holesPlayed,
+        avg_score: _round1(rawScores.reduce((a, b) => a + b, 0) / rawScores.length),
+        avg_diff: _round1(diffs.reduce((a, b) => a + b, 0) / diffs.length),
+        best_score: Math.min(...rawScores),
+        best_diff: Math.min(...diffs),
+        aces,
+        birdies,
+        favorite_course: fav ? fav[0] : "",
+        recent_rounds: recent.sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 40),
+      },
+    };
+  }
+
+  function upgradeClaimedDummyLinks(dummyPlayers, realMembers) {
+    if (!Array.isArray(dummyPlayers) || !dummyPlayers.length) return 0;
+    const map = _loadLinks();
+    const realById = new Map();
+    (realMembers || []).forEach((m) => { if (m && Number(m.user_id) > 0) realById.set(Number(m.user_id), m); });
+    const claimedByDummy = new Map();
+    dummyPlayers.forEach((d) => {
+      if (d && d.dummy_id != null && d.claimed_user_id != null && Number(d.claimed_user_id) > 0) {
+        claimedByDummy.set(Number(d.dummy_id), d);
+      }
+    });
+    let upgraded = 0;
+    Object.keys(map).forEach((k) => {
+      const e = map[k];
+      if (!e) return;
+      const did = e.dummy_id != null ? Number(e.dummy_id) : (Number(e.user_id) < 0 ? -Number(e.user_id) : null);
+      if (did && claimedByDummy.has(did)) {
+        const dp = claimedByDummy.get(did);
+        const uid = Number(dp.claimed_user_id);
+        const real = realById.get(uid);
+        map[k] = {
+          ...e,
+          user_id: uid,
+          username: real ? String(real.username || "") : String(e.username || ""),
+          display_name: real ? String(real.display_name || real.username || "") : String(e.display_name || ""),
+          avatar_emoji: real ? String(real.avatar_emoji || "👤") : "👤",
+          is_dummy: false,
+          dummy_id: did,
+        };
+        upgraded++;
+      }
+    });
+    if (upgraded > 0) _saveLinks(map);
+    return upgraded;
+  }
+
+  async function autoLinkPlayers(opts) {
+    opts = opts || {};
+    const members = Array.isArray(opts.members) ? opts.members : [];
+    const dummyPlayers = Array.isArray(opts.dummyPlayers) ? opts.dummyPlayers : [];
+    const myAliasKeys = new Set((opts.myAliases || []).map(canonicalName).filter(Boolean));
+    myAliasKeys.add("you"); myAliasKeys.add("me");
+
+    // 1. Upgrade any locally linked unclaimed dummy IDs that an admin has since linked to a real user
+    const upgraded = upgradeClaimedDummyLinks(dummyPlayers, members);
+
+    // 2. Collect unique split player names & group fuzzy/canonical variants together
+    const rawNames = [];
+    const seenRaw = new Set();
+    (opts.playerNames || []).forEach((nm) => {
+      splitTeamNames(nm).forEach((pt) => {
+        const clean = String(pt || "").trim();
+        const ck = canonicalName(clean);
+        if (!clean || !ck || myAliasKeys.has(ck) || seenRaw.has(clean)) return;
+        seenRaw.add(clean);
+        rawNames.push(clean);
+      });
+    });
+
+    const groups = new Map();
+    rawNames.forEach((nm) => {
+      const ck = canonicalName(nm);
+      if (!ck) return;
+      if (!groups.has(ck)) groups.set(ck, []);
+      groups.get(ck).push(nm);
+    });
+
+    // Skip anything that already has an explicit link (preserves manual overrides)
+    const realMembers = members.filter((m) => m && Number(m.user_id) > 0 && !m.is_dummy);
+    const toEnsure = [];
+    let matchedLocal = 0;
+
+    groups.forEach((aliases, ck) => {
+      const primary = aliases.find((a) => /^[A-Z]/.test(a)) || aliases[0];
+      const existing = opts.force ? null : getLinkedMember(primary, { fuzzy: false });
+      if (existing && Number(existing.user_id) !== 0) return;
+
+      // Match against real signed-up members first
+      const rHit = realMembers.find((m) =>
+        canonicalName(m.username) === ck ||
+        canonicalName(m.display_name || "") === ck ||
+        (ck.length >= 4 && (nameSimilarity(ck, m.username) >= 0.86 || nameSimilarity(ck, m.display_name || "") >= 0.86))
+      );
+      if (rHit) {
+        linkPlayersBulk(aliases, rHit);
+        matchedLocal++;
+        return;
+      }
+
+      // Match against existing server dummy players (unclaimed or claimed)
+      const dHit = dummyPlayers.find((d) =>
+        canonicalName(d.display_name || "") === ck ||
+        canonicalName(d.canonical_name || "") === ck ||
+        (Array.isArray(d.aliases) && d.aliases.some((a) => canonicalName(a) === ck))
+      );
+      if (dHit && !opts.syncEnsureFn) {
+        linkPlayersBulk(aliases, dHit);
+        matchedLocal++;
+        return;
+      }
+
+      const summary = (opts.rounds && opts.rounds.length) ? buildDummyPlayerSummary(primary, opts.rounds, opts.scores) : null;
+      toEnsure.push({ name: primary, aliases, summary });
+    });
+
+    let created = 0, ensured = 0;
+    if (toEnsure.length && typeof opts.syncEnsureFn === "function" && opts.allowCreateDummies !== false) {
+      const resp = await opts.syncEnsureFn(toEnsure);
+      const list = Array.isArray(resp) ? resp : (resp && Array.isArray(resp.results) ? resp.results : []);
+      list.forEach((item) => {
+        if (!item || !item.user_id) return;
+        const aliases = Array.isArray(item.aliases) && item.aliases.length ? item.aliases : [item.input_name || item.display_name];
+        linkPlayersBulk(aliases, item);
+        if (item.matched === "created") created++;
+        else ensured++;
+      });
+    }
+    return { upgraded, matchedLocal, ensured, created, total_candidates: groups.size };
+  }
+
   global.LifeLedgerCommunity = {
     getLinks,
     getLinkedMember,
@@ -737,6 +922,9 @@
     getLinkedPlayersForUser,
     buildDiscGolfBagSummary,
     buildDiscGolfSummary,
+    buildDummyPlayerSummary,
+    upgradeClaimedDummyLinks,
+    autoLinkPlayers,
     buildRunningSummary,
     buildWellnessSummary,
     buildPublicSummary,

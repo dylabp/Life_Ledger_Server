@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LL Server" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6.0.51" />
-  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=6.0.51" />
-  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=6.0.51" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6.0.52" />
+  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=6.0.52" />
+  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=6.0.52" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>LifeLedger Sync Server (E2EE)</title>
   <link rel="stylesheet" href="/styles.css" />
@@ -30,7 +30,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v6.0.51</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v6.0.52</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -59,6 +59,7 @@
       <button type="button" class="tab-btn active" data-tab="account" id="tab-btn-account">Account &amp; Devices</button>
       <button type="button" class="tab-btn hidden" data-tab="admin" id="tab-btn-admin">Admin Console</button>
       <button type="button" class="tab-btn hidden" data-tab="whitelists" id="tab-btn-whitelists">Whitelists</button>
+      <button type="button" class="tab-btn hidden" data-tab="dummies" id="tab-btn-dummies">Unclaimed Players</button>
       <button type="button" class="tab-btn hidden" data-tab="database" id="tab-btn-db">Database</button>
       <button type="button" class="tab-btn hidden" data-tab="security" id="tab-btn-security">Security</button>
       <button type="button" class="tab-btn" data-tab="setup" id="tab-btn-setup">Connect &amp; Info</button>
@@ -762,6 +763,59 @@
       </div>
     </section>
 
+    <!-- Tab: Unclaimed / Dummy Placeholder Players (Admin / Staff) -->
+    <section id="panel-dummies" class="panel hidden">
+      <div class="banner banner-info">
+        <span class="banner-icon">👻</span>
+        <div><strong>Unclaimed Placeholder Players:</strong> Automatically created when imported Disc Golf player names don&rsquo;t match a signed-up user yet. They <strong>cannot log in or hold encryption keys</strong>, let members compare stats immediately, and can be linked to a real account anytime after they sign up (queued round tags automatically move to their Approvals inbox).</div>
+      </div>
+
+      <div class="grid-3 mt-16">
+        <div class="kpi"><div class="kpi-label">Unclaimed Placeholders</div><div class="kpi-val" id="dp-unclaimed-count">0</div></div>
+        <div class="kpi"><div class="kpi-label">Linked / Claimed</div><div class="kpi-val" id="dp-claimed-count">0</div></div>
+        <div class="kpi"><div class="kpi-label">Queued Round Tags</div><div class="kpi-val" id="dp-queued-tags">0</div></div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Create Placeholder Player</h3>
+            <div class="muted small">Pre-create an unclaimed profile so imported rounds link immediately before a friend signs up</div>
+          </div>
+        </div>
+        <form id="dp-create-form" class="grid-3">
+          <label class="field"><span>Display Name</span><input type="text" id="dp-new-name" required placeholder="e.g. Tristan Swezey" /></label>
+          <label class="field"><span>Aliases (comma-separated)</span><input type="text" id="dp-new-aliases" placeholder="e.g. Tristan, Tristn" /></label>
+          <div class="field"><span>Action</span><button type="submit" class="btn btn-primary btn-sm">+ Create Placeholder</button></div>
+        </form>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Placeholder Players Directory</h3>
+            <div class="muted small">Link unclaimed players to real approved accounts, merge duplicates, rename, or remove</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-dp-refresh">↻ Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th>Aliases</th>
+                <th class="center">Rounds</th>
+                <th class="center">Queued Tags</th>
+                <th>Link to Real Account</th>
+                <th class="right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="dp-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <!-- Tab: Database Inspector (Admin Metadata Only) -->
     <section id="panel-database" class="panel hidden">
       <div class="banner banner-secure">
@@ -1211,7 +1265,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v6.0.51</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v6.0.52</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1354,7 +1408,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v6.0.51 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v6.0.52 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.48";
+  const PWA_VERSION = "8.2.49";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -9445,7 +9445,8 @@
             });
             added++;
           });
-          msg = `Imported ${added} UDisc round(s) 🥏`;
+          msg = `Imported ${added} round(s) 🥏`;
+          if (typeof _runMobileAutoLinkSocial === "function") setTimeout(() => _runMobileAutoLinkSocial(false), 300);
         } else if (kind === "stride") {
           const arr = ensureTable("spark_entries");
           const mode = document.getElementById("imp-st-mode")?.value || "add";
@@ -13737,6 +13738,43 @@
     return added;
   }
 
+  async function _runMobileAutoLinkSocial(quiet = true) {
+    if (getMobileSetting("dg_auto_link_social", "true") === "false" || readPref("dg_auto_link_social", "1") === "0") return null;
+    const Comm = window.LifeLedgerCommunity;
+    const comm = state.mCommunity;
+    if (!Comm || !comm || !comm.enabled || typeof Comm.autoLinkPlayers !== "function" || state._mAutoLinkRunning) return null;
+    state._mAutoLinkRunning = true;
+    try {
+      const names = [];
+      getSavedPeople("disc_golf").forEach((p) => { if (p && p.name && !p.is_me) names.push(p.name); });
+      tbl("disc_golf_scores").forEach((sc) => { if (sc && sc.player_name) names.push(sc.player_name); });
+      const myAliases = [];
+      getSavedPeople("disc_golf").forEach((p) => { if (p && p.is_me && p.name) myAliases.push(p.name); });
+      if (comm.my_profile) {
+        if (comm.my_profile.display_name) myAliases.push(comm.my_profile.display_name);
+        if (comm.my_profile.username) myAliases.push(comm.my_profile.username);
+      }
+      const res = await Comm.autoLinkPlayers({
+        playerNames: names,
+        members: comm.members || [],
+        dummyPlayers: comm.dummyPlayers || [],
+        myAliases,
+        rounds: tbl("disc_golf_rounds"),
+        scores: tbl("disc_golf_scores"),
+        allowCreateDummies: true,
+        syncEnsureFn: async (players) => {
+          const r = await api("/sync/v1/community/dummy-players/ensure", { method: "POST", body: JSON.stringify({ players }) });
+          return r && Array.isArray(r.results) ? r.results : [];
+        },
+      });
+      if (res && (res.created > 0 || res.matchedLocal > 0 || res.upgraded > 0)) {
+        if (!quiet) toast(`Auto-linked players: ${res.matchedLocal} matched, ${res.created} placeholder(s) created!`);
+        safeBgRender();
+      }
+      return res;
+    } catch { return null; } finally { state._mAutoLinkRunning = false; }
+  }
+
   function renderDiscGolfTab(sub) {
     const dgCfg = getPresetCfg("disc_golf");
     const adv = isPresetAdv("disc_golf");
@@ -13774,7 +13812,7 @@
       state._mCommLoading = true;
       api("/sync/v1/community/status").then(async (sr) => {
         const en = Boolean(sr && sr.enabled);
-        let members = [], pendingRounds = [], sentRounds = [];
+        let members = [], dummyPlayers = [], pendingRounds = [], sentRounds = [];
         if (en) {
           const [mr, pr, srr] = await Promise.all([
             api("/sync/v1/community/members").catch(() => null),
@@ -13782,10 +13820,18 @@
             api("/sync/v1/community/rounds/sent").catch(() => null),
           ]);
           members = (mr && mr.members) || [];
+          dummyPlayers = (mr && mr.dummy_players) || [];
           pendingRounds = (pr && pr.tags) || [];
           sentRounds = (srr && srr.tags) || [];
         }
-        state.mCommunity = { enabled: en, my_profile: (sr && sr.my_profile) || {}, members, pendingRounds, sentRounds };
+        state.mCommunity = { enabled: en, my_profile: (sr && sr.my_profile) || {}, members, dummyPlayers, pendingRounds, sentRounds };
+        if (en && window.LifeLedgerCommunity && typeof window.LifeLedgerCommunity.upgradeClaimedDummyLinks === "function") {
+          window.LifeLedgerCommunity.upgradeClaimedDummyLinks(dummyPlayers, members);
+        }
+        if (en && !state._mAutoLinkDone && getMobileSetting("dg_auto_link_social", "true") !== "false" && readPref("dg_auto_link_social", "1") !== "0") {
+          state._mAutoLinkDone = true;
+          setTimeout(() => _runMobileAutoLinkSocial(true), 220);
+        }
         if (readPref("social_auto_approve_matches", "0") === "1" && pendingRounds.length && !state._mAutoApproveRunning) {
           setTimeout(() => _approveMobilePendingTags(pendingRounds, true), 100);
         }
@@ -13985,7 +14031,7 @@
                   <span style="width:9px;height:9px;border-radius:50%;background:${esc(p.color_hex || "#3b82f6")};display:inline-block"></span>
                   ${esc(p.name)}
                   ${p.is_me ? `<span class="m-pill green" style="font-size:9px">You</span>` : ""}
-                  ${lk ? `<span class="m-pill blue" style="font-size:9px">@${esc(lk.username)}</span>` : ""}
+                  ${lk ? `<span class="m-pill ${lk.is_dummy ? "amber" : "blue"}" style="font-size:9px">${lk.is_dummy ? "👻 " : ""}@${esc(lk.username)}</span>` : ""}
                   ${p.fromHistory ? `<span class="m-pill neutral" style="font-size:9px">History</span>` : ""}
                   ${dup ? `<span class="m-pill amber" style="font-size:9px">Match: ${esc(dup.name)}?</span>` : ""}
                 </strong>
@@ -14160,6 +14206,7 @@
           <div class="m-muted" style="font-size:11.5px">Optional scoring rules remain OFF by default.</div>
           ${mRow("dg_gps_enabled", "📍 Live GPS Pin, Tee & Shot Distance", "Shows GPS card, Mark Tee/Pin, and distance measurements.", isDgGpsActive())}
           ${mRow("dg_auto_import_courses", "🗺 Auto-Import & Match Courses (SD / WY)", "ON by default. Seeds Rapid City, Sioux Falls & Casper courses and auto-matches UDisc imports by name.", getMobileSetting("dg_auto_import_courses", "true") !== "false" && readPref("dg_auto_import_courses", "1") !== "0")}
+          ${mRow("dg_auto_link_social", "🔗 Auto-Link Names to Social Accounts", "ON by default. Auto-matches imported & existing names (incl. scramble partners) to real accounts, or creates unclaimed placeholders an admin can link later.", getMobileSetting("dg_auto_link_social", "true") !== "false" && readPref("dg_auto_link_social", "1") !== "0")}
           ${mRow("dg_opt_shot_tracking", "🎯 Default New Rounds to Shots Tab", "Starts live rounds directly on the Shots tab.", isDgOptOn("dg_opt_shot_tracking"))}
           ${mRow("dg_recent_discs_first", "🕒 Recent Discs First", "Shows recently thrown discs first in the shot picker.", _dgIsRecentFirst())}
           ${mRow("dg_flight_helper_enabled", "🧭 Flight Path &amp; Range Helper", "Shows Turn → Fade directions, mini flight arc &amp; est. distance range in My Bag and live rounds (respects Stability Override).", isDgOptOn("dg_flight_helper_enabled"))}

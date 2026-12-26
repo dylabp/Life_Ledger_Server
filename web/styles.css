@@ -758,3 +758,13 @@ html[data-srv-bg="aurora_mesh"] body {
 }
 .srv-bug-fab.pos-right { left: auto; right: 20px; }
 .center { text-align: center; }
+.dp-link-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 170px;
+}
+.dp-link-row .input-sm {
+  flex: 1;
+  min-width: 105px;
+}

@@ -1569,10 +1569,37 @@ def make_handler(
                     self._send_json({
                         "enabled": True,
                         "members": store.list_public_community_members(conn, viewer_user_id=int(sess["user_id"])),
+                        "dummy_players": store.list_dummy_players(conn, include_claimed=True, include_admin=False),
                     })
                     return
 
-                m_comm = re.fullmatch(r"/sync/v1/community/members/(\d+)", path)
+                if path == "/sync/v1/community/dummy-players":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Member Profiles are disabled by your server admin.", 403)
+                        return
+                    self._send_json({
+                        "enabled": True,
+                        "dummy_players": store.list_dummy_players(conn, include_claimed=True, include_admin=False),
+                    })
+                    return
+
+                if path == "/sync/v1/admin/dummy-players":
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    urows = conn.execute(
+                        "SELECT id, username, status FROM users WHERE status = 'approved' ORDER BY LOWER(username) ASC"
+                    ).fetchall()
+                    self._send_json({
+                        "dummy_players": store.list_dummy_players(conn, include_claimed=True, include_admin=True),
+                        "users": [dict(r) for r in urows],
+                    })
+                    return
+
+                m_comm = re.fullmatch(r"/sync/v1/community/members/(-?\d+)", path)
                 if m_comm:
                     sess = self._require_user(conn)
                     if not sess:
@@ -3979,6 +4006,117 @@ def make_handler(
                         f"{tag.get('course_name')} ({tag.get('date')}) -> @{tag.get('to_username')}",
                     )
                     self._send_json({"ok": True, "tag": tag})
+                    return
+
+                if path == "/sync/v1/community/dummy-players/ensure":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    raw_players = body.get("players") if isinstance(body, dict) else []
+                    if not isinstance(raw_players, list):
+                        self._send_error("players must be a list.", 400)
+                        return
+                    res_dp = store.ensure_dummy_players(conn, int(sess["user_id"]), raw_players)
+                    self._send_json({"ok": True, "results": res_dp})
+                    return
+
+                m_dp_stats = re.fullmatch(r"/sync/v1/community/dummy-players/(\d+)/stats", path)
+                if m_dp_stats:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    updated_dp = store.update_dummy_player_stats(conn, int(m_dp_stats.group(1)), (body or {}).get("summary") or {})
+                    if not updated_dp:
+                        self._send_error("Placeholder player not found.", 404)
+                        return
+                    self._send_json({"ok": True, "dummy": updated_dp})
+                    return
+
+                if path == "/sync/v1/admin/dummy-players":
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    nm = str((body or {}).get("display_name") or (body or {}).get("name") or "").strip()
+                    if not nm:
+                        self._send_error("display_name is required.", 400)
+                        return
+                    al = (body or {}).get("aliases")
+                    if isinstance(al, str):
+                        al = [x.strip() for x in al.split(",") if x.strip()]
+                    res_dp = store.ensure_dummy_players(conn, int(adm["user_id"]), [{"name": nm, "aliases": al or [], "notes": str((body or {}).get("notes") or "")}])
+                    self._send_json({"ok": True, "result": res_dp[0] if res_dp else None})
+                    return
+
+                m_adm_dp_link = re.fullmatch(r"/sync/v1/admin/dummy-players/(\d+)/link", path)
+                if m_adm_dp_link:
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    try:
+                        res_lk = store.link_dummy_player_to_user(conn, int(m_adm_dp_link.group(1)), int((body or {}).get("user_id") or 0), int(adm["user_id"]))
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json(res_lk)
+                    return
+
+                m_adm_dp_unlink = re.fullmatch(r"/sync/v1/admin/dummy-players/(\d+)/unlink", path)
+                if m_adm_dp_unlink:
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    try:
+                        res_ul = store.unlink_dummy_player(conn, int(m_adm_dp_unlink.group(1)), int(adm["user_id"]))
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json(res_ul)
+                    return
+
+                if path == "/sync/v1/admin/dummy-players/merge":
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    try:
+                        res_mg = store.merge_dummy_players(conn, int((body or {}).get("from_id") or 0), int((body or {}).get("into_id") or 0), int(adm["user_id"]))
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json(res_mg)
+                    return
+
+                m_adm_dp_ren = re.fullmatch(r"/sync/v1/admin/dummy-players/(\d+)/rename", path)
+                if m_adm_dp_ren:
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    al = (body or {}).get("aliases")
+                    if isinstance(al, str):
+                        al = [x.strip() for x in al.split(",") if x.strip()]
+                    try:
+                        res_rn = store.rename_dummy_player(conn, int(m_adm_dp_ren.group(1)), str((body or {}).get("display_name") or ""), aliases=al, notes=(body or {}).get("notes"))
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    self._send_json({"ok": True, "dummy": res_rn})
+                    return
+
+                m_adm_dp_del = re.fullmatch(r"/sync/v1/admin/dummy-players/(\d+)/delete", path)
+                if m_adm_dp_del:
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    ok_d = store.delete_dummy_player(conn, int(m_adm_dp_del.group(1)), int(adm["user_id"]))
+                    if not ok_d:
+                        self._send_error("Placeholder player not found.", 404)
+                        return
+                    self._send_json({"ok": True})
                     return
 
                 # --- MASTER-WHITELISTED SHARED HUNTER CRASH OUT SYNC (POST) ---

@@ -11,13 +11,14 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import shutil
 import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.51"
+SERVER_VERSION = "6.0.52"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -726,6 +727,50 @@ class SyncStore:
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_comm_rx_item ON community_reactions(target_user_id, item_key)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_comm_cm_item ON community_comments(target_user_id, item_key, created_at)")
+            # Unclaimed "dummy" player placeholders — strictly separate from `users` (cannot log in or hold keys)
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS dummy_players (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    canonical_name TEXT NOT NULL UNIQUE,
+                    display_name TEXT NOT NULL,
+                    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    avatar_emoji TEXT NOT NULL DEFAULT '👻',
+                    aliases_json TEXT NOT NULL DEFAULT '[]',
+                    created_by_user_id INTEGER,
+                    claimed_user_id INTEGER,
+                    summary_json TEXT NOT NULL DEFAULT '{}',
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL,
+                    FOREIGN KEY (claimed_user_id) REFERENCES users(id) ON DELETE SET NULL
+                )"""
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_dummy_players_claimed ON dummy_players(claimed_user_id)")
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS dummy_round_tags (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    from_user_id INTEGER NOT NULL,
+                    from_username TEXT NOT NULL DEFAULT '',
+                    dummy_player_id INTEGER NOT NULL,
+                    course_name TEXT NOT NULL,
+                    layout TEXT NOT NULL DEFAULT 'Main 18',
+                    date TEXT NOT NULL,
+                    holes_count INTEGER NOT NULL DEFAULT 18,
+                    course_par INTEGER NOT NULL DEFAULT 54,
+                    hole_pars TEXT NOT NULL DEFAULT '',
+                    active_pins_json TEXT NOT NULL DEFAULT '{}',
+                    weather TEXT NOT NULL DEFAULT '',
+                    wind TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    scores_json TEXT NOT NULL DEFAULT '[]',
+                    shot_log_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (from_user_id) REFERENCES users(id) ON DELETE CASCADE,
+                    FOREIGN KEY (dummy_player_id) REFERENCES dummy_players(id) ON DELETE CASCADE
+                )"""
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_dummy_round_tags_dp ON dummy_round_tags(dummy_player_id)")
             ts_seed = now_iso()
             for rdef in DEFAULT_SYSTEM_ROLES:
                 conn.execute(
@@ -2861,10 +2906,30 @@ class SyncStore:
             ser["follow_status"] = out_map.get(tuid, "")
             ser["is_following"] = out_map.get(tuid) == "accepted"
             ser["is_mutual"] = out_map.get(tuid) == "accepted" and tuid in in_set
+            ser["is_dummy"] = False
             result.append(ser)
+        # Also include unclaimed dummy placeholder players so anyone can compare against them immediately
+        try:
+            d_rows = conn.execute(
+                "SELECT * FROM dummy_players WHERE claimed_user_id IS NULL ORDER BY LOWER(display_name) ASC"
+            ).fetchall()
+            for dr in d_rows:
+                result.append(self._serialize_dummy_player(dr, include_detail=False))
+        except Exception:
+            pass
         return result
 
     def get_public_community_member(self, conn: sqlite3.Connection, target_user_id: int, viewer_user_id: int) -> dict[str, Any] | None:
+        if int(target_user_id) < 0:
+            dr = conn.execute("SELECT * FROM dummy_players WHERE id = ?", (-int(target_user_id),)).fetchone()
+            if not dr:
+                return None
+            if dr["claimed_user_id"] is not None:
+                real = self.get_public_community_member(conn, int(dr["claimed_user_id"]), viewer_user_id)
+                if real:
+                    real["claimed_from_dummy_id"] = int(dr["id"])
+                    return real
+            return self._serialize_dummy_player(dr, include_detail=True)
         row = conn.execute(
             """SELECT u.id AS user_id, u.username, cp.*,
                       (SELECT COUNT(*) FROM community_follows f WHERE f.followee_id = u.id AND f.status = 'accepted') AS followers_count
@@ -2889,6 +2954,8 @@ class SyncStore:
         return ser
 
     def follow_community_member(self, conn: sqlite3.Connection, follower_id: int, followee_id: int) -> dict[str, Any]:
+        if int(followee_id) < 0:
+            raise ValueError("Unclaimed placeholder players cannot be followed until they sign up.")
         if int(follower_id) == int(followee_id):
             raise ValueError("You cannot follow yourself.")
         target = conn.execute(
@@ -2976,6 +3043,8 @@ class SyncStore:
         return out
 
     def toggle_community_reaction(self, conn: sqlite3.Connection, actor_id: int, target_user_id: int, item_key: str, emoji: str) -> dict[str, Any]:
+        if int(target_user_id) < 0:
+            raise ValueError("Reactions are only enabled for signed-up accounts.")
         ik = str(item_key or "").strip()[:80]
         em = str(emoji or "🔥").strip()[:8]
         if not ik:
@@ -3015,6 +3084,8 @@ class SyncStore:
         return [dict(r) for r in rows]
 
     def add_community_comment(self, conn: sqlite3.Connection, author_id: int, target_user_id: int, item_key: str, body: str) -> dict[str, Any]:
+        if int(target_user_id) < 0:
+            raise ValueError("Comments are only enabled for signed-up accounts.")
         ik = str(item_key or "").strip()[:80]
         txt = str(body or "").strip()[:240]
         if not ik or not txt:
@@ -3477,6 +3548,16 @@ class SyncStore:
             raise ValueError("Target user is required.")
         if to_user_id == int(from_user_id):
             raise ValueError("You cannot tag yourself on a round.")
+        # If tagging an unclaimed dummy player (negative synthetic ID), store in dummy_round_tags until claimed (or forward if already claimed!)
+        if to_user_id < 0:
+            dp_row = conn.execute("SELECT * FROM dummy_players WHERE id = ?", (-to_user_id,)).fetchone()
+            if not dp_row:
+                raise ValueError("Placeholder player not found.")
+            if dp_row["claimed_user_id"] is not None:
+                payload = dict(payload)
+                payload["to_user_id"] = int(dp_row["claimed_user_id"])
+                return self.create_shared_round_tag(conn, from_user_id, from_username, payload)
+            return self._create_dummy_round_tag(conn, from_user_id, from_username, dp_row, payload)
         target = conn.execute("SELECT id, username, status FROM users WHERE id = ?", (to_user_id,)).fetchone()
         if not target or str(target["status"] or "") != "approved":
             raise ValueError("Target user not found or not approved.")
@@ -4217,4 +4298,450 @@ class SyncStore:
             raise ValueError("Only the room owner can cancel this room.")
         ts = now_iso()
         conn.execute("UPDATE dg_collab_rooms SET status = 'cancelled', updated_at = ? WHERE id = ?", (ts, int(room_id)))
+        return True
+
+    # ------------------------------------------------------------------
+    # Unclaimed Dummy / Placeholder Player Accounts (Admin-managed)
+    # Strictly isolated from `users` — ZERO login, session, or E2EE keys
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _canon_player_key(name: str) -> str:
+        s = re.sub(r"\(\s*cali(?:fornia)?\s*\)", " ", str(name or ""), flags=re.I)
+        s = re.sub(r"[^a-z0-9\s]+", " ", s.lower())
+        return " ".join(s.split())
+
+    def _unique_dummy_username(self, conn: sqlite3.Connection, display_name: str) -> str:
+        slug = re.sub(r"[^a-z0-9]+", "_", str(display_name or "player").lower()).strip("_")[:28] or "player"
+        base = f"guest_{slug}"
+        cand = base
+        idx = 2
+        while conn.execute("SELECT 1 FROM dummy_players WHERE LOWER(username) = LOWER(?)", (cand,)).fetchone() or \
+              conn.execute("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)", (cand,)).fetchone():
+            cand = f"{base}_{idx}"
+            idx += 1
+        return cand
+
+    def _serialize_dummy_player(self, row: sqlite3.Row | dict[str, Any], include_detail: bool = True, include_admin: bool = False) -> dict[str, Any]:
+        d = dict(row)
+        dp_id = int(d["id"])
+        try:
+            aliases = json.loads(d.get("aliases_json") or "[]")
+            if not isinstance(aliases, list):
+                aliases = []
+        except Exception:
+            aliases = []
+        try:
+            raw_sum = json.loads(d.get("summary_json") or "{}")
+            if not isinstance(raw_sum, dict):
+                raw_sum = {}
+        except Exception:
+            raw_sum = {}
+        out_sum = dict(raw_sum)
+        if not include_detail and isinstance(out_sum.get("disc_golf"), dict):
+            dg_s = dict(out_sum["disc_golf"])
+            dg_s.pop("recent_rounds", None)
+            out_sum["disc_golf"] = dg_s
+        claimed_uid = int(d["claimed_user_id"]) if d.get("claimed_user_id") is not None else None
+        out: dict[str, Any] = {
+            "dummy_id": dp_id,
+            "user_id": claimed_uid if claimed_uid is not None else -dp_id,
+            "username": str(d.get("username") or f"guest_{dp_id}"),
+            "display_name": str(d.get("display_name") or f"Player {dp_id}"),
+            "canonical_name": str(d.get("canonical_name") or ""),
+            "avatar_emoji": str(d.get("avatar_emoji") or "👻"),
+            "bio": "Unclaimed placeholder player — an admin can link this to a real account once they sign up." if claimed_uid is None else "",
+            "is_dummy": claimed_uid is None,
+            "is_unclaimed": claimed_uid is None,
+            "claimed_user_id": claimed_uid,
+            "aliases": [str(a) for a in aliases if str(a).strip()],
+            "is_public": True,
+            "share_disc_golf": bool(isinstance(raw_sum.get("disc_golf"), dict)),
+            "share_running": bool(isinstance(raw_sum.get("running"), dict)),
+            "share_dg_rounds": True,
+            "allow_follows": False,
+            "allow_round_tags": True,
+            "locked_friends_only": False,
+            "followers_count": 0,
+            "follow_status": "",
+            "is_following": False,
+            "is_mutual": False,
+            "summary": out_sum,
+            "updated_at": str(d.get("updated_at") or ""),
+        }
+        if include_admin:
+            out["created_by_user_id"] = int(d["created_by_user_id"]) if d.get("created_by_user_id") is not None else None
+            out["notes"] = str(d.get("notes") or "")
+            out["created_at"] = str(d.get("created_at") or "")
+            out["claimed_username"] = str(d.get("claimed_username") or "")
+            out["created_by_username"] = str(d.get("created_by_username") or "")
+            out["pending_tags_count"] = int(d.get("pending_tags_count") or 0)
+        return out
+
+    def _merge_dummy_summary(self, existing_raw: str, incoming: dict[str, Any] | None) -> str:
+        try:
+            cur = json.loads(existing_raw or "{}")
+            if not isinstance(cur, dict):
+                cur = {}
+        except Exception:
+            cur = {}
+        if not isinstance(incoming, dict) or not incoming:
+            return json.dumps(cur)[:64000]
+        if isinstance(incoming.get("disc_golf"), dict):
+            inc_dg = incoming["disc_golf"]
+            cur_dg = cur.get("disc_golf") if isinstance(cur.get("disc_golf"), dict) else {}
+            if int(inc_dg.get("rounds_count") or 0) >= int(cur_dg.get("rounds_count") or 0):
+                clean_dg = {k: inc_dg[k] for k in ("rounds_count", "rounds_18_count", "non_18_count", "holes_played", "avg_score", "avg_diff", "best_score", "best_diff", "aces", "birdies", "favorite_course", "recent_rounds") if k in inc_dg}
+                if isinstance(clean_dg.get("recent_rounds"), list):
+                    clean_dg["recent_rounds"] = [r for r in clean_dg["recent_rounds"][:50] if isinstance(r, dict) and not r.get("is_partial") and not r.get("exclude_from_stats")]
+                cur["disc_golf"] = clean_dg
+        return json.dumps(cur)[:64000]
+
+    def _create_dummy_round_tag(self, conn: sqlite3.Connection, from_user_id: int, from_username: str, dp_row: sqlite3.Row, payload: dict[str, Any]) -> dict[str, Any]:
+        course_name = str(payload.get("course_name") or "").strip()[:120]
+        if not course_name:
+            raise ValueError("Course name is required.")
+        layout = str(payload.get("layout") or "Main 18").strip()[:64]
+        date = str(payload.get("date") or now_iso()[:10]).strip()[:20]
+        hc = max(1, min(36, int(payload.get("holes_count") or 18)))
+        hp_str = str(payload.get("hole_pars") or "").strip()[:200]
+        hp_vals = [int(x) for x in hp_str.split(",") if x.strip().isdigit()][:hc] if hp_str else []
+        cpar = sum(hp_vals) if len(hp_vals) == hc else max(1, int(payload.get("course_par") or hc * 3))
+        raw_scores = payload.get("scores")
+        if isinstance(raw_scores, str):
+            try:
+                raw_scores = json.loads(raw_scores or "[]")
+            except Exception:
+                raw_scores = []
+        if not isinstance(raw_scores, list) or not raw_scores:
+            raise ValueError("At least one player score is required.")
+        clean_scores = []
+        for sc in raw_scores[:16]:
+            if not isinstance(sc, dict):
+                continue
+            pname = str(sc.get("player_name") or "").strip()[:80]
+            if not pname:
+                continue
+            clean_scores.append({
+                "player_name": pname,
+                "is_me": 1 if sc.get("is_me") else 0,
+                "is_recipient": 1 if sc.get("is_recipient") else 0,
+                "total_score": int(sc.get("total_score") or 0),
+                "hole_scores": str(sc.get("hole_scores") or "").strip()[:240],
+                "aces": int(sc.get("aces") or 0), "birdies": int(sc.get("birdies") or 0),
+                "pars": int(sc.get("pars") or 0), "bogeys": int(sc.get("bogeys") or 0),
+                "doubles": int(sc.get("doubles") or 0), "triples": int(sc.get("triples") or 0),
+                "fly_bogeys": int(sc.get("fly_bogeys") or 0), "ob_strokes": int(sc.get("ob_strokes") or 0),
+                "notes": str(sc.get("notes") or "").strip()[:200],
+            })
+        dup = conn.execute(
+            "SELECT id FROM dummy_round_tags WHERE from_user_id = ? AND dummy_player_id = ? AND lower(course_name) = lower(?) AND date = ?",
+            (int(from_user_id), int(dp_row["id"]), course_name, date),
+        ).fetchone()
+        if dup:
+            raise ValueError(f"Already queued for @{dp_row['username']} (awaiting claim).")
+        ap_raw = payload.get("active_pins_json")
+        ap_str = json.dumps(ap_raw) if isinstance(ap_raw, dict) else (str(ap_raw).strip()[:8000] if ap_raw else "{}")
+        sl_raw = payload.get("shot_log_json")
+        sl_str = json.dumps(sl_raw)[:48000] if isinstance(sl_raw, list) else (str(sl_raw).strip()[:48000] if sl_raw else "[]")
+        ts = now_iso()
+        cur = conn.execute(
+            """INSERT INTO dummy_round_tags (
+                from_user_id, from_username, dummy_player_id,
+                course_name, layout, date, holes_count, course_par, hole_pars,
+                active_pins_json, weather, wind, notes, scores_json, shot_log_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                int(from_user_id), str(from_username or "")[:64], int(dp_row["id"]),
+                course_name, layout, date, hc, cpar, hp_str, ap_str,
+                str(payload.get("weather") or "").strip()[:60],
+                str(payload.get("wind") or "").strip()[:60],
+                str(payload.get("notes") or "").strip()[:500],
+                json.dumps(clean_scores)[:24000], sl_str, ts,
+            ),
+        )
+        return {
+            "id": int(cur.lastrowid), "to_user_id": -int(dp_row["id"]), "to_username": str(dp_row["username"]),
+            "dummy_player_id": int(dp_row["id"]), "course_name": course_name, "date": date,
+            "status": "awaiting_claim", "created_at": ts,
+        }
+
+    def list_dummy_players(self, conn: sqlite3.Connection, include_claimed: bool = True, include_admin: bool = False) -> list[dict[str, Any]]:
+        where = "" if include_claimed else "WHERE dp.claimed_user_id IS NULL"
+        rows = conn.execute(
+            f"""SELECT dp.*,
+                       u_claim.username AS claimed_username,
+                       u_cre.username AS created_by_username,
+                       (SELECT COUNT(*) FROM dummy_round_tags t WHERE t.dummy_player_id = dp.id) AS pending_tags_count
+                FROM dummy_players dp
+                LEFT JOIN users u_claim ON u_claim.id = dp.claimed_user_id
+                LEFT JOIN users u_cre ON u_cre.id = dp.created_by_user_id
+                {where}
+                ORDER BY (dp.claimed_user_id IS NOT NULL) ASC, LOWER(dp.display_name) ASC"""
+        ).fetchall()
+        return [self._serialize_dummy_player(r, include_detail=include_admin, include_admin=include_admin) for r in rows]
+
+    def ensure_dummy_players(self, conn: sqlite3.Connection, actor_user_id: int | None, players: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Match each player against real approved users first, then existing dummy players, else create an unclaimed placeholder."""
+        real_rows = conn.execute(
+            """SELECT u.id AS user_id, u.username, COALESCE(cp.display_name, '') AS display_name,
+                      COALESCE(cp.avatar_emoji, '👤') AS avatar_emoji
+               FROM users u
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE u.status = 'approved'"""
+        ).fetchall()
+        real_by_key: dict[str, dict[str, Any]] = {}
+        for rr in real_rows:
+            d = dict(rr)
+            for cand in (d["username"], d["display_name"]):
+                ck = self._canon_player_key(cand)
+                if ck and ck not in real_by_key:
+                    real_by_key[ck] = d
+
+        existing_dummies = [dict(r) for r in conn.execute("SELECT * FROM dummy_players").fetchall()]
+        dummy_by_key: dict[str, dict[str, Any]] = {}
+        for dr in existing_dummies:
+            dummy_by_key[str(dr["canonical_name"])] = dr
+            try:
+                for al in json.loads(dr.get("aliases_json") or "[]"):
+                    ak = self._canon_player_key(str(al))
+                    if ak and ak not in dummy_by_key:
+                        dummy_by_key[ak] = dr
+            except Exception:
+                pass
+
+        ts = now_iso()
+        results: list[dict[str, Any]] = []
+        for item in (players or [])[:100]:
+            if not isinstance(item, dict):
+                continue
+            raw_name = str(item.get("name") or "").strip()[:80]
+            ck = self._canon_player_key(raw_name)
+            if not ck or ck in ("you", "me", "player", "guest"):
+                continue
+            raw_aliases = item.get("aliases") if isinstance(item.get("aliases"), list) else []
+            alias_list = [str(a).strip()[:80] for a in raw_aliases if str(a).strip()]
+            if raw_name not in alias_list:
+                alias_list.insert(0, raw_name)
+            alias_keys = [self._canon_player_key(a) for a in alias_list if self._canon_player_key(a)]
+            inc_sum = item.get("summary") if isinstance(item.get("summary"), dict) else None
+
+            # 1. Real approved user match
+            real_hit = real_by_key.get(ck)
+            if not real_hit:
+                for ak in alias_keys:
+                    if ak in real_by_key:
+                        real_hit = real_by_key[ak]
+                        break
+            if real_hit:
+                results.append({
+                    "input_name": raw_name, "matched": "user", "is_dummy": False,
+                    "user_id": int(real_hit["user_id"]), "username": str(real_hit["username"]),
+                    "display_name": str(real_hit["display_name"] or real_hit["username"]),
+                    "avatar_emoji": str(real_hit["avatar_emoji"] or "👤"),
+                    "aliases": alias_list,
+                })
+                continue
+
+            # 2. Existing dummy player match (canonical or alias)
+            dp_hit = dummy_by_key.get(ck)
+            if not dp_hit:
+                for ak in alias_keys:
+                    if ak in dummy_by_key:
+                        dp_hit = dummy_by_key[ak]
+                        break
+            if dp_hit:
+                dp_id = int(dp_hit["id"])
+                try:
+                    cur_al = json.loads(dp_hit.get("aliases_json") or "[]")
+                    if not isinstance(cur_al, list):
+                        cur_al = []
+                except Exception:
+                    cur_al = []
+                merged_al = list(dict.fromkeys([*(str(x).strip() for x in cur_al if str(x).strip()), *alias_list]))[:40]
+                new_sum = self._merge_dummy_summary(str(dp_hit.get("summary_json") or "{}"), inc_sum)
+                conn.execute(
+                    "UPDATE dummy_players SET aliases_json = ?, summary_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(merged_al), new_sum, ts, dp_id),
+                )
+                dp_hit["aliases_json"] = json.dumps(merged_al)
+                dp_hit["summary_json"] = new_sum
+                for a in merged_al:
+                    ak = self._canon_player_key(a)
+                    if ak:
+                        dummy_by_key[ak] = dp_hit
+                if dp_hit.get("claimed_user_id") is not None:
+                    c_uid = int(dp_hit["claimed_user_id"])
+                    u_real = conn.execute(
+                        """SELECT u.id AS user_id, u.username, COALESCE(cp.display_name, '') AS display_name,
+                                  COALESCE(cp.avatar_emoji, '👤') AS avatar_emoji
+                           FROM users u LEFT JOIN community_profiles cp ON cp.user_id = u.id WHERE u.id = ?""",
+                        (c_uid,),
+                    ).fetchone()
+                    if u_real:
+                        results.append({
+                            "input_name": raw_name, "matched": "claimed", "is_dummy": False, "dummy_id": dp_id,
+                            "user_id": int(u_real["user_id"]), "username": str(u_real["username"]),
+                            "display_name": str(u_real["display_name"] or u_real["username"]),
+                            "avatar_emoji": str(u_real["avatar_emoji"] or "👤"),
+                            "aliases": merged_al,
+                        })
+                        continue
+                ser = self._serialize_dummy_player(dp_hit, include_detail=False)
+                ser["input_name"] = raw_name
+                ser["matched"] = "dummy"
+                results.append(ser)
+                continue
+
+            # 3. Create new unclaimed placeholder
+            uname = self._unique_dummy_username(conn, raw_name)
+            new_sum = self._merge_dummy_summary("{}", inc_sum)
+            cur = conn.execute(
+                """INSERT INTO dummy_players (
+                    canonical_name, display_name, username, avatar_emoji, aliases_json,
+                    created_by_user_id, claimed_user_id, summary_json, notes, created_at, updated_at
+                ) VALUES (?, ?, ?, '👻', ?, ?, NULL, ?, ?, ?, ?)""",
+                (ck, raw_name, uname, json.dumps(alias_list[:40]), actor_user_id, new_sum, str(item.get("notes") or "")[:240], ts, ts),
+            )
+            new_row = conn.execute("SELECT * FROM dummy_players WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+            nr_d = dict(new_row)
+            dummy_by_key[ck] = nr_d
+            for ak in alias_keys:
+                dummy_by_key[ak] = nr_d
+            ser = self._serialize_dummy_player(nr_d, include_detail=False)
+            ser["input_name"] = raw_name
+            ser["matched"] = "created"
+            results.append(ser)
+        return results
+
+    def update_dummy_player_stats(self, conn: sqlite3.Connection, dummy_id: int, summary: dict[str, Any]) -> dict[str, Any] | None:
+        row = conn.execute("SELECT * FROM dummy_players WHERE id = ?", (int(dummy_id),)).fetchone()
+        if not row:
+            return None
+        new_sum = self._merge_dummy_summary(str(row["summary_json"] or "{}"), summary)
+        ts = now_iso()
+        conn.execute("UPDATE dummy_players SET summary_json = ?, updated_at = ? WHERE id = ?", (new_sum, ts, int(dummy_id)))
+        updated = conn.execute("SELECT * FROM dummy_players WHERE id = ?", (int(dummy_id),)).fetchone()
+        return self._serialize_dummy_player(updated, include_detail=True) if updated else None
+
+    def link_dummy_player_to_user(self, conn: sqlite3.Connection, dummy_id: int, target_user_id: int, actor_id: int | None = None) -> dict[str, Any]:
+        dp = conn.execute("SELECT * FROM dummy_players WHERE id = ?", (int(dummy_id),)).fetchone()
+        if not dp:
+            raise ValueError("Placeholder player not found.")
+        u = conn.execute("SELECT id, username, status FROM users WHERE id = ?", (int(target_user_id),)).fetchone()
+        if not u or str(u["status"] or "") != "approved":
+            raise ValueError("Target user not found or not approved.")
+        ts = now_iso()
+        conn.execute("UPDATE dummy_players SET claimed_user_id = ?, updated_at = ? WHERE id = ?", (int(u["id"]), ts, int(dummy_id)))
+        # Migrate queued round tags into the real user's pending Approvals inbox
+        queued = conn.execute("SELECT * FROM dummy_round_tags WHERE dummy_player_id = ?", (int(dummy_id),)).fetchall()
+        migrated = 0
+        for qt in queued:
+            if int(qt["from_user_id"]) == int(u["id"]):
+                conn.execute("DELETE FROM dummy_round_tags WHERE id = ?", (int(qt["id"]),))
+                continue
+            dup = conn.execute(
+                "SELECT id FROM shared_round_tags WHERE from_user_id = ? AND to_user_id = ? AND lower(course_name) = lower(?) AND date = ? AND status = 'pending'",
+                (int(qt["from_user_id"]), int(u["id"]), qt["course_name"], qt["date"]),
+            ).fetchone()
+            if not dup:
+                conn.execute(
+                    """INSERT INTO shared_round_tags (
+                        from_user_id, from_username, to_user_id, to_username,
+                        course_name, layout, date, holes_count, course_par, hole_pars,
+                        active_pins_json, weather, wind, notes, scores_json, shot_log_json,
+                        status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)""",
+                    (
+                        int(qt["from_user_id"]), qt["from_username"], int(u["id"]), str(u["username"]),
+                        qt["course_name"], qt["layout"], qt["date"], int(qt["holes_count"]), int(qt["course_par"]),
+                        qt["hole_pars"], qt["active_pins_json"], qt["weather"], qt["wind"], qt["notes"],
+                        qt["scores_json"], qt["shot_log_json"], qt["created_at"],
+                    ),
+                )
+                migrated += 1
+            conn.execute("DELETE FROM dummy_round_tags WHERE id = ?", (int(qt["id"]),))
+        self.log_event(conn, "admin_dummy_linked", actor_id, int(u["id"]), f"dummy={dummy_id} ({dp['display_name']}) -> @{u['username']} migrated_tags={migrated}")
+        updated = conn.execute(
+            """SELECT dp.*, u_claim.username AS claimed_username, u_cre.username AS created_by_username, 0 AS pending_tags_count
+               FROM dummy_players dp
+               LEFT JOIN users u_claim ON u_claim.id = dp.claimed_user_id
+               LEFT JOIN users u_cre ON u_cre.id = dp.created_by_user_id
+               WHERE dp.id = ?""",
+            (int(dummy_id),),
+        ).fetchone()
+        return {"ok": True, "migrated_tags": migrated, "dummy": self._serialize_dummy_player(updated, include_detail=True, include_admin=True)}
+
+    def unlink_dummy_player(self, conn: sqlite3.Connection, dummy_id: int, actor_id: int | None = None) -> dict[str, Any]:
+        dp = conn.execute("SELECT * FROM dummy_players WHERE id = ?", (int(dummy_id),)).fetchone()
+        if not dp:
+            raise ValueError("Placeholder player not found.")
+        conn.execute("UPDATE dummy_players SET claimed_user_id = NULL, updated_at = ? WHERE id = ?", (now_iso(), int(dummy_id)))
+        self.log_event(conn, "admin_dummy_unlinked", actor_id, None, f"dummy={dummy_id} ({dp['display_name']})")
+        return {"ok": True, "dummy_id": int(dummy_id)}
+
+    def merge_dummy_players(self, conn: sqlite3.Connection, from_id: int, into_id: int, actor_id: int | None = None) -> dict[str, Any]:
+        if int(from_id) == int(into_id):
+            raise ValueError("Pick two different placeholder players to merge.")
+        src = conn.execute("SELECT * FROM dummy_players WHERE id = ?", (int(from_id),)).fetchone()
+        dst = conn.execute("SELECT * FROM dummy_players WHERE id = ?", (int(into_id),)).fetchone()
+        if not src or not dst:
+            raise ValueError("Placeholder player not found.")
+        try:
+            sa = json.loads(src["aliases_json"] or "[]")
+        except Exception:
+            sa = []
+        try:
+            da = json.loads(dst["aliases_json"] or "[]")
+        except Exception:
+            da = []
+        merged_al = list(dict.fromkeys([*(str(x).strip() for x in da if str(x).strip()), str(dst["display_name"]), str(src["display_name"]), *(str(x).strip() for x in sa if str(x).strip())]))[:60]
+        try:
+            src_sum = json.loads(src["summary_json"] or "{}")
+        except Exception:
+            src_sum = {}
+        new_sum = self._merge_dummy_summary(str(dst["summary_json"] or "{}"), src_sum)
+        claimed = dst["claimed_user_id"] if dst["claimed_user_id"] is not None else src["claimed_user_id"]
+        ts = now_iso()
+        conn.execute(
+            "UPDATE dummy_players SET aliases_json = ?, summary_json = ?, claimed_user_id = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(merged_al), new_sum, claimed, ts, int(into_id)),
+        )
+        conn.execute("UPDATE dummy_round_tags SET dummy_player_id = ? WHERE dummy_player_id = ?", (int(into_id), int(from_id)))
+        conn.execute("DELETE FROM dummy_players WHERE id = ?", (int(from_id),))
+        self.log_event(conn, "admin_dummy_merged", actor_id, None, f"from={from_id} ({src['display_name']}) -> into={into_id} ({dst['display_name']})")
+        return {"ok": True, "into_id": int(into_id), "aliases": merged_al}
+
+    def rename_dummy_player(self, conn: sqlite3.Connection, dummy_id: int, display_name: str, aliases: list[str] | None = None, notes: str | None = None) -> dict[str, Any]:
+        dp = conn.execute("SELECT * FROM dummy_players WHERE id = ?", (int(dummy_id),)).fetchone()
+        if not dp:
+            raise ValueError("Placeholder player not found.")
+        dn = str(display_name or dp["display_name"]).strip()[:80]
+        ck = self._canon_player_key(dn)
+        if not ck:
+            raise ValueError("Valid display name required.")
+        conflict = conn.execute("SELECT id FROM dummy_players WHERE canonical_name = ? AND id != ?", (ck, int(dummy_id))).fetchone()
+        if conflict:
+            raise ValueError(f"Another placeholder already uses '{dn}'. Use Merge instead.")
+        try:
+            cur_al = json.loads(dp["aliases_json"] or "[]")
+        except Exception:
+            cur_al = []
+        new_al = list(dict.fromkeys([str(a).strip()[:80] for a in (aliases if aliases is not None else cur_al) if str(a).strip()]))[:60]
+        if dn not in new_al:
+            new_al.insert(0, dn)
+        new_notes = str(notes if notes is not None else dp["notes"] or "")[:240]
+        conn.execute(
+            "UPDATE dummy_players SET canonical_name = ?, display_name = ?, aliases_json = ?, notes = ?, updated_at = ? WHERE id = ?",
+            (ck, dn, json.dumps(new_al), new_notes, now_iso(), int(dummy_id)),
+        )
+        updated = conn.execute("SELECT * FROM dummy_players WHERE id = ?", (int(dummy_id),)).fetchone()
+        return self._serialize_dummy_player(updated, include_detail=True, include_admin=True)
+
+    def delete_dummy_player(self, conn: sqlite3.Connection, dummy_id: int, actor_id: int | None = None) -> bool:
+        row = conn.execute("SELECT id, display_name FROM dummy_players WHERE id = ?", (int(dummy_id),)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM dummy_players WHERE id = ?", (int(dummy_id),))
+        self.log_event(conn, "admin_dummy_deleted", actor_id, None, f"dummy={dummy_id} ({row['display_name']})")
         return True

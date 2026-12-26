@@ -101,6 +101,8 @@
     el("panel-account").classList.toggle("hidden", name !== "account");
     const pwl = el("panel-whitelists");
     if (pwl) pwl.classList.toggle("hidden", name !== "whitelists");
+    const pdp = el("panel-dummies");
+    if (pdp) pdp.classList.toggle("hidden", name !== "dummies");
     el("panel-admin").classList.toggle("hidden", name !== "admin");
     el("panel-database").classList.toggle("hidden", name !== "database");
     const psec = el("panel-security");
@@ -123,6 +125,8 @@
       loadDatabasePage();
     } else if (name === "whitelists" && state.me && (_hasP("manage_users") || _hasP("manage_roles"))) {
       loadWhitelists();
+    } else if (name === "dummies" && state.me && (_hasP("manage_users") || _hasP("manage_roles"))) {
+      loadDummyPlayersAdmin();
     } else if (name === "security" && state.me && _hasP("view_security")) {
       loadSecurityPage();
     } else if (name === "changelog") {
@@ -261,10 +265,12 @@
       el("tab-btn-admin").classList.add("hidden");
       const tbwl = el("tab-btn-whitelists");
       if (tbwl) tbwl.classList.add("hidden");
+      const tbdp = el("tab-btn-dummies");
+      if (tbdp) tbdp.classList.add("hidden");
       el("tab-btn-db").classList.add("hidden");
       const tbs = el("tab-btn-security");
       if (tbs) tbs.classList.add("hidden");
-      if (state.activeTab === "admin" || state.activeTab === "whitelists" || state.activeTab === "database" || state.activeTab === "security") switchTab("account");
+      if (state.activeTab === "admin" || state.activeTab === "whitelists" || state.activeTab === "dummies" || state.activeTab === "database" || state.activeTab === "security") switchTab("account");
       return;
     }
     const meRes = await api("GET", "/sync/v1/me");
@@ -316,6 +322,8 @@
     el("tab-btn-admin").classList.toggle("hidden", !isStaff);
     const tbwl2 = el("tab-btn-whitelists");
     if (tbwl2) tbwl2.classList.toggle("hidden", !canWl);
+    const tbdp2 = el("tab-btn-dummies");
+    if (tbdp2) tbdp2.classList.toggle("hidden", !canWl);
     el("tab-btn-db").classList.toggle("hidden", !canDb);
     const tbs2 = el("tab-btn-security");
     if (tbs2) tbs2.classList.toggle("hidden", !canSec);
@@ -714,6 +722,123 @@
   }
   const _wlRef = el("btn-wl-refresh");
   if (_wlRef) _wlRef.addEventListener("click", loadWhitelists);
+
+  async function loadDummyPlayersAdmin() {
+    const tbody = el("dp-tbody");
+    if (!tbody || !state.token) return;
+    tbody.innerHTML = '<tr><td colspan="6" class="muted">Loading placeholder players…</td></tr>';
+    const r = await api("GET", "/sync/v1/admin/dummy-players");
+    if (!r.ok) {
+      tbody.innerHTML = '<tr><td colspan="6" class="muted">' + esc((r.data && r.data.error) || "Failed to load placeholder players.") + "</td></tr>";
+      return;
+    }
+    const dummies = Array.isArray(r.data.dummy_players) ? r.data.dummy_players : [];
+    const users = Array.isArray(r.data.users) ? r.data.users : [];
+    const unclaimed = dummies.filter((d) => !d.claimed_user_id);
+    const claimed = dummies.filter((d) => Boolean(d.claimed_user_id));
+    const qTags = dummies.reduce((a, d) => a + Number(d.pending_tags_count || 0), 0);
+    if (el("dp-unclaimed-count")) el("dp-unclaimed-count").textContent = String(unclaimed.length);
+    if (el("dp-claimed-count")) el("dp-claimed-count").textContent = String(claimed.length);
+    if (el("dp-queued-tags")) el("dp-queued-tags").textContent = String(qTags);
+    if (!dummies.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="muted">No placeholder players yet. Imported players without a matching account appear here automatically.</td></tr>';
+      return;
+    }
+    const userOpts = users.map((u) => '<option value="' + esc(u.id) + '">@' + esc(u.username) + "</option>").join("");
+    tbody.innerHTML = dummies.map((d) => {
+      const dgSum = (d.summary && d.summary.disc_golf) || {};
+      const alStr = Array.isArray(d.aliases) ? d.aliases.join(", ") : "";
+      const stBadge = d.claimed_user_id
+        ? '<span class="badge badge-green">Linked → @' + esc(d.claimed_username || ("#" + d.claimed_user_id)) + "</span>"
+        : '<span class="badge badge-amber">👻 Unclaimed</span>';
+      const mergeOpts = dummies.filter((x) => x.dummy_id !== d.dummy_id).map((x) => '<option value="' + esc(x.dummy_id) + '">' + esc(x.display_name) + "</option>").join("");
+      return (
+        "<tr>" +
+        "<td><strong>" + esc(d.display_name) + "</strong><div class=\"mono small muted\">@" + esc(d.username) + "</div>" + stBadge + "</td>" +
+        '<td class="small muted">' + esc(alStr || "—") + (d.created_by_username ? '<div class="small">from @' + esc(d.created_by_username) + "</div>" : "") + "</td>" +
+        '<td class="center mono">' + esc(dgSum.rounds_count || 0) + "</td>" +
+        '<td class="center mono">' + esc(d.pending_tags_count || 0) + "</td>" +
+        "<td>" + (d.claimed_user_id
+          ? '<button type="button" class="btn btn-ghost btn-xs" data-dp-unlink="' + esc(d.dummy_id) + '">Unlink</button>'
+          : '<div class="dp-link-row"><select class="input input-sm" data-dp-user-sel="' + esc(d.dummy_id) + '"><option value="">Pick user…</option>' + userOpts + '</select><button type="button" class="btn btn-primary btn-xs" data-dp-link="' + esc(d.dummy_id) + '">Link</button></div>') + "</td>" +
+        '<td class="right">' +
+        (mergeOpts ? '<select class="input input-sm" data-dp-merge-sel="' + esc(d.dummy_id) + '"><option value="">Merge into…</option>' + mergeOpts + '</select><button type="button" class="btn btn-ghost btn-xs" data-dp-merge="' + esc(d.dummy_id) + '">⇄</button>' : "") +
+        '<button type="button" class="btn btn-ghost btn-xs" data-dp-rename="' + esc(d.dummy_id) + '" data-dp-name="' + esc(d.display_name) + '" data-dp-aliases="' + esc(alStr) + '">Edit</button>' +
+        '<button type="button" class="btn btn-danger btn-xs" data-dp-del="' + esc(d.dummy_id) + '" data-dp-name="' + esc(d.display_name) + '">Del</button>' +
+        "</td></tr>"
+      );
+    }).join("");
+    tbody.querySelectorAll("[data-dp-link]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.dpLink;
+        const sel = tbody.querySelector('[data-dp-user-sel="' + id + '"]');
+        const uid = sel ? Number(sel.value || 0) : 0;
+        if (!uid) return showAlert("Pick an approved user account first.", "danger");
+        const res = await api("POST", "/sync/v1/admin/dummy-players/" + encodeURIComponent(id) + "/link", { user_id: uid });
+        if (!res.ok) return showAlert((res.data && res.data.error) || "Link failed.", "danger");
+        showAlert("Linked placeholder to account! Migrated " + (res.data.migrated_tags || 0) + " queued round tag(s).", "secure");
+        loadDummyPlayersAdmin();
+      });
+    });
+    tbody.querySelectorAll("[data-dp-unlink]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const res = await api("POST", "/sync/v1/admin/dummy-players/" + encodeURIComponent(btn.dataset.dpUnlink) + "/unlink", {});
+        if (!res.ok) return showAlert((res.data && res.data.error) || "Unlink failed.", "danger");
+        showAlert("Placeholder unlinked back to unclaimed.", "secure");
+        loadDummyPlayersAdmin();
+      });
+    });
+    tbody.querySelectorAll("[data-dp-merge]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const fid = Number(btn.dataset.dpMerge);
+        const sel = tbody.querySelector('[data-dp-merge-sel="' + fid + '"]');
+        const tid = sel ? Number(sel.value || 0) : 0;
+        if (!tid) return showAlert("Pick a target placeholder to merge into.", "danger");
+        if (!window.confirm("Merge this placeholder's aliases, stats, and queued round tags into the selected target?")) return;
+        const res = await api("POST", "/sync/v1/admin/dummy-players/merge", { from_id: fid, into_id: tid });
+        if (!res.ok) return showAlert((res.data && res.data.error) || "Merge failed.", "danger");
+        showAlert("Merged placeholder players!", "secure");
+        loadDummyPlayersAdmin();
+      });
+    });
+    tbody.querySelectorAll("[data-dp-rename]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.dpRename;
+        const nn = window.prompt("Display name:", btn.dataset.dpName || "");
+        if (nn === null || !nn.trim()) return;
+        const na = window.prompt("Aliases (comma-separated):", btn.dataset.dpAliases || "");
+        if (na === null) return;
+        const res = await api("POST", "/sync/v1/admin/dummy-players/" + encodeURIComponent(id) + "/rename", { display_name: nn.trim(), aliases: na });
+        if (!res.ok) return showAlert((res.data && res.data.error) || "Update failed.", "danger");
+        showAlert("Placeholder updated.", "secure");
+        loadDummyPlayersAdmin();
+      });
+    });
+    tbody.querySelectorAll("[data-dp-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!window.confirm('Delete placeholder "' + (btn.dataset.dpName || "") + '" and any queued tags for it?')) return;
+        const res = await api("POST", "/sync/v1/admin/dummy-players/" + encodeURIComponent(btn.dataset.dpDel) + "/delete", {});
+        if (!res.ok) return showAlert((res.data && res.data.error) || "Delete failed.", "danger");
+        showAlert("Placeholder deleted.", "secure");
+        loadDummyPlayersAdmin();
+      });
+    });
+  }
+  const _dpRef = el("btn-dp-refresh");
+  if (_dpRef) _dpRef.addEventListener("click", loadDummyPlayersAdmin);
+  const _dpForm = el("dp-create-form");
+  if (_dpForm) _dpForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const nm = (el("dp-new-name").value || "").trim();
+    const al = (el("dp-new-aliases").value || "").trim();
+    if (!nm) return;
+    const res = await api("POST", "/sync/v1/admin/dummy-players", { display_name: nm, aliases: al });
+    if (!res.ok) return showAlert((res.data && res.data.error) || "Could not create placeholder.", "danger");
+    el("dp-new-name").value = "";
+    el("dp-new-aliases").value = "";
+    showAlert("Placeholder created (or matched existing)!", "secure");
+    loadDummyPlayersAdmin();
+  });
 
   async function loadAdmin() {
     const _me = state.me || {};
@@ -1968,7 +2093,7 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "6.0.51",
+      serverVersion: h.version || "6.0.52",
       pwaVersion: h.pwa_version || "8.0.0",
       search: state.aboutSearch || "",
     });
@@ -2302,7 +2427,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v6.0.51</strong>
+      <strong>Welcome to LifeLedger Sync Server v6.0.52</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>

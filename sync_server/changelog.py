@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.52",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.52 — Unclaimed Placeholder Players & Admin Claim/Link Panel (+ PWA v8.2.49)",
+        "highlights": [
+            "**Unclaimed Placeholder (`👻`) Players (`sync_server/db.py`, `sync_server/app.py`):** Added isolated `dummy_players` and `dummy_round_tags` tables (strictly separate from `users` — zero login, session, or E2EE key surface). Clients can auto-match or create placeholders via `POST /sync/v1/community/dummy-players/ensure`, compare stats immediately via `/sync/v1/community/members` (negative synthetic IDs), and queue round tags until claimed.",
+            "**Admin Panel → Unclaimed Players Tab (`web/index.html`, `web/app.js`):** New tab for admins/staff to pre-create placeholders, **Link** any unclaimed placeholder to a real signed-up user (automatically migrating queued round tags into their Approvals inbox), **Unlink**, **Merge**, **Edit/Rename**, or **Delete** placeholders (strictly `0` inline `style=` attributes).",
+            "Bundled **Mobile PWA `v8.2.49`** paired with `Finance_manager v8.2.49` (automated social linking, claimed-placeholder auto-upgrades, and auto-scramble conversion).",
+        ],
+    },
+    {
         "version": "6.0.51",
         "date": "2026-12-26",
         "channel": "release",
