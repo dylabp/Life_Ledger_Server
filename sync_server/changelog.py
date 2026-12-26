@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.51",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.51 — Bundle Mobile PWA v8.2.48 (People Deduplication & Merge)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.48`** paired with `Finance_manager v8.2.48`: canonical People deduplication, scramble team splitting, alias/You folding, one-tap Cleanup & Merge on Mobile, and duplicate prevention across Desktop & Backend.",
+        ],
+    },
+    {
         "version": "6.0.50",
         "date": "2026-12-26",
         "channel": "release",

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.47";
+  const PWA_VERSION = "8.2.48";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4331,28 +4331,202 @@
 
   /* ---------------- People / Teammates & Course Presets ---------------- */
 
+  function _canonPersonName(name) {
+    const Comm = window.LifeLedgerCommunity;
+    if (Comm && typeof Comm.canonicalName === "function") return Comm.canonicalName(name);
+    let out = String(name || "");
+    try { out = out.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch {}
+    return out.replace(/\(\s*cali(?:fornia)?\s*\)/gi, " ").replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  }
+
+  function _parsePersonSports(p) {
+    try {
+      const sp = Array.isArray(p && p.sports) ? p.sports : JSON.parse((p && p.sports_json) || '["disc_golf","running"]');
+      return Array.isArray(sp) ? sp.map((x) => String(x || "").trim().toLowerCase()).filter(Boolean) : ["disc_golf", "running"];
+    } catch { return ["disc_golf", "running"]; }
+  }
+
+  function _dedupeSavedPeopleRows(rows) {
+    const byKey = new Map();
+    const order = [];
+    (rows || []).forEach((p) => {
+      if (!p || p.is_active === 0) return;
+      const k = _canonPersonName(p.name) || String(p.name || "").trim().toLowerCase();
+      if (!k) return;
+      const sp = _parsePersonSports(p);
+      if (!byKey.has(k)) {
+        const clone = { ...p, sports: [...new Set(sp.length ? sp : ["disc_golf", "running"])] };
+        byKey.set(k, clone);
+        order.push(k);
+        return;
+      }
+      const keep = byKey.get(k);
+      const mergedSports = [...new Set([...(keep.sports || []), ...sp])];
+      const preferName = (a, b) => {
+        const ca = String(a || "").trim(), cb = String(b || "").trim();
+        const ua = /^[A-Z]/.test(ca) && ca === ca.replace(/\s+/g, " ");
+        const ub = /^[A-Z]/.test(cb) && cb === cb.replace(/\s+/g, " ");
+        return (ua && !ub) ? ca : (!ua && ub ? cb : (ca || cb));
+      };
+      const preferNew = (Number(p.is_me || 0) > Number(keep.is_me || 0))
+        || (Number(p.is_me || 0) === Number(keep.is_me || 0) && !String(keep.nickname || "").trim() && String(p.nickname || "").trim());
+      if (preferNew) {
+        byKey.set(k, {
+          ...p,
+          name: preferName(keep.name, p.name),
+          is_me: Number(p.is_me || 0) || Number(keep.is_me || 0) ? 1 : 0,
+          nickname: String(p.nickname || "").trim() || String(keep.nickname || "").trim(),
+          default_notes: String(p.default_notes || "").trim() || String(keep.default_notes || "").trim(),
+          sports: mergedSports,
+          sports_json: JSON.stringify(mergedSports),
+        });
+      } else {
+        keep.name = preferName(keep.name, p.name);
+        keep.is_me = Number(keep.is_me || 0) || Number(p.is_me || 0) ? 1 : 0;
+        if (!String(keep.nickname || "").trim() && String(p.nickname || "").trim()) keep.nickname = String(p.nickname).trim();
+        if (!String(keep.default_notes || "").trim() && String(p.default_notes || "").trim()) keep.default_notes = String(p.default_notes).trim();
+        keep.sports = mergedSports;
+        keep.sports_json = JSON.stringify(mergedSports);
+      }
+    });
+    return order.map((k) => byKey.get(k));
+  }
+
+  function _countDuplicateSavedPeople() {
+    const active = tbl("saved_people").filter((p) => p && p.is_active !== 0 && _canonPersonName(p.name));
+    return Math.max(0, active.length - _dedupeSavedPeopleRows(active).length);
+  }
+
+  function _dedupeSavedPeopleInSnapshot() {
+    const arr = ensureTable("saved_people");
+    const active = arr.filter((p) => p && p.is_active !== 0 && _canonPersonName(p.name));
+    const deduped = _dedupeSavedPeopleRows(active);
+    const removed = Math.max(0, active.length - deduped.length);
+    if (!removed) return 0;
+    const inactive = arr.filter((p) => !p || p.is_active === 0);
+    state.snapshot.tables.saved_people = [...deduped.map((p) => ({ ...p, sports_json: JSON.stringify(p.sports || _parsePersonSports(p)), is_active: 1 })), ...inactive];
+    return removed;
+  }
+
+  function _mergePeopleLocal(fromName, intoName) {
+    const fn = String(fromName || "").trim();
+    const tn = String(intoName || "").trim();
+    if (!fn || !tn) return 0;
+    const fk = _canonPersonName(fn);
+    const tk = _canonPersonName(tn);
+    const fl = fn.toLowerCase();
+    const sArr = ensureTable("disc_golf_scores");
+    let updated = 0;
+    sArr.forEach((sc) => {
+      if (!sc) return;
+      const pn = String(sc.player_name || "").trim();
+      let changed = false;
+      if (pn.toLowerCase() === fl || (_canonPersonName(pn) === fk && fk)) {
+        if (pn !== tn) { sc.player_name = tn; changed = true; }
+      } else if (/[+&/]/.test(pn)) {
+        const parts = pn.split(/\s*([+&/])\s*/);
+        const newParts = parts.map((pt, i) => (i % 2 === 0 && (pt.trim().toLowerCase() === fl || (fk && _canonPersonName(pt) === fk))) ? tn : pt);
+        const cand = newParts.map((pt, i) => (i % 2 === 1 ? ` ${pt} ` : pt)).join("").replace(/\s+/g, " ").trim();
+        if (cand && cand !== pn) { sc.player_name = cand; changed = true; }
+      }
+      if (Array.isArray(sc.team_members)) {
+        const hit = sc.team_members.some((m) => String(m || "").trim().toLowerCase() === fl || (fk && _canonPersonName(m) === fk));
+        if (hit) {
+          const seenTm = new Set();
+          const tm2 = [];
+          sc.team_members.forEach((m) => {
+            const rawM = String(m || "").trim();
+            const nm = (rawM.toLowerCase() === fl || (fk && _canonPersonName(rawM) === fk)) ? tn : rawM;
+            const nk = _canonPersonName(nm) || nm.toLowerCase();
+            if (nm && !seenTm.has(nk)) { seenTm.add(nk); tm2.push(nm); }
+          });
+          sc.team_members = tm2;
+          changed = true;
+        }
+      }
+      if (changed) updated++;
+    });
+    const pArr = ensureTable("saved_people");
+    const active = pArr.filter((p) => p && p.is_active !== 0);
+    const hasInto = active.some((p) => _canonPersonName(p.name) === tk);
+    let mergedIsMe = 0;
+    const mergedSports = new Set();
+    active.forEach((p) => {
+      const pk = _canonPersonName(p.name);
+      if (pk === fk || pk === tk) {
+        if (Number(p.is_me || 0) === 1) mergedIsMe = 1;
+        _parsePersonSports(p).forEach((s) => mergedSports.add(s));
+      }
+    });
+    if (hasInto) {
+      let keptInto = false;
+      pArr.forEach((p) => {
+        if (!p || p.is_active === 0) return;
+        const pk = _canonPersonName(p.name);
+        if (pk === tk && !keptInto) {
+          keptInto = true;
+          p.name = tn;
+          if (mergedIsMe) p.is_me = 1;
+          if (mergedSports.size) { const arrS = [...mergedSports]; p.sports = arrS; p.sports_json = JSON.stringify(arrS); }
+        } else if (pk === fk || pk === tk) {
+          p.is_active = 0;
+        }
+      });
+    } else {
+      let renamed = false;
+      pArr.forEach((p) => {
+        if (!p || p.is_active === 0) return;
+        if (_canonPersonName(p.name) === fk) {
+          if (!renamed) {
+            renamed = true;
+            p.name = tn;
+            if (mergedIsMe) p.is_me = 1;
+            if (mergedSports.size) { const arrS = [...mergedSports]; p.sports = arrS; p.sports_json = JSON.stringify(arrS); }
+          } else {
+            p.is_active = 0;
+          }
+        }
+      });
+    }
+    _dedupeSavedPeopleInSnapshot();
+    return updated;
+  }
+
   function getSavedPeople(sport) {
-    const arr = tbl("saved_people");
+    const arr = _dedupeSavedPeopleRows(tbl("saved_people"));
     return arr.filter((p) => {
       if (p.is_active === 0) return false;
       if (!sport) return true;
-      let sp = [];
-      try { sp = Array.isArray(p.sports) ? p.sports : JSON.parse(p.sports_json || '["disc_golf","running"]'); } catch { sp = ["disc_golf", "running"]; }
+      const sp = _parsePersonSports(p);
       return !sp.length || sp.includes(sport);
     });
   }
 
   function getKnownPlayers(sport) {
+    const Comm = window.LifeLedgerCommunity;
     const saved = getSavedPeople(sport);
-    const seen = new Set(saved.map((p) => String(p.name || "").trim().toLowerCase()));
+    const seen = new Set(saved.map((p) => _canonPersonName(p.name)).filter(Boolean));
+    saved.forEach((p) => {
+      const lk = Comm ? Comm.getLinkedMember(p.name) : null;
+      if (lk && Array.isArray(lk.aliases)) {
+        lk.aliases.forEach((a) => { const ak = _canonPersonName(a); if (ak) seen.add(ak); });
+      }
+    });
+    const hasSavedMe = saved.some((p) => Number(p.is_me || 0) === 1);
     const extra = [];
     if (!sport || sport === "disc_golf") {
       tbl("disc_golf_scores").forEach((s) => {
-        const nm = String(s.player_name || "").trim();
-        if (nm && !seen.has(nm.toLowerCase())) {
-          seen.add(nm.toLowerCase());
-          extra.push({ id: null, name: nm, is_me: s.is_me ? 1 : 0, color_hex: s.is_me ? "#00c805" : "#3b82f6", fromHistory: true });
-        }
+        const raw = String((s && s.player_name) || "").trim();
+        if (!raw) return;
+        const parts = (Comm && typeof Comm.splitTeamNames === "function") ? Comm.splitTeamNames(raw) : [raw];
+        parts.forEach((pt) => {
+          const clean = String(pt || "").trim();
+          const k = _canonPersonName(clean);
+          if (!k || seen.has(k)) return;
+          if (hasSavedMe && (k === "you" || k === "me")) return;
+          seen.add(k);
+          extra.push({ id: null, name: clean, is_me: (s.is_me && parts.length === 1) ? 1 : 0, color_hex: (s.is_me && parts.length === 1) ? "#00c805" : "#3b82f6", fromHistory: true });
+        });
       });
     }
     return [...saved, ...extra];
@@ -4815,12 +4989,17 @@
   }
 
   function openPeopleManagerSheet(defaultSport = "disc_golf", onCloseRefresh = null) {
-    const people = tbl("saved_people").filter((p) => p.is_active !== 0);
+    const people = _dedupeSavedPeopleRows(tbl("saved_people").filter((p) => p && p.is_active !== 0));
+    const dupCount = _countDuplicateSavedPeople();
     const Comm = window.LifeLedgerCommunity;
-    const parseSports = (p) => { try { return Array.isArray(p.sports) ? p.sports : JSON.parse(p.sports_json || '["disc_golf","running"]'); } catch { return ["disc_golf", "running"]; } };
+    const parseSports = _parsePersonSports;
     openSheet(`
       <h3>👥 People &amp; Teammate Presets</h3>
       <div class="m-muted" style="font-size:12px">Save friends once — tap to add them to Disc Golf rounds or Running logs.</div>
+      ${dupCount ? `<div style="background:rgba(245,185,66,0.12);border:1px solid rgba(245,185,66,0.45);border-radius:10px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;margin-bottom:6px">
+        <span>⚠ Found <strong>${dupCount}</strong> duplicate saved row${dupCount === 1 ? "" : "s"} (hidden automatically).</span>
+        <button type="button" class="m-btn sm" id="btn-mp-dedupe" style="min-height:26px;padding:2px 8px">🧹 Clean Up</button>
+      </div>` : ""}
       <div class="m-btn-row" style="margin-bottom:6px">
         <button type="button" class="m-btn primary sm" id="btn-mp-bulk-link">🔗 Bulk Link Imported</button>
         <button type="button" class="m-btn sm" id="btn-mp-open-comm">🌐 Members &amp; Compare</button>
@@ -4859,6 +5038,12 @@
       </form>
     `);
     document.getElementById("mp-close").onclick = () => { closeSheet(); if (onCloseRefresh) onCloseRefresh(); else render(); };
+    const mpDedupe = document.getElementById("btn-mp-dedupe");
+    if (mpDedupe) mpDedupe.onclick = async () => {
+      const n = _dedupeSavedPeopleInSnapshot();
+      await commitLocalEdit(n ? `Cleaned up ${n} duplicate person row(s) 🧹` : "No duplicates found");
+      openPeopleManagerSheet(defaultSport, onCloseRefresh);
+    };
     const mpBulk = document.getElementById("btn-mp-bulk-link");
     if (mpBulk) mpBulk.onclick = () => openBulkLinkPlayersSheet();
     const mpComm = document.getElementById("btn-mp-open-comm");
@@ -4866,7 +5051,9 @@
     document.querySelectorAll("[data-mp-cmp]").forEach((b) => { b.onclick = () => openCommunitySheet(Number(b.dataset.mpCmp)); });
     document.querySelectorAll("[data-del-person]").forEach((b) => {
       b.onclick = async () => {
-        state.snapshot.tables.saved_people = tbl("saved_people").filter((x) => String(x.id) !== b.dataset.delPerson);
+        const target = tbl("saved_people").find((x) => String(x.id) === b.dataset.delPerson);
+        const tk = target ? _canonPersonName(target.name) : "";
+        state.snapshot.tables.saved_people = tbl("saved_people").filter((x) => String(x.id) !== b.dataset.delPerson && (!tk || _canonPersonName(x.name) !== tk));
         await commitLocalEdit("Person removed");
         openPeopleManagerSheet(defaultSport, onCloseRefresh);
       };
@@ -4874,21 +5061,38 @@
     document.getElementById("m-add-person-form").onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
+      const newName = f.name.value.trim();
+      const nk = _canonPersonName(newName);
+      if (!nk) return toast("Enter a valid name.", true);
       const sports = [];
       if (f.sp_dg.checked) sports.push("disc_golf");
       if (f.sp_run.checked) sports.push("running");
+      const useSports = sports.length ? sports : ["disc_golf", "running"];
       const arr = ensureTable("saved_people");
-      arr.push({
-        id: nextId(arr),
-        name: f.name.value.trim(),
-        nickname: f.nickname.value.trim(),
-        sports_json: JSON.stringify(sports.length ? sports : ["disc_golf", "running"]),
-        is_me: f.is_me.checked ? 1 : 0,
-        color_hex: f.color_hex.value || "#3b82f6",
-        default_notes: "",
-        is_active: 1,
-      });
-      await commitLocalEdit(`Saved ${f.name.value.trim()} 👥`);
+      const ex = arr.find((p) => p && p.is_active !== 0 && _canonPersonName(p.name) === nk);
+      if (ex) {
+        const merged = [...new Set([..._parsePersonSports(ex), ...useSports])];
+        ex.name = newName;
+        if (f.nickname.value.trim()) ex.nickname = f.nickname.value.trim();
+        ex.sports = merged;
+        ex.sports_json = JSON.stringify(merged);
+        if (f.is_me.checked) ex.is_me = 1;
+        if (f.color_hex.value) ex.color_hex = f.color_hex.value;
+        await commitLocalEdit(`Updated existing ${newName} (no duplicate created) 👥`);
+      } else {
+        arr.push({
+          id: nextId(arr),
+          name: newName,
+          nickname: f.nickname.value.trim(),
+          sports: useSports,
+          sports_json: JSON.stringify(useSports),
+          is_me: f.is_me.checked ? 1 : 0,
+          color_hex: f.color_hex.value || "#3b82f6",
+          default_notes: "",
+          is_active: 1,
+        });
+        await commitLocalEdit(`Saved ${newName} 👥`);
+      }
       openPeopleManagerSheet(defaultSport, onCloseRefresh);
     };
   }
@@ -13461,7 +13665,7 @@
           scs.forEach((sc, idx) => {
             scoresArr.push({
               id: nextId(scoresArr), round_id: rid,
-              player_name: idx === _recIdx ? (myProf.display_name || sc.player_name) : (sc.is_me ? (tag.from_username || sc.player_name) : sc.player_name),
+              player_name: idx === _recIdx ? "You" : (sc.is_me ? (tag.from_username || sc.player_name) : sc.player_name),
               is_me: idx === _recIdx ? 1 : 0, total_score: Number(sc.total_score || 0), hole_scores: sc.hole_scores || "",
               aces: Number(sc.aces || 0), birdies: Number(sc.birdies || 0), pars: Number(sc.pars || 0),
               bogeys: Number(sc.bogeys || 0), doubles: Number(sc.doubles || 0), triples: Number(sc.triples || 0),
@@ -13711,16 +13915,34 @@
 
     if (sub === "dg_people") {
       const Comm = window.LifeLedgerCommunity;
-      const norm = (x) => String(x || "").trim().toLowerCase();
-      const pStats = (pName) => {
+      const norm = _canonPersonName;
+      const dupSavedCnt = _countDuplicateSavedPeople();
+      const savedMeCount = savedPeople.filter((p) => Number(p.is_me || 0) === 1).length;
+      const scoreMatchesPerson = (sc, pObj) => {
+        if (!sc) return false;
+        const pName = typeof pObj === "string" ? pObj : pObj.name;
+        const pIsMe = typeof pObj === "object" && Number(pObj.is_me || 0) === 1;
+        const key = norm(pName);
+        if (pIsMe && savedMeCount === 1 && Number(sc.is_me || 0) === 1 && !Number(sc.is_team || 0)) return true;
+        const lk = Comm ? Comm.getLinkedMember(pName) : null;
+        const aliasKeys = new Set([key]);
+        if (lk && Array.isArray(lk.aliases)) lk.aliases.forEach((a) => { const ak = norm(a); if (ak) aliasKeys.add(ak); });
+        if (aliasKeys.has(norm(sc.player_name))) return true;
+        if (Comm && typeof Comm.splitTeamNames === "function") {
+          return Comm.splitTeamNames(sc.player_name).some((part) => aliasKeys.has(norm(part)));
+        }
+        return false;
+      };
+      const pStats = (pObj) => {
+        const pName = typeof pObj === "string" ? pObj : pObj.name;
         const k = norm(pName);
-        const rds = rounds.filter((r) => !Number(r.exclude_from_stats || 0) && scoresFor(r.id).some((sc) => norm(sc.player_name) === k));
+        const rds = rounds.filter((r) => !Number(r.exclude_from_stats || 0) && scoresFor(r.id).some((sc) => scoreMatchesPerson(sc, pObj)));
         let wins = 0, losses = 0, ties = 0, sumDiff = 0, cnt = 0;
         rds.forEach((r) => {
           if (Number(r.is_partial || 0)) return;
           const scs = scoresFor(r.id);
           if (_dgIsRoundScramble(r, scs)) return;
-          const them = scs.find((sc) => !Number(sc.is_team || 0) && norm(sc.player_name) === k);
+          const them = scs.find((sc) => !Number(sc.is_team || 0) && scoreMatchesPerson(sc, pObj));
           const me = scs.find((sc) => Number(sc.is_me || 0) === 1 && !Number(sc.is_team || 0));
           const hc = Number(r.holes_count || r.holes || 18);
           const p = Number(r.course_par || r.par || (hc * 3));
@@ -13731,7 +13953,7 @@
           }
           const tSc = Number(them.total_score || 0);
           if (tSc > 0) { cnt++; sumDiff += (tSc - p); }
-          if (me && norm(me.player_name) !== k && Number(me.total_score) > 0 && tSc > 0) {
+          if (me && them !== me && norm(me.player_name) !== k && Number(me.total_score) > 0 && tSc > 0) {
             if (tSc < Number(me.total_score)) wins++;
             else if (tSc > Number(me.total_score)) losses++;
             else ties++;
@@ -13740,13 +13962,23 @@
         return { count: rds.length, wins, losses, ties, avgDiff: cnt ? (sumDiff / cnt).toFixed(1) : null };
       };
       const sentTags = (state.mCommunity && Array.isArray(state.mCommunity.sentRounds)) ? state.mCommunity.sentRounds : [];
+      const historyCount = people.filter((p) => p.fromHistory).length;
       return `${headerStrip}
         ${renderPendingTagsCard()}
+        ${dupSavedCnt ? `<div class="m-card" style="border:1px solid rgba(245,185,66,0.55);background:rgba(245,185,66,0.08)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px">
+            <span>⚠ <strong>${dupSavedCnt}</strong> duplicate saved person row${dupSavedCnt === 1 ? "" : "s"} detected (auto-hidden).</span>
+            <button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-m-dg-dedupe-ppl">🧹 Clean Up</button>
+          </div>
+        </div>` : ""}
         <div class="m-card">
-          <div class="m-card-title"><span>👥 People (${savedPeople.length})</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-m-bulk-link-ppl">🔗 Bulk Link</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ New</button></div></div>
+          <div class="m-card-title"><span>👥 People (${people.length}${historyCount ? ` • ${savedPeople.length} saved` : ""})</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-m-bulk-link-ppl">🔗 Bulk Link</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ New</button></div></div>
           ${people.length ? people.map((p) => {
-            const st = pStats(p.name);
+            const st = pStats(p);
             const lk = Comm ? Comm.getLinkedMember(p.name) : null;
+            const otherNames = people.filter((x) => x !== p && norm(x.name) !== norm(p.name)).map((x) => x.name);
+            const fm = (Comm && typeof Comm.findFuzzyMatches === "function") ? Comm.findFuzzyMatches(p.name, otherNames, 0.72) : [];
+            const dup = fm.find((m) => savedPeople.some((sp) => norm(sp.name) === norm(m.name))) || fm[0];
             return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
                 <strong style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
@@ -13755,10 +13987,14 @@
                   ${p.is_me ? `<span class="m-pill green" style="font-size:9px">You</span>` : ""}
                   ${lk ? `<span class="m-pill blue" style="font-size:9px">@${esc(lk.username)}</span>` : ""}
                   ${p.fromHistory ? `<span class="m-pill neutral" style="font-size:9px">History</span>` : ""}
+                  ${dup ? `<span class="m-pill amber" style="font-size:9px">Match: ${esc(dup.name)}?</span>` : ""}
                 </strong>
-                <div style="display:flex;gap:4px">
+                <div style="display:flex;gap:4px;flex-wrap:wrap">
+                  ${dup ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-merge-from="${esc(p.name)}" data-m-dg-merge-into="${esc(dup.name)}">⇄ Merge → ${esc(dup.name)}</button>` : ""}
+                  ${p.fromHistory ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-save-person="${esc(p.name)}">+ Save</button>` : ""}
                   ${!p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-blink="${esc(p.name)}">${lk ? `Aliases` : `🔗 Link`}</button>` : ""}
                   ${lk && !p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">Compare</button>` : ""}
+                  ${!p.fromHistory && p.id != null ? `<button type="button" class="m-btn danger sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-del-person="${p.id}" aria-label="Delete ${esc(p.name)}">✕</button>` : ""}
                 </div>
               </div>
               <div class="m-kpi-grid-3">
@@ -23366,6 +23602,46 @@
     if (dgPeople) dgPeople.onclick = () => openPeopleManagerSheet("disc_golf");
     const dgPeopleNew = document.getElementById("btn-dg-people-new");
     if (dgPeopleNew) dgPeopleNew.onclick = () => openPeopleManagerSheet("disc_golf", () => render());
+    const dgDedupeBtn = document.getElementById("btn-m-dg-dedupe-ppl");
+    if (dgDedupeBtn) dgDedupeBtn.onclick = async () => {
+      const n = _dedupeSavedPeopleInSnapshot();
+      await commitLocalEdit(n ? `Cleaned up ${n} duplicate person row(s) 🧹` : "No duplicates found");
+      render();
+    };
+    document.querySelectorAll("[data-m-dg-merge-from]").forEach((b) => {
+      b.onclick = async () => {
+        const fn = b.dataset.mDgMergeFrom;
+        const tn = b.dataset.mDgMergeInto;
+        if (!fn || !tn) return;
+        if (!confirm(`Merge all rounds & scores from "${fn}" into "${tn}"?`)) return;
+        const upd = _mergePeopleLocal(fn, tn);
+        await commitLocalEdit(`Merged "${fn}" → "${tn}" (${upd} score row${upd === 1 ? "" : "s"} updated) ⇄`);
+        render();
+      };
+    });
+    document.querySelectorAll("[data-m-dg-save-person]").forEach((b) => {
+      b.onclick = async () => {
+        const nm = String(b.dataset.mDgSavePerson || "").trim();
+        const nk = _canonPersonName(nm);
+        if (!nk) return;
+        const arr = ensureTable("saved_people");
+        if (!arr.some((p) => p && p.is_active !== 0 && _canonPersonName(p.name) === nk)) {
+          arr.push({ id: nextId(arr), name: nm, nickname: "", sports: ["disc_golf"], sports_json: JSON.stringify(["disc_golf"]), is_me: 0, color_hex: "#3b82f6", default_notes: "", is_active: 1 });
+          await commitLocalEdit(`Saved ${nm} 👥`);
+          render();
+        }
+      };
+    });
+    document.querySelectorAll("[data-m-dg-del-person]").forEach((b) => {
+      b.onclick = async () => {
+        const target = tbl("saved_people").find((x) => String(x.id) === b.dataset.mDgDelPerson);
+        if (!target || !confirm(`Remove "${target.name}" from saved people? Historical rounds stay intact.`)) return;
+        const tk = _canonPersonName(target.name);
+        state.snapshot.tables.saved_people = tbl("saved_people").filter((x) => String(x.id) !== b.dataset.mDgDelPerson && (!tk || _canonPersonName(x.name) !== tk));
+        await commitLocalEdit(`Removed ${target.name}`);
+        render();
+      };
+    });
     const mdgRepBtn = document.getElementById("btn-mdg-repair-rounds");
     if (mdgRepBtn) mdgRepBtn.onclick = async () => {
       const rArr = tbl("disc_golf_rounds");
