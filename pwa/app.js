@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.33";
+  const PWA_VERSION = "8.2.34";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2158,8 +2158,35 @@
     if (msg) toast(msg);
     render();
     if (readPref("auto_push_edits", "1") !== "1") return;
-    if (navigator.onLine && state.syncState !== "quota") pushLocalToServer({ silent: true }).catch(() => {});
-    else { state.connState = "offline"; state.syncState = "offline"; state.syncMsg = "Saved locally (offline)"; render(); }
+    if (navigator.onLine && state.syncState !== "quota") {
+      pushLocalToServer({ silent: true }).catch(() => {});
+      if (typeof scheduleMobileAutoPublishSocial === "function") scheduleMobileAutoPublishSocial(false);
+    } else { state.connState = "offline"; state.syncState = "offline"; state.syncMsg = "Saved locally (offline)"; render(); }
+  }
+
+  let _mAutoPubTimer = null;
+  function scheduleMobileAutoPublishSocial(force = false) {
+    if (_mAutoPubTimer) clearTimeout(_mAutoPubTimer);
+    _mAutoPubTimer = setTimeout(async () => {
+      try {
+        const Comm = window.LifeLedgerCommunity;
+        if (!Comm || !state.auth || !state.auth.token || !navigator.onLine) return;
+        const st = await api("/sync/v1/community/status").catch(() => null);
+        if (!st || !st.enabled) return;
+        const mp = st.my_profile || {};
+        if (!mp.is_public || (!force && mp.share_auto_publish === false)) return;
+        const summary = Comm.buildPublicSummary({
+          disc_golf_rounds: tbl("disc_golf_rounds"),
+          disc_golf_scores: tbl("disc_golf_scores"),
+          disc_golf_discs: tbl("disc_golf_discs"),
+          runs: tbl("runs"),
+          running_shoes: tbl("running_shoes"),
+          workouts: tbl("workouts"),
+        }, mp);
+        await api("/sync/v1/community/profile", { method: "PUT", body: JSON.stringify({ ...mp, summary }) }).catch(() => null);
+        if (force) toast("Social profile synced ✓");
+      } catch {}
+    }, force ? 10 : 2200);
   }
 
   function markDirty() {
@@ -4319,7 +4346,10 @@
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_prs" ${myProf.share_prs ? "checked" : ""} /><span>PRs &amp; aces log</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_wellness" ${myProf.share_wellness ? "checked" : ""} /><span>💪 Workout counts &amp; streak</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="show_on_leaderboards" ${myProf.show_on_leaderboards ? "checked" : ""} /><span>🏆 Show on Leaderboards</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_auto_publish" ${myProf.share_auto_publish !== false ? "checked" : ""} /><span>🔄 Auto-sync updates to Social Hub</span></label>
+            <div class="m-muted" style="font-size:11px;padding:2px 0">Ready: <strong>${tbl("disc_golf_discs").length}</strong> discs • <strong>${tbl("disc_golf_rounds").length}</strong> rounds • <strong>${tbl("runs").length}</strong> runs</div>
             <button type="submit" class="m-btn primary sm">Save My Privacy Settings</button>
+            <button type="button" class="m-btn sm" id="mcomm-sync-now">🔄 Sync Social Profile Now</button>
             <button type="button" class="m-btn danger sm" id="mcomm-panic-priv">🔒 Make Everything Private</button>
             ${isAdmin ? `<button type="button" class="m-btn sm" id="mcomm-open-admin">🛡 Open Server Admin</button>` : ""}
           </form>
@@ -4353,6 +4383,8 @@
         toast("Set to private 🔒");
         openCommunitySheet(null, "privacy");
       };
+      const mSyncNow = document.getElementById("mcomm-sync-now");
+      if (mSyncNow) mSyncNow.onclick = () => scheduleMobileAutoPublishSocial(true);
       const pf = document.getElementById("m-comm-prof-form");
       if (pf) pf.onsubmit = async (ev) => {
         ev.preventDefault();
@@ -4365,6 +4397,7 @@
           hide_from_directory: f.hide_from_directory.checked,
           allow_follows: f.allow_follows.checked,
           allow_round_tags: f.allow_round_tags.checked,
+          share_auto_publish: f.share_auto_publish ? f.share_auto_publish.checked : true,
           share_disc_golf: f.share_disc_golf.checked,
           share_dg_bag: f.share_dg_bag.checked,
           share_dg_extras: f.share_dg_extras.checked,
@@ -4401,10 +4434,16 @@
     const Comm = window.LifeLedgerCommunity;
     if (!Comm) { toast("Community helper not loaded.", true); return; }
     let members = (state.mCommunity && Array.isArray(state.mCommunity.members)) ? state.mCommunity.members : [];
+    let myUserId = Number((state.auth && state.auth.user_id) || 0);
     try {
-      const mr = await api("/sync/v1/community/members");
+      const [stR, mr] = await Promise.all([
+        api("/sync/v1/community/status").catch(() => null),
+        api("/sync/v1/community/members").catch(() => null),
+      ]);
+      if (stR && stR.my_user_id) myUserId = Number(stR.my_user_id);
       if (mr && Array.isArray(mr.members)) members = mr.members;
     } catch {}
+    const otherMembers = members.filter((m) => !myUserId || Number(m.user_id) !== myUserId);
     const dgRounds = tbl("disc_golf_rounds");
     const dgScores = tbl("disc_golf_scores");
     const savedPeople = tbl("saved_people").filter((p) => p.is_active !== 0);
@@ -4431,12 +4470,12 @@
       Comm.findFuzzyMatches(q, allNames, 0.72).forEach((m) => selected.add(m.name));
     };
     autoSel(query);
-    let selUid = members.length ? Number(members[0].user_id) : 0;
+    let selUid = otherMembers.length ? Number(otherMembers[0].user_id) : 0;
     if (query) {
       const lk = Comm.getLinkedMember(query);
-      if (lk) selUid = Number(lk.user_id);
+      if (lk && (!myUserId || Number(lk.user_id) !== myUserId)) selUid = Number(lk.user_id);
       else {
-        const hit = members.find((m) => Comm.nameSimilarity(query, m.username) >= 0.72 || Comm.nameSimilarity(query, m.display_name || "") >= 0.72);
+        const hit = otherMembers.find((m) => Comm.nameSimilarity(query, m.username) >= 0.72 || Comm.nameSimilarity(query, m.display_name || "") >= 0.72);
         if (hit) selUid = Number(hit.user_id);
       }
     }
@@ -4450,9 +4489,9 @@
         <div class="m-field"><label>Match Name (e.g. Tristan)</label><input class="m-input" id="mbl-query" value="${esc(query)}" placeholder="Type name to auto-select variants…" /></div>
         <div class="m-field"><label>Social Account</label>
           <select class="m-select" id="mbl-member">
-            ${members.length
-              ? members.map((m) => `<option value="${m.user_id}" ${Number(m.user_id) === selUid ? "selected" : ""}>${esc(m.avatar_emoji || "👤")} @${esc(m.username)}${m.display_name ? ` — ${esc(m.display_name)}` : ""}</option>`).join("")
-              : `<option value="">(Sign in &amp; enable Social on server)</option>`}
+            ${otherMembers.length
+              ? otherMembers.map((m) => `<option value="${m.user_id}" ${Number(m.user_id) === selUid ? "selected" : ""}>${esc(m.avatar_emoji || "👤")} @${esc(m.username)}${m.display_name ? ` — ${esc(m.display_name)}` : ""}</option>`).join("")
+              : `<option value="">(No other social members found yet)</option>`}
           </select>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin:4px 0">
@@ -4469,9 +4508,10 @@
             </label>`;
           }).join("") : `<div class="m-muted" style="font-size:12px;text-align:center;padding:8px">No matching player names.</div>`}
         </div>
-        <div class="m-btn-row" style="margin-top:10px">
-          <button type="button" class="m-btn sm" id="mbl-send" ${!members.length || !selected.size || !rIds.size ? "disabled" : ""}>📤 Link &amp; Send (${rIds.size})</button>
-          <button type="button" class="m-btn primary sm" id="mbl-save" ${!members.length || !selected.size ? "disabled" : ""}>🔗 Link (${selected.size})</button>
+        <div class="m-btn-row" style="margin-top:10px;flex-wrap:wrap">
+          <button type="button" class="m-btn sm" id="mbl-mark-me" ${!selected.size ? "disabled" : ""}>👤 Mark Me → &ldquo;You&rdquo;</button>
+          <button type="button" class="m-btn sm" id="mbl-send" ${!otherMembers.length || !selected.size || !rIds.size ? "disabled" : ""}>📤 Link &amp; Send (${rIds.size})</button>
+          <button type="button" class="m-btn primary sm" id="mbl-save" ${!otherMembers.length || !selected.size ? "disabled" : ""}>🔗 Link (${selected.size})</button>
         </div>
       `);
       const qInp = document.getElementById("mbl-query");
@@ -4490,14 +4530,18 @@
       document.getElementById("mbl-all").onclick = () => { shown.forEach((n) => selected.add(n)); renderSheet(); };
       document.getElementById("mbl-none").onclick = () => { selected.clear(); renderSheet(); };
       const apply = async (andSend) => {
-        const mem = members.find((m) => Number(m.user_id) === selUid);
+        const mem = otherMembers.find((m) => Number(m.user_id) === selUid);
         const names = Array.from(selected);
-        if (!mem || !names.length) return;
+        if (!mem || !names.length) return toast("Pick a friend's account and at least one player name.", true);
         const cnt = Comm.linkPlayersBulk(names, mem);
-        let sent = 0;
+        let sent = 0, dup = 0, lastErr = "";
         if (andSend) {
           const canonSet = new Set(names.map((n) => Comm.canonicalName(n)));
-          for (const rd of dgRounds) {
+          const sBtn = document.getElementById("mbl-send");
+          const matching = dgRounds.filter((rd) => dgScores.some((s) => String(s.round_id) === String(rd.id) && (Comm.splitTeamNames ? Comm.splitTeamNames(s.player_name) : [s.player_name]).some((pt) => canonSet.has(Comm.canonicalName(pt)))));
+          for (let i = 0; i < matching.length; i++) {
+            const rd = matching[i];
+            if (sBtn) sBtn.textContent = `Sending ${i + 1}/${matching.length}…`;
             const scs = dgScores.filter((s) => String(s.round_id) === String(rd.id));
             const hitSc = scs.find((s) => (Comm.splitTeamNames ? Comm.splitTeamNames(s.player_name) : [s.player_name]).some((pt) => canonSet.has(Comm.canonicalName(pt))));
             if (!hitSc) continue;
@@ -4510,16 +4554,45 @@
                   holes_count: rd.holes_count || 18, course_par: rd.course_par || 54,
                   hole_pars: rd.hole_pars || "", active_pins_json: rd.active_pins_json || "{}",
                   shot_log_json: rd.shot_log_json || "[]", weather: rd.weather || "", wind: rd.wind || "", notes: rd.notes || "",
-                  scores: scs.map((sc) => ({ player_name: sc.player_name, is_me: sc.is_me ? 1 : 0, is_recipient: sc === hitSc ? 1 : 0, total_score: Number(sc.total_score || 0), hole_scores: sc.hole_scores || "", aces: Number(sc.aces || 0), birdies: Number(sc.birdies || 0), pars: Number(sc.pars || 0), bogeys: Number(sc.bogeys || 0), ob_strokes: Number(sc.ob_strokes || 0), notes: sc.notes || "" })),
+                  scores: scs.map((sc) => ({ player_name: sc.player_name, is_me: sc.is_me ? 1 : 0, is_recipient: sc === hitSc ? 1 : 0, total_score: Number(sc.total_score || 0), hole_scores: sc.hole_scores || "", aces: Number(sc.aces || 0), birdies: Number(sc.birdies || 0), pars: Number(sc.pars || 0), bogeys: Number(sc.bogeys || 0), doubles: Number(sc.doubles || 0), triples: Number(sc.triples || 0), fly_bogeys: Number(sc.fly_bogeys || 0), ob_strokes: Number(sc.ob_strokes || 0), notes: sc.notes || "" })),
                 }),
               });
               sent++;
-            } catch {}
+            } catch (err) {
+              const em = (err && err.message) || "Failed";
+              if (/already sent/i.test(em)) dup++;
+              else lastErr = em;
+            }
           }
         }
         closeSheet();
-        toast(andSend ? `Linked ${cnt} variant(s) to @${mem.username} & sent ${sent} round(s)!` : `Linked ${cnt} variant(s) to @${mem.username}!`);
+        if (andSend) {
+          const parts = [`Linked ${cnt} variant(s) to @${mem.username}`, `sent ${sent} round(s)`];
+          if (dup) parts.push(`${dup} already pending`);
+          if (lastErr) parts.push(`error: ${lastErr}`);
+          toast(parts.join(" • "), Boolean(lastErr && !sent && !dup));
+        } else {
+          toast(`Linked ${cnt} variant(s) to @${mem.username}!`);
+        }
         render();
+      };
+      const markMeB = document.getElementById("mbl-mark-me");
+      if (markMeB) markMeB.onclick = async () => {
+        const namesLow = new Set(Array.from(selected).map((n) => n.trim().toLowerCase()));
+        const scArr = ensureTable("disc_golf_scores");
+        scArr.forEach((sc) => {
+          const raw = String(sc.player_name || "").trim();
+          if (namesLow.has(raw.toLowerCase())) { sc.player_name = "You"; sc.is_me = 1; }
+          else if (Number(sc.is_team || 0) === 1 || /[+&/]/.test(raw)) {
+            const parts = raw.split(/\s*[+&/]\s*/).map((p) => p.trim()).filter(Boolean);
+            if (parts.length >= 2 && parts.some((p) => namesLow.has(p.toLowerCase()))) {
+              sc.player_name = parts.map((p) => namesLow.has(p.toLowerCase()) ? "You" : p).join(" + ");
+              sc.is_me = 1;
+            }
+          }
+        });
+        closeSheet();
+        await commitLocalEdit(`Renamed ${namesLow.size} name(s) to "You" ✓`);
       };
       document.getElementById("mbl-save").onclick = () => apply(false);
       document.getElementById("mbl-send").onclick = () => apply(true);
@@ -8908,6 +8981,12 @@
           ensureStarterDgCourses();
           const autoCreate = getMobileSetting("dg_auto_import_courses", "true") !== "false" && readPref("dg_auto_import_courses", "1") !== "0";
           const meSel = document.getElementById("imp-dg-me")?.value || parsedState.players[0] || "";
+          const meAliasSet = new Set(
+            tbl("saved_people").filter((p) => p.is_active !== 0 && Number(p.is_me || 0) === 1).map((p) => String(p.name || "").trim().toLowerCase()).filter(Boolean)
+          );
+          if (meSel) meAliasSet.add(String(meSel).trim().toLowerCase());
+          meAliasSet.add("you"); meAliasSet.add("me");
+          const isMeTok = (t) => meAliasSet.has(String(t || "").trim().toLowerCase());
           let added = 0;
           parsedState.rounds.forEach((rd) => {
             if (rd.is_dup) return;
@@ -8917,7 +8996,7 @@
               cArr.push({ id: nextId(cArr), name: canonName, layout: rd.layout || "Main 18", pin_config: "A", holes_count: rd.holes_count || 18, course_par: rd.course_par || 54, hole_pars: rd.hole_pars || "", hole_distances: "", hole_labels: "", hole_notes_json: "{}", hole_pins_json: "{}", distance_unit: "ft", location: "", notes: "Auto-created from UDisc CSV import", is_active: 1 });
             }
             const rid = nextId(rArr);
-            const meScore = rd.scores.find((s) => s.player_name === meSel) || rd.scores[0];
+            const meScore = rd.scores.find((s) => isMeTok(s.player_name) || (Array.isArray(s.team_members) && s.team_members.some(isMeTok))) || rd.scores[0];
             rArr.push({
               id: rid, date: rd.date, course_name: canonName, course: canonName,
               layout: rd.layout, holes_count: rd.holes_count, holes: rd.holes_count,
@@ -8930,8 +9009,21 @@
               notes: rd.notes, is_demo: 0,
             });
             rd.scores.forEach((sc) => {
-              const isMeHit = sc.player_name === meSel || (Array.isArray(sc.team_members) && sc.team_members.some((m) => String(m).toLowerCase() === String(meSel).toLowerCase()));
-              sArr.push({ id: nextId(sArr), round_id: rid, is_me: isMeHit ? 1 : 0, ...sc, notes: "", is_demo: 0 });
+              const rawName = String(sc.player_name || "").trim();
+              const isTm = Number(sc.is_team || 0) === 1 || (Array.isArray(sc.team_members) && sc.team_members.length >= 2);
+              const tmHit = Array.isArray(sc.team_members) && sc.team_members.some(isMeTok);
+              const soloHit = isMeTok(rawName);
+              const isMeHit = soloHit || tmHit;
+              let finalName = rawName;
+              let finalTm = sc.team_members;
+              if (isTm && tmHit) {
+                finalTm = sc.team_members.map((m) => isMeTok(m) ? "You" : m);
+                const pts = rawName.split(/\s*[+&/]\s*/).map((p) => p.trim()).filter(Boolean);
+                if (pts.length >= 2) finalName = pts.map((p) => isMeTok(p) ? "You" : p).join(" + ");
+              } else if (soloHit) {
+                finalName = "You";
+              }
+              sArr.push({ id: nextId(sArr), round_id: rid, ...sc, player_name: finalName, team_members: finalTm, is_me: isMeHit ? 1 : 0, notes: "", is_demo: 0 });
             });
             added++;
           });

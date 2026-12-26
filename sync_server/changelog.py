@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.36",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.36 — Preserve Shared Rounds/Runs Migration, my_user_id & Auto-Publish Default",
+        "highlights": [
+            "**Safe Migration (`comm_v2_migrated_defaults`):** Existing public profiles with `share_disc_golf=1` or `share_running=1` now keep `share_dg_rounds=1`, `share_runs_detail=1`, and `share_auto_publish=1` enabled instead of dropping to `0` after upgrading to Social Hub v2.",
+            "**Status Metadata:** Added `my_user_id` to `GET /sync/v1/community/status` so clients reliably exclude your own account from round-tag recipients, and defaulted `share_auto_publish` to `true`.",
+            "Bundled **Mobile PWA `v8.2.34`** paired with `Finance_manager v8.2.34`.",
+        ],
+    },
+    {
         "version": "6.0.35",
         "date": "2026-12-25",
         "channel": "release",

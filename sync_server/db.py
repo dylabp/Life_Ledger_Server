@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.35"
+SERVER_VERSION = "6.0.36"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -620,10 +620,17 @@ class SyncStore:
                 ("allow_follows", "INTEGER NOT NULL DEFAULT 1"),
                 ("hide_from_directory", "INTEGER NOT NULL DEFAULT 0"),
                 ("allow_round_tags", "INTEGER NOT NULL DEFAULT 1"),
-                ("share_auto_publish", "INTEGER NOT NULL DEFAULT 0"),
+                ("share_auto_publish", "INTEGER NOT NULL DEFAULT 1"),
             ):
                 if _col_name not in cp_cols:
                     conn.execute(f"ALTER TABLE community_profiles ADD COLUMN {_col_name} {_col_def}")
+            # Preserve existing users' shared rounds/runs when upgrading from v6.0.33 -> v6.0.34+
+            _cm_row = conn.execute("SELECT value FROM server_settings WHERE key = 'comm_v2_migrated_defaults'").fetchone()
+            if _cm_row is None:
+                conn.execute("UPDATE community_profiles SET share_dg_rounds = 1 WHERE share_disc_golf = 1 AND share_dg_rounds = 0")
+                conn.execute("UPDATE community_profiles SET share_runs_detail = 1 WHERE share_running = 1 AND share_runs_detail = 0")
+                conn.execute("UPDATE community_profiles SET share_auto_publish = 1 WHERE is_public = 1 AND share_auto_publish = 0")
+                conn.execute("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('comm_v2_migrated_defaults', '1')")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS community_follows (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2554,7 +2561,7 @@ class SyncStore:
                 "allow_follows": True,
                 "hide_from_directory": False,
                 "allow_round_tags": True,
-                "share_auto_publish": False,
+                "share_auto_publish": True,
                 "summary": {},
                 "updated_at": "",
             }
@@ -2573,7 +2580,7 @@ class SyncStore:
         bio = str(payload.get("bio", cur["bio"]) or "").strip()[:140]
         flags: dict[str, bool] = {}
         for k in self._COMM_PRIV_COLS:
-            flags[k] = bool(payload[k]) if k in payload else bool(cur.get(k, k in ("allow_follows", "allow_round_tags")))
+            flags[k] = bool(payload[k]) if k in payload else bool(cur.get(k, k in ("allow_follows", "allow_round_tags", "share_auto_publish")))
 
         incoming_sum = payload.get("summary")
         if not isinstance(incoming_sum, dict):
@@ -3414,7 +3421,7 @@ class SyncStore:
         sl_raw = payload.get("shot_log_json")
         sl_str = json.dumps(sl_raw)[:48000] if isinstance(sl_raw, list) else (str(sl_raw).strip()[:48000] if sl_raw else "[]")
 
-        # Prevent duplicate pending invite for exact same round & recipient
+        # Raise safe cap on scores & shot log and treat duplicate pending invites idempotently with clear status
         dup = conn.execute(
             """SELECT id FROM shared_round_tags
                WHERE from_user_id = ? AND to_user_id = ? AND lower(course_name) = lower(?) AND date = ? AND status = 'pending'""",

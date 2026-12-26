@@ -1429,6 +1429,7 @@ def make_handler(
                     fols = store.list_community_follows(conn, uid_s)
                     self._send_json({
                         "enabled": bool(cfg_s.get("community_enabled", False)),
+                        "my_user_id": uid_s,
                         "my_profile": store.get_community_profile(conn, uid_s),
                         "pending_follow_requests": len(fols["pending_requests"]),
                         "following_count": len([f for f in fols["following"] if f["status"] == "accepted"]),
