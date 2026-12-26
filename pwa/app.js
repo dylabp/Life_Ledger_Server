@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.58";
+  const PWA_VERSION = "8.2.59";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -11044,7 +11044,29 @@
 
     const activeSubs = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.active !== 0 && s.next_due_date);
     const threeAgo = (() => { const d = new Date(); d.setDate(d.getDate() - 3); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })();
-    const billsTd = activeSubs.filter((s) => s.next_due_date === td || (s.next_due_date < td && s.next_due_date >= threeAgo));
+    const allTxForBills = tbl("transactions");
+    const isSubAlreadyPaidMobile = (s) => {
+      if (s.early_paid_for_due && String(s.early_paid_for_due).slice(0, 10) === String(s.next_due_date).slice(0, 10)) return true;
+      const dueStr = String(s.next_due_date || "").slice(0, 10);
+      if (!dueStr) return false;
+      const winD = new Date(dueStr + "T12:00:00");
+      winD.setDate(winD.getDate() - 25);
+      const winStart = winD.toISOString().slice(0, 10);
+      const rawNm = `${s.vendor || ""} ${s.name || ""}`.toLowerCase().replace(/[^a-z0-9\s]+/g, " ");
+      const toks = rawNm.split(/\s+/).filter((w) => w.length >= 4 && !["bank", "loan", "auto", "payment", "bill", "monthly", "subscription", "card", "credit"].includes(w));
+      const expAmt = Math.abs(Number(s.amount || 0));
+      const tol = expAmt > 0 ? Math.max(2, expAmt * 0.12) : 0.05;
+      return allTxForBills.some((t) => {
+        const dtS = String(t.date || "").slice(0, 10);
+        if (!dtS || dtS < winStart || dtS > td) return false;
+        if (!["expense", "payment", "withdrawal", "transfer"].includes(String(t.type || "").toLowerCase())) return false;
+        const hay = `${t.merchant || ""} ${t.description || ""}`.toLowerCase().replace(/[^a-z0-9\s]+/g, " ");
+        const tokHit = toks.length > 0 && toks.some((k) => hay.includes(k));
+        const amtHit = expAmt > 0 && Math.abs(Math.abs(Number(t.amount || 0)) - expAmt) <= tol;
+        return tokHit && (Number(s.is_variable) === 1 || amtHit);
+      });
+    };
+    const billsTd = activeSubs.filter((s) => (s.next_due_date === td || (s.next_due_date < td && s.next_due_date >= threeAgo)) && !isSubAlreadyPaidMobile(s));
 
     const asgTd = tbl("assignments").filter((a) => {
       const dd = String(a.due_date || "").slice(0, 10);

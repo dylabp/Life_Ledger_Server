@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.62",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.62 — Bundle Mobile PWA v8.2.59 (My Day Auto-Detects Paid Plaid Bills)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.59`** paired with `Finance_manager v8.2.59` (My Day recognizes loans/bills already paid via Plaid and blocks duplicate manual transactions).",
+        ],
+    },
+    {
         "version": "6.0.61",
         "date": "2026-12-26",
         "channel": "release",
