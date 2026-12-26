@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.27";
+  const PWA_VERSION = "8.2.28";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -3120,6 +3120,18 @@
   function isDevDgGpsEnabled() { return _readDevFlag("dev_dg_gps_enabled", false); }
   function isDevAngerEnabled() { return _readDevFlag("anger_mgmt_enabled", false); }
   function isDevHunterEnabled() { return _readDevFlag("hunter_tracker_enabled", false); }
+  function isDevGulpEnabled() { return _readDevFlag("gulp_easter_egg_enabled", false); }
+  function getGulpCount() {
+    const row = tbl("settings").find((r) => r.key === "dih_sucked_count");
+    if (state.snapshot && row && row.value != null && row.value !== "") {
+      return Math.max(0, parseInt(row.value, 10) || 0);
+    }
+    try {
+      const local = localStorage.getItem("ll_m_dih_sucked_count");
+      if (local != null && local !== "") return Math.max(0, parseInt(local, 10) || 0);
+    } catch {}
+    return row && row.value != null ? Math.max(0, parseInt(row.value, 10) || 0) : 0;
+  }
   function compareSemver(a, b) {
     const parse = (v) => {
       const s = String(v || "").trim().replace(/^v/i, "");
@@ -3342,7 +3354,13 @@
               ? (val ? "Everything Archive tab enabled ∞" : "Everything Archive tab hidden.")
               : key === "dev_dg_gps_enabled"
                 ? (val ? "Disc Golf GPS enabled (Dev Beta) 📍" : "Disc Golf GPS disabled.")
-                : key === "auto_update_check_10m"
+                : key === "gulp_easter_egg_enabled"
+                  ? (val ? "Suck Dick Easter egg enabled (Dev Settings only)." : "Suck Dick Easter egg disabled.")
+                  : key === "anger_mgmt_enabled"
+                    ? (val ? "Anger Management enabled!" : "Anger Management disabled.")
+                    : key === "hunter_tracker_enabled"
+                      ? (val ? "Hunter Tracker enabled (Dev Settings only)!" : "Hunter Tracker disabled.")
+                      : key === "auto_update_check_10m"
                 ? (val ? "Auto-checking for updates every 10m 🔄" : "10m auto update check disabled.")
                 : (val ? "Warning: sync can overwrite manual edits" : "Manual edits protected from sync 🔒");
       await commitLocalEdit(msg);
@@ -13836,8 +13854,10 @@
           <button type="button" class="m-btn sm ${isDevAngerEnabled() ? "primary" : ""}" id="dev-toggle-anger">🧘 Anger Mgmt: ${isDevAngerEnabled() ? "ON" : "OFF"}</button>
           <button type="button" class="m-btn sm ${isDevHunterEnabled() ? "primary" : ""}" id="dev-toggle-hunter">🕵️ Hunter: ${isDevHunterEnabled() ? "ON" : "OFF"}</button>
         </div>
+        <button type="button" class="m-btn sm ${isDevGulpEnabled() ? "primary" : ""}" id="dev-toggle-gulp">💦 Suck Dick: ${isDevGulpEnabled() ? "ON" : "OFF"}</button>
         ${isDevAngerEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-anger">🧘 Open Anger Management →</button>` : ""}
         ${isDevHunterEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-hunter">🕵️ Open Hunter Tracker →</button>` : ""}
+        ${isDevGulpEnabled() ? `<button type="button" class="m-btn sm" id="dev-open-gulp">💦 Open Suck Dick Module (${getGulpCount()}) →</button>` : ""}
       </div>
       <div class="m-field">
         <label>Raw Snapshot Tables (${tableKeys.length})</label>
@@ -13904,6 +13924,15 @@
     if (oa) oa.onclick = openAngerSheet;
     const oh = document.getElementById("dev-open-hunter");
     if (oh) oh.onclick = openHunterSheet;
+    const dg = document.getElementById("dev-toggle-gulp");
+    if (dg) dg.onclick = async () => {
+      const next = !isDevGulpEnabled();
+      await setDevFlag("gulp_easter_egg_enabled", next);
+      render();
+      openDevModeSheet();
+    };
+    const og = document.getElementById("dev-open-gulp");
+    if (og) og.onclick = openGulpEasterEggSheet;
     document.getElementById("dev-flush-sw").onclick = async () => {
       if ("caches" in window) { const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); }
       toast("SW shell cache cleared — reload to re-cache.");
@@ -13919,6 +13948,60 @@
     document.querySelectorAll("[data-dev-tbl]").forEach((b) => {
       b.onclick = () => openTableInspectorSheet(b.dataset.devTbl, b.dataset.devTbl);
     });
+  }
+
+  function openGulpEasterEggSheet() {
+    const cnt = getGulpCount();
+    openSheet(`
+      <div style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:12px 4px;text-align:center">
+        <h3 style="margin:0">💦 Suck Dick (Easter Egg)</h3>
+        <div class="m-muted" style="font-size:12px">Dih sucked counter</div>
+        <div id="m-gulp-count" style="font-size:52px;font-weight:900;line-height:1">${cnt}</div>
+        <button type="button" class="m-btn primary" id="btn-m-gulp-trigger" style="min-width:200px;font-size:15px;padding:12px 20px">💦 Suck Dick (+1)</button>
+        <div class="m-muted" id="m-gulp-status" style="font-size:11.5px;min-height:18px">Sends &ldquo;*gulp gulp gulp*&rdquo; to all your devices.</div>
+      </div>
+    `, { skipAutoMode: true });
+    const btn = document.getElementById("btn-m-gulp-trigger");
+    const countEl = document.getElementById("m-gulp-count");
+    const statusEl = document.getElementById("m-gulp-status");
+    if (!btn) return;
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const nextCount = getGulpCount() + 1;
+        const nextStr = String(nextCount);
+        try { localStorage.setItem("ll_m_dih_sucked_count", nextStr); } catch {}
+        if (state.snapshot) {
+          const s = ensureTable("settings");
+          const hit = s.find((r) => r.key === "dih_sucked_count");
+          if (hit) hit.value = nextStr;
+          else s.push({ key: "dih_sucked_count", value: nextStr });
+          await commitLocalEdit("*gulp gulp gulp*");
+        }
+        if (countEl) countEl.textContent = nextStr;
+        try {
+          await sendMobileNotification("LifeLedger", "*gulp gulp gulp*", { force: true, category: "easter_egg" });
+        } catch {}
+        let deviceMsg = "Local notification sent.";
+        if (state.auth && state.auth.token) {
+          try {
+            const res = await api("/sync/v1/easter-egg/gulp", { method: "POST", body: "{}" });
+            if (res && res.ok !== false) {
+              const subCnt = Number(res.push_subscriptions || 0);
+              deviceMsg = subCnt > 0
+                ? `Sent "*gulp gulp gulp*" to all your devices (${subCnt} push sub${subCnt === 1 ? "" : "s"}).`
+                : `Sent "*gulp gulp gulp*" to your account devices.`;
+            }
+          } catch {
+            deviceMsg = "Local notification sent (server unreachable).";
+          }
+        }
+        if (statusEl) statusEl.textContent = `*gulp gulp gulp* — ${deviceMsg}`;
+        toast("*gulp gulp gulp*");
+      } finally {
+        btn.disabled = false;
+      }
+    };
   }
 
   /* ---------------- Mobile Shopping List (Synced w/ Finance & Reminders) ---------------- */

@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.30",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.30 — User-Scoped Easter Egg Notification Relay & Mobile PWA v8.2.28",
+        "highlights": [
+            "**User-Scoped Relay Endpoint (`POST /sync/v1/easter-egg/gulp`):** Authenticated endpoint that delivers `\"*gulp gulp gulp*\"` strictly to the calling user's own devices (`audience=\"user\"`, `target_user_id=uid`) via in-app notification + Web Push — never broadcasts to other accounts.",
+            "Bundled **Mobile PWA `v8.2.28`** paired with `Finance_manager v8.2.28` (strictly opt-in Dev Settings Easter Egg module beside Hunter Tracker).",
+        ],
+    },
+    {
         "version": "6.0.29",
         "date": "2026-12-25",
         "channel": "release",

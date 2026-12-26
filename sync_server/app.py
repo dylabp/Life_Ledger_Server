@@ -3491,6 +3491,33 @@ def make_handler(
                     self._send_json(res, 200 if res.get("ok") else 400)
                     return
 
+                if path == "/sync/v1/easter-egg/gulp":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    uid = int(sess["user_id"])
+                    push_ready = bool(webpush_mod.is_installed())
+                    sub_cnt = int(webpush_mod.count_subscriptions(conn, uid)) if push_ready else 0
+                    created = store.create_notification(
+                        conn,
+                        title="LifeLedger",
+                        message="*gulp gulp gulp*",
+                        severity="info",
+                        category="easter_egg",
+                        audience="user",
+                        target_user_id=uid,
+                        created_by=uid,
+                        expires_hours=24,
+                    )
+                    self._send_json({
+                        "ok": True,
+                        "message": "*gulp gulp gulp*",
+                        "notification_id": created.get("id"),
+                        "push_ready": push_ready,
+                        "push_subscriptions": sub_cnt,
+                    })
+                    return
+
                 # --- ADMIN / STAFF ACTIONS ---
                 if path == "/sync/v1/admin/roles":
                     adm = self._require_perm(conn, "manage_roles")
