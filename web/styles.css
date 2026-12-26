@@ -757,3 +757,4 @@ html[data-srv-bg="aurora_mesh"] body {
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
 }
 .srv-bug-fab.pos-right { left: auto; right: 20px; }
+.center { text-align: center; }

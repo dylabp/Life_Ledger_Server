@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LL Server" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=5.7.55" />
-  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=5.7.55" />
-  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=5.7.55" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=5.7.56" />
+  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=5.7.56" />
+  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=5.7.56" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>LifeLedger Sync Server (E2EE)</title>
   <link rel="stylesheet" href="/styles.css" />
@@ -30,7 +30,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.7.55</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v5.7.56</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -58,6 +58,7 @@
     <nav class="tabs" role="tablist">
       <button type="button" class="tab-btn active" data-tab="account" id="tab-btn-account">Account &amp; Devices</button>
       <button type="button" class="tab-btn hidden" data-tab="admin" id="tab-btn-admin">Admin Console</button>
+      <button type="button" class="tab-btn hidden" data-tab="whitelists" id="tab-btn-whitelists">Whitelists</button>
       <button type="button" class="tab-btn hidden" data-tab="database" id="tab-btn-db">Database</button>
       <button type="button" class="tab-btn hidden" data-tab="security" id="tab-btn-security">Security</button>
       <button type="button" class="tab-btn" data-tab="setup" id="tab-btn-setup">Connect &amp; Info</button>
@@ -715,6 +716,46 @@
       </div>
     </section>
 
+    <!-- Tab: Feature Whitelists (Admin / Staff) -->
+    <section id="panel-whitelists" class="panel hidden">
+      <div class="banner banner-info">
+        <span class="banner-icon">🧾</span>
+        <div><strong>Master Feature Whitelists:</strong> Control exactly which accounts can access cross-user or sensitive server features such as <strong>Hunter Crash Out Sync</strong> and <strong>Shared Plaid Key</strong>. Changes take effect immediately.</div>
+      </div>
+
+      <div class="grid-3 mt-16">
+        <div class="kpi"><div class="kpi-label">Total Accounts</div><div class="kpi-val" id="wl-total-users">0</div></div>
+        <div class="kpi"><div class="kpi-label">Hunter Sync Allowed</div><div class="kpi-val" id="wl-hunter-count">0</div></div>
+        <div class="kpi"><div class="kpi-label">Shared Crash Outs</div><div class="kpi-val" id="wl-hunter-logs">0</div></div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Per-Account Feature Whitelist Matrix</h3>
+            <div class="muted small">Toggle access per user — unchecked accounts are blocked with HTTP 403 on gated features</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-wl-refresh">↻ Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Username</th>
+                <th>Role</th>
+                <th class="center">Hunter Sync</th>
+                <th class="center">Shared Plaid</th>
+                <th class="center">Core Sync</th>
+                <th class="center">Mobile</th>
+                <th class="center">Backups</th>
+              </tr>
+            </thead>
+            <tbody id="wl-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <!-- Tab: Database Inspector (Admin Metadata Only) -->
     <section id="panel-database" class="panel hidden">
       <div class="banner banner-secure">
@@ -1118,7 +1159,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.7.55</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v5.7.56</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1261,7 +1302,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v5.7.55 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v5.7.56 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

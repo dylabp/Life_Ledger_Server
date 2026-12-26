@@ -99,6 +99,8 @@
       btn.classList.toggle("active", btn.dataset.tab === name);
     });
     el("panel-account").classList.toggle("hidden", name !== "account");
+    const pwl = el("panel-whitelists");
+    if (pwl) pwl.classList.toggle("hidden", name !== "whitelists");
     el("panel-admin").classList.toggle("hidden", name !== "admin");
     el("panel-database").classList.toggle("hidden", name !== "database");
     const psec = el("panel-security");
@@ -119,6 +121,8 @@
       loadAdmin();
     } else if (name === "database" && state.me && (_hasP("view_database") || _hasP("manage_backups"))) {
       loadDatabasePage();
+    } else if (name === "whitelists" && state.me && (_hasP("manage_users") || _hasP("manage_roles"))) {
+      loadWhitelists();
     } else if (name === "security" && state.me && _hasP("view_security")) {
       loadSecurityPage();
     } else if (name === "changelog") {
@@ -255,10 +259,12 @@
       el("auth-card").classList.remove("hidden");
       el("account-dashboard").classList.add("hidden");
       el("tab-btn-admin").classList.add("hidden");
+      const tbwl = el("tab-btn-whitelists");
+      if (tbwl) tbwl.classList.add("hidden");
       el("tab-btn-db").classList.add("hidden");
       const tbs = el("tab-btn-security");
       if (tbs) tbs.classList.add("hidden");
-      if (state.activeTab === "admin" || state.activeTab === "database" || state.activeTab === "security") switchTab("account");
+      if (state.activeTab === "admin" || state.activeTab === "whitelists" || state.activeTab === "database" || state.activeTab === "security") switchTab("account");
       return;
     }
     const meRes = await api("GET", "/sync/v1/me");
@@ -306,7 +312,10 @@
     const isStaff = isAdmin || Boolean(meRes.data.is_staff) || _p.length > 0;
     const canDb = isAdmin || _p.includes("view_database") || _p.includes("manage_backups");
     const canSec = isAdmin || _p.includes("view_security");
+    const canWl = isAdmin || _p.includes("manage_users") || _p.includes("manage_roles");
     el("tab-btn-admin").classList.toggle("hidden", !isStaff);
+    const tbwl2 = el("tab-btn-whitelists");
+    if (tbwl2) tbwl2.classList.toggle("hidden", !canWl);
     el("tab-btn-db").classList.toggle("hidden", !canDb);
     const tbs2 = el("tab-btn-security");
     if (tbs2) tbs2.classList.toggle("hidden", !canSec);
@@ -643,6 +652,68 @@
       });
     });
   }
+
+  async function loadWhitelists() {
+    const tbody = el("wl-tbody");
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="7" class="muted">Loading feature whitelist…</td></tr>';
+    const [ur, hr] = await Promise.all([
+      api("GET", "/sync/v1/admin/users"),
+      api("GET", "/sync/v1/admin/hunter-sync"),
+    ]);
+    if (!ur.ok) {
+      tbody.innerHTML = '<tr><td colspan="7" class="muted">' + esc((ur.data && ur.data.error) || "Could not load users.") + "</td></tr>";
+      return;
+    }
+    const users = (ur.data && ur.data.users) || [];
+    const hLogCnt = (hr.ok && hr.data && hr.data.log_count) || 0;
+    const hAllowedCnt = users.filter((u) => u.can_hunter_sync === 1 || u.can_hunter_sync === true).length;
+    if (el("wl-hunter-count")) el("wl-hunter-count").textContent = String(hAllowedCnt);
+    if (el("wl-hunter-logs")) el("wl-hunter-logs").textContent = String(hLogCnt);
+    if (el("wl-total-users")) el("wl-total-users").textContent = String(users.length);
+    if (!users.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="muted">No user accounts found.</td></tr>';
+      return;
+    }
+    const chk = (uid, key, on) =>
+      '<input type="checkbox" class="check-input" data-wl-uid="' + esc(uid) + '" data-wl-key="' + esc(key) + '"' + (on ? " checked" : "") + " />";
+    tbody.innerHTML = users.map((u) => (
+      "<tr>" +
+      "<td><strong>" + esc(u.username) + "</strong></td>" +
+      '<td><span class="badge ' + (u.role === "admin" ? "badge-blue" : "badge-neutral") + '">' + esc(u.role || "user") + "</span></td>" +
+      '<td class="center">' + chk(u.id, "can_hunter_sync", u.can_hunter_sync === 1 || u.can_hunter_sync === true) + "</td>" +
+      '<td class="center">' + chk(u.id, "can_shared_plaid", u.can_shared_plaid === 1 || u.can_shared_plaid === true) + "</td>" +
+      '<td class="center">' + chk(u.id, "can_sync", u.can_sync !== 0) + "</td>" +
+      '<td class="center">' + chk(u.id, "can_mobile", u.can_mobile !== 0) + "</td>" +
+      '<td class="center">' + chk(u.id, "can_backup", u.can_backup !== 0) + "</td>" +
+      "</tr>"
+    )).join("");
+    tbody.querySelectorAll("input[data-wl-uid]").forEach((cb) => {
+      cb.addEventListener("change", async () => {
+        const uid = cb.getAttribute("data-wl-uid");
+        const key = cb.getAttribute("data-wl-key");
+        const val = cb.checked;
+        cb.disabled = true;
+        let r;
+        if (key === "can_hunter_sync") {
+          r = await api("POST", "/sync/v1/admin/hunter-sync/whitelist", { user_id: Number(uid), allowed: val });
+        } else {
+          const payload = {};
+          payload[key] = val;
+          r = await api("PUT", "/sync/v1/admin/users/" + encodeURIComponent(uid) + "/permissions", payload);
+        }
+        cb.disabled = false;
+        if (!r.ok) {
+          cb.checked = !val;
+          return showAlert((r.data && r.data.error) || "Could not update whitelist.", "danger");
+        }
+        showAlert("Whitelist updated!", "secure");
+        if (key === "can_hunter_sync") loadWhitelists();
+      });
+    });
+  }
+  const _wlRef = el("btn-wl-refresh");
+  if (_wlRef) _wlRef.addEventListener("click", loadWhitelists);
 
   async function loadAdmin() {
     const _me = state.me || {};

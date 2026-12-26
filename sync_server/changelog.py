@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.56",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v5.7.56 — Dedicated Feature Whitelists Tab on Server Console + PWA v7.10.48",
+        "highlights": [
+            "**Server Console `Whitelists` Tab (`web/index.html`, `web/app.js`, `web/styles.css`):** Added a dedicated **Whitelists** tab (visible to staff with `manage_users` or `manage_roles`) featuring KPI cards (**Total Accounts**, **Hunter Sync Allowed**, **Shared Crash Outs**), **`↻ Refresh`**, and a centered per-account feature whitelist matrix controlling **Hunter Sync**, **Shared Plaid**, **Core Sync**, **Mobile**, and **Backups** with zero inline styles.",
+            "**Bundled Mobile PWA v7.10.48:** Paired with Finance_manager v7.10.48 (Desktop Server Admin **Whitelists** tab).",
+        ],
+    },
+    {
         "version": "5.7.55",
         "date": "2026-12-25",
         "channel": "release",
