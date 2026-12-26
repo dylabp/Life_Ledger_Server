@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.25";
+  const PWA_VERSION = "7.10.26";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -9987,9 +9987,12 @@
     else delete rd.hole_notes[k];
   }
   function _dgSavePinToPreset(rd) {
-    if (rd.course_id == null) return false;
     const arr = tbl("disc_golf_courses");
-    const c = arr.find((x) => String(x.id) === String(rd.course_id));
+    let c = rd.course_id != null ? arr.find((x) => String(x.id) === String(rd.course_id)) : null;
+    if (!c && rd.course_name) {
+      c = arr.find((x) => String(x.name || "").trim().toLowerCase() === String(rd.course_name || "").trim().toLowerCase() && String(x.layout || "Main 18").trim().toLowerCase() === String(rd.layout || "Main 18").trim().toLowerCase());
+      if (c) rd.course_id = c.id;
+    }
     if (!c) return false;
     c.holes_count = rd.holes_count;
     c.layout = c.layout || rd.layout || `Main ${rd.holes_count}`;
@@ -10322,6 +10325,7 @@
     const curPinKeys = Object.keys(curPinEntry.positions);
     const curPinPos = curPinEntry.positions[curPinEntry.active] || {};
     const hasPin = Boolean((curPinPos.lat != null && curPinPos.lng != null) || getDgCoursePins(rd.course_name, rd.layout)[String(hNum)]);
+    const hasTee = curPinEntry.tee_lat != null && curPinEntry.tee_lng != null;
     const bagDiscs = tbl("disc_golf_discs");
     const holeShots = (rd.shot_log || []).filter((s) => Number(s.hole) === hNum);
     const playMode = rd.play_mode || "classic";
@@ -10385,11 +10389,17 @@
       </div>
       ${gpsOn ? `
         <div class="m-card" style="padding:10px 12px;gap:8px;border-left:4px solid var(--blue)">
-          <div class="m-card-title"><span>📍 GPS • Pin ${esc(curPinEntry.active)}</span><span class="m-pill ${hasPin ? "green" : "neutral"}">${hasPin ? "Mapped ✓" : "Unmapped"}</span></div>
+          <div class="m-card-title">
+            <span>📍 GPS • Pin ${esc(curPinEntry.active)}</span>
+            <span style="display:flex;gap:4px;flex-wrap:wrap">
+              <span class="m-pill ${hasTee ? "green" : "neutral"}" style="font-size:9.5px">${hasTee ? "Tee ✓" : "No Tee"}</span>
+              <span class="m-pill ${hasPin ? "green" : "neutral"}" style="font-size:9.5px">${hasPin ? "Pin ✓" : "No Pin"}</span>
+            </span>
+          </div>
           <div id="dg-gps-live-readout"><span class="m-muted" style="font-size:11.5px">Acquiring GPS signal…</span></div>
           <div class="dg-action-grid">
-            <button type="button" class="m-btn sm" id="dgl-save-pin">🎯 Mark Pin ${esc(curPinEntry.active)}</button>
-            <button type="button" class="m-btn sm" id="dgl-save-tee">🏁 Mark Tee</button>
+            <button type="button" class="m-btn ${hasPin ? "" : "primary"} sm" id="dgl-save-pin">🎯 ${hasPin ? `Re-Mark Pin ${esc(curPinEntry.active)}` : `Mark Pin ${esc(curPinEntry.active)}`}</button>
+            <button type="button" class="m-btn ${hasTee ? "" : "primary"} sm" id="dgl-save-tee">🏁 ${hasTee ? "Re-Mark Tee" : "Mark Tee"}</button>
             <button type="button" class="m-btn sm" id="dgl-mark-throw">${_dgThrowStart ? "↺ Reset Dist" : "📏 Measure"}</button>
             <button type="button" class="m-btn sm" id="dgl-rules-btn">⚙ Rules</button>
           </div>
@@ -10628,13 +10638,28 @@
         vib(); saveDgLiveRound(rd); render();
       };
     });
+    const _dgAutoHoleDist = (pe, hIdx) => {
+      const pPos = pe.positions[pe.active] || {};
+      if (pe.tee_lat != null && pe.tee_lng != null && pPos.lat != null && pPos.lng != null) {
+        const hv = _haversineFeet(pe.tee_lat, pe.tee_lng, pPos.lat, pPos.lng);
+        const calc = (rd.distance_unit || "ft") === "m" ? Math.round(hv.meters) : hv.feet;
+        if (calc > 0) {
+          rd.hole_distances = rd.hole_distances || Array(rd.holes_count).fill(0);
+          rd.hole_distances[hIdx] = calc;
+          pPos.dist = calc;
+          return calc;
+        }
+      }
+      return 0;
+    };
     const doSavePin = (pos) => {
       const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
       pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), par: rd.hole_pars[rd.hole_idx] || 3, lat: pos.lat, lng: pos.lng };
+      const autoD = _dgAutoHoleDist(pe, rd.hole_idx);
       saveDgHolePin(rd.course_name, rd.layout, rd.hole_idx + 1, pos.lat, pos.lng);
-      _dgSavePinToPreset(rd);
+      const savedPreset = _dgSavePinToPreset(rd);
       saveDgLiveRound(rd);
-      toast(`Mapped Hole ${rd.hole_idx + 1} Pin ${pe.active} (±${pos.accFt || 0} ft) 📍`);
+      toast(`Pin ${pe.active} mapped${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & saved ✓" : ""}`);
       render();
     };
     const spBtn = document.getElementById("dgl-save-pin");
@@ -10645,9 +10670,10 @@
     const doSaveTee = (pos) => {
       const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
       pe.tee_lat = pos.lat; pe.tee_lng = pos.lng;
-      _dgSavePinToPreset(rd);
+      const autoD = _dgAutoHoleDist(pe, rd.hole_idx);
+      const savedPreset = _dgSavePinToPreset(rd);
       saveDgLiveRound(rd);
-      toast(`Mapped Hole ${rd.hole_idx + 1} Tee GPS (±${pos.accFt || 0} ft) 🏁`);
+      toast(`Hole ${rd.hole_idx + 1} Tee mapped${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & saved ✓" : ""}`);
       render();
     };
     const stBtn = document.getElementById("dgl-save-tee");
@@ -10659,11 +10685,39 @@
     if (manPinBtn) manPinBtn.onclick = () => {
       const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
       const cur = pe.positions[pe.active] || {};
-      const raw = window.prompt(`Enter lat,lng for Hole ${rd.hole_idx + 1} Pin ${pe.active}:`, cur.lat != null ? `${cur.lat},${cur.lng}` : "");
-      if (!raw) return;
-      const parts = raw.split(",").map((x) => Number(x.trim()));
-      if (parts.length !== 2 || isNaN(parts[0]) || isNaN(parts[1])) { toast("Enter valid lat,lng (e.g. 41.7712,-87.5812)", true); return; }
-      doSavePin({ lat: parts[0], lng: parts[1], accFt: 0 });
+      const teeStr = pe.tee_lat != null ? `${pe.tee_lat},${pe.tee_lng}` : "";
+      const pinStr = cur.lat != null ? `${cur.lat},${cur.lng}` : "";
+      openSheet(`
+        <h3>📍 Manual GPS — Hole ${rd.hole_idx + 1} (Pin ${esc(pe.active)})</h3>
+        <div class="m-muted" style="font-size:12px">Paste coordinates from Google Maps (e.g. <code>41.7712,-87.5812</code>). Saved to your course preset automatically!</div>
+        <form id="dgl-man-gps-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+          <div class="m-field"><label>🏁 Tee GPS (lat,lng)</label><input class="m-input" name="tee_ll" value="${esc(teeStr)}" placeholder="41.7705,-87.5820" /></div>
+          <div class="m-field"><label>🎯 Pin ${esc(pe.active)} GPS (lat,lng)</label><input class="m-input" name="pin_ll" value="${esc(pinStr)}" placeholder="41.7712,-87.5812" /></div>
+          <div class="m-btn-row"><button type="button" class="m-btn sm" id="dgl-mg-cancel">Cancel</button><button type="submit" class="m-btn primary sm">Save GPS</button></div>
+        </form>
+      `);
+      document.getElementById("dgl-mg-cancel").onclick = closeSheet;
+      document.getElementById("dgl-man-gps-form").onsubmit = (e) => {
+        e.preventDefault();
+        const parseLL = (s) => {
+          const p = String(s || "").split(",").map((x) => Number(x.trim()));
+          return (p.length === 2 && !isNaN(p[0]) && !isNaN(p[1])) ? { lat: p[0], lng: p[1] } : null;
+        };
+        const tLL = parseLL(e.target.tee_ll.value);
+        const pLL = parseLL(e.target.pin_ll.value);
+        if (!tLL && !pLL) { toast("Enter at least one valid lat,lng pair.", true); return; }
+        if (tLL) { pe.tee_lat = tLL.lat; pe.tee_lng = tLL.lng; }
+        if (pLL) {
+          pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), par: rd.hole_pars[rd.hole_idx] || 3, lat: pLL.lat, lng: pLL.lng };
+          saveDgHolePin(rd.course_name, rd.layout, rd.hole_idx + 1, pLL.lat, pLL.lng);
+        }
+        const autoD = _dgAutoHoleDist(pe, rd.hole_idx);
+        _dgSavePinToPreset(rd);
+        saveDgLiveRound(rd);
+        closeSheet();
+        toast(`Saved GPS${autoD ? ` • Auto dist: ${autoD}${rd.distance_unit || "ft"}` : ""} 📍`);
+        render();
+      };
     };
     document.querySelectorAll("[data-dgl-pin]").forEach((b) => {
       b.onclick = () => {
@@ -14168,7 +14222,7 @@
       return AC.renderAboutHtml({
         variant: "mobile",
         appVersion: PWA_VERSION,
-        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.33",
+        serverVersion: (state.serverHealth && state.serverHealth.version) || "5.7.34",
         schemaVersion: String(LOCAL_SCHEMA_VERSION || 27),
         tableCount: "73",
         search: state.aboutSearch || "",

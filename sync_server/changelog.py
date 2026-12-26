@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.34",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.34 — Bundle Mobile PWA v7.10.26 (Tee/Pin GPS & Auto Distance)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.26 paired with Finance_manager v7.10.26 (Mark Tee badges/fix, auto hole distance calculation from Tee→Pin GPS, manual Tee & Pin GPS sheet, and preset lookup fallback).",
+        ],
+    },
+    {
         "version": "5.7.33",
         "date": "2026-12-25",
         "channel": "release",
