@@ -474,6 +474,8 @@ def make_handler(
     origins = allowed_origins or set()
     req_logs: deque[dict[str, Any]] = deque(maxlen=500)
     req_log_lock = threading.Lock()
+    gulp_push_last: dict[int, float] = {}
+    gulp_push_lock = threading.Lock()
     PROBE_PATTERNS = ("/.env", "/wp-admin", "/wp-login", "/phpmyadmin", "/.git", "/etc/passwd", "/cgi-bin", "/actuator", "/config.json", "..", "\\", "%2e%2e", "%00", ".sqlite", ".db")
 
     def _on_notif_created(created: dict[str, Any]) -> None:
@@ -3654,6 +3656,12 @@ def make_handler(
                     uid = int(sess["user_id"])
                     push_ready = bool(webpush_mod.is_installed())
                     sub_cnt = int(webpush_mod.count_subscriptions(conn, uid)) if push_ready else 0
+                    now_m = time.monotonic()
+                    with gulp_push_lock:
+                        last_push = gulp_push_last.get(uid, 0.0)
+                        send_push = (now_m - last_push) >= 5.0
+                        if send_push:
+                            gulp_push_last[uid] = now_m
                     created = store.create_notification(
                         conn,
                         title="LifeLedger",
@@ -3663,7 +3671,9 @@ def make_handler(
                         audience="user",
                         target_user_id=uid,
                         created_by=uid,
-                        expires_hours=24,
+                        expires_hours=2,
+                        replace_existing_for_user=True,
+                        skip_push=not send_push,
                     )
                     self._send_json({
                         "ok": True,
@@ -3671,7 +3681,17 @@ def make_handler(
                         "notification_id": created.get("id"),
                         "push_ready": push_ready,
                         "push_subscriptions": sub_cnt,
+                        "push_throttled": not send_push,
                     })
+                    return
+
+                if path == "/sync/v1/notifications/clear-easter-egg":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    uid = int(sess["user_id"])
+                    deleted = store.clear_user_notifications_by_category(conn, uid, "easter_egg")
+                    self._send_json({"ok": True, "deleted": deleted})
                     return
 
                 # --- ADMIN / STAFF ACTIONS ---

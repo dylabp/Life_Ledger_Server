@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.73";
+  const PWA_VERSION = "8.2.74";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5889,11 +5889,74 @@
   function readSeenSrvNotifs() {
     try { const arr = JSON.parse(localStorage.getItem("ll_m_seen_srv_notifs") || "[]"); return Array.isArray(arr) ? arr : []; } catch { return []; }
   }
+  function readSeenSrvKeys() {
+    try { const obj = JSON.parse(localStorage.getItem("ll_m_seen_srv_keys") || "{}"); return (obj && typeof obj === "object" && !Array.isArray(obj)) ? obj : {}; } catch { return {}; }
+  }
+  function srvNotifDedupKey(n) {
+    return `${String((n && n.category) || "")}|${String((n && n.title) || "")}|${String((n && n.message) || "")}`;
+  }
+  function isSrvNotifSeen(n, seenIds, seenKeys) {
+    if (!n) return true;
+    const ids = seenIds || readSeenSrvNotifs();
+    if (ids.includes(n.id)) return true;
+    const keys = seenKeys || readSeenSrvKeys();
+    const maxSeen = Number(keys[srvNotifDedupKey(n)] || 0);
+    return maxSeen > 0 && Number(n.id || 0) <= maxSeen;
+  }
   function markSrvNotifSeen(id) {
+    if (id === undefined || id === null || id === "") return;
     const seen = readSeenSrvNotifs();
     if (!seen.includes(id)) {
       seen.push(id);
-      try { localStorage.setItem("ll_m_seen_srv_notifs", JSON.stringify(seen.slice(-200))); } catch {}
+      try { localStorage.setItem("ll_m_seen_srv_notifs", JSON.stringify(seen.slice(-500))); } catch {}
+    }
+  }
+  function markSrvNotifsSeenBatch(notifs) {
+    const arr = (Array.isArray(notifs) ? notifs : []).filter(Boolean);
+    if (!arr.length) return;
+    const seen = readSeenSrvNotifs();
+    const keys = readSeenSrvKeys();
+    let changedIds = false;
+    let changedKeys = false;
+    arr.forEach((n) => {
+      if (n.id !== undefined && n.id !== null && !seen.includes(n.id)) {
+        seen.push(n.id);
+        changedIds = true;
+      }
+      const k = srvNotifDedupKey(n);
+      const nid = Number(n.id || 0);
+      if (k && nid > Number(keys[k] || 0)) {
+        keys[k] = nid;
+        changedKeys = true;
+      }
+    });
+    if (changedIds) {
+      try { localStorage.setItem("ll_m_seen_srv_notifs", JSON.stringify(seen.slice(-500))); } catch {}
+    }
+    if (changedKeys) {
+      try { localStorage.setItem("ll_m_seen_srv_keys", JSON.stringify(keys)); } catch {}
+    }
+  }
+  function dedupeSrvNotifications(list) {
+    const seenKeys = new Set();
+    const out = [];
+    (Array.isArray(list) ? list : []).forEach((n) => {
+      if (!n) return;
+      const k = srvNotifDedupKey(n);
+      if (seenKeys.has(k)) return;
+      seenKeys.add(k);
+      out.push(n);
+    });
+    return out;
+  }
+  function dismissSrvNotif(notif) {
+    if (!notif) return;
+    const key = srvNotifDedupKey(notif);
+    const matching = (state.srvNotifications || []).filter((n) => n && srvNotifDedupKey(n) === key);
+    markSrvNotifsSeenBatch(matching.length ? matching : [notif]);
+    if (state.srvNotifBanner && srvNotifDedupKey(state.srvNotifBanner) === key) state.srvNotifBanner = null;
+    if (String(notif.category || "") === "easter_egg" && state.auth && state.auth.token && navigator.onLine) {
+      api("/sync/v1/notifications/clear-easter-egg", { method: "POST", body: "{}" }).catch(() => {});
     }
   }
 
@@ -5901,20 +5964,22 @@
     if (!state.auth || !state.auth.token || !navigator.onLine) return [];
     try {
       const res = await api("/sync/v1/notifications");
-      const list = Array.isArray(res && res.notifications) ? res.notifications : [];
+      const rawList = Array.isArray(res && res.notifications) ? res.notifications : [];
+      const list = dedupeSrvNotifications(rawList);
       state.srvNotifications = list;
       const delivery = readPref("notif_delivery", "both");
       const minRank = notifSevRank(readPref("notif_min_sev", "info"));
       const allowAdmin = readPref("notif_admin", "1") === "1";
       const allowSec = readPref("notif_security", "1") === "1";
-      const seen = readSeenSrvNotifs();
+      const seenIds = readSeenSrvNotifs();
+      const seenKeys = readSeenSrvKeys();
       const eligible = list.filter((n) => {
         const isSec = n.severity === "security" || n.category === "security";
         if (isSec && !allowSec) return false;
         if (!isSec && !allowAdmin) return false;
         return notifSevRank(n.severity) >= minRank;
       });
-      const unseen = eligible.filter((n) => !seen.includes(n.id));
+      const unseen = eligible.filter((n) => !isSrvNotifSeen(n, seenIds, seenKeys));
       if (unseen.length && (delivery === "both" || delivery === "banner" || forceShow)) {
         state.srvNotifBanner = unseen[0];
         if (state.screen === "app") render();
@@ -5923,11 +5988,11 @@
       }
       if (unseen.length && (delivery === "both" || delivery === "push")) {
         const newest = unseen[0];
-        const alertedKey = "ll_m_srv_alerted_" + newest.id;
+        const alertedKey = "ll_m_srv_alerted_" + srvNotifDedupKey(newest) + "_" + newest.id;
         try {
           if (!localStorage.getItem(alertedKey)) {
             localStorage.setItem(alertedKey, "1");
-            await sendMobileNotification(newest.title || "LifeLedger Alert", newest.message || "", { severity: newest.severity });
+            await sendMobileNotification(newest.title || "LifeLedger Alert", newest.message || "", { severity: newest.severity, category: newest.category });
           }
         } catch {}
       }
@@ -6050,13 +6115,22 @@
   }
   function pushNotifInbox(title, body, opts = {}) {
     const arr = readNotifInbox();
+    const cat = String(opts.category || "general");
+    const tStr = String(title || "Alert");
+    const bStr = String(body || "");
+    if (cat === "easter_egg" && arr.length && arr[0].category === "easter_egg" && arr[0].body === bStr) {
+      arr[0].ts = new Date().toISOString();
+      arr[0].read = false;
+      saveNotifInbox(arr);
+      return;
+    }
     const id = `n_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     arr.unshift({
       id,
-      title: String(title || "Alert"),
-      body: String(body || ""),
+      title: tStr,
+      body: bStr,
       severity: String(opts.severity || "info"),
-      category: String(opts.category || "general"),
+      category: cat,
       nav: String(opts.nav || ""),
       ts: new Date().toISOString(),
       read: false,
@@ -6066,7 +6140,8 @@
   function getUnreadNotifCount() {
     const localUnread = readNotifInbox().filter((x) => !x.read).length;
     const seenSrv = readSeenSrvNotifs();
-    const srvUnread = (state.srvNotifications || []).filter((n) => !seenSrv.includes(n.id)).length;
+    const seenKeys = readSeenSrvKeys();
+    const srvUnread = dedupeSrvNotifications(state.srvNotifications || []).filter((n) => !isSrvNotifSeen(n, seenSrv, seenKeys)).length;
     return localUnread + srvUnread;
   }
   function isNotifSnoozed(slot) {
@@ -6086,7 +6161,7 @@
   }
   function openMobileNotifCenter() {
     const inbox = readNotifInbox();
-    const srvList = (state.srvNotifications || []).slice(0, 10);
+    const srvList = dedupeSrvNotifications(state.srvNotifications || []).slice(0, 10);
     openSheet(`
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
         <h3 style="margin:0">🔔 Notification Center</h3>
@@ -6127,13 +6202,27 @@
     `);
     document.getElementById("btn-nc-read-all").onclick = () => {
       saveNotifInbox(readNotifInbox().map((x) => ({ ...x, read: true })));
-      (state.srvNotifications || []).forEach((n) => markSrvNotifSeen(n.id));
+      markSrvNotifsSeenBatch(state.srvNotifications || []);
+      if ((state.srvNotifications || []).some((n) => n && n.category === "easter_egg") && state.auth && state.auth.token && navigator.onLine) {
+        api("/sync/v1/notifications/clear-easter-egg", { method: "POST", body: "{}" }).catch(() => {});
+      }
       state.srvNotifBanner = null;
       toast("Marked all read ✓");
       openMobileNotifCenter();
       render();
     };
-    document.getElementById("btn-nc-clear").onclick = () => { saveNotifInbox([]); toast("Cleared alert history."); openMobileNotifCenter(); render(); };
+    document.getElementById("btn-nc-clear").onclick = () => {
+      saveNotifInbox([]);
+      markSrvNotifsSeenBatch(state.srvNotifications || []);
+      if (state.auth && state.auth.token && navigator.onLine) {
+        api("/sync/v1/notifications/clear-easter-egg", { method: "POST", body: "{}" }).catch(() => {});
+      }
+      state.srvNotifBanner = null;
+      state.srvNotifications = [];
+      toast("Cleared alert history.");
+      openMobileNotifCenter();
+      render();
+    };
     document.getElementById("btn-nc-test").onclick = () => { sendMobileNotification("LifeLedger Test Alert", "Notification Center & alerts are working! 🎉", { force: true, category: "test", nav: "checkin" }); openMobileNotifCenter(); };
     document.querySelectorAll("[data-nc-snooze-all]").forEach((b) => b.onclick = () => { snoozeNotifSlot("global", Number(b.dataset.ncSnoozeAll || 60)); closeSheet(); });
     document.querySelectorAll("[data-nc-snooze]").forEach((b) => b.onclick = () => { const [sl, m] = b.dataset.ncSnooze.split("|"); snoozeNotifSlot(sl, Number(m || 60)); });
@@ -15612,6 +15701,28 @@
     });
   }
 
+  let _mGulpLastSendAt = 0;
+  let _mGulpFlushTimer = null;
+  async function _sendMobileGulpToServer(statusEl) {
+    if (!state.auth || !state.auth.token) return;
+    _mGulpLastSendAt = Date.now();
+    try {
+      const res = await api("/sync/v1/easter-egg/gulp", { method: "POST", body: "{}" });
+      if (res && res.notification_id) {
+        markSrvNotifsSeenBatch([{ id: res.notification_id, category: "easter_egg", title: "LifeLedger", message: "*gulp gulp gulp*" }]);
+      }
+      if (res && res.ok !== false && statusEl) {
+        const subCnt = Number(res.push_subscriptions || 0);
+        const msg = subCnt > 0
+          ? `Sent "*gulp gulp gulp*" to all your devices (${subCnt} push sub${subCnt === 1 ? "" : "s"}).`
+          : `Sent "*gulp gulp gulp*" to your account devices.`;
+        statusEl.textContent = `*gulp gulp gulp* — ${msg}`;
+      }
+    } catch {
+      if (statusEl) statusEl.textContent = `*gulp gulp gulp* — Local notification sent (server unreachable).`;
+    }
+  }
+
   function openGulpEasterEggSheet() {
     const cnt = getGulpCount();
     openSheet(`
@@ -15620,7 +15731,7 @@
         <div class="m-muted" style="font-size:12px">Dih sucked counter</div>
         <div id="m-gulp-count" style="font-size:52px;font-weight:900;line-height:1">${cnt}</div>
         <button type="button" class="m-btn primary" id="btn-m-gulp-trigger" style="min-width:200px;font-size:15px;padding:12px 20px">💦 Suck Dick (+1)</button>
-        <div class="m-muted" id="m-gulp-status" style="font-size:11.5px;min-height:18px">Sends &ldquo;*gulp gulp gulp*&rdquo; to all your devices.</div>
+        <div class="m-muted" id="m-gulp-status" style="font-size:11.5px;min-height:18px">Sends &ldquo;*gulp gulp gulp*&rdquo; to all your devices (coalesced during rapid taps).</div>
       </div>
     `, { skipAutoMode: true });
     const btn = document.getElementById("btn-m-gulp-trigger");
@@ -15641,24 +15752,21 @@
           await commitLocalEdit("*gulp gulp gulp*");
         }
         if (countEl) countEl.textContent = nextStr;
-        try {
-          await sendMobileNotification("LifeLedger", "*gulp gulp gulp*", { force: true, category: "easter_egg" });
-        } catch {}
-        let deviceMsg = "Local notification sent.";
         if (state.auth && state.auth.token) {
-          try {
-            const res = await api("/sync/v1/easter-egg/gulp", { method: "POST", body: "{}" });
-            if (res && res.ok !== false) {
-              const subCnt = Number(res.push_subscriptions || 0);
-              deviceMsg = subCnt > 0
-                ? `Sent "*gulp gulp gulp*" to all your devices (${subCnt} push sub${subCnt === 1 ? "" : "s"}).`
-                : `Sent "*gulp gulp gulp*" to your account devices.`;
+          const wait = 3000 - (Date.now() - _mGulpLastSendAt);
+          if (wait <= 0) {
+            if (_mGulpFlushTimer) { clearTimeout(_mGulpFlushTimer); _mGulpFlushTimer = null; }
+            await _sendMobileGulpToServer(statusEl);
+          } else {
+            if (statusEl) statusEl.textContent = `*gulp gulp gulp* — Counter updated (${nextStr}); alert coalesced.`;
+            if (!_mGulpFlushTimer) {
+              _mGulpFlushTimer = setTimeout(() => { _mGulpFlushTimer = null; _sendMobileGulpToServer(statusEl); }, Math.max(500, wait));
             }
-          } catch {
-            deviceMsg = "Local notification sent (server unreachable).";
           }
+        } else {
+          try { await sendMobileNotification("LifeLedger", "*gulp gulp gulp*", { force: true, category: "easter_egg" }); } catch {}
+          if (statusEl) statusEl.textContent = `*gulp gulp gulp* — Local notification sent.`;
         }
-        if (statusEl) statusEl.textContent = `*gulp gulp gulp* — ${deviceMsg}`;
         toast("*gulp gulp gulp*");
       } finally {
         btn.disabled = false;
@@ -23882,7 +23990,7 @@
     const bannerRetryPull = document.getElementById("btn-banner-retry-pull");
     if (bannerRetryPull) bannerRetryPull.onclick = async () => { state.initialPullError = ""; await pullLatestFromServer({ force: true }); render(); };
     const srvNotifDis = document.getElementById("btn-srv-notif-dismiss");
-    if (srvNotifDis) srvNotifDis.onclick = () => { if (state.srvNotifBanner) markSrvNotifSeen(state.srvNotifBanner.id); state.srvNotifBanner = null; render(); };
+    if (srvNotifDis) srvNotifDis.onclick = () => { if (state.srvNotifBanner) dismissSrvNotif(state.srvNotifBanner); render(); };
     const openMyData = document.getElementById("btn-open-mydata");
     if (openMyData) openMyData.onclick = () => { state.prevTab = state.tab; state.tab = "mydata"; state.moreSub = ""; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); };
     const mdRef = document.getElementById("btn-md-refresh");

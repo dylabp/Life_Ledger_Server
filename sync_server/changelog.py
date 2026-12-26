@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.76",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.76 — Dedup & Clear Repeated Easter Egg Notifications (PWA v8.2.74)",
+        "highlights": [
+            "Collapsed Existing Duplicate Alert Backlogs: Server startup automatically collapses duplicate Easter egg notification rows down to at most one latest row per user without touching real admin announcements.",
+            "Single-Row Replacement & Push Throttling: Rapid Easter egg clicks now replace the user's single existing row with a shorter 2-hour expiry instead of inserting hundreds of rows into the 200-row table, and throttle Web Push dispatches to once every 5 seconds per user.",
+            "Clear Endpoint & Deduplicated Polling: Added a clear endpoint for Easter egg alerts and deduplicated repeated alerts in notification list responses, paired with Mobile PWA v8.2.74 and Desktop v8.2.74.",
+        ],
+    },
+    {
         "version": "6.0.75",
         "date": "2026-12-26",
         "channel": "release",

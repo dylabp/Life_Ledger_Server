@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.75"
+SERVER_VERSION = "6.0.76"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -779,6 +779,19 @@ class SyncStore:
                     (rdef["slug"], rdef["name"], rdef["color"], rdef["is_system"], json.dumps(rdef["permissions"]), ts_seed, ts_seed),
                 )
             try:
+                # Collapse any bloated duplicate easter_egg notifications so at most 1 latest row exists per user
+                conn.execute(
+                    """DELETE FROM admin_notifications
+                       WHERE category = 'easter_egg'
+                         AND id NOT IN (
+                             SELECT MAX(id) FROM admin_notifications
+                             WHERE category = 'easter_egg'
+                             GROUP BY COALESCE(target_user_id, -1)
+                         )"""
+                )
+            except Exception:
+                pass
+            try:
                 _aic_row = conn.execute("SELECT value FROM server_settings WHERE key = 'auto_import_starter_courses'").fetchone()
                 if _aic_row is None or str(_aic_row["value"]).strip().lower() not in ("0", "false", "no", "off"):
                     from .starter_courses import seed_starter_community_courses
@@ -1022,6 +1035,8 @@ class SyncStore:
         target_user_id: int | None = None,
         created_by: int | None = None,
         expires_hours: int = 168,
+        replace_existing_for_user: bool = False,
+        skip_push: bool = False,
     ) -> dict[str, Any]:
         t = str(title or "").strip()[:120]
         msg = str(message or "").strip()[:600]
@@ -1034,6 +1049,11 @@ class SyncStore:
             aud = "all"
         if aud == "user" and target_user_id is None:
             raise ValueError("target_user_id is required when audience is 'user'.")
+        if replace_existing_for_user and aud == "user" and target_user_id is not None:
+            conn.execute(
+                "DELETE FROM admin_notifications WHERE category = ? AND audience = 'user' AND target_user_id = ?",
+                (cat, int(target_user_id)),
+            )
         ts = now_iso()
         exp = ""
         if expires_hours and int(expires_hours) > 0:
@@ -1049,17 +1069,29 @@ class SyncStore:
         )
         row = conn.execute("SELECT * FROM admin_notifications WHERE id = ?", (int(cur.lastrowid),)).fetchone()
         created = dict(row) if row else {}
-        cb = getattr(self, "on_notification_created", None)
-        if cb and created:
-            try:
-                cb(created)
-            except Exception:
-                pass
+        if not skip_push:
+            cb = getattr(self, "on_notification_created", None)
+            if cb and created:
+                try:
+                    cb(created)
+                except Exception:
+                    pass
         return created
+
+    def clear_user_notifications_by_category(self, conn: sqlite3.Connection, user_id: int, category: str) -> int:
+        cat = str(category or "").strip()[:32]
+        if not cat:
+            return 0
+        rc = conn.execute(
+            "DELETE FROM admin_notifications WHERE category = ? AND audience = 'user' AND target_user_id = ?",
+            (cat, int(user_id)),
+        )
+        return int(rc.rowcount or 0)
 
     def list_notifications_for_user(self, conn: sqlite3.Connection, user_id: int, role: str, limit: int = 30) -> list[dict[str, Any]]:
         now_s = now_iso()
         is_adm = (role == "admin")
+        fetch_lim = max(1, min(100, int(limit)))
         if is_adm:
             rows = conn.execute(
                 """SELECT id, severity, category, title, message, audience, created_at, expires_at
@@ -1067,7 +1099,7 @@ class SyncStore:
                    WHERE (expires_at = '' OR expires_at > ?)
                      AND (audience IN ('all', 'admins') OR (audience = 'user' AND target_user_id = ?))
                    ORDER BY id DESC LIMIT ?""",
-                (now_s, int(user_id), max(1, min(100, int(limit)))),
+                (now_s, int(user_id), fetch_lim),
             ).fetchall()
         else:
             rows = conn.execute(
@@ -1076,9 +1108,20 @@ class SyncStore:
                    WHERE (expires_at = '' OR expires_at > ?)
                      AND (audience = 'all' OR (audience = 'user' AND target_user_id = ?))
                    ORDER BY id DESC LIMIT ?""",
-                (now_s, int(user_id), max(1, min(100, int(limit)))),
+                (now_s, int(user_id), fetch_lim),
             ).fetchall()
-        return [dict(r) for r in rows]
+        out: list[dict[str, Any]] = []
+        seen_keys: set[tuple[str, str, str]] = set()
+        for r in rows:
+            d = dict(r)
+            cat = str(d.get("category") or "")
+            key = (cat, str(d.get("title") or ""), str(d.get("message") or ""))
+            # Collapse duplicate easter_egg (and identical repeated) alerts so a burst can never spam the client backlog
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            out.append(d)
+        return out
 
     def list_all_notifications_admin(self, conn: sqlite3.Connection, limit: int = 50) -> list[dict[str, Any]]:
         rows = conn.execute(
