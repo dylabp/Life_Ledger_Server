@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.50";
+  const PWA_VERSION = "8.2.51";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -14396,16 +14396,41 @@
       const avg = diffs.length ? (diffs.reduce((a, b) => a + b, 0) / diffs.length).toFixed(1) : "—";
       const totBird = allScores.filter((s) => s.is_me && countedIds.has(String(s.round_id))).reduce((a, s) => a + Number(s.birdies || 0), 0);
       const totAces = allScores.filter((s) => s.is_me && countedIds.has(String(s.round_id))).reduce((a, s) => a + Number(s.aces || 0), 0);
-      // Player leaderboard
+      // Player leaderboard (combines "You" + your real name + case/space variants into one row)
+      const savedMeList = getSavedPeople("disc_golf").filter((p) => Number(p.is_me || 0) === 1);
+      const savedMeCanon = new Set(savedMeList.map((p) => _canonPersonName(p.name)).filter(Boolean));
+      let preferredMeName = (savedMeList.find((p) => { const c = _canonPersonName(p.name); return c && c !== "you" && c !== "me"; }) || {}).name || "";
+      if (!preferredMeName) {
+        allScores.forEach((s) => {
+          if (preferredMeName || !Number(s.is_me || 0) || Number(s.is_team || 0)) return;
+          const raw = String(s.player_name || "").trim();
+          const ck = _canonPersonName(raw);
+          if (ck && ck !== "you" && ck !== "me") preferredMeName = raw;
+        });
+      }
+      if (!preferredMeName) preferredMeName = "You";
+      savedMeCanon.add("you"); savedMeCanon.add("me");
+      allScores.forEach((s) => {
+        if (Number(s.is_me || 0) && !Number(s.is_team || 0)) {
+          const ck = _canonPersonName(s.player_name);
+          if (ck) savedMeCanon.add(ck);
+        }
+      });
       const pMap = {};
       countedRounds.forEach((r) => {
         const par = Number(r.course_par || r.par || 54);
         const scs = scoresFor(r.id);
         const winScore = scs.length ? Math.min(...scs.map((s) => Number(s.total_score || 999))) : 999;
         scs.forEach((s) => {
-          const k = String(s.player_name || "").trim();
-          if (!k) return;
-          if (!pMap[k]) pMap[k] = { name: k, rounds: 0, wins: 0, sum: 0, best: 999, is_me: Boolean(s.is_me), birdies: 0 };
+          const raw = String(s.player_name || "").trim();
+          if (!raw) return;
+          const ck = _canonPersonName(raw);
+          const isMeRow = Boolean(s.is_me) || savedMeCanon.has(ck);
+          const k = (isMeRow && !Number(s.is_team || 0)) ? "__me__" : (ck || raw.toLowerCase());
+          const disp = (isMeRow && !Number(s.is_team || 0)) ? preferredMeName : raw;
+          if (!pMap[k]) pMap[k] = { name: disp, rounds: 0, wins: 0, sum: 0, best: 999, is_me: isMeRow, birdies: 0 };
+          else if (isMeRow && !Number(s.is_team || 0)) { pMap[k].is_me = true; pMap[k].name = preferredMeName; }
+          else if (/^[a-z]/.test(pMap[k].name) && /^[A-Z]/.test(disp)) pMap[k].name = disp;
           const d = Number(s.total_score || par) - par;
           pMap[k].rounds++;
           pMap[k].sum += d;

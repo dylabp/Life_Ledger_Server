@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.54",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.54 — Bundle Mobile PWA v8.2.51 (Unified Leaderboard Name Merging)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.51`** paired with `Finance_manager v8.2.51` (merges `You` + your real name and case/space variants into single rows on Player & Team Leaderboards).",
+        ],
+    },
+    {
         "version": "6.0.53",
         "date": "2026-12-26",
         "channel": "release",
