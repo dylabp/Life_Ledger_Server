@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.35";
+  const PWA_VERSION = "7.10.36";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -409,12 +409,18 @@
     ["routines", "🔁", "Routines"],
     ["meds", "💊", "Meds"],
     ["wellness", "♥", "Wellness"],
-    ["dg_rounds", "🥏", "Rounds"],
-    ["dg_bag", "🎒", "Bag"],
+    ["dg_rounds", "🥏", "DG Rounds"],
+    ["dg_courses", "📍", "DG Courses"],
+    ["dg_people", "👥", "DG People"],
+    ["dg_analytics", "📊", "DG Analytics"],
+    ["dg_bag", "🎒", "DG Bag"],
     ["dg_pbs", "🏆", "DG Stats"],
+    ["dg_social", "🌐", "DG Social"],
+    ["dg_settings", "⚙", "DG Settings"],
     ["run_log", "🏃", "Runs"],
     ["run_shoes", "👟", "Shoes"],
     ["run_pbs", "🏆", "Run PBs"],
+    ["run_social", "🌐", "Run Social"],
     ["work", "💼", "Work"],
     ["school", "🎓", "School"],
     ["vehicles", "🚗", "Vehicles"],
@@ -440,17 +446,35 @@
   }
 
   function openDisableTabsSheet() {
-    const toggleable = ALL_MOBILE_TABS.filter(([k]) => k !== "more");
     const dis = getDisabledTabs();
+    const groups = [
+      ["Core & Daily", ["today", "checkin", "calendar", "planner", "divisions", "tasks", "routines", "shopping"]],
+      ["Money & Planning", ["money", "bills", "goals", "plans", "invest"]],
+      ["Work, School & Life", ["work", "school", "vehicles", "mail"]],
+      ["Health & Wellness", ["wellness", "meds"]],
+      ["Disc Golf", ["dg_rounds", "dg_courses", "dg_people", "dg_analytics", "dg_bag", "dg_pbs", "dg_social", "dg_settings"]],
+      ["Running", ["run_log", "run_shoes", "run_pbs", "run_social"]],
+      ["Tools & Archive", ["data", "analytics", "everything"]],
+    ];
+    const lookup = {};
+    ALL_MOBILE_TABS.forEach((t) => { lookup[t[0]] = t; });
     openSheet(`
       <h3>🚫 Show / Hide Entire Tabs</h3>
-      <div class="m-muted" style="font-size:12.5px">Turn off any feature you don't use. Hidden tabs disappear from your bottom bar, Home grid, and menus — works in Basic &amp; Advanced modes.</div>
-      <div style="display:flex;flex-direction:column;gap:8px;max-height:48dvh;overflow-y:auto">
-        ${toggleable.map(([k, ico, lbl]) => `
-          <label class="m-toggle-row">
-            <input type="checkbox" class="m-row-check" data-dis-tab-toggle="${esc(k)}" ${!dis.has(k) ? "checked" : ""} />
-            <span>${ico} ${esc(lbl)}</span>
-          </label>
+      <div class="m-muted" style="font-size:12.5px">Turn off any tab or subtab you don't use (${dis.size} currently hidden). Hidden tabs disappear from your nav bar, Home grid, subtab bars, and search. <strong>All saved data stays safe.</strong></div>
+      <div style="display:flex;flex-direction:column;gap:10px;max-height:52dvh;overflow-y:auto">
+        ${groups.map(([gName, keys]) => `
+          <div>
+            <div class="m-an-subhdr" style="margin:2px 2px 4px">${esc(gName)}</div>
+            <div style="display:flex;flex-direction:column;gap:5px">
+              ${keys.filter((k) => lookup[k]).map((k) => {
+                const [, ico, lbl] = lookup[k];
+                return `<label class="m-toggle-row">
+                  <input type="checkbox" class="m-row-check" data-dis-tab-toggle="${esc(k)}" ${!dis.has(k) ? "checked" : ""} />
+                  <span>${ico} ${esc(lbl)}</span>
+                </label>`;
+              }).join("")}
+            </div>
+          </div>
         `).join("")}
       </div>
       <div class="m-btn-row">
@@ -11403,14 +11427,14 @@
       <div class="m-card" style="padding:10px 12px;gap:8px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
           <div class="m-chip-bar" style="padding:0">
-            <button type="button" class="m-chip ${sub === "dg_rounds" ? "active" : ""}" data-m-tab="dg_rounds">Rounds</button>
-            <button type="button" class="m-chip ${sub === "dg_courses" ? "active" : ""}" data-m-tab="dg_courses">📍 Courses</button>
-            <button type="button" class="m-chip ${sub === "dg_people" ? "active" : ""}" data-m-tab="dg_people">👥 People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>
-            <button type="button" class="m-chip ${sub === "dg_analytics" ? "active" : ""}" data-m-tab="dg_analytics">📊 Analytics</button>
-            <button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>
-            <button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>
-            <button type="button" class="m-chip ${sub === "dg_social" ? "active" : ""}" data-m-tab="dg_social">🌐 Social</button>
-            <button type="button" class="m-chip ${sub === "dg_settings" ? "active" : ""}" data-m-tab="dg_settings">⚙ Settings</button>
+            ${!isTabDisabled("dg_rounds") ? `<button type="button" class="m-chip ${sub === "dg_rounds" ? "active" : ""}" data-m-tab="dg_rounds">Rounds</button>` : ""}
+            ${!isTabDisabled("dg_courses") ? `<button type="button" class="m-chip ${sub === "dg_courses" ? "active" : ""}" data-m-tab="dg_courses">📍 Courses</button>` : ""}
+            ${!isTabDisabled("dg_people") ? `<button type="button" class="m-chip ${sub === "dg_people" ? "active" : ""}" data-m-tab="dg_people">👥 People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>` : ""}
+            ${!isTabDisabled("dg_analytics") ? `<button type="button" class="m-chip ${sub === "dg_analytics" ? "active" : ""}" data-m-tab="dg_analytics">📊 Analytics</button>` : ""}
+            ${!isTabDisabled("dg_bag") ? `<button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>` : ""}
+            ${!isTabDisabled("dg_pbs") ? `<button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>` : ""}
+            ${!isTabDisabled("dg_social") ? `<button type="button" class="m-chip ${sub === "dg_social" ? "active" : ""}" data-m-tab="dg_social">🌐 Social</button>` : ""}
+            ${!isTabDisabled("dg_settings") ? `<button type="button" class="m-chip ${sub === "dg_settings" ? "active" : ""}" data-m-tab="dg_settings">⚙ Settings</button>` : ""}
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -11831,10 +11855,10 @@
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
           <div class="m-chip-bar" style="padding:0">
             ${fitMode === "combined" ? `<button type="button" class="m-chip" data-m-tab="workouts">💪 Workouts</button>` : ""}
-            <button type="button" class="m-chip ${sub === "run_log" ? "active" : ""}" data-m-tab="run_log">Runs</button>
-            <button type="button" class="m-chip ${sub === "run_shoes" ? "active" : ""}" data-m-tab="run_shoes">Shoes (${shoes.length})</button>
-            <button type="button" class="m-chip ${sub === "run_pbs" ? "active" : ""}" data-m-tab="run_pbs">PBs</button>
-            <button type="button" class="m-chip ${sub === "run_social" ? "active" : ""}" data-m-tab="run_social">🌐 Social</button>
+            ${!isTabDisabled("run_log") ? `<button type="button" class="m-chip ${sub === "run_log" ? "active" : ""}" data-m-tab="run_log">Runs</button>` : ""}
+            ${!isTabDisabled("run_shoes") ? `<button type="button" class="m-chip ${sub === "run_shoes" ? "active" : ""}" data-m-tab="run_shoes">Shoes (${shoes.length})</button>` : ""}
+            ${!isTabDisabled("run_pbs") ? `<button type="button" class="m-chip ${sub === "run_pbs" ? "active" : ""}" data-m-tab="run_pbs">PBs</button>` : ""}
+            ${!isTabDisabled("run_social") ? `<button type="button" class="m-chip ${sub === "run_social" ? "active" : ""}" data-m-tab="run_social">🌐 Social</button>` : ""}
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -12967,6 +12991,7 @@
       { id: "iface_wiz", attr: 'id="btn-redo-iface-setup"', ico: "🧭", title: "Full Mobile Setup Wizard", sub: "Re-pick layout, sidebar, theme & features (keeps all data)", kws: "redo reset interface setup wizard onboarding preset start over layout theme" },
       { id: "focus", attr: 'data-more-sub="focus"', ico: "📐", title: "Layouts, Sidebars & Bottom Tabs", sub: `${curPreset.label} • Bottom bar, sidebars & hide tabs`, kws: "preset focus layout tabs bottom bar sidebar left right drawer hub launcher reorder hide finance disc golf running health workout everyday essentials all-around fitness mode" },
       { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Appearance & Themes", sub: `${THEMES.length} themes (Light & Dark), card styles & text size`, kws: "mobile layout phone formatting clutter roomy dense clean theme color palette dark light obsidian emerald tokyo sunset mono robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox midnight text size font radius corners gap pad gradient wallpaper pattern custom css layout studio save theme" },
+      { id: "dis_tabs", attr: 'id="btn-more-dis-tabs"', ico: "🚫", title: "Show / Hide Entire Tabs", sub: "Enable or hide any tab or subtab (Money, Disc Golf, Running, School, etc.)", kws: "show hide disable enable remove tabs subtabs navigation bottom bar sidebar menu customize" },
       { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
       { id: "privacy", attr: 'data-more-sub="privacy"', ico: "🕵️", title: "Privacy Center", sub: "Profile visibility, mask, push pings, mail cache & telemetry", kws: "privacy private visibility public profile community social blur mask hide balances lockdown cycle discreet push locked screen unencrypted broadcast mail remote images tracking pixels local cache bug telemetry zero knowledge e2ee data controls" },
@@ -13000,7 +13025,14 @@
       return `${backToSettings}
         <div class="m-card" style="padding:12px 14px">
           <div class="m-card-title"><span>🧩 Features &amp; Modules</span><span class="m-pill green">Optional</span></div>
-          <div class="m-muted" style="font-size:12px">Turn optional modules on or off cleanly without cluttering your main screens or losing saved data.</div>
+          <div class="m-muted" style="font-size:12px">Turn optional modules or entire tabs on/off cleanly without losing saved data.</div>
+        </div>
+        <div class="m-menu-group" style="margin-top:8px">
+          <button type="button" class="m-menu-row" id="btn-more-dis-tabs">
+            <span class="m-menu-ico">🚫</span>
+            <span class="m-menu-main"><div class="m-menu-title">Show / Hide Entire Tabs</div><div class="m-menu-sub">Hide any tab or subtab across nav bar, Home &amp; search${getDisabledTabs().size ? ` • ${getDisabledTabs().size} hidden` : ""}</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
         </div>
 
         <div class="m-an-subhdr" style="margin:8px 4px 4px">Health &amp; Personal</div>
@@ -13257,6 +13289,11 @@
 
         <div class="m-an-subhdr" style="margin:10px 4px 4px">Features &amp; Modules</div>
         <div class="m-menu-group">
+          <button type="button" class="m-menu-row" id="btn-more-dis-tabs">
+            <span class="m-menu-ico">🚫</span>
+            <span class="m-menu-main"><div class="m-menu-title">Show / Hide Entire Tabs</div><div class="m-menu-sub">Disable any tab or subtab you don't use${getDisabledTabs().size ? ` • ${getDisabledTabs().size} hidden` : ""}</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
           <button type="button" class="m-menu-row" data-more-sub="features">
             <span class="m-menu-ico">🧩</span>
             <span class="m-menu-main"><div class="m-menu-title">Features &amp; Modules</div><div class="m-menu-sub">Cycle Tracker, Smart Detectors, Quick-Pay, Gig Work${enabledFeatCount ? ` • ${enabledFeatCount} active` : ""}</div></span>

@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.44",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.44 — Bundle Mobile PWA v7.10.36 (Show / Hide All Tabs Menu)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.36 paired with Finance_manager v7.10.36 (surfaces grouped Show / Hide Entire Tabs menu in Settings, Features & Modules, and Search, including all Disc Golf & Running subtabs).",
+        ],
+    },
+    {
         "version": "5.7.43",
         "date": "2026-12-25",
         "channel": "release",
