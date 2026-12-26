@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.13",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.13 — Bundle Mobile PWA v8.2.11 (Social Approve All / Decline All & Opt-In Auto-Approve)",
+        "highlights": [
+            "Bundled **Mobile PWA `v8.2.11`** paired with `Finance_manager v8.2.11`: adds **`✓ Approve All` / `Decline All`** buttons for incoming social round/match approvals, brings pending match approvals to **Running → Social**, and adds opt-in **`Auto-Approve Incoming Matches`** (strictly **OFF by default**).",
+        ],
+    },
+    {
         "version": "6.0.12",
         "date": "2026-12-25",
         "channel": "release",

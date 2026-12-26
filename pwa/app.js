@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.10";
+  const PWA_VERSION = "8.2.11";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -12331,6 +12331,53 @@
     };
   }
 
+  // Hoisted module-scope helper for single, bulk, and opt-in auto-approve of incoming social round/match tags
+  async function _approveMobilePendingTags(tagList, fromAuto = false) {
+    if (state._mAutoApproveRunning || !state.snapshot || !Array.isArray(tagList) || !tagList.length) return;
+    state._mAutoApproveRunning = true;
+    let ok = 0;
+    try {
+      const myProf = (state.mCommunity && state.mCommunity.my_profile) || {};
+      const roundsArr = ensureTable("disc_golf_rounds");
+      const scoresArr = ensureTable("disc_golf_scores");
+      for (const tag of tagList) {
+        try {
+          const tid = Number(tag.id);
+          const rid = nextId(roundsArr);
+          const scs = Array.isArray(tag.scores) ? tag.scores : [];
+          const recSc = scs.find((x) => x.is_recipient) || scs[0];
+          const meTot = recSc ? Number(recSc.total_score || 0) : 0;
+          roundsArr.push({
+            id: rid, date: tag.date || todayISO(), course_name: tag.course_name, course: tag.course_name,
+            layout: tag.layout || "Main 18", holes_count: tag.holes_count || 18, holes: tag.holes_count || 18,
+            course_par: tag.course_par || 54, par: tag.course_par || 54, hole_pars: tag.hole_pars || "",
+            active_pins_json: tag.active_pins_json || "{}", shot_log_json: tag.shot_log_json || "[]",
+            score: meTot, total_score: meTot, weather: tag.weather || "", wind: tag.wind || "",
+            notes: `${tag.notes ? tag.notes + " • " : ""}Approved from @${tag.from_username || "friend"}`, is_demo: 0,
+          });
+          scs.forEach((sc) => {
+            scoresArr.push({
+              id: nextId(scoresArr), round_id: rid,
+              player_name: sc.is_recipient ? (myProf.display_name || sc.player_name) : (sc.is_me ? (tag.from_username || sc.player_name) : sc.player_name),
+              is_me: sc.is_recipient ? 1 : 0, total_score: Number(sc.total_score || 0), hole_scores: sc.hole_scores || "",
+              aces: Number(sc.aces || 0), birdies: Number(sc.birdies || 0), pars: Number(sc.pars || 0),
+              bogeys: Number(sc.bogeys || 0), doubles: Number(sc.doubles || 0), triples: Number(sc.triples || 0),
+              fly_bogeys: Number(sc.fly_bogeys || 0), ob_strokes: Number(sc.ob_strokes || 0), notes: sc.notes || "", is_demo: 0,
+            });
+          });
+          await api(`/sync/v1/community/rounds/${tid}/respond`, { method: "POST", body: JSON.stringify({ action: "approve" }) });
+          ok++;
+        } catch {}
+      }
+      if (ok > 0) {
+        state.mCommunity = null;
+        await commitLocalEdit(fromAuto ? `⚡ Auto-approved ${ok} incoming match${ok === 1 ? "" : "es"}!` : `✓ Approved & synced ${ok} incoming match${ok === 1 ? "" : "es"}!`);
+      }
+    } finally {
+      state._mAutoApproveRunning = false;
+    }
+  }
+
   function renderDiscGolfTab(sub) {
     const dgCfg = getPresetCfg("disc_golf");
     const adv = isPresetAdv("disc_golf");
@@ -12379,6 +12426,9 @@
           sentRounds = (srr && srr.tags) || [];
         }
         state.mCommunity = { enabled: en, my_profile: (sr && sr.my_profile) || {}, members, pendingRounds, sentRounds };
+        if (readPref("social_auto_approve_matches", "0") === "1" && pendingRounds.length && !state._mAutoApproveRunning) {
+          setTimeout(() => _approveMobilePendingTags(pendingRounds, true), 100);
+        }
       }).catch(() => { state.mCommunity = { error: true, enabled: false, members: [], pendingRounds: [], sentRounds: [] }; }).finally(() => { state._mCommLoading = false; safeBgRender(); });
     };
     if (sub === "dg_social" || sub === "dg_people" || sub === "dg_rounds") loadMobComm();
@@ -12389,6 +12439,10 @@
       return `<div class="m-card" style="border:1px solid var(--green);background:rgba(0,200,5,0.06)">
         <div class="m-card-title"><span>📥 Pending Round Approvals</span><span class="m-pill green">${pendingTags.length}</span></div>
         <div class="m-muted" style="font-size:11.5px">Nothing syncs into your rounds until you approve it was you.</div>
+        ${pendingTags.length >= 2 ? `<div style="display:flex;gap:6px;margin-top:2px">
+          <button type="button" class="m-btn primary sm" style="flex:1" id="btn-mdg-approve-all-tags">✓ Approve All (${pendingTags.length})</button>
+          <button type="button" class="m-btn sm" id="btn-mdg-decline-all-tags">Decline All</button>
+        </div>` : ""}
         ${pendingTags.map((tg) => {
           const scs = Array.isArray(tg.scores) ? tg.scores : [];
           const recSc = scs.find((x) => x.is_recipient) || scs[0];
@@ -12698,6 +12752,7 @@
           ${mRow("dg_opt_add_stroke", "➕ Add +1 Stroke Shortcut", "Shows quick +1 stroke button.", isDgOptOn("dg_opt_add_stroke"))}
           ${mRow("dg_opt_mulligan", "🔁 Mulligan Logging", "Allow logging mulligans without penalty.", isDgOptOn("dg_opt_mulligan"))}
           ${mRow("dg_opt_provisional", "❓ Provisional Throw Logging", "Track provisional throws separately.", isDgOptOn("dg_opt_provisional"))}
+          ${mRow("social_auto_approve_matches", "⚡ Auto-Approve Incoming Matches", "OFF by default. Auto-approves &amp; syncs tagged Disc Golf / Running matches from friends on your server.", isDgOptOn("social_auto_approve_matches"))}
           <div style="padding-top:8px;border-top:1px solid var(--border-subtle);margin-top:4px">
             <button type="button" class="m-btn sm" id="btn-mdg-repair-rounds" style="width:100%">🔧 Repair Imported / Partial Rounds</button>
             <div class="m-muted" style="font-size:10.5px;margin-top:4px">Fixes partial rounds, par mismatches, recalculates birdies/pars/bogeys, and auto-tags legacy "Player + Player" scramble/doubles rounds.</div>
@@ -12960,16 +13015,36 @@
         state._mCommLoading = true;
         api("/sync/v1/community/status").then(async (sr) => {
           const en = Boolean(sr && sr.enabled);
-          let members = [];
-          if (en) { try { const mr = await api("/sync/v1/community/members"); members = (mr && mr.members) || []; } catch {} }
-          state.mCommunity = { enabled: en, my_profile: (sr && sr.my_profile) || {}, members };
-        }).catch(() => { state.mCommunity = { error: true, enabled: false, members: [] }; }).finally(() => { state._mCommLoading = false; safeBgRender(); });
+          let members = [], pendingRounds = [], sentRounds = [];
+          if (en) {
+            const [mr, pr, srr] = await Promise.all([
+              api("/sync/v1/community/members").catch(() => null),
+              api("/sync/v1/community/rounds/pending").catch(() => null),
+              api("/sync/v1/community/rounds/sent").catch(() => null),
+            ]);
+            members = (mr && mr.members) || [];
+            pendingRounds = (pr && pr.tags) || [];
+            sentRounds = (srr && srr.tags) || [];
+          }
+          state.mCommunity = { enabled: en, my_profile: (sr && sr.my_profile) || {}, members, pendingRounds, sentRounds };
+          if (readPref("social_auto_approve_matches", "0") === "1" && pendingRounds.length && !state._mAutoApproveRunning) {
+            setTimeout(() => _approveMobilePendingTags(pendingRounds, true), 100);
+          }
+        }).catch(() => { state.mCommunity = { error: true, enabled: false, members: [], pendingRounds: [], sentRounds: [] }; }).finally(() => { state._mCommLoading = false; safeBgRender(); });
       }
       const Comm = window.LifeLedgerCommunity;
       const list = (comm && Array.isArray(comm.members)) ? comm.members.filter((m) => m.share_running) : [];
+      const pendingRunTags = (comm && Array.isArray(comm.pendingRounds)) ? comm.pendingRounds : [];
+      const pendingRunCard = pendingRunTags.length ? `<div class="m-card" style="border:1px solid var(--green);background:rgba(0,200,5,0.06)">
+        <div class="m-card-title"><span>📥 Pending Incoming Matches</span><span class="m-pill green">${pendingRunTags.length}</span></div>
+        ${pendingRunTags.length >= 2 ? `<div style="display:flex;gap:6px"><button type="button" class="m-btn primary sm" style="flex:1" id="btn-mdg-approve-all-tags">✓ Approve All (${pendingRunTags.length})</button><button type="button" class="m-btn sm" id="btn-mdg-decline-all-tags">Decline All</button></div>` : ""}
+        ${pendingRunTags.map((tg) => `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:5px"><div><strong>${esc(tg.course_name || "Match")}</strong> <span class="m-muted" style="font-size:11.5px">From @${esc(tg.from_username || "friend")} • ${esc(tg.date || "")}</span></div><div style="display:flex;gap:6px"><button type="button" class="m-btn primary sm" style="flex:1" data-mdg-approve-tag="${tg.id}">✓ Approve</button><button type="button" class="m-btn sm" data-mdg-decline-tag="${tg.id}">Decline</button></div></div>`).join("")}
+      </div>` : "";
       return `${headerStrip}
+        ${pendingRunCard}
         <div class="m-card">
           <div class="m-card-title"><span>🌐 Running Social</span><div style="display:flex;gap:5px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-m-soc-link">🔗 Link</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-m-soc-manage">🔒 My Privacy</button></div></div>
+          <label class="m-toggle-row" style="padding:4px 0 8px"><input type="checkbox" class="m-row-check" data-mdg-set-pref="social_auto_approve_matches" ${isDgOptOn("social_auto_approve_matches") ? "checked" : ""} /><span><strong style="font-size:12.5px">⚡ Auto-Approve Incoming Matches</strong><span class="m-muted" style="display:block;font-size:11px">OFF by default</span></span></label>
           ${!comm ? `<div class="m-muted" style="font-size:12px">Loading server members…</div>`
             : comm.error ? `<div class="m-muted" style="font-size:12px">Sign in to your sync server to view public members.</div>`
             : !comm.enabled ? `<div class="m-muted" style="font-size:12px">Member Profiles are disabled on this sync server. Ask your admin to enable them.</div>`
@@ -20926,64 +21001,32 @@
     });
     const mThrowSel = document.getElementById("mdg-throw-style-sel");
     if (mThrowSel) mThrowSel.onchange = () => { savePref("dg_throw_style", mThrowSel.value || "rhbh"); toast("Throw style updated!"); };
+    const mApprAll = document.getElementById("btn-mdg-approve-all-tags");
+    if (mApprAll) mApprAll.onclick = async () => {
+      const list = [...((state.mCommunity && state.mCommunity.pendingRounds) || [])];
+      if (!list.length) return;
+      mApprAll.disabled = true;
+      await _approveMobilePendingTags(list, false);
+    };
+    const mDeclAll = document.getElementById("btn-mdg-decline-all-tags");
+    if (mDeclAll) mDeclAll.onclick = async () => {
+      const list = [...((state.mCommunity && state.mCommunity.pendingRounds) || [])];
+      if (!list.length || !confirm(`Decline all ${list.length} pending incoming matches?`)) return;
+      mDeclAll.disabled = true;
+      for (const tg of list) {
+        try { await api(`/sync/v1/community/rounds/${Number(tg.id)}/respond`, { method: "POST", body: JSON.stringify({ action: "decline" }) }); } catch {}
+      }
+      state.mCommunity = null;
+      toast(`Declined ${list.length} pending match${list.length === 1 ? "" : "es"}.`);
+      safeBgRender();
+    };
     document.querySelectorAll("[data-mdg-approve-tag]").forEach((b) => {
       b.onclick = async () => {
         const tid = Number(b.dataset.mdgApproveTag);
         const tag = ((state.mCommunity && state.mCommunity.pendingRounds) || []).find((x) => Number(x.id) === tid);
         if (!tag || !state.snapshot) return;
         b.disabled = true;
-        try {
-          const myProf = (state.mCommunity && state.mCommunity.my_profile) || {};
-          const roundsArr = ensureTable("disc_golf_rounds");
-          const scoresArr = ensureTable("disc_golf_scores");
-          const rid = nextId(roundsArr);
-          const scs = Array.isArray(tag.scores) ? tag.scores : [];
-          const recSc = scs.find((x) => x.is_recipient) || scs[0];
-          const meTot = recSc ? Number(recSc.total_score || 0) : 0;
-          roundsArr.push({
-            id: rid,
-            date: tag.date || todayISO(),
-            course_name: tag.course_name,
-            course: tag.course_name,
-            layout: tag.layout || "Main 18",
-            holes_count: tag.holes_count || 18,
-            holes: tag.holes_count || 18,
-            course_par: tag.course_par || 54,
-            par: tag.course_par || 54,
-            hole_pars: tag.hole_pars || "",
-            active_pins_json: tag.active_pins_json || "{}",
-            shot_log_json: tag.shot_log_json || "[]",
-            score: meTot,
-            total_score: meTot,
-            weather: tag.weather || "",
-            wind: tag.wind || "",
-            notes: `${tag.notes ? tag.notes + " • " : ""}Approved from @${tag.from_username || "friend"}`,
-            is_demo: 0,
-          });
-          scs.forEach((sc) => {
-            scoresArr.push({
-              id: nextId(scoresArr),
-              round_id: rid,
-              player_name: sc.is_recipient ? (myProf.display_name || sc.player_name) : (sc.is_me ? (tag.from_username || sc.player_name) : sc.player_name),
-              is_me: sc.is_recipient ? 1 : 0,
-              total_score: Number(sc.total_score || 0),
-              hole_scores: sc.hole_scores || "",
-              aces: Number(sc.aces || 0),
-              birdies: Number(sc.birdies || 0),
-              pars: Number(sc.pars || 0),
-              bogeys: Number(sc.bogeys || 0),
-              doubles: Number(sc.doubles || 0),
-              triples: Number(sc.triples || 0),
-              fly_bogeys: Number(sc.fly_bogeys || 0),
-              ob_strokes: Number(sc.ob_strokes || 0),
-              notes: sc.notes || "",
-              is_demo: 0,
-            });
-          });
-          await api(`/sync/v1/community/rounds/${tid}/respond`, { method: "POST", body: JSON.stringify({ action: "approve" }) });
-          state.mCommunity = null;
-          await commitLocalEdit(`✓ Approved & synced "${tag.course_name}"!`);
-        } catch (err) { b.disabled = false; toast(err.message || "Could not approve round.", true); }
+        await _approveMobilePendingTags([tag], false);
       };
     });
     document.querySelectorAll("[data-mdg-decline-tag]").forEach((b) => {
