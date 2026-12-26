@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "5.7.47",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Patch v5.7.47 — Bundle Mobile PWA v7.10.39 (Layout Chrome & Simple Mode Parity)",
+        "highlights": [
+            "Bundled Mobile PWA v7.10.39 paired with Finance_manager v7.10.39 (hides unused desktop hamburger button on simple/topbar/dock layouts, fixes right-sidebar collapse direction, adds Escape/click-outside drawer close, and adds Mobile data-depth='simple' parity).",
+        ],
+    },
+    {
         "version": "5.7.46",
         "date": "2026-12-25",
         "channel": "release",

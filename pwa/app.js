@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.38";
+  const PWA_VERSION = "7.10.39";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -141,6 +141,8 @@
     root.setAttribute("data-density", readPref("density", "standard"));
     root.setAttribute("data-dev-layout", readPref("dev_layout", "standard"));
     root.setAttribute("data-app-layout", readPref("app_layout", "airy_cards"));
+    const curDepth = (typeof state === "object" && state && state.mode) || readPref("mode", "basic");
+    root.setAttribute("data-depth", curDepth);
     root.setAttribute("data-mobile-layout", readPref("mobile_layout", "clean"));
     root.setAttribute("data-card-style", readPref("card_style", "solid"));
     root.setAttribute("data-border-style", readPref("border_style", "default"));
@@ -16991,6 +16993,7 @@
     }
     if (state.screen === "app") {
       ensureValidTab();
+      document.documentElement.setAttribute("data-depth", state.mode || "basic");
       const t = state.tab;
       if (t === "dg_live") {
         root.innerHTML = renderDgLiveRound();

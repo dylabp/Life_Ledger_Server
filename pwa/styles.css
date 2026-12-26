@@ -1389,6 +1389,14 @@ html[data-app-layout="terminal"] .m-card { border-style: dashed; }
 /* UI Visibility Toggles */
 html[data-hide-fab="1"] .m-fab { display: none !important; }
 html[data-hide-sub="1"] .m-header-sub { display: none !important; }
+/* Mobile Simple Depth Mode parity with Desktop html[data-mode="simple"] */
+html[data-depth="simple"] .m-header-sub { display: none !important; }
+html[data-depth="simple"] .m-card { padding: 18px 16px; gap: 12px; }
+html[data-depth="simple"] .m-card-title { font-size: 16.5px; }
+html[data-depth="simple"] .m-btn { min-height: 46px; font-size: 15px; }
+html[data-depth="simple"] .m-menu-title { font-size: 15.5px; }
+html[data-depth="simple"] .m-menu-sub { display: none; }
+html[data-depth="simple"] .m-pill.neutral { display: none; }
 html[data-hide-rev="1"] .m-sync-chip { display: none !important; }
 html[data-hide-nav-lbl="1"] .m-nav-btn span:not(.ico) { display: none !important; }
 html[data-hide-nav-lbl="1"] .m-nav-btn { min-height: 44px; justify-content: center; }
