@@ -889,6 +889,7 @@
       if (el("adm-max-users")) el("adm-max-users").value = String(s.max_users != null ? s.max_users : 10);
       if (el("adm-public-signup")) el("adm-public-signup").checked = Boolean(s.public_signup_enabled);
       if (el("adm-community-enabled")) el("adm-community-enabled").checked = Boolean(s.community_enabled);
+      if (el("adm-auto-starter-courses")) el("adm-auto-starter-courses").checked = s.auto_import_starter_courses !== false;
     }
     if (ovRes.ok) {
       el("adm-total").textContent = String(ovRes.data.users.total || 0);
@@ -1690,6 +1691,7 @@
       max_users: el("adm-max-users") ? Number(el("adm-max-users").value) : 10,
       public_signup_enabled: el("adm-public-signup") ? Boolean(el("adm-public-signup").checked) : false,
       community_enabled: el("adm-community-enabled") ? Boolean(el("adm-community-enabled").checked) : false,
+      auto_import_starter_courses: el("adm-auto-starter-courses") ? Boolean(el("adm-auto-starter-courses").checked) : true,
       apply_quota_to_users: Boolean(el("adm-apply-quota").checked),
     };
     const r = await api("PUT", "/sync/v1/admin/settings", payload);
@@ -1855,7 +1857,7 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "6.0.25",
+      serverVersion: h.version || "6.0.26",
       pwaVersion: h.pwa_version || "8.0.0",
       search: state.aboutSearch || "",
     });
@@ -2189,7 +2191,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v6.0.25</strong>
+      <strong>Welcome to LifeLedger Sync Server v6.0.26</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>

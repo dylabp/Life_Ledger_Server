@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.25"
+SERVER_VERSION = "6.0.26"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -595,6 +595,13 @@ class SyncStore:
                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
                     (rdef["slug"], rdef["name"], rdef["color"], rdef["is_system"], json.dumps(rdef["permissions"]), ts_seed, ts_seed),
                 )
+            try:
+                _aic_row = conn.execute("SELECT value FROM server_settings WHERE key = 'auto_import_starter_courses'").fetchone()
+                if _aic_row is None or str(_aic_row["value"]).strip().lower() not in ("0", "false", "no", "off"):
+                    from .starter_courses import seed_starter_community_courses
+                    seed_starter_community_courses(conn, ts_seed)
+            except Exception:
+                pass
         finally:
             conn.close()
 
@@ -1435,6 +1442,7 @@ class SyncStore:
                 "max_users": _gi("max_users", 10, 0, 10000),
                 "public_signup_enabled": _gb("public_signup_enabled", False),
                 "community_enabled": _gb("community_enabled", False),
+                "auto_import_starter_courses": _gb("auto_import_starter_courses", True),
                 "audit_log_enabled": _gb("audit_log_enabled", True),
                 "auto_update_main_enabled": _gb("auto_update_main_enabled", False),
                 "dev_auto_update_beta_enabled": _gb("dev_auto_update_beta_enabled", False),
@@ -1515,6 +1523,7 @@ class SyncStore:
             )
         for bk in (
             "community_enabled",
+            "auto_import_starter_courses",
             "audit_log_enabled",
             "auto_update_main_enabled",
             "dev_auto_update_beta_enabled",
@@ -1529,6 +1538,12 @@ class SyncStore:
                     "INSERT INTO server_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     (bk, "1" if bv else "0"),
                 )
+        if cur.get("auto_import_starter_courses", True):
+            try:
+                from .starter_courses import seed_starter_community_courses
+                seed_starter_community_courses(conn, now_iso())
+            except Exception:
+                pass
         pruned_revs = self.prune_all_revisions(conn, cur["max_revisions"])
         updated_users = 0
         if apply_quota_to_users:

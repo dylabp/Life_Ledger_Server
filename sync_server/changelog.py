@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.26",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.26 — Starter Disc Golf Courses (Rapid City SD, Sioux Falls SD, Casper WY) & Admin Toggle",
+        "highlights": [
+            "**Verified Regional Starter Courses (`sync_server/starter_courses.py`):** Additively seeds **8 real courses** into Community Courses on startup (**Jackson Park**, **Robbinsdale Park**, **Tuthill Park**, **Spencer Park**, **Tomar Park**, **Big Sioux Recreation Area**, **Casper Main Course**, **Bullsnake Alley**) with verified PDGA Hole 1 Tee / park entrance GPS pins — never overwrites friend-mapped pins.",
+            "**Admin Toggle (`auto_import_starter_courses`, ON by default):** Disablable anytime in Server Admin Settings (`#adm-auto-starter-courses`).",
+            "Bundled **Mobile PWA `v8.2.24`** paired with `Finance_manager v8.2.24` (fuzzy course auto-matching on UDisc import + starter course seeding).",
+        ],
+    },
+    {
         "version": "6.0.25",
         "date": "2026-12-25",
         "channel": "release",

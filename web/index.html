@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LL Server" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6.0.25" />
-  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=6.0.25" />
-  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=6.0.25" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6.0.26" />
+  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=6.0.26" />
+  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=6.0.26" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>LifeLedger Sync Server (E2EE)</title>
   <link rel="stylesheet" href="/styles.css" />
@@ -30,7 +30,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v6.0.25</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v6.0.26</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -490,6 +490,10 @@
           <div class="field-full">
             <label class="check-row"><input type="checkbox" id="adm-community-enabled" class="check-input" /> Allow <strong>opt-in Member Profiles &amp; Compare</strong> (let users share selected Disc Golf, Running &amp; Workout stats with other members on this server)</label>
             <p class="footnote">Zero-knowledge preserved: every member stays <strong>100% private by default</strong> and chooses exactly which stats/rounds to publish. Financial, vault, note, mail, medication &amp; cycle data are never shared.</p>
+          </div>
+          <div class="field-full">
+            <label class="check-row"><input type="checkbox" id="adm-auto-starter-courses" class="check-input" checked /> Auto-import <strong>starter Disc Golf courses</strong> (Rapid City SD, Sioux Falls SD &amp; Casper WY with verified park / Hole 1 GPS pins)</label>
+            <p class="footnote">ON by default. Additively seeds starter courses only when missing — never overwrites courses or pins mapped by your group.</p>
           </div>
           <div class="field-full">
             <label class="check-row"><input type="checkbox" id="adm-apply-quota" checked /> Apply new storage quota to all existing users immediately</label>
@@ -1160,7 +1164,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v6.0.25</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v6.0.26</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1303,7 +1307,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v6.0.25 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v6.0.26 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

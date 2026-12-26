@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.23";
+  const PWA_VERSION = "8.2.24";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -8763,14 +8763,22 @@
         } else if (kind === "udisc") {
           const rArr = ensureTable("disc_golf_rounds");
           const sArr = ensureTable("disc_golf_scores");
+          const cArr = ensureTable("disc_golf_courses");
+          ensureStarterDgCourses();
+          const autoCreate = getMobileSetting("dg_auto_import_courses", "true") !== "false" && readPref("dg_auto_import_courses", "1") !== "0";
           const meSel = document.getElementById("imp-dg-me")?.value || parsedState.players[0] || "";
           let added = 0;
           parsedState.rounds.forEach((rd) => {
             if (rd.is_dup) return;
+            const mc = matchDgCourseByName(rd.course_name, cArr.filter((x) => x.is_active !== 0));
+            const canonName = mc ? mc.name : rd.course_name;
+            if (!mc && autoCreate && canonName) {
+              cArr.push({ id: nextId(cArr), name: canonName, layout: rd.layout || "Main 18", pin_config: "A", holes_count: rd.holes_count || 18, course_par: rd.course_par || 54, hole_pars: rd.hole_pars || "", hole_distances: "", hole_labels: "", hole_notes_json: "{}", hole_pins_json: "{}", distance_unit: "ft", location: "", notes: "Auto-created from UDisc CSV import", is_active: 1 });
+            }
             const rid = nextId(rArr);
             const meScore = rd.scores.find((s) => s.player_name === meSel) || rd.scores[0];
             rArr.push({
-              id: rid, date: rd.date, course_name: rd.course_name, course: rd.course_name,
+              id: rid, date: rd.date, course_name: canonName, course: canonName,
               layout: rd.layout, holes_count: rd.holes_count, holes: rd.holes_count,
               course_par: rd.course_par, par: rd.course_par, hole_pars: rd.hole_pars,
               round_format: rd.round_format || "singles",
@@ -12544,10 +12552,63 @@
     }
   }
 
+  const STARTER_DG_COURSES = [
+    { name: "Jackson Park", layout: "Main 18", pin_config: "A", holes_count: 18, course_par: 54, hole_pars: Array(18).fill(3).join(","), hole_pins_json: JSON.stringify({ "1": { tee_lat: 44.069922, tee_lng: -103.267719, active: "A", pins: {}, source: "PDGA 1st Tee" } }), distance_unit: "ft", location: "Rapid City, SD", notes: "Hole 1 Tee GPS verified (PDGA). Typical layout plays Par 56 depending on rotating pins (A/B/C/D/E)." },
+    { name: "Robbinsdale Park", layout: "Main 18", pin_config: "A", holes_count: 18, course_par: 54, hole_pars: Array(18).fill(3).join(","), hole_pins_json: JSON.stringify({ "1": { tee_lat: 44.056640, tee_lng: -103.204150, active: "A", pins: {}, source: "Park GPS (631 E Oakland St)" } }), distance_unit: "ft", location: "Rapid City, SD (631 E Oakland St)", notes: "Park GPS pin set (631 E Oakland St). Drop individual tee/pin GPS on site." },
+    { name: "Tuthill Park", layout: "Main 18", pin_config: "A", holes_count: 18, course_par: 54, hole_pars: Array(18).fill(3).join(","), hole_pins_json: JSON.stringify({ "1": { tee_lat: 43.512300, tee_lng: -96.702333, active: "A", pins: {}, source: "PDGA 1st Tee" } }), distance_unit: "ft", location: "Sioux Falls, SD", notes: "Hole 1 Tee GPS verified (PDGA). Par varies by layout (54–58)." },
+    { name: "Spencer Park", layout: "Main 18", pin_config: "A", holes_count: 18, course_par: 54, hole_pars: Array(18).fill(3).join(","), hole_pins_json: JSON.stringify({ "1": { tee_lat: 43.512886, tee_lng: -96.714804, active: "A", pins: {}, source: "PDGA Parking / Entrance" } }), distance_unit: "ft", location: "Sioux Falls, SD (3401 S Cliff Ave)", notes: "Parking/entrance GPS verified (PDGA)." },
+    { name: "Tomar Park", layout: "Main 9", pin_config: "A", holes_count: 9, course_par: 27, hole_pars: Array(9).fill(3).join(","), hole_pins_json: JSON.stringify({ "1": { tee_lat: 43.509000, tee_lng: -96.732000, active: "A", pins: {}, source: "PDGA Course Area" } }), distance_unit: "ft", location: "Sioux Falls, SD (Twin Oaks Rd & Lotta St)", notes: "9-hole wooded course along Big Sioux River (PDGA area pin)." },
+    { name: "Big Sioux Recreation Area", layout: "Main 18", pin_config: "A", holes_count: 18, course_par: 54, hole_pars: Array(18).fill(3).join(","), hole_pins_json: JSON.stringify({ "1": { tee_lat: 43.573050, tee_lng: -96.594380, active: "A", pins: {}, source: "Park GPS" } }), distance_unit: "ft", location: "Brandon / Sioux Falls, SD (410 Brandon Blvd)", notes: "State park pin set (park entry required). Drop exact hole GPS on site." },
+    { name: "Casper Main Course", layout: "Main 18", pin_config: "A", holes_count: 18, course_par: 54, hole_pars: Array(18).fill(3).join(","), hole_pins_json: JSON.stringify({ "1": { tee_lat: 42.865407, tee_lng: -106.308308, active: "A", pins: {}, source: "PDGA 1st Tee" } }), distance_unit: "ft", location: "Casper, WY (North Platte Park, 1700/1800 E K St)", notes: "Hole 1 Tee GPS verified (PDGA) at North Platte Park." },
+    { name: "Bullsnake Alley", layout: "Main 18", pin_config: "A", holes_count: 18, course_par: 54, hole_pars: Array(18).fill(3).join(","), hole_pins_json: JSON.stringify({ "1": { tee_lat: 42.864626, tee_lng: -106.305637, active: "A", pins: {}, source: "PDGA Complex Parking" } }), distance_unit: "ft", location: "Casper, WY (North Platte Park, 1700/1800 E K St)", notes: "North Platte Park complex GPS verified (PDGA)." },
+  ];
+  function normDgCourseName(raw) {
+    let s = String(raw || "").toLowerCase().replace(/[^a-z0-9\s]+/g, " ").replace(/\s+/g, " ").trim();
+    for (const suf of ["disc golf course", "disc golf complex", "disc golf park", "disc golf area", "disc golf", "dgc"]) {
+      if (s.endsWith(" " + suf)) { s = s.slice(0, -(suf.length + 1)).trim(); break; }
+    }
+    return s;
+  }
+  function matchDgCourseByName(rawName, courses) {
+    const clean = String(rawName || "").toLowerCase().replace(/\s+/g, " ").trim();
+    if (!clean || !Array.isArray(courses) || !courses.length) return null;
+    const exact = courses.find((c) => String(c.name || "").toLowerCase().replace(/\s+/g, " ").trim() === clean);
+    if (exact) return exact;
+    const nk = normDgCourseName(rawName);
+    if (!nk) return null;
+    const hits = courses.filter((c) => normDgCourseName(c.name) === nk);
+    if (hits.length) return hits[0];
+    const np = nk.replace(/\bpark\b/g, "").trim();
+    if (np.length >= 4) {
+      const sub = courses.filter((c) => {
+        const cn = normDgCourseName(c.name).replace(/\bpark\b/g, "").trim();
+        return cn && (cn === np || (cn.length >= 5 && (cn.includes(nk) || nk.includes(cn))));
+      });
+      if (sub.length === 1) return sub[0];
+    }
+    return null;
+  }
+  function ensureStarterDgCourses() {
+    if (!state.snapshot || !state.snapshot.tables) return 0;
+    if (getMobileSetting("dg_auto_import_courses", "true") === "false" || readPref("dg_auto_import_courses", "1") === "0") return 0;
+    const arr = ensureTable("disc_golf_courses");
+    const have = new Set(arr.filter((c) => c.is_active !== 0).map((c) => normDgCourseName(c.name)));
+    let added = 0;
+    STARTER_DG_COURSES.forEach((sc) => {
+      const k = normDgCourseName(sc.name);
+      if (have.has(k)) return;
+      arr.push({ id: nextId(arr), ...sc, hole_distances: "", hole_labels: "", hole_notes_json: "{}", is_active: 1 });
+      have.add(k);
+      added++;
+    });
+    return added;
+  }
+
   function renderDiscGolfTab(sub) {
     const dgCfg = getPresetCfg("disc_golf");
     const adv = isPresetAdv("disc_golf");
     _ensureMobileScrambleBackfill();
+    ensureStarterDgCourses();
     const rounds = [...tbl("disc_golf_rounds")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
     const allScores = tbl("disc_golf_scores");
     const discs = tbl("disc_golf_discs");
@@ -12919,6 +12980,7 @@
           <div class="m-card-title"><span>⚙ Disc Golf Settings &amp; Rules</span></div>
           <div class="m-muted" style="font-size:11.5px">Optional scoring rules remain OFF by default.</div>
           ${mRow("dg_gps_enabled", "📍 Live GPS Pin, Tee & Shot Distance", "Shows GPS card, Mark Tee/Pin, and distance measurements.", isDgGpsActive())}
+          ${mRow("dg_auto_import_courses", "🗺 Auto-Import & Match Courses (SD / WY)", "ON by default. Seeds Rapid City, Sioux Falls & Casper courses and auto-matches UDisc imports by name.", getMobileSetting("dg_auto_import_courses", "true") !== "false" && readPref("dg_auto_import_courses", "1") !== "0")}
           ${mRow("dg_opt_shot_tracking", "🎯 Default New Rounds to Shots Tab", "Starts live rounds directly on the Shots tab.", isDgOptOn("dg_opt_shot_tracking"))}
           ${mRow("dg_recent_discs_first", "🕒 Recent Discs First", "Shows recently thrown discs first in the shot picker.", _dgIsRecentFirst())}
           ${mRow("dg_flight_helper_enabled", "🧭 Flight Path &amp; Range Helper", "Shows Turn → Fade directions, mini flight arc &amp; est. distance range in My Bag and live rounds (respects Stability Override).", isDgOptOn("dg_flight_helper_enabled"))}

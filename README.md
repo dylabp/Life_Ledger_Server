@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v6.0.25`)
+# LifeLedger Sync Server (`v6.0.26`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.0.25` *(bundles Mobile PWA `v8.2.23` at `/m/`)*  
+**Current Version:** `v6.0.26` *(bundles Mobile PWA `v8.2.24` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.14`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.0.25` (Current)** — Bundled Mobile PWA `v8.2.23` (adds **`No weight listed`** checkbox below disc Weight input).
+- **`v6.0.26` (Current)** — Auto-seeds **8 verified starter Disc Golf courses** (Rapid City SD, Sioux Falls/Brandon SD, Casper WY) with real Hole 1 / park GPS pins (ON by default, disablable in Admin Settings) + bundled Mobile PWA `v8.2.24`.
+- **`v6.0.25`** — Bundled Mobile PWA `v8.2.23` (adds **`No weight listed`** checkbox below disc Weight input).
 - **`v6.0.24`** — Added **`📱 Force Restart Mobile Clients`** in Server Updater (`POST /sync/v1/admin/updates/force-reload-mobile` + `pwa_force_reload_token` in `/sync/v1/health`, zero data loss) and bundled Mobile PWA `v8.2.22`.
 - **`v6.0.23`** — Bundled Mobile PWA `v8.2.21` (fixes Disc Golf Courses & Stats pulling another player's score).
 - **`v6.0.22`** — Bundled Mobile PWA `v8.2.20` (toggleable, configurable **Home Overview** strip, ON by default).
