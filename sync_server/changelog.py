@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.43",
+        "date": "2026-12-25",
+        "channel": "release",
+        "title": "Release v6.0.43 — Plaid Investments Relay Endpoints & Mobile PWA v8.2.41",
+        "highlights": [
+            "**Plaid Proxy Investments Support (`sync_server/plaid_proxy.py`):** Whitelisted `/investments/holdings/get`, `/investments/transactions/get`, and `/accounts/balance/get` (with sanitized `start_date`, `end_date`, and `options` forwarding) so Robinhood, Fidelity, Vanguard, Schwab, IRAs, and 401(k)s work cleanly over the zero-storage stateless Plaid relay.",
+            "Bundled **Mobile PWA `v8.2.41`** paired with `Finance_manager v8.2.41`.",
+        ],
+    },
+    {
         "version": "6.0.42",
         "date": "2026-12-25",
         "channel": "release",

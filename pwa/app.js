@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.40";
+  const PWA_VERSION = "8.2.41";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2992,7 +2992,13 @@
       if (st.includes("mortgage")) return "mortgage";
       return "loan";
     }
-    if (t === "investment") return "brokerage";
+    if (t === "investment") {
+      if (st.includes("roth") && !st.includes("401")) return "roth_ira";
+      if (/401k|401\(k\)|403b|457b|tsp|pension|retirement/.test(st)) return "401k";
+      if (/ira|sep|simple|rollover|keogh/.test(st)) return "traditional_ira";
+      if (st.includes("crypto")) return "crypto";
+      return "brokerage";
+    }
     if (st.includes("saving") || st.includes("money market") || st.includes("cd")) return "savings";
     return "checking";
   }
@@ -3031,7 +3037,7 @@
       toast("All accounts are already linked!");
     }
   }
-  async function openMobilePlaidConnect() {
+  async function openMobilePlaidConnect(mode = "bank") {
     const cfg = getMobilePlaidCfg();
     const hasOwn = Boolean(cfg.client_id && cfg.secret);
     const info = state.plaidProxyInfo || await fetchMobilePlaidProxyConfig();
@@ -3043,6 +3049,7 @@
       toast("Paste your own free Plaid keys below (10 free banks at dashboard.plaid.com/signup) or ask admin for Shared Plaid Key access.", true);
       render(); return;
     }
+    const isInv = mode === "investments";
     try {
       toast("Opening Plaid Link…");
       const lt = await mobilePlaidReq("/link/token/create", {
@@ -3050,7 +3057,7 @@
         language: "en",
         country_codes: ["US"],
         user: { client_user_id: "ll_mobile_local" },
-        products: ["transactions"],
+        products: isInv ? ["investments"] : ["transactions"],
       });
       if (!lt || !lt.link_token) { toast("Plaid did not return a link_token.", true); return; }
       const Plaid = await loadPlaidLinkWidget();
@@ -3063,7 +3070,7 @@
             if (!tok) throw new Error("No access_token returned.");
             const accResp = await mobilePlaidReq("/accounts/get", {}, tok);
             const rawAccs = Array.isArray(accResp.accounts) ? accResp.accounts : [];
-            const inst = (metadata && metadata.institution && metadata.institution.name) || "Connected Bank";
+            const inst = (metadata && metadata.institution && metadata.institution.name) || (isInv ? "Connected Brokerage" : "Connected Bank");
             const enrs = getMobilePlaidEnrs();
             enrs.push({
               id: `pl_${Date.now()}`,
@@ -3085,13 +3092,108 @@
               })).filter((a) => a.account_id),
             });
             saveMobilePlaidEnrs(enrs);
-            toast(`Connected ${inst} (${rawAccs.length} account(s))! Tap + Add Missing below.`);
+            if (isInv && state.snapshot) {
+              await createMissingMobilePlaidAccounts(enrs.length - 1);
+              await syncMobilePlaidInvestments(enrs.length - 1);
+            } else {
+              toast(`Connected ${inst} (${rawAccs.length} account(s))! Tap + Add Missing below.`);
+            }
             render();
           } catch (err) { toast(err.message, true); }
         },
         onExit: (err) => { if (err && err.error_message) toast(err.error_message, true); },
       }).open();
     } catch (err) { toast(err.message, true); }
+  }
+  async function syncMobilePlaidInvestments(onlyIdx = null) {
+    if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
+    const enrs = getMobilePlaidEnrs();
+    const holdingsArr = ensureTable("holdings");
+    const accsArr = ensureTable("accounts");
+    const iraArr = ensureTable("ira_contributions");
+    const txArr = ensureTable("transactions");
+    const todayIso = todayISO();
+    const startIso = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+    let hCount = 0, balUpd = 0, iraCnt = 0;
+    for (let i = 0; i < enrs.length; i++) {
+      if (onlyIdx !== null && i !== onlyIdx) continue;
+      const enr = enrs[i];
+      const invMap = {};
+      (enr.accounts || []).forEach((a) => {
+        if (!a.sync_enabled || !a.local_account_id) return;
+        const la = accsArr.find((x) => String(x.id) === String(a.local_account_id));
+        if (String(a.type || "").toLowerCase() === "investment" || (la && ["brokerage", "roth_ira", "traditional_ira", "401k", "crypto"].includes(String(la.type || "").toLowerCase()))) {
+          invMap[a.account_id] = { pa: a, la };
+        }
+      });
+      if (!Object.keys(invMap).length) continue;
+      try {
+        const hRes = await mobilePlaidReq("/investments/holdings/get", {}, enr.access_token);
+        const secMap = {};
+        (hRes.securities || []).forEach((s) => { if (s && s.security_id) secMap[s.security_id] = s; });
+        (hRes.accounts || []).forEach((pa) => {
+          const hit = invMap[pa.account_id];
+          if (!hit || !hit.la || Number(hit.la.balance_locked || 0) === 1) return;
+          const bal = pa.balances && pa.balances.current;
+          if (bal != null && Math.abs(Number(hit.la.balance || 0) - Number(bal)) >= 0.005) {
+            hit.la.balance = Number(Number(bal).toFixed(2));
+            balUpd += 1;
+          }
+        });
+        (hRes.holdings || []).forEach((h) => {
+          const hit = invMap[h.account_id];
+          if (!hit || !hit.la) return;
+          const sec = secMap[h.security_id] || {};
+          const sym = String(sec.ticker_symbol || sec.name || h.security_id || "HOLDING").trim().toUpperCase().slice(0, 24);
+          const qty = Number(Number(h.quantity || 0).toFixed(6));
+          const price = Number(Number(h.institution_price || sec.close_price || 0).toFixed(4));
+          const avgCost = h.cost_basis != null && qty > 0 ? Number((Number(h.cost_basis) / qty).toFixed(4)) : 0;
+          const st = String(sec.type || "").toLowerCase();
+          const aType = sec.is_cash_equivalent ? "cash" : st.includes("etf") ? "etf" : st.includes("mutual") ? "mutual_fund" : st.includes("crypto") ? "crypto" : st.includes("bond") ? "bond" : "stock";
+          const ex = holdingsArr.find((x) => String(x.account_id) === String(hit.la.id) && String(x.symbol || "").toUpperCase() === sym);
+          if (ex) {
+            ex.name = sec.name || sym; ex.asset_type = aType; ex.shares = qty; ex.current_price = price;
+            if (avgCost > 0) ex.avg_cost = avgCost;
+          } else {
+            holdingsArr.push({ id: nextId(holdingsArr), account_id: hit.la.id, symbol: sym, name: sec.name || sym, asset_type: aType, shares: qty, avg_cost: avgCost, current_price: price, annual_dividend: 0, notes: "Synced via Plaid", is_demo: 0 });
+          }
+          hCount += 1;
+        });
+        // Pull recent IRA contributions & investment transactions
+        try {
+          const txRes = await mobilePlaidReq("/investments/transactions/get", { start_date: startIso, end_date: todayIso, options: { count: 150, offset: 0 } }, enr.access_token);
+          (txRes.investment_transactions || []).forEach((itx) => {
+            const hit = invMap[itx.account_id];
+            if (!hit || !hit.la || !itx.investment_transaction_id) return;
+            const extId = `plaid_inv:${itx.investment_transaction_id}`;
+            const amt = Number(Math.abs(Number(itx.amount || 0)).toFixed(2));
+            if (amt <= 0) return;
+            const tDate = String(itx.date || todayIso).slice(0, 10);
+            const itType = String(itx.type || "").toLowerCase();
+            const itSub = String(itx.subtype || "").toLowerCase();
+            const itName = String(itx.name || itType).trim();
+            if (!txArr.some((x) => String(x.external_id || "") === extId)) {
+              txArr.push({ id: nextId(txArr), date: tDate, account_id: hit.la.id, description: itName, merchant: "Brokerage", category: itSub.includes("dividend") ? "Other Income" : "Investment", type: (itType === "buy" || itType === "fee") ? "expense" : "income", amount: amt, source: "plaid_inv", external_id: extId, status: "posted", is_demo: 0 });
+            }
+            const lt = String(hit.la.type || "").toLowerCase();
+            if ((lt === "roth_ira" || lt === "traditional_ira") && (itSub.includes("contribution") || itName.toLowerCase().includes("contribution") || (itType === "cash" && Number(itx.amount || 0) < 0))) {
+              const mk = `[${extId}]`;
+              if (!iraArr.some((x) => String(x.notes || "").includes(mk))) {
+                iraArr.push({ id: nextId(iraArr), account_id: hit.la.id, tax_year: Number(tDate.slice(0, 4)) || new Date().getFullYear(), date: tDate, amount: amt, contribution_type: lt === "roth_ira" ? "roth" : "traditional", notes: `Auto-synced from Plaid ${mk}`, is_demo: 0 });
+                iraCnt += 1;
+              }
+            }
+          });
+        } catch {}
+      } catch (err) {
+        if (!/PRODUCTS_NOT_SUPPORTED|NO_INVESTMENT_ACCOUNTS/i.test(err.message || "")) toast(`Holdings sync error: ${err.message}`, true);
+      }
+    }
+    if (hCount || balUpd || iraCnt) {
+      await commitLocalEdit(`Synced ${hCount} holding(s), ${balUpd} balance(s), ${iraCnt} IRA contrib(s) ✓`);
+    } else {
+      toast("No new investment holdings found.");
+    }
   }
   function openMobilePlaidPasteTokenSheet() {
     openSheet(`
@@ -16480,7 +16582,9 @@
           ${plInfo && !hasOwnKeys && !canShared && plInfo.reason ? `<div class="m-banner warn" style="font-size:11.5px">${esc(plInfo.reason)}</div>` : ""}
           <div class="m-btn-row" style="margin-top:6px;flex-wrap:wrap">
             <button type="button" class="m-btn primary sm" id="btn-m-plaid-connect" ${plaidActive ? "" : "disabled"}>＋ Add a Bank</button>
+            <button type="button" class="m-btn sm" id="btn-m-plaid-connect-inv" ${plaidActive ? "" : "disabled"}>📈 Brokerage / IRA</button>
             <button type="button" class="m-btn sm" id="btn-m-plaid-sync" ${plEnrs.length ? "" : "disabled"}>↻ Sync Now</button>
+            <button type="button" class="m-btn sm" id="btn-m-plaid-sync-inv" ${plEnrs.length ? "" : "disabled"}>📊 Holdings</button>
             <button type="button" class="m-btn sm" id="btn-m-plaid-refresh">↻ Check Server</button>
           </div>
           ${bsAdv ? `
@@ -21763,7 +21867,9 @@
         });
         return;
       }
-      if (inRoot("#btn-m-plaid-connect")) { openMobilePlaidConnect(); return; }
+      if (inRoot("#btn-m-plaid-connect")) { openMobilePlaidConnect("bank"); return; }
+      if (inRoot("#btn-m-plaid-connect-inv")) { openMobilePlaidConnect("investments"); return; }
+      if (inRoot("#btn-m-plaid-sync-inv")) { syncMobilePlaidInvestments(); return; }
       if (inRoot("#btn-m-plaid-sync")) { syncMobilePlaidAll(); return; }
       if (inRoot("#btn-m-plaid-paste")) { openMobilePlaidPasteTokenSheet(); return; }
       if (inRoot("#btn-m-plaid-clear-keys")) {

@@ -35,7 +35,10 @@ _ALLOWED_PATHS = frozenset({
     "/link/token/create",
     "/item/public_token/exchange",
     "/accounts/get",
+    "/accounts/balance/get",
     "/transactions/sync",
+    "/investments/holdings/get",
+    "/investments/transactions/get",
     "/item/remove",
 })
 _SAFE_TOKEN_RE = re.compile(r"^[a-zA-Z0-9._:-]{8,256}$")
@@ -225,6 +228,22 @@ def forward_plaid_request(
             cnt = in_body.get("count")
             if isinstance(cnt, int) and 1 <= cnt <= 500:
                 out_body["count"] = cnt
+        elif sub_path == "/investments/transactions/get":
+            sd = str(in_body.get("start_date") or "").strip()[:10]
+            ed = str(in_body.get("end_date") or "").strip()[:10]
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", sd):
+                out_body["start_date"] = sd
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", ed):
+                out_body["end_date"] = ed
+            opts_in = in_body.get("options")
+            if isinstance(opts_in, dict):
+                clean_opts: dict[str, Any] = {}
+                if isinstance(opts_in.get("count"), int) and 1 <= opts_in["count"] <= 500:
+                    clean_opts["count"] = opts_in["count"]
+                if isinstance(opts_in.get("offset"), int) and 0 <= opts_in["offset"] <= 50000:
+                    clean_opts["offset"] = opts_in["offset"]
+                if clean_opts:
+                    out_body["options"] = clean_opts
 
     raw_req = json.dumps(out_body).encode("utf-8")
     host = _override_host or PLAID_HOSTS[active_env]
