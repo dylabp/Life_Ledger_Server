@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "7.10.43";
+  const PWA_VERSION = "7.10.44";
   const LOCAL_SCHEMA_VERSION = 27;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
