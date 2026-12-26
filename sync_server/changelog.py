@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.72",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.72 — Bundle Mobile PWA v8.2.70 (Fix Developer Settings Bounce)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.70 paired with Desktop v8.2.70 (fixes Mobile Developer Mode sheet reopening after taps, clears stale dev_settings routes on tab switch, fixes Legacy Vault toggle truthiness, and keeps Desktop background service alive alongside Full App autostart).",
+        ],
+    },
+    {
         "version": "6.0.71",
         "date": "2026-12-26",
         "channel": "release",

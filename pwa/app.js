@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.67";
+  const PWA_VERSION = "8.2.70";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -3610,7 +3610,9 @@
     };
   }
   async function setDevFlag(key, val) {
-    const str = val ? "true" : "false";
+    const boolVal = (val === true || val === "true" || val === "1" || val === 1);
+    const str = boolVal ? "true" : "false";
+    val = boolVal;
     try { localStorage.setItem("ll_m_" + key, str); } catch {}
     if (state.snapshot) {
       const s = ensureTable("settings");
@@ -15455,31 +15457,35 @@
       </div>
       <button type="button" class="m-btn sm" id="dev-close">Close</button>
     `);
+    const _isDevSheetOpen = () => {
+      const host = document.getElementById("m-modal-host");
+      return Boolean(host && !host.classList.contains("hidden") && document.getElementById("dev-close"));
+    };
     const devCloseBtn = document.getElementById("dev-close");
     if (devCloseBtn) devCloseBtn.onclick = closeSheet;
     document.querySelectorAll("[data-dev-layout]").forEach((b) => {
-      b.onclick = () => { savePref("dev_layout", b.dataset.devLayout); applyAppearancePrefs(); render(); openDevModeSheet(); };
+      b.onclick = () => { savePref("dev_layout", b.dataset.devLayout); applyAppearancePrefs(); render(); if (_isDevSheetOpen()) openDevModeSheet(); };
     });
     document.getElementById("dev-sim-offline").onclick = () => { state.connState = "offline"; state.connErr = "Simulated offline"; closeSheet(); render(); };
     document.getElementById("dev-sim-down").onclick = () => { state.connState = "server_down"; state.connErr = "Simulated server down"; closeSheet(); render(); openServerDownAlertSheet(); };
     document.getElementById("dev-sim-upd").onclick = () => { state.updateAvailable = true; closeSheet(); render(); };
-    document.getElementById("dev-hb-now").onclick = async () => { await fetchHealth(); toast(`Heartbeat: ${state.connState} (${state.heartbeatMs}ms)`); openDevModeSheet(); };
+    document.getElementById("dev-hb-now").onclick = async () => { await fetchHealth(); toast(`Heartbeat: ${state.connState} (${state.heartbeatMs}ms)`); if (_isDevSheetOpen()) openDevModeSheet(); };
     const devPacksBtn = document.getElementById("dev-open-packs");
     if (devPacksBtn) devPacksBtn.onclick = openSamplePacksSheet;
     if (state.mailProxyInfo === undefined) {
       state.mailProxyInfo = null;
-      fetchMailProxyConfig().then(() => { if (document.getElementById("dev-toggle-mail")) openDevModeSheet(); });
+      fetchMailProxyConfig().catch(() => {});
     }
     const devMailBtn = document.getElementById("dev-toggle-mail");
-    if (devMailBtn) devMailBtn.onclick = async () => { await setDevFlag("dev_mobile_mail_enabled", !isDevMobileMailEnabled()); render(); openDevModeSheet(); };
+    if (devMailBtn) devMailBtn.onclick = async () => { await setDevFlag("dev_mobile_mail_enabled", !isDevMobileMailEnabled()); render(); if (_isDevSheetOpen()) openDevModeSheet(); };
     const devOpenMailBtn = document.getElementById("dev-open-mail");
     if (devOpenMailBtn) devOpenMailBtn.onclick = () => { closeSheet(); state.tab = "mail"; state.moreSub = ""; render(); window.scrollTo(0, 0); };
     const devChkRelayBtn = document.getElementById("dev-mail-chk-relay");
-    if (devChkRelayBtn) devChkRelayBtn.onclick = async () => { const info = await fetchMailProxyConfig(); toast(info.enabled ? "Server Mail Relay is ON ✓" : "Server Mail Relay is OFF — toggle it in Server Admin Console (/).", !info.enabled); openDevModeSheet(); };
+    if (devChkRelayBtn) devChkRelayBtn.onclick = async () => { const info = await fetchMailProxyConfig(); toast(info.enabled ? "Server Mail Relay is ON ✓" : "Server Mail Relay is OFF — toggle it in Server Admin Console (/).", !info.enabled); if (_isDevSheetOpen()) openDevModeSheet(); };
     const devAllFBtn = document.getElementById("dev-toggle-all-fields");
-    if (devAllFBtn) devAllFBtn.onclick = async () => { await setDevFlag("dev_show_all_form_fields", !isDevShowAllFormFields()); openDevModeSheet(); };
+    if (devAllFBtn) devAllFBtn.onclick = async () => { await setDevFlag("dev_show_all_form_fields", !isDevShowAllFormFields()); if (_isDevSheetOpen()) openDevModeSheet(); };
     const devCredBtn = document.getElementById("dev-toggle-credit");
-    if (devCredBtn) devCredBtn.onclick = async () => { await setDevFlag("dev_credit_sync_helper_enabled", !isDevCreditHelperEnabled()); openDevModeSheet(); };
+    if (devCredBtn) devCredBtn.onclick = async () => { await setDevFlag("dev_credit_sync_helper_enabled", !isDevCreditHelperEnabled()); if (_isDevSheetOpen()) openDevModeSheet(); };
     const devOpenCred = document.getElementById("dev-open-credit") || document.getElementById("dev-open-credit-quick");
     if (devOpenCred) devOpenCred.onclick = openCreditSyncHelperSheet;
     const _mSimCtx = () => ({
@@ -15551,10 +15557,10 @@
       await setDevFlag("dev_classic_settings_layout", next);
       toast(next ? "Classic Power-User Settings enabled." : "Switched to Simple Guided Settings.");
       render();
-      openDevModeSheet();
+      if (_isDevSheetOpen()) openDevModeSheet();
     };
     const devEvBtn = document.getElementById("dev-toggle-ev");
-    if (devEvBtn) devEvBtn.onclick = async () => { await setDevFlag("dev_everything_tab_enabled", !isDevEverythingTabEnabled()); render(); openDevModeSheet(); };
+    if (devEvBtn) devEvBtn.onclick = async () => { await setDevFlag("dev_everything_tab_enabled", !isDevEverythingTabEnabled()); render(); if (_isDevSheetOpen()) openDevModeSheet(); };
     const devMuteDownBtn = document.getElementById("dev-toggle-mute-down");
     if (devMuteDownBtn) devMuteDownBtn.onclick = async () => {
       const next = !isDevMuteSyncOffline();
@@ -15562,31 +15568,31 @@
       if (!next) savePref("sync_offline_snooze_until", "0");
       toast(next ? "DEV: Server-offline warning permanently muted." : "Server-offline warning re-enabled.");
       render();
-      openDevModeSheet();
+      if (_isDevSheetOpen()) openDevModeSheet();
     };
     const devDgGpsBtn = document.getElementById("dev-toggle-dg-gps");
-    if (devDgGpsBtn) devDgGpsBtn.onclick = async () => { const next = !isDevDgGpsEnabled(); if (!next) stopDgGpsWatch(); await setDevFlag("dev_dg_gps_enabled", next); openDevModeSheet(); };
+    if (devDgGpsBtn) devDgGpsBtn.onclick = async () => { const next = !isDevDgGpsEnabled(); if (!next) stopDgGpsWatch(); await setDevFlag("dev_dg_gps_enabled", next); if (_isDevSheetOpen()) openDevModeSheet(); };
     const devDgImp = document.getElementById("dev-dg-imp-pins");
     if (devDgImp) devDgImp.onclick = () => openDgImportPinsSheet("", "Main 18");
     const devOpenEv = document.getElementById("dev-open-ev");
     if (devOpenEv) devOpenEv.onclick = () => { closeSheet(); state.tab = "everything"; state.moreSub = ""; render(); window.scrollTo(0, 0); };
     const devUpd10Btn = document.getElementById("dev-toggle-upd10m");
-    if (devUpd10Btn) devUpd10Btn.onclick = async () => { await setDevFlag("auto_update_check_10m", !isAutoUpdateCheck10mEnabled()); scheduleMobileAutoUpdate10m(); openDevModeSheet(); };
+    if (devUpd10Btn) devUpd10Btn.onclick = async () => { await setDevFlag("auto_update_check_10m", !isAutoUpdateCheck10mEnabled()); scheduleMobileAutoUpdate10m(); if (_isDevSheetOpen()) openDevModeSheet(); };
     const devOwBtn = document.getElementById("dev-toggle-sync-ow");
-    if (devOwBtn) devOwBtn.onclick = async () => { await setDevFlag("dev_sync_allow_overwrite_manual", !isDevSyncOverwriteManual()); openDevModeSheet(); };
+    if (devOwBtn) devOwBtn.onclick = async () => { await setDevFlag("dev_sync_allow_overwrite_manual", !isDevSyncOverwriteManual()); if (_isDevSheetOpen()) openDevModeSheet(); };
     document.getElementById("dev-toggle-anger").onclick = async () => {
       const next = !isDevAngerEnabled();
       await setDevFlag("anger_mgmt_enabled", next);
       toast(next ? "Anger Management enabled!" : "Anger Management disabled.");
       render();
-      openDevModeSheet();
+      if (_isDevSheetOpen()) openDevModeSheet();
     };
     document.getElementById("dev-toggle-hunter").onclick = async () => {
       const next = !isDevHunterEnabled();
       await setDevFlag("hunter_tracker_enabled", next);
       toast(next ? "Hunter Tracker enabled (Dev Settings only)!" : "Hunter Tracker disabled.");
       render();
-      openDevModeSheet();
+      if (_isDevSheetOpen()) openDevModeSheet();
     };
     const oa = document.getElementById("dev-open-anger");
     if (oa) oa.onclick = openAngerSheet;
@@ -15597,7 +15603,7 @@
       const next = !isDevGulpEnabled();
       await setDevFlag("gulp_easter_egg_enabled", next);
       render();
-      openDevModeSheet();
+      if (_isDevSheetOpen()) openDevModeSheet();
     };
     const og = document.getElementById("dev-open-gulp");
     if (og) og.onclick = openGulpEasterEggSheet;
@@ -23193,8 +23199,9 @@
         return;
       }
       if (t && t.id === "chk-m-legacy-vault") {
-        setDevFlag("dev_legacy_vault_enabled", t.checked ? "true" : "false").then(() => {
-          toast(t.checked ? "Legacy Vault enabled (Developer Mode)." : "Legacy Vault hidden (all legacy data preserved).");
+        const nextOn = Boolean(t.checked);
+        setDevFlag("dev_legacy_vault_enabled", nextOn).then(() => {
+          toast(nextOn ? "Legacy Vault enabled (Developer Mode)." : "Legacy Vault hidden (all legacy data preserved).");
           render();
         });
         return;
@@ -23819,8 +23826,8 @@
           state.tab = nextTab;
           state.mDrawerOpen = false;
           if (nextTab === "divisions") state.activeDivision = "";
-          if (nextTab === "more") state.moreSub = "";
-      if (state.tab !== nextTab && nextTab !== "more") state.prevTab = state.tab;
+          state.moreSub = "";
+          if (!isSame && nextTab !== "more") state.prevTab = state.prevTab || nextTab;
           if (isSame && nextTab === "data") state.dataSearch = "";
           if (isSame && nextTab === "everything") state.everythingSearch = "";
           render();
@@ -23837,6 +23844,7 @@
     const goBackPage = () => {
       if (readPref("app_layout", "home_hub") === "home_hub") {
         state.tab = "hub";
+        state.moreSub = "";
         render();
         window.scrollTo(0, 0);
         return;
@@ -23888,7 +23896,7 @@
     const srvNotifDis = document.getElementById("btn-srv-notif-dismiss");
     if (srvNotifDis) srvNotifDis.onclick = () => { if (state.srvNotifBanner) markSrvNotifSeen(state.srvNotifBanner.id); state.srvNotifBanner = null; render(); };
     const openMyData = document.getElementById("btn-open-mydata");
-    if (openMyData) openMyData.onclick = () => { state.prevTab = state.tab; state.tab = "mydata"; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); };
+    if (openMyData) openMyData.onclick = () => { state.prevTab = state.tab; state.tab = "mydata"; state.moreSub = ""; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); };
     const mdRef = document.getElementById("btn-md-refresh");
     if (mdRef) mdRef.onclick = async () => { await fetchHealth(); await loadAnalyticsUsage(); toast("Storage stats refreshed ✓"); };
     const mdBak = document.getElementById("btn-md-backup");
@@ -23915,8 +23923,8 @@
       render();
     };
     const openAllData = document.getElementById("btn-open-all-data");
-    if (openAllData) openAllData.onclick = () => { state.prevTab = state.tab; state.tab = "data"; render(); window.scrollTo(0, 0); };
-    const goAnalytics = () => requireBioScope("analytics", "Analytics & Storage", () => { state.prevTab = state.tab; state.tab = "analytics"; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); });
+    if (openAllData) openAllData.onclick = () => { state.prevTab = state.tab; state.tab = "data"; state.moreSub = ""; render(); window.scrollTo(0, 0); };
+    const goAnalytics = () => requireBioScope("analytics", "Analytics & Storage", () => { state.prevTab = state.tab; state.tab = "analytics"; state.moreSub = ""; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); });
     ["btn-open-analytics", "btn-all-open-analytics", "btn-today-analytics"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.onclick = goAnalytics;
