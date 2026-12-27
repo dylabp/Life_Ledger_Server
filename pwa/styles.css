@@ -4429,3 +4429,57 @@ body:has(.m-header .m-hdr-back) .m-sub-back { display: none; }
 
 /* D2: read-only round/disc view sheets */
 .m-table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+/* ===== M6: Disc Golf live round - compact, one-handed layout ===== */
+html .dg-live-shell { gap: 8px; }
+html .dg-live-sticky-hdr { gap: 6px; padding-bottom: 7px; }
+html .dg-live-top { grid-template-columns: 64px minmax(0, 1fr) 40px 40px; gap: 6px; }
+html .dg-live-top .m-btn { min-height: 40px !important; }
+html .dg-live-seg-btn { min-height: 36px; }
+html .dg-live-menu { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border-subtle); }
+html .dg-live-menu[hidden] { display: none; }
+html .dg-live-sum { display: flex; align-items: baseline; justify-content: center; gap: 8px; font-size: 13px; font-weight: 700; padding: 2px 0 0; flex-wrap: wrap; }
+html .dg-live-sum strong { font-size: 17px; font-weight: 800; }
+html .dg-live-sum .sep { opacity: 0.4; }
+html .dg-live-shell .dg-hole-nav { grid-template-columns: minmax(0, 1fr); }
+html .dg-live-shell .dg-stats-4 { gap: 5px; }
+html .dg-live-shell .dg-stat-box { padding: 4px 3px; border-radius: 9px; }
+html .dg-live-shell .dg-stat-val { font-size: 14px; }
+html .dg-live-shell .dg-stat-lbl { font-size: 8.5px; }
+/* player rows: name+status left, stepper right */
+html .dg-live-shell .dg-player-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 9px 11px; border-radius: 14px; }
+html .dg-live-shell .dg-player-head { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 3px; min-width: 0; }
+html .dg-live-shell .dg-player-head > div:last-child { justify-content: flex-start; }
+html .dg-live-shell .dg-score-ctl { grid-template-columns: 48px 46px 48px; gap: 6px; width: auto; }
+html .dg-live-shell .dg-pm-btn { height: 48px; border-radius: 12px; font-size: 24px; }
+html .dg-live-shell .dg-score-big { font-size: 30px; }
+html .dg-live-shell .dg-score-mid > .m-muted { display: none; }
+html .dg-chip-scroll { display: flex; flex-wrap: nowrap !important; gap: 6px; overflow-x: auto; padding: 1px 1px 4px; width: 100%; min-width: 0; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+html .dg-chip-scroll::-webkit-scrollbar { display: none; }
+html .dg-chip-scroll > * { flex: 0 0 auto; }
+html .dg-step-actions { position: sticky; bottom: calc(66px + env(safe-area-inset-bottom, 0px)); z-index: 6; padding: 6px 0 2px; background: linear-gradient(180deg, transparent, var(--surface) 28%); }
+html .dg-step-actions .m-btn { min-height: 46px !important; font-size: 13.5px !important; }
+html .dg-more-actions { border: 1px solid var(--border-subtle); border-radius: 11px; background: var(--surface-2); padding: 0; }
+html .dg-more-actions > summary { cursor: pointer; list-style: none; padding: 9px 12px; font-size: 12.5px; font-weight: 700; min-height: 40px; display: flex; align-items: center; }
+html .dg-more-actions > summary::-webkit-details-marker { display: none; }
+html .dg-more-actions[open] > summary { border-bottom: 1px solid var(--border-subtle); }
+html .dg-more-actions > .dg-action-grid { padding: 8px; }
+/* bottom nav: Prev | Next Hole | Finish */
+html .dg-live-footer { position: sticky; bottom: 0; z-index: 20; grid-template-columns: 56px minmax(0, 1.6fr) minmax(0, 1fr); gap: 8px; margin: 4px calc(-1 * max(12px, env(safe-area-inset-right, 0px))) 0 calc(-1 * max(12px, env(safe-area-inset-left, 0px))); padding: 8px max(12px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--border-subtle); }
+html .dg-live-footer .m-btn { min-height: 48px !important; font-size: 14.5px !important; font-weight: 800; justify-content: center; }
+html .dg-live-footer .m-btn:disabled { opacity: 0.4; }
+html .dg-live-shell > .dg-live-sticky-hdr, html .dg-live-shell > .dg-live-footer { width: auto; max-width: none; }
+
+/* ===== M6: Disc Golf Rounds tab - one toolbar, filter sheet, month groups ===== */
+html .dg-ftags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+html .dg-ftag { border: 1px solid color-mix(in srgb, var(--green) 55%, var(--border)); background: color-mix(in srgb, var(--green-soft) 55%, var(--surface-2)); color: var(--text); border-radius: 999px; font: inherit; font-size: 12px; font-weight: 700; padding: 6px 12px; min-height: 32px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html .dg-fgroup { margin-top: 12px; }
+html .dg-fgroup-lbl { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 6px; }
+html .dg-fchips { display: flex; flex-wrap: wrap; gap: 8px; max-height: 38vh; overflow-y: auto; }
+html .dg-month-hdr { display: flex; justify-content: space-between; align-items: center; padding: 10px 2px 4px; font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+html .dg-month-hdr:first-child { padding-top: 2px; }
+html .dg-sc-details { margin-top: 2px; }
+html .dg-sc-details > summary { cursor: pointer; list-style: none; font-size: 12px; font-weight: 700; color: var(--text-sec); padding: 8px 2px; min-height: 36px; display: flex; align-items: center; }
+html .dg-sc-details > summary::-webkit-details-marker { display: none; }
+html .dg-sc-details > summary::after { content: "▾"; margin-left: 6px; }
+html .dg-sc-details[open] > summary::after { content: "▴"; }
