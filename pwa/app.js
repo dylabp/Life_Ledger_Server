@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.122";
+  const PWA_VERSION = "8.2.123";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -73,7 +73,7 @@
   }
 
   const APP_LAYOUTS = [
-    ["home_hub", "Simple Mode (Default)", "Big App Icons • Calm Home Grid", "nobar"],
+    ["home_hub", "Icon Home Hub (Default)", "Big App Icons • Calm Home Grid", "nobar"],
     ["airy_cards", "Airy Spacious", "Calm Bottom Bar", "bar"],
     ["bottom_bar", "Bottom Bar", "Classic iOS (1–5 Tabs)", "bar"],
     ["power_8", "8-Tab Power Bar", "Max Desktop-Like Bar", "bar"],
@@ -10631,6 +10631,20 @@
     renderView();
   }
 
+  // Horizontal chip strips: scroll the active chip into view and show a fade on whichever edge has more to see.
+  function enhanceChipBars() {
+    document.querySelectorAll(".m-chip-bar").forEach((bar) => {
+      const upd = () => {
+        bar.dataset.moreR = bar.scrollWidth - bar.scrollLeft - bar.clientWidth > 4 ? "1" : "";
+        bar.dataset.moreL = bar.scrollLeft > 4 ? "1" : "";
+      };
+      if (!bar.dataset.cbInit) { bar.dataset.cbInit = "1"; bar.addEventListener("scroll", upd, { passive: true }); }
+      const act = bar.querySelector(".m-chip.active");
+      if (act && bar.scrollWidth > bar.clientWidth + 4) bar.scrollLeft = Math.max(0, act.offsetLeft - (bar.clientWidth - act.offsetWidth) / 2);
+      upd();
+    });
+  }
+
   function headerTitleForState() {
     const t = state.tab;
     if (t === "hub") return "LifeLedger Hub";
@@ -10660,13 +10674,19 @@
         adv_prefs: "Advanced Preferences",
         help: "Help & Import Guides",
         notes: "Notes",
+        presets: "Module Presets & Detail Mode",
+        privacy: "Privacy & Data",
+        quick_links: "Quick Links",
+        bank_sync: "Bank Sync",
+        smart_detectors: "Smart Detectors",
+        bug_reporter: "Bug Reporter",
       };
       return mMap[state.moreSub] || "More";
     }
     const map = {
       today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Credit", mail: "Mail", money: "Money", bills: "Bills", goals: "Goals",
       shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
-      wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf",
+      wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf", dg_courses: "DG Courses", dg_people: "DG People & Social", dg_analytics: "DG Analytics", dg_settings: "DG Settings", dg_live: "Live Round",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", dg_social: "DG Social", run_log: "Running",
       run_shoes: "Shoes", run_pbs: "Run PBs", run_social: "Run Social", data: "All Categories",
       analytics: "Analytics", mydata: "My Data & Storage", everything: "Everything",
@@ -15824,6 +15844,7 @@
         <div class="m-card">
           <div class="m-card-title"><span>👥 People &amp; Social</span><span class="m-pill ${commMob && commMob.enabled && myProfMob.is_public ? "green" : "neutral"}" style="font-size:9.5px">${!commMob ? "Loading…" : commMob.error ? (commMob.is_signed_in && !commMob.needs_auth ? "Error" : "Offline") : !commMob.enabled ? "Off" : myProfMob.is_public ? "Public" : "Private"}</span></div>
           <div class="m-muted" style="font-size:11.5px">Social accounts auto-link by name (tap Link/Override to adjust). Add Extra Players only for guests without an account.</div>
+          ${commMob && !commMob.error && commMob.enabled === false ? `<div class="m-banner" style="font-size:12px;line-height:1.45">🌐 <strong>Social is switched off on this server.</strong> Your rounds, courses and stats all still work on this phone. ${state.auth && state.auth.role === "admin" ? `As the admin you can turn it on.<div style="margin-top:8px"><button type="button" class="m-btn sm" data-m-jump-more="server_admin">Open Server Admin</button></div>` : "Ask the server admin to enable Community to see friends and compare rounds."}</div>` : ""}
           ${commMob && commMob.error ? `<div class="m-muted" style="font-size:11.5px;color:#fbbf24">${commMob.is_signed_in && !commMob.needs_auth ? `Could not load server members${commMob.error_msg ? ` (${esc(commMob.error_msg)})` : ""}. Reopen tab to retry.` : `Sign in to your sync server in Settings → Sync to see everyone.`}</div>` : ""}
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
             <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px" id="btn-m-bulk-link-ppl">🔗 Link / Override</button>
@@ -18132,7 +18153,7 @@
       return `${backToMore}
         <div class="m-card" style="padding:10px 12px;gap:6px;position:relative;z-index:10;isolation:isolate;overflow:visible">
           <div style="display:flex;gap:6px;align-items:center">
-            <input class="m-input" type="search" inputmode="search" enterkeyhint="search" id="m-settings-search" placeholder="Search settings (theme, cycle, detectors, dev, sim, plaid…)" value="${esc(state.settingsSearch || "")}" style="flex:1;min-width:0;min-height:42px;position:relative;z-index:11;pointer-events:auto;touch-action:manipulation" autocomplete="off" />
+            <input class="m-input" type="search" inputmode="search" enterkeyhint="search" id="m-settings-search" placeholder="Search settings (theme, cycle, plaid…)" value="${esc(state.settingsSearch || "")}" style="flex:1;min-width:0;min-height:42px;position:relative;z-index:11;pointer-events:auto;touch-action:manipulation" autocomplete="off" />
             ${sq ? `<button type="button" class="m-btn sm" id="btn-m-set-search-clear" style="min-height:42px;padding:0 10px;flex-shrink:0" aria-label="Clear search">×</button>` : ""}
           </div>
         </div>
@@ -23497,6 +23518,7 @@
       }
       root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main"${mainSecAttrs}>${backBar}${fwBanner}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       bindAppEvents();
+      enhanceChipBars();
       if (t === "hub") bindMobileHubEditEvents();
       try { applyMobileListFilters(t); } catch (e) { console.warn("MobileFilter error:", e); }
       if (fwPromptsOn && fwId && FW && !FW.isDone(fwId, getMobileSetting) && t !== "more" && t !== "today" && t !== "divisions" && t !== "everything" && t !== "data" && !_mFwAutoSeenThisSession.has(fwId)) {

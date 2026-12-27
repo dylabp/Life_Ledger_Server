@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.123",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.123 — Bundle Mobile PWA v8.2.123 (Disc Golf, Social & Settings Polish)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.123: correct headers on Disc Golf and Settings pages, scrolling tab strips that follow the active tab, a one-row Disc Golf action bar, and a clear message when Social is off. No data or sync changes.",
+        ],
+    },
+    {
         "version": "6.0.122",
         "date": "2026-12-26",
         "channel": "release",
