@@ -243,6 +243,50 @@ def _resolve_role_on_conn(conn, role_slug: str) -> dict[str, Any]:
     }
 
 
+def _device_group_key(device_id: Any, device_name: Any) -> str:
+    dn = str(device_name or "").strip().lower()
+    did = str(device_id or "").strip()
+    # Group known generic browser/console logins by device_name so repeated logins don't inflate device count
+    if dn in ("web console", "browser", "web browser", "desktop browser", "chrome", "safari", "firefox", "edge"):
+        return f"name:{dn}"
+    return f"id:{did}" if did else f"name:{dn or 'unknown'}"
+
+
+def _dedupe_sessions_for_user(conn, user_id: int, keep_session_id: int | None = None) -> int:
+    """Revoke older duplicate active sessions sharing the same device_id or generic browser device_name."""
+    ts = now_iso()
+    rows = conn.execute(
+        """SELECT id, device_id, device_name, last_seen_at
+           FROM sessions
+           WHERE user_id = ? AND (revoked_at = '' OR revoked_at IS NULL)
+           ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, last_seen_at DESC, id DESC""",
+        (int(user_id), int(keep_session_id or -1)),
+    ).fetchall()
+    seen_ids: set[str] = set()
+    seen_keys: set[str] = set()
+    to_revoke: list[int] = []
+    for r in rows:
+        sid = int(r["id"])
+        did = str(r["device_id"] or "").strip()
+        gkey = _device_group_key(did, r["device_name"])
+        dn_key = f"name:{str(r['device_name'] or '').strip().lower()}"
+        is_dup = (gkey in seen_keys) or (bool(did) and f"id:{did}" in seen_ids) or (dn_key in seen_keys)
+        if sid == int(keep_session_id or -1):
+            is_dup = False
+        if is_dup:
+            to_revoke.append(sid)
+        else:
+            seen_keys.add(gkey)
+            if did:
+                seen_ids.add(f"id:{did}")
+            if str(r["device_name"] or "").strip().lower() in ("web console", "browser", "web browser", "desktop browser", "chrome", "safari", "firefox", "edge"):
+                seen_keys.add(dn_key)
+    if to_revoke:
+        ph = ",".join("?" * len(to_revoke))
+        conn.execute(f"UPDATE sessions SET revoked_at = ? WHERE id IN ({ph})", [ts, *to_revoke])
+    return len(to_revoke)
+
+
 def _issue_session(conn, row, device_id: str, device_name: str, keep_signed_in: bool, ip: str) -> dict[str, Any]:
     raw_token = secrets.token_urlsafe(32)
     t_hash = hash_token(raw_token)
@@ -254,13 +298,16 @@ def _issue_session(conn, row, device_id: str, device_name: str, keep_signed_in: 
            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (row["id"], device_id, device_name, t_hash, ts, ts, exp),
     )
+    new_sid = int(cur.lastrowid)
+    # Automatically collapse duplicate active sessions from this same device/browser
+    _dedupe_sessions_for_user(conn, int(row["id"]), keep_session_id=new_sid)
     conn.execute("UPDATE users SET last_login_at = ?, last_ip = ? WHERE id = ?", (ts, ip[:64], row["id"]))
     store_b_cnt = int(conn.execute("SELECT COUNT(*) FROM backup_codes WHERE user_id = ? AND (used_at = '' OR used_at IS NULL)", (row["id"],)).fetchone()[0])
     eff = _resolve_role_on_conn(conn, str(row["role"] or "user"))
     return {
         "ok": True,
         "token": raw_token,
-        "session_id": int(cur.lastrowid),
+        "session_id": new_sid,
         "device_id": device_id,
         "device_name": device_name,
         "expires_at": exp,
@@ -1263,13 +1310,45 @@ def make_handler(
                     sess = self._require_user(conn)
                     if not sess:
                         return
+                    now_s = now_iso()
                     rows = conn.execute(
                         """SELECT id, device_id, device_name, created_at, last_seen_at, expires_at, revoked_at
-                           FROM sessions WHERE user_id = ? ORDER BY id DESC LIMIT 50""",
-                        (sess["user_id"],),
+                           FROM sessions WHERE user_id = ?
+                           ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END,
+                                    CASE WHEN (revoked_at = '' OR revoked_at IS NULL) AND expires_at >= ? THEN 0 ELSE 1 END,
+                                    last_seen_at DESC, id DESC
+                           LIMIT 200""",
+                        (sess["user_id"], sess["session_id"], now_s),
                     ).fetchall()
-                    out = [{**dict(r), "is_current": int(r["id"]) == int(sess["session_id"]), "is_active": not r["revoked_at"]} for r in rows]
-                    self._send_json({"devices": out})
+                    grouped: dict[str, dict[str, Any]] = {}
+                    raw_active = 0
+                    revoked_cnt = 0
+                    for r in rows:
+                        rd = dict(r)
+                        is_act = (not rd.get("revoked_at")) and (str(rd.get("expires_at") or "") >= now_s)
+                        if is_act:
+                            raw_active += 1
+                        else:
+                            revoked_cnt += 1
+                            continue
+                        is_cur = int(rd["id"]) == int(sess["session_id"])
+                        gkey = _device_group_key(rd.get("device_id"), rd.get("device_name"))
+                        if gkey not in grouped:
+                            grouped[gkey] = {**rd, "is_current": is_cur, "is_active": True, "duplicate_count": 0}
+                        else:
+                            grouped[gkey]["duplicate_count"] += 1
+                            if is_cur:
+                                dup_c = grouped[gkey]["duplicate_count"]
+                                grouped[gkey] = {**rd, "is_current": True, "is_active": True, "duplicate_count": dup_c}
+                    out = list(grouped.values())
+                    dup_total = max(0, raw_active - len(out))
+                    self._send_json({
+                        "devices": out,
+                        "unique_active_count": len(out),
+                        "raw_active_count": raw_active,
+                        "duplicate_sessions_count": dup_total,
+                        "revoked_count": revoked_cnt,
+                    })
                     return
 
                 if path == "/sync/v1/keystore":
@@ -1689,7 +1768,7 @@ def make_handler(
                         st = r["status"]
                         counts[st] = int(r["cnt"])
                         counts["total"] += int(r["cnt"])
-                    active_sessions = int(conn.execute("SELECT COUNT(*) FROM sessions WHERE revoked_at = '' AND expires_at >= ?", (now_iso(),)).fetchone()[0])
+                    active_sessions = int(conn.execute("SELECT COUNT(DISTINCT user_id || '|' || CASE WHEN LOWER(TRIM(device_name)) IN ('web console','browser','web browser','desktop browser','chrome','safari','firefox','edge') THEN 'name:' || LOWER(TRIM(device_name)) ELSE COALESCE(NULLIF(device_id, ''), LOWER(TRIM(device_name))) END) FROM sessions WHERE revoked_at = '' AND expires_at >= ?", (now_iso(),)).fetchone()[0])
                     blob_bytes = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_blobs").fetchone()[0])
                     att_bytes = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_attachments").fetchone()[0])
                     bak_bytes = int(conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM sync_backups").fetchone()[0])
@@ -1837,7 +1916,7 @@ def make_handler(
                         """SELECT u.id, u.username, u.role, u.status, u.quota_bytes,
                                   u.can_sync, u.can_mobile, u.can_backup, u.can_shared_plaid, u.can_hunter_sync, u.is_banned, u.ban_reason, u.banned_at, u.last_ip,
                                   u.created_at, u.approved_at, u.last_login_at, u.last_sync_at,
-                                  (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.revoked_at = '' AND s.expires_at >= ?) AS active_devices,
+                                  (SELECT COUNT(DISTINCT CASE WHEN LOWER(TRIM(s.device_name)) IN ('web console','browser','web browser','desktop browser','chrome','safari','firefox','edge') THEN 'name:' || LOWER(TRIM(s.device_name)) ELSE COALESCE(NULLIF(s.device_id, ''), LOWER(TRIM(s.device_name))) END) FROM sessions s WHERE s.user_id = u.id AND s.revoked_at = '' AND s.expires_at >= ?) AS active_devices,
                                   (SELECT COALESCE(MAX(b.rev), 0) FROM sync_blobs b WHERE b.user_id = u.id) AS latest_rev,
                                   (SELECT COUNT(*) FROM sync_blobs b WHERE b.user_id = u.id) AS blob_count,
                                   (SELECT COALESCE(SUM(b.size_bytes), 0) FROM sync_blobs b WHERE b.user_id = u.id) +
@@ -2570,6 +2649,25 @@ def make_handler(
                     conn.execute("UPDATE sessions SET revoked_at = ? WHERE id = ? AND user_id = ?", (now_iso(), sess["session_id"], sess["user_id"]))
                     store.log_event(conn, "logout", sess["user_id"], sess["user_id"], sess["device_name"])
                     self._send_json({"ok": True})
+                    return
+
+                if path == "/sync/v1/devices/cleanup":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    revoked_dups = _dedupe_sessions_for_user(conn, int(sess["user_id"]), keep_session_id=int(sess["session_id"]))
+                    cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)).isoformat(timespec="seconds")
+                    cur_pr = conn.execute(
+                        "DELETE FROM sessions WHERE user_id = ? AND revoked_at != '' AND revoked_at < ?",
+                        (int(sess["user_id"]), cutoff),
+                    )
+                    pruned = int(cur_pr.rowcount or 0)
+                    rem = int(conn.execute(
+                        "SELECT COUNT(*) FROM sessions WHERE user_id = ? AND revoked_at = '' AND expires_at >= ?",
+                        (int(sess["user_id"]), now_iso()),
+                    ).fetchone()[0])
+                    store.log_event(conn, "devices_cleanup", int(sess["user_id"]), int(sess["user_id"]), f"revoked={revoked_dups} pruned={pruned}")
+                    self._send_json({"ok": True, "revoked_duplicates": revoked_dups, "pruned_revoked": pruned, "active_devices": rem})
                     return
 
                 m_rev = re.fullmatch(r"/sync/v1/devices/(\d+)/revoke", path)

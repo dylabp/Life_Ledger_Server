@@ -340,11 +340,23 @@
     const tbody = el("devices-tbody");
     tbody.innerHTML = "";
     const list = (devRes.ok && devRes.data.devices) || [];
+    const dupCnt = Number((devRes.ok && devRes.data.duplicate_sessions_count) || 0);
+    const sumEl = el("devices-summary");
+    if (sumEl) {
+      sumEl.textContent = list.length + " active device" + (list.length === 1 ? "" : "s") + (dupCnt > 0 ? " (" + dupCnt + " duplicate session" + (dupCnt === 1 ? "" : "s") + " hidden)" : "");
+    }
+    const cleanBtn = el("btn-devices-cleanup");
+    if (cleanBtn) {
+      cleanBtn.classList.toggle("hidden", dupCnt === 0 && Number((devRes.ok && devRes.data.revoked_count) || 0) === 0);
+    }
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="muted">No sessions found.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" class="muted">No active devices found.</td></tr>';
     } else {
       tbody.innerHTML = list.map((d) => {
         const curBadge = d.is_current ? ' <span class="badge badge-blue">This</span>' : "";
+        const dBadge = Number(d.duplicate_count || 0) > 0
+          ? ' <span class="badge badge-amber">+' + esc(d.duplicate_count) + ' dup</span>'
+          : "";
         const stBadge = d.is_active
           ? '<span class="badge badge-green">Active</span>'
           : '<span class="badge badge-neutral">Revoked</span>';
@@ -353,7 +365,7 @@
           : "—";
         return (
           "<tr>" +
-          "<td><strong>" + esc(d.device_name || "Device") + "</strong>" + curBadge + "</td>" +
+          "<td><strong>" + esc(d.device_name || "Device") + "</strong>" + curBadge + dBadge + "</td>" +
           '<td class="mono small muted">' + esc(fmtTime(d.created_at)) + "</td>" +
           '<td class="mono small muted">' + esc(fmtTime(d.last_seen_at)) + "</td>" +
           "<td>" + stBadge + "</td>" +
@@ -2174,7 +2186,15 @@
   });
 
   el("btn-logout").addEventListener("click", async () => {
-    if (state.token) {
+    const _devCleanBtn = el("btn-devices-cleanup");
+  if (_devCleanBtn) _devCleanBtn.addEventListener("click", async () => {
+    const r = await api("POST", "/sync/v1/devices/cleanup", {});
+    if (!r.ok) return showAlert((r.data && r.data.error) || "Cleanup failed.", "danger");
+    showAlert("Cleaned up " + ((r.data && r.data.revoked_duplicates) || 0) + " duplicate session(s) and " + ((r.data && r.data.pruned_revoked) || 0) + " old revoked row(s).", "secure");
+    loadAccount();
+  });
+
+  if (state.token) {
       await api("POST", "/sync/v1/auth/logout", {}).catch(() => {});
     }
     state.token = "";
@@ -2206,9 +2226,18 @@
         }
         const keepCb = el("auth-keep-signed-in");
         const keep = Boolean(keepCb && keepCb.checked);
+        let webDevId = "";
+        try {
+          webDevId = localStorage.getItem("ll_srv_web_device_id") || "";
+          if (!webDevId) {
+            webDevId = "web-" + Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4);
+            localStorage.setItem("ll_srv_web_device_id", webDevId);
+          }
+        } catch (_) { webDevId = "web-console"; }
         const res = await api("POST", "/sync/v1/auth/login", {
           username,
           password,
+          device_id: webDevId,
           device_name: "Web Console",
           keep_signed_in: keep,
         });
@@ -2322,7 +2351,7 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "6.0.114",
+      serverVersion: h.version || "6.0.115",
       pwaVersion: h.pwa_version || "8.0.0",
       search: state.aboutSearch || "",
     });
@@ -2656,7 +2685,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v6.0.114</strong>
+      <strong>Welcome to LifeLedger Sync Server v6.0.115</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>

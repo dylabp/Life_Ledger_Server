@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.115",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.115 — Deduplicate Browser & Device Sessions",
+        "highlights": [
+            "Automatic Session Deduplication on Sign-In: Signing in again from the same device ID or browser (such as Web Console, Safari, or Chrome) now automatically revokes older duplicate sessions instead of piling up dozens of entries.",
+            "Accurate Active Device Counts & Clean Up Button: Devices list, Admin Overview, and Users table now group and count unique active devices (instead of raw session rows). Added POST /sync/v1/devices/cleanup and a Clean Up Duplicates button in My Devices & Sessions, plus persistent Web Console device IDs.",
+            "Bundled Mobile PWA v8.2.113 paired with Desktop v8.2.113 (stable Mobile device ID, cleaner Online Account & Sync card, separate Social & Sharing card, and collapsed Advanced Account settings).",
+        ],
+    },
+    {
         "version": "6.0.114",
         "date": "2026-12-26",
         "channel": "release",

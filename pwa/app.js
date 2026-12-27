@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.112";
+  const PWA_VERSION = "8.2.113";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1266,6 +1266,19 @@
     const b = new Uint8Array(8);
     window.crypto.getRandomValues(b);
     return "m-" + Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
+  }
+
+  function getStableMobileDeviceId() {
+    try {
+      let id = localStorage.getItem("ll_mob_device_id") || "";
+      if (!id) {
+        id = randomDeviceId();
+        localStorage.setItem("ll_mob_device_id", id);
+      }
+      return id;
+    } catch {
+      return randomDeviceId();
+    }
   }
 
   function isStandaloneIOS() {
@@ -19081,25 +19094,32 @@
           This mobile app loads from <code>${esc(window.location.host)}</code>. Your data stays <strong>local on this phone</strong> except when syncing — it is <strong>ALWAYS encrypted on-device (AES-256-GCM)</strong> before upload. The server only sees ciphertext + metadata (username, IP, timestamps, size), never plaintext or your key.
         </details>
         <div class="m-card">
-          <div class="m-card-title"><span>🔄 Account &amp; Sync</span>${connBadge}</div>
-          <div class="m-row-sub">Signed in as <strong>${esc((state.auth && state.auth.username) || "")}</strong> • v${PWA_VERSION}</div>
+          <div class="m-card-title"><span>🔄 Online Account &amp; Sync</span>${connBadge}</div>
+          <div class="m-row-sub">Signed in as <strong>${esc((state.auth && state.auth.username) || "")}</strong> • ${isSingle ? "1-Password Mode" : "2-Password Mode"} • v${PWA_VERSION}</div>
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" id="btn-more-sync">↻ Sync Now</button>
             <button type="button" class="m-btn sm" id="btn-more-check-upd">✨ Check Update</button>
           </div>
           <label class="m-toggle-row" for="chk-stay-signed-in"><input type="checkbox" class="m-row-check" id="chk-stay-signed-in" ${stay ? "checked" : ""} /><span>Keep me signed in on this phone</span></label>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_update_popup" ${readPref("hide_update_popup", "0") === "1" ? "checked" : ""} /><span>Don't show update pop-up on launch</span></label>
           <button type="button" class="m-btn sm" id="btn-more-lock" style="width:100%">🔒 Lock App</button>
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>🛡 Security, 2FA &amp; Key Mode</span><span class="m-pill ${isSingle ? "amber" : "green"}">${isSingle ? "Mode A" : "Mode B"}</span></div>
-          <div class="m-row-sub">${isSingle ? "Single-Password Mode (one-step login &amp; unlock)" : "Two-Password Mode (separate login &amp; vault key)"}</div>
-          <div class="m-stack-btns">
-            <button type="button" class="m-btn sm" id="btn-more-2fa">🛡 Two-Factor Auth (TOTP / Email / Backup Codes)</button>
-            <button type="button" class="m-btn sm" id="btn-more-switch-mode">⇄ Switch Password Mode (${isSingle ? "Mode A → B" : "Mode B → A"})</button>
-            <button type="button" class="m-btn sm" id="btn-more-recgen">🛟 Generate New 32-Char Recovery Key</button>
-          </div>
+          <div class="m-card-title"><span>🌐 Social &amp; Sharing</span></div>
+          <div class="m-row-sub">Separate from your sync login — choose what friends see on Disc Golf &amp; Running.</div>
+          <button type="button" class="m-btn primary sm" id="btn-more-community" style="width:100%">Open Social Hub &amp; Privacy →</button>
         </div>
+        <details class="m-notice-details" ${classicSet ? "open" : ""}>
+          <summary><span>⚙ Advanced Account, 2FA &amp; Password Mode</span><span>▾</span></summary>
+          <div style="display:flex;flex-direction:column;gap:8px;padding-top:8px">
+            <div class="m-row-sub">${isSingle ? "Single-Password Mode (one-step login &amp; unlock)" : "Two-Password Mode (separate login &amp; vault key)"}</div>
+            <div class="m-stack-btns">
+              <button type="button" class="m-btn sm" id="btn-more-2fa">🛡 Two-Factor Auth (TOTP / Email / Backup Codes)</button>
+              <button type="button" class="m-btn sm" id="btn-more-switch-mode">⇄ Switch Password Mode (${isSingle ? "Mode A → B" : "Mode B → A"})</button>
+              <button type="button" class="m-btn sm" id="btn-more-recgen">🛟 Generate New 32-Char Recovery Key</button>
+            </div>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="hide_update_popup" ${readPref("hide_update_popup", "0") === "1" ? "checked" : ""} /><span>Don't show update pop-up on launch</span></label>
+          </div>
+        </details>
         <div class="m-card">
           <div class="m-card-title"><span>💾 Offline Backups &amp; Storage</span>${bakBadge}</div>
           <div class="m-row-sub">Last backup: <strong>${bakStat.lastIso ? esc(bakStat.lastIso.slice(0, 10)) : "Never"}</strong> • ${isStandaloneIOS() ? "Home Screen PWA" : "Browser Tab"}${bakStat.mobileOnly ? " • Mobile-Only" : ""}</div>
@@ -26124,7 +26144,7 @@
           render();
           return;
         }
-        const devId = (state.auth && state.auth.device_id) || randomDeviceId();
+        const devId = (state.auth && state.auth.device_id) || getStableMobileDeviceId();
         const keepLogin = e.target.keep_signed_in ? Boolean(e.target.keep_signed_in.checked) : true;
         savePref("keep_login", keepLogin ? "1" : "0");
         const pRes = await api(`/sync/v1/auth/params?username=${encodeURIComponent(username)}`, { method: "GET", noAuth: true }).catch(() => null);
