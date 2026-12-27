@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.113";
+  const PWA_VERSION = "8.2.114";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -20064,7 +20064,7 @@
         items: [
           !isTabDisabled("school") && { ico: "🎓", title: "School & Assignments", sub: "Semesters, classes & due dates", attr: 'data-m-tab="school"', kws: "school college classes semesters assignments homework" },
           !isTabDisabled("vehicles") && { ico: "🚗", title: "Vehicles & Upkeep", sub: "Odometer, gas & maintenance", attr: 'data-m-tab="vehicles"', kws: "vehicles cars odometer maintenance oil gas" },
-          { ico: "◷", title: "Home & Appointments", sub: `${tbl("appointments").length} scheduled item(s)`, attr: 'data-more-open-tbl="appointments" data-more-open-tbl-lbl="Upkeep & Appointments"', kws: "appointments upkeep home dentist doctor" },
+          { ico: "📅", title: "Appointments (in Calendar)", sub: `${tbl("appointments").length} scheduled item(s)`, attr: 'data-m-tab="calendar"', kws: "appointments dentist doctor calendar schedule" },
               showJoint && { ico: "👥", title: "Household & Shared", sub: `${tbl("household_members").length} member(s) • Local or linked online`, attr: 'id="btn-more-joint"', kws: "household joint family shared linked accounts" },
           showJoint && { ico: "🔗", title: "Linked Online Accounts", sub: "Connect separate logins on this sync server", attr: 'id="btn-more-links"', kws: "linked online accounts partner server household" },
         ].filter(Boolean),

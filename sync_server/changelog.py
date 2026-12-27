@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.117",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.117 — Bundle Mobile PWA v8.2.114 (Appointments in Calendar)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.114 paired with Desktop v8.2.114 (Appointments routed into Calendar, Upkeep merged into Vehicles & Upkeep, and improved global search routing).",
+        ],
+    },
+    {
         "version": "6.0.116",
         "date": "2026-12-26",
         "channel": "release",
