@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "9.4.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v9.4.0 — Trends page: configurable changes over time across your modules + Mobile PWA v11.4.0",
+        "highlights": [
+            "Bundles Mobile PWA v11.4.0.",
+            "New Trends page (desktop sidebar, mobile More menu), off by default; turn it on in Settings. Pick which trends to watch from spending, income, steps, sleep, weight, water, mood, energy, workout minutes and effort, running miles and study time",
+            "Each card shows the total or average for 7 days, 30 days, 90 days, 1 year or all time, a trending up/down/steady arrow, and the change versus the period before; choose line, bars or a plain number",
+            "Only modules you have turned on appear; turning one off hides its trends and never deletes data. Your choices are saved in one setting (trends_config), with a small starter set to begin",
+            "Adds a read-only /api/trends/data endpoint that returns only dates and numbers (no notes or descriptions)",
+        ],
+    },
+    {
         "version": "9.3.0",
         "date": "2026-12-27",
         "channel": "release",

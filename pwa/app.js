@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "11.3.0";
+  const PWA_VERSION = "11.4.0";
   const LOCAL_SCHEMA_VERSION = 34;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -10966,6 +10966,7 @@
         quick_links: "Quick Links",
         bank_sync: "Bank Sync",
         smart_detectors: "Smart Detectors",
+        trends: "Trends",
         bug_reporter: "Bug Reporter",
       };
       return mMap[state.moreSub] || "More";
@@ -11101,6 +11102,7 @@
         </div>
         <div class="m-field"><label>5. v7.0 Features &amp; Modules</label>
           <div style="display:flex;flex-direction:column;gap:6px">
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="trendsOn" ${readPref("feature_trends_enabled", "0") === "1" ? "checked" : ""} /><span>📈 Trends page (changes over time)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="smartDet" ${readPref("exp_smart_detectors_enabled", "0") === "1" ? "checked" : ""} /><span>🛰️ Smart Detectors (bills, dupes, fees, meds)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="quickLinks" ${readPref("exp_quick_links_enabled", "0") === "1" ? "checked" : ""} /><span>🔗 Quick-Pay / Bank App Deep Links</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="autoLoan" ${readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "checked" : ""} /><span>🏦 Auto-Recognize Loan Payments</span></label>
@@ -11138,6 +11140,7 @@
       savePref("card_style", f.cardStyle.value);
       savePref("bg_pattern", f.bgPattern.value);
       savePref("exp_smart_detectors_enabled", f.smartDet.checked ? "1" : "0");
+      savePref("feature_trends_enabled", f.trendsOn.checked ? "1" : "0");
       savePref("exp_quick_links_enabled", f.quickLinks.checked ? "1" : "0");
       savePref("exp_auto_loan_payment_enabled", f.autoLoan.checked ? "1" : "0");
       savePref("feature_cycle_tracker_enabled", f.cycleTrk.checked ? "1" : "0");
@@ -18400,6 +18403,11 @@
             <span class="m-menu-main"><div class="m-menu-title">Smart Detectors &amp; Automations</div><div class="m-menu-sub">On-device recurring bills, duplicates, fees, credit, meds &amp; budget watchers</div></span>
             <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-smart-detectors" ${sdOn ? "checked" : ""} /></label>
           </div>
+          ${readPref("feature_trends_enabled", "0") === "1" ? `<button type="button" class="m-menu-row" data-more-sub="trends">
+            <span class="m-menu-ico">📈</span>
+            <span class="m-menu-main"><div class="m-menu-title">Trends</div><div class="m-menu-sub">See how spending, sleep, workouts and more are changing</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>` : ""}
           ${sdOn ? `<button type="button" class="m-menu-row" data-more-sub="smart_detectors">
             <span class="m-menu-ico">🔎</span>
             <span class="m-menu-main"><div class="m-menu-title">Open Smart Detectors</div><div class="m-menu-sub">Review detected bills, duplicates, fee alerts &amp; life watchers</div></span>
@@ -19709,6 +19717,22 @@
         </details>`;
     }
 
+    if (sub === "trends") {
+      setTimeout(() => {
+        const host = document.getElementById("m-trends-root");
+        if (!host || !window.LL_TRENDS) return;
+        const on = new Set(["wellness", "running", "school"].filter((k) => !isTabDisabled(k)));
+        window.LL_TRENDS.mount(host, {
+          getTables: () => ({ transactions: tbl("transactions"), wellness_daily: tbl("wellness_daily"), wellness_workouts: tbl("wellness_workouts"), runs: tbl("runs"), school_study_sessions: tbl("school_study_sessions") }),
+          modulesOn: () => on,
+          mode: () => readPref("mode", "basic"),
+          todayIso: () => todayISO(),
+          loadConfig: () => readJsonPref("trends_config", null),
+          saveConfig: (cfg) => savePref("trends_config", JSON.stringify(cfg)),
+        });
+      }, 0);
+      return `${backToSettings}<div class="m-card"><div class="m-card-title"><span>📈 Trends</span></div><div id="m-trends-root"></div></div>`;
+    }
     if (sub === "smart_detectors") {
       const txns = tbl("transactions").filter((t) => !t.is_transfer);
       const subs = tbl("subscriptions");
@@ -28927,7 +28951,7 @@
     } catch {}
   }
 
-  // ---- v9.3.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v9.4.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
