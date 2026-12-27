@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.13.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.13.0 — School Manager B1: one app or separate apps + Mobile PWA v8.15.0",
+        "highlights": [
+            "Bundles Mobile PWA v8.15.0.",
+            "New School layout setting: bundle School and Assignments into one app with a tab strip (default in Basic and Simple), or keep them as separate sidebar apps (default in Advanced and Analyst); switch any time with the link at the top of the School pages",
+            "Nothing is deleted when you switch layouts; it only changes how the same screens are arranged",
+        ],
+    },
+    {
         "version": "6.12.1",
         "date": "2026-12-27",
         "channel": "release",

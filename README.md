@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v6.12.1`)
+# LifeLedger Sync Server (`v6.13.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.12.1` *(bundles Mobile PWA `v8.14.1` at `/m/`)*  
+**Current Version:** `v6.13.0` *(bundles Mobile PWA `v8.15.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.12.1` (Current)** — release.py promote ALPHA Beta and promote Beta main fast-forward both repos, run the checks, then push (never force-pushes) Bundles Mobile PWA `v8.14.1`.
+- **`v6.13.0` (Current)** — New School layout setting: bundle School and Assignments into one app with a tab strip (default in Basic and Simple), or keep them as separate sidebar apps (default in Advanced and Analyst); switch any time with the link at the top of the School pages; Nothing is deleted when you switch layouts; it only changes how the same screens are arranged Bundles Mobile PWA `v8.15.0`.
+- **`v6.12.1`** — release.py promote ALPHA Beta and promote Beta main fast-forward both repos, run the checks, then push (never force-pushes) Bundles Mobile PWA `v8.14.1`.
 - **`v6.12.0`** — The iPhone Home Screen Widget sheet is now four numbered steps: install Scriptable, pick a look, copy the script, paste it and add the widget; Title, size and slot controls moved into a Customize section (open by default in Advanced and Analyst modes) Bundles Mobile PWA `v8.14.0`.
 - **`v6.11.0`** — Tapping one of your own Disc Golf rounds on mobile now shows all round data, not just the scorecard: course info with weather, wind and format, players with aces, birdies, bogeys and OB, the full scorecard with Out/In and +/-, highlights, score breakdown, score-to-par line, GPS map with shots and pins, and shot analytics by disc; Your private round notes stay in the sheet (never shared); Edit and Delete are unchanged; every mode sees all the data; Rounds that only have a total score still open fine, and very old score-only rounds keep the previous simple view Bundles Mobile PWA `v8.13.0`.
 - **`v6.10.0`** — New Settings tab 📱 iPhone & Automations on desktop with the same guided goals, one-step-at-a-time wizard, private link and automatic test as mobile; the Sync tab card now links to it; Guide and wizard content now lives in one shared file used by both desktop and the mobile app, so they can't drift apart; Desktop pull now files Health Shortcut data into Wellness (it used to become a note) and dates undated items by the local day they were sent; Wellness daily saves no longer blank the day's notes when a later update arrives without notes Bundles Mobile PWA `v8.12.0`.
