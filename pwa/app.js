@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "11.6.0";
+  const PWA_VERSION = "11.7.0";
   const LOCAL_SCHEMA_VERSION = 34;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -21061,10 +21061,12 @@
           ${!(MailCrypto && MailCrypto.isUnlocked()) ? `<div class="m-field"><label>Mail Master Passphrase (min 4 chars)</label><input class="m-input" type="password" name="master_passphrase" placeholder="Set or enter Mail Master Passphrase" autocomplete="off" /></div>` : ""}
           <label class="m-toggle-row" style="padding:2px 0;min-height:auto;font-size:12px"><input type="checkbox" class="m-row-check" name="remember_mail_key" id="m-ma-rem" /><span>Remember key on this phone (non-extractable local key)</span></label>
         </div>
+        ${existingAcc ? "" : `<div class="m-row-sub" style="background:var(--m-surface-2,rgba(128,128,128,.1));padding:8px 10px;border-radius:10px"><strong>Connect your mail in 3 steps:</strong> 1) type your email (we guess the provider), 2) paste an <em>app password</em> from your provider (not your normal password), 3) tap Add Account. Your password is saved encrypted and only goes to your own mail provider.</div>`}
         <div class="m-field"><label>Provider</label><select class="m-select" name="provider" id="m-ma-prov">${Object.entries(MAIL_PRESETS).map(([k, p]) => `<option value="${k}" ${a.provider === k ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
         <div class="m-field"><label>Label</label><input class="m-input" name="label" value="${esc(a.label || "")}" placeholder="Personal Gmail" required /></div>
         <div class="m-field"><label>Email Address</label><input class="m-input" type="email" name="email_address" value="${esc(a.email_address || "")}" placeholder="you@gmail.com" required /></div>
         <div class="m-field"><label>${existingAcc ? "App Password (leave blank to keep)" : "App Password"}</label><input class="m-input" type="password" name="app_password" ${existingAcc ? "" : "required"} autocomplete="off" placeholder="16-char App Password" /></div>
+        <details id="m-ma-details" ${a.imap_host && a.provider !== "custom" ? "" : "open"}><summary style="cursor:pointer;font-size:12.5px;font-weight:700;margin:4px 0 8px">Server settings ${a.imap_host && a.provider !== "custom" ? "(filled in automatically)" : "(from your provider's help page)"}</summary>
         <div class="m-grid-2">
           <div class="m-field"><label>IMAP Host</label><input class="m-input" name="imap_host" id="m-ma-ih" value="${esc(a.imap_host || "")}" required /></div>
           <div class="m-field"><label>IMAP Port</label><select class="m-select" name="imap_port" id="m-ma-ip"><option value="993" ${Number(a.imap_port) === 993 ? "selected" : ""}>993 (SSL)</option><option value="143" ${Number(a.imap_port) === 143 ? "selected" : ""}>143 (STARTTLS)</option></select></div>
@@ -21073,6 +21075,7 @@
           <div class="m-field"><label>SMTP Host</label><input class="m-input" name="smtp_host" id="m-ma-sh" value="${esc(a.smtp_host || "")}" required /></div>
           <div class="m-field"><label>SMTP Port</label><select class="m-select" name="smtp_port" id="m-ma-sp"><option value="465" ${Number(a.smtp_port) === 465 ? "selected" : ""}>465 (SSL)</option><option value="587" ${Number(a.smtp_port) === 587 ? "selected" : ""}>587 (STARTTLS)</option></select></div>
         </div>
+        </details>
         <div class="m-field"><label>Signature (optional)</label><input class="m-input" name="signature" value="${esc(a.signature || "")}" placeholder="Sent from LifeLedger" /></div>
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="m-ma-cancel">Cancel</button>
@@ -21090,8 +21093,18 @@
         if (pwWrap) pwWrap.classList.toggle("hidden", picked !== "passphrase");
       };
     });
+    const maEmail = maFormEl.querySelector('input[name="email_address"]');
+    if (maEmail && !existingAcc) {
+      const DOM = { "gmail.com": "gmail", "googlemail.com": "gmail", "icloud.com": "icloud", "me.com": "icloud", "mac.com": "icloud", "outlook.com": "outlook", "hotmail.com": "outlook", "live.com": "outlook", "msn.com": "outlook", "yahoo.com": "yahoo", "ymail.com": "yahoo", "fastmail.com": "fastmail", "zoho.com": "zoho", "gmx.com": "gmx", "gmx.net": "gmx" };
+      maEmail.addEventListener("blur", () => {
+        const key = DOM[String(maEmail.value.split("@")[1] || "").toLowerCase().trim()];
+        const sel = document.getElementById("m-ma-prov");
+        if (key && MAIL_PRESETS[key] && sel.value !== key) { sel.value = key; sel.onchange({ target: sel }); toast("Looks like " + MAIL_PRESETS[key].label + ". Server settings filled in."); }
+      });
+    }
     document.getElementById("m-ma-prov").onchange = (ev) => {
       const p = MAIL_PRESETS[ev.target.value];
+      const det = document.getElementById("m-ma-details"); if (det) det.open = !(p && p.imap_host);
       if (!p || !p.imap_host) return;
       document.getElementById("m-ma-ih").value = p.imap_host;
       document.getElementById("m-ma-ip").value = String(p.imap_port);
@@ -28951,7 +28964,7 @@
     } catch {}
   }
 
-  // ---- v9.6.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v9.7.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
