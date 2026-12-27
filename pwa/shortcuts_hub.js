@@ -31,6 +31,10 @@ window.MobileShortcutsHub = (function () {
         healthMsg: "",
         guideOpen: "health",
         err: "",
+        goal: "",
+        step: 0,
+        testMsg: "",
+        testOk: false,
       };
     }
     return state.shortcutsHub;
@@ -55,6 +59,15 @@ window.MobileShortcutsHub = (function () {
       sh.loading = false;
       rerender();
     }
+  }
+
+  // Inbox timestamps are UTC ISO strings; a 10 PM nightly run must land on the LOCAL day it was sent.
+  function _localDateFromIso(iso) {
+    const raw = String(iso || "").trim();
+    if (!raw) return "";
+    const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(raw) ? raw : raw.replace(" ", "T") + "Z");
+    if (Number.isNaN(d.getTime())) return "";
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
   function _todayStr() {
@@ -93,7 +106,7 @@ window.MobileShortcutsHub = (function () {
   function _applyItemToDb(item, upsertFn, tblFn) {
     const kind = String(item.kind || "generic").toLowerCase();
     const p = item.payload || {};
-    const dt = String(p.date || (p.timestamp ? String(p.timestamp).slice(0, 10) : "") || _todayStr()).slice(0, 10);
+    const dt = String(p.date || (p.timestamp ? String(p.timestamp).slice(0, 10) : "") || _localDateFromIso(item.created_at) || _todayStr()).slice(0, 10);
 
     if (kind === "transaction") {
       const rawAmt = Number(String(p.amount ?? 0).replace(/[^0-9.-]/g, ""));
@@ -888,6 +901,192 @@ window.MobileShortcutsHub = (function () {
     ];
   }
 
+
+  // ───────────────── Beginner wizard ─────────────────
+  // Generic iCloud "Get Shortcut" links go here (Phase 5). Keep them generic: no server URL, token or personal data.
+  const ICLOUD_LINKS = { health: "", apple_pay: "", meds: "", workout: "" };
+  const _ICLOUD_OK = /^https:\/\/www\.icloud\.com\/shortcuts\/[A-Za-z0-9]+$/;
+
+  const _GOALS = [
+    { id: "history", ico: "🍎", title: "Bring in my Health history", sub: "One-time file • no setup needed • about 2 min" },
+    { id: "health", ico: "🌙", title: "Send my steps every night", sub: "Free • about 5 min • then it runs by itself" },
+    { id: "apple_pay", ico: "💳", title: "Log Apple Pay purchases", sub: "Free • about 5 min" },
+    { id: "meds", ico: "💊", title: "Log meds with Siri", sub: "Free • about 3 min" },
+    { id: "workout", ico: "🏃", title: "Log my workouts", sub: "Free • about 5 min" },
+  ];
+  const _MORE_GOALS = [
+    { id: "balance", ico: "💵", title: "Update a card balance", sub: "One tap on your Home Screen" },
+    { id: "shift", ico: "🕒", title: "Clock in / out by location", sub: "Arrive / Leave automations" },
+    { id: "gig", ico: "🚗", title: "Gig driving quick-log", sub: "Pay, tips & miles" },
+    { id: "reminder", ico: "☑", title: "Siri reminder or note", sub: "Say it, it lands in LifeLedger" },
+    { id: "hae", ico: "📲", title: "Use the Health Auto Export app", sub: "No Shortcut building needed" },
+  ];
+  const _KIND = { health: "health", apple_pay: "transaction", meds: "medication", workout: "workout", balance: "balance", shift: "shift", gig: "gig", reminder: "reminder", hae: "health" };
+  const _SHORTCUT_NAME = { health: "Send Health to LifeLedger", apple_pay: "Log Apple Pay to LifeLedger", meds: "Log Meds", workout: "Send Workout to LifeLedger" };
+
+  const _LINK_NOTE = "This private link lets your iPhone <strong>send</strong> data to LifeLedger. It can't read anything, and you can switch it off any time under <em>Private links</em> below.";
+  const _post = (kind, name, fields, chips, extra) => ({ t: "Add “Get Contents of URL”", p: [
+    "Add the action <strong>Get Contents of URL</strong>. Tap the URL box and <strong>paste your private link</strong> (copy it from step 1).",
+    "Tap the small arrow <strong>›</strong> to show more: set <strong>Method = POST</strong> and <strong>Request Body = JSON</strong>.",
+    fields,
+  ].concat(extra ? [extra] : []), chips });
+
+  function _wizard(goal, state) {
+    const g = _GOALS.concat(_MORE_GOALS).find((x) => x.id === goal);
+    if (!g) return null;
+    const kind = _KIND[goal] || "";
+    const sc = _SHORTCUT_NAME[goal] || g.title;
+    const link = { type: "link", t: "Create your private link", p: [_LINK_NOTE] };
+    const test = { type: "test", t: "Test it" };
+    if (goal === "history") {
+      return { g, kind: "", steps: [
+        { t: "Export from the Health app", p: ["Open the <strong>Health</strong> app → tap your <strong>profile picture</strong> (top right) → scroll down → <strong>Export All Health Data</strong> → <strong>Save to Files</strong>."] },
+        { t: "Unzip it in Files", p: ["Open the <strong>Files</strong> app and tap <strong>export.zip</strong> once. iPhone unzips it into a folder called <code>apple_health_export</code>."] },
+        { type: "file", t: "Pick export.xml", p: ["Tap the button and choose <code>export.xml</code> from that folder. Everything stays on your phone; big files can take a few minutes, so keep the screen on."] },
+      ] };
+    }
+    const icl = ICLOUD_LINKS[goal];
+    const auto = {
+      health: { t: "Make it automatic", p: ["In Shortcuts open the <strong>Automation</strong> tab → <strong>＋</strong> → <strong>Time of Day</strong> → pick <strong>10:00 PM</strong>, <strong>Daily</strong> → <strong>Run Immediately</strong> → choose “" + sc + "”.", "Want sleep, weight or heart rate too? Open <em>All guides</em> at the bottom."] },
+      apple_pay: { t: "Done!", p: ["Now every tap-to-pay with those cards is logged for you. Check the Money tab after your next purchase."] },
+      meds: { t: "Use it with Siri", p: ["Say “Hey Siri, " + sc + "”, or assign it to your Action Button or Back Tap."] },
+      workout: { t: "Make it automatic", p: ["Shortcuts → <strong>Automation</strong> → <strong>＋</strong> → <strong>Workout</strong> → <strong>Ends</strong> → <strong>Run Immediately</strong> → choose “" + sc + "”."] },
+    }[goal];
+    if (icl && _ICLOUD_OK.test(icl)) {
+      return { g, kind, steps: [link, { type: "get", t: "Get the ready-made Shortcut", url: icl, p: ["Tap the button, then <strong>Add Shortcut</strong>. When it asks for your link, <strong>paste the private link from step 1</strong>."] }, test].concat(auto ? [auto] : []) };
+    }
+    const dflt = (guideId) => {
+      const gd = _guides("").find((x) => x.id === guideId);
+      const lines = ((gd && gd.steps) || []).filter((x) => !/header|X-Shortcut-Token/i.test(x)).map((x) => x.replace(/the Endpoint URL below/gi, "your private link").replace(/Endpoint URL below/gi, "your private link"));
+      return { t: "Build the Shortcut", p: lines.concat(["Paste <strong>your private link</strong> as the URL (from step 1). No header needed. Set <strong>Method = POST</strong> and <strong>Request Body = JSON</strong>."]) };
+    };
+    const byGoal = {
+      health: [
+        { t: "Make a new Shortcut", p: ["Open the <strong>Shortcuts</strong> app → tap <strong>＋</strong> → name it <strong>" + sc + "</strong>."] },
+        { t: "Read today's steps", p: ["Add <strong>Find Health Samples</strong>: Type = <strong>Steps</strong>, Start Date = <strong>Today</strong>.", "Then add <strong>Calculate Statistics</strong> and choose <strong>Sum</strong>."] },
+        _post("health", sc, "Tap <strong>Add new field</strong> → <strong>Number</strong>. Name it <code>steps</code> and, for the value, tap the <strong>Statistics</strong> result.", ["steps"], "No date or header needed. LifeLedger dates it for you."),
+        test, auto,
+      ],
+      apple_pay: [
+        { t: "Start an automation", p: ["Shortcuts → <strong>Automation</strong> tab → <strong>＋</strong> → <strong>Transaction</strong>. Pick your cards, choose <strong>Run Immediately</strong>, then <strong>Next</strong> → <strong>New Blank Automation</strong>."] },
+        _post("transaction", sc, "Add fields: <code>merchant</code> = <em>Shortcut Input → Merchant</em>, <code>amount</code> = <em>Shortcut Input → Amount</em>, <code>card</code> = the exact name of your account in LifeLedger (for example Apple Card).", ["merchant", "amount", "card"]),
+        test, auto,
+      ],
+      meds: [
+        { t: "Make a new Shortcut", p: ["Open <strong>Shortcuts</strong> → <strong>＋</strong> → name it <strong>" + sc + "</strong>."] },
+        _post("medication", sc, "Add a <strong>Text</strong> field named <code>name</code> with the medication's name (for example Morning Meds).", ["name"]),
+        test, auto,
+      ],
+      workout: [
+        { t: "Make a new Shortcut", p: ["Open <strong>Shortcuts</strong> → <strong>＋</strong> → name it <strong>" + sc + "</strong>.", "Add <strong>Find Workouts</strong> (Sort by Start Date, Latest First, Limit 1)."] },
+        _post("workout", sc, "Add fields: <code>type</code> (Text, e.g. Running), <code>duration_min</code> (Number) and optionally <code>distance_mi</code> and <code>calories</code>, using the workout's details.", ["type", "duration_min", "distance_mi", "calories"]),
+        test, auto,
+      ],
+    };
+    const base = byGoal[goal] || [dflt(goal), test];
+    return { g, kind, steps: [link].concat(base).filter(Boolean) };
+  }
+
+  function _chips(list) {
+    return (list && list.length) ? `<div class="m-wiz-chips">${list.map((c) => `<button type="button" class="m-chip" data-m-sc-copy="${esc(c)}">${esc(c)} ⧉</button>`).join("")}<span class="m-muted" style="font-size:11px">tap to copy the exact name</span></div>` : "";
+  }
+
+  function _stepBody(st, sh, signedIn, w) {
+    const paras = (st.p || []).map((x) => `<p class="m-wiz-p">${x}</p>`).join("");
+    if (st.type === "link") {
+      const kind = w.kind;
+      const url = sh.lastCreatedToken ? `${_origin()}/sync/v1/ingest/${kind}?token=${encodeURIComponent(sh.lastCreatedToken)}` : "";
+      if (!signedIn) return `${paras}<div class="m-pill amber" style="white-space:normal">Sign in to your sync server first (Settings → Account, Sync &amp; Security) to get a private link.</div>`;
+      return `${paras}${url ? `
+        <div class="m-wiz-link"><code>${esc(url)}</code></div>
+        <button type="button" class="m-btn primary" style="width:100%" data-m-sc-copy="${esc(url)}">📋 Copy my private link</button>
+        <div class="m-muted" style="font-size:11px;margin-top:6px">Shown once for your safety. Keep this page open while you build the Shortcut.</div>`
+        : `<button type="button" class="m-btn primary" style="width:100%" id="btn-m-wiz-link">🔗 Create my private link</button>
+           ${sh.tokens.length ? `<div class="m-muted" style="font-size:11px;margin-top:6px">You already have ${sh.tokens.length} link${sh.tokens.length === 1 ? "" : "s"}, but for safety a link can only be shown once at creation. Creating a new one doesn't affect the old.</div>` : ""}`}`;
+    }
+    if (st.type === "get") {
+      return `${paras}<a class="m-btn primary" style="display:block;text-align:center;text-decoration:none" href="${esc(st.url)}" target="_blank" rel="noopener">⬇ Get Shortcut</a>`;
+    }
+    if (st.type === "test") {
+      return `<p class="m-wiz-p">Run your Shortcut once: open it in the Shortcuts app and tap <strong>▶</strong>. We'll watch for it here.</p>
+        <div class="m-pill ${sh.testOk ? "green" : "neutral"}" style="white-space:normal;text-align:left;padding:8px 10px;margin-bottom:8px">${esc(sh.testMsg || "Waiting for your Shortcut… (checks automatically)")}</div>
+        ${sh.lastPullMsg && sh.testOk ? `<div class="m-muted" style="font-size:11.5px;margin-bottom:8px">${esc(sh.lastPullMsg)}</div>` : ""}
+        <div class="m-btn-row"><button type="button" class="m-btn sm" id="btn-m-wiz-check">↻ Check now</button>${w.kind ? `<button type="button" class="m-btn sm" id="btn-m-wiz-sample">Send a sample instead</button>` : ""}</div>
+        <div class="m-muted" style="font-size:11px;margin-top:6px">No Shortcut yet? “Send a sample” only checks that your private link works.</div>`;
+    }
+    if (st.type === "file") return `${paras}${W_FILE_PLACEHOLDER}`;
+    return `${paras}${_chips(st.chips)}`;
+  }
+  const W_FILE_PLACEHOLDER = "@@FILE@@";
+
+  function _goalCard(g) {
+    return `<button type="button" class="m-wiz-goal" data-m-wiz-goal="${esc(g.id)}"><span class="m-wiz-goal-ico">${g.ico}</span><span class="m-wiz-goal-txt"><strong>${esc(g.title)}</strong><small>${esc(g.sub)}</small></span><span class="m-menu-chev">›</span></button>`;
+  }
+
+  function _describe(it) {
+    const p = (it && it.payload) || {};
+    const k = String((it && it.kind) || "");
+    if (k === "health") return p.steps != null ? `${Number(p.steps).toLocaleString()} steps` : "a health entry";
+    if (k === "transaction") return `${p.merchant || "a purchase"}${p.amount != null ? ` ($${Number(p.amount).toFixed(2)})` : ""}`;
+    if (k === "medication") return String(p.name || "a medication log");
+    if (k === "workout") return String(p.type || p.title || "a workout");
+    return `a ${k || "new"} item`;
+  }
+  const _isTest = (it) => /LifeLedger test/i.test(String(((it && it.payload) || {}).notes || ((it && it.payload) || {}).merchant || ""));
+
+  function _stopPoll(sh) { if (sh._pt) { clearInterval(sh._pt); sh._pt = null; } }
+
+  async function _checkInbox(ctx, manual) {
+    const { state, api, rerender } = ctx;
+    const sh = ensureStore(state);
+    const w = _wizard(sh.goal, state);
+    if (!w || !w.kind || !state.auth || !state.auth.token) return;
+    try {
+      const r = await api("/sync/v1/shortcuts/inbox");
+      const all = (r && r.items) || [];
+      sh.inboxCount = all.length;
+      const mine = all.filter((i) => String(i.kind || "").toLowerCase() === w.kind);
+      const real = mine.filter((i) => !_isTest(i));
+      if (real.length) {
+        sh.testOk = true; sh.testMsg = `✓ We got it: ${_describe(real[real.length - 1])}`; _stopPoll(sh);
+        await pullAndImport(state, api, ctx.upsert, ctx.tbl, ctx.saveLocal, ctx.toast, rerender);
+      } else if (mine.length) {
+        sh.testOk = true; sh.testMsg = "✓ Your link works! The sample arrived. Tap Pull now above to import it."; _stopPoll(sh); rerender();
+      } else if (manual) {
+        sh.testMsg = "Nothing yet. Run your Shortcut once (▶), then check again."; rerender();
+      }
+    } catch (e) {
+      if (manual) { sh.testMsg = (e && e.message) || "Couldn't check the inbox."; rerender(); }
+    }
+  }
+
+  // Auto-watch the inbox while the Test step is on screen.
+  function _syncPoll(ctx) {
+    const { state } = ctx;
+    const sh = ensureStore(state);
+    const w = sh.goal ? _wizard(sh.goal, state) : null;
+    const st = w && w.steps[sh.step];
+    if (!(st && st.type === "test" && w.kind)) { _stopPoll(sh); return; }
+    if (sh._pt) return;
+    let ticks = 0;
+    sh._pt = setInterval(() => {
+      const cur = ensureStore(state);
+      if (state.moreSub !== "shortcuts" || ++ticks > 40) { _stopPoll(cur); return; }
+      _checkInbox(ctx, false);
+    }, 4000);
+    _checkInbox(ctx, false);
+  }
+
+  function _statusCard(sh, signedIn) {
+    const hasTok = sh.tokens.length > 0 || Boolean(sh.lastCreatedToken);
+    if (!signedIn) return `<div class="m-card"><div class="m-card-title"><span>⚡ iPhone Shortcuts</span><span class="m-pill neutral">Not connected</span></div>
+      <div class="m-row-sub">Shortcuts send data from your iPhone to your own LifeLedger server, so you need to be signed in. The one-time Health history import below works without signing in.</div></div>`;
+    return `<div class="m-card"><div class="m-card-title"><span>⚡ iPhone Shortcuts</span><span class="m-pill ${hasTok ? "green" : "amber"}">${hasTok ? "Private link ready ✓" : "Not set up yet"}</span></div>
+      <div class="m-row-sub">${sh.inboxCount > 0 ? `<strong>${sh.inboxCount} item${sh.inboxCount === 1 ? "" : "s"} waiting</strong> from your iPhone, ready to import.` : (hasTok ? "Nothing waiting. New data from your Shortcuts shows up here." : "Pick a goal below. We'll walk you through it one step at a time.")}</div>
+      ${sh.lastPullMsg ? `<div class="m-pill green" style="white-space:normal;text-align:left;padding:7px 10px">${esc(sh.lastPullMsg)}</div>` : ""}
+      <div class="m-btn-row">${sh.inboxCount > 0 ? `<button type="button" class="m-btn primary sm" id="btn-m-sc-pull">⬇ Pull now (${sh.inboxCount})</button>` : ""}<button type="button" class="m-btn sm" id="btn-m-sc-refresh">↻ Refresh</button>${sh.inboxCount > 0 ? `<button type="button" class="m-btn danger sm" id="btn-m-sc-clear">Clear</button>` : ""}</div></div>`;
+  }
+
   function render(state) {
     const sh = ensureStore(state);
     const signedIn = Boolean(state.auth && state.auth.token);
@@ -898,51 +1097,44 @@ window.MobileShortcutsHub = (function () {
     const guides = _guides(sh.lastCreatedToken);
     const openG = guides.find((g) => g.id === sh.guideOpen) || guides[0];
     const hasTok = sh.tokens.length > 0 || Boolean(sh.lastCreatedToken);
-
+    const isAdv = state.mode === "advanced" || state.mode === "analyst";
+    const w = sh.goal ? _wizard(sh.goal, state) : null;
+    let main = "";
+    if (w) {
+      const n = w.steps.length;
+      const i = Math.max(0, Math.min(n - 1, sh.step));
+      const st = w.steps[i];
+      const body = _stepBody(st, sh, signedIn, w).replace("@@FILE@@", `
+        <div id="m-health-xml-status" class="m-pill ${sh.healthTone === "err" ? "red" : (sh.healthTone === "ok" ? "green" : "blue")}" style="white-space:normal;text-align:left;padding:7px 10px;margin-bottom:8px;${sh.healthMsg ? "" : "display:none"}">${esc(sh.healthMsg || "")}</div>
+        <div id="m-health-xml-prog-wrap" style="display:${sh.importing ? "" : "none"};height:7px;border-radius:999px;background:rgba(128,128,128,0.2);overflow:hidden;margin-bottom:8px"><div id="m-health-xml-bar" style="height:100%;width:0%;background:var(--green,#00c805);transition:width 0.14s linear"></div></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:relative">
+          <label for="inp-m-health-xml" class="m-btn primary" id="btn-m-health-xml-pick" style="display:inline-flex;align-items:center;cursor:pointer;${sh.importing ? "opacity:.5;pointer-events:none" : ""}">${sh.importing ? "Importing…" : "📂 Choose export.xml"}</label>
+          <input type="file" id="inp-m-health-xml" accept=".xml,text/xml,application/xml" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" ${sh.importing ? "disabled" : ""} />
+        </div>`);
+      main = `<div class="m-card m-wiz">
+        <div class="m-wiz-top"><button type="button" class="m-btn sm" data-m-wiz="exit">‹ All goals</button><span class="m-muted" style="font-size:12px">${esc(w.g.title)} • Step ${i + 1} of ${n}</span></div>
+        <div class="m-wiz-bar"><i style="width:${Math.round(((i + 1) / n) * 100)}%"></i></div>
+        <div class="m-wiz-title">${i + 1}. ${esc(st.t || "")}</div>
+        ${body}
+        <div class="m-btn-row" style="margin-top:12px">
+          ${i > 0 ? `<button type="button" class="m-btn" data-m-wiz="back">‹ Back</button>` : ""}
+          <button type="button" class="m-btn primary" data-m-wiz="${i >= n - 1 ? "exit" : "next"}" style="flex:1">${i >= n - 1 ? "Done ✓" : "Next ›"}</button>
+        </div></div>`;
+    } else {
+      main = `<div class="m-card"><div class="m-card-title"><span>What do you want to do?</span></div>
+        <div class="m-wiz-goals">${_GOALS.map(_goalCard).join("")}</div>
+        <details class="m-wiz-more"><summary>More automations</summary><div class="m-wiz-goals" style="margin-top:6px">${_MORE_GOALS.map(_goalCard).join("")}</div></details></div>`;
+    }
     return `
-      <div class="m-card" style="border-left:4px solid var(--green)">
-        <div class="m-card-title"><span>🍎 Apple Health Sync — Pick One Method</span><span class="m-pill green">Private E2EE</span></div>
-        <div class="m-row-sub" style="margin-bottom:8px">Apple doesn't let web apps read Apple Health directly, so pick whichever setup feels easiest:</div>
-        <div style="display:flex;flex-direction:column;gap:7px;font-size:12px">
-          <div style="padding:8px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border-subtle)">
-            <strong>1. One-Time History Import</strong> <span class="m-pill green" style="font-size:9.5px">Easiest • 2 min</span>
-            <div class="m-muted" style="font-size:11.5px;margin-top:2px">Export <code>export.xml</code> from the iPhone Health app and pick it below. No tokens or Shortcuts needed.</div>
-          </div>
-          <div style="padding:8px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border-subtle)">
-            <strong>2. Free Nightly Auto-Sync (Apple Shortcuts)</strong> <span class="m-pill blue" style="font-size:9.5px">Free • 5 min</span>
-            <div class="m-muted" style="font-size:11.5px;margin-top:2px">Create a token → build one Shortcut → run nightly at 10 PM. Data is deleted from the server right after you pull it.</div>
-          </div>
-          <div style="padding:8px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border-subtle)">
-            <strong>3. Health Auto Export App</strong> <span class="m-pill neutral" style="font-size:9.5px">Hands-Free</span>
-            <div class="m-muted" style="font-size:11.5px;margin-top:2px">App Store app that skips manual Shortcut building — just paste your URL and token header.</div>
-          </div>
-        </div>
-      </div>
-
-      ${signedIn ? `
+      ${_statusCard(sh, signedIn)}
+      ${main}
+      <details class="m-card m-details-card" ${isAdv ? "open" : ""}>
+        <summary><span>🔧 Private links &amp; full technical reference</span><span class="m-pill neutral">${isAdv ? "Advanced" : "Tap to open ▾"}</span></summary>
+        <div class="m-details-body" style="display:flex;flex-direction:column;gap:10px">
+          ${signedIn ? `
         <div class="m-card">
-          <div class="m-card-title"><span>✅ Setup Checklist</span><span class="m-pill ${hasTok ? "green" : "amber"}">${hasTok ? "Step 1 Done" : "Start Here"}</span></div>
-          <div style="display:flex;flex-direction:column;gap:5px;font-size:12px">
-            <div>${hasTok ? "✓" : "1️⃣"} <strong>Create an ingest-only token</strong> (cannot read your data — write-only).</div>
-            <div>2️⃣ <strong>Send health data</strong> using the Apple Health guide below (or tap Test with a new token).</div>
-            <div>3️⃣ <strong>Tap Pull &amp; Encrypt</strong> here or on Desktop to save locally &amp; delete from server.</div>
-          </div>
-        </div>
-
-        <div class="m-card">
-          <div class="m-card-title"><span>📥 Step 3: Pull Queued Data</span><span class="m-pill ${sh.inboxCount > 0 ? "amber" : "green"}">${sh.inboxCount} waiting</span></div>
-          <div class="m-row-sub">Anything your iPhone Shortcut sends sits here briefly until you pull it into your encrypted vault and purge the server copy.</div>
-          ${sh.lastPullMsg ? `<div class="m-pill green" style="white-space:normal;text-align:left;padding:7px 10px">${esc(sh.lastPullMsg)}</div>` : ""}
-          <div class="m-btn-row">
-            <button type="button" class="m-btn primary sm" id="btn-m-sc-pull">⬇ Pull &amp; Encrypt (${sh.inboxCount})</button>
-            <button type="button" class="m-btn sm" id="btn-m-sc-refresh">↻ Refresh</button>
-            ${sh.inboxCount > 0 ? `<button type="button" class="m-btn danger sm" id="btn-m-sc-clear">Clear</button>` : ""}
-          </div>
-        </div>
-
-        <div class="m-card">
-          <div class="m-card-title"><span>🔑 Step 1: Shortcut Token (${sh.tokens.length})</span><button type="button" class="m-btn primary sm" id="btn-m-sc-new-tok">＋ New Token</button></div>
-          <div class="m-row-sub">One token works for ALL your Shortcuts (Health, Workouts, Apple Pay, Siri Meds).</div>
+          <div class="m-card-title"><span>🔑 Private links (${sh.tokens.length})</span><button type="button" class="m-btn primary sm" id="btn-m-sc-new-tok">＋ New Token</button></div>
+          <div class="m-row-sub">Each private link is a token. One works for all your Shortcuts. Revoke one to switch it off.</div>
           ${sh.err ? `<div class="m-pill red">${esc(sh.err)}</div>` : ""}
           ${sh.lastCreatedToken ? `
             <div style="background:rgba(0,200,5,0.08);border:1px solid rgba(0,200,5,0.35);border-radius:10px;padding:10px;margin:8px 0">
@@ -962,32 +1154,9 @@ window.MobileShortcutsHub = (function () {
             </div>
           `).join("") || `<div class="m-row-sub">No tokens yet — tap <strong>＋ New Token</strong> above to get started.</div>`}
         </div>
-      ` : `
-        <div class="m-card"><div class="m-row-sub">Sign in to your sync server to generate a Shortcut token for automatic syncing. (The offline <strong>export.xml</strong> importer right below works without signing in!)</div></div>
-      `}
-
+      ` : ""}
       <div class="m-card">
-        <div class="m-card-title"><span>📂 Option 1: One-Time Apple Health Import</span><span class="m-pill green">100% On-Device</span></div>
-        <ol style="margin:4px 0 8px 18px;padding:0;font-size:12px;line-height:1.5">
-          <li>Open the <strong>Health</strong> app on your iPhone.</li>
-          <li>Tap your <strong>profile picture</strong> (top right) → scroll down → <strong>Export All Health Data</strong>.</li>
-          <li>Tap <strong>Save to Files</strong> to save <code>export.zip</code>.</li>
-          <li>Open the <strong>Files</strong> app → tap <code>export.zip</code> once to unzip it (creates an <code>apple_health_export</code> folder).</li>
-          <li>Tap the button below and select <code>export.xml</code> inside that folder.</li>
-        </ol>
-        <div class="m-muted" style="font-size:11px;margin-bottom:8px">Streams 4 MB at a time with a live top progress bar, speed, ETA &amp; Cancel button — works even on 1–2+ GB iPhone exports (keep screen awake &amp; ensure the file is downloaded locally, not still in iCloud Drive). Imports the last 180 days of Steps, Sleep, Weight, Active Energy, Resting HR, Water + recent Workouts.</div>
-        <div id="m-health-xml-status" class="m-pill ${sh.healthTone === "err" ? "red" : (sh.healthTone === "ok" ? "green" : "blue")}" style="white-space:normal;text-align:left;padding:7px 10px;margin-bottom:8px;${sh.healthMsg ? "" : "display:none"}">${esc(sh.healthMsg || "")}</div>
-        <div id="m-health-xml-prog-wrap" style="display:${sh.importing ? "" : "none"};height:7px;border-radius:999px;background:rgba(128,128,128,0.2);overflow:hidden;margin-bottom:8px">
-          <div id="m-health-xml-bar" style="height:100%;width:0%;background:var(--green,#00c805);transition:width 0.14s linear"></div>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:relative">
-          <label for="inp-m-health-xml" class="m-btn primary sm" id="btn-m-health-xml-pick" style="display:inline-flex;align-items:center;cursor:pointer;${sh.importing ? "opacity:.5;pointer-events:none" : ""}">${sh.importing ? "Importing…" : "📂 Choose export.xml"}</label>
-          <input type="file" id="inp-m-health-xml" accept=".xml,text/xml,application/xml" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" ${sh.importing ? "disabled" : ""} />
-        </div>
-      </div>
-
-      <div class="m-card">
-        <div class="m-card-title"><span>📖 Step 2: Setup Guides (Pick an Automation)</span></div>
+        <div class="m-card-title"><span>📖 All guides (classic step-by-step with header + JSON)</span></div>
         <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:6px">
           ${guides.map((g) => `<button type="button" class="m-chip ${openG.id === g.id ? "active" : ""}" data-m-sc-guide="${esc(g.id)}" style="white-space:nowrap">${esc(g.title.split(" ").slice(0, 2).join(" "))}</button>`).join("")}
         </div>
@@ -1023,6 +1192,9 @@ window.MobileShortcutsHub = (function () {
         </div>
       </div>
 
+
+        </div>
+      </details>
       <details class="m-card m-details-card">
         <summary><span>❓ Troubleshooting &amp; FAQ</span><span class="m-pill neutral">Tap to open ▾</span></summary>
         <div class="m-details-body" style="font-size:12px;line-height:1.5;display:flex;flex-direction:column;gap:6px">
@@ -1033,16 +1205,49 @@ window.MobileShortcutsHub = (function () {
         </div>
       </details>
 
+
       <div class="m-card">
         <div class="m-card-title"><span>ℹ️ What's Still Native-Only on iPhone?</span></div>
         <div class="m-row-sub">Direct background HealthKit access without Shortcuts, system-wide Password AutoFill, screen-off GPS run recording, native Lock Screen widgets &amp; Apple Watch apps require a compiled Swift/Xcode app ($99/yr Apple Developer account). Everything else works right here!</div>
       </div>
+
     `;
   }
 
   function handleClick(target, ctx) {
     const { state, api, upsert, tbl, saveLocal, toast, rerender } = ctx;
     const sh = ensureStore(state);
+    // ── Wizard ──
+    const goalBtn = target.closest("[data-m-wiz-goal]");
+    if (goalBtn) { sh.goal = goalBtn.dataset.mWizGoal; sh.step = 0; sh.testMsg = ""; sh.testOk = false; rerender(); _syncPoll(ctx); return true; }
+    const wizBtn = target.closest("[data-m-wiz]");
+    if (wizBtn) {
+      const act = wizBtn.dataset.mWiz;
+      const w = sh.goal ? _wizard(sh.goal, state) : null;
+      if (act === "exit" || !w) { sh.goal = ""; sh.step = 0; sh.testMsg = ""; sh.testOk = false; }
+      else if (act === "next") { sh.step = Math.min(w.steps.length - 1, sh.step + 1); }
+      else if (act === "back") { sh.step = Math.max(0, sh.step - 1); }
+      rerender(); _syncPoll(ctx); window.scrollTo(0, 0);
+      return true;
+    }
+    if (target.closest("#btn-m-wiz-link")) {
+      api("/sync/v1/shortcuts/tokens", { method: "POST", body: JSON.stringify({ label: "iPhone Shortcuts" }) })
+        .then((r) => { sh.lastCreatedToken = r.token || ""; sh.tokens = r.tokens || sh.tokens; toast("Private link created ✓"); rerender(); })
+        .catch((e) => toast((e && e.message) || "Couldn't create the link.", true));
+      return true;
+    }
+    if (target.closest("#btn-m-wiz-check")) { _checkInbox(ctx, true); return true; }
+    if (target.closest("#btn-m-wiz-sample")) {
+      const w = sh.goal ? _wizard(sh.goal, state) : null;
+      if (!w || !w.kind) return true;
+      if (!sh.lastCreatedToken) { toast("Create your private link first (step 1).", true); return true; }
+      const note = "LifeLedger test — safe to delete";
+      const sample = { health: { steps: 100, notes: note }, transaction: { merchant: "LifeLedger test", amount: 0.01, type: "expense", notes: note }, medication: { name: "Test", notes: note }, workout: { type: "Walking", duration_min: 1, notes: note } }[w.kind] || { notes: note };
+      fetch(`${_origin()}/sync/v1/ingest/${w.kind}?token=${encodeURIComponent(sh.lastCreatedToken)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sample) })
+        .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return _checkInbox(ctx, true); })
+        .catch((e) => toast(`Test failed: ${(e && e.message) || "check your connection"}`, true));
+      return true;
+    }
     if (target.closest("#btn-m-sc-refresh")) { refresh(state, api, rerender); return true; }
     if (target.closest("#btn-m-sc-pull")) { pullAndImport(state, api, upsert, tbl, saveLocal, toast, rerender); return true; }
     if (target.closest("#btn-m-sc-clear")) {

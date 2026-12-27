@@ -4,6 +4,21 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.9.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.9.0 — Overhaul phase 2: step-by-step iPhone Shortcuts setup + Mobile PWA v8.11.0",
+        "highlights": [
+            "Bundles Mobile PWA v8.11.0.",
+            "Mobile Settings → iPhone Shortcuts & Apple Health is now a guided wizard: pick a goal (Health history, nightly steps, Apple Pay, meds with Siri, workouts, and more), then follow one short step at a time with a progress bar",
+            "One private link replaces the token header and the date step: create it with a tap, copy it once, paste it into the Shortcut's URL; the link can only add data, never read it",
+            "Built-in Test step watches for your Shortcut's data, confirms it ('We got it: 8,420 steps') and imports it automatically; a sample button checks the link without building a Shortcut",
+            "Shortcut data without a date is filed under the local day it was sent (mobile and desktop pull), not the day it was pulled or the UTC day",
+            "Status card at the top shows setup and waiting items; the old token list, classic guides and FAQ moved under a technical reference that opens by default in Advanced and Analyst modes",
+            "Optional ready-made iCloud Shortcut slots are in place and stay hidden until generic links are added",
+        ],
+    },
+    {
         "version": "6.8.0",
         "date": "2026-12-27",
         "channel": "release",

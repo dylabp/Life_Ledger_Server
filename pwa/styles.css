@@ -2628,7 +2628,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v6.8.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v6.9.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -4568,3 +4568,20 @@ html .dg-live-menu { flex-wrap: wrap; }
 .m-more-settings-app .txt strong { font-size: 16px; }
 .m-more-settings-app .txt small { font-size: 12px; opacity: 0.7; line-height: 1.35; }
 .m-more-settings-app .chev { font-size: 22px; opacity: 0.5; }
+
+/* Shortcuts beginner wizard */
+.m-wiz-goals { display: flex; flex-direction: column; gap: 8px; }
+.m-wiz-goal { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; border-radius: 14px; border: 1px solid var(--border-subtle, rgba(255,255,255,0.1)); background: var(--surface-2, rgba(255,255,255,0.05)); color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.m-wiz-goal-ico { font-size: 22px; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 12px; background: var(--surface, rgba(255,255,255,0.06)); flex-shrink: 0; }
+.m-wiz-goal-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.m-wiz-goal-txt strong { font-size: 14.5px; }
+.m-wiz-goal-txt small { font-size: 11.5px; opacity: 0.7; }
+.m-wiz-more { margin-top: 10px; }
+.m-wiz-more summary { cursor: pointer; font-size: 12.5px; font-weight: 700; opacity: 0.8; padding: 6px 2px; }
+.m-wiz-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.m-wiz-bar { height: 6px; border-radius: 99px; background: rgba(128,128,128,0.22); overflow: hidden; margin: 8px 0 12px; }
+.m-wiz-bar i { display: block; height: 100%; background: var(--green, #00c805); border-radius: 99px; transition: width 0.2s ease; }
+.m-wiz-title { font-size: 16px; font-weight: 800; margin-bottom: 6px; }
+.m-wiz-p { font-size: 13px; line-height: 1.55; margin: 0 0 8px; }
+.m-wiz-link { padding: 8px 10px; border-radius: 10px; background: rgba(128,128,128,0.14); margin-bottom: 8px; word-break: break-all; font-size: 11px; }
+.m-wiz-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
