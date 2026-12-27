@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "8.0.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v8.0.0 — School Manager B4: degree planner (schema 33) + Mobile PWA v10.0.0",
+        "highlights": [
+            "Bundles Mobile PWA v10.0.0.",
+            "New Degree tab in School on desktop and mobile: group your degree requirements (math, physics, electives...), add the courses in each, and see credits done, in progress and left",
+            "Prerequisite warnings when a class is planned before (or without) its prerequisite, plus a plan-by-term view",
+            "Paste-in CSV import and a one-tap sample engineering plan to try it",
+            "Schema 33 adds two tables (requirements and plan courses); included in backups, sync and Lockdown",
+        ],
+    },
+    {
         "version": "7.1.0",
         "date": "2026-12-27",
         "channel": "release",

@@ -10,8 +10,8 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "9.1.0";
-  const LOCAL_SCHEMA_VERSION = 32;
+  const PWA_VERSION = "10.0.0";
+  const LOCAL_SCHEMA_VERSION = 33;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -24537,6 +24537,57 @@
     renderSwz();
   }
 
+  // ---- Degree planner (mobile) ----
+  function openMobileDegreeReqSheet(ex = null) {
+    openSheet(`<h3>${ex ? "Edit Requirement" : "Add Requirement Group"}</h3>
+      <div class="m-field"><label>Name</label><input class="m-input" id="mdr-name" value="${esc(ex ? ex.name : "")}" placeholder="Math core, Electives…" /></div>
+      <div class="m-field"><label>Credits needed (0 = total of its courses)</label><input class="m-input" type="number" step="0.5" id="mdr-cr" value="${esc(ex ? ex.credits_needed : 0)}" /></div>
+      <div class="m-btn-row" style="margin-top:8px">${ex ? `<button type="button" class="m-btn danger sm" id="mdr-del">Delete</button>` : `<button type="button" class="m-btn sm" id="mdr-cancel">Cancel</button>`}<button type="button" class="m-btn primary sm" id="mdr-save">Save</button></div>`, { skipAutoMode: true });
+    const cn = document.getElementById("mdr-cancel"); if (cn) cn.onclick = closeSheet;
+    const dl = document.getElementById("mdr-del");
+    if (dl) dl.onclick = async () => { if (!confirm("Delete this group and its courses?")) return; state.snapshot.tables.school_requirements = tbl("school_requirements").filter((x) => String(x.id) !== String(ex.id)); state.snapshot.tables.school_req_courses = tbl("school_req_courses").filter((x) => String(x.requirement_id) !== String(ex.id)); closeSheet(); await commitLocalEdit("Requirement removed"); };
+    document.getElementById("mdr-save").onclick = async () => {
+      const name = (document.getElementById("mdr-name").value || "").trim(); if (!name) return toast("Enter a name.", true);
+      const rec = { name: name.slice(0, 80), credits_needed: Math.max(0, Number(document.getElementById("mdr-cr").value) || 0) };
+      const arr = ensureTable("school_requirements");
+      if (ex) { const i = arr.findIndex((x) => String(x.id) === String(ex.id)); if (i >= 0) arr[i] = { ...arr[i], ...rec }; }
+      else arr.push({ id: nextId(arr), sort_order: arr.length, ...rec, is_demo: 0, created_at: new Date().toISOString() });
+      closeSheet(); await commitLocalEdit("Requirement saved");
+    };
+  }
+  function openMobileDegreeCourseSheet(reqId, ex = null) {
+    const c = ex || {};
+    openSheet(`<h3>${ex ? "Edit Course" : "Add Course to Plan"}</h3>
+      <div class="m-grid-2" style="gap:6px"><div class="m-field"><label>Code</label><input class="m-input" id="mdc-code" value="${esc(c.code || "")}" placeholder="MATH 1220" /></div><div class="m-field"><label>Credits</label><input class="m-input" type="number" step="0.5" id="mdc-cr" value="${esc(c.credits ?? 3)}" /></div></div>
+      <div class="m-field"><label>Name</label><input class="m-input" id="mdc-name" value="${esc(c.name || "")}" /></div>
+      <div class="m-field"><label>Prerequisites (codes, comma separated)</label><input class="m-input" id="mdc-pre" value="${esc(c.prereq_codes || "")}" /></div>
+      <div class="m-grid-2" style="gap:6px"><div class="m-field"><label>Planned term</label><input class="m-input" id="mdc-term" value="${esc(c.planned_term || "")}" placeholder="Fall 2026" /></div>
+      <div class="m-field"><label>Status</label><select class="m-select" id="mdc-st">${["planned", "taking", "done"].map((s) => `<option value="${s}" ${(c.status || "planned") === s ? "selected" : ""}>${s}</option>`).join("")}</select></div></div>
+      <div class="m-btn-row" style="margin-top:8px">${ex ? `<button type="button" class="m-btn danger sm" id="mdc-del">Delete</button>` : `<button type="button" class="m-btn sm" id="mdc-cancel">Cancel</button>`}<button type="button" class="m-btn primary sm" id="mdc-save">Save</button></div>`, { skipAutoMode: true });
+    const cn = document.getElementById("mdc-cancel"); if (cn) cn.onclick = closeSheet;
+    const dl = document.getElementById("mdc-del");
+    if (dl) dl.onclick = async () => { state.snapshot.tables.school_req_courses = tbl("school_req_courses").filter((x) => String(x.id) !== String(ex.id)); closeSheet(); await commitLocalEdit("Course removed from plan"); };
+    document.getElementById("mdc-save").onclick = async () => {
+      const name = (document.getElementById("mdc-name").value || "").trim(); if (!name) return toast("Enter a course name.", true);
+      const rec = { code: (document.getElementById("mdc-code").value || "").trim().toUpperCase().slice(0, 20), name: name.slice(0, 100), credits: Math.max(0, Number(document.getElementById("mdc-cr").value) || 3),
+        prereq_codes: (document.getElementById("mdc-pre").value || "").trim().toUpperCase().slice(0, 100), planned_term: (document.getElementById("mdc-term").value || "").trim().slice(0, 20), status: document.getElementById("mdc-st").value };
+      const arr = ensureTable("school_req_courses");
+      if (ex) { const i = arr.findIndex((x) => String(x.id) === String(ex.id)); if (i >= 0) arr[i] = { ...arr[i], ...rec }; }
+      else arr.push({ id: nextId(arr), requirement_id: reqId, course_id: null, ...rec, is_demo: 0, created_at: new Date().toISOString() });
+      closeSheet(); await commitLocalEdit("Course saved");
+    };
+  }
+  async function mobileDegreeSample() {
+    const D = window.LL_DEGREE, reqs = ensureTable("school_requirements"), cs = ensureTable("school_req_courses");
+    const rows = D.SAMPLE_CSV.trim().split("\n").slice(1).map((l) => l.split(","));
+    rows.forEach(([rq, code, name, cr, pre, term, status]) => {
+      let r = reqs.find((x) => x.name === rq);
+      if (!r) { r = { id: nextId(reqs), name: rq, credits_needed: 0, sort_order: reqs.length, is_demo: 0, created_at: new Date().toISOString() }; reqs.push(r); }
+      cs.push({ id: nextId(cs), requirement_id: r.id, code, name, credits: Number(cr) || 3, prereq_codes: pre || "", planned_term: term || "", status: status || "planned", course_id: null, is_demo: 0, created_at: new Date().toISOString() });
+    });
+    reqs.forEach((r) => { if (!Number(r.credits_needed)) r.credits_needed = cs.filter((c) => c.requirement_id === r.id).reduce((a, c) => a + (Number(c.credits) || 0), 0); });
+    await commitLocalEdit("Sample degree plan added");
+  }
   // ---- School grades (mobile) ----
   function openMobileGradeCategorySheet(courseId, ex = null) {
     const c = ex || {};
@@ -24718,6 +24769,7 @@
       <button type="button" class="m-chip ${sub === "schedule" ? "active" : ""}" data-msch-sub="schedule">🗓 Schedule</button>
       <button type="button" class="m-chip ${sub === "classes" ? "active" : ""}" data-msch-sub="classes">📚 Classes (${classes.length})</button>
       <button type="button" class="m-chip ${sub === "grades" ? "active" : ""}" data-msch-sub="grades">📈 Grades</button>
+      <button type="button" class="m-chip ${sub === "degree" ? "active" : ""}" data-msch-sub="degree">🎯 Degree</button>
       <button type="button" class="m-chip ${sub === "assignments" ? "active" : ""}" data-msch-sub="assignments">📝 Homework</button>
       <button type="button" class="m-chip ${sub === "terms" ? "active" : ""}" data-msch-sub="terms">🎓 Terms (${sems.length})</button>
     </div>`;
@@ -24739,6 +24791,27 @@
           }).join("")}
         </div>
         ${onlineCls.length ? `<div class="m-card"><div class="m-card-title"><span>🌐 Online / Async (${onlineCls.length})</span></div>${onlineCls.map(classRow).join("")}</div>` : ""}`;
+    }
+    if (sub === "degree") {
+      const D = window.LL_DEGREE;
+      if (!D) return `${chipBar}<div class="m-card"><div class="m-muted">Degree tools are still loading. Reload the app.</div></div>`;
+      const reqs = tbl("school_requirements"), dcs = tbl("school_req_courses");
+      if (!reqs.length) return `${chipBar}<div class="m-card"><div class="m-card-title"><span>🎯 Plan your degree</span></div><div class="m-muted" style="font-size:12.5px;line-height:1.5">List the groups of courses your degree needs (math, physics, electives…), add the courses in each, and see how many credits you have left. You'll get a warning if a class is planned before its prerequisite.</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button type="button" class="m-btn primary sm" data-mdeg-addreq>+ Requirement group</button><button type="button" class="m-btn sm" data-mdeg-sample>Try a sample plan</button></div></div>`;
+      const pr = D.progress(reqs, dcs), warns = D.prereqWarnings(dcs), plan = D.planByTerm(dcs);
+      const bar = (pct) => `<div style="height:6px;border-radius:99px;background:rgba(128,128,128,.25);overflow:hidden;margin:6px 0"><i style="display:block;height:100%;width:${pct.toFixed(0)}%;background:var(--green,#00c805)"></i></div>`;
+      const st = (s) => s === "done" ? "✓ done" : s === "taking" ? "◐ taking" : "planned";
+      return `${chipBar}<div class="m-card"><div class="m-card-title"><span>🎯 Degree progress</span><span style="font-weight:800">${pr.pct.toFixed(0)}%</span></div>${bar(pr.pct)}<div class="m-muted" style="font-size:12px">${pr.done} done • ${pr.taking} in progress • ${pr.left} credits left (of ${pr.need})</div>
+        <div style="margin-top:8px"><button type="button" class="m-btn sm" data-mdeg-addreq>+ Requirement</button></div></div>
+        ${warns.length ? `<div class="m-card"><div class="m-card-title"><span>⚠ Check your order</span></div>${warns.slice(0, 6).map((w) => `<div style="font-size:12.5px;padding:3px 0">${esc(w.why)}</div>`).join("")}</div>` : ""}
+        ${reqs.map((r) => {
+          const p = pr.rows.find((x) => String(x.id) === String(r.id)) || { pct: 0, done: 0, need: 0 };
+          const cs = dcs.filter((c) => String(c.requirement_id) === String(r.id));
+          return `<div class="m-card"><div class="m-card-title" data-mdeg-editreq="${r.id}" style="cursor:pointer"><span>${esc(r.name)}</span><span class="m-muted" style="font-size:12px">${p.done}/${p.need} cr</span></div>${bar(p.pct)}
+            ${cs.map((c) => `<div class="m-row" data-mdeg-editcourse="${c.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc((c.code ? c.code + " " : "") + c.name)}</div><div class="m-row-sub">${c.credits} cr${c.planned_term ? " • " + esc(c.planned_term) : ""}${c.prereq_codes ? " • needs " + esc(c.prereq_codes) : ""}</div></div><span class="m-muted">${st(c.status)}</span></div>`).join("")}
+            <button type="button" class="m-btn sm" style="margin-top:6px" data-mdeg-addcourse="${r.id}">+ Course</button></div>`;
+        }).join("")}
+        <div class="m-card"><div class="m-card-title"><span>🗓 Plan by term</span></div>${plan.map((t) => `<div style="padding:6px 0;border-top:1px solid var(--border-subtle)"><strong style="font-size:12.5px">${esc(t.term)}</strong> <span class="m-muted" style="font-size:12px">${t.credits} cr</span><div style="font-size:12px;margin-top:2px">${t.courses.map((c) => esc(c.code || c.name)).join(", ")}</div></div>`).join("")}</div>`;
     }
     if (sub === "grades") {
       const G = window.LL_GRADES;
@@ -26210,6 +26283,14 @@
       if (target.closest("#btn-msch-add-crs")) { openMobileEditCourseSheet(null); return; }
       const schSubBtn = target.closest("[data-msch-sub]");
       if (schSubBtn) { state.schoolSub = schSubBtn.dataset.mschSub || "overview"; render(); return; }
+      if (target.closest("[data-mdeg-addreq]")) { openMobileDegreeReqSheet(); return; }
+      if (target.closest("[data-mdeg-sample]")) { mobileDegreeSample(); return; }
+      const mdAddC = target.closest("[data-mdeg-addcourse]");
+      if (mdAddC) { openMobileDegreeCourseSheet(Number(mdAddC.dataset.mdegAddcourse)); return; }
+      const mdEditC = target.closest("[data-mdeg-editcourse]");
+      if (mdEditC) { const c = tbl("school_req_courses").find((x) => String(x.id) === mdEditC.dataset.mdegEditcourse); if (c) openMobileDegreeCourseSheet(c.requirement_id, c); return; }
+      const mdEditR = target.closest("[data-mdeg-editreq]");
+      if (mdEditR) { const r = tbl("school_requirements").find((x) => String(x.id) === mdEditR.dataset.mdegEditreq); if (r) openMobileDegreeReqSheet(r); return; }
       const mgAddCat = target.closest("[data-mgr-addcat]");
       if (mgAddCat) { openMobileGradeCategorySheet(Number(mgAddCat.dataset.mgrAddcat)); return; }
       const mgCatEdit = target.closest("[data-mgr-cat-edit]");
@@ -28761,7 +28842,7 @@
     } catch {}
   }
 
-  // ---- v7.1.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v8.0.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
