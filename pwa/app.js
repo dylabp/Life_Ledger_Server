@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.105";
+  const PWA_VERSION = "8.2.106";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -21907,52 +21907,176 @@
   }
 
   const M_HOME_OV_CATALOG = [
-    ["net_worth", "Net Worth", "money"],
-    ["cash", "Cash", "money"],
-    ["debt", "Debt", "bills"],
-    ["checkin", "Check-In", "checkin"],
-    ["run_week", "Run (7d)", "run_log"],
-    ["dg_rounds", "Disc Golf", "dg_rounds"],
-    ["tasks_due", "Reminders", "tasks"],
-    ["sync", "Sync", "more"],
+    ["net_worth", "Net Worth", "money", "◈", "Finance", "#00c805"],
+    ["cash", "Liquid Cash", "money", "💵", "Finance", "#10b981"],
+    ["investments", "Investments", "invest", "📈", "Finance", "#3b82f6"],
+    ["debt", "Total Debt", "bills", "💳", "Finance", "#ef4444"],
+    ["accounts", "Accounts", "money", "🏦", "Finance", "#06b6d4"],
+    ["bills_7d", "Bills (7d)", "bills", "↻", "Finance", "#8b5cf6"],
+    ["goals_progress", "Goals", "goals", "🎯", "Finance", "#ec4899"],
+    ["clock_date", "Clock & Date", "today", "🕒", "Daily", "#f59e0b"],
+    ["checkin", "Check-In", "checkin", "✓", "Daily", "#10b981"],
+    ["tasks_due", "Reminders", "tasks", "☑", "Daily", "#0a84ff"],
+    ["routines_today", "Routines", "routines", "🔁", "Daily", "#22c55e"],
+    ["shopping_open", "Shopping", "shopping", "🛒", "Daily", "#eab308"],
+    ["custom_note", "Focus Note", "today", "📌", "Daily", "#a855f7"],
+    ["run_week", "Run (7d)", "run_log", "🏃", "Health & Sports", "#fc4c02"],
+    ["run_month", "Run (Month)", "run_log", "📅", "Health & Sports", "#f97316"],
+    ["dg_rounds", "Disc Golf", "dg_rounds", "🥏", "Health & Sports", "#84cc16"],
+    ["meds_due", "Meds Today", "meds", "💊", "Health & Sports", "#f43f5e"],
+    ["wellness_steps", "Steps / Sleep", "wellness", "♥", "Health & Sports", "#ec4899"],
+    ["spark_ytd", "Gig YTD", "work", "⚡", "Work & System", "#f59e0b"],
+    ["school_due", "Homework", "school", "📝", "Work & System", "#6366f1"],
+    ["sync", "Sync", "more", "☁", "Work & System", "#0ea5e9"],
   ];
+  const M_HOME_OV_PRESETS = {
+    balanced: { label: "Balanced", fields: ["clock_date", "net_worth", "cash", "checkin", "tasks_due", "sync"], layout: "cards", style: "solid", cols: "3" },
+    finance: { label: "Finance", fields: ["net_worth", "cash", "investments", "debt", "bills_7d", "goals_progress"], layout: "cards", style: "accent", cols: "3" },
+    fitness: { label: "Sports", fields: ["clock_date", "run_week", "run_month", "dg_rounds", "meds_due", "wellness_steps"], layout: "large", style: "glass", cols: "2" },
+    minimal: { label: "Minimal", fields: ["clock_date", "net_worth", "cash"], layout: "pills", style: "minimal", cols: "3" },
+    scroll: { label: "Swipe Bar", fields: ["clock_date", "net_worth", "cash", "debt", "checkin", "tasks_due", "run_week", "dg_rounds"], layout: "scroll", style: "glass", cols: "3" },
+  };
   function isMobileHomeOvEnabled() {
     return readPref("home_overview_enabled", "1") !== "0";
   }
   function getMobileHomeOvFields() {
     const arr = readJsonPref("home_overview_fields", null);
     if (Array.isArray(arr) && arr.length) return arr.map(String);
-    return ["net_worth", "cash", "debt"];
+    return ["clock_date", "net_worth", "cash", "checkin", "tasks_due", "sync"];
+  }
+  function getMobileHomeOvCfg() {
+    const raw = readJsonPref("home_overview_cfg", null) || {};
+    return {
+      layout: ["cards", "pills", "scroll", "large"].includes(raw.layout) ? raw.layout : "cards",
+      style: ["solid", "glass", "minimal", "accent"].includes(raw.style) ? raw.style : "solid",
+      cols: ["2", "3"].includes(String(raw.cols)) ? String(raw.cols) : "3",
+      show_icons: raw.show_icons !== false,
+      show_subs: raw.show_subs !== false,
+      show_bars: raw.show_bars !== false,
+      pinned_note: String(raw.pinned_note || "").trim(),
+    };
   }
   function openMobileHomeOvSheet() {
-    const on = isMobileHomeOvEnabled();
-    const active = new Set(getMobileHomeOvFields());
-    openSheet(`
-      <h3>⚙ Home Overview</h3>
-      <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-ov-on" ${on ? "checked" : ""} /><span>Show Overview cards at top of Home</span></label>
-      <div class="m-muted" style="font-size:12px">Choose which stats to show:</div>
-      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px">
-        ${M_HOME_OV_CATALOG.map(([id, lbl]) => `
-          <label class="m-toggle-row" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;font-size:12.5px">
-            <input type="checkbox" class="m-row-check" data-m-ov-field="${id}" ${active.has(id) ? "checked" : ""} />
-            <span>${esc(lbl)}</span>
-          </label>`).join("")}
-      </div>
-      <div class="m-btn-row">
-        <button type="button" class="m-btn sm" id="btn-m-ov-cancel">Cancel</button>
-        <button type="button" class="m-btn primary sm" id="btn-m-ov-save">Save</button>
-      </div>
-    `);
-    document.getElementById("btn-m-ov-cancel").onclick = closeSheet;
-    document.getElementById("btn-m-ov-save").onclick = () => {
-      const en = document.getElementById("chk-m-ov-on").checked;
-      const fields = [...document.querySelectorAll("[data-m-ov-field]")].filter((c) => c.checked).map((c) => c.dataset.mOvField);
-      savePref("home_overview_enabled", en ? "1" : "0");
-      saveJsonPref("home_overview_fields", fields.length ? fields : ["net_worth", "cash", "debt"]);
-      closeSheet();
-      toast(en ? "Home Overview updated!" : "Home Overview hidden.");
-      render();
+    let draftOn = isMobileHomeOvEnabled();
+    let draftFields = [...getMobileHomeOvFields()].filter((id) => M_HOME_OV_CATALOG.some((x) => x[0] === id));
+    let draftCfg = getMobileHomeOvCfg();
+    let searchQ = "";
+    const categories = Array.from(new Set(M_HOME_OV_CATALOG.map((x) => x[4])));
+    const renderOvSheet = () => {
+      const activeSet = new Set(draftFields);
+      const qLow = searchQ.toLowerCase();
+      const filtered = qLow ? M_HOME_OV_CATALOG.filter((x) => x[1].toLowerCase().includes(qLow) || x[4].toLowerCase().includes(qLow)) : M_HOME_OV_CATALOG;
+      openSheet(`
+        <h3>⚙ Home Overlay &amp; Widgets</h3>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="chk-m-ov-on" ${draftOn ? "checked" : ""} /><span>Show top overlay &amp; widgets (${draftFields.length} active)</span></label>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;margin:4px 0">
+          ${Object.entries(M_HOME_OV_PRESETS).map(([pk, pv]) => `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-mov-preset="${esc(pk)}">${esc(pv.label)}</button>`).join("")}
+        </div>
+        <div class="m-grid-3" style="gap:6px;margin:4px 0">
+          <div class="m-field"><label>Layout</label><select class="m-select" id="mov-layout"><option value="cards" ${draftCfg.layout === "cards" ? "selected" : ""}>Cards</option><option value="large" ${draftCfg.layout === "large" ? "selected" : ""}>Large</option><option value="pills" ${draftCfg.layout === "pills" ? "selected" : ""}>Pills</option><option value="scroll" ${draftCfg.layout === "scroll" ? "selected" : ""}>Scroll</option></select></div>
+          <div class="m-field"><label>Style</label><select class="m-select" id="mov-style"><option value="solid" ${draftCfg.style === "solid" ? "selected" : ""}>Solid</option><option value="glass" ${draftCfg.style === "glass" ? "selected" : ""}>Glass</option><option value="accent" ${draftCfg.style === "accent" ? "selected" : ""}>Accent</option><option value="minimal" ${draftCfg.style === "minimal" ? "selected" : ""}>Minimal</option></select></div>
+          <div class="m-field"><label>Cols</label><select class="m-select" id="mov-cols"><option value="2" ${draftCfg.cols === "2" ? "selected" : ""}>2</option><option value="3" ${draftCfg.cols === "3" ? "selected" : ""}>3</option></select></div>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;margin:2px 0">
+          <label style="display:flex;align-items:center;gap:5px"><input type="checkbox" class="m-row-check" id="mov-icons" ${draftCfg.show_icons ? "checked" : ""} />Icons</label>
+          <label style="display:flex;align-items:center;gap:5px"><input type="checkbox" class="m-row-check" id="mov-subs" ${draftCfg.show_subs ? "checked" : ""} />Subtitles</label>
+          <label style="display:flex;align-items:center;gap:5px"><input type="checkbox" class="m-row-check" id="mov-bars" ${draftCfg.show_bars ? "checked" : ""} />Bars</label>
+        </div>
+        <div class="m-field"><label>Pinned Note / Banner (opt)</label><input class="m-input" id="mov-note" value="${esc(draftCfg.pinned_note || "")}" maxlength="120" placeholder="Daily focus or reminder…" /></div>
+        ${draftFields.length ? `<div class="m-muted" style="font-size:10.5px;font-weight:700;text-transform:uppercase">Order (${draftFields.length})</div>
+        <div style="max-height:16dvh;overflow-y:auto;display:flex;flex-direction:column;gap:4px">
+          ${draftFields.map((fid, idx) => {
+            const it = M_HOME_OV_CATALOG.find((x) => x[0] === fid);
+            if (!it) return "";
+            return `<div style="display:flex;justify-content:space-between;align-items:center;background:var(--surface-2);border-radius:8px;padding:5px 8px;font-size:12px">
+              <span>${esc(it[3])} <strong>${esc(it[1])}</strong></span>
+              <span style="display:flex;gap:4px">
+                <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 6px" data-mov-up="${idx}" ${idx === 0 ? "disabled" : ""}>↑</button>
+                <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 6px" data-mov-dn="${idx}" ${idx === draftFields.length - 1 ? "disabled" : ""}>↓</button>
+                <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 6px;color:#f87171" data-mov-rm="${esc(fid)}">×</button>
+              </span>
+            </div>`;
+          }).join("")}
+        </div>` : ""}
+        <input class="m-input" id="mov-search" value="${esc(searchQ)}" placeholder="Search all ${M_HOME_OV_CATALOG.length} widgets…" />
+        <div style="max-height:22dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+          ${categories.map((grp) => {
+            const items = filtered.filter((x) => x[4] === grp);
+            if (!items.length) return "";
+            return `<div>
+              <div class="m-muted" style="font-size:10px;font-weight:700;text-transform:uppercase;margin-bottom:3px">${esc(grp)}</div>
+              <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px">
+                ${items.map(([id, lbl, _tab, ico]) => `
+                  <label class="m-toggle-row" style="background:var(--surface-2);border-radius:9px;padding:6px 8px;font-size:12px;border:1px solid ${activeSet.has(id) ? "#00c805" : "transparent"}">
+                    <input type="checkbox" class="m-row-check" data-m-ov-field="${id}" ${activeSet.has(id) ? "checked" : ""} />
+                    <span>${esc(ico)} ${esc(lbl)}</span>
+                  </label>`).join("")}
+              </div>
+            </div>`;
+          }).join("")}
+        </div>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn sm" id="btn-m-ov-cancel">Cancel</button>
+          <button type="button" class="m-btn primary sm" id="btn-m-ov-save">Save Overlay</button>
+        </div>
+      `);
+      document.getElementById("chk-m-ov-on").onchange = (e) => { draftOn = e.target.checked; };
+      document.getElementById("mov-layout").onchange = (e) => { draftCfg.layout = e.target.value; };
+      document.getElementById("mov-style").onchange = (e) => { draftCfg.style = e.target.value; };
+      document.getElementById("mov-cols").onchange = (e) => { draftCfg.cols = e.target.value; };
+      document.getElementById("mov-icons").onchange = (e) => { draftCfg.show_icons = e.target.checked; };
+      document.getElementById("mov-subs").onchange = (e) => { draftCfg.show_subs = e.target.checked; };
+      document.getElementById("mov-bars").onchange = (e) => { draftCfg.show_bars = e.target.checked; };
+      document.getElementById("mov-note").oninput = (e) => { draftCfg.pinned_note = e.target.value; };
+      const sq = document.getElementById("mov-search");
+      sq.oninput = () => {
+        searchQ = sq.value;
+        renderOvSheet();
+        const s2 = document.getElementById("mov-search");
+        if (s2) { s2.focus(); try { s2.setSelectionRange(s2.value.length, s2.value.length); } catch {} }
+      };
+      document.querySelectorAll("[data-mov-preset]").forEach((b) => {
+        b.onclick = () => {
+          const pv = M_HOME_OV_PRESETS[b.dataset.movPreset];
+          if (!pv) return;
+          draftOn = true; draftFields = [...pv.fields]; draftCfg.layout = pv.layout; draftCfg.style = pv.style; draftCfg.cols = pv.cols;
+          renderOvSheet();
+        };
+      });
+      document.querySelectorAll("[data-m-ov-field]").forEach((cb) => {
+        cb.onchange = () => {
+          const id = cb.dataset.mOvField;
+          if (cb.checked) { if (!draftFields.includes(id)) draftFields.push(id); }
+          else draftFields = draftFields.filter((x) => x !== id);
+          renderOvSheet();
+        };
+      });
+      document.querySelectorAll("[data-mov-up]").forEach((b) => {
+        b.onclick = () => {
+          const i = Number(b.dataset.movUp);
+          if (i > 0) { const t = draftFields[i - 1]; draftFields[i - 1] = draftFields[i]; draftFields[i] = t; renderOvSheet(); }
+        };
+      });
+      document.querySelectorAll("[data-mov-dn]").forEach((b) => {
+        b.onclick = () => {
+          const i = Number(b.dataset.movDn);
+          if (i < draftFields.length - 1) { const t = draftFields[i + 1]; draftFields[i + 1] = draftFields[i]; draftFields[i] = t; renderOvSheet(); }
+        };
+      });
+      document.querySelectorAll("[data-mov-rm]").forEach((b) => {
+        b.onclick = () => { draftFields = draftFields.filter((x) => x !== b.dataset.movRm); renderOvSheet(); };
+      });
+      document.getElementById("btn-m-ov-cancel").onclick = closeSheet;
+      document.getElementById("btn-m-ov-save").onclick = () => {
+        savePref("home_overview_enabled", draftOn ? "1" : "0");
+        saveJsonPref("home_overview_fields", draftFields.length ? draftFields : ["clock_date", "net_worth", "cash"]);
+        saveJsonPref("home_overview_cfg", { ...draftCfg, pinned_note: String(draftCfg.pinned_note || "").trim() });
+        closeSheet();
+        toast(draftOn ? "Home Overlay & widgets saved!" : "Home Overlay hidden.");
+        render();
+      };
     };
+    renderOvSheet();
   }
 
   function renderHomeHubTab() {
@@ -21965,23 +22089,63 @@
     const visDefs = allDefs.filter((x) => !x.hidden);
     const showOv = isMobileHomeOvEnabled();
     const ovFields = getMobileHomeOvFields();
+    const ovCfg = getMobileHomeOvCfg();
     const todayStr = todayISO();
+    const nowDt = new Date();
+    const timeStr = nowDt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const dateSub = nowDt.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
     const ciDone = tbl("daily_checkins").some((r) => String(r.date || r.checkin_date || "").slice(0, 10) === todayStr);
     const d7 = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+    const moS = todayStr.slice(0, 7) + "-01";
+    const yrS = todayStr.slice(0, 4) + "-01-01";
+    const plus7 = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
     const runMi = tbl("runs").filter((r) => String(r.date || r.run_date || "").slice(0, 10) >= d7).reduce((a, r) => a + Number(r.distance_mi || r.distance || 0), 0);
+    const runMo = tbl("runs").filter((r) => String(r.date || r.run_date || "").slice(0, 10) >= moS).reduce((a, r) => a + Number(r.distance_mi || r.distance || 0), 0);
     const dgCnt = tbl("disc_golf_rounds").length;
-    const taskOpen = tbl("reminders").filter((r) => !Number(r.done || r.completed || 0)).length;
+    const remOpen = tbl("reminders").filter((r) => !Number(r.is_completed || r.done || r.completed || 0));
+    const remOver = remOpen.filter((r) => r.due_date && String(r.due_date).slice(0, 10) < todayStr).length;
+    const invTot = Number(net.invest || 0);
+    const bills7 = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.next_due_date && s.next_due_date >= todayStr && s.next_due_date <= plus7);
+    const bills7Tot = bills7.reduce((a, s) => a + Math.abs(Number(s.amount || 0)), 0);
+    const goalsArr = tbl("goals");
+    const goalCur = goalsArr.reduce((a, g) => a + Number(g.current_amount || 0), 0);
+    const goalTgt = goalsArr.reduce((a, g) => a + Number(g.target_amount || 0), 0);
+    const goalPct = goalTgt > 0 ? Math.min(100, Math.round((goalCur / goalTgt) * 100)) : 0;
+    const rtTot = tbl("routines").filter((r) => r.is_active !== 0).length;
+    const rtDone = new Set(tbl("routine_logs").filter((l) => String(l.log_date || "").slice(0, 10) === todayStr && l.status === "completed").map((l) => String(l.routine_id))).size;
+    const rtPct = rtTot > 0 ? Math.min(100, Math.round((rtDone / rtTot) * 100)) : 0;
+    const shopCnt = tbl("shopping_items").filter((i) => !Number(i.is_checked || 0)).length;
+    const medTot = tbl("medications").filter((m) => m.is_active !== 0).length;
+    const medDone = new Set(tbl("medication_logs").filter((l) => String(l.log_date || "").slice(0, 10) === todayStr && l.status === "taken").map((l) => String(l.med_id))).size;
+    const medPct = medTot > 0 ? Math.min(100, Math.round((medDone / medTot) * 100)) : 0;
+    const wellLatest = [...tbl("wellness_daily")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0] || null;
+    const sparkYtd = tbl("spark_entries").filter((e) => String(e.week_start || e.week_end || "") >= yrS).reduce((a, e) => a + Number(e.base_pay || 0) + Number(e.tips || 0) + Number(e.incentives || 0), 0);
+    const hwOpen = tbl("assignments").filter((a) => !["done", "completed", "submitted", "graded"].includes(String(a.status || "todo").toLowerCase())).length;
     const ovVals = {
-      net_worth: [money(net.netWorth), net.netWorth >= 0 ? "" : "m-neg"],
-      cash: [money(net.cash), "m-pos"],
-      debt: [money(net.debt), net.debt > 0 ? "m-neg" : ""],
-      checkin: [ciDone ? "✓ Done" : "Pending", ciDone ? "m-pos" : ""],
-      run_week: [`${runMi.toFixed(1)} mi`, ""],
-      dg_rounds: [`${dgCnt} rds`, ""],
-      tasks_due: [`${taskOpen} open`, ""],
-      sync: [state.localRev ? `r${state.localRev}` : "Local", ""],
+      net_worth: [money(net.netWorth), net.netWorth >= 0 ? "" : "m-neg", `Inv ${money(invTot)}`, null],
+      cash: [money(net.cash), "m-pos", "Checking & Savings", null],
+      investments: [money(invTot), invTot >= 0 ? "m-pos" : "m-neg", "Brokerage & IRA", null],
+      debt: [money(net.debt), net.debt > 0 ? "m-neg" : "", net.debt > 0 ? "Active balance" : "Debt free!", null],
+      accounts: [String((net.accounts || []).length), "", "Active accounts", null],
+      bills_7d: [money(bills7Tot), bills7.length > 0 ? "m-neg" : "", `${bills7.length} due in 7d`, null],
+      goals_progress: [goalTgt > 0 ? `${goalPct}%` : `${goalsArr.length} goals`, goalPct >= 100 ? "m-pos" : "", goalTgt > 0 ? `${money(goalCur)} / ${money(goalTgt)}` : "No target", goalTgt > 0 ? goalPct : null],
+      clock_date: [timeStr, "", dateSub, null],
+      checkin: [ciDone ? "✓ Done" : "Pending", ciDone ? "m-pos" : "", ciDone ? "Logged today" : "Tap to log", null],
+      tasks_due: [`${remOpen.length} open`, remOver > 0 ? "m-neg" : "", remOver > 0 ? `${remOver} overdue` : "All caught up", null],
+      routines_today: [rtTot > 0 ? `${rtDone}/${rtTot}` : "—", rtTot > 0 && rtDone >= rtTot ? "m-pos" : "", rtTot > 0 ? `${rtPct}% today` : "No active", rtTot > 0 ? rtPct : null],
+      shopping_open: [String(shopCnt), "", "Items left", null],
+      custom_note: [ovCfg.pinned_note || "Set note…", "", "Pinned focus", null],
+      run_week: [`${runMi.toFixed(1)} mi`, "", "Last 7 days", null],
+      run_month: [`${runMo.toFixed(1)} mi`, "", "This month", null],
+      dg_rounds: [`${dgCnt} rds`, "", "Total logged", null],
+      meds_due: [medTot > 0 ? `${medDone}/${medTot}` : "—", medTot > 0 && medDone >= medTot ? "m-pos" : "", medTot > 0 ? `${medPct}% taken` : "No active", medTot > 0 ? medPct : null],
+      wellness_steps: [wellLatest && wellLatest.steps != null ? Number(wellLatest.steps).toLocaleString() : "—", "", wellLatest && wellLatest.sleep_hours != null ? `Sleep ${wellLatest.sleep_hours}h` : "Steps snapshot", null],
+      spark_ytd: [money(sparkYtd), sparkYtd > 0 ? "m-pos" : "", "Year to date", null],
+      school_due: [`${hwOpen} due`, hwOpen > 0 ? "" : "m-pos", "Assignments", null],
+      sync: [state.localRev ? `r${state.localRev}` : "Local", "", state.auth && state.auth.token ? "Cloud active" : "Offline", null],
     };
     const activeOv = ovFields.map((id) => M_HOME_OV_CATALOG.find((x) => x[0] === id)).filter(Boolean);
+    const showBannerNoteM = Boolean(showOv && ovCfg.pinned_note && !ovFields.includes("custom_note"));
     const renderTile = (d) => {
       const attr = d.kind === "tab" ? `data-m-tab="${esc(d.target)}"`
         : d.kind === "more" ? `data-m-jump-more="${esc(d.target)}"`
@@ -22032,12 +22196,16 @@
           <button type="button" class="m-btn primary sm" id="btn-m-hub-done">✓ Done</button>
         </div>
       </div>` : ""}
-      ${showOv && activeOv.length ? `<div class="m-hub-kpis">
-        ${activeOv.map(([id, lbl, tab]) => {
-          const [v, cls] = ovVals[id] || ["—", ""];
-          return `<button type="button" class="m-hub-kpi" data-m-tab="${tab}">
-            <span class="m-hub-kpi-lbl">${esc(lbl)}</span>
+      ${showBannerNoteM ? `<div class="m-hub-ov-banner"><span>📌</span><span>${esc(ovCfg.pinned_note)}</span></div>` : ""}
+      ${showOv && activeOv.length ? `<div class="m-hub-kpis" data-ov-layout="${esc(ovCfg.layout)}" data-ov-style="${esc(ovCfg.style)}" data-ov-cols="${esc(ovCfg.cols)}">
+        ${activeOv.map(([id, lbl, tab, ico, _cat, accent]) => {
+          const [v, cls, sub, pct] = ovVals[id] || ["—", "", "", null];
+          const barHtml = (ovCfg.show_bars && typeof pct === "number") ? `<span class="m-hub-kpi-bar"><span style="width:${pct}%"></span></span>` : "";
+          return `<button type="button" class="m-hub-kpi" style="--ov-accent:${esc(accent || "#00c805")}" data-m-tab="${tab}">
+            <span class="m-hub-kpi-top">${ovCfg.show_icons ? `<span class="m-hub-kpi-ico">${esc(ico || "•")}</span>` : ""}<span class="m-hub-kpi-lbl">${esc(lbl)}</span></span>
             <strong class="m-hub-kpi-val m-num ${cls}">${esc(v)}</strong>
+            ${ovCfg.show_subs && sub ? `<span class="m-hub-kpi-sub">${esc(sub)}</span>` : ""}
+            ${barHtml}
           </button>`;
         }).join("")}
       </div>` : ""}
