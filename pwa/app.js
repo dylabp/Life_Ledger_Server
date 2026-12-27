@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.110";
+  const PWA_VERSION = "8.2.111";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -8833,8 +8833,66 @@
     return tStr ? `${freq} • ${tStr}` : freq;
   }
 
+  function _hhmmToMinsM(val) {
+    const m = String(val || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  }
+
+  function matchMedSlotLogs(logsToday, m, slots) {
+    const list = Array.isArray(slots) ? slots : getMedSlots(m);
+    const medLogs = (logsToday || []).filter((l) => medLogMatches(l, m));
+    const matched = {};
+    const usedIds = new Set();
+    for (const sl of list) {
+      const target = String(sl || "");
+      const exact = medLogs.filter((l) => String(l.scheduled_slot || "") === target);
+      if (exact.length) {
+        const pick = exact[exact.length - 1];
+        matched[target] = pick;
+        if (pick.id != null) usedIds.add(String(pick.id));
+      }
+    }
+    const unmatchedSlots = list.map(String).filter((sl) => !matched[sl]);
+    if (unmatchedSlots.length) {
+      // Allow unslotted 'taken' logs (or legacy plan-dose string slots) to fulfill remaining pending scheduled slots
+      const slotSet = new Set(list.map(String));
+      const leftover = medLogs.filter((l) => {
+        if (l.id != null && usedIds.has(String(l.id))) return false;
+        const ls = String(l.scheduled_slot || "").trim();
+        if (ls === "prn" || slotSet.has(ls)) return false;
+        return (!ls || !/^\d{1,2}:\d{2}$/.test(ls)) && l.status === "taken";
+      });
+      // Pair globally closest (slot_time, log_time) first so a 19:50 log claims 20:00 rather than 08:00
+      const pairs = [];
+      unmatchedSlots.forEach((sl, sIdx) => {
+        const slM = _hhmmToMinsM(sl);
+        leftover.forEach((lg, lIdx) => {
+          const lm = _hhmmToMinsM(lg.log_time);
+          const dist = (slM != null && lm != null) ? Math.abs(lm - slM) : 9999;
+          pairs.push([dist, sIdx, lIdx]);
+        });
+      });
+      pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+      const usedS = new Set(), usedL = new Set();
+      for (const [, sIdx, lIdx] of pairs) {
+        if (usedS.has(sIdx) || usedL.has(lIdx)) continue;
+        usedS.add(sIdx);
+        usedL.add(lIdx);
+        const pick = leftover[lIdx];
+        matched[unmatchedSlots[sIdx]] = pick;
+        if (pick.id != null) usedIds.add(String(pick.id));
+      }
+    }
+    return matched;
+  }
+
   function findSlotLog(logsToday, m, slot, totalSlots) {
     const target = String(slot || "");
+    const slots = getMedSlots(m);
+    if (slots.length) {
+      const map = matchMedSlotLogs(logsToday, m, slots);
+      if (map[target]) return map[target];
+    }
     const matches = (logsToday || []).filter((l) => medLogMatches(l, m) && (String(l.scheduled_slot || "") === target || (!l.scheduled_slot && totalSlots === 1)));
     return matches.length ? matches[matches.length - 1] : null;
   }
@@ -9166,7 +9224,7 @@
     await commitLocalEdit(checked ? "Routine completed! 🎉" : "Routine unchecked");
   }
 
-  async function logMedDose(medId, status, slot = "", customTime = null) {
+  async function logMedDose(medId, status, slot = "", customTime = null, doseOverride = null, noteOverride = "") {
     const med = tbl("medications").find((m) => String(m.id) === String(medId));
     if (!med) return;
     const logs = ensureTable("medication_logs");
@@ -9174,7 +9232,25 @@
     const now = new Date();
     const nowHHMM = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     const slots = getMedSlots(med);
-    const normSlot = slot ? (slot === "prn" ? "prn" : (normSlotTime(slot) || slot)) : (slots[0] || "");
+    let normSlot = slot ? (slot === "prn" ? "prn" : (normSlotTime(slot) || slot)) : "";
+    if (!normSlot && status === "taken" && slots.length) {
+      const logsToday = logs.filter((l) => String(l.log_date || l.date || "").slice(0, 10) === td);
+      const matched = matchMedSlotLogs(logsToday, med, slots);
+      const pendSlots = slots.map(String).filter((sl) => !matched[sl]);
+      if (pendSlots.length) {
+        const nowM = now.getHours() * 60 + now.getMinutes();
+        normSlot = pendSlots.reduce((best, cur) => {
+          const bm = _hhmmToMinsM(best), cm = _hhmmToMinsM(cur);
+          const bd = bm == null ? 9999 : Math.abs(bm - nowM);
+          const cd = cm == null ? 9999 : Math.abs(cm - nowM);
+          return cd < bd ? cur : best;
+        }, pendSlots[0]);
+      } else {
+        normSlot = "";
+      }
+    } else if (!normSlot && slots.length) {
+      normSlot = slots[0] || "";
+    }
 
     // If marking a scheduled dose taken 45+ min after its scheduled slot, ask if taken at a different time
     if (status === "taken" && customTime === null) {
@@ -9277,6 +9353,17 @@
         }
         return;
       }
+      if (matchIdx < 0 && normSlot && slots.length) {
+        const logsToday = logs.filter((l) => String(l.log_date || l.date || "").slice(0, 10) === td);
+        const viaMatch = findSlotLog(logsToday, med, normSlot, slots.length);
+        const fallbackIdx = viaMatch ? logs.indexOf(viaMatch) : -1;
+        if (fallbackIdx >= 0) {
+          logs.splice(fallbackIdx, 1);
+          if (viaMatch.status === "taken") adjustSupply(1);
+          await commitLocalEdit(`Reset ${med.name}${normSlot ? " (" + fmtSlotTime(normSlot) + ")" : ""}`);
+          return;
+        }
+      }
       if (!prev) return;
       logs.splice(matchIdx, 1);
       if (prev.status === "taken") adjustSupply(1);
@@ -9294,11 +9381,13 @@
       prev.status = status;
       prev.scheduled_slot = normSlot;
       prev.log_time = logTime;
+      if (doseOverride) prev.dose_taken = doseOverride;
+      if (noteOverride) prev.notes = noteOverride;
       prev.taken_at = iso;
     } else {
       logs.push({
         id: nextId(logs), med_id: Number(medId), log_date: td, log_time: logTime,
-        scheduled_slot: normSlot, status, dose_taken: 1, notes: "", created_at: iso, taken_at: iso,
+        scheduled_slot: normSlot, status, dose_taken: doseOverride || 1, notes: noteOverride || "", created_at: iso, taken_at: iso,
       });
       if (status === "taken") adjustSupply(-1);
     }
@@ -24321,7 +24410,7 @@
       const mPlanLogBtn = target.closest("[data-m-plan-log]");
       if (mPlanLogBtn) {
         const [mid, dose] = String(mPlanLogBtn.dataset.mPlanLog || "").split("|");
-        logMedDose(mid, "taken", dose || "plan");
+        logMedDose(mid, "taken", "", null, dose || null, "Logged from medication plan");
         return;
       }
       const ciShiftBtn = target.closest("[data-ci-shift-tog]");

@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.113",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.113 — Bundle Mobile PWA v8.2.111 (Medication Dose Slot Fix)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.111 paired with Desktop v8.2.111 (tapping Log Dose on a medication plan now marks off the closest remaining pending scheduled dose slot instead of creating an unlinked entry, and older unslotted doses match remaining pending slots automatically).",
+        ],
+    },
+    {
         "version": "6.0.112",
         "date": "2026-12-26",
         "channel": "release",
