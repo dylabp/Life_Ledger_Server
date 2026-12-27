@@ -4324,3 +4324,55 @@ html, body {
   gap: 6px;
   margin-bottom: 6px;
 }
+
+/* ===== v8.3 UI polish batch 1: comfortable tap targets & readable headers ===== */
+/* Badges stay compact; anything that is actually a button gets a real touch size. */
+button.m-pill {
+  min-height: 32px;
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  border: 0;
+  position: relative;
+}
+button.m-pill::after { content: ""; position: absolute; inset: -6px -4px; } /* extends hit area to ~44px */
+.m-sync-chip { min-height: 34px; padding: 6px 12px; }
+.m-btn.sm { min-width: 36px; }
+.m-chip { min-height: 34px; }
+.m-focus-pill { min-height: 28px; padding: 4px 10px; }
+/* Long screen titles wrap to two lines instead of being cut off with "…" */
+.m-header-title {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.15;
+  font-size: clamp(17px, 5.2vw, 20px);
+  overflow: hidden;
+}
+.m-header-title { text-wrap: balance; }
+
+/* ===== v8.3 UI polish batch 2: Home hub ===== */
+.m-hub-kpi-lbl { white-space: normal; line-height: 1.15; letter-spacing: 0.02em; font-size: 10px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.m-hub-kpi-top { align-items: flex-start; }
+.m-hub-foot { display: flex; flex-direction: column; gap: 12px; margin: 14px 0 6px; align-items: stretch; }
+.m-hub-foot-main { display: flex; gap: 10px; }
+.m-hub-foot-main .m-hub-foot-btn { flex: 1; min-height: 46px; justify-content: center; gap: 8px; font-weight: 700; }
+.m-hub-foot-sub { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 4px;
+  padding: 6px 4px; border-top: 1px solid var(--border-subtle); }
+.m-hub-foot-lbl { width: 100%; text-align: center; font-size: 10px; font-weight: 800; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--text-muted); padding: 6px 0 2px; }
+.m-hub-link { background: none; border: 0; color: var(--text-sec); font: inherit; font-size: 13px; font-weight: 600;
+  min-height: 40px; padding: 8px 10px; border-radius: 10px; cursor: pointer; }
+.m-hub-link:active { background: var(--surface-2); }
+.m-hub-foot-main .m-hub-foot-btn { white-space: nowrap; }
+.m-hub-foot-sub { flex-wrap: nowrap; justify-content: space-between; }
+.m-hub-foot-lbl { display: none; }
+.m-hub-link { font-size: 12.5px; padding: 8px 4px; white-space: nowrap; flex: 1; text-align: center; }
+.m-hub-foot-sub::before { content: none; }
+.m-hub-foot-btn { display: inline-flex; align-items: center; }
+
+/* ===== v8.3 batch 2b: one back button, not two ===== */
+/* The header arrow (#btn-hdr-back) already runs the same handler as the in-page back bar. */
+body:has(.m-header .m-hdr-back) .m-sub-back { display: none; }

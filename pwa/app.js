@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.120";
+  const PWA_VERSION = "8.2.121";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -20153,7 +20153,7 @@
     };
     return `
       <div class="m-more-toolbar">
-        <input class="m-input" type="search" id="m-more-search" placeholder="Search all features (mail, tax, vault, meds…)" value="${esc(state.moreSearch || "")}" autocomplete="off" />
+        <input class="m-input" type="search" id="m-more-search" placeholder="Search features (mail, tax, meds…)" value="${esc(state.moreSearch || "")}" autocomplete="off" />
         <div class="m-more-view-tog" role="group" aria-label="More section view">
           <button type="button" class="${moreView === "list" ? "active" : ""}" data-more-view="list" title="List view">≡</button>
           <button type="button" class="${moreView === "grid" ? "active" : ""}" data-more-view="grid" title="Tile grid view">⊞</button>
@@ -22405,13 +22405,18 @@
             ${moreDefs.length ? `<div class="m-hub-grid">${moreDefs.map(renderTile).join("")}</div>` : `<div class="m-muted" style="text-align:center;font-size:11.5px;padding:10px">Drag apps here to move to More Apps</div>`}
           </div>
         </details>` : ""}
-      <div class="m-hub-foot-pills">
-        ${!editing ? `<button type="button" class="m-chip" id="btn-m-hub-ov-cfg">⚙ Overview${showOv ? "" : " (Off)"}</button>` : ""}
-        ${!editing && totalHubManageCount > 0 ? `<button type="button" class="m-chip" id="btn-m-hub-hidden">+ Sections / Off (${totalHubManageCount})</button>` : ""}
-        ${!editing ? `<button type="button" class="m-chip" id="btn-m-hub-edit">✎ Edit</button>` : ""}
-        <button type="button" class="m-chip" data-m-jump-more="appearance">🎨 Themes</button>
-        <button type="button" class="m-chip" data-m-jump-more="focus">📐 Layout</button>
-        <button type="button" class="m-chip" data-m-jump-more="presets">🧩 Presets</button>
+      <div class="m-hub-foot">
+        <div class="m-hub-foot-main">
+          ${!editing ? `<button type="button" class="m-btn m-hub-foot-btn" id="btn-m-hub-edit">✎ Edit Home</button>` : ""}
+          ${!editing && totalHubManageCount > 0 ? `<button type="button" class="m-btn m-hub-foot-btn" id="btn-m-hub-hidden">＋ Sections <span class="m-pill neutral">${totalHubManageCount}</span></button>` : ""}
+        </div>
+        <div class="m-hub-foot-sub" role="group" aria-label="Customize">
+          <span class="m-hub-foot-lbl">Customize</span>
+          ${!editing ? `<button type="button" class="m-hub-link" id="btn-m-hub-ov-cfg">⚙ Overview${showOv ? "" : " (Off)"}</button>` : ""}
+          <button type="button" class="m-hub-link" data-m-jump-more="appearance">🎨 Themes</button>
+          <button type="button" class="m-hub-link" data-m-jump-more="focus">📐 Layout</button>
+          <button type="button" class="m-hub-link" data-m-jump-more="presets">🧩 Presets</button>
+        </div>
       </div>
       </div>
     `;
