@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.5.1";
+  const PWA_VERSION = "8.6.0";
   const LOCAL_SCHEMA_VERSION = 31;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -12391,7 +12391,8 @@
     rLogsTd.forEach((l) => { rDoneMap[l.routine_id] = l.status === "completed"; });
     const rDone = routinesTd.filter((r) => rDoneMap[r.id]).length;
 
-    const remsTd = tbl("reminders").filter((r) => !Number(r.is_completed) && r.due_date && r.due_date <= td);
+    // Same rules as desktop My Day: Integrations toggle, due today/overdue, snoozed ones stay hidden until their snooze date
+    const remsTd = !intOn("my_day", "reminders") ? [] : tbl("reminders").filter((r) => !Number(r.is_completed) && r.due_date && String(r.due_date).slice(0, 10) <= td && !(r.snoozed_until && String(r.snoozed_until).slice(0, 10) > td));
 
     const noWork = state.focus === "no_workout";
     const wkTd = getAllMobileWorkouts().filter((w) => String(w.date || w.workout_date || w.created_at || "").slice(0, 10) === td);
@@ -12457,7 +12458,7 @@
 
       ${autoMeds ? `
         <div class="m-card m-ci-sec" id="ci-sec-meds" style="border-left:4px solid #f43f5e">
-          <div class="m-card-title"><span>💊 Medications ${dueMeds.length ? `Due (${medDone}/${medTot})` : ""}</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="meds">All ›</button></div>
+          <div class="m-card-title"><span>💊 Medications ${dueMeds.length ? `Due (${medDone}/${medTot})` : ""}</span><button type="button" class="m-pill neutral m-pill-link" data-m-tab="meds">All ›</button></div>
           ${dueMeds.length ? `
           <div style="display:flex;flex-direction:column;gap:8px">
             ${dueMeds.map((m) => `
@@ -12478,7 +12479,7 @@
 
       ${dueGigsCi.length ? `
         <div class="m-card m-ci-sec" id="ci-sec-gigs" style="border-left:4px solid var(--amber)">
-          <div class="m-card-title"><span>🚗 Gig &amp; Earnings Due (${dueGigsCi.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-more-sub="gig_work">Schedule ›</button></div>
+          <div class="m-card-title"><span>🚗 Gig &amp; Earnings Due (${dueGigsCi.length})</span><button type="button" class="m-pill neutral m-pill-link" data-more-sub="gig_work">Schedule ›</button></div>
           <div style="display:flex;flex-direction:column;gap:8px">
             ${dueGigsCi.map((gp) => `<div class="m-row">
               <div class="m-row-main">
@@ -12493,7 +12494,7 @@
 
       ${shiftsTd.length ? `
         <div class="m-card m-ci-sec" id="ci-sec-shifts" style="border-left:4px solid var(--blue)">
-          <div class="m-card-title"><span>💼 Work Shifts Today (${shiftsDone}/${shiftsTd.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="work">Work ›</button></div>
+          <div class="m-card-title"><span>💼 Work Shifts Today (${shiftsDone}/${shiftsTd.length})</span><button type="button" class="m-pill neutral m-pill-link" data-m-tab="work">Work ›</button></div>
           ${shiftsTd.map((s) => {
             const done = Boolean(s.status === "completed" || s.confirmed);
             return `<div class="m-row">
@@ -12509,7 +12510,7 @@
 
       ${billsTd.length ? `
         <div class="m-card m-ci-sec" id="ci-sec-bills" style="border-left:4px solid var(--amber)">
-          <div class="m-card-title"><span>↻ Bills Due (${billsTd.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="bills">Bills ›</button></div>
+          <div class="m-card-title"><span>↻ Bills Due (${billsTd.length})</span><button type="button" class="m-pill neutral m-pill-link" data-m-tab="bills">Bills ›</button></div>
           ${billsTd.map((s) => {
             const overdue = s.next_due_date < td;
             return `<div class="m-row">
@@ -12525,7 +12526,7 @@
 
       ${asgTd.length ? `
         <div class="m-card m-ci-sec" id="ci-sec-asg" style="border-left:4px solid #a78bfa">
-          <div class="m-card-title"><span>🎓 Assignments Due (${asgDone}/${asgTd.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="school">School ›</button></div>
+          <div class="m-card-title"><span>🎓 Assignments Due (${asgDone}/${asgTd.length})</span><button type="button" class="m-pill neutral m-pill-link" data-m-tab="school">School ›</button></div>
           ${asgTd.map((a) => {
             const ck = a.status === "completed";
             return `<label class="m-row" style="cursor:pointer">
@@ -12541,7 +12542,7 @@
 
       ${routinesTd.length ? `
         <div class="m-card m-ci-sec" id="ci-sec-rt" style="border-left:4px solid var(--green)">
-          <div class="m-card-title"><span>🔁 Routines (${rDone}/${routinesTd.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="routines">All ›</button></div>
+          <div class="m-card-title"><span>🔁 Routines (${rDone}/${routinesTd.length})</span><button type="button" class="m-pill neutral m-pill-link" data-m-tab="routines">All ›</button></div>
           ${routinesTd.map((r) => `
             <label class="m-row" style="cursor:pointer">
               <div class="m-row-main"><div class="m-row-title">${esc(r.icon || "🔁")} ${esc(r.name)}</div></div>
@@ -12552,7 +12553,7 @@
 
       ${remsTd.length ? `
         <div class="m-card m-ci-sec" id="ci-sec-rem" style="border-left:4px solid #06b6d4">
-          <div class="m-card-title"><span>☑ Reminders Due (${remsTd.length})</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-tab="tasks">Tasks ›</button></div>
+          <div class="m-card-title"><span>☑ Reminders Due (${remsTd.length})</span><button type="button" class="m-pill neutral m-pill-link" data-m-tab="tasks">Tasks ›</button></div>
           ${remsTd.slice(0, 8).map((r) => `
             <div class="m-row">
               <div class="m-row-main" data-m-rem-edit="${esc(r.id)}" style="cursor:pointer">

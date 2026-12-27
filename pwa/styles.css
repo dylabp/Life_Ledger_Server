@@ -4533,3 +4533,6 @@ html .dg-live-menu { flex-wrap: wrap; }
 .ll-srd-shots { border: 1px solid var(--border-subtle, rgba(255,255,255,0.1)); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; }
 .ll-srd-shots > summary { cursor: pointer; font-weight: 700; min-height: 32px; display: flex; align-items: center; }
 .ll-srd-shole { padding: 6px 0; border-top: 1px solid var(--border-subtle, rgba(255,255,255,0.08)); display: flex; flex-direction: column; gap: 2px; }
+
+/* Today tab: tappable header pill used on every section card */
+.m-pill-link { border: none; cursor: pointer; }

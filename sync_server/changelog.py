@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.4.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.4.0 — Unified Today: faster My Day, Plan | Wrap-up switch, reminders in My Day + Mobile PWA v8.6.0",
+        "highlights": [
+            "Bundles Mobile PWA v8.6.0.",
+            "My Day is rebuilt as the Plan half of one Today experience: mode-aware (Basic = a single what-needs-me list, Simple = non-empty cards, Advanced/Analyst = KPIs, paid-early bills and tomorrow previews), empty sections collapse into one 'all clear' line, and a shared Plan | Wrap-up switch connects it with Daily Check-In",
+            "Native Reminders (due today/overdue, snoozed ones excluded) now appear in My Day on desktop and phone, controlled by the Integrations hub; gig earnings due also show on desktop",
+            "Speed: Life Hub no longer computes My Day twice and loads ~25% faster; My Day stops writing to the database on every page view (early-payment matching now re-runs only when transactions or subscriptions change)",
+            "Life Hub's Today card now lists your top due items with a Start Wrap-up button; mobile Today tab uses the same reminder rules and shared styling",
+        ],
+    },
+    {
         "version": "6.3.1",
         "date": "2026-12-27",
         "channel": "release",
