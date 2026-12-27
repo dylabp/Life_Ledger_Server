@@ -6,7 +6,7 @@
 !include "LogicLib.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "9.5.0"
+  !define APP_VERSION "9.6.0"
 !endif
 
 !define MUI_ICON "..\electron\icon.ico"
