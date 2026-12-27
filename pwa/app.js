@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.13.0";
+  const PWA_VERSION = "8.14.0";
   const LOCAL_SCHEMA_VERSION = 31;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -634,10 +634,15 @@
       const opts = (sel) => CATALOG.map(([k, lbl]) => `<option value="${esc(k)}" ${k === sel ? "selected" : ""}>${esc(lbl)} (${esc(vals[k] || "—")})</option>`).join("");
       openSheet(`
         <h3>📱 iPhone Home Screen Widget</h3>
-        <div class="m-muted" style="font-size:12px;margin-bottom:10px">Build a custom iPhone Home Screen or Lock Screen widget using the free <strong>Scriptable</strong> app. Shows your live snapshot offline — or auto-refreshes over Wi-Fi via your Desktop LAN URL.</div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+        <div class="m-muted" style="font-size:12.5px;line-height:1.5;margin-bottom:10px">Put LifeLedger on your iPhone Home Screen or Lock Screen. It uses a free app called <strong>Scriptable</strong>, and it takes about 3 minutes. Your numbers stay on your phone.</div>
+        <div class="m-wiz-p" style="margin-bottom:6px"><strong>1. Install Scriptable</strong> <span class="m-muted">(free, App Store).</span> <a href="https://apps.apple.com/app/scriptable/id1405459188" target="_blank" rel="noopener">Open it ›</a></div>
+        <div class="m-wiz-p" style="margin-bottom:6px"><strong>2. Pick a look</strong></div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">
           ${Object.entries(PRESETS).map(([pid, p]) => `<button type="button" class="m-btn ${cfg.preset === pid ? "primary" : ""} sm" data-miw-preset="${esc(pid)}">${esc(p.name)}</button>`).join("")}
         </div>
+        <details style="margin-bottom:10px;padding:8px 10px;border-radius:10px;background:var(--surface-2)" ${(state.mode === "advanced" || state.mode === "analyst") ? "open" : ""}>
+          <summary style="cursor:pointer;font-weight:700;font-size:12.5px">🎛 Customize (title, size, slots)</summary>
+          <div style="margin-top:8px">
         <div style="display:flex;flex-direction:column;gap:8px">
           <div class="m-field"><label class="m-label">Widget Title</label><input class="m-input" id="miw-title" value="${esc(cfg.title)}" /></div>
           <div class="m-field"><label class="m-label">Widget Size</label><select class="m-select" id="miw-size">
@@ -652,18 +657,19 @@
             ${cfg.slots.map((sk, i) => `<div class="m-field"><label class="m-label">Slot ${i + 1}</label><select class="m-select" data-miw-slot="${i}" style="font-size:12px;min-height:36px">${opts(sk)}</select></div>`).join("")}
           </div>
         </div>
+          </div>
+        </details>
+        <div class="m-wiz-p" style="margin-bottom:6px"><strong>3. Copy the script</strong></div>
         <div class="m-btn-row" style="margin-top:12px">
           <button type="button" class="m-btn primary" id="btn-miw-copy">📋 Copy Script</button>
           <button type="button" class="m-btn" id="btn-miw-dl">⬇ Download .js</button>
         </div>
-        <details style="margin-top:10px;padding:8px 10px;border-radius:10px;background:var(--surface-2);font-size:11.5px;line-height:1.5">
-          <summary style="cursor:pointer;font-weight:700">📖 3-Step iPhone Setup (Free Scriptable App)</summary>
-          <ol style="margin:6px 0 0;padding-left:16px;display:flex;flex-direction:column;gap:4px">
-            <li>Install <strong>Scriptable</strong> (free on the App Store).</li>
-            <li>Tap <strong>Copy Script</strong> above → open Scriptable → tap <strong>＋</strong> → paste → name it <em>LifeLedger</em>.</li>
-            <li>Long-press your iPhone Home Screen → <strong>＋</strong> → add a <strong>Scriptable</strong> widget → edit widget → pick <em>LifeLedger</em>!</li>
-          </ol>
-        </details>
+        <div class="m-wiz-p" style="margin:12px 0 4px"><strong>4. Paste it and add the widget</strong></div>
+        <ol style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.6;display:flex;flex-direction:column;gap:3px">
+          <li>Open <strong>Scriptable</strong> → tap <strong>＋</strong> → paste → name it <em>LifeLedger</em>.</li>
+          <li>Press and hold your Home Screen → tap <strong>＋</strong> → choose <strong>Scriptable</strong> → add a widget.</li>
+          <li>Tap the new widget → <strong>Script</strong> → pick <em>LifeLedger</em>. Done!</li>
+        </ol>
       `, { skipAutoMode: true });
       const save = () => {
         cfg.title = (document.getElementById("miw-title")?.value || "LifeLedger").trim();

@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.12.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.12.0 — Overhaul phase 4: step-by-step iPhone widget setup + Mobile PWA v8.14.0",
+        "highlights": [
+            "Bundles Mobile PWA v8.14.0.",
+            "The iPhone Home Screen Widget sheet is now four numbered steps: install Scriptable, pick a look, copy the script, paste it and add the widget",
+            "Title, size and slot controls moved into a Customize section (open by default in Advanced and Analyst modes)",
+        ],
+    },
+    {
         "version": "6.11.0",
         "date": "2026-12-27",
         "channel": "release",
