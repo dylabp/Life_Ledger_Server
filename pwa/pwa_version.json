@@ -1,6 +1,6 @@
 {
-  "pwa_version": "11.1.0",
-  "bundled_at": "2026-12-27T23:26:53+00:00",
+  "pwa_version": "11.2.0",
+  "bundled_at": "2026-12-27T23:28:53+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "about_catalog.js",
@@ -10,6 +10,7 @@
     "bug_reporter.js",
     "community.js",
     "cycle_tracker_mobile.js",
+    "detector_text.js",
     "dev_sims.js",
     "dg_flight_helper.js",
     "dg_map_picker.js",

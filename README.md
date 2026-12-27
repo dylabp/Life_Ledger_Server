@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v9.1.0`)
+# LifeLedger Sync Server (`v9.2.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v9.1.0` *(bundles Mobile PWA `v11.1.0` at `/m/`)*  
+**Current Version:** `v9.2.0` *(bundles Mobile PWA `v11.2.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v9.1.0` (Current)** — The School Overview now opens with a quick row: current grade average, degree progress, study time this week and open assignments (desktop and mobile), each tappable through to its tab Bundles Mobile PWA `v11.1.0`.
+- **`v9.2.0` (Current)** — Every detector now has a plain-language name and a one-line 'what this looks for', on desktop and mobile (Repeating charges, Possible double charges, Fees & surprises, Sort my spending, Money in & cushion, Reminders from your data); A short intro explains that detectors only look and never change anything on their own; Double charges now show a verdict (probably the same purchase recorded twice, could be two real purchases, or a pending charge that settled) with a side-by-side First/Second table showing date, shop and where each came from; Buttons are clearer: 'Remove the second one' (saves a backup first) and 'They're different, keep both' (remembered) Bundles Mobile PWA `v11.2.0`.
+- **`v9.1.0`** — The School Overview now opens with a quick row: current grade average, degree progress, study time this week and open assignments (desktop and mobile), each tappable through to its tab Bundles Mobile PWA `v11.1.0`.
 - **`v9.0.0`** — New Study & Labs tab in School on desktop and mobile: a study timer (survives reloads) per class, last-7-days summary with a daily bar strip, and manual time logging; Lab and project logs with date, partners and results; Analyst mode adds study time vs. current grade per class; Schema 34 adds two tables (study sessions and lab logs); included in backups, sync and Lockdown, and a deleted class keeps its logs Bundles Mobile PWA `v11.0.0`.
 - **`v8.0.0`** — New Degree tab in School on desktop and mobile: group your degree requirements (math, physics, electives...), add the courses in each, and see credits done, in progress and left; Prerequisite warnings when a class is planned before (or without) its prerequisite, plus a plan-by-term view; Paste-in CSV import and a one-tap sample engineering plan to try it; Schema 33 adds two tables (requirements and plan courses); included in backups, sync and Lockdown Bundles Mobile PWA `v10.0.0`.
 - **`v7.1.0`** — Upcoming Exams & Quizzes card on the School Overview (desktop and mobile) with days remaining; A numeric grade on an assignment (like 88 or 45/50) now also lands in that class's Grades, matched to the right category; Importing a syllabus now creates the class's grade categories and weights automatically Bundles Mobile PWA `v9.1.0`.

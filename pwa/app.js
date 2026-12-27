@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "11.1.0";
+  const PWA_VERSION = "11.2.0";
   const LOCAL_SCHEMA_VERSION = 34;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -19814,11 +19814,12 @@
       return `${backToSettings}
         <div class="m-card">
           <div class="m-card-title"><span>🛰️ Smart Detectors &amp; Automations</span><span class="m-pill green">v7.0 Release</span></div>
-          <div class="m-row-sub">100% on-device scan across <strong>${txns.length}</strong> synced transactions. Nothing is deleted or overwritten automatically.</div>
+          <div class="m-row-sub">${esc((window.LL_DETECT && window.LL_DETECT.intro) || "")} Scanned <strong>${txns.length}</strong> transactions on this device.</div>
           ${disSet.size ? `<button type="button" class="m-btn sm" id="btn-m-sd-restore" style="margin-top:8px">↺ Restore Dismissed (${disSet.size})</button>` : ""}
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>🔄 Recurring Bills / Subs (${recBills.length})</span></div>
+          <div class="m-card-title"><span>${esc((window.LL_DETECT ? window.LL_DETECT.KINDS.recurring.icon + " " + window.LL_DETECT.KINDS.recurring.name : "🔄 Recurring Bills / Subs"))} (${recBills.length})</span></div>
+          ${window.LL_DETECT ? `<div class="m-row-sub" style="margin-bottom:4px">${esc(window.LL_DETECT.KINDS.recurring.what)}</div>` : ""}
           ${recBills.map((b, i) => `<div style="border-top:1px solid var(--m-border);padding:8px 0">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><strong>${esc(b.name)}</strong><span class="m-pill">${esc(b.freq)}</span></div>
             <div class="m-row-sub">${b.count} charges • $${b.amount.toFixed(2)}${b.isVar ? " (var)" : ""} • Next est. ${esc(b.nextDue)}</div>
@@ -19829,18 +19830,22 @@
           </div>`).join("") || `<div class="m-row-sub">No untracked recurring bills detected.</div>`}
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>👯 Possible Duplicates (${dups.length})</span></div>
-          ${dups.slice(0, 20).map((d) => `<div style="border-top:1px solid var(--m-border);padding:8px 0">
-            <strong>$${d.amt.toFixed(2)}</strong>
-            <div class="m-row-sub">${esc(d.a.date)} ${esc(d.a.merchant || d.a.description)}</div>
-            <div class="m-row-sub">${esc(d.b.date)} ${esc(d.b.merchant || d.b.description)}</div>
+          <div class="m-card-title"><span>${esc(window.LL_DETECT ? window.LL_DETECT.KINDS.duplicates.icon + " " + window.LL_DETECT.KINDS.duplicates.name : "👯 Possible Duplicates")} (${dups.length})</span></div>
+          ${window.LL_DETECT ? `<div class="m-row-sub" style="margin-bottom:4px">${esc(window.LL_DETECT.KINDS.duplicates.what)}</div>` : ""}
+          ${dups.slice(0, 20).map((d) => { const dd = Math.round(Math.abs(Date.parse(String(d.a.date).slice(0, 10)) - Date.parse(String(d.b.date).slice(0, 10))) / 86400000); const v = window.LL_DETECT ? window.LL_DETECT.dupVerdict(d.a, d.b, dd) : null; const SL = (t) => (window.LL_DETECT ? window.LL_DETECT.sourceLabel(t.source) : (t.source || "")); return `<div style="border-top:1px solid var(--m-border);padding:8px 0">
+            <strong>$${d.amt.toFixed(2)}</strong> ${v ? `<span class="m-pill ${v.tone === "likely" ? "amber" : "neutral"}">${esc(v.title)}</span>` : ""}
+            ${v ? `<div class="m-row-sub" style="margin:3px 0">${esc(v.text)}</div>` : ""}
+            <div class="m-row-sub">First: ${esc(d.a.date)} • ${esc(d.a.merchant || d.a.description)} • ${esc(SL(d.a))}</div>
+            <div class="m-row-sub">Second: ${esc(d.b.date)} • ${esc(d.b.merchant || d.b.description)} • ${esc(SL(d.b))}</div>
             <div style="display:flex;gap:6px;margin-top:6px">
-              <button type="button" class="m-btn sm" data-m-sd-dis="${esc(d.fp)}">Keep Both</button>
+              <button type="button" class="m-btn sm" data-m-sd-dis="${esc(d.fp)}">They're different, keep both</button>
             </div>
-          </div>`).join("") || `<div class="m-row-sub">No duplicate pairs detected.</div>`}
+            <div class="m-row-sub" style="margin-top:4px">To remove the extra one, open Transactions or use the desktop app (it saves a backup first).</div>
+          </div>`; }).join("") || `<div class="m-row-sub">No duplicate pairs detected.</div>`}
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>🚨 Fee Alerts (${fees.length})</span></div>
+          <div class="m-card-title"><span>${esc(window.LL_DETECT ? window.LL_DETECT.KINDS.anomalies.icon + " " + window.LL_DETECT.KINDS.anomalies.name : "🚨 Fee Alerts")} (${fees.length})</span></div>
+          ${window.LL_DETECT ? `<div class="m-row-sub" style="margin-bottom:4px">${esc(window.LL_DETECT.KINDS.anomalies.what)}</div>` : ""}
           ${fees.map((f) => `<div style="border-top:1px solid var(--m-border);padding:8px 0;display:flex;justify-content:space-between;align-items:center;gap:6px">
             <div><strong>${esc(f.merchant || f.description)}</strong><div class="m-row-sub">${esc(f.date)} • $${Math.abs(Number(f.amount || 0)).toFixed(2)}</div></div>
             <button type="button" class="m-btn sm" data-m-sd-dis="fee:${f.id}">Dismiss</button>
@@ -28920,7 +28925,7 @@
     } catch {}
   }
 
-  // ---- v9.1.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v9.2.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
