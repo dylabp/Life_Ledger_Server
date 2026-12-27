@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.96";
+  const PWA_VERSION = "8.2.97";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -13297,7 +13297,12 @@
     }
     if (!navigator.geolocation) return "GPS not supported on this device.";
     if (!err) return "";
-    if (err.code === 1) return "Location denied — allow in Safari/Chrome Settings.";
+    if (err.code === 1) {
+      if (/permissions?\s*policy|feature policy/i.test(String(err.message || ""))) {
+        return "GPS blocked by Sync Server header — ask the server admin to update to v6.0.99+.";
+      }
+      return "Location denied — allow Location for this site in Safari (aA / Settings → Location → Allow) or Chrome, then tap Retry GPS. If already allowed, update the Sync Server to v6.0.99+.";
+    }
     if (err.code === 2) return "GPS signal unavailable — step outdoors & retry.";
     if (err.code === 3) return "GPS timed out — tap Retry GPS.";
     return err.message || "Could not get GPS fix.";

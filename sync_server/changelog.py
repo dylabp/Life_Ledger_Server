@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.99",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.99 — Fix Mobile GPS Blocked by Permissions-Policy Header",
+        "highlights": [
+            "Fixed Location Denied Error on Mobile Disc Golf Live Rounds: Changed the server Permissions-Policy header from blocking all geolocation to allowing same-origin geolocation only, while keeping microphone, camera, and USB blocked. Previously browsers rejected live round GPS with a Location denied error even when phone permissions were turned on.",
+            "Bundled Mobile PWA v8.2.97 paired with Desktop v8.2.97 (clearer location permission guidance and policy-block detection).",
+        ],
+    },
+    {
         "version": "6.0.98",
         "date": "2026-12-26",
         "channel": "release",

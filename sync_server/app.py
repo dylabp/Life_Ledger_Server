@@ -532,7 +532,7 @@ def make_handler(
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=(), usb=()")
+            self.send_header("Permissions-Policy", "geolocation=(self), microphone=(), camera=(), usb=()")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Cross-Origin-Opener-Policy", "same-origin")
             if trust_proxy and (self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https":
