@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.101"
+SERVER_VERSION = "6.0.102"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -227,28 +227,28 @@ class SyncStore:
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS community_profiles (
                     user_id INTEGER PRIMARY KEY,
-                    is_public INTEGER NOT NULL DEFAULT 0,
+                    is_public INTEGER NOT NULL DEFAULT 1,
                     display_name TEXT NOT NULL DEFAULT '',
                     avatar_emoji TEXT NOT NULL DEFAULT '👤',
                     bio TEXT NOT NULL DEFAULT '',
-                    share_disc_golf INTEGER NOT NULL DEFAULT 0,
-                    share_running INTEGER NOT NULL DEFAULT 0,
+                    share_disc_golf INTEGER NOT NULL DEFAULT 1,
+                    share_running INTEGER NOT NULL DEFAULT 1,
                     share_wellness INTEGER NOT NULL DEFAULT 0,
                     visibility_mode TEXT NOT NULL DEFAULT 'server',
                     share_dg_bag INTEGER NOT NULL DEFAULT 0,
                     share_dg_extras INTEGER NOT NULL DEFAULT 0,
-                    share_dg_rounds INTEGER NOT NULL DEFAULT 0,
+                    share_dg_rounds INTEGER NOT NULL DEFAULT 1,
                     share_dg_round_players INTEGER NOT NULL DEFAULT 0,
                     share_dg_courses INTEGER NOT NULL DEFAULT 0,
-                    share_runs_detail INTEGER NOT NULL DEFAULT 0,
+                    share_runs_detail INTEGER NOT NULL DEFAULT 1,
                     share_running_shoes INTEGER NOT NULL DEFAULT 0,
                     share_prs INTEGER NOT NULL DEFAULT 0,
                     share_goals_habits INTEGER NOT NULL DEFAULT 0,
-                    show_on_leaderboards INTEGER NOT NULL DEFAULT 0,
+                    show_on_leaderboards INTEGER NOT NULL DEFAULT 1,
                     allow_follows INTEGER NOT NULL DEFAULT 1,
                     hide_from_directory INTEGER NOT NULL DEFAULT 0,
                     allow_round_tags INTEGER NOT NULL DEFAULT 1,
-                    share_auto_publish INTEGER NOT NULL DEFAULT 0,
+                    share_auto_publish INTEGER NOT NULL DEFAULT 1,
                     summary_json TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -688,6 +688,23 @@ class SyncStore:
                 conn.execute("UPDATE community_profiles SET share_runs_detail = 1 WHERE share_running = 1 AND share_runs_detail = 0")
                 conn.execute("UPDATE community_profiles SET share_auto_publish = 1 WHERE is_public = 1 AND share_auto_publish = 0")
                 conn.execute("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('comm_v2_migrated_defaults', '1')")
+            _cm3_row = conn.execute("SELECT value FROM server_settings WHERE key = 'comm_v3_default_dg_run_social'").fetchone()
+            if _cm3_row is None:
+                # Seed default social profiles (Disc Golf & Running ON) for approved accounts missing a row
+                conn.execute(
+                    """INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at)
+                       SELECT id, username, datetime('now') FROM users WHERE status = 'approved'"""
+                )
+                # Turn on Disc Golf & Running social by default for untouched profiles (never overrides explicit Private/Hidden choices)
+                conn.execute(
+                    """UPDATE community_profiles
+                       SET is_public = 1, share_disc_golf = 1, share_dg_rounds = 1,
+                           share_running = 1, share_runs_detail = 1,
+                           show_on_leaderboards = 1, share_auto_publish = 1
+                       WHERE visibility_mode != 'private' AND hide_from_directory = 0
+                         AND is_public = 0 AND share_disc_golf = 0 AND share_running = 0"""
+                )
+                conn.execute("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('comm_v3_default_dg_run_social', '1')")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS community_follows (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2753,21 +2770,21 @@ class SyncStore:
                 "display_name": "",
                 "avatar_emoji": "👤",
                 "bio": "",
-                "is_public": False,
+                "is_public": True,
                 "visibility_mode": "server",
-                "share_disc_golf": False,
-                "share_running": False,
+                "share_disc_golf": True,
+                "share_running": True,
                 "share_wellness": False,
                 "share_dg_bag": False,
                 "share_dg_extras": False,
-                "share_dg_rounds": False,
+                "share_dg_rounds": True,
                 "share_dg_round_players": False,
                 "share_dg_courses": False,
-                "share_runs_detail": False,
+                "share_runs_detail": True,
                 "share_running_shoes": False,
                 "share_prs": False,
                 "share_goals_habits": False,
-                "show_on_leaderboards": False,
+                "show_on_leaderboards": True,
                 "allow_follows": True,
                 "hide_from_directory": False,
                 "allow_round_tags": True,
@@ -2775,6 +2792,26 @@ class SyncStore:
                 "summary": {},
                 "updated_at": "",
             }
+        if row["is_public"] is None:
+            conn.execute(
+                "INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at) VALUES (?, ?, ?)",
+                (int(user_id), str(row["username"] or ""), now_iso()),
+            )
+            row = conn.execute(
+                """SELECT u.id AS user_id, u.username, cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio,
+                          cp.share_disc_golf, cp.share_running, cp.share_wellness,
+                          cp.visibility_mode, cp.share_dg_bag, cp.share_dg_extras, cp.share_dg_rounds,
+                          cp.share_dg_round_players, cp.share_dg_courses, cp.share_runs_detail,
+                          cp.share_running_shoes, cp.share_prs, cp.share_goals_habits,
+                          cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
+                          cp.allow_round_tags, cp.share_auto_publish,
+                          COALESCE(cp.summary_json, '{}') AS summary_json,
+                          COALESCE(cp.updated_at, '') AS updated_at
+                   FROM users u
+                   LEFT JOIN community_profiles cp ON cp.user_id = u.id
+                   WHERE u.id = ?""",
+                (int(user_id),),
+            ).fetchone()
         return self._serialize_community_row(row, include_detail=True, is_owner=True)
 
     def upsert_community_profile(self, conn: sqlite3.Connection, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:

@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.102",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.102 — Enable Disc Golf & Running Social by Default",
+        "highlights": [
+            "Disc Golf & Running Social On by Default: New and untouched approved member profiles now automatically enable public server directory visibility, Disc Golf stats/rounds, Running stats/runs, leaderboards, and auto-publish (existing accounts explicitly set to Private or Hidden are never overridden).",
+            "Auto-Creates Default Profile Rows: Approved accounts that have never edited their social settings now automatically get a default profile row so friends immediately see them under People and Members.",
+            "Bundled Mobile PWA v8.2.100 paired with Desktop v8.2.100 (People tabs auto-populate from server social members).",
+        ],
+    },
+    {
         "version": "6.0.101",
         "date": "2026-12-26",
         "channel": "release",

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.99";
+  const PWA_VERSION = "8.2.100";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5066,11 +5066,11 @@
     const enabled = Boolean(status && status.enabled);
     const isAdmin = Boolean((status && status.is_admin) || (state.auth && state.auth.is_admin));
     const myProf = (status && status.my_profile) || {
-      is_public: false, visibility_mode: "server", display_name: "", avatar_emoji: "👤", bio: "",
-      share_disc_golf: false, share_running: false, share_wellness: false,
-      share_dg_bag: false, share_dg_extras: false, share_dg_rounds: false, share_dg_round_players: false, share_dg_courses: false,
-      share_runs_detail: false, share_running_shoes: false, share_prs: false, share_goals_habits: false,
-      show_on_leaderboards: false, allow_follows: true, hide_from_directory: false, allow_round_tags: true,
+      is_public: true, visibility_mode: "server", display_name: "", avatar_emoji: "👤", bio: "",
+      share_disc_golf: true, share_running: true, share_wellness: false,
+      share_dg_bag: false, share_dg_extras: false, share_dg_rounds: true, share_dg_round_players: false, share_dg_courses: false,
+      share_runs_detail: true, share_running_shoes: false, share_prs: false, share_goals_habits: false,
+      show_on_leaderboards: true, allow_follows: true, hide_from_directory: false, allow_round_tags: true, share_auto_publish: true,
     };
     const myLiveSum = Comm.buildPublicSummary({
       disc_golf_rounds: tbl("disc_golf_rounds"),
@@ -15551,6 +15551,18 @@
       };
       const sentTags = (state.mCommunity && Array.isArray(state.mCommunity.sentRounds)) ? state.mCommunity.sentRounds : [];
       const historyCount = people.filter((p) => p.fromHistory).length;
+      const myUidMobDir = Number(((state.mCommunity && state.mCommunity.my_profile) || {}).user_id || (state.auth && state.auth.user_id) || 0);
+      const coveredMobUids = new Set();
+      people.forEach((p) => {
+        const lk = Comm ? Comm.getLinkedMember(p.name) : null;
+        if (lk && lk.user_id) coveredMobUids.add(Number(lk.user_id));
+      });
+      const socialOnlyMob = ((state.mCommunity && Array.isArray(state.mCommunity.members)) ? state.mCommunity.members : []).filter((m) => {
+        if (!m || !m.user_id) return false;
+        if (m.is_self || (myUidMobDir > 0 && Number(m.user_id) === myUidMobDir)) return false;
+        if (coveredMobUids.has(Number(m.user_id))) return false;
+        return Boolean(m.share_disc_golf || m.share_running || m.is_dummy || (m.summary && m.summary.disc_golf));
+      });
       return `${headerStrip}
         ${renderPendingTagsCard()}
         ${dupSavedCnt ? `<div class="m-card" style="border:1px solid rgba(245,185,66,0.55);background:rgba(245,185,66,0.08)">
@@ -15560,8 +15572,8 @@
           </div>
         </div>` : ""}
         <div class="m-card">
-          <div class="m-card-title"><span>👥 People (${people.length}${historyCount ? ` • ${savedPeople.length} saved` : ""})</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-m-bulk-link-ppl">🔗 Bulk Link</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ New</button></div></div>
-          ${people.length ? people.map((p) => {
+          <div class="m-card-title"><span>👥 People (${people.length + socialOnlyMob.length}${historyCount ? ` • ${savedPeople.length} saved` : ""})</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-m-bulk-link-ppl">🔗 Bulk Link</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ New</button></div></div>
+          ${(people.length || socialOnlyMob.length) ? people.map((p) => {
             const st = pStats(p);
             const lk = Comm ? Comm.getLinkedMember(p.name) : null;
             const myUidM = Number(((state.mCommunity && state.mCommunity.my_profile) || {}).user_id || (state.auth && state.auth.user_id) || 0);
@@ -15596,6 +15608,31 @@
                 <div class="m-kpi-mini"><span>Rounds</span><strong>${st.count}</strong></div>
                 <div class="m-kpi-mini"><span>${p.is_me ? "Status" : "vs You"}</span><strong>${p.is_me ? "You" : (st.wins || st.losses || st.ties ? `${st.wins}-${st.losses}-${st.ties}` : "—")}</strong></div>
                 <div class="m-kpi-mini"><span>Avg</span><strong>${st.avgDiff !== null ? (Number(st.avgDiff) > 0 ? `+${st.avgDiff}` : st.avgDiff) : "—"}</strong></div>
+              </div>
+            </div>`;
+          }).join("") + socialOnlyMob.map((m) => {
+            const dg = (m.summary && m.summary.disc_golf) || {};
+            const rCnt = Number(dg.rounds_count || 0);
+            const bDiff = dg.best_diff != null ? fmtPar(dg.best_diff) : "—";
+            const aDiff = dg.avg_diff != null ? fmtPar(dg.avg_diff) : "—";
+            const isDummy = Boolean(m.is_dummy || Number(m.user_id) < 0);
+            return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+                <strong style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span>${isDummy ? "👻" : esc(m.avatar_emoji || "👤")}</span>
+                  ${esc(m.display_name || m.username || "Member")}
+                  <span class="m-pill ${isDummy ? "amber" : "blue"}" style="font-size:9px">@${esc(m.username || "")}</span>
+                  <span class="m-pill neutral" style="font-size:9px">Social</span>
+                </strong>
+                <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+                  ${isDummy ? `` : `<span class="m-pill neutral" style="font-size:9px">🔒 Linked</span>`}
+                  <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-cmp="${m.user_id}">Compare</button>
+                </div>
+              </div>
+              <div class="m-kpi-grid-3">
+                <div class="m-kpi-mini"><span>Rounds</span><strong>${rCnt}</strong></div>
+                <div class="m-kpi-mini"><span>Best</span><strong>${bDiff}</strong></div>
+                <div class="m-kpi-mini"><span>Avg</span><strong>${aDiff}</strong></div>
               </div>
             </div>`;
           }).join("") : `<div class="m-muted" style="font-size:12.5px">No teammates yet — tap <strong>+ New</strong> to add one!</div>`}
