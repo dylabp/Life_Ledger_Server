@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.93"
+SERVER_VERSION = "6.0.94"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -3529,6 +3529,26 @@ class SyncStore:
             if (cur.get("tee_lat") is None or cur.get("tee_lng") is None) and hval.get("tee_lat") is not None and hval.get("tee_lng") is not None:
                 cur["tee_lat"] = hval.get("tee_lat")
                 cur["tee_lng"] = hval.get("tee_lng")
+            # Optional challenge / extra tees (e.g. {"Main": {...}, "Challenge": {"lat": ..., "lng": ..., "note": ...}})
+            inc_tees = hval.get("tees")
+            if isinstance(inc_tees, dict) and inc_tees:
+                cur_tees = cur.get("tees") if isinstance(cur.get("tees"), dict) else {}
+                for tk, tv in inc_tees.items():
+                    if not isinstance(tv, dict):
+                        continue
+                    tname = str(tk or "").strip()[:24]
+                    if not tname:
+                        continue
+                    prev_t = cur_tees.get(tname) if isinstance(cur_tees.get(tname), dict) else {}
+                    has_tll = prev_t.get("lat") is not None and prev_t.get("lng") is not None
+                    cur_tees[tname] = {
+                        "lat": prev_t.get("lat") if has_tll else tv.get("lat"),
+                        "lng": prev_t.get("lng") if has_tll else tv.get("lng"),
+                        "note": str(prev_t.get("note") or tv.get("note") or "")[:120],
+                    }
+                cur["tees"] = cur_tees
+                if not cur.get("active_tee") and hval.get("active_tee"):
+                    cur["active_tee"] = str(hval["active_tee"])[:24]
             if hval.get("source") and not cur.get("source"):
                 cur["source"] = str(hval["source"])
             out[hkey] = cur

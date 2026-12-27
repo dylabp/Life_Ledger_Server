@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.91";
+  const PWA_VERSION = "8.2.92";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -13141,6 +13141,12 @@
     }
     return readPref(key, "0") === "1";
   }
+  function _dgGetActiveTee(pe) {
+    if (pe && pe.tees && typeof pe.tees === "object" && pe.active_tee && pe.active_tee !== "Main" && pe.tees[pe.active_tee]) {
+      return { name: pe.active_tee, isExtra: true, lat: pe.tees[pe.active_tee].lat, lng: pe.tees[pe.active_tee].lng, note: pe.tees[pe.active_tee].note || "" };
+    }
+    return { name: "Main", isExtra: false, lat: pe ? pe.tee_lat : null, lng: pe ? pe.tee_lng : null, note: "" };
+  }
   function _dgGetHolePinEntry(rd, hIdx) {
     const k = String(hIdx + 1);
     rd.hole_pins = rd.hole_pins && typeof rd.hole_pins === "object" ? rd.hole_pins : {};
@@ -14078,6 +14084,10 @@
             <button type="button" class="m-chip" style="min-height:26px;font-size:11px;padding:1px 9px" id="dgl-add-pin">+ Pin</button>
             <button type="button" class="m-chip" style="min-height:26px;font-size:10.5px;padding:1px 8px;margin-left:auto" id="dgl-manual-pin">Manual</button>
           </div>
+          ${(curPinEntry.tees && Object.keys(curPinEntry.tees).filter((k) => k !== "Main").length) ? `<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+            <span class="m-muted" style="font-size:10.5px">Tee:</span>
+            ${["Main", ...Object.keys(curPinEntry.tees).filter((k) => k !== "Main")].map((tk) => `<button type="button" class="m-chip ${(curPinEntry.active_tee || "Main") === tk ? "active" : ""}" style="min-height:24px;font-size:10.5px;padding:1px 8px" data-dgl-tee="${esc(tk)}">🏁 ${esc(tk)}</button>`).join("")}
+          </div>` : ""}
         </div>
       ` : ""}
       <div class="m-card" style="border-left:4px solid #10b981">
@@ -14293,6 +14303,20 @@
           <div class="m-field"><label>OB / Mando / Pin Note</label><input class="m-input" id="dgl-adj-note" value="${esc(curNote)}" placeholder="e.g. Basket moved to long pin, mando left" /></div>
           ${hasPreset ? `<label class="m-toggle-row"><input type="checkbox" id="dgl-adj-link-pin" checked /><span>📌 Link Par to Pin ${esc(_dgGetHolePinEntry(rd, hIdx).active)} (other/new pins stay Par 3)</span></label>` : ""}
           ${hasPreset ? `<label class="m-toggle-row"><input type="checkbox" id="dgl-adj-save-preset" /><span>Optional: also permanently update hole's base course par</span></label>` : ""}
+          <details style="padding:7px 9px;border-radius:9px;background:var(--surface-2);font-size:11.5px">
+            <summary style="cursor:pointer;font-weight:700">🏁 Challenge / Extra Tees${(() => { const te = _dgGetHolePinEntry(rd, hIdx).tees; const ec = te ? Object.keys(te).filter((k) => k !== "Main").length : 0; return ec ? ` (${ec})` : " (optional)"; })()}</summary>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
+              ${(() => {
+                const peT = _dgGetHolePinEntry(rd, hIdx);
+                const exKeys = peT.tees ? Object.keys(peT.tees).filter((k) => k !== "Main") : [];
+                return exKeys.length ? exKeys.map((tk) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                  <button type="button" class="m-chip ${(peT.active_tee || "Main") === tk ? "active" : ""}" style="min-height:26px;font-size:11px;padding:1px 9px" data-dgl-tee="${esc(tk)}">🏁 ${esc(tk)}${peT.tees[tk] && peT.tees[tk].lat != null ? " 📍" : ""}</button>
+                  <button type="button" class="m-btn danger sm" style="min-height:24px;padding:1px 8px;font-size:10.5px" data-dgl-del-tee="${esc(tk)}">Remove</button>
+                </div>`).join("") : `<div class="m-muted" style="font-size:11px">No challenge tees on this hole yet.</div>`;
+              })()}
+              <button type="button" class="m-btn sm" id="dgl-adj-add-ctee">+ Add Challenge Tee</button>
+            </div>
+          </details>
           <div class="m-btn-row">
             <button type="button" class="m-btn sm" id="dgl-adj-addhole">+ Add Hole After</button>
             ${rd.holes_count > 1 ? `<button type="button" class="m-btn danger sm" id="dgl-adj-remhole">− Remove Hole</button>` : ""}
@@ -14340,6 +14364,38 @@
         await commitLocalEdit(`Updated preset "${c.name}" 📍`);
       };
       document.getElementById("dgl-adj-cancel").onclick = closeSheet;
+      const addCTee = document.getElementById("dgl-adj-add-ctee");
+      if (addCTee) addCTee.onclick = async () => {
+        const peT = _dgGetHolePinEntry(rd, hIdx);
+        peT.tees = (peT.tees && typeof peT.tees === "object") ? peT.tees : {};
+        const defNm = peT.tees.Challenge ? "Long" : "Challenge";
+        const nm = window.prompt("Challenge tee name (e.g. Challenge, Long, Pro, Short):", defNm);
+        if (!nm) return;
+        const clean = nm.trim().slice(0, 20);
+        if (!clean || clean.toLowerCase() === "main") return;
+        if (!peT.tees.Main && peT.tee_lat != null && peT.tee_lng != null) peT.tees.Main = { lat: peT.tee_lat, lng: peT.tee_lng };
+        peT.tees[clean] = peT.tees[clean] || { lat: _dgLastPos ? _dgLastPos.lat : null, lng: _dgLastPos ? _dgLastPos.lng : null, note: "" };
+        peT.active_tee = clean;
+        saveDgLiveRound(rd);
+        if (_dgSavePinToPreset(rd)) await commitLocalEdit(`Added ${clean} tee on H${hNum} 🏁`);
+        closeSheet();
+        toast(`Added ${clean} tee on Hole ${hNum}${_dgLastPos ? " at your GPS!" : " — mark GPS when ready."}`);
+        render();
+      };
+      document.querySelectorAll("[data-dgl-del-tee]").forEach((btn) => {
+        btn.onclick = async () => {
+          const tk = btn.dataset.dglDelTee;
+          if (!confirm(`Remove challenge tee "${tk}" from Hole ${hNum}?`)) return;
+          const peT = _dgGetHolePinEntry(rd, hIdx);
+          if (peT.tees) delete peT.tees[tk];
+          if (peT.active_tee === tk) peT.active_tee = "Main";
+          saveDgLiveRound(rd);
+          _dgSavePinToPreset(rd);
+          closeSheet();
+          toast(`Removed ${tk} tee from Hole ${hNum}`);
+          render();
+        };
+      });
       document.getElementById("dgl-adj-addhole").onclick = async () => {
         const ins = hIdx + 1;
         rd.hole_pars.splice(ins, 0, 3);
@@ -14437,8 +14493,9 @@
     });
     const _dgAutoHoleDist = (pe, hIdx) => {
       const pPos = pe.positions[pe.active] || {};
-      if (pe.tee_lat != null && pe.tee_lng != null && pPos.lat != null && pPos.lng != null) {
-        const hv = _haversineFeet(pe.tee_lat, pe.tee_lng, pPos.lat, pPos.lng);
+      const tPos = _dgGetActiveTee(pe);
+      if (tPos.lat != null && tPos.lng != null && pPos.lat != null && pPos.lng != null) {
+        const hv = _haversineFeet(tPos.lat, tPos.lng, pPos.lat, pPos.lng);
         const calc = (rd.distance_unit || "ft") === "m" ? Math.round(hv.meters) : hv.feet;
         if (calc > 0) {
           rd.hole_distances = rd.hole_distances || Array(rd.holes_count).fill(0);
@@ -14487,21 +14544,27 @@
     const doSaveTee = (pos, targetIdx) => {
       const hIdx = Math.max(0, Math.min(rd.holes_count - 1, Number(targetIdx ?? rd.hole_idx)));
       const pe = _dgGetHolePinEntry(rd, hIdx);
-      if (pe.tee_lat != null && pe.tee_lng != null) {
-        const oldTxt = `${Number(pe.tee_lat).toFixed(5)}, ${Number(pe.tee_lng).toFixed(5)}`;
-        if (!confirm(`Hole ${hIdx + 1} Tee is already marked (${oldTxt}).\n\nOverwrite the old Tee GPS position with your new spot?`)) {
-          toast(`Kept existing Hole ${hIdx + 1} Tee unchanged.`);
+      const actT = _dgGetActiveTee(pe);
+      if (actT.lat != null && actT.lng != null) {
+        const oldTxt = `${Number(actT.lat).toFixed(5)}, ${Number(actT.lng).toFixed(5)}`;
+        if (!confirm(`Hole ${hIdx + 1} ${actT.isExtra ? `${actT.name} ` : ""}Tee is already marked (${oldTxt}).\n\nOverwrite the old Tee GPS position with your new spot?`)) {
+          toast(`Kept existing Hole ${hIdx + 1} ${actT.name} Tee unchanged.`);
           return;
         }
       }
-      pe.tee_lat = pos.lat; pe.tee_lng = pos.lng;
+      if (actT.isExtra) {
+        pe.tees[actT.name] = { ...(pe.tees[actT.name] || {}), lat: pos.lat, lng: pos.lng };
+      } else {
+        pe.tee_lat = pos.lat; pe.tee_lng = pos.lng;
+        if (pe.tees && pe.tees.Main) { pe.tees.Main.lat = pos.lat; pe.tees.Main.lng = pos.lng; }
+        saveDgHoleTee(rd.course_name, rd.layout, hIdx + 1, pos.lat, pos.lng);
+      }
       const autoD = _dgAutoHoleDist(pe, hIdx);
-      saveDgHoleTee(rd.course_name, rd.layout, hIdx + 1, pos.lat, pos.lng);
       saveDgLiveRound(rd);
       let savedPreset = false;
       try { savedPreset = _dgSavePinToPreset(rd); } catch (err) { console.warn("Preset tee save warning:", err); }
       if (rd.collab_room_id) scheduleDgCollabScorePush(rd);
-      toast(`H${hIdx + 1} Tee placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & synced ✓" : " (local) ✓"}`);
+      toast(`H${hIdx + 1} ${actT.isExtra ? `${actT.name} ` : ""}Tee placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & synced ✓" : " (local) ✓"}`);
       render();
     };
     const stBtn = document.getElementById("dgl-save-tee");
@@ -14594,6 +14657,16 @@
         render();
       };
     };
+    document.querySelectorAll("[data-dgl-tee]").forEach((b) => {
+      b.onclick = () => {
+        const tk = b.dataset.dglTee;
+        const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
+        pe.active_tee = tk;
+        saveDgLiveRound(rd);
+        toast(`Hole ${rd.hole_idx + 1} switched to ${tk} Tee`);
+        render();
+      };
+    });
     document.querySelectorAll("[data-dgl-pin]").forEach((b) => {
       b.onclick = () => {
         const pk = b.dataset.dglPin;
@@ -14644,8 +14717,9 @@
       const prior = rd.shot_log.filter((s) => Number(s.hole) === hNum);
       const prevGps = prior.slice().reverse().find((s) => !s.is_tree_reshoot && s.lat != null && s.lng != null);
       const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
-      const refLat = prevGps ? prevGps.lat : pe.tee_lat;
-      const refLng = prevGps ? prevGps.lng : pe.tee_lng;
+      const actTeeShot = _dgGetActiveTee(pe);
+      const refLat = prevGps ? prevGps.lat : actTeeShot.lat;
+      const refLng = prevGps ? prevGps.lng : actTeeShot.lng;
       const distFt = (_dgLastPos && refLat != null && refLng != null)
         ? _haversineFeet(refLat, refLng, _dgLastPos.lat, _dgLastPos.lng).feet
         : 0;

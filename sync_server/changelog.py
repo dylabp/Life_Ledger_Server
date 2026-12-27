@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.94",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.94 — Challenge Tee Merge & Bundle Mobile PWA v8.2.92",
+        "highlights": [
+            "Challenge Tee Merge Support: Shared course merges now preserve optional named challenge/extra tees per hole with static first-write-wins GPS coordinates.",
+            "Bundled Mobile PWA v8.2.92 paired with Desktop v8.2.92 (optional unobtrusive challenge tees in Adjust Hole and satellite Map Picker).",
+        ],
+    },
+    {
         "version": "6.0.93",
         "date": "2026-12-26",
         "channel": "release",

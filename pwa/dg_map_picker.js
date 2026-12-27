@@ -158,6 +158,7 @@
               <button type="button" class="btn btn-sm" id="llm-mode-tee">🏁 Drop Tee</button>
               <button type="button" class="btn btn-sm" id="llm-mode-pin">🎯 Drop Pin A</button>
             </div>
+            <div id="llm-tee-bar" style="display:flex;gap:3px;align-items:center"></div>
             <div id="llm-pin-bar" style="display:flex;gap:3px;align-items:center"></div>
             <div style="display:flex;gap:4px">
               <button type="button" class="btn btn-ghost btn-sm" id="llm-layer-sat">Sat</button>
@@ -317,17 +318,72 @@
       };
     }
 
+    function _getActiveTeeObj(pe) {
+      if (pe.tees && typeof pe.tees === "object" && pe.active_tee && pe.active_tee !== "Main" && pe.tees[pe.active_tee]) {
+        return pe.tees[pe.active_tee];
+      }
+      return { lat: pe.tee_lat, lng: pe.tee_lng };
+    }
+
+    function renderTeeBar() {
+      const bar = overlay.querySelector("#llm-tee-bar");
+      if (!bar) return;
+      const pe = ensureEntry(holeIdx);
+      const tMap = (pe.tees && typeof pe.tees === "object") ? pe.tees : {};
+      const extraKeys = Object.keys(tMap).filter((k) => k !== "Main");
+      const activeTee = (pe.active_tee && (pe.active_tee === "Main" || tMap[pe.active_tee])) ? pe.active_tee : "Main";
+      const mainHas = pe.tee_lat != null && pe.tee_lng != null;
+      const pills = extraKeys.length
+        ? [`<button type="button" data-llm-tk="Main" style="padding:2px 6px;border-radius:7px;font-size:10.5px;font-weight:800;cursor:pointer;border:1px solid ${activeTee === "Main" ? "#10b981" : "rgba(148,163,184,0.3)"};background:${activeTee === "Main" ? "rgba(16,185,129,0.2)" : "transparent"};color:${activeTee === "Main" ? "#a7f3d0" : "#cbd5e1"}">Main${mainHas ? "✓" : ""}</button>`]
+            .concat(extraKeys.map((k) => {
+              const tv = tMap[k] || {};
+              const has = tv.lat != null && tv.lng != null;
+              const act = activeTee === k;
+              return `<button type="button" data-llm-tk="${k}" style="padding:2px 6px;border-radius:7px;font-size:10.5px;font-weight:800;cursor:pointer;border:1px solid ${act ? "#f59e0b" : "rgba(148,163,184,0.3)"};background:${act ? "rgba(245,158,11,0.22)" : "transparent"};color:${act ? "#fde68a" : "#cbd5e1"}">${k}${has ? "✓" : ""}</button>`;
+            }))
+        : [];
+      bar.innerHTML = pills.join("") + `<button type="button" id="llm-add-tee" style="padding:2px 6px;border-radius:7px;font-size:10.5px;font-weight:700;cursor:pointer;border:1px dashed rgba(245,158,11,0.45);background:transparent;color:#fbbf24" title="Add optional challenge/long tee">+ Tee</button>`;
+      bar.querySelectorAll("[data-llm-tk]").forEach((b) => {
+        b.onclick = () => {
+          pe.active_tee = b.dataset.llmTk;
+          dropMode = "tee";
+          updateUi();
+          draw();
+        };
+      });
+      const addT = bar.querySelector("#llm-add-tee");
+      if (addT) addT.onclick = () => {
+        const nm = window.prompt("Optional challenge tee name (e.g. Challenge, Long, Pro, Short):", extraKeys.includes("Challenge") ? "Long" : "Challenge");
+        if (!nm) return;
+        const clean = nm.trim().slice(0, 20);
+        if (!clean || clean.toLowerCase() === "main") return;
+        pushUndo(holeIdx);
+        pe.tees = (pe.tees && typeof pe.tees === "object") ? pe.tees : {};
+        if (!pe.tees.Main && pe.tee_lat != null && pe.tee_lng != null) pe.tees.Main = { lat: pe.tee_lat, lng: pe.tee_lng };
+        if (!pe.tees[clean]) pe.tees[clean] = { lat: null, lng: null, note: "" };
+        pe.active_tee = clean;
+        dropMode = "tee";
+        toast(`Hole ${holeIdx + 1}: click map to place ${clean} tee`);
+        updateUi();
+        draw();
+      };
+    }
+
     function updateUi() {
       const pe = ensureEntry(holeIdx);
       pe.positions = pe.positions && typeof pe.positions === "object" ? pe.positions : { A: { par: 3, dist: 0, note: "", lat: null, lng: null } };
       const pos = pe.positions[pe.active] || {};
-      const hasTee = pe.tee_lat != null && pe.tee_lng != null;
+      const actTee = _getActiveTeeObj(pe);
+      const actTeeName = (pe.active_tee && pe.active_tee !== "Main" && pe.tees && pe.tees[pe.active_tee]) ? pe.active_tee : "";
+      const hasTee = actTee && actTee.lat != null && actTee.lng != null;
       const hasPin = pos.lat != null && pos.lng != null;
-      overlay.querySelector("#llm-hole-badge").textContent = `Hole ${holeIdx + 1} / ${holesCount} • Pin ${pe.active}`;
+      renderTeeBar();
+      overlay.querySelector("#llm-hole-badge").textContent = `Hole ${holeIdx + 1} / ${holesCount} • Pin ${pe.active}${actTeeName ? ` • ${actTeeName} Tee` : ""}`;
       const mt = overlay.querySelector("#llm-mode-tee");
       const mp = overlay.querySelector("#llm-mode-pin");
       mt.className = `btn btn-sm ${dropMode === "tee" ? "btn-primary" : "btn-ghost"}`;
-      mt.textContent = hasTee ? "🏁 Move Tee" : "🏁 Drop Tee";
+      const tLbl = actTeeName ? `${actTeeName} Tee` : "Tee";
+      mt.textContent = hasTee ? `🏁 Move ${tLbl}` : `🏁 Drop ${tLbl}`;
       mp.className = `btn btn-sm ${dropMode === "pin" ? "btn-primary" : "btn-ghost"}`;
       mp.textContent = hasPin ? `🎯 Move Pin ${pe.active}` : `🎯 Drop Pin ${pe.active}`;
       overlay.querySelector("#llm-layer-sat").className = `btn btn-sm ${layer === "satellite" ? "btn-primary" : "btn-ghost"}`;
@@ -435,6 +491,15 @@
         drawMarker(s.x, s.y, "#a855f7", String(pk).slice(0, 2), true);
       });
 
+      // Active hole challenge / extra tees (amber)
+      if (pe.tees && typeof pe.tees === "object") {
+        Object.entries(pe.tees).forEach(([tk, tv]) => {
+          if (tk === "Main" || !tv || tv.lat == null || tv.lng == null) return;
+          const s = toScreen(tv.lat, tv.lng);
+          drawMarker(s.x, s.y, "#f59e0b", String(tk).slice(0, 2).toUpperCase(), pe.active_tee !== tk);
+        });
+      }
+
       // Active hole line + Tee + Pin
       const pos = (pe.positions && pe.positions[pe.active]) || {};
       const hasTee = pe.tee_lat != null && pe.tee_lng != null;
@@ -512,14 +577,26 @@
         const ll = worldToLatLng(wx, wy, zoom);
         const pe = ensureEntry(holeIdx);
         if (dropMode === "tee") {
-          if (pe.tee_lat != null && pe.tee_lng != null) {
-            const ok = window.confirm(`Hole ${holeIdx + 1} Tee is already marked (${round6(pe.tee_lat)}, ${round6(pe.tee_lng)}).\n\nOverwrite it with the new spot?`);
+          const isExtra = pe.active_tee && pe.active_tee !== "Main" && pe.tees && pe.tees[pe.active_tee];
+          const target = isExtra ? pe.tees[pe.active_tee] : pe;
+          const curLat = isExtra ? target.lat : pe.tee_lat;
+          const curLng = isExtra ? target.lng : pe.tee_lng;
+          const tName = isExtra ? `${pe.active_tee} Tee` : "Tee";
+          if (curLat != null && curLng != null) {
+            const ok = window.confirm(`Hole ${holeIdx + 1} ${tName} is already marked (${round6(curLat)}, ${round6(curLng)}).\n\nOverwrite it with the new spot?`);
             if (!ok) return;
           }
           pushUndo(holeIdx);
-          pe.tee_lat = round6(ll.lat);
-          pe.tee_lng = round6(ll.lng);
-          toast(`Hole ${holeIdx + 1} Tee set (${pe.tee_lat}, ${pe.tee_lng})`);
+          if (isExtra) {
+            target.lat = round6(ll.lat);
+            target.lng = round6(ll.lng);
+            toast(`Hole ${holeIdx + 1} ${tName} set (${target.lat}, ${target.lng})`);
+          } else {
+            pe.tee_lat = round6(ll.lat);
+            pe.tee_lng = round6(ll.lng);
+            if (pe.tees && pe.tees.Main) { pe.tees.Main.lat = pe.tee_lat; pe.tees.Main.lng = pe.tee_lng; }
+            toast(`Hole ${holeIdx + 1} Tee set (${pe.tee_lat}, ${pe.tee_lng})`);
+          }
         } else {
           pe.positions = pe.positions || {};
           const curP = pe.positions[pe.active];
