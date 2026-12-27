@@ -4376,3 +4376,23 @@ button.m-pill::after { content: ""; position: absolute; inset: -6px -4px; } /* e
 /* ===== v8.3 batch 2b: one back button, not two ===== */
 /* The header arrow (#btn-hdr-back) already runs the same handler as the in-page back bar. */
 body:has(.m-header .m-hdr-back) .m-sub-back { display: none; }
+
+/* ===== v8.3 batch 3: Calendar toolbar ===== */
+.m-cal-seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.m-cal-seg .m-chip { justify-content: center; padding: 8px 4px; min-height: 38px; font-size: 13px; }
+.m-cal-row2 { display: flex; align-items: center; gap: 8px; }
+.m-cal-row2 .m-cal-filters { flex: 1; min-width: 0; -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); padding-right: 14px; }
+.m-cal-add { flex-shrink: 0; min-height: 38px; padding: 6px 14px; }
+/* Floating + must not cover action buttons at the end of a long page */
+.m-main { padding-bottom: calc(96px + var(--safe-bottom, 0px)); }
+
+/* ===== v8.3 batch 3: Planner rows ===== */
+.m-plan-item { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border-subtle); }
+.m-plan-item:first-of-type { border-top: 0; }
+.m-plan-time { flex: 0 0 62px; font-size: 11.5px; font-weight: 700; color: var(--text-muted); padding-top: 2px; }
+.m-plan-ico { flex: 0 0 20px; text-align: center; }
+.m-plan-main { display: flex; flex-direction: column; min-width: 0; }
+.m-plan-title { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.m-plan-sub { font-size: 12px; color: var(--text-muted); }
+.m-plan-overdue { border-color: var(--amber, #f5b942); }
+.m-plan-day:active { background: var(--surface-2); }

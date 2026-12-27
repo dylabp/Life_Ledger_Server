@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.121";
+  const PWA_VERSION = "8.2.122";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -23677,24 +23677,47 @@
 
   function renderPlannerTab() {
     const base = new Date();
+    const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const td = isoOf(base);
+    const t12 = (hhmm) => {
+      const m = String(hhmm || "").trim().match(/^(\d{1,2}):(\d{2})/);
+      return m ? `${Number(m[1]) % 12 || 12}:${m[2]} ${Number(m[1]) >= 12 ? "PM" : "AM"}` : "";
+    };
+    const dOnly = (v) => String(v || "").slice(0, 10);
+    const enabledFeeds = new Set(tbl("calendar_feeds").filter((f) => f.is_enabled !== 0).map((f) => String(f.id)));
+    // Every source the Calendar uses for upcoming items, so Planner never disagrees with it.
+    const pool = [];
+    const add = (date, icon, title, sub, time, kind) => { const ds = dOnly(date); if (/^\d{4}-\d{2}-\d{2}$/.test(ds)) pool.push({ ds, icon, title, sub: sub || "", time: String(time || "").trim(), kind }); };
+    tbl("appointments").forEach((ap) => { if (ap.status !== "cancelled" && ap.status !== "completed") add(ap.date, "📅", ap.title || "Appointment", [ap.location, ap.category].filter(Boolean).join(" • "), ap.time, "appt"); });
+    tbl("external_events").forEach((ex) => { if (ex.feed_id != null && enabledFeeds.size && !enabledFeeds.has(String(ex.feed_id))) return; add(ex.start_date, "📆", ex.title || "Event", ex.location || "", ex.is_all_day ? "" : ex.start_time, "ext"); });
+    tbl("upkeep_items").forEach((u) => add(u.next_due_date, "🔧", u.title || "Upkeep", u.category || "", "", "upkeep"));
+    tbl("planner_blocks").forEach((pb) => add(pb.block_date, "🗓", pb.title || "Block", pb.category || "", pb.start_time, "plan"));
+    tbl("subscriptions").filter((x) => x.is_active !== 0 && x.active !== 0).forEach((x) => add(x.next_due_date, "↻", `Bill: ${x.name}`, money(x.amount), "", "bill"));
+    tbl("reminders").filter((r) => !r.is_completed).forEach((r) => add(r.due_date, "☑", r.title || "Reminder", r.priority && r.priority !== "normal" ? r.priority : "", r.due_time, "rem"));
+    tbl("assignments").filter((x) => x.status !== "completed").forEach((x) => add(x.due_date, "🎓", x.title || "Assignment", x.course_label || x.course || "", x.due_time, "school"));
+    tbl("work_shifts").forEach((w) => add(w.shift_date || w.date, "💼", `Shift: ${w.job_name || w.role || w.title || "Work"}`, [w.start_time && w.end_time ? `${t12(w.start_time)}–${t12(w.end_time)}` : "", w.hours ? `${w.hours}h` : ""].filter(Boolean).join(" • "), w.start_time, "work"));
+    getAllMobileWorkouts().forEach((w) => add(w.date || w.workout_date, "💪", w.title || w.type || w.workout_type || "Workout", "", "", "fit"));
+    tbl("runs").forEach((r) => add(r.date, "🏃", r.title || "Run", r.distance_mi ? `${r.distance_mi} mi` : "", "", "fit"));
+    const byTime = (x, y) => (x.time ? 0 : 1) - (y.time ? 0 : 1) || x.time.localeCompare(y.time);
+    const row = (it) => `<div class="m-plan-item"><span class="m-plan-time">${it.time ? esc(t12(it.time)) : "All day"}</span><span class="m-plan-ico">${it.icon}</span><span class="m-plan-main"><span class="m-plan-title">${esc(it.title)}</span>${it.sub ? `<span class="m-plan-sub">${esc(it.sub)}</span>` : ""}</span></div>`;
+    // Overdue: unfinished reminders & assignments dated before today (they used to silently vanish from Planner).
+    const overdue = pool.filter((it) => (it.kind === "rem" || it.kind === "school") && it.ds < td).sort((x, y) => x.ds.localeCompare(y.ds));
+    const overdueHtml = overdue.length ? `<div class="m-card m-plan-overdue" style="padding:12px 14px">
+      <div class="m-card-title"><span>⚠ Overdue (${overdue.length})</span></div>
+      ${overdue.slice(0, 6).map((it) => `<div class="m-plan-item" data-m-plan-day="${esc(it.ds)}"><span class="m-plan-time">${esc(it.ds.slice(5))}</span><span class="m-plan-ico">${it.icon}</span><span class="m-plan-main"><span class="m-plan-title">${esc(it.title)}</span></span></div>`).join("")}
+      ${overdue.length > 6 ? `<div class="m-muted" style="font-size:11.5px;padding-top:4px">+${overdue.length - 6} more in Reminders</div>` : ""}
+    </div>` : "";
     const days = [];
     for (let i = 0; i < 7; i++) {
       const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
-      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const iso = isoOf(d);
       const lbl = i === 0 ? "Today" : i === 1 ? "Tomorrow" : d.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric" });
-      const items = [];
-      tbl("subscriptions").filter((s) => String(s.next_due_date || "").slice(0, 10) === iso && s.is_active !== 0).forEach((s) => items.push(`↻ Bill: ${s.name} (${money(s.amount)})`));
-      tbl("reminders").filter((r) => String(r.due_date || "").slice(0, 10) === iso && !r.is_completed).forEach((r) => items.push(`☑ ${r.title}`));
-      tbl("assignments").filter((a) => String(a.due_date || "").slice(0, 10) === iso && a.status !== "completed").forEach((a) => items.push(`🎓 ${a.title}`));
-      tbl("work_shifts").filter((w) => String(w.shift_date || w.date || "").slice(0, 10) === iso).forEach((w) => items.push(`💼 Shift: ${w.role || "Work"} (${w.hours || "?"}h)`));
-      getAllMobileWorkouts().filter((w) => String(w.date || w.workout_date || "").slice(0, 10) === iso).forEach((w) => items.push(`💪 ${w.title || w.type || w.workout_type || "Workout"}`));
-      tbl("runs").filter((r) => String(r.date || "").slice(0, 10) === iso).forEach((r) => items.push(`🏃 ${r.title || "Run"} (${r.distance_mi || 0} mi)`));
-      days.push({ iso, lbl, items });
+      days.push({ iso, lbl, items: pool.filter((it) => it.ds === iso).sort(byTime) });
     }
-    return days.map((d) => `<div class="m-card" style="padding:12px 14px">
-      <div class="m-card-title"><span>${esc(d.lbl)}</span><span class="m-muted" style="font-size:11px">${esc(d.iso)}</span></div>
-      ${d.items.length ? d.items.map((x) => `<div style="font-size:12.5px;padding:2px 0">${esc(x)}</div>`).join("") : `<div class="m-muted" style="font-size:12px">Open day</div>`}
-    </div>`).join("");
+    return overdueHtml + days.map((d) => `<div class="m-card m-plan-day" data-m-plan-day="${esc(d.iso)}" style="padding:12px 14px;cursor:pointer">
+      <div class="m-card-title"><span>${esc(d.lbl)}</span><span class="m-muted" style="font-size:11px">${d.items.length ? `${d.items.length} item${d.items.length === 1 ? "" : "s"}` : esc(d.iso)}</span></div>
+      ${d.items.length ? d.items.map(row).join("") : `<div class="m-muted" style="font-size:12px">Open day</div>`}
+    </div>`).join("") + `<div class="m-muted" style="text-align:center;font-size:11.5px;padding:2px 0 8px">Tap a day to open it in Calendar</div>`;
   }
 
   function renderWorkTab() {
@@ -24458,19 +24481,19 @@
       </div>`).join("") : `<div class="m-muted" style="font-size:12.5px;padding:6px 0">Nothing scheduled.</div>`;
 
     const viewBar = `
-      <div class="m-card" style="padding:10px 12px;gap:8px">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-          <div class="m-chip-bar" style="flex:1;min-width:0">
-            <button type="button" class="m-chip ${cView === "month" ? "active" : ""}" data-cal-view="month">Month</button>
-            <button type="button" class="m-chip ${cView === "week" ? "active" : ""}" data-cal-view="week">Week</button>
-            <button type="button" class="m-chip ${cView === "agenda" ? "active" : ""}" data-cal-view="agenda">Agenda</button>
-            <button type="button" class="m-chip ${cView === "appts" ? "active" : ""}" data-cal-view="appts">Appts (${upcomingAppts.length})</button>
-          </div>
-          <button type="button" class="m-btn primary sm" style="min-height:30px;padding:4px 10px" id="btn-cal-add-any">+ Add</button>
+      <div class="m-card m-cal-toolbar" style="padding:10px 12px;gap:8px">
+        <div class="m-cal-seg" role="tablist" aria-label="Calendar view">
+          <button type="button" class="m-chip ${cView === "month" ? "active" : ""}" data-cal-view="month">Month</button>
+          <button type="button" class="m-chip ${cView === "week" ? "active" : ""}" data-cal-view="week">Week</button>
+          <button type="button" class="m-chip ${cView === "agenda" ? "active" : ""}" data-cal-view="agenda">Agenda</button>
+          <button type="button" class="m-chip ${cView === "appts" ? "active" : ""}" data-cal-view="appts">Appts${upcomingAppts.length ? ` ${upcomingAppts.length}` : ""}</button>
         </div>
-        ${cView !== "appts" ? `<div class="m-chip-bar">
-          ${[["all", "All"], ["appt", "Appts"], ["bills", "Bills/Work"], ["money", "Money"], ["school", "School"], ["fit", "Fitness"], ["tasks", "Tasks"]].map(([k, lbl]) => `<button type="button" class="m-chip ${cFilt === k ? "active" : ""}" data-cal-filter="${k}">${lbl}</button>`).join("")}
-        </div>` : ""}
+        <div class="m-cal-row2">
+          ${cView !== "appts" ? `<div class="m-chip-bar m-cal-filters">
+            ${[["all", "All"], ["appt", "Appts"], ["bills", "Bills/Work"], ["money", "Money"], ["school", "School"], ["fit", "Fitness"], ["tasks", "Tasks"]].map(([k, lbl]) => `<button type="button" class="m-chip ${cFilt === k ? "active" : ""}" data-cal-filter="${k}">${lbl}</button>`).join("")}
+          </div>` : `<div class="m-muted" style="flex:1;font-size:12px">Upcoming &amp; past appointments</div>`}
+          <button type="button" class="m-btn primary sm m-cal-add" id="btn-cal-add-any">+ Add</button>
+        </div>
       </div>`;
 
     if (cView === "appts") {
@@ -24679,6 +24702,12 @@
         toast(`Module preset: ${pr ? pr.label : state.focus}`);
         render();
         return;
+      }
+      const planDayEl = target.closest("[data-m-plan-day]");
+      if (planDayEl) {
+        const pd = planDayEl.dataset.mPlanDay;
+        state.calSelected = pd; state.calMonth = pd.slice(0, 7); state.calView = "month"; state.prevTab = "planner"; state.tab = "calendar";
+        render(); window.scrollTo(0, 0); return;
       }
       const calViewBtn = target.closest("[data-cal-view]");
       if (calViewBtn) { state.calView = calViewBtn.dataset.calView; render(); return; }
