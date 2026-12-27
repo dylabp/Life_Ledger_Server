@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.128";
+  const PWA_VERSION = "8.2.129";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -12847,6 +12847,7 @@
   let _dgShowMoreDiscs = false;
   let _dgSelectedLie = "";
   let _dgRoundFilterSheetHtml = "";
+  let _dgBagFilterSheetHtml = "";
   function _dgIsRecentFirst() {
     try { return readPref("dg_recent_discs_first", "1") !== "0"; } catch { return true; }
   }
@@ -14516,7 +14517,7 @@
       const stCls = sc === null || sc === undefined ? "" : (sc < pr ? "bird" : sc === pr ? "" : sc === pr + 1 ? "bog" : "dbl");
       return `<button type="button" class="dg-hole-pill ${stCls} ${i === hIdx ? "cur" : ""}" data-dgl-jump="${i}">${(rd.hole_labels && rd.hole_labels[i]) || i + 1}</button>`;
     }).join("")}</div>`;
-    const sumLine = `<div class="dg-live-sum"><strong>Hole ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)}</strong><span>Par ${hPar}</span><span class="sep">•</span><span style="color:${meSt.rel < 0 ? "#4ade80" : meSt.rel > 0 ? "#fbbf24" : "inherit"}">${meSt.played ? fmtR(meSt.rel) : "E"}</span><span class="sep">•</span><span>Thru ${meSt.played}/${rd.holes_count}</span></div>`;
+    const sumLine = `<div class="dg-live-sum"><strong>Hole ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)}</strong><button type="button" class="m-pill ${hParOverridden ? "amber" : "neutral"} dg-sum-par" data-dgl-editpar="${hIdx}" aria-label="Change par for this hole">Par ${hPar}${hParOverridden ? "*" : ""} ✎</button><span class="sep">•</span><span style="color:${meSt.rel < 0 ? "#4ade80" : meSt.rel > 0 ? "#fbbf24" : "inherit"}">${meSt.played ? fmtR(meSt.rel) : "E"}</span><span class="sep">•</span><span>Thru ${meSt.played}/${rd.holes_count}</span></div>`;
     const isLastHole = hIdx >= rd.holes_count - 1;
     return `
       <div class="dg-live-shell">
@@ -14531,6 +14532,7 @@
             <button type="button" class="m-btn sm" id="dgl-menu-btn" aria-label="More round actions" aria-expanded="false">⋯</button>
           </div>
           <div class="dg-live-menu" id="dgl-menu" hidden>
+            <button type="button" class="m-btn sm" data-dgl-editpar="${hIdx}">✎ Fix Par / Distance (Hole ${hNum})</button>
             <button type="button" class="m-btn danger sm" id="dgl-discard">🗑 Discard This Round</button>
             <span class="m-muted" style="font-size:11px">Scores will not be saved.</span>
           </div>
@@ -15859,15 +15861,11 @@
                 </div>
               </div>
               <div class="m-progress" style="height:6px" title="GPS coverage ${gPct}%"><span style="width:${gPct}%;background:${gPct >= 80 ? "var(--green)" : "var(--blue)"}"></span></div>
-              <div class="m-kpi-grid-3">
-                <div class="m-kpi-mini"><span>Rounds</span><strong>${st.count}</strong></div>
-                <div class="m-kpi-mini"><span>Best</span><strong class="m-pos">${st.bestSc != null ? `${st.bestSc} (${fmtPar(st.bestDiff)})` : "—"}</strong></div>
-                <div class="m-kpi-mini"><span>Avg</span><strong>${st.avgSc}</strong></div>
-              </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <div class="m-crs-stats"><span>${st.count} round${st.count === 1 ? "" : "s"}</span><span>Best <strong class="m-pos">${st.bestSc != null ? `${st.bestSc} (${fmtPar(st.bestDiff)})` : "—"}</strong></span><span>Avg <strong>${st.avgSc}</strong></span></div>
+              <div class="m-crs-actions">
                 <button type="button" class="m-btn primary sm" data-mdg-crs-play="${esc(c.name)}">▶ Play</button>
                 ${c.id ? `<button type="button" class="m-btn sm" data-mdg-crs-edit="${c.id}">Edit / GPS</button>` : `<button type="button" class="m-btn sm" data-mdg-crs-new-name="${esc(c.name)}">+ Save</button>`}
-                ${c.id ? `<button type="button" class="m-btn sm" data-mdg-crs-share="${c.id}">☁ Share</button>` : ""}
+                ${c.id ? `<details class="m-more"><summary aria-label="More course actions">⋯</summary><div class="m-more-panel"><button type="button" class="m-btn sm" data-mdg-crs-share="${c.id}">☁ Share Course</button></div></details>` : ""}
               </div>
             </div>`;
           }).join("") : `<div class="m-muted" style="font-size:12.5px">No courses yet — tap <strong>+ New</strong> to create one!</div>`}
@@ -15955,7 +15953,7 @@
             <button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ Extra</button>
           </div>
         </div>
-        ${socialRealMob.length ? `<div class="m-card">
+        ${socialRealMob.length ? `<div class="m-card" data-fold="dgp-social" data-fold-open>
           <div class="m-card-title"><span>🌐 Social Accounts (${socialRealMob.length})</span></div>
           ${socialRealMob.map((m) => {
             const dg = (m.summary && m.summary.disc_golf) || {};
@@ -15986,7 +15984,7 @@
             </div>`;
           }).join("")}
         </div>` : ""}
-        <div class="m-card">
+        <div class="m-card" data-fold="dgp-guests">
           <div class="m-card-title"><span>👥 Extra / Guest Players (${extraPeopleMob.length})</span></div>
           ${extraPeopleMob.length ? extraPeopleMob.map((p) => {
             const st = pStats(p);
@@ -16027,7 +16025,7 @@
             </div>`;
           }).join("") : `<div class="m-muted" style="font-size:12.5px">No extra guest players — tap <strong>+ Extra</strong> only for non-account guests.</div>`}
         </div>
-        ${sentTags.length ? `<div class="m-card">
+        ${sentTags.length ? `<div class="m-card" data-fold="dgp-sent">
           <div class="m-card-title"><span>📤 Sent Approvals (${sentTags.length})</span></div>
           ${sentTags.slice(0, 8).map((tg) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(tg.course_name)}</div><div class="m-row-sub">${esc(tg.date)} → @${esc(tg.to_username || "member")}</div></div><span class="m-pill ${tg.status === "approved" ? "green" : tg.status === "declined" ? "red" : "amber"}" style="font-size:10px;text-transform:capitalize">${esc(tg.status)}</span></div>`).join("")}
         </div>` : ""}`;
@@ -16101,7 +16099,7 @@
           </div>
           <div class="m-muted" style="font-size:11.5px">${totShots} shots logged • ${gpsShots} GPS spots${measCnt ? ` • Avg ${Math.round(sumFt / measCnt)} ft` : ""}</div>
         </div>
-        <div class="m-card">
+        <div class="m-card" data-fold="dga-dist" data-fold-open>
           <div class="m-card-title"><span>🎯 Score Distribution</span><span class="m-muted" style="font-size:11px">${sdTot} holes</span></div>
           <div class="m-an-bars">
             ${[["Ace", sd.ace, "#a78bfa"], ["Eagle", sd.eagle, "#00e676"], ["Birdie", sd.birdie, "#00c805"], ["Par", sd.par, "#94a3b8"], ["Bogey", sd.bogey, "#f5b942"], ["Double", sd.dbl, "#ef4444"], ["Triple", sd.triple, "#a855f7"], ["Fly +4", sd.fly, "#ec4899"]].map(([lbl, cnt, col]) => {
@@ -16110,7 +16108,7 @@
             }).join("")}
           </div>
         </div>
-        <div class="m-card">
+        <div class="m-card" data-fold="dga-dist2" data-fold-open>
           <div class="m-card-title"><span>🥏 Disc Distance Bars</span></div>
           ${discList.length ? `<div class="m-an-bars">${discList.slice(0, 10).map((dr) => {
             const pct = Math.round((dr.maxFt / maxDFt) * 100);
@@ -16118,7 +16116,7 @@
             return `<div class="m-an-bar-row"><div class="m-an-bar-lbl"><span>${esc(dr.disc)} (${dr.throws})</span><strong>${avg ? `${avg} / ` : ""}${dr.maxFt ? `${dr.maxFt} ft` : "—"}</strong></div><div class="m-an-bar-track"><span style="width:${pct}%;background:linear-gradient(90deg,#38bdf8,#00c805)"></span></div></div>`;
           }).join("")}</div>` : `<div class="m-muted" style="font-size:12px">Use the <strong>🎯 Shots</strong> tab during live rounds to populate disc distance bars!</div>`}
         </div>
-        ${lieList.length ? `<div class="m-card">
+        ${lieList.length ? `<div class="m-card" data-fold="dga-lie">
           <div class="m-card-title"><span>📍 Shot Lie Breakdown</span></div>
           <div class="m-an-bars">${lieList.map(([ly, cnt]) => {
             const pct = Math.round((cnt / Math.max(1, totShots)) * 100);
@@ -16160,7 +16158,7 @@
           const avgS = sRels.length ? (sRels.reduce((a, b) => a + b, 0) / sRels.length).toFixed(1) : "—";
           const partners = Object.values(pMap).sort((a, b) => (a.sum / a.rds) - (b.sum / b.rds));
           const ppl = Array.from(new Set([...Object.keys(dC), ...Object.keys(aC), ...Object.keys(ptC)]));
-          return `<div class="m-card" style="gap:8px">
+          return `<div class="m-card" style="gap:8px" data-fold="dga-scr">
             <div class="m-card-title"><span>🤝 Scramble &amp; Doubles (${scrRounds.length})</span><span class="m-pill blue" style="font-size:10px">Separate from Solo</span></div>
             <div class="m-grid-2">
               <div class="m-card" style="padding:8px;margin:0;background:var(--surface-2)"><div class="m-muted" style="font-size:10.5px">Best Team</div><strong style="font-size:17px">${bestS ? fmtPar(bestS.rel) : "—"}</strong><div class="m-muted" style="font-size:10px">${bestS ? esc(bestS.name) : ""}</div></div>
@@ -16185,23 +16183,38 @@
       return `${headerStrip}
         <div class="m-card">
           <div class="m-card-title"><span>⚙ Disc Golf Settings &amp; Rules</span></div>
-          <div class="m-muted" style="font-size:11.5px">Optional scoring rules remain OFF by default.</div>
+          <div class="m-muted" style="font-size:11.5px">Optional scoring rules remain OFF by default. Tap a group to open it.</div>
+        </div>
+        <div class="m-card" data-fold="dgset-gps" data-fold-open>
+          <div class="m-card-title"><span>📍 GPS &amp; Courses</span></div>
           ${mRow("dg_gps_enabled", "📍 Live GPS Pin, Tee & Shot Distance", "ON by default in solo and collab room live rounds. Shows live GPS card, Mark Tee/Pin, and distance measurements.", isDgGpsActive())}
           <div style="padding:0 0 8px 34px">
             <button type="button" class="m-btn sm" id="btn-mdg-imp-pins">⇪ Import Pin / Tee GPS CSV</button>
           </div>
           ${mRow("dg_auto_import_courses", "🗺 Auto-Import & Match Courses (SD / WY)", "ON by default. Seeds Rapid City, Sioux Falls & Casper courses and auto-matches UDisc imports by name.", getMobileSetting("dg_auto_import_courses", "true") !== "false" && readPref("dg_auto_import_courses", "1") !== "0")}
-          ${mRow("dg_auto_link_social", "🔗 Auto-Link Names to Social Accounts", "ON by default. Auto-matches imported & existing names (incl. scramble partners) to real accounts, or creates unclaimed placeholders an admin can link later.", getMobileSetting("dg_auto_link_social", "true") !== "false" && readPref("dg_auto_link_social", "1") !== "0")}
+        </div>
+        <div class="m-card" data-fold="dgset-live">
+          <div class="m-card-title"><span>🎯 Live Round &amp; Shots</span></div>
           ${mRow("dg_opt_shot_tracking", "🎯 Default New Rounds to Shots Tab", "Starts live rounds directly on the Shots tab.", isDgOptOn("dg_opt_shot_tracking"))}
           ${mRow("dg_recent_discs_first", "🕒 Recent Discs First", "Shows recently thrown discs first in the shot picker.", _dgIsRecentFirst())}
           ${mRow("dg_flight_helper_enabled", "🧭 Flight Path &amp; Range Helper", "Shows Turn → Fade directions, mini flight arc &amp; est. distance range in My Bag and live rounds (respects Stability Override).", isDgOptOn("dg_flight_helper_enabled"))}
           <div class="m-field" style="padding:4px 0 8px"><label style="font-size:12.5px">🤚 Throw Style (Flight Helper)</label><select class="m-select" id="mdg-throw-style-sel" style="min-height:38px">${[["rhbh", "RHBH (Right Backhand)"], ["lhbh", "LHBH (Left Backhand)"], ["rhfh", "RHFH (Right Forehand)"], ["lhfh", "LHFH (Left Forehand)"]].map(([v, l]) => `<option value="${v}" ${readPref("dg_throw_style", "rhbh") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+          ${mRow("dg_opt_practice_multi", "🎯 Practice / Multi-Disc Throws", "OFF by default. Record extra discs off the tee or lie (0 strokes) and tap Play or Pick Up.", isDgOptOn("dg_opt_practice_multi"))}
+        </div>
+        <div class="m-card" data-fold="dgset-pen">
+          <div class="m-card-title"><span>⚠ Penalties &amp; Shortcuts</span></div>
           ${mRow("dg_opt_water_hazard", "🌊 Water Hazard (+1 stroke)", "Shows Water +1 penalty shortcut.", isDgOptOn("dg_opt_water_hazard"))}
           ${mRow("dg_opt_add_stroke", "➕ Add +1 Stroke Shortcut", "Shows quick +1 stroke button.", isDgOptOn("dg_opt_add_stroke"))}
           ${mRow("dg_opt_mulligan", "🔁 Mulligan Logging", "Allow logging mulligans without penalty.", isDgOptOn("dg_opt_mulligan"))}
           ${mRow("dg_opt_provisional", "❓ Provisional Throw Logging", "Track provisional throws separately.", isDgOptOn("dg_opt_provisional"))}
-          ${mRow("dg_opt_practice_multi", "🎯 Practice / Multi-Disc Throws", "OFF by default. Record extra discs off the tee or lie (0 strokes) and tap Play or Pick Up.", isDgOptOn("dg_opt_practice_multi"))}
+        </div>
+        <div class="m-card" data-fold="dgset-soc">
+          <div class="m-card-title"><span>🔗 Social &amp; Matching</span></div>
+          ${mRow("dg_auto_link_social", "🔗 Auto-Link Names to Social Accounts", "ON by default. Auto-matches imported & existing names (incl. scramble partners) to real accounts, or creates unclaimed placeholders an admin can link later.", getMobileSetting("dg_auto_link_social", "true") !== "false" && readPref("dg_auto_link_social", "1") !== "0")}
           ${mRow("social_auto_approve_matches", "⚡ Auto-Approve Incoming Matches", "OFF by default. Auto-approves &amp; syncs tagged Disc Golf / Running matches from friends on your server.", isDgOptOn("social_auto_approve_matches"))}
+        </div>
+        <div class="m-card" data-fold="dgset-fix">
+          <div class="m-card-title"><span>🔧 Maintenance</span></div>
           <div style="padding-top:8px;border-top:1px solid var(--border-subtle);margin-top:4px">
             <button type="button" class="m-btn sm" id="btn-mdg-repair-rounds" style="width:100%">🔧 Repair Imported / Partial Rounds</button>
             <div class="m-muted" style="font-size:10.5px;margin-top:4px">Fixes partial rounds, par mismatches, recalculates birdies/pars/bogeys, and auto-tags legacy "Player + Player" scramble/doubles rounds.</div>
@@ -16238,7 +16251,7 @@
             <button type="button" class="m-btn primary sm" style="flex:1" id="btn-m-soc-manage">🔒 Privacy &amp; Hub</button>
           </div>
         </div>
-        <div class="m-card">
+        <div class="m-card" data-fold="dgsoc-list" data-fold-open>
           <div class="m-card-title"><span>🌐 Players &amp; Compare (${list.length})</span></div>
           ${!comm ? `<div class="m-muted" style="font-size:12px">Loading server players…</div>`
             : comm.error ? (comm.is_signed_in && !comm.needs_auth
@@ -16276,9 +16289,27 @@
           if (sp <= 4) spd["1–4 Putt/App"]++; else if (sp <= 6) spd["5–6 Mid"]++; else if (sp <= 9) spd["7–9 Fairway"]++; else spd["10+ Dist"]++;
         }
       });
+      const bagF = state.dgBagFilter || { status: "all", cat: "all" };
+      const catOf = (d) => normalizeDiscCat(d.category_override) || autoDiscCategory(d.speed, d.glide, d.turn, d.fade) || "other";
+      const catLbl = (k) => String(DISC_CAT_LABELS[k] || String(k).replace(/_/g, " ")).replace(/\b\w/g, (c) => c.toUpperCase());
+      const catKeys = Object.keys(DISC_CAT_LABELS);
+      const catRank = (k) => { const i = catKeys.indexOf(k); return i < 0 ? 999 : i; };
+      const catCounts = {};
+      discs.forEach((d) => { const k = catOf(d); catCounts[k] = (catCounts[k] || 0) + 1; });
+      const bagPresentCats = Object.keys(catCounts).sort((a, b) => catRank(a) - catRank(b));
+      const shownDiscs = discs
+        .filter((d) => (bagF.status === "all" || ((d.status || "in_bag") === "in_bag") === (bagF.status === "in_bag")) && (bagF.cat === "all" || catOf(d) === bagF.cat))
+        .map((d, i) => ({ d, i }))
+        .sort((x, y) => (bagF.group === "off" ? x.i - y.i : (catRank(catOf(x.d)) - catRank(catOf(y.d)) || x.i - y.i)))
+        .map((x) => x.d);
+      const nBagFilt = (bagF.status !== "all" ? 1 : 0) + (bagF.cat !== "all" ? 1 : 0);
+      _dgBagFilterSheetHtml = `<h3>⚙ Filter Bag</h3>
+        <div class="dg-fgroup"><div class="dg-fgroup-lbl">Status</div><div class="dg-fchips">${[["all", "All"], ["in_bag", "In Bag"], ["out", "Not In Bag"]].map(([k, l]) => `<button type="button" class="m-chip ${bagF.status === k ? "active" : ""}" data-dg-bagf-status="${k}">${l}</button>`).join("")}</div></div>
+        <div class="dg-fgroup"><div class="dg-fgroup-lbl">Type</div><div class="dg-fchips"><button type="button" class="m-chip ${bagF.cat === "all" ? "active" : ""}" data-dg-bagf-cat="all">All Types (${discs.length})</button>${bagPresentCats.map((k) => `<button type="button" class="m-chip ${bagF.cat === k ? "active" : ""}" data-dg-bagf-cat="${esc(k)}">${esc(catLbl(k))} (${catCounts[k]})</button>`).join("")}</div></div>
+        <div class="m-btn-row" style="margin-top:10px"><button type="button" class="m-btn" id="dgbf-clear">Clear All</button><button type="button" class="m-btn primary" id="dgbf-done">Show ${shownDiscs.length} Disc${shownDiscs.length === 1 ? "" : "s"}</button></div>`;
       return `${headerStrip}
         ${adv && dgCfg.show_stability !== false && inBag.length ? `
-          <div class="m-card">
+          <div class="m-card" data-fold="dgb-stab">
             <div class="m-card-title"><span>Stability &amp; Speed Balance</span><span class="m-pill neutral">${inBag.length} in bag</span></div>
             <div class="m-kpi-grid-3">
               ${Object.entries(stab).map(([k, v]) => `<div class="m-kpi-mini"><span>${k}</span><strong>${v} discs</strong></div>`).join("")}
@@ -16289,8 +16320,9 @@
           </div>
         ` : ""}
         <div class="m-card">
-          <div class="m-card-title"><span>🎒 Disc Bag (${discs.length})</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px;font-size:11.5px" id="btn-dg-add-disc">+ Disc</button></div>
-          ${discs.length ? discs.map((d) => `
+          <div class="m-card-title"><span>🎒 Disc Bag (${discs.length})</span><span style="display:flex;gap:6px">${discs.length > 5 ? `<button type="button" class="m-btn sm${nBagFilt ? " primary" : ""}" style="min-height:34px;padding:2px 11px;font-size:12px" id="btn-dg-bag-filter">⚙ Filter${nBagFilt ? ` (${nBagFilt})` : ""}</button>` : ""}<button type="button" class="m-btn primary sm" style="min-height:34px;padding:2px 12px;font-size:12px" id="btn-dg-add-disc">+ Disc</button></span></div>
+          ${nBagFilt ? `<div class="dg-ftags">${bagF.status !== "all" ? `<button type="button" class="dg-ftag" data-dg-bagf-status="all">${bagF.status === "in_bag" ? "In Bag" : "Not In Bag"} ×</button>` : ""}${bagF.cat !== "all" ? `<button type="button" class="dg-ftag" data-dg-bagf-cat="all">${esc(catLbl(bagF.cat))} ×</button>` : ""}<span class="m-muted" style="font-size:11.5px">${shownDiscs.length} of ${discs.length}</span></div>` : ""}
+          ${shownDiscs.length ? shownDiscs.map((d, di) => `${(bagF.group !== "off" && (di === 0 || catOf(shownDiscs[di - 1]) !== catOf(d))) ? `<div class="dg-month-hdr"><span>${esc(catLbl(catOf(d)))}</span><span>${shownDiscs.filter((x) => catOf(x) === catOf(d)).length}</span></div>` : ""}
             <div class="m-row" data-dg-edit-disc="${d.id}" style="cursor:pointer;gap:10px">
               ${d.photo_data && String(d.photo_data).startsWith("data:image/") ? `<img src="${esc(d.photo_data)}" alt="${esc(d.name || "Disc")}" style="width:42px;height:42px;object-fit:cover;border-radius:8px;border:1px solid var(--border-subtle);flex-shrink:0" />` : ""}
               <div class="m-row-main">
@@ -16299,7 +16331,7 @@
                 ${(isDgOptOn("dg_flight_helper_enabled") && window.LifeLedgerFlightHelper) ? window.LifeLedgerFlightHelper.renderHtml(d, readPref("dg_throw_style", "rhbh"), true) : ""}
               </div>
               <span class="m-pill ${(d.status || "in_bag") === "in_bag" ? "green" : "neutral"}">${esc((DISC_CAT_LABELS[normalizeDiscCat(d.category_override) || autoDiscCategory(d.speed, d.glide, d.turn, d.fade)] || d.category || d.disc_type || "disc").replace(/_/g, " "))}${normalizeDiscCat(d.category_override) ? " *" : ""}</span>
-            </div>`).join("") : `<div class="m-muted" style="font-size:13px">No discs in bag yet — tap + Disc!</div>`}
+            </div>`).join("") : `<div class="m-muted" style="font-size:13px">${discs.length ? "No discs match this filter." : "No discs in bag yet — tap + Disc!"}</div>`}
         </div>`;
     }
 
@@ -16404,7 +16436,7 @@
           });
           const nBest = Math.min(...nDiffs);
           const nAvg = nDiffs.reduce((a, b) => a + b, 0) / nDiffs.length;
-          return `<div class="m-card" style="padding:10px">
+          return `<div class="m-card" style="padding:10px" data-fold="dgs-non18">
             <div class="m-card-title"><span>⛳ 9-Hole &amp; Non-18 Layouts (${non18Solo.length})</span><span class="m-pill neutral" style="font-size:9.5px">Separate</span></div>
             <div class="m-kpi-row">
               <div class="m-kpi"><div class="m-kpi-lbl">Best</div><div class="m-kpi-val m-pos">${fmtPar(nBest)}</div></div>
@@ -16413,7 +16445,7 @@
           </div>`;
         })() : ""}
         ${adv && dgCfg.show_leaderboard !== false && leaders.length ? `
-          <div class="m-card">
+          <div class="m-card" data-fold="dgs-lead" data-fold-open>
             <div class="m-card-title"><span>👥 Player Leaderboard</span></div>
             ${leaders.map((p) => {
               const av = (p.sum / p.rounds).toFixed(1);
@@ -16422,7 +16454,7 @@
           </div>
         ` : ""}
         ${adv && dgCfg.show_courses !== false && cRows.length ? `
-          <div class="m-card">
+          <div class="m-card" data-fold="dgs-crs">
             <div class="m-card-title"><span>📍 Course Breakdown</span></div>
             ${cRows.map((c) => {
               const av = (c.sum / c.rounds).toFixed(1);
@@ -23543,6 +23575,37 @@
     return moved;
   }
 
+  // M7 kit: any `.m-card[data-fold="key"]` becomes a collapsible card (title row = tap target). Content stays in the
+  // DOM, ids/handlers are untouched, open state is remembered per key for the session. `data-fold-open` = default open.
+  function applyFolds(rootEl) {
+    if (!rootEl) return;
+    if (!state.foldOpen) state.foldOpen = {};
+    rootEl.querySelectorAll(".m-card[data-fold]").forEach((card) => {
+      const title = card.querySelector(":scope > .m-card-title");
+      if (!title) return;
+      const key = card.getAttribute("data-fold");
+      const det = document.createElement("details");
+      det.className = card.className + " m-fold";
+      const st = card.getAttribute("style"); if (st) det.setAttribute("style", st);
+      det.setAttribute("data-fold-key", key);
+      det.open = key in state.foldOpen ? Boolean(state.foldOpen[key]) : card.hasAttribute("data-fold-open");
+      const sum = document.createElement("summary");
+      sum.className = "m-fold-sum";
+      sum.appendChild(title);
+      const body = document.createElement("div");
+      body.className = "m-fold-body";
+      while (card.firstChild) body.appendChild(card.firstChild);
+      det.appendChild(sum); det.appendChild(body);
+      det.addEventListener("toggle", () => { state.foldOpen[key] = det.open; });
+      card.replaceWith(det);
+    });
+  }
+  if (!window._llMoreMenuBound) {
+    window._llMoreMenuBound = true;
+    document.addEventListener("click", (ev) => {
+      document.querySelectorAll("details.m-more[open]").forEach((d) => { if (!d.contains(ev.target)) d.open = false; else if (ev.target.closest(".m-more-panel button")) setTimeout(() => { d.open = false; }, 0); });
+    });
+  }
   function render() {
     if (typeof window._llHubCleanupDrag === "function") window._llHubCleanupDrag();
     if (state.screen === "app" && state.snapshot && state.snapshot.tables) {
@@ -23634,6 +23697,7 @@
         if (/^#[0-9a-f]{6}$/i.test(acc)) mainSecAttrs += ` data-section-accent="1" style="--section-accent:${esc(acc)};--section-accent-soft:${esc(FW.hexToRgba(acc, 0.18))}"`;
       }
       root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main"${mainSecAttrs}>${backBar}${fwBanner}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
+      applyFolds(root);
       bindAppEvents();
       enhanceChipBars();
       if (t === "hub") bindMobileHubEditEvents();
@@ -27377,6 +27441,19 @@
     document.querySelectorAll("[data-dg-edit-round]").forEach((el) => {
       el.onclick = () => { const hit = tbl("disc_golf_rounds").find((r) => String(r.id) === el.dataset.dgEditRound); if (hit) openDiscRoundViewSheet(hit); };
     });
+    const bagFiltBtn = document.getElementById("btn-dg-bag-filter");
+    const setBagF = (patch) => { state.dgBagFilter = { ...(state.dgBagFilter || { status: "all", cat: "all" }), ...patch }; render(); };
+    if (bagFiltBtn) bagFiltBtn.onclick = () => {
+      openSheet(_dgBagFilterSheetHtml);
+      const host = document.querySelector(".m-sheet");
+      if (!host) return;
+      host.querySelectorAll("[data-dg-bagf-status]").forEach((b) => { b.onclick = () => { closeSheet(); setBagF({ status: b.dataset.dgBagfStatus }); }; });
+      host.querySelectorAll("[data-dg-bagf-cat]").forEach((b) => { b.onclick = () => { closeSheet(); setBagF({ cat: b.dataset.dgBagfCat }); }; });
+      const cl = host.querySelector("#dgbf-clear"); if (cl) cl.onclick = () => { closeSheet(); setBagF({ status: "all", cat: "all" }); };
+      const dn = host.querySelector("#dgbf-done"); if (dn) dn.onclick = () => closeSheet();
+    };
+    document.querySelectorAll(".dg-ftags [data-dg-bagf-status]").forEach((b) => { b.onclick = () => setBagF({ status: "all" }); });
+    document.querySelectorAll(".dg-ftags [data-dg-bagf-cat]").forEach((b) => { b.onclick = () => setBagF({ cat: "all" }); });
     const dgFiltBtn = document.getElementById("btn-dg-rfilter");
     if (dgFiltBtn) dgFiltBtn.onclick = () => {
       openSheet(_dgRoundFilterSheetHtml);

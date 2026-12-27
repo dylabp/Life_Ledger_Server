@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.129",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.0.129 — Bundle Mobile PWA v8.2.129 (Disc Golf Cleanup & Par Fix)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.129: easier per-hole par fix in live rounds and a cleaner Disc Golf Courses, Bag, Stats and Settings. No server, data or sync changes.",
+        ],
+    },
+    {
         "version": "6.0.128",
         "date": "2026-12-27",
         "channel": "release",

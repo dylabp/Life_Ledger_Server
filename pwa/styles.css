@@ -4483,3 +4483,26 @@ html .dg-sc-details > summary { cursor: pointer; list-style: none; font-size: 12
 html .dg-sc-details > summary::-webkit-details-marker { display: none; }
 html .dg-sc-details > summary::after { content: "▾"; margin-left: 6px; }
 html .dg-sc-details[open] > summary::after { content: "▴"; }
+
+/* ===== M7 kit: fold cards, overflow menu, compact course rows ===== */
+html details.m-fold { padding: 0 !important; gap: 0 !important; overflow: visible; }
+html .m-fold-sum { list-style: none; cursor: pointer; padding: 14px 16px; min-height: 48px; display: flex; align-items: center; position: relative; }
+html .m-fold-sum::-webkit-details-marker { display: none; }
+html .m-fold-sum > .m-card-title { flex: 1 1 auto; min-width: 0; padding-right: 26px; margin: 0; }
+html .m-fold-sum::after { content: "▾"; position: absolute; right: 16px; top: 50%; transform: translateY(-50%); color: var(--text-muted); font-size: 14px; transition: transform 0.15s ease; }
+html details.m-fold[open] > .m-fold-sum::after { transform: translateY(-50%) rotate(180deg); }
+html details.m-fold[open] > .m-fold-sum { border-bottom: 1px solid var(--border-subtle); }
+html .m-fold-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 16px; min-width: 0; }
+html details.m-more { position: relative; display: inline-block; }
+html details.m-more > summary { list-style: none; cursor: pointer; width: 40px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: 11px; border: 1px solid var(--border); background: var(--surface-2); font-size: 18px; font-weight: 800; line-height: 1; }
+html details.m-more > summary::-webkit-details-marker { display: none; }
+html .m-more-panel { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; min-width: 170px; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45); }
+html .m-more-panel .m-btn { width: 100%; justify-content: flex-start; min-height: 40px; white-space: nowrap; }
+html .m-crs-stats { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--text-sec); }
+html .m-crs-stats strong { font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+html .m-crs-stats .m-pos { color: var(--green); }
+html .m-crs-actions { display: flex; gap: 8px; align-items: center; }
+html .m-crs-actions .m-btn { min-height: 40px; }
+html .m-crs-actions .m-btn.primary { flex: 1 1 auto; }
+html .dg-live-sum .dg-sum-par { border: 1px solid var(--border); cursor: pointer; min-height: 34px; padding: 4px 12px; font-size: 13px; font-weight: 800; }
+html .dg-live-menu { flex-wrap: wrap; }
