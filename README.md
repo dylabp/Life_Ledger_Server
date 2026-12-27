@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v6.12.0`)
+# LifeLedger Sync Server (`v6.12.1`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.12.0` *(bundles Mobile PWA `v8.14.0` at `/m/`)*  
+**Current Version:** `v6.12.1` *(bundles Mobile PWA `v8.14.1` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.12.0` (Current)** — The iPhone Home Screen Widget sheet is now four numbered steps: install Scriptable, pick a look, copy the script, paste it and add the widget; Title, size and slot controls moved into a Customize section (open by default in Advanced and Analyst modes) Bundles Mobile PWA `v8.14.0`.
+- **`v6.12.1` (Current)** — release.py promote ALPHA Beta and promote Beta main fast-forward both repos, run the checks, then push (never force-pushes) Bundles Mobile PWA `v8.14.1`.
+- **`v6.12.0`** — The iPhone Home Screen Widget sheet is now four numbered steps: install Scriptable, pick a look, copy the script, paste it and add the widget; Title, size and slot controls moved into a Customize section (open by default in Advanced and Analyst modes) Bundles Mobile PWA `v8.14.0`.
 - **`v6.11.0`** — Tapping one of your own Disc Golf rounds on mobile now shows all round data, not just the scorecard: course info with weather, wind and format, players with aces, birdies, bogeys and OB, the full scorecard with Out/In and +/-, highlights, score breakdown, score-to-par line, GPS map with shots and pins, and shot analytics by disc; Your private round notes stay in the sheet (never shared); Edit and Delete are unchanged; every mode sees all the data; Rounds that only have a total score still open fine, and very old score-only rounds keep the previous simple view Bundles Mobile PWA `v8.13.0`.
 - **`v6.10.0`** — New Settings tab 📱 iPhone & Automations on desktop with the same guided goals, one-step-at-a-time wizard, private link and automatic test as mobile; the Sync tab card now links to it; Guide and wizard content now lives in one shared file used by both desktop and the mobile app, so they can't drift apart; Desktop pull now files Health Shortcut data into Wellness (it used to become a note) and dates undated items by the local day they were sent; Wellness daily saves no longer blank the day's notes when a later update arrives without notes Bundles Mobile PWA `v8.12.0`.
 - **`v6.9.0`** — Mobile Settings → iPhone Shortcuts & Apple Health is now a guided wizard: pick a goal (Health history, nightly steps, Apple Pay, meds with Siri, workouts, and more), then follow one short step at a time with a progress bar; One private link replaces the token header and the date step: create it with a tap, copy it once, paste it into the Shortcut's URL; the link can only add data, never read it; Built-in Test step watches for your Shortcut's data, confirms it ('We got it: 8,420 steps') and imports it automatically; a sample button checks the link without building a Shortcut; Shortcut data without a date is filed under the local day it was sent (mobile and desktop pull), not the day it was pulled or the UTC day; Status card at the top shows setup and waiting items; the old token list, classic guides and FAQ moved under a technical reference that opens by default in Advanced and Analyst modes; Optional ready-made iCloud Shortcut slots are in place and stay hidden until generic links are added Bundles Mobile PWA `v8.11.0`.

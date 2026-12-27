@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.12.1",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.12.1 — Release tool: promote ALPHA to Beta to main + Mobile PWA v8.14.1",
+        "highlights": [
+            "Bundles Mobile PWA v8.14.1.",
+            "release.py promote ALPHA Beta and promote Beta main fast-forward both repos, run the checks, then push (never force-pushes)",
+        ],
+    },
+    {
         "version": "6.12.0",
         "date": "2026-12-27",
         "channel": "release",
