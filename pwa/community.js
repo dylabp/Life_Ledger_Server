@@ -527,11 +527,11 @@
 
     let partialOmitted = 0;
     rounds.forEach((rd) => {
-      if (!rd || Number(rd.exclude_from_stats || 0)) return;
+      if (!rd || (Number(rd.exclude_from_stats || 0) && !o._capture)) return;
       const rid = String(rd.id || "");
       const scList = Array.isArray(rd.scores) && rd.scores.length ? rd.scores : (scoresByRound.get(rid) || []);
       const isScr = _isRoundScramble(rd, scList);
-      const me = isScr ? (scList.find((s) => s && (s.is_me === 1 || s.is_me === true)) || null) : _findMySolo(scList);
+      const me = (isScr ? (scList.find((s) => s && (s.is_me === 1 || s.is_me === true)) || null) : _findMySolo(scList)) || (o._capture ? (scList[0] || null) : null);
       if (!me) return;
       const parArr = rd.hole_pars ? String(rd.hole_pars).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0) : [];
       const declaredHoles = Number(rd.holes_count || rd.holes || parArr.length || 18) || 18;
@@ -595,6 +595,7 @@
       if (o.share_dg_round_detail) {
         try { const det = _buildRoundDetail(rd, scList, me, parArr, holes, cName); if (det) entry.detail = det; } catch (_) {}
       }
+      if (o._capture) o._capture.push(entry);
       normalized.push(entry);
     });
 
@@ -1180,6 +1181,27 @@
     }
     return `<div class="ll-srd">${head}${info}${kpis}${players}${card}${stats}${dist}${traj}${map}${shotStats}${shotList}</div>`;
   }
+  // Your OWN round as a detail item (same shape the Social feed popup renders). No sharing filters apply:
+  // it never leaves the device, so partial / excluded rounds and every stored field are included. Private notes are not part of it.
+  function buildOwnRoundItem(rd, scoresForRound, coursesRaw) {
+    if (!rd) return null;
+    const cap = [];
+    const scs = (Array.isArray(scoresForRound) ? scoresForRound : []).map((x) => ({ ...x, round_id: rd.id }));
+    buildDiscGolfSummary([rd], scs, { share_dg_rounds: true, share_dg_round_detail: true, share_dg_round_players: true, _capture: cap }, coursesRaw || []);
+    const e = cap[0];
+    if (!e) return null;
+    return {
+      kind: "disc_golf_round",
+      date: e.date,
+      title: e.course_name,
+      subtitle: e.layout,
+      layout_name: e.layout,
+      author: { display_name: "You", avatar_emoji: "🥏", is_self: true },
+      stats: { holes: e.holes_count, score: e.total_score, par: e.par, diff: e.diff, aces: e.aces, birdies: e.birdies, is_scramble: e.is_scramble },
+      players: e.players || [],
+      detail: e.detail || null,
+    };
+  }
   function mountSharedItemDetail(rootEl, item) {
     if (!rootEl || !item || !item.detail) return null;
     const host = rootEl.querySelector("[data-srd-map]");
@@ -1229,6 +1251,7 @@
     sharedItemDetailHtml,
     sharedItemHasMap,
     mountSharedItemDetail,
+    buildOwnRoundItem,
     LINKS_KEY,
   };
 })(window);

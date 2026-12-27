@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.12.0";
+  const PWA_VERSION = "8.13.0";
   const LOCAL_SCHEMA_VERSION = 31;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -8423,6 +8423,35 @@
   // Read-only round view (tap a round → see the data first; Edit/Delete live in the footer)
   function openDiscRoundViewSheet(r) {
     if (!r) return;
+    // Full round data (info, players, scorecard, highlights, charts, GPS map, shot analytics) via the shared renderer; same in every mode.
+    const CommOwn = window.LifeLedgerCommunity;
+    if (CommOwn && CommOwn.buildOwnRoundItem) {
+      try {
+        const ownScores = tbl("disc_golf_scores").filter((x) => String(x.round_id) === String(r.id));
+        const it = CommOwn.buildOwnRoundItem(r, ownScores, tbl("disc_golf_courses"));
+        if (it && it.detail) {
+          openSheet(`${CommOwn.sharedItemDetailHtml(it)}
+            ${r.notes ? `<div class="m-muted" style="font-size:12.5px;margin-top:12px;white-space:pre-wrap">📝 ${esc(r.notes)}</div>` : ""}
+            <div style="display:flex;gap:8px;margin-top:14px">
+              <button type="button" class="m-btn danger" id="mdgv-del" style="flex:0 0 auto">Delete</button>
+              <button type="button" class="m-btn" id="mdgv-close" style="flex:1">Close</button>
+              <button type="button" class="m-btn primary" id="mdgv-edit" style="flex:1">✎ Edit</button>
+            </div>`);
+          const hostOwn = document.querySelector("#m-modal-host .m-sheet") || document.querySelector(".m-sheet");
+          try { CommOwn.mountSharedItemDetail(hostOwn, it); } catch (e) { console.warn("round map", e); }
+          document.getElementById("mdgv-close").onclick = closeSheet;
+          document.getElementById("mdgv-edit").onclick = () => { closeSheet(); openDiscRoundSheet(r); };
+          document.getElementById("mdgv-del").onclick = async () => {
+            if (!confirm("Delete this round and its scores?")) return;
+            state.snapshot.tables.disc_golf_rounds = tbl("disc_golf_rounds").filter((x) => String(x.id) !== String(r.id));
+            state.snapshot.tables.disc_golf_scores = tbl("disc_golf_scores").filter((x) => String(x.round_id) !== String(r.id));
+            closeSheet();
+            await commitLocalEdit("Round deleted");
+          };
+          return;
+        }
+      } catch (e) { console.warn("own round detail", e); }
+    }
     let scs = tbl("disc_golf_scores").filter((x) => String(x.round_id) === String(r.id));
     const holes = Number(r.holes_count || r.holes || 18);
     // Older/sample rounds keep the score on the round row itself — still show it
