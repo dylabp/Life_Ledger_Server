@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.9.0";
+  const PWA_VERSION = "8.10.0";
   const LOCAL_SCHEMA_VERSION = 31;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -18591,11 +18591,27 @@
           </div>
         </div>
 
-        <div class="m-an-subhdr m-set-hdr">Personalization</div>
+
+        <div class="m-an-subhdr m-set-hdr">Most used</div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="appearance">
             <span class="m-menu-ico">🎨</span>
             <span class="m-menu-main"><div class="m-menu-title">Themes &amp; Style</div><div class="m-menu-sub">${esc(getMobileThemeLabel(state.theme))} • ${THEMES.length} themes &amp; colors</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="checkin_notif">
+            <span class="m-menu-ico">🔔</span>
+            <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Alerts</div><div class="m-menu-sub">Focus Lv ${getFocusLevel()} • ${esc(getFocusLevelCfg().label)}</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="account">
+            <span class="m-menu-ico">🔒</span>
+            <span class="m-menu-main"><div class="m-menu-title">Account, Sync &amp; Security</div><div class="m-menu-sub">Sign-in, syncing between devices, Face ID &amp; backups</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" id="btn-more-dis-tabs">
+            <span class="m-menu-ico">🚫</span>
+            <span class="m-menu-main"><div class="m-menu-title">Show / Hide Tabs</div><div class="m-menu-sub">${getDisabledTabs().size ? `${getDisabledTabs().size} tab(s) hidden` : "Toggle any tab or subtab"}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="focus">
@@ -18603,14 +18619,32 @@
             <span class="m-menu-main"><div class="m-menu-title">App Layout</div><div class="m-menu-sub">${esc((APP_LAYOUTS.find((x) => x[0] === readPref("app_layout", "home_hub")) || ["", "App Icon Hub"])[1])}</div></span>
             <span class="m-menu-chev">›</span>
           </button>
-          <button type="button" class="m-menu-row" data-more-sub="presets">
-            <span class="m-menu-ico">🧩</span>
-            <span class="m-menu-main"><div class="m-menu-title">Module Presets</div><div class="m-menu-sub">${esc(curPreset.label)} • Presets by module</div></span>
+        </div>
+
+        <div class="m-an-subhdr m-set-hdr">iPhone &amp; Automations</div>
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="shortcuts">
+            <span class="m-menu-ico">⚡</span>
+            <span class="m-menu-main"><div class="m-menu-title">iPhone Shortcuts &amp; Apple Health</div><div class="m-menu-sub">Send steps, sleep &amp; purchases from your iPhone automatically</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" id="btn-m-ios-widget">
             <span class="m-menu-ico">📱</span>
             <span class="m-menu-main"><div class="m-menu-title">iPhone Home Screen Widget</div><div class="m-menu-sub">Custom fields for Scriptable (Running, DG, Money &amp; more)</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="bank_sync">
+            <span class="m-menu-ico">🏦</span>
+            <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Plaid)</div><div class="m-menu-sub">Connect banks &amp; auto-import</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+        </div>
+
+        <div class="m-an-subhdr m-set-hdr">More personalization</div>
+        <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="presets">
+            <span class="m-menu-ico">🧩</span>
+            <span class="m-menu-main"><div class="m-menu-title">Module Presets</div><div class="m-menu-sub">${esc(curPreset.label)} • Presets by module</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="regional">
@@ -18622,11 +18656,6 @@
 
         <div class="m-an-subhdr m-set-hdr">Modules</div>
         <div class="m-menu-group">
-          <button type="button" class="m-menu-row" id="btn-more-dis-tabs">
-            <span class="m-menu-ico">🚫</span>
-            <span class="m-menu-main"><div class="m-menu-title">Show / Hide Tabs</div><div class="m-menu-sub">${getDisabledTabs().size ? `${getDisabledTabs().size} tab(s) hidden` : "Toggle any tab or subtab"}</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
           <button type="button" class="m-menu-row" data-more-sub="features">
             <span class="m-menu-ico">🧩</span>
             <span class="m-menu-main"><div class="m-menu-title">Features &amp; Modules</div><div class="m-menu-sub">Cycle, detectors, quick-pay &amp; gig${enabledFeatCount ? ` • ${enabledFeatCount} on` : ""}</div></span>
@@ -18645,24 +18674,9 @@
 
         <div class="m-an-subhdr m-set-hdr">Connections &amp; Sync</div>
         <div class="m-menu-group">
-          <button type="button" class="m-menu-row" data-more-sub="account">
-            <span class="m-menu-ico">🔒</span>
-            <span class="m-menu-main"><div class="m-menu-title">Account, Sync &amp; Security</div><div class="m-menu-sub">Sign-in, Face ID, 2FA &amp; backups</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="bank_sync">
-            <span class="m-menu-ico">🏦</span>
-            <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Plaid)</div><div class="m-menu-sub">Connect banks &amp; auto-import</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
           <button type="button" class="m-menu-row" id="btn-more-joint">
             <span class="m-menu-ico">👥</span>
             <span class="m-menu-main"><div class="m-menu-title">Household &amp; Shared</div><div class="m-menu-sub">${esc(curHh)} • Local or linked members</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="shortcuts">
-            <span class="m-menu-ico">⚡</span>
-            <span class="m-menu-main"><div class="m-menu-title">Shortcuts &amp; Apple Health</div><div class="m-menu-sub">Health, Apple Pay, Siri &amp; XML</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
@@ -18674,11 +18688,6 @@
             <span class="m-menu-main"><div class="m-menu-title">Integrations</div><div class="m-menu-sub">What shows on Calendar, Reminders &amp; My Day</div></span>
             <span class="m-menu-chev">›</span>
           </button>
-          <button type="button" class="m-menu-row" data-more-sub="checkin_notif">
-            <span class="m-menu-ico">🔔</span>
-            <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Alerts</div><div class="m-menu-sub">Focus Lv ${getFocusLevel()} • ${esc(getFocusLevelCfg().label)}</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
           <button type="button" class="m-menu-row" id="btn-open-mydata">
             <span class="m-menu-ico">💽</span>
             <span class="m-menu-main"><div class="m-menu-title">My Data &amp; Storage</div><div class="m-menu-sub">Space breakdown, cache &amp; quota</div></span>
@@ -18686,7 +18695,7 @@
           </button>
         </div>
 
-        <div class="m-an-subhdr m-set-hdr">Advanced &amp; Dev</div>
+        ${sAdv ? `<div class="m-an-subhdr m-set-hdr">Advanced &amp; Dev</div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="more_settings">
             <span class="m-menu-ico">🛠️</span>
@@ -18699,6 +18708,7 @@
             <span class="m-menu-chev">›</span>
           </button>
         </div>
+        ` : `<div class="m-card" style="padding:10px 12px"><div class="m-muted" style="font-size:12px">Advanced &amp; Developer settings are tucked away to keep things simple. <button type="button" class="m-chip" data-settings-depth="advanced">Show advanced settings</button> (or just search above).</div></div>`}
 
         <div class="m-an-subhdr m-set-hdr">Support</div>
         <div class="m-menu-group">
@@ -20569,20 +20579,10 @@
           isDevEverythingTabEnabled() && !isTabDisabled("everything") && { ico: "∞", title: "Everything Archive", sub: "Search across all records", attr: 'data-m-tab="everything"', kws: "everything all records search archive" },
         ].filter(Boolean),
       },
-      {
-        id: "system", ico: "⚙", label: "System & Settings",
-        items: [
-          { ico: "⚙", title: "All Settings", sub: `Themes, alerts, sync & v${PWA_VERSION}`, attr: 'data-more-sub="settings"', kws: "settings preferences rules options" },
-          { ico: "🎨", title: "Themes & Style", sub: `${getMobileThemeLabel(state.theme)} • Colors & cards`, attr: 'data-more-sub="appearance"', kws: "appearance theme colors cards light dark" },
-          { ico: "📐", title: "App Layout", sub: "Home Icon Hub, bars, sidebars & drawers", attr: 'data-more-sub="focus"', kws: "layouts bottom bar 8 tabs nav reorder home hub sidebar" },
-          { ico: "🧩", title: "Module Presets", sub: `${curPreset.label} • Presets by module type`, attr: 'data-more-sub="presets"', kws: "module presets finance health student disc golf running" },
-          { ico: "🔒", title: "Account, Sync & 2FA", sub: "Mode A/B, TOTP, recovery & backup", attr: 'data-more-sub="account"', kws: "account sync 2fa totp email otp recovery backup" },
-          ...(isServerAdmin() ? [{ ico: "🛠", title: "Server Updates & Admin", sub: "Update server, restart & toggles", attr: 'data-more-sub="server_admin"', kws: "admin server update git cloud zip restart mail relay mobile access" }] : []),
-          { ico: "❓", title: "Help & Guides", sub: "CSVs, app passwords & FAQ", attr: 'data-more-sub="help"', kws: "help guide faq app password csv" },
-        ],
-      },
     ];
-    window.__llMoreSearchItems = moreZones.flatMap((z) => z.items.map((it) => ({ ...it, zone: z.label })));
+    window.__llMoreSearchItems = moreZones.flatMap((z) => z.items.map((it) => ({ ...it, zone: z.label })))
+      .concat((window.__llSettingsSearchItems || []).map((it) => ({ ...it, kws: it.kws || "", zone: "Settings" })))
+      .filter((it, i, arr) => arr.findIndex((x) => x.attr === it.attr && x.title === it.title) === i && (it.zone !== "Settings" || !arr.some((x) => x.zone !== "Settings" && x.attr === it.attr)));
     const mq = (state.moreSearch || "").trim().toLowerCase();
     const renderItem = (it) => moreView === "grid"
       ? `<button type="button" class="m-more-tile" ${it.attr}><span class="ico">${it.ico}</span><span class="lbl">${esc(it.title)}</span><span class="sub">${esc(it.sub)}</span></button>`
@@ -20599,6 +20599,11 @@
         : `<div class="m-menu-group">${hits.map(renderItem).join("")}</div>`;
     };
     return `
+      <button type="button" class="m-more-settings-app" data-more-sub="settings">
+        <span class="ico">⚙️</span>
+        <span class="txt"><strong>Settings</strong><small>Themes, notifications, account &amp; sync, iPhone shortcuts and more</small></span>
+        <span class="chev">›</span>
+      </button>
       <div class="m-more-toolbar">
         <input class="m-input" type="search" id="m-more-search" placeholder="Search features (mail, tax, meds…)" value="${esc(state.moreSearch || "")}" autocomplete="off" />
         <div class="m-more-view-tog" role="group" aria-label="More section view">
@@ -20622,6 +20627,11 @@
             </div>
           </details>
         `).join("")}
+      </div>
+      <div class="m-chip-row" style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:6px">
+        <button type="button" class="m-chip" data-more-sub="help">❓ Help &amp; Guides</button>
+        <button type="button" class="m-chip" data-more-sub="updates">🔄 Updates</button>
+        ${isServerAdmin() ? `<button type="button" class="m-chip" data-more-sub="server_admin">🛠 Server Admin</button>` : ""}
       </div>
       ${state.versionWarning ? `<div class="m-banner warn" style="margin-top:8px;font-size:12px">ℹ️ ${esc(state.versionWarning)}</div>` : ""}
       <div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:4px">LifeLedger Mobile <strong>v${PWA_VERSION}</strong> • Full Desktop Parity</div>
@@ -22245,9 +22255,9 @@
   }
 
   function getAllHubTileDefs() {
-    const base = getHubQuickLinks().map(([k, ico, lbl, col]) => ({
-      key: k, kind: "tab", target: k, icon: ico, label: lbl, color: col,
-    }));
+    const base = getHubQuickLinks().map(([k, ico, lbl, col]) => (k === "more"
+      ? { key: k, kind: "more", target: "settings", icon: ico, label: lbl, color: col } // Settings tile opens Settings directly (More stays reachable via its own entry)
+      : { key: k, kind: "tab", target: k, icon: ico, label: lbl, color: col }));
     const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
     const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
     const dietOn = readPref("feature_diet_tracker_enabled", "0") === "1";

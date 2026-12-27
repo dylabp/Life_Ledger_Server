@@ -2628,7 +2628,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v6.7.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v6.8.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -4560,3 +4560,11 @@ html .dg-live-menu { flex-wrap: wrap; }
 .ll-srd-traj-zero { stroke: currentColor; opacity: 0.25; stroke-dasharray: 3 3; }
 .ll-srd-traj-line { fill: none; stroke: var(--accent, #00c805); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .ll-srd-traj-dot { fill: var(--accent, #00c805); }
+
+/* More screen: Settings as its own app tile */
+.m-more-settings-app { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px; margin: 0 0 10px; border-radius: 16px; border: 1px solid var(--border-subtle, rgba(255,255,255,0.1)); background: var(--surface, #14171a); color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.m-more-settings-app .ico { font-size: 26px; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 13px; background: var(--surface-2, rgba(255,255,255,0.08)); flex-shrink: 0; }
+.m-more-settings-app .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.m-more-settings-app .txt strong { font-size: 16px; }
+.m-more-settings-app .txt small { font-size: 12px; opacity: 0.7; line-height: 1.35; }
+.m-more-settings-app .chev { font-size: 22px; opacity: 0.5; }
