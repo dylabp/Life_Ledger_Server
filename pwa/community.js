@@ -194,32 +194,55 @@
   }
 
   function linkPlayer(playerName, member, extraAliases) {
-    const ck = canonicalName(playerName);
+    const cleanName = String(playerName || "").trim();
+    const ck = canonicalName(cleanName);
     if (!ck || !member || !member.user_id) return;
+    const uid = Number(member.user_id);
     const map = _loadLinks();
-    const existing = map[ck] || Object.values(map).find((x) => x && Number(x.user_id) === Number(member.user_id) && canonicalName(x.player_name) === ck) || null;
+    const nk = _norm(cleanName);
+    // Remove this name from any OTHER user's entry/aliases so a name only points to one account
+    Object.keys(map).forEach((k) => {
+      const e = map[k];
+      if (!e) return;
+      if (Number(e.user_id) === uid) return;
+      if (Array.isArray(e.aliases)) {
+        e.aliases = e.aliases.filter((al) => canonicalName(al) !== ck);
+      }
+      if (canonicalName(e.player_name) === ck || k === ck || (nk && k === nk)) {
+        const rem = Array.isArray(e.aliases) ? e.aliases.filter(Boolean) : [];
+        delete map[k];
+        if (rem.length) {
+          const nextPrimary = rem[0];
+          const npk = canonicalName(nextPrimary);
+          if (npk) map[npk] = { ...e, player_name: nextPrimary, aliases: rem };
+        }
+      }
+    });
+    const existing = Object.values(map).find((x) => x && Number(x.user_id) === uid) || null;
     const aliasSet = new Set(Array.isArray(existing && existing.aliases) ? existing.aliases.map((x) => String(x || "").trim()).filter(Boolean) : []);
-    aliasSet.add(String(playerName).trim());
+    aliasSet.add(cleanName);
     if (Array.isArray(extraAliases)) {
       extraAliases.forEach((al) => {
         const t = String(al || "").trim();
         if (t) aliasSet.add(t);
       });
     }
-    const entry = {
-      user_id: Number(member.user_id),
+    const primaryName = (existing && existing.player_name) ? String(existing.player_name).trim() : cleanName;
+    const pk = canonicalName(primaryName) || ck;
+    Object.keys(map).forEach((k) => {
+      if (map[k] && Number(map[k].user_id) === uid && k !== pk) delete map[k];
+    });
+    map[pk] = {
+      user_id: uid,
       username: String(member.username || ""),
       display_name: String(member.display_name || member.username || ""),
       avatar_emoji: String(member.avatar_emoji || (member.is_dummy ? "👻" : "👤")),
-      is_dummy: Boolean(member.is_dummy || Number(member.user_id) < 0),
-      dummy_id: member.dummy_id != null ? Number(member.dummy_id) : (Number(member.user_id) < 0 ? -Number(member.user_id) : null),
-      player_name: String(playerName).trim(),
+      is_dummy: Boolean(member.is_dummy || uid < 0),
+      dummy_id: member.dummy_id != null ? Number(member.dummy_id) : (uid < 0 ? -uid : null),
+      player_name: primaryName,
       aliases: Array.from(aliasSet),
     };
-    map[ck] = entry;
-    // Also remove any redundant old raw-key entry if different from canonical key
-    const nk = _norm(playerName);
-    if (nk && nk !== ck && map[nk]) delete map[nk];
+    if (nk && nk !== pk && map[nk] && Number(map[nk].user_id) === uid) delete map[nk];
     _saveLinks(map);
   }
 
@@ -266,17 +289,55 @@
     const nk = _norm(playerName);
     if (!ck && !nk) return;
     const map = _loadLinks();
-    delete map[nk];
-    delete map[ck];
+    const toReadd = [];
     Object.keys(map).forEach((k) => {
       const e = map[k];
       if (!e) return;
-      if (canonicalName(e.player_name) === ck) { delete map[k]; return; }
-      if (Array.isArray(e.aliases) && e.aliases.some((al) => canonicalName(al) === ck)) {
-        e.aliases = e.aliases.filter((al) => canonicalName(al) !== ck);
+      const remAliases = Array.isArray(e.aliases)
+        ? e.aliases.filter((al) => canonicalName(al) !== ck && _norm(al) !== nk)
+        : [];
+      const matchesKey = (k === nk || k === ck);
+      const matchesPrimary = canonicalName(e.player_name) === ck || _norm(e.player_name) === nk;
+      if (matchesKey || matchesPrimary) {
+        delete map[k];
+        if (remAliases.length) {
+          const nextPrimary = remAliases[0];
+          const npk = canonicalName(nextPrimary);
+          if (npk) toReadd.push([npk, { ...e, player_name: nextPrimary, aliases: remAliases }]);
+        }
+        return;
+      }
+      if (Array.isArray(e.aliases) && remAliases.length !== e.aliases.length) {
+        e.aliases = remAliases;
+      }
+    });
+    toReadd.forEach(([npk, entry]) => {
+      map[npk] = entry;
+    });
+    _saveLinks(map);
+  }
+
+  function unlinkAllForUser(userId) {
+    const uid = Number(userId);
+    const map = _loadLinks();
+    let removed = 0;
+    Object.keys(map).forEach((k) => {
+      const e = map[k];
+      if (e && Number(e.user_id) === uid) {
+        const cnt = Math.max(1, Array.isArray(e.aliases) ? e.aliases.length : 1);
+        removed += cnt;
+        delete map[k];
       }
     });
     _saveLinks(map);
+    return removed;
+  }
+
+  function clearAllLinks() {
+    const map = _loadLinks();
+    const removed = Object.keys(map).length;
+    _saveLinks({});
+    return removed;
   }
 
   function getLinkedPlayersForUser(userId) {
@@ -931,6 +992,8 @@
     linkPlayer,
     linkPlayersBulk,
     unlinkPlayer,
+    unlinkAllForUser,
+    clearAllLinks,
     getLinkedPlayersForUser,
     buildDiscGolfBagSummary,
     buildDiscGolfSummary,

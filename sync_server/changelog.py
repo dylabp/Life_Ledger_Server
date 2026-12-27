@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.105",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.105 — Bundle Mobile PWA v8.2.103 (Remove Bulk Link & Easy Unlink)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.103 paired with Desktop v8.2.103 (removes bulk multi-select linking, adds safe single-name overrides, inline remove buttons, Remove All per account, and Clear All Overrides).",
+        ],
+    },
+    {
         "version": "6.0.104",
         "date": "2026-12-26",
         "channel": "release",
