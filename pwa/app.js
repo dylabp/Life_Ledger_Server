@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.11.0";
+  const PWA_VERSION = "8.12.0";
   const LOCAL_SCHEMA_VERSION = 31;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;

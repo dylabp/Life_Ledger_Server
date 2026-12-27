@@ -1,4 +1,4 @@
-const PWA_VERSION = "8.11.0";
+const PWA_VERSION = "8.12.0";
 const CACHE_NAME = "lifeledger-mobile-" + PWA_VERSION;
 const SHELL_ASSETS = [
   "/m/",
@@ -27,6 +27,7 @@ const SHELL_ASSETS = [
   "/m/importers.js?v=" + PWA_VERSION,
   "/m/analytics.js?v=" + PWA_VERSION,
   "/m/server_admin_mobile.js?v=" + PWA_VERSION,
+  "/m/shortcuts_guides.js?v=" + PWA_VERSION,
   "/m/shortcuts_hub.js?v=" + PWA_VERSION,
   "/m/cycle_tracker_mobile.js?v=" + PWA_VERSION,
   "/m/diet_tracker_mobile.js?v=" + PWA_VERSION,

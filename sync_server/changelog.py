@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.10.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.10.0 — Overhaul phase 3: iPhone & Automations on desktop + Mobile PWA v8.12.0",
+        "highlights": [
+            "Bundles Mobile PWA v8.12.0.",
+            "New Settings tab 📱 iPhone & Automations on desktop with the same guided goals, one-step-at-a-time wizard, private link and automatic test as mobile; the Sync tab card now links to it",
+            "Guide and wizard content now lives in one shared file used by both desktop and the mobile app, so they can't drift apart",
+            "Desktop pull now files Health Shortcut data into Wellness (it used to become a note) and dates undated items by the local day they were sent",
+            "Wellness daily saves no longer blank the day's notes when a later update arrives without notes",
+        ],
+    },
+    {
         "version": "6.9.0",
         "date": "2026-12-27",
         "channel": "release",
