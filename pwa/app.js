@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.107";
+  const PWA_VERSION = "8.2.108";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -23804,11 +23804,155 @@
     renderSwz();
   }
 
+  function openMobileEditCourseSheet(courseObj = null) {
+    const c = courseObj || {};
+    const isEdit = Boolean(c.id);
+    const sems = tbl("school_semesters");
+    const dayOrder = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let semId = c.semester_id || (sems[0] && sems[0].id) || "";
+    let code = String(c.code || ""), name = String(c.name || ""), room = String(c.room || ""), instructor = String(c.instructor || "");
+    let credits = Number(c.credits || 3), days = String(c.meeting_days || "").split(",").map((x) => x.trim()).filter(Boolean);
+    let startTime = String(c.start_time || "09:00"), endTime = String(c.end_time || "09:50");
+    let isOnline = Number(c.is_online || 0) === 1;
+    const draw = () => {
+      openSheet(`
+        <h3>${isEdit ? "✎ Edit Class & Schedule" : "+ Add Class"}</h3>
+        <div class="m-grid-2" style="gap:6px">
+          <div class="m-field"><label>Code</label><input class="m-input" id="mcrs-code" value="${esc(code)}" placeholder="CS 101" /></div>
+          <div class="m-field"><label>Credits</label><input class="m-input" type="number" step="0.5" id="mcrs-cr" value="${credits}" /></div>
+        </div>
+        <div class="m-field"><label>Course Name</label><input class="m-input" id="mcrs-name" value="${esc(name)}" placeholder="Intro to CS" /></div>
+        <div class="m-grid-2" style="gap:6px">
+          <div class="m-field"><label>Room / Link</label><input class="m-input" id="mcrs-room" value="${esc(room)}" placeholder="Hall 204" /></div>
+          <div class="m-field"><label>Instructor</label><input class="m-input" id="mcrs-inst" value="${esc(instructor)}" placeholder="Dr. Smith" /></div>
+        </div>
+        <div style="background:var(--surface-2);border-radius:10px;padding:8px 9px;display:flex;flex-direction:column;gap:6px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap">
+            <strong style="font-size:11.5px">Schedule</strong>
+            <div style="display:flex;gap:4px">
+              <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 7px;font-size:10px" id="mcrs-mwf">M/W/F</button>
+              <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 7px;font-size:10px" id="mcrs-tr">Tu/Th</button>
+              <button type="button" class="m-btn ${isOnline ? "primary" : ""} sm" style="min-height:24px;padding:1px 7px;font-size:10px" id="mcrs-onl">${isOnline ? "✓ Online" : "Online"}</button>
+            </div>
+          </div>
+          ${!isOnline ? `<div style="display:flex;gap:3px;flex-wrap:wrap">${dayOrder.map((d) => `<button type="button" class="m-btn ${days.includes(d) ? "primary" : ""} sm" style="min-height:26px;padding:2px 6px;font-size:10.5px;min-width:34px" data-mcrs-day="${d}">${d.slice(0, 2)}</button>`).join("")}</div>
+          <div class="m-grid-2" style="gap:5px"><input class="m-input" type="time" id="mcrs-st" value="${esc(startTime)}" /><input class="m-input" type="time" id="mcrs-en" value="${esc(endTime)}" /></div>` : `<div class="m-muted" style="font-size:11px">Online / Async — no fixed class time</div>`}
+        </div>
+        <div class="m-btn-row" style="margin-top:8px">
+          ${isEdit ? `<button type="button" class="m-btn danger sm" id="mcrs-del">Delete</button>` : `<button type="button" class="m-btn sm" id="mcrs-cancel">Cancel</button>`}
+          <button type="button" class="m-btn primary sm" id="mcrs-save">${isEdit ? "Save Class" : "+ Save Class"}</button>
+        </div>
+      `, { skipAutoMode: true });
+      const sync = () => {
+        code = (document.getElementById("mcrs-code")?.value || "").trim().toUpperCase();
+        name = (document.getElementById("mcrs-name")?.value || "").trim();
+        room = (document.getElementById("mcrs-room")?.value || "").trim();
+        instructor = (document.getElementById("mcrs-inst")?.value || "").trim();
+        credits = Number(document.getElementById("mcrs-cr")?.value || 3);
+        if (document.getElementById("mcrs-st")) startTime = document.getElementById("mcrs-st").value;
+        if (document.getElementById("mcrs-en")) endTime = document.getElementById("mcrs-en").value;
+      };
+      document.getElementById("mcrs-mwf").onclick = () => { sync(); isOnline = false; days = ["Mon", "Wed", "Fri"]; draw(); };
+      document.getElementById("mcrs-tr").onclick = () => { sync(); isOnline = false; days = ["Tue", "Thu"]; draw(); };
+      document.getElementById("mcrs-onl").onclick = () => { sync(); isOnline = !isOnline; draw(); };
+      document.querySelectorAll("[data-mcrs-day]").forEach((b) => {
+        b.onclick = () => {
+          sync(); isOnline = false; const d = b.dataset.mcrsDay;
+          days = days.includes(d) ? days.filter((x) => x !== d) : dayOrder.filter((x) => x === d || days.includes(x));
+          draw();
+        };
+      });
+      const canc = document.getElementById("mcrs-cancel"); if (canc) canc.onclick = closeSheet;
+      const delB = document.getElementById("mcrs-del");
+      if (delB) delB.onclick = async () => {
+        state.snapshot.tables.school_courses = tbl("school_courses").filter((x) => String(x.id) !== String(c.id));
+        closeSheet();
+        await commitLocalEdit("Class removed");
+      };
+      document.getElementById("mcrs-save").onclick = async () => {
+        sync();
+        if (!name && !code) return toast("Enter a class name or code.", true);
+        const arr = ensureTable("school_courses");
+        const rec = {
+          semester_id: semId, code, name: name || code, credits, room, instructor,
+          meeting_days: isOnline ? "" : days.join(","),
+          start_time: isOnline ? "" : startTime,
+          end_time: isOnline ? "" : endTime,
+          is_online: isOnline ? 1 : 0,
+        };
+        if (isEdit) {
+          const i = arr.findIndex((x) => String(x.id) === String(c.id));
+          if (i >= 0) arr[i] = { ...arr[i], ...rec };
+        } else {
+          arr.push({ id: nextId(arr), grade: "", book_cost: 0, ...rec });
+        }
+        closeSheet();
+        await commitLocalEdit(isEdit ? "Class schedule updated ✓" : "Class added & synced to Calendar ✓");
+      };
+    };
+    draw();
+  }
+
   function renderSchoolTab() {
+    const sub = state.schoolSub || "overview";
+    const sems = tbl("school_semesters");
     const classes = tbl("school_courses");
     const assigns = tbl("assignments").slice().sort((a, b) => String(a.due_date || "9999").localeCompare(String(b.due_date || "9999")));
     const sn = getMobileSemNotifyStatus();
-    return `
+    const dayOrder = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const todayKey = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date().getDay()];
+    const getDays = (c) => Number(c.is_online || 0) === 1 ? [] : String(c.meeting_days || "").split(/[\s,/|]+/).map((x) => x.trim().slice(0, 3)).filter((d) => dayOrder.includes(d));
+    const fmtSched = (c) => Number(c.is_online || 0) === 1 ? "Online" : getDays(c).length ? `${getDays(c).join("/")}${c.start_time ? ` ${c.start_time}${c.end_time ? `–${c.end_time}` : ""}` : ""}` : "";
+    const todayCls = classes.filter((c) => getDays(c).includes(todayKey)).sort((a, b) => String(a.start_time || "99:99").localeCompare(String(b.start_time || "99:99")));
+    const onlineCls = classes.filter((c) => Number(c.is_online || 0) === 1);
+    const chipBar = `<div class="m-chip-bar" style="margin-bottom:8px">
+      <button type="button" class="m-chip ${sub === "overview" ? "active" : ""}" data-msch-sub="overview">Overview</button>
+      <button type="button" class="m-chip ${sub === "schedule" ? "active" : ""}" data-msch-sub="schedule">🗓 Schedule</button>
+      <button type="button" class="m-chip ${sub === "classes" ? "active" : ""}" data-msch-sub="classes">📚 Classes (${classes.length})</button>
+      <button type="button" class="m-chip ${sub === "assignments" ? "active" : ""}" data-msch-sub="assignments">📝 Homework</button>
+      <button type="button" class="m-chip ${sub === "terms" ? "active" : ""}" data-msch-sub="terms">🎓 Terms (${sems.length})</button>
+    </div>`;
+    const classRow = (c) => {
+      const sched = fmtSched(c);
+      return `<div class="m-row" style="cursor:pointer" data-msch-edit-crs="${c.id}"><div class="m-row-main"><div class="m-row-title">${esc((c.code ? c.code + " — " : "") + (c.name || "Class"))}</div><div class="m-row-sub">${[sched ? `🗓 ${sched}` : "", c.room ? `📍 ${c.room}` : "", c.instructor || "", c.credits ? `${c.credits} cr` : ""].filter(Boolean).map(esc).join(" • ")}</div></div><span class="m-muted" style="font-size:12px">✎</span></div>`;
+    };
+    if (sub === "schedule") {
+      return `${chipBar}
+        <div class="m-card">
+          <div class="m-card-title"><span>🗓 Weekly Schedule</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-msch-add-crs">+ Class</button></div>
+          ${dayOrder.map((d) => {
+            const list = classes.filter((c) => getDays(c).includes(d)).sort((a, b) => String(a.start_time || "99:99").localeCompare(String(b.start_time || "99:99")));
+            if (!list.length && (d === "Sat" || d === "Sun")) return "";
+            return `<div style="border-top:1px solid var(--border-subtle);padding-top:6px;margin-top:6px">
+              <strong style="font-size:11.5px;color:${d === todayKey ? "var(--blue)" : "var(--text-muted)"}">${d}${d === todayKey ? " (Today)" : ""}</strong>
+              ${list.length ? list.map(classRow).join("") : `<div class="m-muted" style="font-size:11.5px;padding:3px 0">No classes</div>`}
+            </div>`;
+          }).join("")}
+        </div>
+        ${onlineCls.length ? `<div class="m-card"><div class="m-card-title"><span>🌐 Online / Async (${onlineCls.length})</span></div>${onlineCls.map(classRow).join("")}</div>` : ""}`;
+    }
+    if (sub === "classes") {
+      return `${chipBar}
+        <div class="m-card">
+          <div class="m-card-title"><span>📚 Classes (${classes.length})</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-msch-add-crs">+ Add</button></div>
+          ${classes.map(classRow).join("") || `<div class="m-muted" style="font-size:12px">No classes yet — tap <strong>+ Add</strong> or use the Setup Wizard!</div>`}
+        </div>`;
+    }
+    if (sub === "assignments") {
+      return `${chipBar}
+        <div class="m-card">
+          <div class="m-card-title"><span>📝 Assignments (${assigns.filter((a) => a.status !== "completed").length} open)</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-msch-add-asg">+ Add</button></div>
+          ${assigns.map((a) => `<label class="m-row" style="cursor:pointer"><input type="checkbox" class="m-row-check" data-asg-tog="${esc(a.id)}" ${a.status === "completed" ? "checked" : ""} /><div class="m-row-main"><div class="m-row-title" style="${a.status === "completed" ? "text-decoration:line-through;opacity:.6" : ""}">${esc(a.title || "Assignment")}</div><div class="m-row-sub">${esc(a.course || a.course_label || "")} • Due ${esc(a.due_date || "—")}</div></div></label>`).join("") || `<div class="m-muted" style="font-size:12px">No assignments yet.</div>`}
+        </div>`;
+    }
+    if (sub === "terms") {
+      return `${chipBar}
+        <div class="m-card">
+          <div class="m-card-title"><span>🎓 Semesters (${sems.length})</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-msch-wizard-top">+ Wizard</button></div>
+          ${sems.map((sm) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(sm.name || `${sm.term || ""} ${sm.year || ""}`)}</div><div class="m-row-sub">${esc(sm.start_date || "—")} → ${esc(sm.end_date || "—")} • ${esc(sm.status || "active")}</div></div></div>`).join("") || `<div class="m-muted" style="font-size:12px">No semesters added yet.</div>`}
+        </div>`;
+    }
+    return `${chipBar}
       ${sn.shouldPrompt && sn.upcoming ? `
       <div class="m-card" style="border-left:4px solid var(--blue)">
         <div class="m-card-title"><span>🎓 ${esc(sn.upcoming.name)} ${sn.upcoming.days_until > 0 ? `in ${sn.upcoming.days_until}d` : sn.upcoming.days_until === 0 ? "starts today!" : "just started"}</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-m-dismiss-sem="${esc(sn.upcoming.key)}">Dismiss</button></div>
@@ -23823,16 +23967,15 @@
           <button type="button" class="m-btn sm" id="btn-msch-alerts-top">🔔 Alerts</button>
         </div>
       </div>
-      <div class="m-card">
-        <div class="m-card-title"><span>📝 Assignments (${assigns.filter((a) => a.status !== "completed").length} open)</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-msch-add-asg">+ Add</button></div>
-        ${assigns.slice(0, 15).map((a) => `<label class="m-row" style="cursor:pointer"><input type="checkbox" class="m-row-check" data-asg-tog="${esc(a.id)}" ${a.status === "completed" ? "checked" : ""} /><div class="m-row-main"><div class="m-row-title" style="${a.status === "completed" ? "text-decoration:line-through;opacity:.6" : ""}">${esc(a.title || "Assignment")}</div><div class="m-row-sub">${esc(a.course || a.course_label || "")} • Due ${esc(a.due_date || "—")}</div></div></label>`).join("") || `<div class="m-muted" style="font-size:12px">No assignments yet.</div>`}
+      <div class="m-kpi-grid-3" style="margin-bottom:10px">
+        <div class="m-kpi-mini"><span>Classes</span><strong>${classes.length}</strong></div>
+        <div class="m-kpi-mini"><span>Open HW</span><strong>${assigns.filter((a) => a.status !== "completed").length}</strong></div>
+        <div class="m-kpi-mini"><span>Terms</span><strong>${sems.length}</strong></div>
       </div>
+      ${todayCls.length ? `<div class="m-card"><div class="m-card-title"><span>📅 Today's Classes (${todayKey})</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" data-msch-sub="schedule">Schedule →</button></div>${todayCls.map(classRow).join("")}</div>` : ""}
       <div class="m-card">
-        <div class="m-card-title"><span>📚 Classes (${classes.length})</span></div>
-        ${classes.map((c) => {
-          const sched = Number(c.is_online || 0) === 1 ? "Online" : c.meeting_days ? `${String(c.meeting_days).replace(/,/g, "/")}${c.start_time ? ` ${c.start_time}` : ""}` : "";
-          return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc((c.code ? c.code + " — " : "") + (c.name || "Class"))}</div><div class="m-row-sub">${[sched ? `🗓 ${sched}` : "", c.room ? `📍 ${c.room}` : "", c.instructor || "", c.credits ? `${c.credits} cr` : ""].filter(Boolean).map(esc).join(" • ")}</div></div></div>`;
-        }).join("") || `<div class="m-muted" style="font-size:12px">No classes added yet — tap <strong>Setup Wizard</strong> above!</div>`}
+        <div class="m-card-title"><span>📝 Upcoming Homework</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-msch-add-asg">+ Add</button></div>
+        ${assigns.filter((a) => a.status !== "completed").slice(0, 6).map((a) => `<label class="m-row" style="cursor:pointer"><input type="checkbox" class="m-row-check" data-asg-tog="${esc(a.id)}" /><div class="m-row-main"><div class="m-row-title">${esc(a.title || "Assignment")}</div><div class="m-row-sub">${esc(a.course || a.course_label || "")} • Due ${esc(a.due_date || "—")}</div></div></label>`).join("") || `<div class="m-muted" style="font-size:12px">All caught up!</div>`}
       </div>`;
   }
 
@@ -24695,6 +24838,15 @@
       const mSocCmp = target.closest("[data-m-soc-cmp]");
       if (mSocCmp) { openCommunitySheet(Number(mSocCmp.dataset.mSocCmp)); return; }
       if (target.closest("#btn-msch-wizard") || target.closest("#btn-msch-wizard-top")) { openMobileSemesterWizardSheet(); return; }
+      if (target.closest("#btn-msch-add-crs")) { openMobileEditCourseSheet(null); return; }
+      const schSubBtn = target.closest("[data-msch-sub]");
+      if (schSubBtn) { state.schoolSub = schSubBtn.dataset.mschSub || "overview"; render(); return; }
+      const schEditCrs = target.closest("[data-msch-edit-crs]");
+      if (schEditCrs) {
+        const hit = tbl("school_courses").find((x) => String(x.id) === schEditCrs.dataset.mschEditCrs);
+        if (hit) openMobileEditCourseSheet(hit);
+        return;
+      }
       if (target.closest("#btn-msch-syllabus")) { openMobileSyllabusSheet(); return; }
       if (target.closest("#btn-msch-alerts") || target.closest("#btn-msch-alerts-top")) { openMobileSemNotifySheet(); return; }
       const dSemBtn = target.closest("[data-m-dismiss-sem]");

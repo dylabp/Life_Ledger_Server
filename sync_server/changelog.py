@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.110",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.110 — Bundle Mobile PWA v8.2.108 (Tabbed School Hub & Schedule)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.108 paired with Desktop v8.2.108 (Overview, Weekly Schedule, Classes, Homework, and Terms tabs on Mobile School, plus tap-to-edit class schedule sheet).",
+        ],
+    },
+    {
         "version": "6.0.109",
         "date": "2026-12-26",
         "channel": "release",
