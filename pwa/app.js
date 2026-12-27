@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.97";
+  const PWA_VERSION = "8.2.98";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -16051,7 +16051,7 @@
           const hasHoles = scs.some((s) => (s.hole_scores || "").trim());
           const playedHoles = shown && shown.hole_scores ? String(shown.hole_scores).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0).length : 0;
           const totalHolesR = Number(r.holes_count || r.holes || 18);
-          const scHtml = adv && dgCfg.show_scorecards !== false && hasHoles ? `
+          const scHtml = dgCfg.show_scorecards !== false && hasHoles ? `
             <div class="m-dg-scorecard-scroll">
               <table class="m-dg-sc-tbl">
                 <thead><tr><th>Player</th>${Array.from({ length: totalHolesR }, (_, i) => `<th>${i + 1}</th>`).join("")}<th>Tot</th></tr></thead>

@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.100",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.100 — Bundle Mobile PWA v8.2.98 (Round Scorecards Always Visible)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.98 paired with Desktop v8.2.98 (shows hole-by-hole scorecards across Round Details, Desktop round cards, and Mobile Rounds cards in Basic/Simple/Advanced modes, with accurate skipped-hole alignment).",
+        ],
+    },
+    {
         "version": "6.0.99",
         "date": "2026-12-26",
         "channel": "release",
