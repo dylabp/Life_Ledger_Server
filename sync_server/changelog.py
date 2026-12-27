@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.116",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.116 — Confirmed Shared Rounds Appear Immediately on Social Profiles",
+        "highlights": [
+            "Immediate Social Profile Update on Round Confirm: Confirming a shared round in Social Admin (or via auto-confirm or user approval) now immediately merges that complete round into the recipient's social profile summary, stats, and recent rounds — without waiting for them to open their app.",
+            "Automatic Backfill for Previously Confirmed Rounds: Refreshing Social Admin or opening the Social Hub now automatically backfills any already-approved shared rounds that were missing from a member's profile summary, while keeping partial rounds out of social stats and bests.",
+        ],
+    },
+    {
         "version": "6.0.115",
         "date": "2026-12-26",
         "channel": "release",

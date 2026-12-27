@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.115"
+SERVER_VERSION = "6.0.116"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -3032,6 +3032,15 @@ class SyncStore:
                FROM users WHERE status = 'approved'""",
             (now_iso(),),
         )
+        # Ensure any already-approved shared round tags are reflected in each recipient's social summary
+        try:
+            t_users = conn.execute(
+                "SELECT DISTINCT to_user_id FROM shared_round_tags WHERE status = 'approved'"
+            ).fetchall()
+            for tu in t_users:
+                self._backfill_approved_tags_into_profile(conn, int(tu["to_user_id"]))
+        except Exception:
+            pass
         rows = conn.execute(
             """SELECT u.id AS user_id, u.username, cp.*,
                       (SELECT COUNT(*) FROM community_follows f WHERE f.followee_id = u.id AND f.status = 'accepted') AS followers_count
@@ -3094,6 +3103,18 @@ class SyncStore:
         ).fetchone()
         if not row:
             return None
+        try:
+            self._backfill_approved_tags_into_profile(conn, int(target_user_id))
+            row = conn.execute(
+                """SELECT u.id AS user_id, u.username, cp.*,
+                          (SELECT COUNT(*) FROM community_follows f WHERE f.followee_id = u.id AND f.status = 'accepted') AS followers_count
+                   FROM community_profiles cp
+                   JOIN users u ON u.id = cp.user_id
+                   WHERE cp.user_id = ? AND u.status = 'approved'""",
+                (int(target_user_id),),
+            ).fetchone()
+        except Exception:
+            pass
         rd = dict(row)
         is_owner = int(target_user_id) == int(viewer_user_id)
         if not is_owner and not self._can_view_community_profile(conn, rd, viewer_user_id):
@@ -3871,6 +3892,8 @@ class SyncStore:
             ),
         )
         row = conn.execute("SELECT * FROM shared_round_tags WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+        if auto_confirm and row:
+            self._merge_approved_round_into_profile_summary(conn, row)
         return self._hydrate_round_tag(row)
 
     def list_approved_unsynced_round_tags(self, conn: sqlite3.Connection, to_user_id: int) -> list[dict[str, Any]]:
@@ -3927,6 +3950,8 @@ class SyncStore:
             (new_status, ts, int(tag_id), int(user_id)),
         )
         updated = conn.execute("SELECT * FROM shared_round_tags WHERE id = ?", (int(tag_id),)).fetchone()
+        if new_status == "approved" and updated:
+            self._merge_approved_round_into_profile_summary(conn, updated)
         return self._hydrate_round_tag(updated)
 
     # ------------------------------------------------------------------
@@ -5037,6 +5062,14 @@ class SyncStore:
                FROM users WHERE status = 'approved'""",
             (now_iso(),),
         )
+        try:
+            t_users = conn.execute(
+                "SELECT DISTINCT to_user_id FROM shared_round_tags WHERE status = 'approved'"
+            ).fetchall()
+            for tu in t_users:
+                self._backfill_approved_tags_into_profile(conn, int(tu["to_user_id"]))
+        except Exception:
+            pass
         scfg = self.get_settings(conn)
         urows = conn.execute(
             """SELECT u.id AS user_id, u.username, u.role, u.status, u.created_at,
@@ -5252,6 +5285,142 @@ class SyncStore:
         )
         return int(cur.rowcount or 0)
 
+    def _merge_approved_round_into_profile_summary(self, conn: sqlite3.Connection, tag_row: sqlite3.Row | dict[str, Any]) -> bool:
+        """Merge an approved shared_round_tags row directly into the recipient's social profile summary_json."""
+        try:
+            tr = dict(tag_row)
+            to_uid = int(tr.get("to_user_id") or 0)
+            if to_uid <= 0 or str(tr.get("status") or "") != "approved":
+                return False
+            # Ensure profile row exists with social-ON defaults
+            u_row = conn.execute("SELECT id, username, status FROM users WHERE id = ?", (to_uid,)).fetchone()
+            if not u_row or str(u_row["status"] or "") != "approved":
+                return False
+            conn.execute(
+                """INSERT OR IGNORE INTO community_profiles (
+                       user_id, display_name, is_public, visibility_mode,
+                       share_disc_golf, share_dg_rounds, share_running, share_runs_detail,
+                       show_on_leaderboards, allow_round_tags, share_auto_publish, updated_at
+                   ) VALUES (?, ?, 1, 'server', 1, 1, 1, 1, 1, 1, 1, ?)""",
+                (to_uid, str(u_row["username"] or ""), now_iso()),
+            )
+            cp = conn.execute(
+                "SELECT display_name, summary_json FROM community_profiles WHERE user_id = ?",
+                (to_uid,),
+            ).fetchone()
+            if not cp:
+                return False
+            scores = json.loads(tr.get("scores_json") or "[]")
+            if not isinstance(scores, list) or not scores:
+                return False
+            cands = {str(u_row["username"] or "").strip().lower(), str(cp["display_name"] or "").strip().lower()}
+            cands.discard("")
+            rec_sc = next((s for s in scores if isinstance(s, dict) and s.get("is_recipient")), None)
+            if not rec_sc:
+                rec_sc = next(
+                    (s for s in scores if isinstance(s, dict) and not s.get("is_me") and str(s.get("player_name") or "").strip().lower() in cands),
+                    None,
+                )
+            if not rec_sc:
+                return False
+            hc = max(1, int(tr.get("holes_count") or 18))
+            cpar = max(1, int(tr.get("course_par") or hc * 3))
+            tot_sc = int(rec_sc.get("total_score") or 0)
+            if tot_sc <= 0:
+                return False
+            hs_raw = str(rec_sc.get("hole_scores") or "").strip()
+            if hs_raw:
+                played_vals = [int(x.strip()) for x in hs_raw.split(",") if x.strip().isdigit() and int(x.strip()) > 0]
+                if 0 < len(played_vals) < hc:
+                    # Keep partial rounds out of social stats and bests!
+                    return False
+            date_s = str(tr.get("date") or "").strip()
+            course = str(tr.get("course_name") or "").strip()
+            layout = str(tr.get("layout") or "Main 18").strip()
+            if not date_s or not course:
+                return False
+            try:
+                cur_sum = json.loads(cp["summary_json"] or "{}")
+                if not isinstance(cur_sum, dict):
+                    cur_sum = {}
+            except Exception:
+                cur_sum = {}
+            dg = cur_sum.get("disc_golf") if isinstance(cur_sum.get("disc_golf"), dict) else {}
+            recent = [r for r in (dg.get("recent_rounds") or []) if isinstance(r, dict)]
+            dedup_key = (date_s, course.lower(), layout.lower())
+            existing_keys = {
+                (str(r.get("date") or "").strip(), str(r.get("course_name") or "").strip().lower(), str(r.get("layout") or "Main 18").strip().lower())
+                for r in recent
+            }
+            if dedup_key in existing_keys:
+                return False
+            players = [str(s.get("player_name") or "").strip() for s in scores if isinstance(s, dict) and str(s.get("player_name") or "").strip()]
+            new_rd = {
+                "date": date_s,
+                "course_name": course,
+                "layout": layout,
+                "holes_count": hc,
+                "par": cpar,
+                "total_score": tot_sc,
+                "diff": tot_sc - cpar,
+                "aces": int(rec_sc.get("aces") or 0),
+                "birdies": int(rec_sc.get("birdies") or 0),
+                "hole_scores": hs_raw,
+                "players": players,
+                "from_shared_tag_id": int(tr.get("id") or 0),
+            }
+            recent.append(new_rd)
+            recent.sort(key=lambda r: (str(r.get("date") or ""), str(r.get("course_name") or "")), reverse=True)
+            recent = recent[:50]
+            # Recompute aggregate stats cleanly only from complete rounds
+            full_18 = [r for r in recent if int(r.get("holes_count") or 18) == 18 and int(r.get("total_score") or 0) > 0]
+            stat_pool = full_18 if full_18 else [r for r in recent if int(r.get("total_score") or 0) > 0]
+            prev_cnt = int(dg.get("rounds_count") or 0)
+            dg["recent_rounds"] = recent
+            dg["rounds_count"] = max(prev_cnt, len(recent))
+            dg["rounds_18_count"] = max(int(dg.get("rounds_18_count") or 0), len(full_18))
+            dg["non_18_count"] = max(int(dg.get("non_18_count") or 0), len(recent) - len(full_18))
+            if stat_pool:
+                tot_sc_sum = sum(int(r.get("total_score") or 0) for r in stat_pool)
+                tot_df_sum = sum(int(r.get("diff") or 0) for r in stat_pool)
+                best_rd = min(stat_pool, key=lambda r: int(r.get("diff") or 0))
+                if prev_cnt < len(recent):
+                    dg["avg_score"] = round(tot_sc_sum / len(stat_pool), 1)
+                    dg["avg_diff"] = round(tot_df_sum / len(stat_pool), 1)
+                if dg.get("best_diff") is None or int(best_rd.get("diff") or 0) < int(dg.get("best_diff")):
+                    dg["best_diff"] = int(best_rd.get("diff") or 0)
+                    dg["best_score"] = int(best_rd.get("total_score") or 0)
+                dg["aces"] = max(int(dg.get("aces") or 0), sum(int(r.get("aces") or 0) for r in recent))
+                dg["birdies"] = max(int(dg.get("birdies") or 0), sum(int(r.get("birdies") or 0) for r in recent))
+                dg["holes_played"] = max(int(dg.get("holes_played") or 0), sum(int(r.get("holes_count") or 18) for r in recent))
+                if not dg.get("favorite_course"):
+                    c_counts: dict[str, int] = {}
+                    for r in recent:
+                        cn = str(r.get("course_name") or "").strip()
+                        if cn:
+                            c_counts[cn] = c_counts.get(cn, 0) + 1
+                    if c_counts:
+                        dg["favorite_course"] = max(c_counts, key=c_counts.get)
+            cur_sum["disc_golf"] = dg
+            conn.execute(
+                "UPDATE community_profiles SET summary_json = ?, updated_at = ? WHERE user_id = ?",
+                (json.dumps(cur_sum)[:64000], now_iso(), to_uid),
+            )
+            return True
+        except Exception:
+            return False
+
+    def _backfill_approved_tags_into_profile(self, conn: sqlite3.Connection, to_user_id: int) -> int:
+        rows = conn.execute(
+            "SELECT * FROM shared_round_tags WHERE to_user_id = ? AND status = 'approved' ORDER BY date ASC, id ASC",
+            (int(to_user_id),),
+        ).fetchall()
+        merged = 0
+        for r in rows:
+            if self._merge_approved_round_into_profile_summary(conn, r):
+                merged += 1
+        return merged
+
     def admin_respond_shared_round_tag(self, conn: sqlite3.Connection, tag_id: int, action: str, actor_id: int | None = None) -> dict[str, Any] | None:
         act = str(action or "").strip().lower()
         if act not in ("confirm", "approve", "decline"):
@@ -5266,6 +5435,8 @@ class SyncStore:
             (new_status, ts, 1 if new_status == "approved" else 0, int(tag_id)),
         )
         updated = conn.execute("SELECT * FROM shared_round_tags WHERE id = ?", (int(tag_id),)).fetchone()
+        if new_status == "approved" and updated:
+            self._merge_approved_round_into_profile_summary(conn, updated)
         self.log_event(conn, f"admin_round_tag_{new_status}", actor_id, int(row["to_user_id"]), f"tag#{tag_id} {row['course_name']} ({row['date']})")
         ht = self._hydrate_round_tag(updated)
         if ht:
@@ -5274,12 +5445,17 @@ class SyncStore:
         return ht
 
     def admin_confirm_all_pending_round_tags(self, conn: sqlite3.Connection, actor_id: int | None = None) -> int:
+        pend_rows = conn.execute("SELECT * FROM shared_round_tags WHERE status = 'pending'").fetchall()
         ts = now_iso()
         cur = conn.execute(
             "UPDATE shared_round_tags SET status = 'approved', responded_at = ?, approved_by_admin = 1 WHERE status = 'pending'",
             (ts,),
         )
         cnt = int(cur.rowcount or 0)
+        for pr in pend_rows:
+            d = dict(pr)
+            d["status"] = "approved"
+            self._merge_approved_round_into_profile_summary(conn, d)
         if cnt:
             self.log_event(conn, "admin_round_tags_confirm_all", actor_id, None, f"confirmed={cnt}")
         return cnt
