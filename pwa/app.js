@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.3.0";
+  const PWA_VERSION = "8.4.0";
   const LOCAL_SCHEMA_VERSION = 31;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -1850,6 +1850,26 @@
     const ms = raw ? Date.parse(String(raw)) : 0;
     return Number.isFinite(ms) ? ms : 0;
   }
+  // Collapse same-name rows of a list table (e.g. two "Work" reminder lists created by a
+  // re-seed on another device) and repoint child rows. Keeps the lowest id. Mutates `tables`.
+  function dedupeNamedLists(tables, listTbl, childTbl, fk) {
+    const lists = Array.isArray(tables[listTbl]) ? tables[listTbl] : null;
+    if (!lists || lists.length < 2) return 0;
+    const keepByName = new Map(), remap = new Map();
+    [...lists].sort((a, b) => Number(a.id) - Number(b.id)).forEach((row) => {
+      const key = String(row && row.name || "").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+      if (!key) return;
+      if (keepByName.has(key)) remap.set(String(row.id), keepByName.get(key));
+      else keepByName.set(key, row.id);
+    });
+    if (!remap.size) return 0;
+    tables[listTbl] = lists.filter((row) => !remap.has(String(row.id)));
+    if (Array.isArray(tables[childTbl])) {
+      tables[childTbl] = tables[childTbl].map((row) => (row && row[fk] != null && remap.has(String(row[fk])) ? { ...row, [fk]: remap.get(String(row[fk])) } : row));
+    }
+    return remap.size;
+  }
+
   function smartMergeSnapshots(localSnap, remoteSnap, preferSide = "newer") {
     const lt = (localSnap && localSnap.tables) || {};
     const rt = (remoteSnap && remoteSnap.tables) || {};
@@ -1922,6 +1942,7 @@
       });
       mergedTables[tn] = out;
     });
+    dedupeNamedLists(mergedTables, "reminder_lists", "reminders", "list_id");
 
     const schemaV = Math.max(Number(localSnap && localSnap.schema_version || 0), Number(remoteSnap && remoteSnap.schema_version || 0)) || LOCAL_SCHEMA_VERSION;
     const summaryParts = [];
@@ -7637,6 +7658,8 @@
 
   function openReminderSheet(existing = null) {
     const r = existing || { title: "", priority: 0, due_date: todayISO(), due_time: "", notes: "" };
+    const remLists = tbl("reminder_lists").slice().sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0) || Number(a.id) - Number(b.id));
+    const remAdv = isAdv();
     openSheet(`
       <h3>${existing ? "Edit Reminder" : "New Reminder"}</h3>
       <form id="m-rem-form" style="display:flex;flex-direction:column;gap:10px">
@@ -7654,6 +7677,19 @@
             <option value="4" ${Number(r.priority) === 4 ? "selected" : ""}>Urgent (!!!!)</option>
           </select>
         </div>
+        ${remLists.length ? `<div class="m-field"><label>List</label>
+          <select class="m-select" name="list_id">
+            <option value="">Inbox</option>
+            ${remLists.map((l) => `<option value="${esc(l.id)}" ${String(r.list_id) === String(l.id) ? "selected" : ""}>${esc(l.icon || "📋")} ${esc(l.name)}</option>`).join("")}
+          </select></div>` : ""}
+        ${remAdv ? `<div class="m-grid-2">
+          <div class="m-field"><label>Repeat</label>
+            <select class="m-select" name="repeat_rule">
+              ${[["", "Does not repeat"], ["daily", "Daily"], ["weekdays", "Weekdays"], ["weekly", "Weekly"], ["biweekly", "Every 2 weeks"], ["monthly", "Monthly"], ["yearly", "Yearly"]].map(([v, l]) => `<option value="${v}" ${(r.repeat_rule || "") === v ? "selected" : ""}>${l}</option>`).join("")}
+            </select></div>
+          <div class="m-field"><label>Flag</label>
+            <select class="m-select" name="is_flagged"><option value="0" ${Number(r.is_flagged) ? "" : "selected"}>Not flagged</option><option value="1" ${Number(r.is_flagged) ? "selected" : ""}>⚑ Flagged</option></select></div>
+        </div>` : ""}
         <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" placeholder="Optional details">${esc(r.notes || "")}</textarea></div>
         <div class="m-btn-row">
           ${existing ? `<button type="button" class="m-btn danger sm" id="mrem-del">Delete</button>` : `<button type="button" class="m-btn" id="mrem-cancel">Cancel</button>`}
@@ -7676,9 +7712,17 @@
       const f = e.target;
       const arr = ensureTable("reminders");
       if (existing) {
-        Object.assign(existing, { title: f.title.value.trim(), due_date: f.due_date.value, due_time: f.due_time.value, priority: Number(f.priority.value), notes: f.notes.value.trim() });
+        Object.assign(existing, { title: f.title.value.trim(), due_date: f.due_date.value, due_time: f.due_time.value, priority: Number(f.priority.value), notes: f.notes.value.trim(), updated_at: new Date().toISOString() });
+        if (f.list_id) existing.list_id = f.list_id.value ? Number(f.list_id.value) : null;
+        if (f.repeat_rule) existing.repeat_rule = f.repeat_rule.value;
+        if (f.is_flagged) existing.is_flagged = Number(f.is_flagged.value);
       } else {
-        arr.push({ id: nextId(arr), title: f.title.value.trim(), due_date: f.due_date.value, due_time: f.due_time.value, priority: Number(f.priority.value), notes: f.notes.value.trim(), is_completed: 0, subtasks_json: "[]", tags: "" });
+        arr.push({
+          id: nextId(arr), title: f.title.value.trim(), due_date: f.due_date.value, due_time: f.due_time.value, priority: Number(f.priority.value), notes: f.notes.value.trim(),
+          list_id: f.list_id && f.list_id.value ? Number(f.list_id.value) : null, repeat_rule: f.repeat_rule ? f.repeat_rule.value : "", is_flagged: f.is_flagged ? Number(f.is_flagged.value) : 0,
+          is_completed: 0, completed_at: "", subtasks_json: "[]", tags: "", url: "", location: "", is_demo: 0,
+          created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+        });
       }
       closeSheet();
       await commitLocalEdit(existing ? "Reminder updated." : "Reminder added ✓");
@@ -9331,7 +9375,19 @@
     if (!hit) return;
     hit.is_completed = checked ? 1 : 0;
     hit.completed_at = checked ? new Date().toISOString() : "";
-    await commitLocalEdit(checked ? "Reminder done ✓" : "Reminder reopened");
+    let spawned = false;
+    if (checked && String(hit.repeat_rule || "").trim()) {
+      let nxt = nextRepeatDate(hit.due_date || todayISO(), hit.repeat_rule);
+      for (let g = 0; nxt && nxt < todayISO() && g < 400; g++) nxt = nextRepeatDate(nxt, hit.repeat_rule);
+      if (nxt) {
+        const arr = ensureTable("reminders");
+        let subs = [];
+        try { subs = JSON.parse(hit.subtasks_json || "[]").map((st) => ({ ...st, done: false })); } catch { subs = []; }
+        arr.push({ ...hit, id: nextId(arr), due_date: nxt, is_completed: 0, completed_at: "", subtasks_json: JSON.stringify(subs), snoozed_until: "", created_at: new Date().toISOString(), updated_at: new Date().toISOString(), is_demo: 0 });
+        spawned = true;
+      }
+    }
+    await commitLocalEdit(checked ? (spawned ? "Done ✓ Next repeat scheduled" : "Reminder done ✓") : "Reminder reopened");
   }
 
   async function toggleRoutineStep(routineId, stepId, checked) {
@@ -11431,6 +11487,74 @@
     `;
   }
 
+  // Next due date for a repeating reminder (mirrors backend/analytics.py _next_repeat_date)
+  function nextRepeatDate(iso, rule) {
+    const m = String(iso || todayISO()).slice(0, 10).split("-").map(Number);
+    if (m.length !== 3 || !m[0]) return "";
+    const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const base = new Date(m[0], m[1] - 1, m[2]);
+    const r = String(rule || "").trim().toLowerCase();
+    const addDays = (n) => { const d = new Date(base); d.setDate(d.getDate() + n); return d; };
+    if (r === "daily") return fmt(addDays(1));
+    if (r === "weekdays") { let d = addDays(1); while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1); return fmt(d); }
+    if (r === "weekly") return fmt(addDays(7));
+    if (r === "biweekly") return fmt(addDays(14));
+    if (r === "monthly" || r === "yearly") {
+      const y = base.getFullYear() + (r === "yearly" ? 1 : 0);
+      const mo = r === "yearly" ? base.getMonth() : base.getMonth() + 1;
+      const last = new Date(y, mo + 1, 0).getDate();
+      return fmt(new Date(y, mo, Math.min(base.getDate(), last)));
+    }
+    return "";
+  }
+
+  function renderMobileRemindersCard(rems) {
+    const td = todayISO();
+    const lists = tbl("reminder_lists").slice().sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0) || Number(a.id) - Number(b.id));
+    const listById = new Map(lists.map((l) => [String(l.id), l]));
+    const adv = isAdv();
+    const showChips = state.mode !== "basic";
+    let filt = state.remFilter || "all";
+    if (filt.startsWith("list:") && !listById.has(filt.slice(5))) filt = "all";
+    const cnt = {
+      all: rems.length,
+      today: rems.filter((r) => r.due_date && r.due_date <= td).length,
+      upcoming: rems.filter((r) => r.due_date && r.due_date > td).length,
+      flagged: rems.filter((r) => Number(r.is_flagged)).length,
+    };
+    const shown = rems.filter((r) => {
+      if (filt === "today") return r.due_date && r.due_date <= td;
+      if (filt === "upcoming") return r.due_date && r.due_date > td;
+      if (filt === "flagged") return Number(r.is_flagged);
+      if (filt.startsWith("list:")) return String(r.list_id) === filt.slice(5);
+      return true;
+    }).sort((a, b) => (a.due_date ? 0 : 1) - (b.due_date ? 0 : 1) || String(a.due_date || "").localeCompare(String(b.due_date || "")) || (Number(b.priority) || 0) - (Number(a.priority) || 0));
+    const chips = [["all", "All", cnt.all], ["today", "Today", cnt.today], ["upcoming", "Upcoming", cnt.upcoming]];
+    if (adv) chips.push(["flagged", "⚑ Flagged", cnt.flagged]);
+    const listChips = adv ? lists.map((l) => [`list:${l.id}`, `${l.icon || "📋"} ${l.name}`, rems.filter((r) => String(r.list_id) === String(l.id)).length]) : [];
+    const row = (r) => {
+      const hi = Number(r.priority) >= 3 || String(r.priority || "").toLowerCase() === "high";
+      const od = r.due_date && r.due_date < td;
+      const dueTxt = r.due_date ? (r.due_date === td ? "Today" : od ? `Overdue • ${r.due_date}` : r.due_date) : "No date";
+      const lst = listById.get(String(r.list_id));
+      return `
+        <div class="m-row">
+          <div class="m-row-main" data-m-rem-edit="${esc(r.id)}" style="cursor:pointer">
+            <div class="m-row-title">${hi ? "🔴 " : ""}${Number(r.is_flagged) ? "⚑ " : ""}${esc(r.title)}</div>
+            <div class="m-row-sub"><span class="${od ? "m-neg" : r.due_date === td ? "m-pos" : ""}">${esc(dueTxt)}</span>${r.due_time ? ` • ${esc(r.due_time)}` : ""}${r.repeat_rule ? ` • ↻ ${esc(r.repeat_rule)}` : ""}${adv && lst ? ` • <span style="color:${esc(lst.color_hex || "inherit")}">${esc(lst.icon || "")} ${esc(lst.name)}</span>` : ""}</div>
+          </div>
+          <input type="checkbox" class="m-row-check" data-m-rem="${esc(r.id)}" aria-label="Complete ${esc(r.title)}" />
+        </div>`;
+    };
+    const emptyMsg = rems.length ? "Nothing here. Try another filter." : "No open reminders! 🎉";
+    return `
+      <div class="m-card">
+        <div class="m-card-title"><span>☑ Reminders (${rems.length})</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-quick-rem">+ Add</button></div>
+        ${showChips && rems.length ? `<div class="m-chip-row" style="display:flex;gap:6px;overflow-x:auto;padding-bottom:6px">${[...chips, ...listChips].map(([k, lbl, n]) => `<button type="button" class="m-chip ${filt === k ? "active" : ""}" data-m-rem-filter="${esc(k)}">${esc(lbl)} ${n}</button>`).join("")}</div>` : ""}
+        ${shown.length ? shown.map(row).join("") : `<div class="m-muted" style="font-size:13px">${emptyMsg}</div>`}
+      </div>`;
+  }
+
   function renderTasksTab() {
     const allRems = tbl("reminders");
     const rems = allRems.filter((r) => !Number(r.is_completed) && !Number(r.completed));
@@ -11448,18 +11572,7 @@
           ${isAnalyst() ? `<div class="m-hstat"><div class="m-hstat-lbl">Done Rate</div><div class="m-hstat-val m-pos">${Math.round((doneCnt / allRems.length) * 100)}%</div></div>` : ""}
         </div>
       ` : ""}
-      <div class="m-card">
-        <div class="m-card-title"><span>☑ Reminders (${rems.length})</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-quick-rem">+ Add</button></div>
-        ${rems.length ? rems.map((r) => `
-          <div class="m-row">
-            <div class="m-row-main" data-m-rem-edit="${esc(r.id)}" style="cursor:pointer">
-              <div class="m-row-title">${Number(r.priority) >= 3 || String(r.priority || "").toLowerCase() === "high" ? "🔴 " : ""}${esc(r.title)}</div>
-              <div class="m-row-sub">${esc(r.due_date || "No date")}${r.due_time ? ` • ${esc(r.due_time)}` : ""}</div>
-            </div>
-            <input type="checkbox" class="m-row-check" data-m-rem="${esc(r.id)}" />
-          </div>
-        `).join("") : `<div class="m-muted" style="font-size:13px">No open reminders! 🎉</div>`}
-      </div>
+      ${renderMobileRemindersCard(rems)}
       ${assigns.length && !isSimple() ? `<div class="m-card"><div class="m-card-title"><span>📝 Assignments</span><span class="m-pill amber">${assigns.length}</span></div>${assigns.map((a) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(a.title)}</div><div class="m-row-sub">${esc(a.course_label || "School")} • Due ${esc(a.due_date || "TBD")}</div></div><span class="m-pill neutral">${esc(a.priority || "med")}</span></div>`).join("")}</div>` : ""}
     `;
   }
@@ -24939,6 +25052,8 @@
       }
       const calViewBtn = target.closest("[data-cal-view]");
       if (calViewBtn) { state.calView = calViewBtn.dataset.calView; render(); return; }
+      const remFiltBtn = target.closest("[data-m-rem-filter]");
+      if (remFiltBtn) { state.remFilter = remFiltBtn.dataset.mRemFilter; render(); return; }
       const calFiltBtn = target.closest("[data-cal-filter]");
       if (calFiltBtn) { state.calFilter = calFiltBtn.dataset.calFilter; render(); return; }
       const calNav = target.closest("[data-cal-nav]");

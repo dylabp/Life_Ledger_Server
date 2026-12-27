@@ -104,7 +104,8 @@
       tables.accounts.push({ id: 1, name: "Checking", type: "checking", balance: Math.round(startBal * 100) / 100, is_demo: 0 });
     }
     tables.shopping_lists.push({ id: 1, name: "Groceries", icon: "🛒", store: "", color_hex: "#00c805", is_active: 1, sort_order: 0, is_demo: 0 });
-    tables.reminder_lists.push({ id: 1, name: "Inbox", icon: "☑", color_hex: "#3b82f6", sort_order: 0, is_demo: 0 });
+    // Same fixed-id defaults as desktop (backend/db.py DEFAULT_REMINDER_LISTS) so sync never doubles lists.
+    tables.reminder_lists.push(...[{ id: 1, name: "Personal", icon: "👤", color_hex: "#3b82f6", sort_order: 1, is_demo: 0 }, { id: 2, name: "Errands", icon: "🛒", color_hex: "#10b981", sort_order: 2, is_demo: 0 }, { id: 3, name: "Work", icon: "💼", color_hex: "#f59e0b", sort_order: 3, is_demo: 0 }, { id: 4, name: "School", icon: "🎓", color_hex: "#a78bfa", sort_order: 4, is_demo: 0 }, { id: 5, name: "Home", icon: "🏠", color_hex: "#14b8a6", sort_order: 5, is_demo: 0 }]);
     tables.note_folders.push({ id: 1, name: "General", is_demo: 0 });
     if (preset === "all" || preset === "health") {
       tables.routines.push({ id: 1, name: "Daily Reset", category: "daily", icon: "🔁", frequency: "daily", days_json: "[0,1,2,3,4,5,6]", time_of_day: "morning", target_minutes: 10, is_active: 1, is_demo: 0 });
@@ -229,7 +230,7 @@
       { id: 1, title: "Welcome to LifeLedger!", content: "This sample data lets you explore every feature right on your phone. Remove it anytime under More → Setup & Data.", tags: "sample", is_demo: 1 },
     ];
     t.note_folders = [{ id: 1, name: "General", is_demo: 1 }];
-    t.reminder_lists = [{ id: 1, name: "Inbox", icon: "☑", color_hex: "#3b82f6", sort_order: 0, is_demo: 1 }];
+    t.reminder_lists = [{ id: 1, name: "Personal", icon: "👤", color_hex: "#3b82f6", sort_order: 1, is_demo: 0 }, { id: 2, name: "Errands", icon: "🛒", color_hex: "#10b981", sort_order: 2, is_demo: 0 }, { id: 3, name: "Work", icon: "💼", color_hex: "#f59e0b", sort_order: 3, is_demo: 0 }, { id: 4, name: "School", icon: "🎓", color_hex: "#a78bfa", sort_order: 4, is_demo: 0 }, { id: 5, name: "Home", icon: "🏠", color_hex: "#14b8a6", sort_order: 5, is_demo: 0 }];
     return {
       app: "LifeLedger",
       schema_version: window.LL_SCHEMA_VERSION || 31,

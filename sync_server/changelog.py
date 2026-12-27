@@ -4,6 +4,21 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.2.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.2.0 — Reminders revamp: duplicate lists fixed, Calendar integration, cleaner layouts + Mobile PWA v8.4.0",
+        "highlights": [
+            "Bundles Mobile PWA v8.4.0.",
+            "Duplicate reminder lists fixed: same-name lists are merged automatically (with a safety backup first), default lists now use fixed ids so devices can never double them, and sync merges collapse duplicates on both desktop and mobile. Creating a list with an existing name is refused.",
+            "Reminders now appear on the Calendar (new Reminders filter chip; toggle cal_show_reminders, on by default).",
+            "Desktop Reminders: tidier rows with a ⋯ menu (snooze, change icon, delete with confirmation), edit and delete lists, data-mode aware detail (Basic, Simple, Advanced and Analyst), and a narrow-screen layout that shows your reminders before the sidebar.",
+            "Mobile Reminders: filter chips (All, Today, Upcoming, Flagged and per list), overdue highlighting, list labels, and List, Repeat and Flag fields in the editor.",
+            "Fixed repeating reminders on mobile never creating the next occurrence; completing an overdue repeating reminder now schedules the next future date on desktop and mobile.",
+            "Reminders no longer re-run the bank transfer and loan matchers on every page load (throttled to once per 2 minutes).",
+        ],
+    },
+    {
         "version": "6.1.0",
         "date": "2026-12-27",
         "channel": "release",

@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v6.1.0`)
+# LifeLedger Sync Server (`v6.2.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.1.0` *(bundles Mobile PWA `v8.3.0` at `/m/`)*  
+**Current Version:** `v6.2.0` *(bundles Mobile PWA `v8.4.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.1.0` (Current)** — Schema: the app, diagnostics, vault backups and mobile exports now report the real schema version (v31) instead of a hardcoded v28, so sync no longer shows false 'older schema' warnings.; Charts: y-axis labels gain decimals on narrow ranges so ticks like 22.0k-22.4k no longer all read 22k.; Releases: new release.py bumps both repos, changelogs and READMEs, rebundles the PWA, runs checks and pushes. Versioning is now semver (patch = fixes, minor = features, major = schema/sync changes). Bundles Mobile PWA `v8.3.0`.
+- **`v6.2.0` (Current)** — Duplicate reminder lists fixed: same-name lists are merged automatically (with a safety backup first), default lists now use fixed ids so devices can never double them, and sync merges collapse duplicates on both desktop and mobile. Creating a list with an existing name is refused.; Reminders now appear on the Calendar (new Reminders filter chip; toggle cal_show_reminders, on by default).; Desktop Reminders: tidier rows with a ⋯ menu (snooze, change icon, delete with confirmation), edit and delete lists, data-mode aware detail (Basic, Simple, Advanced and Analyst), and a narrow-screen layout that shows your reminders before the sidebar.; Mobile Reminders: filter chips (All, Today, Upcoming, Flagged and per list), overdue highlighting, list labels, and List, Repeat and Flag fields in the editor.; Fixed repeating reminders on mobile never creating the next occurrence; completing an overdue repeating reminder now schedules the next future date on desktop and mobile.; Reminders no longer re-run the bank transfer and loan matchers on every page load (throttled to once per 2 minutes). Bundles Mobile PWA `v8.4.0`.
+- **`v6.1.0`** — Schema: the app, diagnostics, vault backups and mobile exports now report the real schema version (v31) instead of a hardcoded v28, so sync no longer shows false 'older schema' warnings.; Charts: y-axis labels gain decimals on narrow ranges so ticks like 22.0k-22.4k no longer all read 22k.; Releases: new release.py bumps both repos, changelogs and READMEs, rebundles the PWA, runs checks and pushes. Versioning is now semver (patch = fixes, minor = features, major = schema/sync changes). Bundles Mobile PWA `v8.3.0`.
 - **`v6.0.131`** — Maintenance release: bundled Mobile PWA `v8.2.131` and refreshed `ARCHITECTURE.md`.
 - **`v6.0.130`** — New opt-in community flag **`share_dg_round_detail`** (default off, additive migration): feed rounds can carry a validated scorecard + shot GPS + pin map so friends can open them. Bundles Mobile PWA `v8.2.130`.
 - **`v6.0.129`** — Bundled Mobile PWA `v8.2.129` (Disc Golf cleanup, easy par fix).
