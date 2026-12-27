@@ -1900,6 +1900,80 @@ html[data-dev-layout="dense_data"] .m-hero-val { font-size: 24px; }
 .m-cal-dot.bill { background: var(--amber); }
 .m-cal-dot.rem { background: var(--blue); }
 .m-cal-dot.fit { background: #a855f7; }
+.m-cal-dot.appt { background: #14b8a6; }
+.m-cal-dot.ext { background: #38bdf8; }
+.m-cal-dot.upkeep { background: #f5b942; }
+.m-cal-dot.plan { background: #818cf8; }
+.m-cal-dot.school { background: #60a5fa; }
+.m-cal-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.m-cal-title-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15.5px;
+  font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.m-cal-title-btn:active { background: var(--surface-2); }
+.m-cal-week-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.m-cal-week-pill {
+  appearance: none;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 6px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font: inherit;
+  cursor: pointer;
+}
+.m-cal-week-pill.today { border-color: var(--green); }
+.m-cal-week-pill.selected { background: var(--green-soft); border-color: var(--green); color: var(--green); }
+.m-cal-day-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.m-cal-ev-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.m-cal-ev-row:first-child { border-top: none; padding-top: 2px; }
+.m-cal-ev-time {
+  min-width: 56px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-align: right;
+  flex-shrink: 0;
+}
+.m-cal-ev-bar {
+  width: 3px;
+  align-self: stretch;
+  min-height: 22px;
+  border-radius: 99px;
+  flex-shrink: 0;
+}
 
 /* Multi-Dose Medications & Check-In One-Stop Hub */
 .m-med-card {

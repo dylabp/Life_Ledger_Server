@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.114";
+  const PWA_VERSION = "8.2.118";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -972,6 +972,8 @@
     settingsSearch: "",
     calMonth: todayISO().slice(0, 7),
     calSelected: todayISO(),
+    calView: "month",
+    calFilter: "all",
     dataSearch: "",
     everythingSearch: "",
     activeDivision: "",
@@ -1397,7 +1399,16 @@
     };
   }
   document.addEventListener("input", (e) => { const f = e.target && e.target.closest && e.target.closest("#m-modal-host form"); if (f) _saveMDraft(f); }, true);
-  document.addEventListener("change", (e) => { const f = e.target && e.target.closest && e.target.closest("#m-modal-host form"); if (f) _saveMDraft(f); }, true);
+  document.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t && t.id === "m-cal-month-jump" && /^\d{4}-\d{2}$/.test(t.value || "")) {
+      state.calMonth = t.value;
+      render();
+      return;
+    }
+    const f = t && t.closest && t.closest("#m-modal-host form");
+    if (f) _saveMDraft(f);
+  }, true);
   document.addEventListener("submit", (e) => { const f = e.target && e.target.closest && e.target.closest("#m-modal-host form"); if (f && f.id) _lastMSheetSubmit = { id: f.id, ts: Date.now() }; }, true);
 
   if (window.LifeLedgerSavedSuggestions) {
@@ -24175,6 +24186,87 @@
       </div>`;
   }
 
+  function openMobileAppointmentSheet(existing = null, defaultDate = "") {
+    const ap = existing || {};
+    const dtDef = String(ap.date || defaultDate || state.calSelected || todayISO()).slice(0, 10);
+    openSheet(`
+      <h3>${existing ? "✏️ Edit Appointment" : "📅 Add Appointment / Event"}</h3>
+      <form id="m-appt-form" class="m-form">
+        <div class="m-field"><label>Title</label><input class="m-input" name="title" value="${esc(ap.title || "")}" placeholder="e.g. Dentist, Meeting, Checkup" required /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${esc(dtDef)}" required /></div>
+          <div class="m-field"><label>Time (optional)</label><input class="m-input" type="time" name="time" value="${esc(ap.time || "")}" /></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Category</label><select class="m-select" name="category">${["personal", "medical", "dental", "auto", "school", "work", "dmv", "financial", "other"].map((c) => `<option value="${c}" ${(ap.category || "personal") === c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
+          <div class="m-field"><label>Location</label><input class="m-input" name="location" value="${esc(ap.location || "")}" placeholder="Clinic, office…" /></div>
+        </div>
+        <div class="m-field"><label>Phone / Contact</label><input class="m-input" name="contact_info" value="${esc(ap.contact_info || "")}" placeholder="555-0142 or email" /></div>
+        <div class="m-field"><label>Notes</label><input class="m-input" name="notes" value="${esc(ap.notes || "")}" placeholder="Bring ID, questions…" /></div>
+        <div class="m-btn-row">
+          <button type="submit" class="m-btn primary">${existing ? "Save Changes" : "Save Appointment"}</button>
+          ${existing ? `<button type="button" class="m-btn danger" id="btn-m-appt-del">Delete</button>` : ""}
+        </div>
+      </form>
+    `);
+    const form = document.getElementById("m-appt-form");
+    if (form) form.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const title = String(fd.get("title") || "").trim();
+      const date = String(fd.get("date") || "").trim();
+      if (!title || !date) return toast("Title and date are required.", true);
+      const list = ensureTable("appointments");
+      if (existing) {
+        Object.assign(existing, {
+          title, date, time: String(fd.get("time") || "").trim(),
+          category: String(fd.get("category") || "personal"),
+          location: String(fd.get("location") || "").trim(),
+          contact_info: String(fd.get("contact_info") || "").trim(),
+          notes: String(fd.get("notes") || "").trim(),
+        });
+      } else {
+        list.push({
+          id: nextId(list), title, date, time: String(fd.get("time") || "").trim(),
+          category: String(fd.get("category") || "personal"),
+          location: String(fd.get("location") || "").trim(),
+          contact_info: String(fd.get("contact_info") || "").trim(),
+          status: "upcoming", notes: String(fd.get("notes") || "").trim(),
+          is_demo: 0, created_at: new Date().toISOString(),
+        });
+      }
+      state.calSelected = date;
+      state.calMonth = date.slice(0, 7);
+      closeSheet();
+      await commitLocalEdit(existing ? "Appointment updated!" : "Appointment added to Calendar! 📅");
+    };
+    const delB = document.getElementById("btn-m-appt-del");
+    if (delB && existing) delB.onclick = async () => {
+      const list = ensureTable("appointments");
+      const idx = list.findIndex((x) => String(x.id) === String(existing.id));
+      if (idx >= 0) list.splice(idx, 1);
+      closeSheet();
+      await commitLocalEdit("Appointment deleted.");
+    };
+  }
+
+  function openMobileCalendarAddSheet() {
+    openSheet(`
+      <h3>📅 Add to Calendar</h3>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button type="button" class="m-btn primary" id="mcal-pick-appt">📅 Appointment / Event</button>
+        <button type="button" class="m-btn" id="mcal-pick-rem">☑ Reminder / Task</button>
+        <button type="button" class="m-btn" id="mcal-pick-tx">⇄ Transaction</button>
+        <button type="button" class="m-btn" id="mcal-pick-wk">💪 Workout</button>
+      </div>
+    `);
+    const go = (fn) => { closeSheet(); fn(); };
+    const b1 = document.getElementById("mcal-pick-appt"); if (b1) b1.onclick = () => go(() => openMobileAppointmentSheet(null, state.calSelected));
+    const b2 = document.getElementById("mcal-pick-rem"); if (b2) b2.onclick = () => go(() => openReminderSheet());
+    const b3 = document.getElementById("mcal-pick-tx"); if (b3) b3.onclick = () => go(() => openTxSheet());
+    const b4 = document.getElementById("mcal-pick-wk"); if (b4) b4.onclick = () => go(() => openWorkoutSheet());
+  }
+
   function renderCalendarTab() {
     const ym = state.calMonth || todayISO().slice(0, 7);
     const [yrS, moS] = ym.split("-");
@@ -24187,45 +24279,252 @@
     const monthName = first.toLocaleString("en-US", { month: "long", year: "numeric" });
     const td = todayISO();
     const sel = state.calSelected || td;
+    const cView = state.calView || "month";
+    const cFilt = state.calFilter || "all";
+
+    const fmtDayShort = (iso) => {
+      const p = String(iso || "").split("-").map(Number);
+      if (p.length !== 3 || !p[0]) return iso;
+      const d = new Date(p[0], p[1] - 1, p[2]);
+      return d.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric" });
+    };
+    const fmtTime12 = (hhmm) => {
+      const m = String(hhmm || "").trim().match(/^(\d{1,2}):(\d{2})/);
+      if (!m) return "";
+      const h = Number(m[1]), mn = m[2];
+      return `${h % 12 || 12}:${mn} ${h >= 12 ? "p" : "a"}`;
+    };
+    const dotColor = {
+      tx: "var(--green)", bill: "var(--amber)", rem: "var(--blue)", fit: "#a855f7",
+      appt: "#14b8a6", ext: "#38bdf8", upkeep: "#f5b942", plan: "#818cf8", school: "#60a5fa",
+    };
+    const filterGroups = {
+      all: null,
+      appt: new Set(["appt", "ext"]),
+      money: new Set(["tx"]),
+      bills: new Set(["bill", "upkeep"]),
+      school: new Set(["school"]),
+      fit: new Set(["fit"]),
+      tasks: new Set(["rem", "plan"]),
+    };
+    const matchesFilter = (kind) => !filterGroups[cFilt] || filterGroups[cFilt].has(kind);
 
     const eventsByDate = {};
-    const pushEv = (d, kind, title, sub = "") => {
+    const pushEv = (d, kind, title, sub = "", time = "", meta = null) => {
       const ds = String(d || "").slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) return;
-      (eventsByDate[ds] = eventsByDate[ds] || []).push({ kind, title, sub });
+      (eventsByDate[ds] = eventsByDate[ds] || []).push({ kind, title, sub, time: String(time || "").trim(), meta });
     };
-    tbl("transactions").forEach((t) => pushEv(t.date, "tx", t.merchant || t.description || t.category || "Transaction", money(t.amount)));
-    tbl("reminders").forEach((r) => pushEv(r.due_date, "rem", r.title || "Reminder", r.is_completed ? "Done ✓" : (r.priority || "Reminder")));
-    tbl("work_shifts").forEach((s) => pushEv(s.shift_date || s.date, "bill", s.role || s.title || "Work Shift", s.hours ? `${s.hours}h` : ""));
-    tbl("work_time_off").forEach((o) => pushEv(o.start_date, "rem", `Time Off: ${o.reason || o.status || ""}`, o.status || ""));
-    tbl("assignments").forEach((a) => pushEv(a.due_date, "rem", `Due: ${a.title || "Assignment"}`, a.course || ""));
-    // Recurring class schedule blocks from school_courses
-    const mDowIdx = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
-    const mSems = tbl("school_semesters");
-    tbl("school_courses").forEach((c) => {
-      if (Number(c.is_online || 0) === 1 || !c.meeting_days) return;
-      const dSet = new Set(String(c.meeting_days).split(",").map((x) => mDowIdx[x.trim().toLowerCase().slice(0, 3)]).filter((v) => v !== undefined));
-      if (!dSet.size) return;
-      const sem = mSems.find((s) => String(s.id) === String(c.semester_id)) || null;
-      const semSt = sem && sem.start_date ? String(sem.start_date).slice(0, 10) : "";
-      const semEn = sem && sem.end_date ? String(sem.end_date).slice(0, 10) : "";
-      for (let d = 1; d <= daysInMonth; d++) {
-        const dtC = new Date(yr, mo, d);
-        if (!dSet.has(dtC.getDay())) continue;
-        const iso = `${yr}-${String(mo + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-        if ((semSt && iso < semSt) || (semEn && iso > semEn)) continue;
-        const sub = [c.start_time ? `${c.start_time}${c.end_time ? `–${c.end_time}` : ""}` : "", c.room || ""].filter(Boolean).join(" • ");
-        pushEv(iso, "rem", `📚 ${c.code || c.name || "Class"}`, sub || c.name || "");
+
+    // 1. Appointments
+    const allAppts = tbl("appointments").slice().sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || String(a.time || "").localeCompare(String(b.time || "")));
+    const upcomingAppts = [];
+    const pastAppts = [];
+    allAppts.forEach((ap) => {
+      if (ap.status === "cancelled") return;
+      if (ap.status !== "completed" && String(ap.date || "").slice(0, 10) >= td) upcomingAppts.push(ap);
+      else pastAppts.push(ap);
+      pushEv(ap.date, "appt", `📅 ${ap.title || "Appointment"}`, [ap.location, ap.category].filter(Boolean).join(" • "), ap.time || "", { type: "appt", id: ap.id });
+    });
+    pastAppts.reverse();
+
+    // 2. External synced calendar events (.ics / iCloud / Google / Canvas)
+    const enabledFeedIds = new Set(tbl("calendar_feeds").filter((f) => f.is_enabled !== 0).map((f) => String(f.id)));
+    tbl("external_events").forEach((ex) => {
+      if (ex.feed_id != null && enabledFeedIds.size && !enabledFeedIds.has(String(ex.feed_id))) return;
+      const stD = String(ex.start_date || "").slice(0, 10);
+      const enD = String(ex.end_date || stD).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(stD)) return;
+      const cur = new Date(Number(stD.slice(0, 4)), Number(stD.slice(5, 7)) - 1, Number(stD.slice(8, 10)));
+      const end = new Date(Number(enD.slice(0, 4)), Number(enD.slice(5, 7)) - 1, Number(enD.slice(8, 10)));
+      let guard = 0;
+      while (cur <= end && guard++ < 14) {
+        const iso = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, "0")}-${String(cur.getDate()).padStart(2, "0")}`;
+        pushEv(iso, "ext", `📆 ${ex.title || "Event"}`, ex.location || "Synced Calendar", ex.is_all_day ? "" : (ex.start_time || ""));
+        cur.setDate(cur.getDate() + 1);
       }
     });
-    tbl("workouts").forEach((w) => pushEv(w.date, "fit", w.title || w.type || "Workout", w.duration_mins ? `${w.duration_mins} min` : ""));
-    tbl("runs").forEach((r) => pushEv(r.date, "fit", r.title || "Run", r.distance_mi ? `${r.distance_mi} mi` : ""));
-    tbl("disc_golf_rounds").forEach((d) => pushEv(d.date, "fit", d.course_name || d.course || "Disc Golf", d.total_score ? `Score ${d.total_score}` : ""));
+
+    // 3. Upkeep items
+    tbl("upkeep_items").forEach((u) => pushEv(u.next_due_date, "upkeep", `🔧 ${u.title || "Upkeep"}`, u.category || "Upkeep"));
+
+    // 4. Planner blocks
+    tbl("planner_blocks").forEach((p) => pushEv(p.block_date, "plan", `🗓 ${p.title || "Block"}`, p.category || "Planner", p.start_time || ""));
+
+    // 5. Transactions, Paystubs, Accounts bills, Subscriptions
+    tbl("transactions").forEach((t) => pushEv(t.date, "tx", t.merchant || t.description || t.category || "Transaction", money(t.amount)));
+    tbl("paystubs").forEach((p) => pushEv(p.pay_date, "tx", `💵 Payday: ${p.employer || "Paycheck"}`, p.net_pay ? money(p.net_pay) : ""));
+    tbl("accounts").forEach((a) => {
+      if (a.is_active === 0 || Number(a.balance || 0) <= 0) return;
+      if (a.type === "pay_in_4" && a.next_due_date) {
+        pushEv(a.next_due_date, "bill", `💳 Pay in 4: ${a.name}`, a.monthly_payment ? money(a.monthly_payment) : "");
+      } else if (["credit_card", "car_loan", "student_loan", "loan"].includes(a.type) && Number(a.due_day || 0) > 0) {
+        const dn = Math.min(Number(a.due_day), daysInMonth);
+        pushEv(`${yr}-${String(mo + 1).padStart(2, "0")}-${String(dn).padStart(2, "0")}`, "bill", `💳 Bill: ${a.name}`, a.monthly_payment ? `~${money(a.monthly_payment)}/mo` : "");
+      }
+    });
     tbl("subscriptions").filter((s) => s.active !== 0 && s.is_active !== 0).forEach((s) => {
       const due = String(s.next_due_date || "").slice(0, 10);
-      if (due.startsWith(ym)) pushEv(due, "bill", `Bill: ${s.name}`, money(s.amount));
+      if (due) pushEv(due, "bill", `↻ Bill: ${s.name}`, money(s.amount));
     });
 
+    // 6. Reminders, Work Shifts, Time Off
+    tbl("reminders").forEach((r) => pushEv(r.due_date, "rem", `☑ ${r.title || "Reminder"}`, r.is_completed ? "Done ✓" : (r.priority || "Reminder"), r.due_time || ""));
+    tbl("work_shifts").forEach((s) => pushEv(s.shift_date || s.date, "bill", `◴ ${s.job_name || s.role || s.title || "Work Shift"}`, [s.start_time && s.end_time ? `${s.start_time}–${s.end_time}` : "", s.hours ? `${s.hours}h` : ""].filter(Boolean).join(" • "), s.start_time || ""));
+    tbl("work_time_off").forEach((o) => pushEv(o.start_date, "rem", `🌴 Time Off: ${o.reason || o.status || ""}`, o.status || ""));
+
+    // 7. School semesters, courses, assignments
+    const mDowIdx = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+    const mSems = tbl("school_semesters");
+    mSems.forEach((s) => {
+      if (s.start_date) pushEv(s.start_date, "school", `🎓 Starts: ${s.name || "Semester"}`, "Semester start");
+      if (s.payment_due_date) pushEv(s.payment_due_date, "bill", `🎓 Tuition Due: ${s.name || "Semester"}`, "Payment deadline");
+    });
+    tbl("assignments").forEach((a) => {
+      if (a.status === "completed") return;
+      pushEv(a.due_date, "school", `📝 Due: ${a.title || "Assignment"}`, a.course_label || a.course || "", a.due_time || "");
+    });
+    // Plot recurring classes across active month + next 30d window
+    const plottedClasses = new Set();
+    const plotClassRange = (baseDate, daysAhead) => {
+      tbl("school_courses").forEach((c) => {
+        if (Number(c.is_online || 0) === 1 || !c.meeting_days) return;
+        const dSet = new Set(String(c.meeting_days).split(",").map((x) => mDowIdx[x.trim().toLowerCase().slice(0, 3)]).filter((v) => v !== undefined));
+        if (!dSet.size) return;
+        const sem = mSems.find((s) => String(s.id) === String(c.semester_id)) || null;
+        const semSt = sem && sem.start_date ? String(sem.start_date).slice(0, 10) : "";
+        const semEn = sem && sem.end_date ? String(sem.end_date).slice(0, 10) : "";
+        for (let i = 0; i < daysAhead; i++) {
+          const dtC = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + i);
+          if (!dSet.has(dtC.getDay())) continue;
+          const iso = `${dtC.getFullYear()}-${String(dtC.getMonth() + 1).padStart(2, "0")}-${String(dtC.getDate()).padStart(2, "0")}`;
+          if ((semSt && iso < semSt) || (semEn && iso > semEn)) continue;
+          const dk = `${c.id}|${iso}`;
+          if (plottedClasses.has(dk)) continue;
+          plottedClasses.add(dk);
+          const sub = [c.room || "", c.name || ""].filter(Boolean).join(" • ");
+          pushEv(iso, "school", `📚 ${c.code || c.name || "Class"}`, sub, c.start_time || "");
+        }
+      });
+    };
+    plotClassRange(first, daysInMonth);
+    if (cView === "agenda" || cView === "week") {
+      const nowC = new Date();
+      if (`${nowC.getFullYear()}-${String(nowC.getMonth() + 1).padStart(2, "0")}` !== ym || nowC.getDate() + 30 > daysInMonth) {
+        plotClassRange(nowC, 31);
+      }
+    }
+
+    // 8. Fitness & Sports
+    tbl("workouts").forEach((w) => pushEv(w.date, "fit", `💪 ${w.title || w.type || "Workout"}`, w.duration_mins ? `${w.duration_mins} min` : ""));
+    tbl("runs").forEach((r) => pushEv(r.date, "fit", `🏃 ${r.title || "Run"}`, r.distance_mi ? `${r.distance_mi} mi` : ""));
+    tbl("disc_golf_rounds").forEach((d) => pushEv(d.date, "fit", `🥏 ${d.course_name || d.course || "Disc Golf"}`, d.total_score ? `Score ${d.total_score}` : ""));
+
+    const getEvs = (ds) => {
+      const list = (eventsByDate[ds] || []).filter((e) => matchesFilter(e.kind));
+      return list.sort((a, b) => (a.time ? 0 : 1) - (b.time ? 0 : 1) || String(a.time || "").localeCompare(String(b.time || "")));
+    };
+    const renderEvList = (evs) => evs.length ? evs.map((e) => `
+      <div class="m-cal-ev-row" ${e.meta && e.meta.type === "appt" ? `data-m-cal-edit-appt="${esc(e.meta.id)}" style="cursor:pointer"` : ""}>
+        <span class="m-cal-ev-time">${e.time ? esc(fmtTime12(e.time)) : "All day"}</span>
+        <span class="m-cal-ev-bar" style="background:${dotColor[e.kind] || "var(--blue)"}"></span>
+        <div class="m-row-main" style="min-width:0">
+          <div class="m-row-title">${esc(e.title)}</div>
+          ${e.sub ? `<div class="m-row-sub">${esc(e.sub)}</div>` : ""}
+        </div>
+      </div>`).join("") : `<div class="m-muted" style="font-size:12.5px;padding:6px 0">Nothing scheduled.</div>`;
+
+    const viewBar = `
+      <div class="m-card" style="padding:10px 12px;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+          <div class="m-chip-bar" style="flex:1;min-width:0">
+            <button type="button" class="m-chip ${cView === "month" ? "active" : ""}" data-cal-view="month">Month</button>
+            <button type="button" class="m-chip ${cView === "week" ? "active" : ""}" data-cal-view="week">Week</button>
+            <button type="button" class="m-chip ${cView === "agenda" ? "active" : ""}" data-cal-view="agenda">Agenda</button>
+            <button type="button" class="m-chip ${cView === "appts" ? "active" : ""}" data-cal-view="appts">Appts (${upcomingAppts.length})</button>
+          </div>
+          <button type="button" class="m-btn primary sm" style="min-height:30px;padding:4px 10px" id="btn-cal-add-any">+ Add</button>
+        </div>
+        ${cView !== "appts" ? `<div class="m-chip-bar">
+          ${[["all", "All"], ["appt", "Appts"], ["bills", "Bills/Work"], ["money", "Money"], ["school", "School"], ["fit", "Fitness"], ["tasks", "Tasks"]].map(([k, lbl]) => `<button type="button" class="m-chip ${cFilt === k ? "active" : ""}" data-cal-filter="${k}">${lbl}</button>`).join("")}
+        </div>` : ""}
+      </div>`;
+
+    if (cView === "appts") {
+      return `${viewBar}
+        <div class="m-card">
+          <div class="m-card-title"><span>📅 Upcoming Appointments (${upcomingAppts.length})</span><button type="button" class="m-btn primary sm" style="min-height:28px;padding:3px 10px" id="btn-cal-add-appt">+ Appt</button></div>
+          ${upcomingAppts.length ? upcomingAppts.map((ap) => `
+            <div class="m-row" style="gap:8px">
+              <div class="m-row-main" data-m-cal-edit-appt="${esc(ap.id)}" style="cursor:pointer">
+                <div class="m-row-title">${esc(ap.title)}</div>
+                <div class="m-row-sub">${esc(fmtDayShort(ap.date))}${ap.time ? ` • ${esc(fmtTime12(ap.time))}` : ""}${ap.location ? ` • ${esc(ap.location)}` : ""}</div>
+              </div>
+              <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-m-appt-done="${esc(ap.id)}">Done</button>
+            </div>`).join("") : `<div class="m-muted" style="font-size:12.5px">No upcoming appointments — tap <strong>+ Appt</strong> to add one!</div>`}
+        </div>
+        ${pastAppts.length ? `<div class="m-card">
+          <div class="m-card-title"><span>Past / Completed (${pastAppts.length})</span></div>
+          ${pastAppts.slice(0, 15).map((ap) => `<div class="m-row"><div class="m-row-main" data-m-cal-edit-appt="${esc(ap.id)}" style="cursor:pointer"><div class="m-row-title m-muted">${esc(ap.title)}</div><div class="m-row-sub">${esc(ap.date)} • ${esc(ap.category || "personal")}</div></div></div>`).join("")}
+        </div>` : ""}`;
+    }
+
+    if (cView === "agenda") {
+      const blocks = [];
+      const baseD = new Date();
+      for (let i = 0; i < 30; i++) {
+        const d = new Date(baseD.getFullYear(), baseD.getMonth(), baseD.getDate() + i);
+        const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const evs = getEvs(iso);
+        if (!evs.length) continue;
+        const lbl = i === 0 ? `Today • ${fmtDayShort(iso)}` : i === 1 ? `Tomorrow • ${fmtDayShort(iso)}` : fmtDayShort(iso);
+        blocks.push(`<div class="m-card"><div class="m-cal-day-hdr"><strong>${esc(lbl)}</strong><span class="m-pill neutral">${evs.length}</span></div>${renderEvList(evs)}</div>`);
+      }
+      return `${viewBar}${blocks.length ? blocks.join("") : `<div class="m-card"><div class="m-muted" style="font-size:12.5px">Nothing coming up in the next 30 days matching this filter.</div></div>`}`;
+    }
+
+    if (cView === "week") {
+      const [sy, sm, sd] = sel.split("-").map(Number);
+      const selDt = new Date(sy || yr, (sm || 1) - 1, sd || 1);
+      const diffToStart = monStart ? (selDt.getDay() + 6) % 7 : selDt.getDay();
+      const wStart = new Date(selDt.getFullYear(), selDt.getMonth(), selDt.getDate() - diffToStart);
+      const wDays = Array.from({ length: 7 }, (_, i) => {
+        const d = new Date(wStart.getFullYear(), wStart.getMonth(), wStart.getDate() + i);
+        return {
+          iso: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
+          dow: d.toLocaleString("en-US", { weekday: "short" }),
+          num: d.getDate(),
+        };
+      });
+      const selEvsW = getEvs(sel);
+      return `${viewBar}
+        <div class="m-card">
+          <div class="m-cal-nav-row">
+            <button type="button" class="m-btn sm" style="min-height:32px;padding:4px 10px" data-cal-nav="prev-wk">‹</button>
+            <strong style="font-size:14px">${esc(fmtDayShort(wDays[0].iso))} – ${esc(fmtDayShort(wDays[6].iso))}</strong>
+            <span style="display:flex;gap:4px">
+              <button type="button" class="m-btn sm" style="min-height:32px;padding:4px 9px" data-cal-nav="today">Today</button>
+              <button type="button" class="m-btn sm" style="min-height:32px;padding:4px 10px" data-cal-nav="next-wk">›</button>
+            </span>
+          </div>
+          <div class="m-cal-week-strip">
+            ${wDays.map((w) => {
+              const cnt = getEvs(w.iso).length;
+              return `<button type="button" class="m-cal-week-pill ${w.iso === td ? "today" : ""} ${w.iso === sel ? "selected" : ""}" data-cal-day="${w.iso}">
+                <span class="m-muted" style="font-size:10px">${w.dow}</span>
+                <strong>${w.num}</strong>
+                <span class="m-cal-dots">${cnt ? `<span class="m-cal-dot appt"></span>` : ""}</span>
+              </button>`;
+            }).join("")}
+          </div>
+        </div>
+        <div class="m-card">
+          <div class="m-cal-day-hdr"><strong>${esc(fmtDayShort(sel))}${sel === td ? " • Today" : ""}</strong><span class="m-pill neutral">${selEvsW.length}</span></div>
+          ${renderEvList(selEvsW)}
+        </div>`;
+    }
+
+    // Default: Month Grid
     const cells = [];
     for (let i = 0; i < startOffset; i++) {
       const dt = new Date(yr, mo, 1 - (startOffset - i));
@@ -24243,43 +24542,47 @@
       cells.push({ iso, day: dt.getDate(), other: true });
     }
     const dow = monStart ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const selEvs = eventsByDate[sel] || [];
+    const selEvs = getEvs(sel);
 
-    return `
+    return `${viewBar}
       <div class="m-card">
-        <div class="m-card-title">
+        <div class="m-cal-nav-row">
           <button type="button" class="m-btn sm" style="min-height:32px;padding:4px 10px" data-cal-nav="prev">‹</button>
-          <span style="font-size:15px">${esc(monthName)}</span>
+          <label style="position:relative;display:inline-flex;align-items:center">
+            <span class="m-cal-title-btn">${esc(monthName)} ▾</span>
+            <input type="month" id="m-cal-month-jump" value="${esc(ym)}" style="position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer" aria-label="Jump to month" />
+          </label>
           <span style="display:flex;gap:4px">
-            <button type="button" class="m-btn sm" style="min-height:32px;padding:4px 10px" data-cal-nav="today">Today</button>
+            <button type="button" class="m-btn sm" style="min-height:32px;padding:4px 9px" data-cal-nav="today">Today</button>
             <button type="button" class="m-btn sm" style="min-height:32px;padding:4px 10px" data-cal-nav="next">›</button>
           </span>
         </div>
         <div class="m-cal-dow">${dow.map((x) => `<span>${x}</span>`).join("")}</div>
         <div class="m-cal-grid">
           ${cells.map((c) => {
-            const evs = eventsByDate[c.iso] || [];
-            const kinds = [...new Set(evs.map((e) => e.kind))];
+            const evs = getEvs(c.iso);
+            const kinds = [...new Set(evs.map((e) => e.kind))].slice(0, 4);
             return `<button type="button" class="m-cal-cell ${c.other ? "other" : ""} ${c.iso === td ? "today" : ""} ${c.iso === sel ? "selected" : ""}" data-cal-day="${c.iso}">
               <span>${c.day}</span>
               <span class="m-cal-dots">${kinds.map((k) => `<span class="m-cal-dot ${k}"></span>`).join("")}</span>
             </button>`;
           }).join("")}
         </div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:11px" class="m-muted">
+        <div style="display:flex;gap:9px;flex-wrap:wrap;font-size:10.5px" class="m-muted">
+          <span><span class="m-cal-dot appt"></span> Appts</span>
+          <span><span class="m-cal-dot bill"></span> Bills/Work</span>
           <span><span class="m-cal-dot tx"></span> Money</span>
-          <span><span class="m-cal-dot bill"></span> Bills / Work</span>
-          <span><span class="m-cal-dot rem"></span> Reminders / School</span>
-          <span><span class="m-cal-dot fit"></span> Fitness / DG</span>
+          <span><span class="m-cal-dot school"></span> School</span>
+          <span><span class="m-cal-dot fit"></span> Fitness</span>
+          <span><span class="m-cal-dot rem"></span> Tasks</span>
         </div>
       </div>
       <div class="m-card">
-        <div class="m-card-title"><span>${esc(sel)}</span><span class="m-pill neutral">${selEvs.length} item${selEvs.length === 1 ? "" : "s"}</span></div>
-        ${selEvs.length
-          ? selEvs.map((e) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title"><span class="m-cal-dot ${e.kind}" style="margin-right:6px;vertical-align:middle"></span>${esc(e.title)}</div>${e.sub ? `<div class="m-row-sub">${esc(e.sub)}</div>` : ""}</div></div>`).join("")
-          : `<div class="m-muted" style="font-size:12.5px">Nothing scheduled on this day yet.</div>`}
+        <div class="m-cal-day-hdr"><strong>${esc(fmtDayShort(sel))}${sel === td ? " • Today" : ""}</strong><span class="m-pill neutral">${selEvs.length} item${selEvs.length === 1 ? "" : "s"}</span></div>
+        ${renderEvList(selEvs)}
         <div class="m-btn-row">
-          <button type="button" class="m-btn primary sm" id="btn-cal-add-rem">+ Reminder</button>
+          <button type="button" class="m-btn primary sm" id="btn-cal-add-appt">+ Appt</button>
+          <button type="button" class="m-btn sm" id="btn-cal-add-rem">+ Reminder</button>
           <button type="button" class="m-btn sm" id="btn-cal-add-tx">+ Transaction</button>
         </div>
       </div>`;
@@ -24354,6 +24657,10 @@
         render();
         return;
       }
+      const calViewBtn = target.closest("[data-cal-view]");
+      if (calViewBtn) { state.calView = calViewBtn.dataset.calView; render(); return; }
+      const calFiltBtn = target.closest("[data-cal-filter]");
+      if (calFiltBtn) { state.calFilter = calFiltBtn.dataset.calFilter; render(); return; }
       const calNav = target.closest("[data-cal-nav]");
       if (calNav) {
         const dir = calNav.dataset.calNav;
@@ -24361,6 +24668,11 @@
           const td = todayISO();
           state.calMonth = td.slice(0, 7);
           state.calSelected = td;
+        } else if (dir === "prev-wk" || dir === "next-wk") {
+          const [sy, sm, sd] = String(state.calSelected || todayISO()).split("-").map(Number);
+          const dt = new Date(sy, sm - 1, sd + (dir === "next-wk" ? 7 : -7));
+          state.calSelected = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+          state.calMonth = state.calSelected.slice(0, 7);
         } else {
           const [yS, mS] = (state.calMonth || todayISO().slice(0, 7)).split("-");
           const dt = new Date(Number(yS), Number(mS) - 1 + (dir === "next" ? 1 : -1), 1);
@@ -24372,9 +24684,24 @@
       const calDay = target.closest("[data-cal-day]");
       if (calDay) {
         state.calSelected = calDay.dataset.calDay;
+        state.calMonth = state.calSelected.slice(0, 7);
         render();
         return;
       }
+      const calEditAppt = target.closest("[data-m-cal-edit-appt]");
+      if (calEditAppt) {
+        const hit = tbl("appointments").find((a) => String(a.id) === String(calEditAppt.dataset.mCalEditAppt));
+        if (hit) openMobileAppointmentSheet(hit);
+        return;
+      }
+      const calDoneAppt = target.closest("[data-m-appt-done]");
+      if (calDoneAppt) {
+        const hit = tbl("appointments").find((a) => String(a.id) === String(calDoneAppt.dataset.mApptDone));
+        if (hit) { hit.status = "completed"; commitLocalEdit("Appointment marked done! ✓"); }
+        return;
+      }
+      if (target.closest("#btn-cal-add-any")) { openMobileCalendarAddSheet(); return; }
+      if (target.closest("#btn-cal-add-appt")) { openMobileAppointmentSheet(null, state.calSelected); return; }
       if (target.closest("#btn-cal-add-rem") || target.closest("#btn-ci-add-rem")) { openReminderSheet(); return; }
       if (target.closest("#btn-cal-add-tx") || target.closest("#btn-ci-add-tx")) { openTxSheet(); return; }
       if (target.closest("#btn-ci-add-wk")) { openWorkoutSheet(); return; }
