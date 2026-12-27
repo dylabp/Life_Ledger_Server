@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.7.0";
+  const PWA_VERSION = "8.8.0";
   const LOCAL_SCHEMA_VERSION = 31;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -463,7 +463,7 @@
     run_social: ["runs", "running_shoes"],
     work: ["paystubs", "jobs", "work_shifts", "spark_entries"],
     school: ["school_semesters", "school_courses", "assignments"],
-    vehicles: ["vehicles", "vehicle_maintenance", "vehicle_odometer_logs"],
+    vehicles: ["vehicles", "vehicle_maintenance", "vehicle_odometer_logs", "vehicle_records"],
     invest: ["holdings", "ira_contributions", "four01k_contributions"],
     mail: ["email_accounts"],
     data: [],
@@ -11719,6 +11719,7 @@
           </div>
         `;
       }).join("") : `<div class="m-card" style="text-align:center"><div class="m-muted">No routines due today. Tap + New to build one!</div></div>`}
+      ${renderMobileHomeUpkeep()}
     `;
   }
 
@@ -23910,6 +23911,7 @@
     }
     if (state.screen === "app") {
       _migrateLegacyHealthImportTables();
+      if (!state._carUpkeepChecked && state.snapshot) { state._carUpkeepChecked = true; try { if (migrateCarUpkeepOnce()) markDirty(); } catch (e) { console.warn("car upkeep migration", e); } }
       ensureValidTab();
       document.documentElement.setAttribute("data-depth", state.mode || "basic");
       const t = state.tab;
@@ -24665,6 +24667,166 @@
       </div>`;
   }
 
+  /* ---- Home upkeep (long-interval home jobs) lives inside Routines; car maintenance lives in Vehicles ---- */
+  function huSectionOn() {
+    const dis = (tbl("settings").find((r) => r.key === "disabled_sections") || {}).value || "";
+    return !String(dis).split(",").map((x) => x.trim()).includes("schedule");
+  }
+  function huAdvance(iso, v, unit) {
+    const d = new Date(`${iso}T12:00:00`); const n = Math.max(1, Number(v) || 1); const u = String(unit || "months");
+    if (u.startsWith("day")) d.setDate(d.getDate() + n);
+    else if (u.startsWith("week")) d.setDate(d.getDate() + 7 * n);
+    else if (u.startsWith("year")) d.setFullYear(d.getFullYear() + n);
+    else d.setMonth(d.getMonth() + n);
+    return vsFmt(d);
+  }
+  function huInfo(u) {
+    const td = todayISO();
+    const next = u.next_due_date || huAdvance(u.last_done_date || td, u.interval_value, u.interval_unit);
+    const days = Math.round((new Date(`${next}T12:00:00`) - new Date(`${td}T12:00:00`)) / 86400000);
+    const soon = /^(day|week)/.test(String(u.interval_unit || "months")) ? 3 : 14;
+    return { next, days, status: days < 0 ? "overdue" : days <= soon ? "due_soon" : "ok" };
+  }
+  function renderMobileHomeUpkeep() {
+    if (!huSectionOn()) return "";
+    const items = tbl("upkeep_items").map((u) => ({ u, i: huInfo(u) })).sort((a, b) => a.i.days - b.i.days);
+    return `<div class="m-card">
+      <div class="m-card-title"><span>🏠 Home upkeep (${items.length})</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" data-hu-add="1">+ Add</button></div>
+      <div class="m-row-sub" style="margin-top:-4px">Long-interval home jobs: filters, deep cleans, renewals. Daily and weekly chores are routines above. Car maintenance is in Vehicles.</div>
+      ${items.length ? items.map(({ u, i }) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(u.title)} <span class="m-pill ${i.status === "overdue" ? "red" : i.status === "due_soon" ? "amber" : "green"}" style="font-size:9.5px">${i.status === "overdue" ? `${Math.abs(i.days)}d overdue` : i.status === "due_soon" ? (i.days === 0 ? "Due today" : `In ${i.days}d`) : "On track"}</span></div><div class="m-row-sub">Every ${esc(u.interval_value)} ${esc(u.interval_unit)} • due ${esc(i.next)}</div></div><button type="button" class="m-btn primary sm" style="min-height:30px" data-hu-done="${u.id}">Done ✓</button></div>`).join("") : `<div class="m-muted" style="font-size:12.5px">Nothing here yet. Tap + Add for jobs like air-filter swaps or smoke-alarm batteries.</div>`}
+    </div>`;
+  }
+  function openMobileUpkeepSheet() {
+    openSheet(`<h3>🏠 Add home upkeep</h3>
+      <form id="mhu-f" style="display:flex;flex-direction:column;gap:8px">
+        <div class="m-field"><label>What needs doing?</label><input class="m-input" name="title" required placeholder="e.g. Change HVAC filter" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Every</label><input class="m-input" type="number" min="1" name="interval_value" value="3" /></div>
+          <div class="m-field"><label>Unit</label><select class="m-select" name="interval_unit"><option>days</option><option>weeks</option><option selected>months</option><option>years</option></select></div>
+          <div class="m-field"><label>Last done</label><input class="m-input" type="date" name="last_done_date" max="${todayISO()}" value="${todayISO()}" /></div>
+          <div class="m-field"><label>Est. cost ($)</label><input class="m-input" type="number" step="0.01" min="0" name="est_cost" value="0" /></div>
+        </div>
+        <div class="m-btn-row"><button type="button" class="m-btn sm" id="mhu-cancel">Cancel</button><button type="submit" class="m-btn primary sm">Add</button></div>
+      </form>`, { skipAutoMode: true });
+    document.getElementById("mhu-cancel").onclick = closeSheet;
+    document.getElementById("mhu-f").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const f = ev.target; const arr = ensureTable("upkeep_items");
+      const last = f.last_done_date.value || todayISO();
+      arr.push({ id: nextId(arr), title: f.title.value.trim(), category: "home", interval_value: Number(f.interval_value.value) || 1, interval_unit: f.interval_unit.value, last_done_date: last, next_due_date: huAdvance(last, f.interval_value.value, f.interval_unit.value), est_cost: Number(f.est_cost.value) || 0, notes: "" });
+      closeSheet();
+      await commitLocalEdit("Home upkeep added 🏠");
+    };
+  }
+
+  /* One-time (per snapshot): car-looking Home Upkeep items move into vehicle maintenance. Same rules as the desktop migration;
+     the synced flag row keeps either side from repeating it, and the originals are backed up in settings. */
+  function migrateCarUpkeepOnce() {
+    const st = ensureTable("settings");
+    const flag = st.find((r) => r.key === "car_upkeep_moved_v1");
+    if (flag && String(flag.value) === "true") return false;
+    const vehicles = tbl("vehicles");
+    if (!vehicles.length) return false;
+    const norm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const carRe = /\b(car|vehicle|truck|suv|oil change|tires?|tyres?|brakes?|wipers?|car wash|detail(ing)?|alignment|smog|emissions?)\b/i;
+    const upk = ensureTable("upkeep_items"); const maint = ensureTable("vehicle_maintenance");
+    const moved = [];
+    upk.slice().forEach((u) => {
+      const title = String(u.title || "");
+      if (!(String(u.category || "").toLowerCase() === "car" || carRe.test(title))) return;
+      const nt = norm(title);
+      const named = vehicles.filter((v) => [norm(v.name), norm(v.model), norm(v.make)].some((tok) => tok.length >= 3 && nt.includes(tok)));
+      const target = named.length === 1 ? named[0] : (vehicles.length === 1 ? vehicles[0] : null);
+      if (!target) return;
+      if (maint.some((m) => String(m.vehicle_id) === String(target.id) && norm(m.name) === nt)) return;
+      const val = Math.max(1, Number(u.interval_value) || 1); const unit = String(u.interval_unit || "months");
+      const months = unit.startsWith("year") ? val * 12 : unit.startsWith("week") ? Math.max(1, Math.ceil(val * 7 / 30)) : unit.startsWith("day") ? Math.max(1, Math.ceil(val / 30)) : val;
+      const lt = title.toLowerCase();
+      const cat = lt.includes("oil") ? "oil" : /tire|tyre|rotation/.test(lt) ? "tires" : lt.includes("brake") ? "brakes" : lt.includes("regist") ? "registration" : /inspect|smog|emission/.test(lt) ? "inspection" : "other";
+      maint.push({ id: nextId(maint), vehicle_id: target.id, name: title, category: cat, interval_miles: null, interval_months: months, last_done_date: u.last_done_date || null, last_done_miles: null, est_cost: Number(u.est_cost) || 0, notes: u.notes || "" });
+      moved.push({ upkeep: { ...u }, maint_name: title, vehicle_id: target.id });
+    });
+    if (moved.length) {
+      const ids = new Set(moved.map((m) => m.upkeep.id));
+      for (let k = upk.length - 1; k >= 0; k--) if (ids.has(upk[k].id)) upk.splice(k, 1);
+      const bak = st.find((r) => r.key === "car_upkeep_moved_v1_backup");
+      if (bak) bak.value = JSON.stringify(moved); else st.push({ key: "car_upkeep_moved_v1_backup", value: JSON.stringify(moved) });
+    }
+    if (flag) flag.value = "true"; else st.push({ key: "car_upkeep_moved_v1", value: "true" });
+    return true;
+  }
+
+  /* ---- Vehicle service history: log past work and keep repeating items accurate ---- */
+  function vsFmt(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+  function vsMonthsBefore(iso, n) {
+    const d = new Date(`${iso}T12:00:00`); const day = d.getDate();
+    d.setDate(1); d.setMonth(d.getMonth() - n);
+    d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+    return vsFmt(d);
+  }
+  // Only a NEWER service updates an item's last-done, so back-filling old work never makes it look more overdue.
+  function vsIsNewer(item, dateS, miles) {
+    const lastD = String(item.last_done_date || "").slice(0, 10);
+    if (!lastD) return true;
+    if (dateS > lastD) return true;
+    if (dateS < lastD) return false;
+    return miles == null || item.last_done_miles == null || miles >= Number(item.last_done_miles);
+  }
+  function openMobileServiceSheet(vid, presetItemId) {
+    const v = tbl("vehicles").find((x) => String(x.id) === String(vid));
+    if (!v) return;
+    const odoNow = Number(v.odometer || v.mileage || 0);
+    const items = tbl("vehicle_maintenance").filter((m) => String(m.vehicle_id) === String(vid));
+    const preset = presetItemId ? items.find((m) => String(m.id) === String(presetItemId)) : null;
+    openSheet(`<h3>${preset ? `✓ ${esc(preset.name)} done` : "⏪ Log past service"}</h3>
+      <div class="m-muted" style="font-size:12px;margin-bottom:6px">${preset ? "Confirm when and at what mileage." : "Did something before you started tracking? Say when. The item's next-due resets from that point. Your car's odometer is never lowered."}</div>
+      <form id="mveh-svc-f" style="display:flex;flex-direction:column;gap:8px">
+        <div class="m-field"><label>What was done?</label><select class="m-select" name="item">
+          ${items.map((m) => `<option value="${m.id}" ${preset && String(preset.id) === String(m.id) ? "selected" : ""}>${esc(m.name)}</option>`).join("")}
+          <option value="">Something else (history only)…</option></select></div>
+        <div class="m-field" id="mveh-title-wrap" style="display:none"><label>Title</label><input class="m-input" name="title" placeholder="e.g. Changed CVT fluid" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" max="${todayISO()}" value="${preset ? todayISO() : ""}" /></div>
+          <div class="m-field"><label>…or months ago</label><input class="m-input" type="number" min="0" inputmode="numeric" name="months_ago" placeholder="e.g. 14" /></div>
+          <div class="m-field"><label>Odometer (mi)</label><input class="m-input" type="number" min="0" inputmode="numeric" name="odometer" value="${preset && odoNow ? odoNow : ""}" /></div>
+          <div class="m-field"><label>…or miles ago</label><input class="m-input" type="number" min="0" inputmode="numeric" name="miles_ago" placeholder="e.g. 15000" /></div>
+        </div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Cost ($)</label><input class="m-input" type="number" step="0.01" min="0" name="cost" value="${preset ? Number(preset.est_cost || 0) : 0}" /></div>
+          <div class="m-field"><label>Shop / DIY</label><input class="m-input" name="shop" /></div>
+        </div>
+        <div class="m-btn-row"><button type="button" class="m-btn sm" id="mveh-svc-cancel">Cancel</button><button type="submit" class="m-btn primary sm">Save</button></div>
+      </form>`, { skipAutoMode: true });
+    const f = document.getElementById("mveh-svc-f");
+    const syncTitle = () => { document.getElementById("mveh-title-wrap").style.display = f.item.value ? "none" : ""; };
+    f.item.onchange = syncTitle; syncTitle();
+    document.getElementById("mveh-svc-cancel").onclick = closeSheet;
+    f.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const it = f.item.value ? items.find((m) => String(m.id) === String(f.item.value)) : null;
+      const title = it ? it.name : String(f.title.value || "").trim();
+      if (!title) return toast("Give it a title.", true);
+      let date = f.date.value;
+      if (!date) { const mo = Number(f.months_ago.value || 0); date = mo > 0 ? vsMonthsBefore(todayISO(), mo) : todayISO(); }
+      let miles = f.odometer.value !== "" ? Number(f.odometer.value) : null;
+      if (miles == null) { const ago = Number(f.miles_ago.value || 0); if (ago > 0 && odoNow) miles = Math.max(0, odoNow - ago); }
+      const cost = Math.max(0, Number(f.cost.value || 0));
+      const recs = ensureTable("vehicle_records");
+      recs.push({ id: nextId(recs), vehicle_id: v.id, date, odometer: miles, category: it ? (it.category || "other") : "other", title, shop_or_store: f.shop.value.trim(), part_numbers: "", warranty_info: "", cost, notes: "" });
+      let msg = "Saved to service history ✓";
+      if (it) {
+        if (vsIsNewer(it, date, miles)) { it.last_done_date = date; if (miles != null) it.last_done_miles = miles; msg = `${title} updated. Next due counts from this service ✓`; }
+        else msg = `Saved to history. ${title} already had a newer service, so it was left alone.`;
+      }
+      if (miles != null && miles > odoNow) { // a higher reading (e.g. checking off today) raises the car's odometer; past services never lower it
+        v.odometer = miles; v.mileage = miles;
+        const logs = ensureTable("vehicle_odometer_logs"); logs.push({ id: nextId(logs), vehicle_id: v.id, date, odometer: miles, notes: `Service: ${title}` });
+      }
+      closeSheet();
+      await commitLocalEdit(msg);
+    };
+  }
+
   function renderVehiclesTab() {
     const vs = tbl("vehicles");
     const maints = tbl("vehicle_maintenance");
@@ -24686,6 +24848,7 @@
             <span class="m-pill ${overdue > 0 ? "red" : "neutral"}" style="font-size:10px">${vm.length} maint${overdue ? ` • ${overdue} overdue` : ""}</span>
             <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-mveh-cat="${v.id}">📚 Schedule</button>
             <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-mveh-addm="${v.id}">+ Maint</button>
+            <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-mveh-past="${v.id}">⏪ Past service</button>
           </div>
           ${vm.length ? `<div style="display:flex;flex-direction:column;gap:4px;margin-top:2px">${vm.slice(0, 6).map((m) => {
             const nextMi = (m.last_done_miles != null && m.interval_miles) ? Number(m.last_done_miles) + Number(m.interval_miles) : null;
@@ -24695,6 +24858,10 @@
               <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 8px;font-size:10px" data-mveh-done="${m.id}" data-mveh-odo="${odo}">Done ✓</button>
             </div>`;
           }).join("")}${vm.length > 6 ? `<button type="button" class="m-btn sm" data-mveh-cat="${v.id}" style="font-size:11px">View all ${vm.length} / Load more…</button>` : ""}</div>` : ""}
+          ${(() => {
+            const hist = tbl("vehicle_records").filter((r) => String(r.vehicle_id) === String(v.id)).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+            return hist.length ? `<details style="margin-top:4px"><summary class="m-muted" style="font-size:11.5px;cursor:pointer">Service history (${hist.length})</summary><div style="display:flex;flex-direction:column;gap:3px;margin-top:4px">${hist.slice(0, 12).map((r) => `<div style="display:flex;justify-content:space-between;gap:6px;font-size:11.5px;padding:4px 8px;border-radius:8px;background:var(--surface-2)"><span><strong>${esc(r.title)}</strong><div class="m-muted" style="font-size:10px">${esc(r.date || "")}${r.odometer != null && r.odometer !== "" ? ` • ${Number(r.odometer).toLocaleString()} mi` : ""}${r.shop_or_store ? ` • ${esc(r.shop_or_store)}` : ""}</div></span>${Number(r.cost) ? `<span class="m-num">$${Number(r.cost).toFixed(2)}</span>` : ""}</div>`).join("")}${hist.length > 12 ? `<div class="m-muted" style="font-size:10.5px">Showing the latest 12 of ${hist.length}. See all on desktop.</div>` : ""}</div></details>` : "";
+          })()}
         </div>`;
       }).join("") : `<div class="m-muted" style="font-size:12px">No vehicles added yet — tap <strong>+ Vehicle</strong> to pick from the built-in database or add manually!</div>`}
     </div>`;
@@ -25577,13 +25744,18 @@
       const mvehDone = inRoot("[data-mveh-done]");
       if (mvehDone) {
         const m = tbl("vehicle_maintenance").find((x) => String(x.id) === String(mvehDone.dataset.mvehDone));
-        if (m) {
-          m.last_done_date = todayISO();
-          m.last_done_miles = Number(mvehDone.dataset.mvehOdo || m.last_done_miles || 0);
-          commitLocalEdit(`Marked "${m.name}" done ✓`);
-        }
+        if (m) openMobileServiceSheet(m.vehicle_id, m.id); // confirm date + mileage instead of silently stamping today
         return;
       }
+      if (inRoot("[data-hu-add]")) { openMobileUpkeepSheet(); return; }
+      const huDone = inRoot("[data-hu-done]");
+      if (huDone) {
+        const u = tbl("upkeep_items").find((x) => String(x.id) === String(huDone.dataset.huDone));
+        if (u) { const td = todayISO(); u.last_done_date = td; u.next_due_date = huAdvance(td, u.interval_value, u.interval_unit); commitLocalEdit(`${u.title} done ✓`); }
+        return;
+      }
+      const mvehPast = inRoot("[data-mveh-past]");
+      if (mvehPast) { openMobileServiceSheet(mvehPast.dataset.mvehPast, null); return; }
       const thModeBtn = inRoot("button[data-more-theme-mode]");
       if (thModeBtn) {
         try { localStorage.removeItem("ll_m_colors"); } catch {}

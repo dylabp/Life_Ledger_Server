@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.6.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.6.0 — Vehicles: log past service, car-only module; Home Upkeep joins Routines + Mobile PWA v8.8.0",
+        "highlights": [
+            "Bundles Mobile PWA v8.8.0.",
+            "Vehicles: new Log Past Service (desktop + mobile): record work from the past (e.g. CVT fluid 15,000 miles ago, oil 3 months ago) and the matching maintenance item resets its next-due from that point; only newer services update an item, so back-filling never makes it look more overdue, and your car's odometer is never lowered",
+            "Maintenance forms and Check Off accept 'N months/miles ago'; mobile Done now asks for date and mileage and shows service history",
+            "Vehicles is now car-only: the Upkeep & Home tab moved out; Home Upkeep lives in Routines as a Home upkeep tab (standalone page when Routines is off) on desktop and mobile, toggled by the Home Upkeep section",
+            "One-time migration moves car-looking upkeep items (car wash, tires, oil...) into vehicle maintenance with a backup and a Put them back button; items that can't be matched to one car stay put",
+        ],
+    },
+    {
         "version": "6.5.0",
         "date": "2026-12-27",
         "channel": "release",
