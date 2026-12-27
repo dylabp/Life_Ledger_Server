@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.98";
+  const PWA_VERSION = "8.2.99";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -23354,9 +23354,36 @@
 
   function renderVehiclesTab() {
     const vs = tbl("vehicles");
+    const maints = tbl("vehicle_maintenance");
     return `<div class="m-card">
       <div class="m-card-title"><span>🚗 Vehicles (${vs.length})</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-mveh-add">+ Vehicle</button></div>
-      ${vs.map((v) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(v.name || `${v.year || ""} ${v.make || ""} ${v.model || ""}`.trim() || "Vehicle")}</div><div class="m-row-sub">${esc(v.year || "")} ${esc(v.make || "")} ${esc(v.model || "")}</div></div><strong>${v.mileage ? `${Number(v.mileage).toLocaleString()} mi` : "—"}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No vehicles added yet.</div>`}
+      ${vs.length ? vs.map((v) => {
+        const odo = Number(v.odometer || v.mileage || 0);
+        const vm = maints.filter((m) => String(m.vehicle_id) === String(v.id));
+        const overdue = vm.filter((m) => (m.interval_miles && odo && m.last_done_miles != null && (odo - Number(m.last_done_miles)) >= Number(m.interval_miles))).length;
+        return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+            <div class="m-row-main">
+              <div class="m-row-title">${esc(v.name || `${v.year || ""} ${v.make || ""} ${v.model || ""}`.trim() || "Vehicle")}</div>
+              <div class="m-row-sub">${esc([v.year, v.make, v.model].filter(Boolean).join(" ") || "Vehicle")}${v.oil_spec ? ` • Oil: ${esc(v.oil_spec)}` : ""}${v.tire_size ? ` • Tires: ${esc(v.tire_size)}` : ""}</div>
+            </div>
+            <strong class="m-num">${odo ? `${odo.toLocaleString()} mi` : "—"}</strong>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+            <span class="m-pill ${overdue > 0 ? "red" : "neutral"}" style="font-size:10px">${vm.length} maint${overdue ? ` • ${overdue} overdue` : ""}</span>
+            <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-mveh-cat="${v.id}">📚 Schedule</button>
+            <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-mveh-addm="${v.id}">+ Maint</button>
+          </div>
+          ${vm.length ? `<div style="display:flex;flex-direction:column;gap:4px;margin-top:2px">${vm.slice(0, 6).map((m) => {
+            const nextMi = (m.last_done_miles != null && m.interval_miles) ? Number(m.last_done_miles) + Number(m.interval_miles) : null;
+            const isOver = nextMi !== null && odo > 0 && odo >= nextMi;
+            return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;padding:5px 8px;border-radius:8px;background:var(--surface-2)">
+              <span><strong>${esc(m.name)}</strong>${isOver ? ` <span class="m-pill red" style="font-size:8.5px">Overdue</span>` : ""}<div class="m-muted" style="font-size:10px">${m.interval_miles ? `Every ${Number(m.interval_miles).toLocaleString()} mi` : ""}${m.interval_months ? ` • ${m.interval_months} mo` : ""}${nextMi ? ` • Next: ${nextMi.toLocaleString()} mi` : ""}</div></span>
+              <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 8px;font-size:10px" data-mveh-done="${m.id}" data-mveh-odo="${odo}">Done ✓</button>
+            </div>`;
+          }).join("")}${vm.length > 6 ? `<button type="button" class="m-btn sm" data-mveh-cat="${v.id}" style="font-size:11px">View all ${vm.length} / Load more…</button>` : ""}</div>` : ""}
+        </div>`;
+      }).join("") : `<div class="m-muted" style="font-size:12px">No vehicles added yet — tap <strong>+ Vehicle</strong> to pick from the built-in database or add manually!</div>`}
     </div>`;
   }
 
@@ -23736,8 +23763,136 @@
         return;
       }
       if (target.closest("#btn-mveh-add")) {
-        openSheet(`<h3>+ Vehicle</h3><form id="mveh-f" style="display:flex;flex-direction:column;gap:9px"><input class="m-input" name="name" required placeholder="e.g. 2019 Toyota Corolla" /><input class="m-input" type="number" name="mileage" placeholder="Current mileage" /><button type="submit" class="m-btn primary">Save Vehicle</button></form>`);
-        document.getElementById("mveh-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("vehicles"); arr.push({ id: nextId(arr), name: f.name.value.trim(), mileage: Number(f.mileage.value || 0) }); closeSheet(); await commitLocalEdit("Vehicle saved 🚗"); };
+        const VCat = window.LifeLedgerVehicleCatalog;
+        const models = (VCat && Array.isArray(VCat.MODELS)) ? VCat.MODELS : [];
+        openSheet(`<h3>+ Add Vehicle</h3>
+          <form id="mveh-f" style="display:flex;flex-direction:column;gap:8px">
+            ${models.length ? `<div class="m-field"><label>📚 Quick-Fill From Database (optional)</label><select class="m-select" id="mveh-db-pick"><option value="">— Pick Make / Model (or enter manually) —</option>${models.map((m, i) => `<option value="${i}">${esc(m.make)} ${esc(m.model)} (${esc(m.years || "")})</option>`).join("")}</select></div>` : ""}
+            <input class="m-input" name="name" required placeholder="Nickname (e.g. 2020 Honda Civic)" />
+            <div class="m-grid-2" style="gap:6px">
+              <input class="m-input" type="number" name="year" placeholder="Year" />
+              <input class="m-input" type="number" name="odometer" placeholder="Odometer (mi)" />
+            </div>
+            <div class="m-grid-2" style="gap:6px">
+              <input class="m-input" name="make" placeholder="Make" />
+              <input class="m-input" name="model" placeholder="Model" />
+            </div>
+            <div class="m-grid-2" style="gap:6px">
+              <input class="m-input" name="oil_spec" placeholder="Oil spec (0W-20)" />
+              <input class="m-input" name="tire_size" placeholder="Tire size" />
+            </div>
+            <input class="m-input" name="fuel_type" placeholder="Fuel type (87 Gas / Hybrid / EV / Diesel)" />
+            <label class="m-toggle-row"><input type="checkbox" id="mveh-auto-seed" checked /><span>⚡ Load common maintenance schedule</span></label>
+            <button type="submit" class="m-btn primary">Save Vehicle</button>
+          </form>`, { skipAutoMode: true });
+        const f = document.getElementById("mveh-f");
+        const pick = document.getElementById("mveh-db-pick");
+        if (pick && VCat) pick.onchange = () => {
+          if (pick.value === "") return;
+          const entry = models[Number(pick.value)];
+          if (!entry) return;
+          f.make.value = entry.make;
+          f.model.value = entry.model;
+          f.oil_spec.value = entry.oil_spec || "";
+          f.tire_size.value = entry.tire_size || "";
+          f.fuel_type.value = entry.fuel_type || "";
+          if (!f.name.value.trim()) f.name.value = `${f.year.value || ""} ${entry.make} ${entry.model}`.trim();
+        };
+        f.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const arr = ensureTable("vehicles");
+          const vid = nextId(arr);
+          const rec = {
+            id: vid,
+            name: f.name.value.trim(),
+            year: f.year.value ? Number(f.year.value) : null,
+            make: f.make.value.trim(),
+            model: f.model.value.trim(),
+            odometer: Number(f.odometer.value || 0),
+            mileage: Number(f.odometer.value || 0),
+            oil_spec: f.oil_spec.value.trim(),
+            tire_size: f.tire_size.value.trim(),
+            fuel_type: f.fuel_type.value.trim() || "Gasoline",
+          };
+          arr.push(rec);
+          let added = 0;
+          if (VCat && document.getElementById("mveh-auto-seed")?.checked) {
+            const mArr = ensureTable("vehicle_maintenance");
+            const sched = VCat.getSchedule(rec);
+            sched.items.forEach((it) => {
+              mArr.push({ id: nextId(mArr), vehicle_id: vid, name: it.name, category: it.category || "oil", interval_miles: it.interval_miles || null, interval_months: it.interval_months || null, last_done_date: todayISO(), last_done_miles: rec.odometer || 0, est_cost: Number(it.est_cost || 0), notes: it.notes || "", is_demo: 0 });
+              added++;
+            });
+          }
+          closeSheet();
+          await commitLocalEdit(`Vehicle saved${added ? ` + ${added} maint items` : ""} 🚗`);
+        };
+        return;
+      }
+      const mvehCat = inRoot("[data-mveh-cat]");
+      if (mvehCat) {
+        const VCat = window.LifeLedgerVehicleCatalog;
+        const vid = mvehCat.dataset.mvehCat;
+        const v = tbl("vehicles").find((x) => String(x.id) === String(vid));
+        if (v && VCat) {
+          const cat = VCat.getSchedule(v);
+          const exist = tbl("vehicle_maintenance").filter((m) => String(m.vehicle_id) === String(vid));
+          const miss = VCat.missingItems(cat.items, exist);
+          const missNames = new Set(miss.map((x) => x.name));
+          openSheet(`<h3>📚 ${esc(v.name)} Schedule</h3>
+            <div class="m-muted" style="font-size:12px">${cat.match ? `Matched: <strong>${esc(cat.match.make)} ${esc(cat.match.model)}</strong> (${esc(cat.match.years || "")})` : `Generic <strong>${esc(cat.powertrain.toUpperCase())}</strong> schedule`} • ${miss.length} missing item(s)</div>
+            ${cat.specs ? `<div style="background:var(--surface-2);border-radius:9px;padding:8px;font-size:11.5px;margin-top:6px"><strong>Oil:</strong> ${esc(cat.specs.oil_spec)}<br/><strong>Tires:</strong> ${esc(cat.specs.tire_size)}<br/><strong>Coolant:</strong> ${esc(cat.specs.coolant_spec)}<br/><strong>Trans:</strong> ${esc(cat.specs.trans_fluid)}<br/><strong>Wipers:</strong> ${esc(cat.specs.wiper_sizes)} • <strong>Battery:</strong> ${esc(cat.specs.battery_group)}</div>` : ""}
+            <div style="max-height:38dvh;overflow-y:auto;display:flex;flex-direction:column;gap:5px;margin-top:8px">
+              ${cat.items.map((it, i) => `<label class="m-toggle-row" style="background:var(--surface-2);border-radius:8px;padding:6px 8px;opacity:${missNames.has(it.name) ? "1" : "0.6"}"><input type="checkbox" class="m-row-check" data-mvcat-chk="${i}" ${missNames.has(it.name) ? "checked" : ""} /><span><strong>${esc(it.name)}</strong><div class="m-muted" style="font-size:10.5px">${it.interval_miles ? `${Number(it.interval_miles).toLocaleString()} mi` : "Time-based"}${it.interval_months ? ` • ${it.interval_months} mo` : ""}${it.est_cost ? ` • ~${money(it.est_cost)}` : ""}</div></span></label>`).join("")}
+            </div>
+            <div class="m-btn-row" style="margin-top:10px">
+              <button type="button" class="m-btn sm" id="mvcat-close">Close</button>
+              <button type="button" class="m-btn primary sm" id="mvcat-save">⚡ Add Selected</button>
+            </div>`, { skipAutoMode: true });
+          document.getElementById("mvcat-close").onclick = closeSheet;
+          document.getElementById("mvcat-save").onclick = async () => {
+            const mArr = ensureTable("vehicle_maintenance");
+            let added = 0;
+            if (cat.specs) {
+              if (!v.oil_spec) v.oil_spec = cat.specs.oil_spec;
+              if (!v.tire_size) v.tire_size = cat.specs.tire_size;
+              if (!v.fuel_type) v.fuel_type = cat.specs.fuel_type;
+            }
+            document.querySelectorAll("[data-mvcat-chk]:checked").forEach((cb) => {
+              const it = cat.items[Number(cb.dataset.mvcatChk)];
+              if (!it) return;
+              mArr.push({ id: nextId(mArr), vehicle_id: v.id, name: it.name, category: it.category || "oil", interval_miles: it.interval_miles || null, interval_months: it.interval_months || null, last_done_date: todayISO(), last_done_miles: Number(v.odometer || v.mileage || 0), est_cost: Number(it.est_cost || 0), notes: it.notes || "", is_demo: 0 });
+              added++;
+            });
+            closeSheet();
+            await commitLocalEdit(added ? `Added ${added} maintenance item(s) 🚗` : "No items selected");
+          };
+        }
+        return;
+      }
+      const mvehAddM = inRoot("[data-mveh-addm]");
+      if (mvehAddM) {
+        const vid = mvehAddM.dataset.mvehAddm;
+        const v = tbl("vehicles").find((x) => String(x.id) === String(vid));
+        openSheet(`<h3>+ Maintenance Item</h3><form id="mveh-mf" style="display:flex;flex-direction:column;gap:8px"><input class="m-input" name="name" required placeholder="e.g. Oil & Filter Change" /><div class="m-grid-2" style="gap:6px"><input class="m-input" type="number" name="interval_miles" placeholder="Every X mi (e.g. 5000)" /><input class="m-input" type="number" name="interval_months" placeholder="Every X mo (e.g. 6)" /></div><input class="m-input" type="number" step="0.01" name="est_cost" placeholder="Est. cost ($)" /><input class="m-input" name="notes" placeholder="Notes / part #" /><button type="submit" class="m-btn primary">Add Item</button></form>`, { skipAutoMode: true });
+        document.getElementById("mveh-mf").onsubmit = async (ev) => {
+          ev.preventDefault();
+          const f = ev.target;
+          const mArr = ensureTable("vehicle_maintenance");
+          mArr.push({ id: nextId(mArr), vehicle_id: v ? v.id : Number(vid), name: f.name.value.trim(), category: "general", interval_miles: f.interval_miles.value ? Number(f.interval_miles.value) : null, interval_months: f.interval_months.value ? Number(f.interval_months.value) : null, last_done_date: todayISO(), last_done_miles: v ? Number(v.odometer || v.mileage || 0) : 0, est_cost: Number(f.est_cost.value || 0), notes: f.notes.value.trim(), is_demo: 0 });
+          closeSheet();
+          await commitLocalEdit("Maintenance item added 🚗");
+        };
+        return;
+      }
+      const mvehDone = inRoot("[data-mveh-done]");
+      if (mvehDone) {
+        const m = tbl("vehicle_maintenance").find((x) => String(x.id) === String(mvehDone.dataset.mvehDone));
+        if (m) {
+          m.last_done_date = todayISO();
+          m.last_done_miles = Number(mvehDone.dataset.mvehOdo || m.last_done_miles || 0);
+          commitLocalEdit(`Marked "${m.name}" done ✓`);
+        }
         return;
       }
       const thModeBtn = inRoot("button[data-more-theme-mode]");

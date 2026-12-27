@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.101",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.101 — Bundle Mobile PWA v8.2.99 (Vehicle Database & Schedules)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.99 paired with Desktop v8.2.99 (offline vehicle specs and maintenance database, quick-fill picker, schedule checklist, overdue badges, and one-tap maintenance completion).",
+        ],
+    },
+    {
         "version": "6.0.100",
         "date": "2026-12-26",
         "channel": "release",
