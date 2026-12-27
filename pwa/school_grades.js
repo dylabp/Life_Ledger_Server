@@ -91,5 +91,15 @@
     return { needed, possible: needed <= 100 + 1e-9, already: needed <= 0, needCatPct };
   }
 
-  root.LL_GRADES = { DEFAULT_SCALE, parseScale, letterFor, gpaPoints, courseGrade, whatIf };
+  // Exams, quizzes and tests that are still open and due within `days` (default 21), soonest first, with days remaining.
+  function upcomingExams(assignments, todayIso, days) {
+    const lim = days || 21, t0 = Date.parse((todayIso || new Date().toISOString().slice(0, 10)) + "T00:00:00");
+    return (assignments || [])
+      .filter((a) => /^(exam|quiz|test|midterm|final)$/i.test(String(a.assignment_type || "")) && !/^(done|completed|submitted|graded)$/i.test(String(a.status || "")) && a.due_date)
+      .map((a) => ({ id: a.id, title: a.title, course: a.course_label || a.course_code || "", date: String(a.due_date).slice(0, 10), time: a.due_time || "", type: String(a.assignment_type).toLowerCase(), days: Math.round((Date.parse(String(a.due_date).slice(0, 10) + "T00:00:00") - t0) / 86400000) }))
+      .filter((x) => x.days >= 0 && x.days <= lim)
+      .sort((a, b) => a.days - b.days || String(a.time).localeCompare(String(b.time)));
+  }
+
+  root.LL_GRADES = { DEFAULT_SCALE, parseScale, letterFor, gpaPoints, courseGrade, whatIf, upcomingExams };
 })(typeof window !== "undefined" ? window : globalThis);

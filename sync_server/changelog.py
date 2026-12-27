@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "7.1.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v7.1.0 — School Manager B3: exam countdown, grade sync, syllabus weights + Mobile PWA v9.1.0",
+        "highlights": [
+            "Bundles Mobile PWA v9.1.0.",
+            "Upcoming Exams & Quizzes card on the School Overview (desktop and mobile) with days remaining",
+            "A numeric grade on an assignment (like 88 or 45/50) now also lands in that class's Grades, matched to the right category",
+            "Importing a syllabus now creates the class's grade categories and weights automatically",
+        ],
+    },
+    {
         "version": "7.0.0",
         "date": "2026-12-27",
         "channel": "release",

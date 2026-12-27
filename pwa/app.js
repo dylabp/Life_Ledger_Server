@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "9.0.0";
+  const PWA_VERSION = "9.1.0";
   const LOCAL_SCHEMA_VERSION = 32;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -24806,6 +24806,12 @@
         <div class="m-kpi-mini"><span>Open HW</span><strong>${assigns.filter((a) => a.status !== "completed").length}</strong></div>
         <div class="m-kpi-mini"><span>Terms</span><strong>${sems.length}</strong></div>
       </div>
+      ${(() => {
+        const G = window.LL_GRADES; if (!G) return "";
+        const ex = G.upcomingExams(assigns, null, 21).slice(0, 5);
+        if (!ex.length) return "";
+        return `<div class="m-card"><div class="m-card-title"><span>⏳ Upcoming Exams</span></div>${ex.map((x) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(x.title)}</div><div class="m-row-sub">${esc(x.course)} • ${esc(x.date)}${x.time ? " " + esc(x.time) : ""}</div></div><strong>${x.days === 0 ? "Today" : x.days === 1 ? "Tomorrow" : "in " + x.days + "d"}</strong></div>`).join("")}</div>`;
+      })()}
       ${todayCls.length ? `<div class="m-card"><div class="m-card-title"><span>📅 Today's Classes (${todayKey})</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" data-msch-sub="schedule">Schedule →</button></div>${todayCls.map(classRow).join("")}</div>` : ""}
       <div class="m-card">
         <div class="m-card-title"><span>📝 Upcoming Homework</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-msch-add-asg">+ Add</button></div>
