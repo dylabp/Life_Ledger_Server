@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.96",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.96 — Bundle Mobile PWA v8.2.94 (Live Round Par Override Fix)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.94 paired with Desktop v8.2.94 (fixes live round per-hole par overrides reverting on save, defaults Link Par to Pin unchecked for true round-only overrides, moves Apply below Par buttons, and makes Scorecard Par cells tappable).",
+        ],
+    },
+    {
         "version": "6.0.95",
         "date": "2026-12-26",
         "channel": "release",
