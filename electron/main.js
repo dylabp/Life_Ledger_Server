@@ -22,6 +22,10 @@ const DATA_DIR = process.env.SYNC_SERVER_DATA_DIR
 const CFG_FILE = path.join(DATA_DIR, "server-desktop.json");
 
 app.setName(APP_TITLE);
+if (process.platform === "win32" && process.env.SYNC_DESKTOP_HW_ACCEL !== "1") {
+  // Prevent Electron/Chromium DirectComposition white-window deadlocks when opening DevTools on Windows
+  app.commandLine.appendSwitch("disable-gpu-compositing");
+}
 if (typeof app.setAppUserModelId === "function") {
   app.setAppUserModelId("com.lifeledger.server");
 }
@@ -155,6 +159,32 @@ function stopLocalBackend() {
   }
 }
 
+function writeServerLog(line) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.appendFileSync(path.join(DATA_DIR, "server-desktop.log"), `[electron] ${new Date().toISOString()} ${line}\n`, "utf8");
+  } catch {}
+}
+
+function safeToggleDevTools(win) {
+  if (!win || win.isDestroyed()) return;
+  const wc = win.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  try {
+    if (wc.isDevToolsOpened()) {
+      wc.closeDevTools();
+      return;
+    }
+    if (process.platform === "win32") {
+      wc.openDevTools({ mode: "detach", activate: true });
+    } else {
+      wc.toggleDevTools();
+    }
+  } catch (err) {
+    writeServerLog(`DevTools toggle failed: ${err && err.message ? err.message : err}`);
+  }
+}
+
 function promptLiveUrl() {
   const cfg = readDesktopCfg();
   const cur = cfg.live_url || "";
@@ -236,7 +266,11 @@ function buildMenu() {
       submenu: [
         { role: "reload" },
         { role: "forceReload" },
-        { role: "toggleDevTools" },
+        {
+          label: "Toggle Developer Tools",
+          accelerator: process.platform === "darwin" ? "Alt+Command+I" : "Ctrl+Shift+I",
+          click: () => safeToggleDevTools(mainWindow),
+        },
         { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },
@@ -297,9 +331,45 @@ async function createWindow() {
       ev.preventDefault();
     }
   });
+  mainWindow.webContents.on("before-input-event", (ev, input) => {
+    if (input.type !== "keyDown") return;
+    const key = String(input.key || "").toLowerCase();
+    if (
+      input.key === "F12" ||
+      ((input.control || input.meta) && input.shift && key === "i") ||
+      (process.platform === "darwin" && input.meta && input.alt && key === "i")
+    ) {
+      safeToggleDevTools(mainWindow);
+      ev.preventDefault();
+    }
+  });
+  mainWindow.webContents.on("render-process-gone", (_ev, details) => {
+    const reason = (details && details.reason) || "unknown";
+    writeServerLog(`render-process-gone: reason=${reason} exitCode=${details && details.exitCode}`);
+    if (reason === "clean-exit" || isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+    try { mainWindow.webContents.closeDevTools(); } catch {}
+    dialog.showMessageBox(mainWindow, {
+      type: "warning",
+      title: APP_TITLE,
+      message: `The window stopped responding (${reason}).`,
+      detail: "Your server data is safe. Click Reload to recover.",
+      buttons: ["Reload", "Close"],
+      defaultId: 0,
+    }).then((res) => {
+      if (res.response === 0 && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload();
+    }).catch(() => {});
+  });
+  mainWindow.on("unresponsive", () => {
+    writeServerLog("mainWindow unresponsive");
+  });
   mainWindow.loadURL(currentUrl + "/");
   mainWindow.on("closed", () => { mainWindow = null; });
 }
+
+app.on("child-process-gone", (_ev, details) => {
+  if (!details) return;
+  writeServerLog(`child-process-gone: type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`);
+});
 
 app.whenReady().then(() => {
   if (process.platform === "darwin" && app.dock) {

@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.106",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.106 — Fix Windows DevTools Freeze & White Window",
+        "highlights": [
+            "Fixed DevTools Freeze & White Window on Windows: View → Toggle Developer Tools (and F12 / Ctrl+Shift+I) now opens DevTools in a detached window on Windows and disables problematic GPU compositing (override with SYNC_DESKTOP_HW_ACCEL=1 if needed).",
+            "Crash Recovery & Diagnostics: Added renderer/GPU crash logging to server-desktop.log plus a Reload recovery prompt if the window ever stops responding.",
+            "Bundled Mobile PWA v8.2.104 paired with Desktop v8.2.104.",
+        ],
+    },
+    {
         "version": "6.0.105",
         "date": "2026-12-26",
         "channel": "release",
