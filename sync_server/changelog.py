@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "9.8.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v9.8.0 — Mobile Calendar simplified to match desktop + Mobile PWA v11.8.0",
+        "highlights": [
+            "Bundles Mobile PWA v11.8.0.",
+            "Mobile calendar opens with a one-line explanation and plain names (Upcoming, Appointments, Bills & work)",
+            "In Basic and Simple modes only the All filter shows, with a Fine-tune button that reveals the other groups; Advanced and Analyst keep every filter",
+            "No data or setting changes",
+        ],
+    },
+    {
         "version": "9.7.0",
         "date": "2026-12-27",
         "channel": "release",

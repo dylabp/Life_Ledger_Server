@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v9.7.0`)
+# LifeLedger Sync Server (`v9.8.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v9.7.0` *(bundles Mobile PWA `v11.7.0` at `/m/`)*  
+**Current Version:** `v9.8.0` *(bundles Mobile PWA `v11.8.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v9.7.0` (Current)** — Adding a mail account opens with a plain 3-step guide (type your email, paste an app password, test and add) on desktop and mobile; Typing your email address picks the right provider automatically (Gmail, iCloud, Outlook, Yahoo, Fastmail, Zoho, GMX) and fills in the server settings; Server host/port/TLS details are folded away for known providers and open automatically for Custom. Nothing about how passwords are stored or relayed changed (still encrypted, never stored in plain text) Bundles Mobile PWA `v11.7.0`.
+- **`v9.8.0` (Current)** — Mobile calendar opens with a one-line explanation and plain names (Upcoming, Appointments, Bills & work); In Basic and Simple modes only the All filter shows, with a Fine-tune button that reveals the other groups; Advanced and Analyst keep every filter; No data or setting changes Bundles Mobile PWA `v11.8.0`.
+- **`v9.7.0`** — Adding a mail account opens with a plain 3-step guide (type your email, paste an app password, test and add) on desktop and mobile; Typing your email address picks the right provider automatically (Gmail, iCloud, Outlook, Yahoo, Fastmail, Zoho, GMX) and fills in the server settings; Server host/port/TLS details are folded away for known providers and open automatically for Custom. Nothing about how passwords are stored or relayed changed (still encrypted, never stored in plain text) Bundles Mobile PWA `v11.7.0`.
 - **`v9.6.0`** — Calendar tabs use plain names (Month, Week, Day, Upcoming list) and open with a short explanation of where calendar dates come from and where to change it (Settings, Integrations); In Basic and Simple modes the 17 type filter chips are folded away behind a Fine-tune button; the Money / Fitness / School & Life groups stay one tap away. Advanced and Analyst keep everything visible; No data or setting changes; mobile calendar is unchanged for now Bundles Mobile PWA `v11.6.0`.
 - **`v9.5.0`** — Financial Plans now open with a Roadmap card: every plan shows On track, Slightly behind, Behind or Done against its target date, with a plain-language reason (for example projected finish month vs your target); Each plan shows its next step (the next unfinished milestone) and a Coming up list of dated milestones, with overdue ones flagged; works on desktop and mobile, tap a plan to open it; Plans with no target date prompt you to add one; plans that can't finish at the current monthly amount say so. No data or schema changes Bundles Mobile PWA `v11.5.0`.
 - **`v9.4.0`** — New Trends page (desktop sidebar, mobile More menu), off by default; turn it on in Settings. Pick which trends to watch from spending, income, steps, sleep, weight, water, mood, energy, workout minutes and effort, running miles and study time; Each card shows the total or average for 7 days, 30 days, 90 days, 1 year or all time, a trending up/down/steady arrow, and the change versus the period before; choose line, bars or a plain number; Only modules you have turned on appear; turning one off hides its trends and never deletes data. Your choices are saved in one setting (trends_config), with a small starter set to begin; Adds a read-only /api/trends/data endpoint that returns only dates and numbers (no notes or descriptions) Bundles Mobile PWA `v11.4.0`.

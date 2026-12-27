@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "11.7.0";
+  const PWA_VERSION = "11.8.0";
   const LOCAL_SCHEMA_VERSION = 34;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -25492,17 +25492,20 @@
         </div>
       </div>`).join("") : `<div class="m-muted" style="font-size:12.5px;padding:6px 0">Nothing scheduled.</div>`;
 
+    const calAdv = ["advanced", "analyst"].includes(readPref("mode", "basic"));
+    const calFine = calAdv || Boolean(state.calFine);
     const viewBar = `
+      ${calAdv ? "" : `<div class="m-row-sub" style="margin:0 4px 6px">Your calendar gathers dates from the parts of LifeLedger you use: pay days, bills, school, appointments, reminders and more. Tap a group to focus on it, or Fine-tune for individual types.</div>`}
       <div class="m-card m-cal-toolbar" style="padding:10px 12px;gap:8px">
         <div class="m-cal-seg" role="tablist" aria-label="Calendar view">
           <button type="button" class="m-chip ${cView === "month" ? "active" : ""}" data-cal-view="month">Month</button>
           <button type="button" class="m-chip ${cView === "week" ? "active" : ""}" data-cal-view="week">Week</button>
-          <button type="button" class="m-chip ${cView === "agenda" ? "active" : ""}" data-cal-view="agenda">Agenda</button>
-          <button type="button" class="m-chip ${cView === "appts" ? "active" : ""}" data-cal-view="appts">Appts${upcomingAppts.length ? ` ${upcomingAppts.length}` : ""}</button>
+          <button type="button" class="m-chip ${cView === "agenda" ? "active" : ""}" data-cal-view="agenda">Upcoming</button>
+          <button type="button" class="m-chip ${cView === "appts" ? "active" : ""}" data-cal-view="appts">Appointments${upcomingAppts.length ? ` ${upcomingAppts.length}` : ""}</button>
         </div>
         <div class="m-cal-row2">
           ${cView !== "appts" ? `<div class="m-chip-bar m-cal-filters">
-            ${[["all", "All"], ["appt", "Appts"], ["bills", "Bills/Work"], ["money", "Money"], ["school", "School"], ["fit", "Fitness"], ["tasks", "Tasks"]].map(([k, lbl]) => `<button type="button" class="m-chip ${cFilt === k ? "active" : ""}" data-cal-filter="${k}">${lbl}</button>`).join("")}
+            ${[["all", "All"], ["appt", "Appointments"], ["bills", "Bills & work"], ["money", "Money"], ["school", "School"], ["fit", "Fitness"], ["tasks", "Tasks"]].filter(([k]) => calFine || k === "all" || k === cFilt).map(([k, lbl]) => `<button type="button" class="m-chip ${cFilt === k ? "active" : ""}" data-cal-filter="${k}">${lbl}</button>`).join("")}${calAdv ? "" : `<button type="button" class="m-chip ${calFine ? "active" : ""}" data-cal-fine="1">${calFine ? "Fewer" : "Fine-tune"}</button>`}
           </div>` : `<div class="m-muted" style="flex:1;font-size:12px">Upcoming &amp; past appointments</div>`}
           <button type="button" class="m-btn primary sm m-cal-add" id="btn-cal-add-any">+ Add</button>
         </div>
@@ -25743,6 +25746,8 @@
       if (remFiltBtn) { state.remFilter = remFiltBtn.dataset.mRemFilter; render(); return; }
       const calFiltBtn = target.closest("[data-cal-filter]");
       if (calFiltBtn) { state.calFilter = calFiltBtn.dataset.calFilter; render(); return; }
+      const calFineBtn = target.closest("[data-cal-fine]");
+      if (calFineBtn) { state.calFine = !state.calFine; render(); return; }
       const calNav = target.closest("[data-cal-nav]");
       if (calNav) {
         const dir = calNav.dataset.calNav;
@@ -28964,7 +28969,7 @@
     } catch {}
   }
 
-  // ---- v9.7.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v9.8.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
