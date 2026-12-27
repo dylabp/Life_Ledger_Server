@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.111",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.111 — Fix Legacy Default-Off Social Profile Rows",
+        "highlights": [
+            "Fixed Missing Rounds & Profiles for Friends on Existing Servers: SQLite kept old default-off column values on existing community_profiles tables, so newly registered accounts could silently start with sharing turned off even after v6.0.102. Profile creation and directory listing now explicitly set Disc Golf and Running sharing ON by default (still never overriding accounts explicitly set to Private or Hidden).",
+            "Automatic One-Time Repair Migration: Repairs untouched approved accounts whose profile rows had empty summaries and default-off flags from the legacy schema.",
+            "Bundled Mobile PWA v8.2.109 paired with Desktop v8.2.109 (auto-publishes imported rounds on Social load).",
+        ],
+    },
+    {
         "version": "6.0.110",
         "date": "2026-12-26",
         "channel": "release",

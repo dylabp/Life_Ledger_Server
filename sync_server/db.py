@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.110"
+SERVER_VERSION = "6.0.111"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -692,8 +692,13 @@ class SyncStore:
             if _cm3_row is None:
                 # Seed default social profiles (Disc Golf & Running ON) for approved accounts missing a row
                 conn.execute(
-                    """INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at)
-                       SELECT id, username, datetime('now') FROM users WHERE status = 'approved'"""
+                    """INSERT OR IGNORE INTO community_profiles (
+                           user_id, display_name, is_public, visibility_mode,
+                           share_disc_golf, share_dg_rounds, share_running, share_runs_detail,
+                           show_on_leaderboards, share_auto_publish, updated_at
+                       )
+                       SELECT id, username, 1, 'server', 1, 1, 1, 1, 1, 1, datetime('now')
+                       FROM users WHERE status = 'approved'"""
                 )
                 # Turn on Disc Golf & Running social by default for untouched profiles (never overrides explicit Private/Hidden choices)
                 conn.execute(
@@ -705,6 +710,28 @@ class SyncStore:
                          AND is_public = 0 AND share_disc_golf = 0 AND share_running = 0"""
                 )
                 conn.execute("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('comm_v3_default_dg_run_social', '1')")
+            _cm4_row = conn.execute("SELECT value FROM server_settings WHERE key = 'comm_v4_fix_old_ddl_defaults'").fetchone()
+            if _cm4_row is None:
+                # Repair any accounts created after v3 on legacy DBs whose ALTER TABLE column defaults were still 0
+                conn.execute(
+                    """INSERT OR IGNORE INTO community_profiles (
+                           user_id, display_name, is_public, visibility_mode,
+                           share_disc_golf, share_dg_rounds, share_running, share_runs_detail,
+                           show_on_leaderboards, share_auto_publish, updated_at
+                       )
+                       SELECT id, username, 1, 'server', 1, 1, 1, 1, 1, 1, datetime('now')
+                       FROM users WHERE status = 'approved'"""
+                )
+                conn.execute(
+                    """UPDATE community_profiles
+                       SET is_public = 1, share_disc_golf = 1, share_dg_rounds = 1,
+                           share_running = 1, share_runs_detail = 1,
+                           show_on_leaderboards = 1, share_auto_publish = 1
+                       WHERE visibility_mode != 'private' AND hide_from_directory = 0
+                         AND COALESCE(summary_json, '{}') IN ('', '{}')
+                         AND share_disc_golf = 0 AND share_running = 0"""
+                )
+                conn.execute("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('comm_v4_fix_old_ddl_defaults', '1')")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS community_follows (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2794,7 +2821,11 @@ class SyncStore:
             }
         if row["is_public"] is None:
             conn.execute(
-                "INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at) VALUES (?, ?, ?)",
+                """INSERT OR IGNORE INTO community_profiles (
+                       user_id, display_name, is_public, visibility_mode,
+                       share_disc_golf, share_dg_rounds, share_running, share_runs_detail,
+                       show_on_leaderboards, share_auto_publish, updated_at
+                   ) VALUES (?, ?, 1, 'server', 1, 1, 1, 1, 1, 1, ?)""",
                 (int(user_id), str(row["username"] or ""), now_iso()),
             )
             row = conn.execute(
@@ -2980,6 +3011,17 @@ class SyncStore:
         return outgoing, incoming
 
     def list_public_community_members(self, conn: sqlite3.Connection, viewer_user_id: int | None = None) -> list[dict[str, Any]]:
+        # Ensure every approved account has a profile row with explicit social-ON defaults (ignores legacy DDL defaults)
+        conn.execute(
+            """INSERT OR IGNORE INTO community_profiles (
+                   user_id, display_name, is_public, visibility_mode,
+                   share_disc_golf, share_dg_rounds, share_running, share_runs_detail,
+                   show_on_leaderboards, share_auto_publish, updated_at
+               )
+               SELECT id, username, 1, 'server', 1, 1, 1, 1, 1, 1, ?
+               FROM users WHERE status = 'approved'""",
+            (now_iso(),),
+        )
         rows = conn.execute(
             """SELECT u.id AS user_id, u.username, cp.*,
                       (SELECT COUNT(*) FROM community_follows f WHERE f.followee_id = u.id AND f.status = 'accepted') AS followers_count

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.108";
+  const PWA_VERSION = "8.2.109";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2304,7 +2304,13 @@
           running_shoes: tbl("running_shoes"),
           workouts: tbl("workouts"),
         }, mp);
+        const prevRounds = Number((((mp.summary || {}).disc_golf) || {}).rounds_count || 0);
+        const newRounds = Number((((summary || {}).disc_golf) || {}).rounds_count || 0);
         await api("/sync/v1/community/profile", { method: "PUT", body: JSON.stringify({ ...mp, summary }) }).catch(() => null);
+        if (state.mCommunity) {
+          state.mCommunity.my_profile = { ...mp, summary };
+          if (newRounds > 0 && prevRounds === 0) state.mCommunity.error = false;
+        }
         if (force) toast("Social profile synced ✓");
       } catch {}
     }, force ? 10 : 2200);
@@ -15474,6 +15480,15 @@
           state._mAutoLinkDone = true;
           setTimeout(() => _runMobileAutoLinkSocial(true), 220);
         }
+        if (en && state.mCommunity.my_profile && state.mCommunity.my_profile.is_public && state.mCommunity.my_profile.share_auto_publish !== false) {
+          const hasLocalDgOrRun = tbl("disc_golf_rounds").length > 0 || tbl("runs").length > 0;
+          const srvSum = (state.mCommunity.my_profile && state.mCommunity.my_profile.summary) || {};
+          const srvDgCnt = Number(((srvSum.disc_golf) || {}).rounds_count || 0);
+          if (hasLocalDgOrRun && (srvDgCnt === 0 || !state._mAutoPubDone)) {
+            state._mAutoPubDone = true;
+            setTimeout(() => scheduleMobileAutoPublishSocial(false), 350);
+          }
+        }
         if (readPref("social_auto_approve_matches", "0") === "1" && pendingRounds.length && !state._mAutoApproveRunning) {
           setTimeout(() => _approveMobilePendingTags(pendingRounds, true), 100);
         }
@@ -16282,7 +16297,16 @@
             sentRounds = (srr && srr.tags) || [];
           }
           state.mCommunity = { enabled: en, my_profile: (sr && sr.my_profile) || {}, members, pendingRounds, sentRounds };
-          if (readPref("social_auto_approve_matches", "0") === "1" && pendingRounds.length && !state._mAutoApproveRunning) {
+          if (en && state.mCommunity.my_profile && state.mCommunity.my_profile.is_public && state.mCommunity.my_profile.share_auto_publish !== false) {
+          const hasLocalDgOrRun = tbl("disc_golf_rounds").length > 0 || tbl("runs").length > 0;
+          const srvSum = (state.mCommunity.my_profile && state.mCommunity.my_profile.summary) || {};
+          const srvDgCnt = Number(((srvSum.disc_golf) || {}).rounds_count || 0);
+          if (hasLocalDgOrRun && (srvDgCnt === 0 || !state._mAutoPubDone)) {
+            state._mAutoPubDone = true;
+            setTimeout(() => scheduleMobileAutoPublishSocial(false), 350);
+          }
+        }
+        if (readPref("social_auto_approve_matches", "0") === "1" && pendingRounds.length && !state._mAutoApproveRunning) {
             setTimeout(() => _approveMobilePendingTags(pendingRounds, true), 100);
           }
         }).catch((err) => {
