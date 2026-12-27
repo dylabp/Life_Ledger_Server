@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "11.0.0";
+  const PWA_VERSION = "11.1.0";
   const LOCAL_SCHEMA_VERSION = 34;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -24938,6 +24938,18 @@
         <div class="m-kpi-mini"><span>Terms</span><strong>${sems.length}</strong></div>
       </div>
       ${(() => {
+        const G = window.LL_GRADES, D = window.LL_DEGREE, S = window.LL_STUDY; if (!G || !D || !S) return "";
+        const cats = tbl("school_grade_categories"), grs = tbl("school_grades"), reqs = tbl("school_requirements");
+        const pcts = classes.map((c) => G.courseGrade(c, cats, grs).pct).filter((p) => p !== null);
+        const avg = pcts.length ? pcts.reduce((a, b) => a + b, 0) / pcts.length : null;
+        const dp = reqs.length ? D.progress(reqs, tbl("school_req_courses")) : null;
+        const nd = new Date(), iso = nd.getFullYear() + "-" + String(nd.getMonth() + 1).padStart(2, "0") + "-" + String(nd.getDate()).padStart(2, "0");
+        const wk = S.rangeSummary(tbl("school_study_sessions"), classes, iso, 7).total;
+        if (avg === null && !dp && !wk) return "";
+        const k = (l, v, sub) => `<div class="m-kpi-mini" data-msch-sub="${sub}" style="cursor:pointer"><span>${l}</span><strong>${v}</strong></div>`;
+        return `<div class="m-kpi-row" style="display:flex;gap:8px;margin-bottom:10px">${avg !== null ? k("Grades", avg.toFixed(0) + "% " + esc(G.letterFor(avg)), "grades") : ""}${dp ? k("Degree", dp.pct.toFixed(0) + "%", "degree") : ""}${wk ? k("Study 7d", esc(S.fmtMin(wk)), "study") : ""}</div>`;
+      })()}
+      ${(() => {
         const G = window.LL_GRADES; if (!G) return "";
         const ex = G.upcomingExams(assigns, null, 21).slice(0, 5);
         if (!ex.length) return "";
@@ -28908,7 +28920,7 @@
     } catch {}
   }
 
-  // ---- v9.0.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v9.1.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

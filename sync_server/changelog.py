@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "9.1.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v9.1.0 — School Manager B6: Overview at a glance + Mobile PWA v11.1.0",
+        "highlights": [
+            "Bundles Mobile PWA v11.1.0.",
+            "The School Overview now opens with a quick row: current grade average, degree progress, study time this week and open assignments (desktop and mobile), each tappable through to its tab",
+        ],
+    },
+    {
         "version": "9.0.0",
         "date": "2026-12-27",
         "channel": "release",
