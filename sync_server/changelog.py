@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.112",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.112 — Bundle Mobile PWA v8.2.110 (Separate Profile & Compare)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.110 paired with Desktop v8.2.110 (separate View Profile and Compare buttons across Disc Golf and Running Social, removed redundant Link/Unlink buttons from member detail headers, and streamlined Disc Golf tab labels).",
+        ],
+    },
+    {
         "version": "6.0.111",
         "date": "2026-12-26",
         "channel": "release",

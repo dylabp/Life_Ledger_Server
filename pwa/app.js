@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.109";
+  const PWA_VERSION = "8.2.110";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5076,7 +5076,7 @@
     return [...saved, ...extra];
   }
 
-  async function openCommunitySheet(preselectUserId = null, initialTab = "members") {
+  async function openCommunitySheet(preselectUserId = null, initialTab = "members", initialProfileSub = "rounds") {
     const Comm = window.LifeLedgerCommunity;
     if (!Comm) return toast("Community module not loaded.", true);
     let status = null;
@@ -5125,7 +5125,7 @@
     let lbMetric = "dg_rounds";
     let lbEntries = [];
     let followsData = { following: [], followers: [], pending_requests: [] };
-    let profileSub = "compare";
+    let profileSub = ["rounds", "bag", "runs", "compare"].includes(initialProfileSub) ? initialProfileSub : "rounds";
 
     const loadTab = async (t) => {
       if (!enabled) return;
@@ -5174,15 +5174,13 @@
             ${detail.bio ? `<div class="m-muted" style="font-size:12px">${esc(detail.bio)}</div>` : ""}
             <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
               ${(!dSelf && !dDummy) ? `<button type="button" class="m-btn ${detail.is_following ? "" : "primary"} sm" id="mcomm-follow-det" data-status="${esc(detail.follow_status || "")}">${detail.is_following ? "✓ Following" : (detail.follow_status === "pending" ? "Requested" : "+ Follow")}</button>` : ""}
-              ${!dSelf ? `<button type="button" class="m-btn sm" id="mcomm-bulk-link">🔗 Link Names</button>` : ""}
-              ${(!dSelf && linkedP.length) ? `<button type="button" class="m-btn sm" id="mcomm-unlink-btn">Unlink</button>` : ""}
             </div>
           </div>
           <div class="m-chip-bar" style="margin-bottom:8px">
-            <button type="button" class="m-chip ${profileSub === "compare" ? "active" : ""}" data-mcomm-psub="compare">Compare</button>
-            <button type="button" class="m-chip ${profileSub === "bag" ? "active" : ""}" data-mcomm-psub="bag">🎒 Bag${bag ? ` (${bag.discs.length})` : ""}</button>
             <button type="button" class="m-chip ${profileSub === "rounds" ? "active" : ""}" data-mcomm-psub="rounds">🥏 Rounds (${theirRounds.length})</button>
+            <button type="button" class="m-chip ${profileSub === "bag" ? "active" : ""}" data-mcomm-psub="bag">🎒 Bag${bag ? ` (${bag.discs.length})` : ""}</button>
             <button type="button" class="m-chip ${profileSub === "runs" ? "active" : ""}" data-mcomm-psub="runs">🏃 Runs (${theirRuns.length})</button>
+            <button type="button" class="m-chip ${profileSub === "compare" ? "active" : ""}" data-mcomm-psub="compare">⚖ Compare</button>
           </div>
           ${profileSub === "compare" ? `
             ${dgCmp ? `<div class="m-card" style="padding:10px;margin-bottom:8px"><div class="m-card-title"><span>🥏 Disc Golf</span></div>${dgCmp.rows.map((r) => `<div class="m-row" style="padding:4px 0"><span>${esc(r.label)}</span><strong>${esc(r.me)} vs ${esc(r.them)}</strong></div>`).join("")}</div>` : ""}
@@ -5215,10 +5213,6 @@
           } catch (err) { toast(err.message || "Could not update follow.", true); }
           renderCommSheet(detail.user_id);
         };
-        const blBtn = document.getElementById("mcomm-bulk-link");
-        if (blBtn) blBtn.onclick = () => openBulkLinkPlayersSheet(detail.display_name || detail.username || "");
-        const uBtn = document.getElementById("mcomm-unlink-btn");
-        if (uBtn) uBtn.onclick = () => { Comm.getLinkedPlayersForUser(detail.user_id).forEach((pn) => Comm.unlinkPlayer(pn)); toast("Unlinked."); renderCommSheet(detail.user_id); };
         return;
       }
 
@@ -15534,12 +15528,12 @@
       <div class="dg-hub-nav">
         <div class="m-chip-bar">
           ${!isTabDisabled("dg_rounds") ? `<button type="button" class="m-chip ${sub === "dg_rounds" ? "active" : ""}" data-m-tab="dg_rounds">Rounds</button>` : ""}
-          ${!isTabDisabled("dg_courses") ? `<button type="button" class="m-chip ${sub === "dg_courses" ? "active" : ""}" data-m-tab="dg_courses">📍 Courses</button>` : ""}
-          ${!isTabDisabled("dg_people") ? `<button type="button" class="m-chip ${sub === "dg_people" || sub === "dg_social" ? "active" : ""}" data-m-tab="dg_people">👥 People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>` : ""}
-          ${!isTabDisabled("dg_analytics") ? `<button type="button" class="m-chip ${sub === "dg_analytics" ? "active" : ""}" data-m-tab="dg_analytics">📊 Analytics</button>` : ""}
+          ${!isTabDisabled("dg_courses") ? `<button type="button" class="m-chip ${sub === "dg_courses" ? "active" : ""}" data-m-tab="dg_courses">Courses</button>` : ""}
+          ${!isTabDisabled("dg_people") ? `<button type="button" class="m-chip ${sub === "dg_people" || sub === "dg_social" ? "active" : ""}" data-m-tab="dg_people">People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>` : ""}
+          ${!isTabDisabled("dg_analytics") ? `<button type="button" class="m-chip ${sub === "dg_analytics" ? "active" : ""}" data-m-tab="dg_analytics">Analytics</button>` : ""}
           ${!isTabDisabled("dg_bag") ? `<button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>` : ""}
           ${!isTabDisabled("dg_pbs") ? `<button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>` : ""}
-          ${!isTabDisabled("dg_settings") ? `<button type="button" class="m-chip ${sub === "dg_settings" ? "active" : ""}" data-m-tab="dg_settings">⚙ Settings</button>` : ""}
+          ${!isTabDisabled("dg_settings") ? `<button type="button" class="m-chip ${sub === "dg_settings" ? "active" : ""}" data-m-tab="dg_settings">Settings</button>` : ""}
         </div>
         <div class="dg-hub-actions">
           <button type="button" class="m-btn primary sm" id="btn-dg-live-start">${getDgLiveRound() ? "▶ Resume Round" : "▶ Play Round"}</button>
@@ -15717,8 +15711,8 @@
                   <span class="m-pill blue" style="font-size:9px">@${esc(m.username || "")}</span>
                 </strong>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
-                  <span class="m-pill neutral" style="font-size:9px">🔒 Linked</span>
-                  <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-cmp="${m.user_id}">Compare</button>
+                  <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-profile="${m.user_id}">👤 Profile</button>
+                  <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-cmp="${m.user_id}">⚖ Compare</button>
                 </div>
               </div>
               ${linkedNamesM.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span class="m-muted" style="font-size:10px">Linked:</span>${linkedNamesM.map((ln) => `<span class="m-pill neutral" style="display:inline-flex;align-items:center;gap:3px;font-size:10px;padding:1px 6px">${esc(ln)}<button type="button" style="background:none;border:none;color:#f87171;font-weight:800;font-size:11px;line-height:1;padding:0 1px;cursor:pointer" data-m-unlink-name="${esc(ln)}" aria-label="Remove ${esc(ln)}">×</button></span>`).join("")}${linkedNamesM.length >= 3 ? `<button type="button" class="m-btn sm" style="min-height:22px;padding:1px 6px;font-size:10px;color:#fbbf24" data-m-dg-blink="">Manage</button>` : ""}</div>` : ""}
@@ -15752,13 +15746,13 @@
                 </strong>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
                   ${isOtherSocM ? `
-                    <span class="m-pill neutral" style="font-size:9px">🔒 Linked</span>
-                    <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">Compare</button>
+                    <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-profile="${lk.user_id}">👤 Profile</button>
+                    <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-cmp="${lk.user_id}">⚖ Compare</button>
                   ` : `
                     ${dup ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-merge-from="${esc(p.name)}" data-m-dg-merge-into="${esc(dup.name)}">⇄ Merge → ${esc(dup.name)}</button>` : ""}
                     ${p.fromHistory ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-save-person="${esc(p.name)}">+ Save</button>` : ""}
                     ${!p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-blink="${esc(p.name)}">${lk ? `Aliases` : `🔗 Link`}</button>` : ""}
-                    ${lk && !p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">Compare</button>` : ""}
+                    ${lk && !p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-profile="${lk.user_id}">👤 Profile</button><button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">⚖ Compare</button>` : ""}
                     ${!p.fromHistory && p.id != null ? `<button type="button" class="m-btn danger sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-del-person="${p.id}" aria-label="Delete ${esc(p.name)}">✕</button>` : ""}
                   `}
                 </div>
@@ -15993,11 +15987,14 @@
                 const dg = (m.summary && m.summary.disc_golf) || {};
                 const lk = Comm ? Comm.getLinkedPlayersForUser(m.user_id) : [];
                 const dm = Boolean(m.is_dummy || Number(m.user_id) < 0);
-                return `<button type="button" class="m-menu-row" data-m-soc-cmp="${m.user_id}">
+                return `<div class="m-menu-row" style="cursor:default;flex-wrap:wrap;gap:6px">
                   <span class="m-menu-ico">${esc(m.avatar_emoji || (dm ? "👻" : "👤"))}</span>
                   <span class="m-menu-main"><div class="m-menu-title">${esc(m.display_name || m.username)}${dm ? ` <span class="m-pill amber" style="font-size:8.5px">Unclaimed</span>` : ""}</div><div class="m-menu-sub">🥏 ${dg.rounds_count || 0} rds${dg.best_diff != null ? ` • Best ${fmtPar(dg.best_diff)}` : ""} • ${dg.aces || 0} ace${(dg.aces || 0) === 1 ? "" : "s"}${lk.length ? ` • ${esc(lk.join(", "))}` : ""}</div></span>
-                  <span class="m-menu-chev">Compare ›</span>
-                </button>`;
+                  <div style="display:flex;gap:4px;flex-wrap:wrap">
+                    <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-profile="${m.user_id}">👤 Profile</button>
+                    <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-cmp="${m.user_id}">⚖ Compare</button>
+                  </div>
+                </div>`;
               }).join("")
             : `<div class="m-muted" style="font-size:12px">No other Disc Golf profiles yet — import rounds to compare or invite friends!</div>`}
         </div>`;
@@ -16337,11 +16334,14 @@
             : list.length ? list.map((m) => {
                 const rn = (m.summary && m.summary.running) || {};
                 const lk = Comm ? Comm.getLinkedPlayersForUser(m.user_id) : [];
-                return `<button type="button" class="m-menu-row" data-m-soc-cmp="${m.user_id}">
+                return `<div class="m-menu-row" style="cursor:default;flex-wrap:wrap;gap:6px">
                   <span class="m-menu-ico">${esc(m.avatar_emoji || "👤")}</span>
                   <span class="m-menu-main"><div class="m-menu-title">${esc(m.display_name || m.username)}</div><div class="m-menu-sub">🏃 ${rn.total_miles || 0} mi • ${rn.runs_count || 0} runs • Avg ${esc(rn.avg_pace_str || "—")}${lk.length ? ` • Linked: ${esc(lk.join(", "))}` : ""}</div></span>
-                  <span class="m-menu-chev">Compare ›</span>
-                </button>`;
+                  <div style="display:flex;gap:4px;flex-wrap:wrap">
+                    <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-profile="${m.user_id}">👤 Profile</button>
+                    <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-cmp="${m.user_id}">⚖ Compare</button>
+                  </div>
+                </div>`;
               }).join("")
             : `<div class="m-muted" style="font-size:12px">No public Running profiles yet — tap <strong>Privacy &amp; Members</strong> to opt in!</div>`}
         </div>`;
@@ -24859,8 +24859,10 @@
       if (target.closest("#btn-m-soc-link")) { openBulkLinkPlayersSheet(); return; }
       if (target.closest("#btn-m-soc-manage")) { openCommunitySheet(null, "profile"); return; }
       if (target.closest("#btn-more-community")) { openCommunitySheet(null, "profile"); return; }
+      const mSocProf = target.closest("[data-m-soc-profile]");
+      if (mSocProf) { openCommunitySheet(Number(mSocProf.dataset.mSocProfile), "members", "rounds"); return; }
       const mSocCmp = target.closest("[data-m-soc-cmp]");
-      if (mSocCmp) { openCommunitySheet(Number(mSocCmp.dataset.mSocCmp)); return; }
+      if (mSocCmp) { openCommunitySheet(Number(mSocCmp.dataset.mSocCmp), "members", "compare"); return; }
       if (target.closest("#btn-msch-wizard") || target.closest("#btn-msch-wizard-top")) { openMobileSemesterWizardSheet(); return; }
       if (target.closest("#btn-msch-add-crs")) { openMobileEditCourseSheet(null); return; }
       const schSubBtn = target.closest("[data-msch-sub]");
