@@ -793,10 +793,13 @@
           { key: "week_start", type: "select", label: "First day of week", defaultDesk: "sunday", defaultMob: "sunday", options: [["sunday", "Sunday"], ["monday", "Monday"]] },
         ]},
         makeStyleStep("calendar", "airy_cards", "#3b82f6"),
-        { id: "features", title: "Visible Event Layers", desc: "Pick what appears on your calendar.", fields: [
-          { key: "cal_show_bills", type: "toggle", label: "Show upcoming bills & subscriptions", defaultDesk: "true", defaultMob: "1" },
+        { id: "features", title: "Visible Event Layers", desc: "Pick what appears on your calendar. You can change these anytime in Settings → Integrations.", fields: [
+          { key: "cal_show_bills", type: "toggle", label: "Show upcoming bills & debt due dates", defaultDesk: "true", defaultMob: "1" },
+          { key: "cal_show_subscriptions", type: "toggle", label: "Show subscription renewals", defaultDesk: "true", defaultMob: "1" },
+          { key: "cal_show_paydays", type: "toggle", label: "Show paydays", defaultDesk: "true", defaultMob: "1" },
+          { key: "cal_show_transactions", type: "toggle", label: "Show individual bank transactions (can get busy)", defaultDesk: "true", defaultMob: "1" },
           { key: "cal_show_shifts", type: "toggle", label: "Show work shifts & gig days", defaultDesk: "true", defaultMob: "1" },
-          { key: "cal_show_school", type: "toggle", label: "Show assignment due dates", defaultDesk: "true", defaultMob: "1" },
+          { key: "cal_show_school", type: "toggle", label: "Show assignments & class schedule", defaultDesk: "true", defaultMob: "1" },
           { key: "cal_show_workouts", type: "toggle", label: "Show workouts & runs", defaultDesk: "true", defaultMob: "1" },
         ]},
         makeReminderStep("calendar", false, "08:00"),

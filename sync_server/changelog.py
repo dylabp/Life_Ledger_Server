@@ -4,6 +4,20 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.3.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.3.0 — Integrations hub: choose what shows on Calendar, Reminders, My Day & Notifications + Mobile PWA v8.5.0",
+        "highlights": [
+            "Bundles Mobile PWA v8.5.0.",
+            "New Settings → Integrations hub (desktop) and More → Integrations (mobile): toggle every cross-module feed per destination, with Show everything / Finance-focused / Minimal presets, plain-English descriptions, 'module off' hints and an Advanced/Analyst source × destination grid",
+            "Bank transactions can now appear on the desktop Calendar (on by default, matching mobile; hidden from the Planner) and every Calendar layer is now a real toggle that works on desktop and phone",
+            "Calendar setup wizard layers (bills, subscriptions, paydays, transactions, shifts, school, workouts) were dead switches; they now control the Calendar",
+            "My Day and Reminders feeds are driven by the same shared catalog; synced to the phone; defaults unchanged; no data is ever deleted when a feed is hidden",
+            "release.py now validates the integrations catalog before every release",
+        ],
+    },
+    {
         "version": "6.2.0",
         "date": "2026-12-27",
         "channel": "release",

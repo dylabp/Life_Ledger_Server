@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.4.0";
+  const PWA_VERSION = "8.5.0";
   const LOCAL_SCHEMA_VERSION = 31;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -1179,6 +1179,20 @@
     return hit && hit.value !== undefined && hit.value !== null && String(hit.value) !== ""
       ? String(hit.value)
       : fallback;
+  }
+
+  // Integrations hub (static/integrations_catalog.js): is catalog source `src` allowed to show in `dest`?
+  // Toggles are ordinary synced settings rows, so desktop and phone always agree.
+  function intSlot(dest, src) {
+    const cat = window.LL_INTEGRATIONS;
+    const row = cat && (cat.sources || []).find((x) => x.id === src);
+    return row && row[dest] ? row[dest] : null;
+  }
+  function intOn(dest, src) {
+    const slot = intSlot(dest, src);
+    if (!slot) return true;
+    const v = String(sFlag(slot.key, slot.default === false ? "false" : "true")).toLowerCase();
+    return v === "true" || v === "1" || v === "yes" || v === "on";
   }
 
   function ensureValidTab() {
@@ -3902,6 +3916,17 @@
       await commitLocalEdit("Monthly credit check reminder added 🔔");
     };
   }
+  // Integrations hub write: plain synced settings rows (same table the desktop uses)
+  async function setIntegrationFlags(changes, msg) {
+    if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
+    const t = ensureTable("settings");
+    Object.keys(changes).forEach((k) => {
+      const hit = t.find((r) => r.key === k);
+      if (hit) hit.value = changes[k]; else t.push({ key: k, value: changes[k] });
+    });
+    await commitLocalEdit(msg || "Integrations updated");
+  }
+
   async function setDevFlag(key, val) {
     const boolVal = (val === true || val === "true" || val === "1" || val === 1);
     const str = boolVal ? "true" : "false";
@@ -10829,6 +10854,7 @@
         data: "Data & Reports",
         appearance: "Appearance",
         checkin_notif: "Check-In & Alerts",
+        integrations: "Integrations",
         account: "Account & Security",
         gig_work: "Gig Work",
         server_admin: "Server Admin",
@@ -11562,7 +11588,7 @@
     const td = todayISO();
     const overdue = rems.filter((r) => r.due_date && r.due_date < td).length;
     const highP = rems.filter((r) => Number(r.priority) >= 3 || String(r.priority || "").toLowerCase() === "high").length;
-    const assigns = tbl("assignments").filter((a) => !["done", "completed"].includes(String(a.status || "todo")));
+    const assigns = !intOn("reminders", "school") ? [] : tbl("assignments").filter((a) => !["done", "completed"].includes(String(a.status || "todo")));
     return `
       ${isAdv() && allRems.length ? `
         <div class="m-hstrip">
@@ -12270,10 +12296,10 @@
       });
     });
 
-    const shiftsTd = tbl("work_shifts").filter((s) => String(s.shift_date || s.date || "").slice(0, 10) === td);
+    const shiftsTd = !intOn("my_day", "shifts") ? [] : tbl("work_shifts").filter((s) => String(s.shift_date || s.date || "").slice(0, 10) === td);
     const shiftsDone = shiftsTd.filter((s) => s.status === "completed" || s.confirmed).length;
 
-    const activeSubs = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.active !== 0 && s.next_due_date);
+    const activeSubs = !intOn("my_day", "subscriptions") ? [] : tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.active !== 0 && s.next_due_date);
     const threeAgo = (() => { const d = new Date(); d.setDate(d.getDate() - 3); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })();
     const allTxForBills = tbl("transactions");
     const isSubAlreadyPaidMobile = (s) => {
@@ -12299,7 +12325,7 @@
     };
     const billsTd = activeSubs.filter((s) => (s.next_due_date === td || (s.next_due_date < td && s.next_due_date >= threeAgo)) && !isSubAlreadyPaidMobile(s));
 
-    const asgTd = tbl("assignments").filter((a) => {
+    const asgTd = !intOn("my_day", "school") ? [] : tbl("assignments").filter((a) => {
       const dd = String(a.due_date || "").slice(0, 10);
       return dd === td || (dd && dd < td && a.status !== "completed");
     });
@@ -18134,6 +18160,7 @@
       { id: "focus", attr: 'data-more-sub="focus"', ico: "📐", title: "App Layout", sub: "Home Icon Hub, bottom bars, sidebars, drawers & phone spacing", kws: "app layout home hub icons simple kids bottom bar sidebar left right drawer zen top tabs grid roomy dense clean reorder" },
       { id: "presets", attr: 'data-more-sub="presets"', ico: "🧩", title: "Module Presets & Detail Mode", sub: `${curPreset.label} • Presets, workouts split & Simple/Basic/Advanced/Analyst`, kws: "preset module presets focus finance disc golf running health workout everyday essentials all-around fitness mode student simple basic advanced analyst data depth detail depth" },
       { id: "dis_tabs", attr: 'id="btn-more-dis-tabs"', ico: "🚫", title: "Show / Hide Entire Tabs", sub: "Enable or hide any tab or subtab (Money, Disc Golf, Running, School, etc.)", kws: "show hide disable enable remove tabs subtabs navigation bottom bar sidebar menu customize" },
+      { id: "integrations", attr: 'data-more-sub="integrations"', ico: "🔌", title: "Integrations", sub: "Choose what shows on Calendar, Reminders & My Day (bills, paydays, school, workouts…)", kws: "integrations integration calendar show hide events bills paydays transactions reminders my day sources feeds toggle what shows where connect link modules cross" },
       { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people supplements hydration water bottle" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
       { id: "privacy", attr: 'data-more-sub="privacy"', ico: "🕵️", title: "Privacy Center (My Privacy Settings)", sub: "Own account visibility, mask, push pings, mail cache & telemetry", kws: "privacy private visibility public profile community social my privacy settings own account blur mask hide balances lockdown cycle discreet push locked screen unencrypted broadcast mail remote images tracking pixels local cache bug telemetry zero knowledge e2ee data controls" },
@@ -18159,6 +18186,28 @@
     ];
     window.__llSettingsSearchItems = MOBILE_SETTINGS_SEARCH_ITEMS;
 
+    if (sub === "integrations") {
+      const cat = window.LL_INTEGRATIONS || { destinations: [], sources: [], presets: [] };
+      const mobDests = (cat.destinations || []).filter((d) => d.id !== "notifications");
+      const rowsFor = (d) => (cat.sources || []).filter((src) => src[d.id] && (src[d.id].platforms || []).includes("mobile")).map((src) => `
+        <label class="m-menu-row" style="cursor:pointer">
+          <span class="m-menu-ico">${esc(src.icon || "•")}</span>
+          <span class="m-menu-main"><div class="m-menu-title">${esc(src.label)}</div><div class="m-menu-sub">${esc(src.desc || "")}</div></span>
+          <input type="checkbox" data-m-int-toggle="${esc(src[d.id].key)}" ${intOn(d.id, src.id) ? "checked" : ""} aria-label="${esc(src.label)} in ${esc(d.label)}" />
+        </label>`).join("");
+      return `${backToSettings}
+        <div class="m-card" style="padding:12px 14px">
+          <div class="m-card-title"><span>🔌 Integrations</span><span class="m-pill green">Syncs</span></div>
+          <div class="m-muted" style="font-size:12px">Choose what each part of the app shows from your other modules. Turning something off only hides it &mdash; your data is never deleted. These settings sync with your desktop.</div>
+          <div class="m-chip-row" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+            ${(cat.presets || []).map((pr) => `<button type="button" class="m-chip" data-m-int-preset="${esc(pr.id)}">${esc(pr.label)}</button>`).join("")}
+          </div>
+        </div>
+        ${mobDests.map((d) => { const rows = rowsFor(d); return rows ? `
+          <div class="m-an-subhdr" style="margin:10px 4px 4px">${esc(d.icon)} ${esc(d.label)}</div>
+          <div class="m-menu-group">${rows}</div>` : ""; }).join("")}
+        <div class="m-muted" style="font-size:11.5px;margin:10px 6px">Notification categories and desktop-only sources (like vehicle dates or Spark reminders) are managed in the desktop app &rarr; Settings &rarr; Integrations.</div>`;
+    }
     if (sub === "features") {
       const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
       const dietOn = readPref("feature_diet_tracker_enabled", "0") === "1";
@@ -18535,6 +18584,11 @@
 
         <div class="m-an-subhdr m-set-hdr">Notifications &amp; Data</div>
         <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="integrations">
+            <span class="m-menu-ico">🔌</span>
+            <span class="m-menu-main"><div class="m-menu-title">Integrations</div><div class="m-menu-sub">What shows on Calendar, Reminders &amp; My Day</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
           <button type="button" class="m-menu-row" data-more-sub="checkin_notif">
             <span class="m-menu-ico">🔔</span>
             <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Alerts</div><div class="m-menu-sub">Focus Lv ${getFocusLevel()} • ${esc(getFocusLevelCfg().label)}</div></span>
@@ -24028,15 +24082,25 @@
     const enabledFeeds = new Set(tbl("calendar_feeds").filter((f) => f.is_enabled !== 0).map((f) => String(f.id)));
     // Every source the Calendar uses for upcoming items, so Planner never disagrees with it.
     const pool = [];
-    const add = (date, icon, title, sub, time, kind) => { const ds = dOnly(date); if (/^\d{4}-\d{2}-\d{2}$/.test(ds)) pool.push({ ds, icon, title, sub: sub || "", time: String(time || "").trim(), kind }); };
+    let pSrc = null;
+    const add = (date, icon, title, sub, time, kind) => { if (pSrc && !intOn("calendar", pSrc)) return; const ds = dOnly(date); if (/^\d{4}-\d{2}-\d{2}$/.test(ds)) pool.push({ ds, icon, title, sub: sub || "", time: String(time || "").trim(), kind }); };
+    pSrc = "appointments";
     tbl("appointments").forEach((ap) => { if (ap.status !== "cancelled" && ap.status !== "completed") add(ap.date, "📅", ap.title || "Appointment", [ap.location, ap.category].filter(Boolean).join(" • "), ap.time, "appt"); });
+    pSrc = "feeds";
     tbl("external_events").forEach((ex) => { if (ex.feed_id != null && enabledFeeds.size && !enabledFeeds.has(String(ex.feed_id))) return; add(ex.start_date, "📆", ex.title || "Event", ex.location || "", ex.is_all_day ? "" : ex.start_time, "ext"); });
+    pSrc = "upkeep";
     tbl("upkeep_items").forEach((u) => add(u.next_due_date, "🔧", u.title || "Upkeep", u.category || "", "", "upkeep"));
+    pSrc = null;
     tbl("planner_blocks").forEach((pb) => add(pb.block_date, "🗓", pb.title || "Block", pb.category || "", pb.start_time, "plan"));
+    pSrc = "subscriptions";
     tbl("subscriptions").filter((x) => x.is_active !== 0 && x.active !== 0).forEach((x) => add(x.next_due_date, "↻", `Bill: ${x.name}`, money(x.amount), "", "bill"));
+    pSrc = "reminders";
     tbl("reminders").filter((r) => !r.is_completed).forEach((r) => add(r.due_date, "☑", r.title || "Reminder", r.priority && r.priority !== "normal" ? r.priority : "", r.due_time, "rem"));
+    pSrc = "school";
     tbl("assignments").filter((x) => x.status !== "completed").forEach((x) => add(x.due_date, "🎓", x.title || "Assignment", x.course_label || x.course || "", x.due_time, "school"));
+    pSrc = "shifts";
     tbl("work_shifts").forEach((w) => add(w.shift_date || w.date, "💼", `Shift: ${w.job_name || w.role || w.title || "Work"}`, [w.start_time && w.end_time ? `${t12(w.start_time)}–${t12(w.end_time)}` : "", w.hours ? `${w.hours}h` : ""].filter(Boolean).join(" • "), w.start_time, "work"));
+    pSrc = "workouts";
     getAllMobileWorkouts().forEach((w) => add(w.date || w.workout_date, "💪", w.title || w.type || w.workout_type || "Workout", "", "", "fit"));
     tbl("runs").forEach((r) => add(r.date, "🏃", r.title || "Run", r.distance_mi ? `${r.distance_mi} mi` : "", "", "fit"));
     const byTime = (x, y) => (x.time ? 0 : 1) - (y.time ? 0 : 1) || x.time.localeCompare(y.time);
@@ -24697,13 +24761,17 @@
     const matchesFilter = (kind) => !filterGroups[cFilt] || filterGroups[cFilt].has(kind);
 
     const eventsByDate = {};
+    let curSrc = null; // catalog source id of the block currently being plotted (see intOn)
+    const useSrc = (src) => { curSrc = src; };
     const pushEv = (d, kind, title, sub = "", time = "", meta = null) => {
+      if (curSrc && !intOn("calendar", curSrc)) return;
       const ds = String(d || "").slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) return;
       (eventsByDate[ds] = eventsByDate[ds] || []).push({ kind, title, sub, time: String(time || "").trim(), meta });
     };
 
     // 1. Appointments
+    useSrc("appointments");
     const allAppts = tbl("appointments").slice().sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || String(a.time || "").localeCompare(String(b.time || "")));
     const upcomingAppts = [];
     const pastAppts = [];
@@ -24716,6 +24784,7 @@
     pastAppts.reverse();
 
     // 2. External synced calendar events (.ics / iCloud / Google / Canvas)
+    useSrc("feeds");
     const enabledFeedIds = new Set(tbl("calendar_feeds").filter((f) => f.is_enabled !== 0).map((f) => String(f.id)));
     tbl("external_events").forEach((ex) => {
       if (ex.feed_id != null && enabledFeedIds.size && !enabledFeedIds.has(String(ex.feed_id))) return;
@@ -24733,14 +24802,19 @@
     });
 
     // 3. Upkeep items
+    useSrc("upkeep");
     tbl("upkeep_items").forEach((u) => pushEv(u.next_due_date, "upkeep", `🔧 ${u.title || "Upkeep"}`, u.category || "Upkeep"));
 
     // 4. Planner blocks
+    useSrc(null);
     tbl("planner_blocks").forEach((p) => pushEv(p.block_date, "plan", `🗓 ${p.title || "Block"}`, p.category || "Planner", p.start_time || ""));
 
     // 5. Transactions, Paystubs, Accounts bills, Subscriptions
+    useSrc("transactions");
     tbl("transactions").forEach((t) => pushEv(t.date, "tx", t.merchant || t.description || t.category || "Transaction", money(t.amount)));
+    useSrc("paydays");
     tbl("paystubs").forEach((p) => pushEv(p.pay_date, "tx", `💵 Payday: ${p.employer || "Paycheck"}`, p.net_pay ? money(p.net_pay) : ""));
+    useSrc("bills");
     tbl("accounts").forEach((a) => {
       if (a.is_active === 0 || Number(a.balance || 0) <= 0) return;
       if (a.type === "pay_in_4" && a.next_due_date) {
@@ -24750,17 +24824,21 @@
         pushEv(`${yr}-${String(mo + 1).padStart(2, "0")}-${String(dn).padStart(2, "0")}`, "bill", `💳 Bill: ${a.name}`, a.monthly_payment ? `~${money(a.monthly_payment)}/mo` : "");
       }
     });
+    useSrc("subscriptions");
     tbl("subscriptions").filter((s) => s.active !== 0 && s.is_active !== 0).forEach((s) => {
       const due = String(s.next_due_date || "").slice(0, 10);
       if (due) pushEv(due, "bill", `↻ Bill: ${s.name}`, money(s.amount));
     });
 
     // 6. Reminders, Work Shifts, Time Off
+    useSrc("reminders");
     tbl("reminders").forEach((r) => pushEv(r.due_date, "rem", `☑ ${r.title || "Reminder"}`, r.is_completed ? "Done ✓" : (r.priority || "Reminder"), r.due_time || ""));
+    useSrc("shifts");
     tbl("work_shifts").forEach((s) => pushEv(s.shift_date || s.date, "bill", `◴ ${s.job_name || s.role || s.title || "Work Shift"}`, [s.start_time && s.end_time ? `${s.start_time}–${s.end_time}` : "", s.hours ? `${s.hours}h` : ""].filter(Boolean).join(" • "), s.start_time || ""));
     tbl("work_time_off").forEach((o) => pushEv(o.start_date, "rem", `🌴 Time Off: ${o.reason || o.status || ""}`, o.status || ""));
 
     // 7. School semesters, courses, assignments
+    useSrc("school");
     const mDowIdx = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
     const mSems = tbl("school_semesters");
     mSems.forEach((s) => {
@@ -24803,10 +24881,13 @@
     }
 
     // 8. Fitness & Sports
+    useSrc("workouts");
     getAllMobileWorkouts().forEach((w) => pushEv(w.date || w.workout_date || w.created_at, "fit", `💪 ${w.title || w.type || w.workout_type || "Workout"}`, (w.duration_mins || w.duration_min) ? `${w.duration_mins || w.duration_min} min` : ""));
     tbl("runs").forEach((r) => pushEv(r.date, "fit", `🏃 ${r.title || "Run"}`, r.distance_mi ? `${r.distance_mi} mi` : ""));
+    useSrc("disc_golf");
     tbl("disc_golf_rounds").forEach((d) => pushEv(d.date, "fit", `🥏 ${d.course_name || d.course || "Disc Golf"}`, d.total_score ? `Score ${d.total_score}` : ""));
 
+    useSrc(null);
     const getEvs = (ds) => {
       const list = (eventsByDate[ds] || []).filter((e) => matchesFilter(e.kind));
       return list.sort((a, b) => (a.time ? 0 : 1) - (b.time ? 0 : 1) || String(a.time || "").localeCompare(String(b.time || "")));
@@ -25052,6 +25133,22 @@
       }
       const calViewBtn = target.closest("[data-cal-view]");
       if (calViewBtn) { state.calView = calViewBtn.dataset.calView; render(); return; }
+      const intTogEl = target.closest("[data-m-int-toggle]");
+      if (intTogEl) { setIntegrationFlags({ [intTogEl.dataset.mIntToggle]: intTogEl.checked ? "true" : "false" }, intTogEl.checked ? "Shown ✓" : "Hidden (data kept)"); return; }
+      const intPreEl = target.closest("[data-m-int-preset]");
+      if (intPreEl) {
+        const cat = window.LL_INTEGRATIONS || {};
+        const pr = (cat.presets || []).find((x) => x.id === intPreEl.dataset.mIntPreset);
+        if (pr) {
+          const keep = new Set(pr.sources || []);
+          const changes = {};
+          (cat.sources || []).forEach((src) => ["calendar", "reminders", "my_day"].forEach((d) => {
+            if (src[d]) changes[src[d].key] = pr.mode === "all_on" || keep.has(src.id) ? "true" : "false";
+          }));
+          setIntegrationFlags(changes, `Applied “${pr.label}” ✓`).then(() => render());
+        }
+        return;
+      }
       const remFiltBtn = target.closest("[data-m-rem-filter]");
       if (remFiltBtn) { state.remFilter = remFiltBtn.dataset.mRemFilter; render(); return; }
       const calFiltBtn = target.closest("[data-cal-filter]");

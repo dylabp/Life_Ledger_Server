@@ -1,6 +1,6 @@
 {
-  "pwa_version": "8.4.0",
-  "bundled_at": "2026-12-27T21:27:18+00:00",
+  "pwa_version": "8.5.0",
+  "bundled_at": "2026-12-27T21:41:51+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "about_catalog.js",
@@ -20,6 +20,7 @@
     "financial_plans_mobile.js",
     "importers.js",
     "index.html",
+    "integrations_catalog.js",
     "mail_crypto.js",
     "manifest.webmanifest",
     "med_catalog.js",
