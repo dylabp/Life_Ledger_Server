@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.95";
+  const PWA_VERSION = "8.2.96";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -5539,6 +5539,15 @@
       };
       const markMeB = document.getElementById("mbl-mark-me");
       if (markMeB) markMeB.onclick = async () => {
+        const myUidBl = Number(((state.mCommunity && state.mCommunity.my_profile) || {}).user_id || (state.auth && state.auth.user_id) || 0);
+        const blocked = Array.from(selected).filter((nm) => {
+          const lk = Comm.getLinkedMember(nm);
+          return Comm.isOtherRealSocial ? Comm.isOtherRealSocial(lk, myUidBl) : Boolean(lk && !lk.is_dummy && Number(lk.user_id) > 0 && (myUidBl <= 0 || Number(lk.user_id) !== myUidBl));
+        });
+        if (blocked.length) {
+          toast(`Cannot mark another member's linked social account as You (${blocked.join(", ")}). Use Server Admin for account changes.`, true);
+          return;
+        }
         const namesLow = new Set(Array.from(selected).map((n) => n.trim().toLowerCase()));
         const scArr = ensureTable("disc_golf_scores");
         scArr.forEach((sc) => {
@@ -5581,13 +5590,15 @@
         ${people.length ? people.map((p) => {
           const sp = parseSports(p);
           const lk = Comm ? Comm.getLinkedMember(p.name) : null;
+          const myUidMp = Number(((state.mCommunity && state.mCommunity.my_profile) || {}).user_id || (state.auth && state.auth.user_id) || 0);
+          const otherSocMp = Boolean(Comm && Comm.isOtherRealSocial ? Comm.isOtherRealSocial(lk, myUidMp) : (lk && !lk.is_dummy && Number(lk.user_id) > 0 && (myUidMp <= 0 || Number(lk.user_id) !== myUidMp)));
           return `<div class="m-row" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;border:none;gap:6px">
             <div class="m-row-main">
-              <div class="m-row-title"><span class="m-person-dot" style="background:${esc(p.color_hex || "#3b82f6")};margin-right:6px"></span>${esc(p.name)}${p.is_me ? ` <span class="m-pill green" style="font-size:9px">Me</span>` : ""}${lk ? ` <span class="m-pill blue" style="font-size:9px">${esc(lk.avatar_emoji || "👤")} @${esc(lk.username)}</span>` : ""}</div>
+              <div class="m-row-title"><span class="m-person-dot" style="background:${esc(p.color_hex || "#3b82f6")};margin-right:6px"></span>${esc(p.name)}${p.is_me ? ` <span class="m-pill green" style="font-size:9px">Me</span>` : ""}${lk ? ` <span class="m-pill ${lk.is_dummy ? "amber" : "blue"}" style="font-size:9px">${lk.is_dummy ? "👻 " : esc(lk.avatar_emoji || "👤") + " "}@${esc(lk.username)}</span>` : ""}</div>
               <div class="m-row-sub">${p.nickname ? esc(p.nickname) + " • " : ""}${sp.map((x) => x === "disc_golf" ? "🥏 DG" : x === "running" ? "🏃 Run" : x).join(" • ")}</div>
             </div>
             ${lk ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" data-mp-cmp="${lk.user_id}">Compare</button>` : ""}
-            <button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 9px" data-del-person="${p.id}">✕</button>
+            ${otherSocMp ? `<span class="m-pill neutral" style="font-size:9px">🔒</span>` : `<button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 9px" data-del-person="${p.id}">✕</button>`}
           </div>`;
         }).join("") : `<div class="m-muted" style="font-size:12.5px;text-align:center;padding:10px">No saved people yet — add your first teammate below!</div>`}
       </div>
@@ -5637,6 +5648,12 @@
       const newName = f.name.value.trim();
       const nk = _canonPersonName(newName);
       if (!nk) return toast("Enter a valid name.", true);
+      const myUidMp2 = Number(((state.mCommunity && state.mCommunity.my_profile) || {}).user_id || (state.auth && state.auth.user_id) || 0);
+      const lkNew = Comm ? Comm.getLinkedMember(newName) : null;
+      const isOtherNew = Boolean(Comm && Comm.isOtherRealSocial ? Comm.isOtherRealSocial(lkNew, myUidMp2) : (lkNew && !lkNew.is_dummy && Number(lkNew.user_id) > 0 && (myUidMp2 <= 0 || Number(lkNew.user_id) !== myUidMp2)));
+      if (isOtherNew && f.is_me.checked) {
+        return toast("Cannot mark another member's linked social account as Me outside Server Admin.", true);
+      }
       const sports = [];
       if (f.sp_dg.checked) sports.push("disc_golf");
       if (f.sp_run.checked) sports.push("running");
@@ -15542,6 +15559,8 @@
           ${people.length ? people.map((p) => {
             const st = pStats(p);
             const lk = Comm ? Comm.getLinkedMember(p.name) : null;
+            const myUidM = Number(((state.mCommunity && state.mCommunity.my_profile) || {}).user_id || (state.auth && state.auth.user_id) || 0);
+            const isOtherSocM = Boolean(Comm && Comm.isOtherRealSocial ? Comm.isOtherRealSocial(lk, myUidM) : (lk && !lk.is_dummy && Number(lk.user_id) > 0 && (myUidM <= 0 || Number(lk.user_id) !== myUidM)));
             const otherNames = people.filter((x) => x !== p && norm(x.name) !== norm(p.name)).map((x) => x.name);
             const fm = (Comm && typeof Comm.findFuzzyMatches === "function") ? Comm.findFuzzyMatches(p.name, otherNames, 0.72) : [];
             const dup = fm.find((m) => savedPeople.some((sp) => norm(sp.name) === norm(m.name))) || fm[0];
@@ -15553,14 +15572,19 @@
                   ${p.is_me ? `<span class="m-pill green" style="font-size:9px">You</span>` : ""}
                   ${lk ? `<span class="m-pill ${lk.is_dummy ? "amber" : "blue"}" style="font-size:9px">${lk.is_dummy ? "👻 " : ""}@${esc(lk.username)}</span>` : ""}
                   ${p.fromHistory ? `<span class="m-pill neutral" style="font-size:9px">History</span>` : ""}
-                  ${dup ? `<span class="m-pill amber" style="font-size:9px">Match: ${esc(dup.name)}?</span>` : ""}
+                  ${dup && !isOtherSocM ? `<span class="m-pill amber" style="font-size:9px">Match: ${esc(dup.name)}?</span>` : ""}
                 </strong>
-                <div style="display:flex;gap:4px;flex-wrap:wrap">
-                  ${dup ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-merge-from="${esc(p.name)}" data-m-dg-merge-into="${esc(dup.name)}">⇄ Merge → ${esc(dup.name)}</button>` : ""}
-                  ${p.fromHistory ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-save-person="${esc(p.name)}">+ Save</button>` : ""}
-                  ${!p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-blink="${esc(p.name)}">${lk ? `Aliases` : `🔗 Link`}</button>` : ""}
-                  ${lk && !p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">Compare</button>` : ""}
-                  ${!p.fromHistory && p.id != null ? `<button type="button" class="m-btn danger sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-del-person="${p.id}" aria-label="Delete ${esc(p.name)}">✕</button>` : ""}
+                <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+                  ${isOtherSocM ? `
+                    <span class="m-pill neutral" style="font-size:9px">🔒 Linked</span>
+                    <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">Compare</button>
+                  ` : `
+                    ${dup ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-merge-from="${esc(p.name)}" data-m-dg-merge-into="${esc(dup.name)}">⇄ Merge → ${esc(dup.name)}</button>` : ""}
+                    ${p.fromHistory ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-save-person="${esc(p.name)}">+ Save</button>` : ""}
+                    ${!p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-blink="${esc(p.name)}">${lk ? `Aliases` : `🔗 Link`}</button>` : ""}
+                    ${lk && !p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">Compare</button>` : ""}
+                    ${!p.fromHistory && p.id != null ? `<button type="button" class="m-btn danger sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-del-person="${p.id}" aria-label="Delete ${esc(p.name)}">✕</button>` : ""}
+                  `}
                 </div>
               </div>
               <div class="m-kpi-grid-3">

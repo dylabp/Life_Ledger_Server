@@ -910,10 +910,20 @@
     return { upgraded, matchedLocal, ensured, created, total_candidates: groups.size };
   }
 
+  function isOtherRealSocial(linkedMember, myUserId) {
+    if (!linkedMember) return false;
+    const uid = Number(linkedMember.user_id || 0);
+    if (linkedMember.is_dummy || uid <= 0) return false;
+    const me = Number(myUserId || 0);
+    if (me > 0) return uid !== me;
+    return true;
+  }
+
   global.LifeLedgerCommunity = {
     getLinks,
     getLinkedMember,
     getLinkedMembersInEntry,
+    isOtherRealSocial,
     canonicalName,
     nameSimilarity,
     splitTeamNames,

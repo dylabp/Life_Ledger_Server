@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.98",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.98 — Bundle Mobile PWA v8.2.96 (Lock Linked Social Accounts)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.96 paired with Desktop v8.2.96 (prevents marking, editing, merging, or deleting another member's real linked social account outside dedicated Server Admin panels).",
+        ],
+    },
+    {
         "version": "6.0.97",
         "date": "2026-12-26",
         "channel": "release",
