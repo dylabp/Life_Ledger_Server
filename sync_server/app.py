@@ -737,7 +737,7 @@ def make_handler(
             if origin and origin in origins:
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
-                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Teller-Access-Token, X-Plaid-Access-Token, X-Plaid-Client-Id, X-Plaid-Secret, X-Plaid-Env, X-LifeLedger-Allow-Shrink, X-LifeLedger-Client, X-Shortcut-Token")
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Teller-Access-Token, X-Plaid-Access-Token, X-Plaid-Client-Id, X-Plaid-Secret, X-Plaid-Env, X-LifeLedger-Allow-Shrink, X-LifeLedger-Keystore-Create-Only, X-LifeLedger-Client, X-Shortcut-Token")
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 
         def _send_json(self, data: Any, status: int = 200) -> None:
@@ -1370,6 +1370,9 @@ def make_handler(
                 if path == "/sync/v1/blobs/latest":
                     sess = self._require_user(conn)
                     if not sess:
+                        return
+                    if not sess.get("can_sync", True):
+                        self._send_error("Sync permission is disabled for this account.", 403)
                         return
                     row = conn.execute(
                         """SELECT rev, device_id, key_epoch, schema_version, iv, aad, ciphertext, ciphertext_sha256, size_bytes, created_at
@@ -3397,10 +3400,10 @@ def make_handler(
                                    wrapped_dek_recovery=excluded.wrapped_dek_recovery, wrapped_dek_recovery_iv=excluded.wrapped_dek_recovery_iv,
                                    key_epoch=excluded.key_epoch, updated_at=excluded.updated_at""",
                             (
-                                sess["user_id"], k_alg, max(100_000, int(ks.get("kdf_iterations", 310_000))),
+                                sess["user_id"], k_alg, max(100_000, min(1_000_000, int(ks.get("kdf_iterations", 310_000)))),
                                 str(ks.get("kdf_salt") or "").strip(), str(ks.get("wrapped_dek_passphrase") or "").strip(),
                                 str(ks.get("wrapped_dek_passphrase_iv") or "").strip(),
-                                max(100_000, int(ks.get("recovery_kdf_iterations", 310_000))),
+                                max(100_000, min(1_000_000, int(ks.get("recovery_kdf_iterations", 310_000)))),
                                 str(ks.get("recovery_kdf_salt") or "").strip(), str(ks.get("wrapped_dek_recovery") or "").strip(),
                                 str(ks.get("wrapped_dek_recovery_iv") or "").strip(),
                                 max(1, int(ks.get("key_epoch", 1))), now_iso(),
@@ -3429,6 +3432,9 @@ def make_handler(
                     if extra_k:
                         self._send_error(f"Unexpected keystore fields: {', '.join(sorted(extra_k))}", 400)
                         return
+                    if not conn.execute("SELECT 1 FROM keystores WHERE user_id = ?", (sess["user_id"],)).fetchone():
+                        self._send_error("No encryption keystore exists for this account; nothing to re-wrap.", 404)
+                        return
                     ps, ph, pi = hash_password(new_auth_hash)
                     conn.execute("BEGIN IMMEDIATE")
                     try:
@@ -3436,12 +3442,17 @@ def make_handler(
                             "UPDATE users SET auth_mode='single_password', auth_salt=?, auth_iters=?, password_salt=?, password_hash=?, password_iters=? WHERE id=?",
                             (new_auth_salt, new_auth_iters, ps, ph, pi, sess["user_id"]),
                         )
+                        # A credential reset invalidates every OTHER signed-in device.
+                        conn.execute(
+                            "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND (revoked_at IS NULL OR revoked_at = '')",
+                            (now_iso(), sess["user_id"], sess["session_id"]),
+                        )
                         conn.execute(
                             """UPDATE keystores SET kdf_alg='PBKDF2-HKDF-SHA256', kdf_iterations=?, kdf_salt=?,
                                    wrapped_dek_passphrase=?, wrapped_dek_passphrase_iv=?, updated_at=?
                                WHERE user_id=?""",
                             (
-                                max(100_000, int(ks.get("kdf_iterations", 310_000))),
+                                max(100_000, min(1_000_000, int(ks.get("kdf_iterations", 310_000)))),
                                 str(ks.get("kdf_salt") or "").strip(),
                                 str(ks.get("wrapped_dek_passphrase") or "").strip(),
                                 str(ks.get("wrapped_dek_passphrase_iv") or "").strip(),
@@ -4587,6 +4598,18 @@ def make_handler(
                     for k in req:
                         if not str(body.get(k) or "").strip():
                             self._send_error(f"Missing required keystore field: {k}")
+                            return
+                    # Create-only guard: first-time vault setup sends this header so a client that
+                    # failed to read an existing keystore can never replace its DEK (which would
+                    # orphan every encrypted blob and the recovery key).
+                    if (self.headers.get("X-LifeLedger-Keystore-Create-Only") or "").strip() == "1":
+                        if conn.execute("SELECT 1 FROM keystores WHERE user_id = ?", (sess["user_id"],)).fetchone():
+                            store.log_event(conn, "keystore_create_blocked", sess["user_id"], sess["user_id"], "existing keystore")
+                            self._send_error(
+                                "An encryption keystore already exists for this account. Sign in and unlock it instead of creating a new one.",
+                                409,
+                                {"code": "keystore_exists"},
+                            )
                             return
                     conn.execute(
                         """INSERT INTO keystores (

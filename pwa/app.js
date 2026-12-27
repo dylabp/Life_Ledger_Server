@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.119";
+  const PWA_VERSION = "8.2.120";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -9608,7 +9608,7 @@
         if (pvk && state.auth.auth_mode === "single_password") {
           if (!state.keystoreExists) {
             const created = await Crypto.createKeystoreWithVaultKey(pvk, state.auth.user_id, null, state.auth.auth_salt, state.auth.auth_iters);
-            await api("/sync/v1/keystore", { method: "PUT", body: JSON.stringify(created.keystore) });
+            await api("/sync/v1/keystore", { method: "PUT", headers: { "X-LifeLedger-Keystore-Create-Only": "1" }, body: JSON.stringify(created.keystore) });
             state.keystoreExists = true; state.keystore = created.keystore; state.newRecoveryKey = created.recoveryKey;
             if (keepLogin) await Store.setDeviceKey(Crypto.getRuntimeKey());
             state.screen = "unlock"; render(); return;
@@ -26492,7 +26492,9 @@
         const devId = (state.auth && state.auth.device_id) || getStableMobileDeviceId();
         const keepLogin = e.target.keep_signed_in ? Boolean(e.target.keep_signed_in.checked) : true;
         savePref("keep_login", keepLogin ? "1" : "0");
+        // Never guess the login mode: if params can't be read, abort instead of sending a plaintext password.
         const pRes = await api(`/sync/v1/auth/params?username=${encodeURIComponent(username)}`, { method: "GET", noAuth: true }).catch(() => null);
+        if (!pRes || !pRes.auth_mode) throw new Error("Couldn't reach the server to start sign-in. Check your connection and try again.");
         let derived = null;
         const loginBody = { username, device_id: devId, device_name: detectDeviceName(), keep_signed_in: keepLogin };
         if (pRes && pRes.auth_mode === "single_password" && pRes.auth_salt) {
@@ -26536,7 +26538,7 @@
         if (derived && state.auth.auth_mode === "single_password") {
           if (!state.keystoreExists) {
             const created = await Crypto.createKeystoreWithVaultKey(derived.vault_key, state.auth.user_id, null, state.auth.auth_salt, state.auth.auth_iters);
-            await api("/sync/v1/keystore", { method: "PUT", body: JSON.stringify(created.keystore) });
+            await api("/sync/v1/keystore", { method: "PUT", headers: { "X-LifeLedger-Keystore-Create-Only": "1" }, body: JSON.stringify(created.keystore) });
             state.keystoreExists = true; state.keystore = created.keystore; state.newRecoveryKey = created.recoveryKey;
             if (keepLogin) await Store.setDeviceKey(Crypto.getRuntimeKey());
             state.screen = "unlock";
@@ -26599,7 +26601,7 @@
           } else {
             created = await Crypto.createKeystore(pass, state.auth.user_id);
           }
-          await api("/sync/v1/keystore", { method: "PUT", body: JSON.stringify(created.keystore) });
+          await api("/sync/v1/keystore", { method: "PUT", headers: { "X-LifeLedger-Keystore-Create-Only": "1" }, body: JSON.stringify(created.keystore) });
           state.keystoreExists = true; state.keystore = created.keystore; state.newRecoveryKey = created.recoveryKey;
         } else if (state.unlockMode === "recover") {
           if (isSingle) {

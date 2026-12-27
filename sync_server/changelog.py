@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.120",
+        "date": "2026-12-26",
+        "channel": "alpha",
+        "title": "Release v6.0.120 — Keystore Create-Only Guard, Safer Credential Reset & Bundle Mobile PWA v8.2.120",
+        "highlights": [
+            "Keystore Create-Only Guard (PUT /sync/v1/keystore): Clients doing first-time vault setup send X-LifeLedger-Keystore-Create-Only: 1; if a keystore already exists the server answers HTTP 409 (code: 'keystore_exists') and logs keystore_create_blocked, so a failed or racing keystore lookup can never replace your real encryption key.",
+            "Recovery Credential Reset Hardening (POST /sync/v1/me/recovery-update-auth): Now requires an existing keystore (404 otherwise) and revokes every other signed-in device session when the login credential is reset.",
+            "Permission & Clamp Consistency: GET /sync/v1/blobs/latest now honors the can_sync permission like the other blob routes, and auth-mode switching clamps keystore KDF iterations to the same 100k-1M range as PUT /keystore.",
+            "Bundled Mobile PWA v8.2.120: no plaintext password fallback when login parameters cannot be read, create-only keystore header on first-time setup, and recovery keys typed with spaces always recognized.",
+        ],
+    },
+    {
         "version": "6.0.119",
         "date": "2026-12-26",
         "channel": "release",

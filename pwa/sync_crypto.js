@@ -3,7 +3,7 @@
  * Security model:
  * - Generates a random 256-bit Data Encryption Key (DEK) per user.
  * - Wraps the DEK with PBKDF2-HMAC-SHA256 (310,000 iterations) derived from the
- *   user's Sync Passphrase, and wraps a second copy using a 24-word Recovery Key.
+ *   user's Sync Passphrase, and wraps a second copy using a 32-character Recovery Key (legacy 24-word keys still accepted).
  * - Keeps the active DEK strictly in JS RAM (CryptoKey) — never written to disk,
  *   localStorage, IndexedDB, SQLite, or sent to any server.
  * - Encrypts every snapshot with AES-256-GCM (random 12-byte IV) and binds AAD
@@ -126,14 +126,10 @@
   function normalizeRecoveryKey(raw) {
     const s = String(raw || "").trim();
     if (!s) return "";
-    // Support BOTH new 32-char grouped keys AND legacy 16-24 word recovery keys
-    if (!s.includes(" ") && is32CharRecoveryKey(s)) {
-      return s.toUpperCase().replace(/[^A-Z0-9]+/g, "");
-    }
+    // A 32-char key may be typed with hyphens OR spaces. Legacy word phrases (16+ words,
+    // each 3+ letters) can never strip down to exactly 32 characters, so length decides.
     const stripped = s.toUpperCase().replace(/[^A-Z0-9]+/g, "");
-    if (stripped.length === 32 && !/^[a-z\s]+$/.test(s.toLowerCase())) {
-      return stripped;
-    }
+    if (stripped.length === 32) return stripped;
     return s.toLowerCase().replace(/[^a-z]+/g, " ").trim().replace(/\s+/g, " ");
   }
 
