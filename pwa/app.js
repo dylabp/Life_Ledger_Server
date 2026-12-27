@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.118";
+  const PWA_VERSION = "8.2.119";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -1155,6 +1155,22 @@
     if (local) return local;
     const hit = tbl("settings").find((r) => r.key === "fitness_nav_mode");
     return (hit && hit.value) ? String(hit.value) : "combined";
+  }
+
+  function getAllMobileWorkouts() {
+    const out = [];
+    const seen = new Set();
+    const push = (w) => {
+      if (!w) return;
+      const ds = String(w.date || w.workout_date || w.created_at || "").slice(0, 10);
+      const key = `${w.id != null ? w.id : ""}|${ds}|${String(w.title || w.workout_type || w.type || "").toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(w);
+    };
+    tbl("wellness_workouts").forEach(push);
+    tbl("workouts").forEach(push);
+    return out;
   }
 
   function sFlag(k, fallback = "true") {
@@ -2326,7 +2342,7 @@
           disc_golf_discs: tbl("disc_golf_discs"),
           runs: tbl("runs"),
           running_shoes: tbl("running_shoes"),
-          workouts: tbl("workouts"),
+          workouts: getAllMobileWorkouts(),
         }, mp);
         const prevRounds = Number((((mp.summary || {}).disc_golf) || {}).rounds_count || 0);
         const newRounds = Number((((summary || {}).disc_golf) || {}).rounds_count || 0);
@@ -5124,7 +5140,7 @@
       disc_golf_discs: tbl("disc_golf_discs"),
       runs: tbl("runs"),
       running_shoes: tbl("running_shoes"),
-      workouts: tbl("workouts"),
+      workouts: getAllMobileWorkouts(),
     }, { share_disc_golf: true, share_dg_bag: true, share_dg_extras: true, share_dg_rounds: true, share_dg_courses: true, share_running: true, share_runs_detail: true, share_running_shoes: true, share_prs: true, share_wellness: true });
     // Auto-refresh stale server profile if partial rounds were previously uploaded or best/avg shifted
     if (enabled && myProf.is_public && myProf.share_disc_golf && myProf.share_auto_publish !== false && tbl("disc_golf_rounds").length > 0) {
@@ -5419,7 +5435,7 @@
           disc_golf_discs: tbl("disc_golf_discs"),
           runs: tbl("runs"),
           running_shoes: tbl("running_shoes"),
-          workouts: tbl("workouts"),
+          workouts: getAllMobileWorkouts(),
         }, opts) : {};
         try {
           await api("/sync/v1/community/profile", { method: "PUT", body: JSON.stringify({ ...opts, summary }) });
@@ -7362,7 +7378,7 @@
       if (rtCnt) dispatch("routines_daily", readPref("notif_routines_time", "18:30"), "🔁 Daily Routines", `${rtCnt} active routine${rtCnt === 1 ? "" : "s"} waiting today.`, false, "routines", "routines");
     }
     if (!fCfg.essentialsOnly && readPref("notif_workouts", "0") === "1") {
-      const wDone = tbl("workouts").some((w) => String(w.date || "").slice(0, 10) === td) || tbl("runs").some((r) => String(r.date || "").slice(0, 10) === td);
+      const wDone = getAllMobileWorkouts().some((w) => String(w.date || w.workout_date || "").slice(0, 10) === td) || tbl("runs").some((r) => String(r.date || r.run_date || "").slice(0, 10) === td) || tbl("disc_golf_rounds").some((d) => String(d.date || "").slice(0, 10) === td);
       if (!wDone) dispatch("workout_daily", readPref("notif_workouts_time", "17:30"), "💪 Workout Reminder", "Ready to log today's workout or run?", false, "workouts", "workouts");
     }
     if (!fCfg.essentialsOnly && readPref("notif_shopping", "0") === "1") {
@@ -12055,9 +12071,10 @@
     const remsTd = tbl("reminders").filter((r) => !Number(r.is_completed) && r.due_date && r.due_date <= td);
 
     const noWork = state.focus === "no_workout";
-    const wkTd = tbl("wellness_workouts").filter((w) => String(w.date || "").slice(0, 10) === td);
-    const runTd = tbl("runs").filter((r) => String(r.date || r.run_date || "").slice(0, 10) === td);
-    const fitDone = wkTd.length + runTd.length;
+    const wkTd = getAllMobileWorkouts().filter((w) => String(w.date || w.workout_date || w.created_at || "").slice(0, 10) === td);
+    const runTd = tbl("runs").filter((r) => String(r.date || r.run_date || r.start_time || "").slice(0, 10) === td);
+    const dgTd = tbl("disc_golf_rounds").filter((d) => String(d.date || "").slice(0, 10) === td);
+    const fitDone = wkTd.length + runTd.length + dgTd.length;
 
     const dueGigsCi = getDueMobileGigReminders();
     const totItems = medTot + shiftsTd.length + dueGigsCi.length + billsTd.length + asgTd.length + routinesTd.length + remsTd.length + 1;
@@ -12230,8 +12247,9 @@
           <div class="m-card-title"><span>💪 Workouts &amp; Runs Today</span>${fitDone ? `<span class="m-pill green">${fitDone} logged</span>` : ""}</div>
           ${fitDone ? `
             <div style="display:flex;flex-direction:column;gap:6px">
-              ${wkTd.map((w) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">💪 ${esc(w.title || "Workout")}</div><div class="m-row-sub">${esc(w.workout_type || "")}${w.duration_mins ? ` • ${w.duration_mins}m` : ""}</div></div><span class="m-pill green">Done ✓</span></div>`).join("")}
+              ${wkTd.map((w) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">💪 ${esc(w.title || w.workout_type || w.type || "Workout")}</div><div class="m-row-sub">${esc(w.workout_type || w.type || "")}${w.duration_mins || w.duration_min ? ` • ${w.duration_mins || w.duration_min}m` : ""}</div></div><span class="m-pill green">Done ✓</span></div>`).join("")}
               ${runTd.map((r) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">🏃 ${esc(r.title || "Run")}</div><div class="m-row-sub">${r.distance_mi || r.distance ? `${r.distance_mi || r.distance} mi` : "Logged"}</div></div><span class="m-pill green">Done ✓</span></div>`).join("")}
+              ${dgTd.map((d) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">🥏 ${esc(d.course_name || d.course || "Disc Golf Round")}</div><div class="m-row-sub">${d.total_score ? `Score ${d.total_score}` : "Logged"}</div></div><span class="m-pill green">Done ✓</span></div>`).join("")}
             </div>` : `<div class="m-muted" style="font-size:12.5px">Nothing logged yet today.</div>`}
           <div class="m-btn-row">
             <button type="button" class="m-btn sm" id="btn-ci-add-wk">+ Log Workout</button>
@@ -23664,7 +23682,7 @@
       tbl("reminders").filter((r) => String(r.due_date || "").slice(0, 10) === iso && !r.is_completed).forEach((r) => items.push(`☑ ${r.title}`));
       tbl("assignments").filter((a) => String(a.due_date || "").slice(0, 10) === iso && a.status !== "completed").forEach((a) => items.push(`🎓 ${a.title}`));
       tbl("work_shifts").filter((w) => String(w.shift_date || w.date || "").slice(0, 10) === iso).forEach((w) => items.push(`💼 Shift: ${w.role || "Work"} (${w.hours || "?"}h)`));
-      tbl("workouts").filter((w) => String(w.date || "").slice(0, 10) === iso).forEach((w) => items.push(`💪 ${w.title || w.type || "Workout"}`));
+      getAllMobileWorkouts().filter((w) => String(w.date || w.workout_date || "").slice(0, 10) === iso).forEach((w) => items.push(`💪 ${w.title || w.type || w.workout_type || "Workout"}`));
       tbl("runs").filter((r) => String(r.date || "").slice(0, 10) === iso).forEach((r) => items.push(`🏃 ${r.title || "Run"} (${r.distance_mi || 0} mi)`));
       days.push({ iso, lbl, items });
     }
@@ -24416,7 +24434,7 @@
     }
 
     // 8. Fitness & Sports
-    tbl("workouts").forEach((w) => pushEv(w.date, "fit", `💪 ${w.title || w.type || "Workout"}`, w.duration_mins ? `${w.duration_mins} min` : ""));
+    getAllMobileWorkouts().forEach((w) => pushEv(w.date || w.workout_date || w.created_at, "fit", `💪 ${w.title || w.type || w.workout_type || "Workout"}`, (w.duration_mins || w.duration_min) ? `${w.duration_mins || w.duration_min} min` : ""));
     tbl("runs").forEach((r) => pushEv(r.date, "fit", `🏃 ${r.title || "Run"}`, r.distance_mi ? `${r.distance_mi} mi` : ""));
     tbl("disc_golf_rounds").forEach((d) => pushEv(d.date, "fit", `🥏 ${d.course_name || d.course || "Disc Golf"}`, d.total_score ? `Score ${d.total_score}` : ""));
 

@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.119",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.119 — Bundle Mobile PWA v8.2.119 (Check-In Workouts Fix)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.119 paired with Desktop v8.2.119 so logged workouts, runs with timestamped dates, and disc golf rounds show up accurately in Mobile Check-In, Calendar, Planner, and Social profiles.",
+        ],
+    },
+    {
         "version": "6.0.118",
         "date": "2026-12-26",
         "channel": "release",
