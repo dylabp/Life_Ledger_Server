@@ -10,8 +10,8 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.15.0";
-  const LOCAL_SCHEMA_VERSION = 31;
+  const PWA_VERSION = "9.0.0";
+  const LOCAL_SCHEMA_VERSION = 32;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -24537,6 +24537,81 @@
     renderSwz();
   }
 
+  // ---- School grades (mobile) ----
+  function openMobileGradeCategorySheet(courseId, ex = null) {
+    const c = ex || {};
+    openSheet(`<h3>${ex ? "Edit Category" : "Add Category"}</h3>
+      <div class="m-field"><label>Name</label><input class="m-input" id="mgc-name" value="${esc(c.name || "")}" placeholder="Homework, Exams…" /></div>
+      <div class="m-grid-2" style="gap:6px"><div class="m-field"><label>Worth (% of grade)</label><input class="m-input" type="number" step="0.5" id="mgc-w" value="${esc(c.weight_pct ?? 20)}" /></div>
+      <div class="m-field"><label>Drop lowest</label><input class="m-input" type="number" min="0" max="10" id="mgc-d" value="${esc(c.drop_lowest ?? 0)}" /></div></div>
+      <div class="m-btn-row" style="margin-top:8px">${ex ? `<button type="button" class="m-btn danger sm" id="mgc-del">Delete</button>` : `<button type="button" class="m-btn sm" id="mgc-cancel">Cancel</button>`}<button type="button" class="m-btn primary sm" id="mgc-save">Save</button></div>`, { skipAutoMode: true });
+    const cn = document.getElementById("mgc-cancel"); if (cn) cn.onclick = closeSheet;
+    const dl = document.getElementById("mgc-del");
+    if (dl) dl.onclick = async () => { state.snapshot.tables.school_grade_categories = tbl("school_grade_categories").filter((x) => String(x.id) !== String(ex.id)); closeSheet(); await commitLocalEdit("Category removed"); };
+    document.getElementById("mgc-save").onclick = async () => {
+      const name = (document.getElementById("mgc-name").value || "").trim();
+      if (!name) return toast("Enter a category name.", true);
+      const rec = { name: name.slice(0, 60), weight_pct: Math.max(0, Math.min(100, Number(document.getElementById("mgc-w").value) || 0)), drop_lowest: Math.max(0, Math.min(10, Number(document.getElementById("mgc-d").value) || 0)) };
+      const arr = ensureTable("school_grade_categories");
+      if (ex) { const i = arr.findIndex((x) => String(x.id) === String(ex.id)); if (i >= 0) arr[i] = { ...arr[i], ...rec }; }
+      else arr.push({ id: nextId(arr), course_id: courseId, ...rec, is_demo: 0, created_at: new Date().toISOString() });
+      closeSheet(); await commitLocalEdit("Category saved");
+    };
+  }
+  function openMobileGradeScoreSheet(courseId, categoryId = null, ex = null) {
+    const g = ex || {};
+    const cats = tbl("school_grade_categories").filter((x) => String(x.course_id) === String(courseId));
+    const sel = ex ? g.category_id : categoryId;
+    openSheet(`<h3>${ex ? "Edit Score" : "Add Score"}</h3>
+      <div class="m-field"><label>What was it?</label><input class="m-input" id="mgs-title" value="${esc(g.title || "")}" placeholder="Midterm 1, HW 3…" /></div>
+      <div class="m-field"><label>Category</label><select class="m-select" id="mgs-cat"><option value="">None</option>${cats.map((x) => `<option value="${x.id}" ${String(x.id) === String(sel) ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
+      <div class="m-grid-2" style="gap:6px"><div class="m-field"><label>Score</label><input class="m-input" type="number" step="any" id="mgs-sc" value="${esc(g.score ?? "")}" placeholder="blank = not graded" /></div>
+      <div class="m-field"><label>Out of</label><input class="m-input" type="number" step="any" id="mgs-out" value="${esc(g.out_of ?? 100)}" /></div></div>
+      <div class="m-field"><label>Date</label><input class="m-input" type="date" id="mgs-date" value="${esc(g.date || "")}" /></div>
+      <div class="m-btn-row" style="margin-top:8px">${ex ? `<button type="button" class="m-btn danger sm" id="mgs-del">Delete</button>` : `<button type="button" class="m-btn sm" id="mgs-cancel">Cancel</button>`}<button type="button" class="m-btn primary sm" id="mgs-save">Save</button></div>`, { skipAutoMode: true });
+    const cn = document.getElementById("mgs-cancel"); if (cn) cn.onclick = closeSheet;
+    const dl = document.getElementById("mgs-del");
+    if (dl) dl.onclick = async () => { state.snapshot.tables.school_grades = tbl("school_grades").filter((x) => String(x.id) !== String(ex.id)); closeSheet(); await commitLocalEdit("Score removed"); };
+    document.getElementById("mgs-save").onclick = async () => {
+      const title = (document.getElementById("mgs-title").value || "").trim();
+      if (!title) return toast("Enter what it was.", true);
+      const scRaw = document.getElementById("mgs-sc").value;
+      const rec = { title: title.slice(0, 100), category_id: document.getElementById("mgs-cat").value ? Number(document.getElementById("mgs-cat").value) : null,
+        score: scRaw === "" ? null : Number(scRaw), out_of: Math.max(0.01, Number(document.getElementById("mgs-out").value) || 100), date: document.getElementById("mgs-date").value || "" };
+      const arr = ensureTable("school_grades");
+      if (ex) { const i = arr.findIndex((x) => String(x.id) === String(ex.id)); if (i >= 0) arr[i] = { ...arr[i], ...rec }; }
+      else arr.push({ id: nextId(arr), course_id: courseId, assignment_id: null, notes: "", ...rec, is_demo: 0, created_at: new Date().toISOString() });
+      closeSheet(); await commitLocalEdit("Score saved");
+    };
+  }
+  function openMobileGradeWhatIfSheet(courseId) {
+    const G = window.LL_GRADES, scale = G.parseScale(readPref("school_grade_scale", ""));
+    const course = tbl("school_courses").find((x) => String(x.id) === String(courseId)) || { id: courseId };
+    const cats = tbl("school_grade_categories").filter((x) => String(x.course_id) === String(courseId));
+    const targets = [...new Set(scale.map((r) => r[1]))].filter((l) => l !== "F");
+    openSheet(`<h3>🎯 What do I need?</h3>
+      <div class="m-field"><label>Next score is in</label><select class="m-select" id="mwi-cat">${cats.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></div>
+      <div class="m-grid-2" style="gap:6px"><div class="m-field"><label>Worth (points)</label><input class="m-input" type="number" step="any" id="mwi-out" value="100" /></div>
+      <div class="m-field"><label>I want</label><select class="m-select" id="mwi-t">${targets.map((l) => `<option value="${esc(l)}">${esc(l)}</option>`).join("")}</select></div></div>
+      <div id="mwi-res" style="padding:10px;border-radius:10px;background:var(--surface-2);font-size:13.5px;line-height:1.5"></div>
+      <div class="m-btn-row" style="margin-top:8px"><button type="button" class="m-btn sm" id="mwi-close">Close</button></div>`, { skipAutoMode: true });
+    const upd = () => {
+      const letter = document.getElementById("mwi-t").value, min = (scale.find((r) => r[1] === letter) || [90])[0], out = Number(document.getElementById("mwi-out").value);
+      const r = G.whatIf(course, tbl("school_grade_categories"), tbl("school_grades"), document.getElementById("mwi-cat").value, out, min);
+      document.getElementById("mwi-res").textContent = r.needed === null ? (r.reason || "")
+        : r.already ? `${letter} is already locked in, even with a 0 on this one.`
+        : !r.possible ? `Finishing with ${letter} (${min}%) isn't reachable using only this one: you'd need ${r.needed.toFixed(1)}%. Try a bigger category, like the final.`
+        : `You need ${r.needed.toFixed(1)}% on it (${((r.needed / 100) * out).toFixed(1)} points) to finish with ${letter} (${min}%+).`;
+    };
+    ["mwi-cat", "mwi-out", "mwi-t"].forEach((id) => document.getElementById(id).addEventListener("input", upd));
+    document.getElementById("mwi-close").onclick = closeSheet;
+    upd();
+  }
+  async function mobileGradeTemplate(courseId) {
+    const arr = ensureTable("school_grade_categories");
+    [["Homework", 20], ["Quizzes", 10], ["Midterm", 30], ["Final exam", 40]].forEach(([name, w]) => arr.push({ id: nextId(arr), course_id: courseId, name, weight_pct: w, drop_lowest: 0, is_demo: 0, created_at: new Date().toISOString() }));
+    await commitLocalEdit("Typical categories added");
+  }
   function openMobileEditCourseSheet(courseObj = null) {
     const c = courseObj || {};
     const isEdit = Boolean(c.id);
@@ -24642,6 +24717,7 @@
       <button type="button" class="m-chip ${sub === "overview" ? "active" : ""}" data-msch-sub="overview">Overview</button>
       <button type="button" class="m-chip ${sub === "schedule" ? "active" : ""}" data-msch-sub="schedule">🗓 Schedule</button>
       <button type="button" class="m-chip ${sub === "classes" ? "active" : ""}" data-msch-sub="classes">📚 Classes (${classes.length})</button>
+      <button type="button" class="m-chip ${sub === "grades" ? "active" : ""}" data-msch-sub="grades">📈 Grades</button>
       <button type="button" class="m-chip ${sub === "assignments" ? "active" : ""}" data-msch-sub="assignments">📝 Homework</button>
       <button type="button" class="m-chip ${sub === "terms" ? "active" : ""}" data-msch-sub="terms">🎓 Terms (${sems.length})</button>
     </div>`;
@@ -24663,6 +24739,31 @@
           }).join("")}
         </div>
         ${onlineCls.length ? `<div class="m-card"><div class="m-card-title"><span>🌐 Online / Async (${onlineCls.length})</span></div>${onlineCls.map(classRow).join("")}</div>` : ""}`;
+    }
+    if (sub === "grades") {
+      const G = window.LL_GRADES;
+      if (!G) return `${chipBar}<div class="m-card"><div class="m-muted">Grade tools are still loading. Reload the app.</div></div>`;
+      const cats = tbl("school_grade_categories"), grs = tbl("school_grades");
+      const scale = G.parseScale(readPref("school_grade_scale", ""));
+      if (!classes.length) return `${chipBar}<div class="m-card"><div class="m-muted" style="font-size:12.5px">Add a class first (Classes tab), then enter scores here to see your current grade.</div></div>`;
+      return `${chipBar}<div class="m-muted" style="font-size:12px;margin-bottom:8px">Enter scores and what each kind of work is worth. LifeLedger works out your current grade and what you need on the next exam.</div>
+        ${classes.map((c) => {
+          const g = G.courseGrade(c, cats, grs, { scale });
+          const mine = cats.filter((x) => String(x.course_id) === String(c.id));
+          const rows = g.cats.map((r) => `<div class="m-row" data-mgr-cat-edit="${r.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(r.name)} <span class="m-muted">${r.weight}%</span></div><div class="m-row-sub">${r.count} score${r.count === 1 ? "" : "s"}</div></div><strong>${r.pct === null ? "—" : r.pct.toFixed(1) + "%"}</strong><button type="button" class="m-pill green" style="border:none;margin-left:6px" data-mgr-add="${c.id}" data-mgr-cat="${r.id}">+</button></div>`).join("");
+          const own = grs.filter((x) => String(x.course_id) === String(c.id)).sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 6);
+          return `<div class="m-card">
+            <div class="m-card-title"><span>${esc(c.code || c.name)}</span><span style="font-size:15px;font-weight:800">${g.pct === null ? "No scores" : g.pct.toFixed(1) + "% · " + esc(g.letter)}</span></div>
+            ${rows || `<div class="m-muted" style="font-size:12px">No categories yet.</div>`}
+            ${own.length ? `<div class="m-muted" style="font-size:11px;margin-top:6px">Recent</div>${own.map((x) => `<div class="m-row" data-mgr-edit="${x.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(x.title)}</div><div class="m-row-sub">${esc(x.date || "")}</div></div><strong>${x.score === null || x.score === undefined || x.score === "" ? "—" : esc(x.score) + "/" + esc(x.out_of)}</strong></div>`).join("")}` : ""}
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+              ${mine.length ? "" : `<button type="button" class="m-btn primary sm" data-mgr-tpl="${c.id}">✨ Add typical categories</button>`}
+              <button type="button" class="m-btn sm" data-mgr-addcat="${c.id}">+ Category</button>
+              <button type="button" class="m-btn sm" data-mgr-add="${c.id}">+ Score</button>
+              ${mine.length && g.pct !== null ? `<button type="button" class="m-btn sm" data-mgr-whatif="${c.id}">🎯 What do I need?</button>` : ""}
+              ${g.letter && g.letter !== c.grade ? `<button type="button" class="m-btn sm" data-mgr-apply="${c.id}" data-mgr-letter="${esc(g.letter)}">Use ${esc(g.letter)} as final</button>` : ""}
+            </div></div>`;
+        }).join("")}`;
     }
     if (sub === "classes") {
       return `${chipBar}
@@ -26103,6 +26204,24 @@
       if (target.closest("#btn-msch-add-crs")) { openMobileEditCourseSheet(null); return; }
       const schSubBtn = target.closest("[data-msch-sub]");
       if (schSubBtn) { state.schoolSub = schSubBtn.dataset.mschSub || "overview"; render(); return; }
+      const mgAddCat = target.closest("[data-mgr-addcat]");
+      if (mgAddCat) { openMobileGradeCategorySheet(Number(mgAddCat.dataset.mgrAddcat)); return; }
+      const mgCatEdit = target.closest("[data-mgr-cat-edit]");
+      if (mgCatEdit && !target.closest("[data-mgr-add]")) { const cat = tbl("school_grade_categories").find((x) => String(x.id) === mgCatEdit.dataset.mgrCatEdit); if (cat) openMobileGradeCategorySheet(cat.course_id, cat); return; }
+      const mgAdd = target.closest("[data-mgr-add]");
+      if (mgAdd) { openMobileGradeScoreSheet(Number(mgAdd.dataset.mgrAdd), mgAdd.dataset.mgrCat || null); return; }
+      const mgEdit = target.closest("[data-mgr-edit]");
+      if (mgEdit) { const gr = tbl("school_grades").find((x) => String(x.id) === mgEdit.dataset.mgrEdit); if (gr) openMobileGradeScoreSheet(gr.course_id, gr.category_id, gr); return; }
+      const mgWhat = target.closest("[data-mgr-whatif]");
+      if (mgWhat) { openMobileGradeWhatIfSheet(Number(mgWhat.dataset.mgrWhatif)); return; }
+      const mgTpl = target.closest("[data-mgr-tpl]");
+      if (mgTpl) { mobileGradeTemplate(Number(mgTpl.dataset.mgrTpl)); return; }
+      const mgApply = target.closest("[data-mgr-apply]");
+      if (mgApply) {
+        const cr = tbl("school_courses").find((x) => String(x.id) === mgApply.dataset.mgrApply);
+        if (cr) { cr.grade = mgApply.dataset.mgrLetter; commitLocalEdit("Final grade saved"); }
+        return;
+      }
       const schEditCrs = target.closest("[data-msch-edit-crs]");
       if (schEditCrs) {
         const hit = tbl("school_courses").find((x) => String(x.id) === schEditCrs.dataset.mschEditCrs);

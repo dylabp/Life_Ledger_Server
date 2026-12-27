@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v6.13.0`)
+# LifeLedger Sync Server (`v7.0.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.13.0` *(bundles Mobile PWA `v8.15.0` at `/m/`)*  
+**Current Version:** `v7.0.0` *(bundles Mobile PWA `v9.0.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.13.0` (Current)** — New School layout setting: bundle School and Assignments into one app with a tab strip (default in Basic and Simple), or keep them as separate sidebar apps (default in Advanced and Analyst); switch any time with the link at the top of the School pages; Nothing is deleted when you switch layouts; it only changes how the same screens are arranged Bundles Mobile PWA `v8.15.0`.
+- **`v7.0.0` (Current)** — New Grades tab in School on desktop and mobile: set what each kind of work is worth (homework, exams...), enter scores, and see your current weighted grade and letter per class; 'What do I need?' calculator: tells you the score needed on the next exam or final to finish with the grade you want; One-tap 'typical categories' starter, drop-lowest-scores option, and 'use this as my final grade' to feed GPA; Schema 32 adds two tables (grade categories and scores); they are included in backups, sync and Lockdown, and deleting a class removes its grades Bundles Mobile PWA `v9.0.0`.
+- **`v6.13.0`** — New School layout setting: bundle School and Assignments into one app with a tab strip (default in Basic and Simple), or keep them as separate sidebar apps (default in Advanced and Analyst); switch any time with the link at the top of the School pages; Nothing is deleted when you switch layouts; it only changes how the same screens are arranged Bundles Mobile PWA `v8.15.0`.
 - **`v6.12.1`** — release.py promote ALPHA Beta and promote Beta main fast-forward both repos, run the checks, then push (never force-pushes) Bundles Mobile PWA `v8.14.1`.
 - **`v6.12.0`** — The iPhone Home Screen Widget sheet is now four numbered steps: install Scriptable, pick a look, copy the script, paste it and add the widget; Title, size and slot controls moved into a Customize section (open by default in Advanced and Analyst modes) Bundles Mobile PWA `v8.14.0`.
 - **`v6.11.0`** — Tapping one of your own Disc Golf rounds on mobile now shows all round data, not just the scorecard: course info with weather, wind and format, players with aces, birdies, bogeys and OB, the full scorecard with Out/In and +/-, highlights, score breakdown, score-to-par line, GPS map with shots and pins, and shot analytics by disc; Your private round notes stay in the sheet (never shared); Edit and Delete are unchanged; every mode sees all the data; Rounds that only have a total score still open fine, and very old score-only rounds keep the previous simple view Bundles Mobile PWA `v8.13.0`.
