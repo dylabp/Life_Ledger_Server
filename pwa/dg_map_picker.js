@@ -495,14 +495,24 @@
         const wy = cw.y - rect.height / 2 + (e.clientY - rect.top);
         const ll = worldToLatLng(wx, wy, zoom);
         const pe = ensureEntry(holeIdx);
-        pushUndo(holeIdx);
         if (dropMode === "tee") {
+          if (pe.tee_lat != null && pe.tee_lng != null) {
+            const ok = window.confirm(`Hole ${holeIdx + 1} Tee is already marked (${round6(pe.tee_lat)}, ${round6(pe.tee_lng)}).\n\nOverwrite it with the new spot?`);
+            if (!ok) return;
+          }
+          pushUndo(holeIdx);
           pe.tee_lat = round6(ll.lat);
           pe.tee_lng = round6(ll.lng);
           toast(`Hole ${holeIdx + 1} Tee set (${pe.tee_lat}, ${pe.tee_lng})`);
         } else {
           pe.positions = pe.positions || {};
-          pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), lat: round6(ll.lat), lng: round6(ll.lng) };
+          const curP = pe.positions[pe.active];
+          if (curP && curP.lat != null && curP.lng != null) {
+            const ok = window.confirm(`Hole ${holeIdx + 1} Pin ${pe.active} is already marked (${round6(curP.lat)}, ${round6(curP.lng)}).\n\nOverwrite it with the new spot?`);
+            if (!ok) return;
+          }
+          pushUndo(holeIdx);
+          pe.positions[pe.active] = { ...(curP || {}), lat: round6(ll.lat), lng: round6(ll.lng) };
           toast(`Hole ${holeIdx + 1} Pin ${pe.active} set (${round6(ll.lat)}, ${round6(ll.lng)})`);
         }
         updateUi();

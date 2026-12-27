@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.92",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.92 — Bundle Mobile PWA v8.2.90 (Disc Golf Live Fixes & Tree Reshoot)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.90 paired with Desktop v8.2.90 (live Shot tab score colors, round-only Par override with reset, Tee/Pin overwrite confirmations, Stuck in Tree free reshoot house rule, and delete-shot score recalculation).",
+        ],
+    },
+    {
         "version": "6.0.91",
         "date": "2026-12-26",
         "channel": "release",

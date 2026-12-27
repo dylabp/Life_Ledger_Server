@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.89";
+  const PWA_VERSION = "8.2.90";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -13805,6 +13805,9 @@
     const optAddStroke = isDgOptOn("dg_opt_add_stroke");
     const optMulligan = isDgOptOn("dg_opt_mulligan");
     const optProv = isDgOptOn("dg_opt_provisional");
+    const optTree = isDgOptOn("dg_opt_stuck_in_tree");
+    const hParOverridden = Boolean(rd.par_overrides && rd.par_overrides[String(hNum)]);
+    const basePar = (rd.course_base_pars && Number(rd.course_base_pars[hIdx]) > 0) ? Number(rd.course_base_pars[hIdx]) : hPar;
     const lastDisc = (rd.hole_discs && rd.hole_discs[String(hNum)]) || (recentFirst && recentList.length ? (bagDiscs.find((d) => String(d.name || "").toLowerCase() === recentList[0]) || {}).name || "" : "");
     const firstMissingTee = holeShots.find((s) => !s.is_mulligan && !s.ignore_missing && s.lat != null && s.lng != null && !(Number(s.dist_ft) > 0));
     const defaultLie = countedShots.length === 0 ? "Tee Shot" : "Fairway";
@@ -13814,7 +13817,7 @@
         <div class="dg-hole-nav">
           <button type="button" class="m-btn sm" id="dgl-prev" ${hIdx === 0 ? "disabled" : ""}>‹ Prev</button>
           <div style="text-align:center;min-width:0">
-            <div style="font-size:15px;font-weight:800;line-height:1.1">HOLE ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)} • Par ${hPar} • Pin ${esc(curPinEntry.active)}</div>
+            <div style="font-size:15px;font-weight:800;line-height:1.1">HOLE ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)} • <button type="button" class="m-pill ${hParOverridden ? "amber" : "neutral"}" id="dgl-par-cycle" style="border:none;cursor:pointer;font-size:11px;padding:1px 7px;vertical-align:middle">Par ${hPar}${hParOverridden ? "*" : ""} ⚙</button> • Pin ${esc(curPinEntry.active)}</div>
             <div class="m-muted" style="font-size:10.5px">${hasTee ? "🟢 Tee ✓" : "⚪ No Tee"} • ${hasPin ? "🔴 Pin ✓" : "⚪ No Pin"}${rd.collab_room_id ? " • 🤝 Collab" : ""}</div>
           </div>
           <button type="button" class="m-btn sm" id="dgl-next" ${hIdx >= rd.holes_count - 1 ? "disabled" : ""}>Next ›</button>
@@ -13878,16 +13881,18 @@
     ` : _dgViewMode === "shots" ? `
       <div class="dg-hole-strip" id="dgl-hole-strip">
         ${Array.from({ length: rd.holes_count }, (_, i) => {
-          const hCntSh = (rd.shot_log || []).filter((s) => Number(s.hole) === i + 1 && !s.is_mulligan).length;
-          return `<button type="button" class="dg-hole-pill ${hCntSh ? "bird" : ""} ${i === hIdx ? "cur" : ""}" data-dgl-jump="${i}">${i + 1}</button>`;
+          const sc = me.scores[i];
+          const pr = Number(rd.hole_pars[i] || 3);
+          const stCls = sc === null || sc === undefined ? "" : (sc < pr ? "bird" : sc === pr ? "" : sc === pr + 1 ? "bog" : "dbl");
+          return `<button type="button" class="dg-hole-pill ${stCls} ${i === hIdx ? "cur" : ""}" data-dgl-jump="${i}">${i + 1}</button>`;
         }).join("")}
       </div>
       <div class="m-card" style="padding:10px 12px;gap:8px">
         <div class="dg-hole-nav">
           <button type="button" class="m-btn sm" id="dgl-prev" ${hIdx === 0 ? "disabled" : ""}>‹ Prev</button>
           <div style="text-align:center;min-width:0">
-            <div style="font-size:17px;font-weight:800;line-height:1.1">HOLE ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)} • Par ${hPar}</div>
-            <div class="m-muted" style="font-size:11px">Pin ${esc(curPinEntry.active)} • ${hasTee ? "Tee GPS ✓" : "No Tee GPS"} • ${hasPin ? "Pin GPS ✓" : "No Pin GPS"}</div>
+            <div style="font-size:17px;font-weight:800;line-height:1.1">HOLE ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)} • <button type="button" class="m-pill ${hParOverridden ? "amber" : "neutral"}" id="dgl-par-cycle" style="border:none;cursor:pointer;font-size:11.5px;padding:1px 8px;vertical-align:middle">Par ${hPar}${hParOverridden ? "*" : ""} ⚙</button></div>
+            <div class="m-muted" style="font-size:11px">Pin ${esc(curPinEntry.active)} • ${hasTee ? "Tee GPS ✓" : "No Tee GPS"} • ${hasPin ? "Pin GPS ✓" : "No Pin GPS"}${hParOverridden ? ` • Round-only (course Par ${basePar})` : ""}</div>
           </div>
           <button type="button" class="m-btn sm primary" id="dgl-next" ${hIdx >= rd.holes_count - 1 ? "disabled" : ""}>Next ›</button>
         </div>
@@ -13944,7 +13949,8 @@
           <button type="button" class="m-btn primary sm" id="dgl-log-shot">📍 Log Shot #${countedShots.length + 1}</button>
           <button type="button" class="m-btn sm" id="dgl-hole-out">⛳ In Basket</button>
         </div>
-        ${(optWater || optAddStroke || optMulligan || optProv) ? `<div class="dg-action-grid">
+        ${(optWater || optAddStroke || optMulligan || optProv || optTree) ? `<div class="dg-action-grid">
+          ${optTree ? `<button type="button" class="m-btn sm" id="dgl-shot-tree">🌳 Stuck in Tree (0 str)</button>` : ""}
           ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water +1</button>` : ""}
           ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
           ${optMulligan ? `<button type="button" class="m-btn sm" id="dgl-shot-mull">🔁 Mulligan</button>` : ""}
@@ -13977,7 +13983,7 @@
           <button type="button" class="m-btn sm" id="dgl-prev" ${hIdx === 0 ? "disabled" : ""}>‹ Prev</button>
           <div style="text-align:center;min-width:0">
             <div style="font-size:19px;font-weight:800;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">HOLE ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)}${rd.modified_from_preset ? ` <span class="m-pill amber" style="font-size:8.5px;vertical-align:middle">Adj</span>` : ""}</div>
-            <button type="button" class="m-pill neutral" id="dgl-par-cycle" style="border:none;cursor:pointer;margin-top:3px;max-width:100%;white-space:normal">Par ${hPar}${rd.hole_distances && Number(rd.hole_distances[hIdx] || 0) > 0 ? ` • ${rd.hole_distances[hIdx]}${rd.distance_unit || "ft"}` : ""} ⚙</button>
+            <button type="button" class="m-pill ${hParOverridden ? "amber" : "neutral"}" id="dgl-par-cycle" style="border:none;cursor:pointer;margin-top:3px;max-width:100%;white-space:normal">Par ${hPar}${hParOverridden ? `* (course ${basePar})` : ""}${rd.hole_distances && Number(rd.hole_distances[hIdx] || 0) > 0 ? ` • ${rd.hole_distances[hIdx]}${rd.distance_unit || "ft"}` : ""} ⚙</button>
             ${rd.hole_notes && rd.hole_notes[String(hNum)] ? `<div class="m-muted" style="font-size:10.5px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📌 ${esc(rd.hole_notes[String(hNum)])}</div>` : ""}
           </div>
           <button type="button" class="m-btn sm primary" id="dgl-next" ${hIdx >= rd.holes_count - 1 ? "disabled" : ""}>Next ›</button>
@@ -14073,7 +14079,8 @@
           const selD = allBagDiscs.find((x) => x.name === lastDisc) || bagDiscs.find((x) => x.name === lastDisc);
           return selD ? window.LifeLedgerFlightHelper.renderHtml(selD, readPref("dg_throw_style", "rhbh"), false) : "";
         })()}</div>` : ""}
-        ${(optWater || optAddStroke || optMulligan || optProv) ? `<div class="dg-action-grid">
+        ${(optWater || optAddStroke || optMulligan || optProv || optTree) ? `<div class="dg-action-grid">
+          ${optTree ? `<button type="button" class="m-btn sm" id="dgl-shot-tree">🌳 Stuck in Tree (0 str)</button>` : ""}
           ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water +1</button>` : ""}
           ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
           ${optMulligan ? `<button type="button" class="m-btn sm" id="dgl-shot-mull">🔁 Mulligan</button>` : ""}
@@ -14246,6 +14253,9 @@
       const hIdx = rd.hole_idx;
       const hNum = hIdx + 1;
       const curPar = Number(rd.hole_pars[hIdx] || 3);
+      if (!Array.isArray(rd.course_base_pars)) rd.course_base_pars = [...rd.hole_pars];
+      const origPar = Number(rd.course_base_pars[hIdx] || curPar);
+      const isOvr = Boolean(rd.par_overrides && rd.par_overrides[String(hNum)]);
       const curDist = rd.hole_distances ? Number(rd.hole_distances[hIdx] || 0) : 0;
       const curNote = (rd.hole_notes && rd.hole_notes[String(hNum)]) || "";
       const curLbl = (rd.hole_labels && rd.hole_labels[hIdx]) || String(hNum);
@@ -14254,19 +14264,20 @@
       let nextPar = curPar;
       openSheet(`
         <h3>⚙ Adjust Hole ${esc(curLbl)}</h3>
-        <div class="m-muted" style="font-size:12px">Temporary pin moved or par changed? Adjust on the fly — for this round only, or save back to your course preset!</div>
-        <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
-          <div class="m-field"><label>Hole Par</label>
+        <div class="m-banner warn" style="font-size:11.5px;margin-top:4px"><strong>Round-only override:</strong> Changing Par here only affects <em>this round</em> (e.g. temporary pin moved) and will <strong>NOT</strong> modify your saved or synced course.</div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+          <div class="m-field"><label>Hole Par (This Round Only)${isOvr ? ` — Course default: Par ${origPar}` : ""}</label>
             <div style="display:flex;gap:6px">
               ${[2, 3, 4, 5, 6].map((pv) => `<button type="button" class="m-btn ${nextPar === pv ? "primary" : ""} sm" data-dgl-setpar="${pv}" style="flex:1">${pv}</button>`).join("")}
             </div>
+            ${isOvr ? `<button type="button" class="m-btn sm" id="dgl-adj-reset-par" style="margin-top:5px">↺ Reset to Course Par (${origPar})</button>` : ""}
           </div>
           <div class="m-grid-2" style="gap:6px">
             <div class="m-field"><label>Label</label><input class="m-input" id="dgl-adj-lbl" value="${esc(curLbl)}" /></div>
             <div class="m-field"><label>Distance (${dUnit})</label><input class="m-input" type="number" min="0" max="2000" id="dgl-adj-dist" value="${curDist > 0 ? curDist : ""}" placeholder="Optional" /></div>
           </div>
           <div class="m-field"><label>OB / Mando / Pin Note</label><input class="m-input" id="dgl-adj-note" value="${esc(curNote)}" placeholder="e.g. Basket moved to long pin, mando left" /></div>
-          ${hasPreset ? `<label class="m-toggle-row"><input type="checkbox" id="dgl-adj-save-preset" /><span>Also update saved preset “${esc(rd.course_name)}”</span></label>` : ""}
+          ${hasPreset ? `<label class="m-toggle-row"><input type="checkbox" id="dgl-adj-save-preset" /><span>Optional: also permanently update saved preset “${esc(rd.course_name)}”</span></label>` : ""}
           <div class="m-btn-row">
             <button type="button" class="m-btn sm" id="dgl-adj-addhole">+ Add Hole After</button>
             ${rd.holes_count > 1 ? `<button type="button" class="m-btn danger sm" id="dgl-adj-remhole">− Remove Hole</button>` : ""}
@@ -14283,6 +14294,18 @@
           document.querySelectorAll("[data-dgl-setpar]").forEach((x) => x.classList.toggle("primary", Number(x.dataset.dglSetpar) === nextPar));
         };
       });
+      const resetParBtn = document.getElementById("dgl-adj-reset-par");
+      if (resetParBtn) {
+        resetParBtn.onclick = () => {
+          nextPar = origPar;
+          rd.hole_pars[hIdx] = origPar;
+          if (rd.par_overrides) delete rd.par_overrides[String(hNum)];
+          saveDgLiveRound(rd);
+          closeSheet();
+          toast(`Hole ${curLbl} reset to course Par ${origPar}`);
+          render();
+        };
+      }
       const persistPresetIfChecked = async () => {
         const cb = document.getElementById("dgl-adj-save-preset");
         if (!cb || !cb.checked || rd.course_id == null) return;
@@ -14329,6 +14352,9 @@
       };
       document.getElementById("dgl-adj-apply").onclick = async () => {
         rd.hole_pars[hIdx] = nextPar;
+        rd.par_overrides = rd.par_overrides || {};
+        if (nextPar !== origPar) rd.par_overrides[String(hNum)] = true;
+        else delete rd.par_overrides[String(hNum)];
         rd.hole_distances = rd.hole_distances || Array(rd.holes_count).fill(0);
         rd.hole_distances[hIdx] = Math.max(0, Number(document.getElementById("dgl-adj-dist").value || 0));
         rd.hole_labels = rd.hole_labels || Array.from({ length: rd.holes_count }, (_, i) => String(i + 1));
@@ -14337,12 +14363,22 @@
         const nt = document.getElementById("dgl-adj-note").value.trim();
         if (nt) rd.hole_notes[String(hNum)] = nt; else delete rd.hole_notes[String(hNum)];
         rd.modified_from_preset = true;
+        const cbSave = document.getElementById("dgl-adj-save-preset");
+        const savedCourse = Boolean(cbSave && cbSave.checked);
         await persistPresetIfChecked();
-        saveDgLiveRound(rd); closeSheet(); toast(`Hole ${rd.hole_labels[hIdx]} set to Par ${nextPar}`); render();
+        saveDgLiveRound(rd); closeSheet();
+        toast(`Hole ${rd.hole_labels[hIdx]} set to Par ${nextPar}${savedCourse ? " (saved to course)" : " (this round only)"}`);
+        render();
       };
     };
     document.querySelectorAll("[data-dgl-jump]").forEach((b) => {
-      b.onclick = () => { rd.hole_idx = Number(b.dataset.dglJump); _dgViewMode = "play"; _dgThrowStart = null; saveDgLiveRound(rd); render(); };
+      b.onclick = () => {
+        rd.hole_idx = Number(b.dataset.dglJump);
+        if (_dgViewMode === "scorecard") _dgViewMode = "play";
+        _dgThrowStart = null;
+        saveDgLiveRound(rd);
+        render();
+      };
     });
     document.querySelectorAll("[data-dgl-dec]").forEach((b) => {
       b.onclick = () => {
@@ -14391,10 +14427,11 @@
       if (existingPin && existingPin.lat != null && existingPin.lng != null) {
         const letters = ["A", "B", "C", "D", "E", "F", "G", "H"];
         const nextLetter = letters.find((lt) => !pe.positions[lt] || pe.positions[lt].lat == null || pe.positions[lt].lng == null);
-        if (nextLetter && confirm(`Pin ${pe.active} on Hole ${hIdx + 1} is already placed (static).\n\nTap OK to add this as new Pin ${nextLetter} instead (keeps Pin ${pe.active} untouched).`)) {
+        const oldTxt = `${Number(existingPin.lat).toFixed(5)}, ${Number(existingPin.lng).toFixed(5)}`;
+        if (nextLetter && confirm(`Pin ${pe.active} on Hole ${hIdx + 1} is already marked (${oldTxt}).\n\nTap OK to add this as NEW Pin ${nextLetter} instead (keeps Pin ${pe.active} untouched).\nTap Cancel to choose whether to overwrite.`)) {
           pe.active = nextLetter;
-        } else {
-          toast(`Pin ${pe.active} stays static — switch pin letter to add another pin.`);
+        } else if (!confirm(`Overwrite existing Hole ${hIdx + 1} Pin ${pe.active} (${oldTxt}) with your new GPS position?`)) {
+          toast(`Kept existing Pin ${pe.active} unchanged.`);
           return;
         }
       }
@@ -14422,8 +14459,11 @@
       const hIdx = Math.max(0, Math.min(rd.holes_count - 1, Number(targetIdx ?? rd.hole_idx)));
       const pe = _dgGetHolePinEntry(rd, hIdx);
       if (pe.tee_lat != null && pe.tee_lng != null) {
-        toast(`Hole ${hIdx + 1} Tee is already placed (static). Use Course Manager to replace if needed.`);
-        return;
+        const oldTxt = `${Number(pe.tee_lat).toFixed(5)}, ${Number(pe.tee_lng).toFixed(5)}`;
+        if (!confirm(`Hole ${hIdx + 1} Tee is already marked (${oldTxt}).\n\nOverwrite the old Tee GPS position with your new spot?`)) {
+          toast(`Kept existing Hole ${hIdx + 1} Tee unchanged.`);
+          return;
+        }
       }
       pe.tee_lat = pos.lat; pe.tee_lng = pos.lng;
       const autoD = _dgAutoHoleDist(pe, hIdx);
@@ -14505,6 +14545,13 @@
         const tLL = parseLL(e.target.tee_ll.value);
         const pLL = parseLL(e.target.pin_ll.value);
         if (!tLL && !pLL) { toast("Enter at least one valid lat,lng pair.", true); return; }
+        const curPinObj = pe.positions[pe.active] || {};
+        if (tLL && pe.tee_lat != null && pe.tee_lng != null && (Math.abs(tLL.lat - Number(pe.tee_lat)) > 1e-6 || Math.abs(tLL.lng - Number(pe.tee_lng)) > 1e-6)) {
+          if (!confirm(`Hole ${rd.hole_idx + 1} Tee already has GPS saved (${Number(pe.tee_lat).toFixed(5)}, ${Number(pe.tee_lng).toFixed(5)}).\n\nOverwrite it?`)) return;
+        }
+        if (pLL && curPinObj.lat != null && curPinObj.lng != null && (Math.abs(pLL.lat - Number(curPinObj.lat)) > 1e-6 || Math.abs(pLL.lng - Number(curPinObj.lng)) > 1e-6)) {
+          if (!confirm(`Hole ${rd.hole_idx + 1} Pin ${pe.active} already has GPS saved (${Number(curPinObj.lat).toFixed(5)}, ${Number(curPinObj.lng).toFixed(5)}).\n\nOverwrite it?`)) return;
+        }
         if (tLL) { pe.tee_lat = tLL.lat; pe.tee_lng = tLL.lng; saveDgHoleTee(rd.course_name, rd.layout, rd.hole_idx + 1, tLL.lat, tLL.lng); }
         if (pLL) {
           pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), par: rd.hole_pars[rd.hole_idx] || 3, lat: pLL.lat, lng: pLL.lng };
@@ -14565,7 +14612,7 @@
       rd.shot_log = rd.shot_log || [];
       const me = rd.players.find((p) => p.is_me) || rd.players[0];
       const prior = rd.shot_log.filter((s) => Number(s.hole) === hNum);
-      const prevGps = prior.slice().reverse().find((s) => s.lat != null && s.lng != null);
+      const prevGps = prior.slice().reverse().find((s) => !s.is_tree_reshoot && s.lat != null && s.lng != null);
       const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
       const refLat = prevGps ? prevGps.lat : pe.tee_lat;
       const refLng = prevGps ? prevGps.lng : pe.tee_lng;
@@ -14583,6 +14630,7 @@
         lie: opts.lie || _dgSelectedLie || (countedPrior === 0 ? "Tee Shot" : "Shot"),
         tag: opts.tag || "",
         is_mulligan: Boolean(opts.is_mulligan),
+        is_tree_reshoot: Boolean(opts.is_tree_reshoot),
         penalty: Number(opts.penalty || 0),
         lat: _dgLastPos ? _dgLastPos.lat : null,
         lng: _dgLastPos ? _dgLastPos.lng : null,
@@ -14614,6 +14662,8 @@
       me.obs[rd.hole_idx] = Number(me.obs[rd.hole_idx] || 0) + 1;
       vib(); saveDgLiveRound(rd); toast("➕ Added +1 penalty stroke"); render();
     };
+    const treeBtn = document.getElementById("dgl-shot-tree");
+    if (treeBtn) treeBtn.onclick = () => recordShot({ lie: "Stuck in Tree", tag: "Tree — Free Reshoot", is_mulligan: true, is_tree_reshoot: true, penalty: 0, toastMsg: "🌳 Stuck in tree — 0 strokes, free reshoot!" });
     const mullBtn = document.getElementById("dgl-shot-mull");
     if (mullBtn) mullBtn.onclick = () => recordShot({ lie: "Mulligan", tag: "Mulligan", is_mulligan: true, toastMsg: "🔁 Mulligan logged (no penalty)" });
     const provBtn = document.getElementById("dgl-shot-prov");
@@ -14628,6 +14678,13 @@
           seen += 1;
           return seen !== idxInHole;
         });
+        const remCounted = (rd.shot_log || []).filter((s) => Number(s.hole) === hNum && !s.is_mulligan);
+        const me = rd.players.find((p) => p.is_me) || rd.players[0];
+        if (remCounted.length) {
+          me.scores[rd.hole_idx] = Math.max(1, remCounted.reduce((acc, s) => acc + 1 + Number(s.penalty || 0), 0));
+        } else {
+          me.scores[rd.hole_idx] = null;
+        }
         saveDgLiveRound(rd); render();
       };
     });
@@ -14643,6 +14700,7 @@
           <label class="m-field" style="margin:0"><span style="font-size:11.5px;font-weight:600">Throw Style</span><select class="m-select" id="dgr-tstyle" style="min-height:36px">${[["rhbh", "RHBH (Right Backhand)"], ["lhbh", "LHBH (Left Backhand)"], ["rhfh", "RHFH (Right Forehand)"], ["lhfh", "LHFH (Left Forehand)"]].map(([v, l]) => `<option value="${v}" ${readPref("dg_throw_style", "rhbh") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-water" ${isDgOptOn("dg_opt_water_hazard") ? "checked" : ""} /><span>🌊 Water Hazard (+1 stroke)</span></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-pen" ${isDgOptOn("dg_opt_add_stroke") ? "checked" : ""} /><span>➕ Add Penalty Stroke</span></label>
+          <label class="m-toggle-row"><input type="checkbox" id="dgr-tree" ${isDgOptOn("dg_opt_stuck_in_tree") ? "checked" : ""} /><span>🌳 Stuck in Tree (Free Reshoot — 0 stroke)</span></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-mull" ${isDgOptOn("dg_opt_mulligan") ? "checked" : ""} /><span>🔁 Mulligan (Free Re-Throw)</span></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-prov" ${isDgOptOn("dg_opt_provisional") ? "checked" : ""} /><span>❓ Provisional Throw</span></label>
         </div>
@@ -14657,6 +14715,8 @@
         if (tsEl) savePref("dg_throw_style", tsEl.value || "rhbh");
         savePref("dg_opt_water_hazard", document.getElementById("dgr-water").checked ? "1" : "0");
         savePref("dg_opt_add_stroke", document.getElementById("dgr-pen").checked ? "1" : "0");
+        const trEl = document.getElementById("dgr-tree");
+        if (trEl) savePref("dg_opt_stuck_in_tree", trEl.checked ? "1" : "0");
         savePref("dg_opt_mulligan", document.getElementById("dgr-mull").checked ? "1" : "0");
         savePref("dg_opt_provisional", document.getElementById("dgr-prov").checked ? "1" : "0");
         closeSheet(); toast("Round rules updated!"); render();
