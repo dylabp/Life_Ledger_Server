@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "9.5.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v9.5.0 — Plans Roadmap: on-track status, next step and milestone timeline + Mobile PWA v11.5.0",
+        "highlights": [
+            "Bundles Mobile PWA v11.5.0.",
+            "Financial Plans now open with a Roadmap card: every plan shows On track, Slightly behind, Behind or Done against its target date, with a plain-language reason (for example projected finish month vs your target)",
+            "Each plan shows its next step (the next unfinished milestone) and a Coming up list of dated milestones, with overdue ones flagged; works on desktop and mobile, tap a plan to open it",
+            "Plans with no target date prompt you to add one; plans that can't finish at the current monthly amount say so. No data or schema changes",
+        ],
+    },
+    {
         "version": "9.4.0",
         "date": "2026-12-27",
         "channel": "release",

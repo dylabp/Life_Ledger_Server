@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v9.4.0`)
+# LifeLedger Sync Server (`v9.5.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v9.4.0` *(bundles Mobile PWA `v11.4.0` at `/m/`)*  
+**Current Version:** `v9.5.0` *(bundles Mobile PWA `v11.5.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v9.4.0` (Current)** — New Trends page (desktop sidebar, mobile More menu), off by default; turn it on in Settings. Pick which trends to watch from spending, income, steps, sleep, weight, water, mood, energy, workout minutes and effort, running miles and study time; Each card shows the total or average for 7 days, 30 days, 90 days, 1 year or all time, a trending up/down/steady arrow, and the change versus the period before; choose line, bars or a plain number; Only modules you have turned on appear; turning one off hides its trends and never deletes data. Your choices are saved in one setting (trends_config), with a small starter set to begin; Adds a read-only /api/trends/data endpoint that returns only dates and numbers (no notes or descriptions) Bundles Mobile PWA `v11.4.0`.
+- **`v9.5.0` (Current)** — Financial Plans now open with a Roadmap card: every plan shows On track, Slightly behind, Behind or Done against its target date, with a plain-language reason (for example projected finish month vs your target); Each plan shows its next step (the next unfinished milestone) and a Coming up list of dated milestones, with overdue ones flagged; works on desktop and mobile, tap a plan to open it; Plans with no target date prompt you to add one; plans that can't finish at the current monthly amount say so. No data or schema changes Bundles Mobile PWA `v11.5.0`.
+- **`v9.4.0`** — New Trends page (desktop sidebar, mobile More menu), off by default; turn it on in Settings. Pick which trends to watch from spending, income, steps, sleep, weight, water, mood, energy, workout minutes and effort, running miles and study time; Each card shows the total or average for 7 days, 30 days, 90 days, 1 year or all time, a trending up/down/steady arrow, and the change versus the period before; choose line, bars or a plain number; Only modules you have turned on appear; turning one off hides its trends and never deletes data. Your choices are saved in one setting (trends_config), with a small starter set to begin; Adds a read-only /api/trends/data endpoint that returns only dates and numbers (no notes or descriptions) Bundles Mobile PWA `v11.4.0`.
 - **`v9.3.0`** — Logging a workout now has an Effort slider from 1 to 10 with plain labels (easy, moderate, hard, all out) on desktop and mobile; The older low/moderate/high/max intensity is kept in step automatically, so existing lists and charts keep working; effort shows in workout lists; Adds an optional effort column to workouts (additive, backward compatible) Bundles Mobile PWA `v11.3.0`.
 - **`v9.2.0`** — Every detector now has a plain-language name and a one-line 'what this looks for', on desktop and mobile (Repeating charges, Possible double charges, Fees & surprises, Sort my spending, Money in & cushion, Reminders from your data); A short intro explains that detectors only look and never change anything on their own; Double charges now show a verdict (probably the same purchase recorded twice, could be two real purchases, or a pending charge that settled) with a side-by-side First/Second table showing date, shop and where each came from; Buttons are clearer: 'Remove the second one' (saves a backup first) and 'They're different, keep both' (remembered) Bundles Mobile PWA `v11.2.0`.
 - **`v9.1.0`** — The School Overview now opens with a quick row: current grade average, degree progress, study time this week and open assignments (desktop and mobile), each tappable through to its tab Bundles Mobile PWA `v11.1.0`.

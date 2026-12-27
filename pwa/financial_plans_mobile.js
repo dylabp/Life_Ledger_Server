@@ -27,6 +27,7 @@
     if (!selId && plans.length) selId = plans[0].id;
     if (selId && !plans.some((p) => String(p.id) === String(selId))) selId = plans.length ? plans[0].id : null;
     const sel = plans.find((p) => String(p.id) === String(selId)) || null;
+    const tdy = (() => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); })();
 
     const getItems = (pid) => itemsAll.filter((it) => String(it.plan_id) === String(pid));
 
@@ -112,6 +113,7 @@
         <div class="m-chip-bar">
           ${plans.map((p) => `<button type="button" class="m-chip ${String(p.id) === String(selId) ? "active" : ""}" data-m-fp-sel="${p.id}">${esc(p.icon || "🗺️")} ${esc(p.name)}</button>`).join("")}
         </div>
+        ${window.LL_ROADMAP ? window.LL_ROADMAP.html(plans.map((p) => { const its = getItems(p.id); return { plan: p, items: its, st: window.LL_ROADMAP.status(p, its, C.projectPlan(p, its, accounts), tdy) }; }), tdy, { mobile: true }) : ""}
         ${detail}
       `}`;
   }
@@ -253,6 +255,8 @@
     if (target.closest("#btn-m-fp-new")) { openPlanSheet(null, ctx); return true; }
     const qk = target.closest("[data-m-fp-quick]");
     if (qk) { openPlanSheet({ plan_type: qk.dataset.mFpQuick, depth_mode: "basic", horizon_months: qk.dataset.mFpQuick === "retirement" ? 240 : 36, linked_account_ids: "[]", auto_sync_balances: 1 }, ctx); return true; }
+    const roadB = target.closest("[data-fp-road]");
+    if (roadB) { selId = roadB.dataset.fpRoad; whatIf = 0; render(); return true; }
     const selB = target.closest("[data-m-fp-sel]");
     if (selB) { selId = selB.dataset.mFpSel; whatIf = 0; render(); return true; }
     const edB = target.closest("[data-m-fp-edit]");
