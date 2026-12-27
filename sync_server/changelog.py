@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.107",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.107 — Bundle Mobile PWA v8.2.105 (Home & Sections Connected)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.105 paired with Desktop v8.2.105 (connects Home Screen and Sections settings so any disabled section or feature can be re-enabled directly from Home, and enabling in Settings auto-unhides on Home).",
+        ],
+    },
+    {
         "version": "6.0.106",
         "date": "2026-12-26",
         "channel": "release",

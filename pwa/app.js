@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.104";
+  const PWA_VERSION = "8.2.105";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -510,8 +510,24 @@
     return getDisabledTabs().has(k);
   }
   function saveDisabledTabs(setOrArr) {
+    const prev = getDisabledTabs();
     const clean = [...new Set(Array.from(setOrArr).filter((k) => k && k !== "more"))];
+    const next = new Set(clean);
     saveJsonPref("disabled_tabs", clean);
+    // Keep Home icon visibility synced: re-enabling a disabled tab unhides it on Home too
+    const reEnabled = [...prev].filter((k) => !next.has(k));
+    if (reEnabled.length && typeof getHomeHubCustom === "function" && typeof saveHomeHubCustom === "function") {
+      try {
+        const c = getHomeHubCustom();
+        if (c && Array.isArray(c.hidden) && c.hidden.length) {
+          const nextHid = c.hidden.filter((k) => !reEnabled.includes(k));
+          if (nextHid.length !== c.hidden.length) {
+            c.hidden = nextHid;
+            saveHomeHubCustom(c);
+          }
+        }
+      } catch {}
+    }
   }
 
   function openIosWidgetSheet() {
@@ -21383,33 +21399,51 @@
     });
   }
 
+  const MOBILE_HUB_BASE_LINKS = [
+    ["today", "☀️", "Today", "#f59e0b"],
+    ["checkin", "✅", "Check-In", "#22c55e"],
+    ["money", "🏦", "Accounts", "#10b981"],
+    ["bills", "↻", "Bills & Subs", "#ec4899"],
+    ["goals", "🎯", "Goals", "#06b6d4"],
+    ["plans", "🗺️", "Plans", "#10b981"],
+    ["invest", "📈", "Investments", "#3b82f6"],
+    ["tasks", "📝", "Reminders", "#a855f7"],
+    ["calendar", "📅", "Calendar", "#f97316"],
+    ["planner", "🗓️", "Planner", "#14b8a6"],
+    ["mail", "✉️", "Mail", "#0ea5e9"],
+    ["shopping", "🛒", "Shopping", "#eab308"],
+    ["work", "💼", "Work & Gig", "#6366f1"],
+    ["school", "🎓", "School", "#8b5cf6"],
+    ["vehicles", "🚗", "Vehicles", "#64748b"],
+    ["meds", "💊", "Meds", "#ef4444"],
+    ["routines", "🔁", "Routines", "#22c55e"],
+    ["wellness", "💚", "Wellness", "#16a34a"],
+    ["run_log", "🏃", "Running", "#ff5000"],
+    ["dg_rounds", "🥏", "Disc Golf", "#0ea5e9"],
+    ["analytics", "📊", "Analytics", "#3b82f6"],
+    ["data", "🗄️", "Data", "#64748b"],
+    ["more", "⚙️", "Settings", "#94a3b8"],
+  ];
+
   function getHubQuickLinks() {
-    const base = [
-      ["today", "☀️", "Today", "#f59e0b"],
-      ["checkin", "✅", "Check-In", "#22c55e"],
-      ["money", "🏦", "Accounts", "#10b981"],
-      ["bills", "↻", "Bills & Subs", "#ec4899"],
-      ["goals", "🎯", "Goals", "#06b6d4"],
-      ["plans", "🗺️", "Plans", "#10b981"],
-      ["invest", "📈", "Investments", "#3b82f6"],
-      ["tasks", "📝", "Reminders", "#a855f7"],
-      ["calendar", "📅", "Calendar", "#f97316"],
-      ["planner", "🗓️", "Planner", "#14b8a6"],
-      ["mail", "✉️", "Mail", "#0ea5e9"],
-      ["shopping", "🛒", "Shopping", "#eab308"],
-      ["work", "💼", "Work & Gig", "#6366f1"],
-      ["school", "🎓", "School", "#8b5cf6"],
-      ["vehicles", "🚗", "Vehicles", "#64748b"],
-      ["meds", "💊", "Meds", "#ef4444"],
-      ["routines", "🔁", "Routines", "#22c55e"],
-      ["wellness", "💚", "Wellness", "#16a34a"],
-      ["run_log", "🏃", "Running", "#ff5000"],
-      ["dg_rounds", "🥏", "Disc Golf", "#0ea5e9"],
-      ["analytics", "📊", "Analytics", "#3b82f6"],
-      ["data", "🗄️", "Data", "#64748b"],
-      ["more", "⚙️", "Settings", "#94a3b8"],
-    ];
-    return base.filter(([k]) => k === "more" || k === "today" || !isTabDisabled(k));
+    return MOBILE_HUB_BASE_LINKS.filter(([k]) => k === "more" || k === "today" || !isTabDisabled(k));
+  }
+
+  function getDisabledHubEntries() {
+    const dis = getDisabledTabs();
+    const out = MOBILE_HUB_BASE_LINKS
+      .filter(([k]) => k !== "more" && k !== "today" && dis.has(k))
+      .map(([k, ico, lbl, col]) => ({ key: k, tab: k, pref: "", icon: ico, label: lbl, color: col }));
+    if (readPref("feature_cycle_tracker_enabled", "0") !== "1") {
+      out.push({ key: "more:cycle_tracker", tab: "", pref: "feature_cycle_tracker_enabled", icon: "🌸", label: "Cycle Tracker", color: "#ec4899" });
+    }
+    if (readPref("feature_diet_tracker_enabled", "0") !== "1") {
+      out.push({ key: "more:diet_tracker", tab: "", pref: "feature_diet_tracker_enabled", icon: "🥗", label: "Diet Tracker", color: "#10b981" });
+    }
+    if (readPref("exp_smart_detectors_enabled", "0") !== "1") {
+      out.push({ key: "more:smart_detectors", tab: "", pref: "exp_smart_detectors_enabled", icon: "🛰️", label: "Smart Detectors", color: "#f59e0b" });
+    }
+    return out;
   }
 
   const M_HUB_QUICK_EMOJIS = [
@@ -21635,19 +21669,35 @@
   function openMobileHiddenHubSheet() {
     const all = getAllHubTileDefs();
     const hidden = all.filter((x) => x.hidden);
+    const disabledEntries = getDisabledHubEntries();
+    const disTabEntries = disabledEntries.filter((x) => x.tab);
     openSheet(`
-      <h3>Hidden Home Icons</h3>
-      <div class="m-muted" style="font-size:12px">Tap Restore to bring any icon back to your Home menu.</div>
+      <h3>Home Icons &amp; Disabled Sections</h3>
+      <div class="m-muted" style="font-size:12px">Connected with <strong>Settings → Layout &amp; Sections</strong>. Restore hidden icons or re-enable disabled tabs right from Home.</div>
+      <div class="m-muted" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;margin:8px 0 4px">Hidden on Home (${hidden.length})</div>
       <div class="m-pers-list">
         ${hidden.length ? hidden.map((d) => `
           <div class="m-row" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;border:none;gap:8px">
             <span class="m-hub-ico" style="width:36px;height:36px;font-size:18px;border-radius:10px;--tile-col:${esc(d.color)};flex-shrink:0">${renderHubIconHtml(d.icon)}</span>
             <div class="m-row-main"><div class="m-row-title">${esc(d.label)}</div></div>
-            <button type="button" class="m-btn primary sm" data-m-hub-restore="${esc(d.key)}">Restore</button>
-          </div>`).join("") : `<div class="m-muted" style="text-align:center;padding:12px">No hidden icons right now!</div>`}
+            <button type="button" class="m-btn primary sm" data-m-hub-restore="${esc(d.key)}">Show</button>
+          </div>`).join("") : `<div class="m-muted" style="font-size:12px;padding:4px 2px">No enabled icons are hidden on Home.</div>`}
       </div>
-      <div class="m-btn-row">
-        ${hidden.length > 1 ? `<button type="button" class="m-btn sm" id="btn-m-hub-restore-all">Restore All</button>` : ""}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin:10px 0 4px">
+        <span class="m-muted" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em">Disabled Sections &amp; Features (${disabledEntries.length})</span>
+        ${disTabEntries.length > 1 ? `<button type="button" class="m-btn sm" style="min-height:24px;padding:1px 8px;font-size:10.5px" id="btn-m-hub-enable-all">Enable All</button>` : ""}
+      </div>
+      <div class="m-pers-list" style="max-height:34dvh;overflow-y:auto">
+        ${disabledEntries.length ? disabledEntries.map((d) => `
+          <div class="m-row" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;border:none;gap:8px">
+            <span class="m-hub-ico" style="width:36px;height:36px;font-size:18px;border-radius:10px;--tile-col:${esc(d.color)};flex-shrink:0;opacity:0.85">${renderHubIconHtml(d.icon)}</span>
+            <div class="m-row-main"><div class="m-row-title">${esc(d.label)}</div><div class="m-row-sub">${d.pref ? "Feature turned off" : "Tab disabled in Settings"}</div></div>
+            <button type="button" class="m-btn primary sm" data-m-hub-en-tab="${esc(d.tab)}" data-m-hub-en-pref="${esc(d.pref)}" data-m-hub-en-key="${esc(d.key)}">Enable</button>
+          </div>`).join("") : `<div class="m-muted" style="font-size:12px;padding:4px 2px">All sections &amp; features are enabled!</div>`}
+      </div>
+      <div class="m-btn-row" style="flex-wrap:wrap;margin-top:8px">
+        <button type="button" class="m-btn sm" id="btn-m-hub-open-sec">⚙ Layout &amp; Sections</button>
+        ${hidden.length > 1 ? `<button type="button" class="m-btn sm" id="btn-m-hub-restore-all">Restore Hidden</button>` : ""}
         <button type="button" class="m-btn primary sm" id="btn-m-hub-hid-done">Done</button>
       </div>
     `);
@@ -21661,14 +21711,53 @@
         openMobileHiddenHubSheet();
       };
     });
+    document.querySelectorAll("[data-m-hub-en-tab],[data-m-hub-en-pref]").forEach((b) => {
+      b.onclick = () => {
+        const tabK = b.dataset.mHubEnTab || "";
+        const prefK = b.dataset.mHubEnPref || "";
+        const hKey = b.dataset.mHubEnKey || "";
+        if (tabK) {
+          const ds = getDisabledTabs();
+          ds.delete(tabK);
+          saveDisabledTabs(ds);
+        }
+        if (prefK) {
+          savePref(prefK, "1");
+          if (typeof setKV === "function") { try { setKV(prefK, "true"); } catch {} }
+        }
+        if (hKey) {
+          const c = getHomeHubCustom();
+          if (c.hidden.includes(hKey)) { c.hidden = c.hidden.filter((x) => x !== hKey); saveHomeHubCustom(c); }
+        }
+        toast("Enabled & added back to Home ✓");
+        render();
+        openMobileHiddenHubSheet();
+      };
+    });
+    const enAll = document.getElementById("btn-m-hub-enable-all");
+    if (enAll) enAll.onclick = () => {
+      const ds = getDisabledTabs();
+      disTabEntries.forEach((d) => ds.delete(d.tab));
+      saveDisabledTabs(ds);
+      toast("All sections enabled & added to Home ✓");
+      render();
+      openMobileHiddenHubSheet();
+    };
+    const openSec = document.getElementById("btn-m-hub-open-sec");
+    if (openSec) openSec.onclick = () => {
+      closeSheet();
+      state.tab = "more";
+      state.moreSub = "focus";
+      render();
+    };
     const ra = document.getElementById("btn-m-hub-restore-all");
     if (ra) ra.onclick = () => {
       const c = getHomeHubCustom();
       c.hidden = [];
       saveHomeHubCustom(c);
-      closeSheet();
       toast("Restored all hidden icons!");
       render();
+      openMobileHiddenHubSheet();
     };
     document.getElementById("btn-m-hub-hid-done").onclick = closeSheet;
   }
@@ -21871,6 +21960,8 @@
     const editing = Boolean(state.hubEditMode);
     const allDefs = getAllHubTileDefs();
     const hiddenCount = allDefs.filter((x) => x.hidden).length;
+    const disabledHubCount = getDisabledHubEntries().length;
+    const totalHubManageCount = hiddenCount + disabledHubCount;
     const visDefs = allDefs.filter((x) => !x.hidden);
     const showOv = isMobileHomeOvEnabled();
     const ovFields = getMobileHomeOvFields();
@@ -21936,7 +22027,7 @@
           <button type="button" class="m-btn sm" id="btn-m-hub-add-group">📁 + Group</button>
           <button type="button" class="m-btn sm" id="btn-m-hub-ov-cfg">⚙ Overview</button>
           <button type="button" class="m-btn sm" id="btn-m-hub-pers-all">🎨 Personalize</button>
-          ${hiddenCount > 0 ? `<button type="button" class="m-btn sm" id="btn-m-hub-hidden">+ Hidden (${hiddenCount})</button>` : ""}
+          ${totalHubManageCount > 0 ? `<button type="button" class="m-btn sm" id="btn-m-hub-hidden">+ Hidden / Off (${totalHubManageCount})</button>` : ""}
           <button type="button" class="m-btn sm" id="btn-m-hub-reset">↺ Reset</button>
           <button type="button" class="m-btn primary sm" id="btn-m-hub-done">✓ Done</button>
         </div>
@@ -21979,7 +22070,8 @@
         </details>` : ""}
       <div class="m-hub-foot-pills">
         ${!editing ? `<button type="button" class="m-chip" id="btn-m-hub-ov-cfg">⚙ Overview${showOv ? "" : " (Off)"}</button>` : ""}
-        ${!editing ? `<button type="button" class="m-chip" id="btn-m-hub-edit">✎ Edit${hiddenCount > 0 ? ` (${hiddenCount})` : ""}</button>` : ""}
+        ${!editing && totalHubManageCount > 0 ? `<button type="button" class="m-chip" id="btn-m-hub-hidden">+ Sections / Off (${totalHubManageCount})</button>` : ""}
+        ${!editing ? `<button type="button" class="m-chip" id="btn-m-hub-edit">✎ Edit</button>` : ""}
         <button type="button" class="m-chip" data-m-jump-more="appearance">🎨 Themes</button>
         <button type="button" class="m-chip" data-m-jump-more="focus">📐 Layout</button>
         <button type="button" class="m-chip" data-m-jump-more="presets">🧩 Presets</button>
