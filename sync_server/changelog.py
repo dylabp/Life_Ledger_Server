@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.103",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.103 — Bundle Mobile PWA v8.2.101 (Social Error & Retry Fix)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.101 paired with Desktop v8.2.101 (stops showing a false sign-in message in Disc Golf and Running Social when already signed in, shows real server errors, and auto-retries transient failures).",
+        ],
+    },
+    {
         "version": "6.0.102",
         "date": "2026-12-26",
         "channel": "release",

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.100";
+  const PWA_VERSION = "8.2.101";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -15350,7 +15350,11 @@
     };
 
     const loadMobComm = () => {
-      if (state.mCommunity || state._mCommLoading) return;
+      const hasToken = Boolean(state.auth && state.auth.token);
+      if (state._mCommLoading) return;
+      if (state.mCommunity && !state.mCommunity.error) return;
+      if (state.mCommunity && state.mCommunity.error && Date.now() - Number(state._mCommRetryAt || 0) < 4000) return;
+      state._mCommRetryAt = Date.now();
       state._mCommLoading = true;
       api("/sync/v1/community/status").then(async (sr) => {
         const en = Boolean(sr && sr.enabled);
@@ -15377,7 +15381,11 @@
         if (readPref("social_auto_approve_matches", "0") === "1" && pendingRounds.length && !state._mAutoApproveRunning) {
           setTimeout(() => _approveMobilePendingTags(pendingRounds, true), 100);
         }
-      }).catch(() => { state.mCommunity = { error: true, enabled: false, members: [], pendingRounds: [], sentRounds: [] }; }).finally(() => { state._mCommLoading = false; safeBgRender(); });
+      }).catch((err) => {
+        const em = String((err && err.message) || "").trim();
+        const isAuth = !hasToken || /\b401\b|unauthoriz|sign in/i.test(em);
+        state.mCommunity = { error: true, needs_auth: isAuth, is_signed_in: hasToken, error_msg: em, enabled: false, members: [], pendingRounds: [], sentRounds: [] };
+      }).finally(() => { state._mCommLoading = false; safeBgRender(); });
     };
     if (sub === "dg_social" || sub === "dg_people" || sub === "dg_rounds") loadMobComm();
     if (sub === "dg_courses" || sub === "dg_rounds") autoPullSharedCourses({ silent: true }).catch(() => {});
@@ -15851,7 +15859,9 @@
         <div class="m-card">
           <div class="m-card-title"><span>🌐 Players &amp; Compare (${list.length})</span></div>
           ${!comm ? `<div class="m-muted" style="font-size:12px">Loading server players…</div>`
-            : comm.error ? `<div class="m-muted" style="font-size:12px">Sign in to your sync server to view &amp; compare players.</div>`
+            : comm.error ? (comm.is_signed_in && !comm.needs_auth
+              ? `<div class="m-muted" style="font-size:12px">Could not load players from your sync server${comm.error_msg ? ` (${esc(comm.error_msg)})` : ""}. Tap Refresh or reopen this tab to retry.</div>`
+              : `<div class="m-muted" style="font-size:12px">${comm.needs_auth && state.auth && state.auth.token ? "Sync session expired — sign in again in Settings → Sync." : "Sign in to your sync server to view &amp; compare players."}</div>`)
             : !comm.enabled ? `<div class="m-muted" style="font-size:12px">Member Profiles are disabled on this sync server. Ask your admin to enable them.</div>`
             : list.length ? list.map((m) => {
                 const dg = (m.summary && m.summary.disc_golf) || {};
@@ -16164,7 +16174,12 @@
           if (readPref("social_auto_approve_matches", "0") === "1" && pendingRounds.length && !state._mAutoApproveRunning) {
             setTimeout(() => _approveMobilePendingTags(pendingRounds, true), 100);
           }
-        }).catch(() => { state.mCommunity = { error: true, enabled: false, members: [], pendingRounds: [], sentRounds: [] }; }).finally(() => { state._mCommLoading = false; safeBgRender(); });
+        }).catch((err) => {
+          const hasTokenR = Boolean(state.auth && state.auth.token);
+          const em = String((err && err.message) || "").trim();
+          const isAuth = !hasTokenR || /\b401\b|unauthoriz|sign in/i.test(em);
+          state.mCommunity = { error: true, needs_auth: isAuth, is_signed_in: hasTokenR, error_msg: em, enabled: false, members: [], pendingRounds: [], sentRounds: [] };
+        }).finally(() => { state._mCommLoading = false; safeBgRender(); });
       }
       const Comm = window.LifeLedgerCommunity;
       const list = (comm && Array.isArray(comm.members)) ? comm.members.filter((m) => m.share_running) : [];
@@ -16180,7 +16195,9 @@
           <div class="m-card-title"><span>🌐 Running Social</span><div style="display:flex;gap:5px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-m-soc-link">🔗 Link</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-m-soc-manage">🔒 My Privacy</button></div></div>
           <label class="m-toggle-row" style="padding:4px 0 8px"><input type="checkbox" class="m-row-check" data-mdg-set-pref="social_auto_approve_matches" ${isDgOptOn("social_auto_approve_matches") ? "checked" : ""} /><span><strong style="font-size:12.5px">⚡ Auto-Approve Incoming Matches</strong><span class="m-muted" style="display:block;font-size:11px">OFF by default</span></span></label>
           ${!comm ? `<div class="m-muted" style="font-size:12px">Loading server members…</div>`
-            : comm.error ? `<div class="m-muted" style="font-size:12px">Sign in to your sync server to view public members.</div>`
+            : comm.error ? (comm.is_signed_in && !comm.needs_auth
+              ? `<div class="m-muted" style="font-size:12px">Could not load public members from your sync server${comm.error_msg ? ` (${esc(comm.error_msg)})` : ""}. Tap Refresh or reopen this tab to retry.</div>`
+              : `<div class="m-muted" style="font-size:12px">${comm.needs_auth && state.auth && state.auth.token ? "Sync session expired — sign in again in Settings → Sync." : "Sign in to your sync server to view public members."}</div>`)
             : !comm.enabled ? `<div class="m-muted" style="font-size:12px">Member Profiles are disabled on this sync server. Ask your admin to enable them.</div>`
             : list.length ? list.map((m) => {
                 const rn = (m.summary && m.summary.running) || {};
