@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.5.0";
+  const PWA_VERSION = "8.5.1";
   const LOCAL_SCHEMA_VERSION = 31;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -9347,21 +9347,82 @@
       <form id="m-note-form" class="m-note-fs-form">
         <div class="m-note-fs-top">
           <button type="button" class="m-btn sm" id="mn-cancel">‹ Done</button>
-          <span class="m-muted" id="mn-wc" style="font-size:11.5px">${initWords} word${initWords === 1 ? "" : "s"}</span>
+          <span class="m-muted" style="font-size:11.5px"><span id="mn-wc">${initWords} word${initWords === 1 ? "" : "s"}</span> • <span id="mn-saved" aria-live="polite">Auto-saves</span></span>
           <button type="submit" class="m-btn primary sm">Save</button>
         </div>
-        <input class="m-note-fs-title" name="title" required value="${esc(n.title || "")}" placeholder="Note title…" />
+        <input class="m-note-fs-title" name="title" value="${esc(n.title || "")}" placeholder="Note title…" />
         <textarea class="m-note-fs-body" name="content" id="mn-body" placeholder="Start writing…">${esc(n.content || "")}</textarea>
         <div class="m-note-fs-foot">
           <label class="m-toggle-row" style="padding:0;min-height:auto;gap:6px;font-size:12px"><input type="checkbox" class="m-row-check" name="is_pinned" ${n.is_pinned ? "checked" : ""} /><span>Pin</span></label>
-          ${existing ? `<button type="button" class="m-btn danger sm" id="mn-del" style="margin-left:auto">Delete</button>` : ""}
+          <button type="button" class="m-btn danger sm" id="mn-del" style="margin-left:auto;${existing ? "" : "display:none"}">Delete</button>
         </div>
       </form>
     `);
     const sheetEl = document.querySelector("#m-modal-host .m-sheet");
     if (sheetEl) sheetEl.classList.add("m-sheet-fullscreen");
     const restoreSheet = () => { if (sheetEl) sheetEl.classList.remove("m-sheet-fullscreen"); };
-    const closeNote = () => { restoreSheet(); closeSheet(); };
+    // ── Auto-save: the note is written into the local ledger as you type (a new note is created on the first
+    // keystroke), persisted to the encrypted local snapshot shortly after, and synced when you close the editor.
+    let cur = existing;            // the live note row (created on first edit for new notes)
+    let changed = false;           // edits made since opening
+    let persistTimer = null;
+    const formEl = document.getElementById("m-note-form");
+    const savedEl = document.getElementById("mn-saved");
+    const delEl = document.getElementById("mn-del");
+    const applyNote = () => {
+      if (!state.snapshot) return false;
+      const title = formEl.title.value.trim();
+      const content = formEl.content.value;
+      const pinned = formEl.is_pinned && formEl.is_pinned.checked ? 1 : 0;
+      if (!cur) {
+        if (!title && !content.trim()) return false; // nothing written yet: don't create an empty note
+        const arr = ensureTable("notes");
+        cur = { id: nextId(arr), title: title || "Untitled note", content, is_pinned: pinned, updated_at: new Date().toISOString() };
+        arr.push(cur);
+        if (delEl) delEl.style.display = "";
+        return true;
+      }
+      const nt = title || cur.title || "Untitled note";
+      if (cur.title === nt && cur.content === content && Number(cur.is_pinned || 0) === pinned) return false;
+      cur.title = nt; cur.content = content; cur.is_pinned = pinned; cur.updated_at = new Date().toISOString();
+      return true;
+    };
+    const persistNow = () => {
+      clearTimeout(persistTimer); persistTimer = null;
+      if (applyNote()) changed = true;
+      if (changed && !state.simMode) { markDirty(); if (savedEl) savedEl.textContent = "Saved ✓"; }
+    };
+    const queuePersist = () => {
+      if (savedEl) savedEl.textContent = "Saving…";
+      clearTimeout(persistTimer);
+      persistTimer = setTimeout(persistNow, 600);
+    };
+    const onHide = () => { if (document.visibilityState === "hidden") persistNow(); };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", persistNow);
+    formEl.addEventListener("input", queuePersist);
+    formEl.addEventListener("change", queuePersist);
+    let closed = false;
+    const teardown = () => {
+      closed = true;
+      if (closeWatch) closeWatch.disconnect();
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", persistNow);
+    };
+    const finish = async (msg) => {
+      if (closed) return;
+      persistNow();
+      teardown();
+      restoreSheet(); closeSheet();
+      if (changed) await commitLocalEdit(msg || "Note saved ✎"); // full save + sync + refresh
+    };
+    // Any other way of closing the sheet (✕, Esc, tapping outside) must save + sync too
+    const hostEl = document.getElementById("m-modal-host");
+    const closeWatch = hostEl ? new MutationObserver(() => {
+      if (!closed && !formEl.isConnected) { persistNow(); teardown(); if (changed) commitLocalEdit("Note saved ✎"); }
+    }) : null;
+    if (closeWatch) closeWatch.observe(hostEl, { childList: true, subtree: true });
+    const closeNote = () => finish();
     document.getElementById("mn-cancel").onclick = closeNote;
     const bodyEl = document.getElementById("mn-body");
     const wcEl = document.getElementById("mn-wc");
@@ -9373,24 +9434,17 @@
       if (existing) setTimeout(() => bodyEl.focus(), 60);
     }
     const delBtn = document.getElementById("mn-del");
-    if (delBtn && existing) delBtn.onclick = async () => {
-      if (!confirm("Delete this note?")) return;
+    if (delBtn) delBtn.onclick = async () => {
+      if (!cur || !confirm("Delete this note?")) return;
+      clearTimeout(persistTimer);
       const arr = ensureTable("notes");
-      const ix = arr.findIndex((x) => String(x.id) === String(existing.id));
+      const ix = arr.findIndex((x) => String(x.id) === String(cur.id));
       if (ix >= 0) arr.splice(ix, 1);
-      closeNote();
+      teardown();
+      restoreSheet(); closeSheet();
       await commitLocalEdit("Note deleted");
     };
-    document.getElementById("m-note-form").onsubmit = async (e) => {
-      e.preventDefault();
-      const f = e.target;
-      const arr = ensureTable("notes");
-      const pinned = f.is_pinned && f.is_pinned.checked ? 1 : 0;
-      if (existing) { existing.title = f.title.value.trim(); existing.content = f.content.value; existing.is_pinned = pinned; existing.updated_at = new Date().toISOString(); }
-      else arr.push({ id: nextId(arr), title: f.title.value.trim(), content: f.content.value, is_pinned: pinned, updated_at: new Date().toISOString() });
-      closeNote();
-      await commitLocalEdit("Note saved ✎");
-    };
+    formEl.onsubmit = async (e) => { e.preventDefault(); await finish("Note saved ✎"); };
   }
 
   /* ---------------- Quick Toggle Actions ---------------- */
