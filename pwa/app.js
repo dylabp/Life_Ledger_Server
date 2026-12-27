@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.94";
+  const PWA_VERSION = "8.2.95";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -13877,6 +13877,8 @@
     const optMulligan = isDgOptOn("dg_opt_mulligan");
     const optProv = isDgOptOn("dg_opt_provisional");
     const optTree = isDgOptOn("dg_opt_stuck_in_tree");
+    const optPractice = isDgOptOn("dg_opt_practice_multi");
+    const pracActive = Boolean(optPractice && rd.practice_multi);
     const hParOverridden = Boolean(rd.par_overrides && rd.par_overrides[String(hNum)]);
     const basePar = (rd.course_base_pars && Number(rd.course_base_pars[hIdx]) > 0) ? Number(rd.course_base_pars[hIdx]) : hPar;
     const lastDisc = (rd.hole_discs && rd.hole_discs[String(hNum)]) || (recentFirst && recentList.length ? (bagDiscs.find((d) => String(d.name || "").toLowerCase() === recentList[0]) || {}).name || "" : "");
@@ -14017,9 +14019,13 @@
           ${["Tee Shot", "Fairway", "Approach", "Circle 1", "Circle 2", "Putt"].map((ly) => `<button type="button" class="m-chip ${activeLie === ly ? "active" : ""}" style="min-height:28px;font-size:11px;padding:2px 8px" data-dgl-lie="${esc(ly)}">${esc(ly)}</button>`).join("")}
         </div>
         <div class="dg-action-grid">
-          <button type="button" class="m-btn primary sm" id="dgl-log-shot">📍 Log Shot #${countedShots.length + 1}</button>
+          <button type="button" class="m-btn primary sm" id="dgl-log-shot">${pracActive ? "🎯 Log Practice Disc" : `📍 Log Shot #${countedShots.length + 1}`}</button>
           <button type="button" class="m-btn sm" id="dgl-hole-out">⛳ In Basket</button>
         </div>
+        ${optPractice ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <button type="button" class="m-chip ${pracActive ? "active" : ""}" style="min-height:28px;font-size:11px;padding:2px 10px" id="dgl-prac-toggle">🥏 Multi-Disc Practice: ${pracActive ? "ON (0 str)" : "OFF"}</button>
+          ${!pracActive ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11px" id="dgl-shot-prac">+ Extra Practice Throw</button>` : `<span class="m-muted" style="font-size:10.5px">Logs extra discs from tee without adding strokes</span>`}
+        </div>` : ""}
         ${(optWater || optAddStroke || optMulligan || optProv || optTree) ? `<div class="dg-action-grid">
           ${optTree ? `<button type="button" class="m-btn sm" id="dgl-shot-tree">🌳 Stuck in Tree (0 str)</button>` : ""}
           ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water +1</button>` : ""}
@@ -14032,11 +14038,16 @@
         <div class="m-card-title"><span>🎯 Hole ${hNum} Shot Log (${holeShots.length})</span><span class="m-muted" style="font-size:11px">Score: <strong>${me.scores[hIdx] != null ? me.scores[hIdx] : "—"}</strong></span></div>
         ${holeShots.length ? holeShots.map((sh, si) => {
           const isMiss = !sh.is_mulligan && !sh.ignore_missing && si === 0 && sh.lat != null && !(Number(sh.dist_ft) > 0);
-          return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;background:var(--surface-2);border-radius:8px">
+          const isPracRow = Boolean(sh.is_practice);
+          const pStatus = sh.practice_status || (sh.is_mulligan ? "picked_up" : "played");
+          return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;background:var(--surface-2);border-radius:8px;${isPracRow && pStatus === "picked_up" ? "opacity:0.82" : ""}">
             <span style="min-width:0;overflow:hidden;text-overflow:ellipsis">
-              <strong>#${sh.stroke || si + 1}</strong> ${esc(sh.lie || "Throw")}${sh.disc_name ? ` • 🥏 ${esc(sh.disc_name)}` : ""}${sh.dist_ft ? ` • <strong>${sh.dist_ft} ft</strong>${sh.backfilled_from_tee ? " ✓" : ""}` : ""}${isMiss ? ` <span class="m-pill amber" style="font-size:9px">No tee dist</span>` : ""}${sh.tag ? ` <span class="m-pill amber" style="font-size:9px">${esc(sh.tag)}</span>` : ""}
+              <strong>${isPracRow && sh.is_mulligan ? "P" : `#${sh.stroke || si + 1}`}</strong> ${esc(sh.lie || "Throw")}${sh.disc_name ? ` • 🥏 ${esc(sh.disc_name)}` : ""}${sh.dist_ft ? ` • <strong>${sh.dist_ft} ft</strong>${sh.backfilled_from_tee ? " ✓" : ""}` : ""}${isMiss ? ` <span class="m-pill amber" style="font-size:9px">No tee dist</span>` : ""}${isPracRow ? ` <span class="m-pill ${pStatus === "played" ? "green" : "neutral"}" style="font-size:9px">${pStatus === "played" ? "Played ✓" : "Practice / Picked Up"}</span>` : (sh.tag ? ` <span class="m-pill amber" style="font-size:9px">${esc(sh.tag)}</span>` : "")}
             </span>
-            <button type="button" class="m-btn danger sm" style="min-height:24px;padding:0 8px;font-size:11px;flex-shrink:0" data-dgl-delshot="${si}">×</button>
+            <span style="display:flex;gap:4px;align-items:center;flex-shrink:0">
+              ${isPracRow ? `<button type="button" class="m-btn ${pStatus === "played" ? "" : "primary"} sm" style="min-height:24px;padding:0 7px;font-size:10px" data-dgl-prac-act="${si}">${pStatus === "played" ? "Pick Up" : "Play"}</button>` : ""}
+              <button type="button" class="m-btn danger sm" style="min-height:24px;padding:0 8px;font-size:11px" data-dgl-delshot="${si}">×</button>
+            </span>
           </div>`;
         }).join("") : `<div class="m-muted" style="font-size:11.5px">Tap a disc above, then <strong>📍 Log Shot #1</strong> where it lands.</div>`}
       </div>
@@ -14154,7 +14165,8 @@
           const selD = allBagDiscs.find((x) => x.name === lastDisc) || bagDiscs.find((x) => x.name === lastDisc);
           return selD ? window.LifeLedgerFlightHelper.renderHtml(selD, readPref("dg_throw_style", "rhbh"), false) : "";
         })()}</div>` : ""}
-        ${(optWater || optAddStroke || optMulligan || optProv || optTree) ? `<div class="dg-action-grid">
+        ${(optWater || optAddStroke || optMulligan || optProv || optTree || optPractice) ? `<div class="dg-action-grid">
+          ${optPractice ? `<button type="button" class="m-btn sm" id="dgl-shot-prac">🎯 Practice Throw (0 str)</button>` : ""}
           ${optTree ? `<button type="button" class="m-btn sm" id="dgl-shot-tree">🌳 Stuck in Tree (0 str)</button>` : ""}
           ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water +1</button>` : ""}
           ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
@@ -14809,26 +14821,29 @@
       rd.shot_log = rd.shot_log || [];
       const me = rd.players.find((p) => p.is_me) || rd.players[0];
       const prior = rd.shot_log.filter((s) => Number(s.hole) === hNum);
-      const prevGps = prior.slice().reverse().find((s) => !s.is_tree_reshoot && s.lat != null && s.lng != null);
+      const prevGps = prior.slice().reverse().find((s) => !s.is_tree_reshoot && !s.is_mulligan && s.lat != null && s.lng != null);
       const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
       const actTeeShot = _dgGetActiveTee(pe);
-      const refLat = prevGps ? prevGps.lat : actTeeShot.lat;
-      const refLng = prevGps ? prevGps.lng : actTeeShot.lng;
+      const measureFromTee = Boolean(opts.from_tee || (opts.is_practice && (_dgSelectedLie === "Tee Shot" || opts.lie === "Tee Shot" || prior.filter((s) => !s.is_mulligan).length === 0)));
+      const refLat = measureFromTee ? actTeeShot.lat : (prevGps ? prevGps.lat : actTeeShot.lat);
+      const refLng = measureFromTee ? actTeeShot.lng : (prevGps ? prevGps.lng : actTeeShot.lng);
       const distFt = (_dgLastPos && refLat != null && refLng != null)
         ? _haversineFeet(refLat, refLng, _dgLastPos.lat, _dgLastPos.lng).feet
         : 0;
       const countedPrior = prior.filter((s) => !s.is_mulligan).length;
       const discNm = (document.getElementById("dgl-disc-sel") && document.getElementById("dgl-disc-sel").value) || (rd.hole_discs && rd.hole_discs[String(hNum)]) || "";
       if (discNm) _dgPushRecentDisc(rd, discNm);
-      const isMissingTee = countedPrior === 0 && _dgLastPos && (pe.tee_lat == null || pe.tee_lng == null);
+      const isMissingTee = countedPrior === 0 && !opts.is_mulligan && _dgLastPos && (pe.tee_lat == null || pe.tee_lng == null);
       rd.shot_log.push({
         hole: hNum,
         stroke: opts.is_mulligan ? countedPrior : countedPrior + 1,
         disc_name: discNm,
-        lie: opts.lie || _dgSelectedLie || (countedPrior === 0 ? "Tee Shot" : "Shot"),
+        lie: opts.lie || _dgSelectedLie || (opts.is_practice ? "Tee Shot" : (countedPrior === 0 ? "Tee Shot" : "Shot")),
         tag: opts.tag || "",
         is_mulligan: Boolean(opts.is_mulligan),
         is_tree_reshoot: Boolean(opts.is_tree_reshoot),
+        is_practice: Boolean(opts.is_practice),
+        practice_status: opts.is_practice ? (opts.is_mulligan ? "picked_up" : "played") : undefined,
         penalty: Number(opts.penalty || 0),
         lat: _dgLastPos ? _dgLastPos.lat : null,
         lng: _dgLastPos ? _dgLastPos.lng : null,
@@ -14846,7 +14861,51 @@
       render();
     };
     const logShotBtn = document.getElementById("dgl-log-shot");
-    if (logShotBtn) logShotBtn.onclick = () => recordShot({});
+    if (logShotBtn) logShotBtn.onclick = () => {
+      if (isDgOptOn("dg_opt_practice_multi") && rd.practice_multi) {
+        recordShot({ lie: _dgSelectedLie || "Tee Shot", tag: "Practice", is_practice: true, is_mulligan: true, from_tee: (_dgSelectedLie || "Tee Shot") === "Tee Shot", toastMsg: "🎯 Practice disc logged (0 strokes — tap Play or Pick Up)" });
+      } else {
+        recordShot({});
+      }
+    };
+    const pracTogBtn = document.getElementById("dgl-prac-toggle");
+    if (pracTogBtn) pracTogBtn.onclick = () => {
+      rd.practice_multi = !rd.practice_multi;
+      saveDgLiveRound(rd);
+      toast(rd.practice_multi ? "Multi-Disc Practice ON — extra throws log as 0 strokes!" : "Multi-Disc Practice OFF — back to normal scoring.");
+      render();
+    };
+    const pracShotBtn = document.getElementById("dgl-shot-prac");
+    if (pracShotBtn) pracShotBtn.onclick = () => recordShot({ lie: _dgSelectedLie || "Tee Shot", tag: "Practice", is_practice: true, is_mulligan: true, from_tee: (_dgSelectedLie || "Tee Shot") === "Tee Shot", toastMsg: "🎯 Practice throw logged (0 strokes — tap Play or Pick Up)" });
+    document.querySelectorAll("[data-dgl-prac-act]").forEach((b) => {
+      b.onclick = () => {
+        const hNum = rd.hole_idx + 1;
+        const idxInHole = Number(b.dataset.dglPracAct);
+        let seen = -1;
+        const target = (rd.shot_log || []).find((s) => {
+          if (Number(s.hole) !== hNum) return false;
+          seen += 1;
+          return seen === idxInHole;
+        });
+        if (!target) return;
+        const nextPlayed = target.is_mulligan;
+        target.is_mulligan = !nextPlayed;
+        target.practice_status = nextPlayed ? "played" : "picked_up";
+        target.tag = nextPlayed ? "Practice (Played)" : "Practice";
+        let stNum = 0;
+        (rd.shot_log || []).forEach((s) => {
+          if (Number(s.hole) !== hNum) return;
+          if (!s.is_mulligan) { stNum += 1; s.stroke = stNum; }
+          else s.stroke = stNum;
+        });
+        const remCounted = (rd.shot_log || []).filter((s) => Number(s.hole) === hNum && !s.is_mulligan);
+        const me = rd.players.find((p) => p.is_me) || rd.players[0];
+        me.scores[rd.hole_idx] = remCounted.length ? Math.max(1, remCounted.reduce((acc, s) => acc + 1 + Number(s.penalty || 0), 0)) : null;
+        vib(); saveDgLiveRound(rd);
+        toast(nextPlayed ? `Marked ${target.disc_name || "disc"} as Played!` : `Marked ${target.disc_name || "disc"} as Picked Up (0 strokes).`);
+        render();
+      };
+    });
     const holeOutBtn = document.getElementById("dgl-hole-out");
     if (holeOutBtn) holeOutBtn.onclick = () => recordShot({ lie: "In Basket ✓", toastMsg: `⛳ Holed out Hole ${rd.hole_idx + 1}!` });
     const watBtn = document.getElementById("dgl-shot-water");
@@ -14901,6 +14960,7 @@
           <label class="m-toggle-row"><input type="checkbox" id="dgr-tree" ${isDgOptOn("dg_opt_stuck_in_tree") ? "checked" : ""} /><span>🌳 Stuck in Tree (Free Reshoot — 0 stroke)</span></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-mull" ${isDgOptOn("dg_opt_mulligan") ? "checked" : ""} /><span>🔁 Mulligan (Free Re-Throw)</span></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-prov" ${isDgOptOn("dg_opt_provisional") ? "checked" : ""} /><span>❓ Provisional Throw</span></label>
+          <label class="m-toggle-row"><input type="checkbox" id="dgr-prac" ${isDgOptOn("dg_opt_practice_multi") ? "checked" : ""} /><span>🎯 Practice / Multi-Disc Throws (0 str)</span></label>
         </div>
         <button type="button" class="m-btn primary" id="dgr-done" style="margin-top:10px">Done</button>
       `);
@@ -14925,6 +14985,8 @@
         if (trEl) setRule("dg_opt_stuck_in_tree", trEl.checked);
         setRule("dg_opt_mulligan", document.getElementById("dgr-mull").checked);
         setRule("dg_opt_provisional", document.getElementById("dgr-prov").checked);
+        const prEl = document.getElementById("dgr-prac");
+        if (prEl) setRule("dg_opt_practice_multi", prEl.checked);
         closeSheet();
         await commitLocalEdit("Round rules saved & synced ✓");
         render();
@@ -15682,6 +15744,7 @@
           ${mRow("dg_opt_add_stroke", "➕ Add +1 Stroke Shortcut", "Shows quick +1 stroke button.", isDgOptOn("dg_opt_add_stroke"))}
           ${mRow("dg_opt_mulligan", "🔁 Mulligan Logging", "Allow logging mulligans without penalty.", isDgOptOn("dg_opt_mulligan"))}
           ${mRow("dg_opt_provisional", "❓ Provisional Throw Logging", "Track provisional throws separately.", isDgOptOn("dg_opt_provisional"))}
+          ${mRow("dg_opt_practice_multi", "🎯 Practice / Multi-Disc Throws", "OFF by default. Record extra discs off the tee or lie (0 strokes) and tap Play or Pick Up.", isDgOptOn("dg_opt_practice_multi"))}
           ${mRow("social_auto_approve_matches", "⚡ Auto-Approve Incoming Matches", "OFF by default. Auto-approves &amp; syncs tagged Disc Golf / Running matches from friends on your server.", isDgOptOn("social_auto_approve_matches"))}
           <div style="padding-top:8px;border-top:1px solid var(--border-subtle);margin-top:4px">
             <button type="button" class="m-btn sm" id="btn-mdg-repair-rounds" style="width:100%">🔧 Repair Imported / Partial Rounds</button>

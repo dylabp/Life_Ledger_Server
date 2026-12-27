@@ -1000,6 +1000,7 @@
           byPlayer.get(pk).forEach(({ s, idx }) => {
             const curPt = { lat: Number(s.lat), lng: Number(s.lng) };
             const curSc = toSc(curPt.lat, curPt.lng);
+            const isPrac = Boolean(s.is_practice && s.is_mulligan);
             if (prevPt && !s.is_mulligan) {
               const pSc = toSc(prevPt.lat, prevPt.lng);
               const isHi = state.highlightIdx === idx;
@@ -1008,10 +1009,17 @@
                 const m = haversineMeters(prevPt.lat, prevPt.lng, curPt.lat, curPt.lng);
                 if (m >= 4) drawDistPill(ctx, (pSc.x + curSc.x) / 2, (pSc.y + curSc.y) / 2, _formatDist(m, state.distUnit), pCol);
               }
+            } else if (isPrac && tp.tee) {
+              const tSc = toSc(tp.tee.lat, tp.tee.lng);
+              drawArrowLine(ctx, tSc.x, tSc.y, curSc.x, curSc.y, "#a855f7", 2, true);
+              if (state.showDist) {
+                const m = haversineMeters(tp.tee.lat, tp.tee.lng, curPt.lat, curPt.lng);
+                if (m >= 4) drawDistPill(ctx, (tSc.x + curSc.x) / 2, (tSc.y + curSc.y) / 2, _formatDist(m, state.distUnit), "#a855f7");
+              }
             }
             const isHi = state.highlightIdx === idx;
-            const rad = isHi ? 12 : 9.5;
-            drawDot(curSc.x, curSc.y, isHi ? "#fde047" : pCol, String(s.stroke || 1), rad, isHi ? "#0f172a" : "#fff");
+            const rad = isHi ? 12 : (isPrac ? 8.5 : 9.5);
+            drawDot(curSc.x, curSc.y, isHi ? "#fde047" : (isPrac ? "#9333ea" : pCol), isPrac ? "P" : String(s.stroke || 1), rad, isHi ? "#0f172a" : "#fff");
             hits.push({ kind: "shot", x: curSc.x, y: curSc.y, r: rad + 6, shot: s, idx, hole: hn });
             if (!s.is_mulligan) prevPt = curPt;
           });

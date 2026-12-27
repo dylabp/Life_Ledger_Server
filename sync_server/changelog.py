@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.97",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.97 — Bundle Mobile PWA v8.2.95 (Practice / Multi-Disc Mode)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.95 paired with Desktop v8.2.95 (optional Practice / Multi-Disc live round toggle, OFF by default, with tee-to-landing distance tracking and one-tap Play or Pick Up controls).",
+        ],
+    },
+    {
         "version": "6.0.96",
         "date": "2026-12-26",
         "channel": "release",
