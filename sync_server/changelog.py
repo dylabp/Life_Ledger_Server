@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.126",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.0.126 — Bundle Mobile PWA v8.2.126 (View-First Disc Golf)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.126: tapping a disc golf round or disc opens a read-only view first, with Edit/Delete as buttons. No data or sync changes.",
+        ],
+    },
+    {
         "version": "6.0.125",
         "date": "2026-12-27",
         "channel": "release",

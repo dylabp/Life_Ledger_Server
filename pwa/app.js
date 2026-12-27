@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.125";
+  const PWA_VERSION = "8.2.126";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -8316,6 +8316,93 @@
       }
       closeSheet();
       await commitLocalEdit(existing ? "Disc updated 🥏" : "Disc added to bag 🥏");
+    };
+  }
+
+  function _dgFmtParV(d) {
+    const n = Number(d);
+    if (d === null || d === undefined || d === "" || !Number.isFinite(n)) return "—";
+    return Math.abs(n) < 0.05 ? "E" : (n > 0 ? `+${Math.round(n * 10) / 10}` : `${Math.round(n * 10) / 10}`);
+  }
+  // Read-only round view (tap a round → see the data first; Edit/Delete live in the footer)
+  function openDiscRoundViewSheet(r) {
+    if (!r) return;
+    let scs = tbl("disc_golf_scores").filter((x) => String(x.round_id) === String(r.id));
+    const holes = Number(r.holes_count || r.holes || 18);
+    // Older/sample rounds keep the score on the round row itself — still show it
+    if (!scs.length && Number(r.score || r.total_score || 0) > 0) scs = [{ player_name: "You", is_me: 1, total_score: Number(r.score || r.total_score) }];
+    const parArr = String(r.hole_pars || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
+    const par = Number(r.course_par || r.par || parArr.reduce((a, b) => a + b, 0) || holes * 3);
+    const adv = state.mode === "advanced" || state.mode === "analyst";
+    const isMe = (x) => Number(x.is_me || 0) === 1;
+    const sorted = [...scs].sort((a, b) => Number(a.total_score || 0) - Number(b.total_score || 0));
+    const hs = (x) => String(x.hole_scores || "").split(",").map((v) => parseInt(v.trim(), 10) || 0);
+    const hasHoles = scs.some((x) => String(x.hole_scores || "").trim());
+    const sum = (a) => a.reduce((t, v) => t + (v || 0), 0);
+    const playerRows = sorted.map((x, i) => {
+      const t = Number(x.total_score || 0), d = t - par;
+      const h = hs(x);
+      return `<tr><td>${i === 0 && sorted.length > 1 ? "🏆 " : ""}${esc(x.player_name || "Player")}${isMe(x) ? ` <span class="m-pill green" style="font-size:9px">You</span>` : ""}</td>
+        <td class="m-num"><strong>${t || "—"}</strong></td><td class="m-num ${d <= 0 ? "m-pos" : "m-neg"}">${_dgFmtParV(d)}</td>
+        <td class="m-num">${x.birdies || 0}</td><td class="m-num m-muted">${x.pars || 0}</td><td class="m-num m-muted">${x.bogeys || 0}</td>
+        ${adv ? `<td class="m-num">${x.aces || 0}</td><td class="m-num">${x.ob_strokes || 0}</td>${hasHoles && holes >= 18 ? `<td class="m-num m-muted">${sum(h.slice(0, 9)) || "—"}/${sum(h.slice(9, 18)) || "—"}</td>` : ""}` : ""}</tr>`;
+    }).join("");
+    const card = hasHoles ? `<div class="m-dg-scorecard-scroll"><table class="m-dg-sc-tbl">
+        <thead><tr><th>Player</th>${Array.from({ length: holes }, (_, i) => `<th>${i + 1}</th>`).join("")}<th>Tot</th></tr></thead><tbody>
+        <tr><td class="m-muted">Par</td>${Array.from({ length: holes }, (_, i) => `<td class="m-muted">${parArr[i] || 3}</td>`).join("")}<td>${par}</td></tr>
+        ${sorted.map((x) => { const h = hs(x); return `<tr><td>${esc(x.player_name || "")}</td>${Array.from({ length: holes }, (_, i) => `<td class="${h[i] ? dgScoreCls(h[i], parArr[i] || 3) : "m-muted"}">${h[i] || "—"}</td>`).join("")}<td><strong>${x.total_score || "—"}</strong></td></tr>`; }).join("")}
+        </tbody></table></div>` : `<div class="m-muted" style="font-size:12.5px">Totals only — no hole-by-hole scores saved for this round. Tap Edit and switch to <strong>By Hole</strong> to add them.</div>`;
+    const meS = scs.find(isMe) || sorted[0];
+    const hcounts = meS && hasHoles ? (() => { const h = hs(meS); const c = { ace: 0, bird: 0, par: 0, bog: 0, dbl: 0 }; h.forEach((v, i) => { if (!v) return; const d = v - (parArr[i] || 3); if (v === 1) c.ace++; else if (d <= -1) c.bird++; else if (d === 0) c.par++; else if (d === 1) c.bog++; else c.dbl++; }); return c; })() : null;
+    openSheet(`
+      <h3>🥏 ${esc(r.course_name || r.course || "Round")}</h3>
+      <div class="m-muted" style="font-size:12.5px;margin-bottom:8px">${esc(r.date || "")} • ${holes} holes (Par ${par})${r.layout ? ` • ${esc(r.layout)}` : ""}${r.weather ? ` • ${esc(r.weather)}` : ""}${r.wind ? ` • Wind ${esc(r.wind)}` : ""}${Number(r.exclude_from_stats || 0) ? " • excluded from stats" : ""}</div>
+      <div class="m-table-scroll"><table class="m-dg-sc-tbl" style="width:100%"><thead><tr><th>Player</th><th>Score</th><th>+/-</th><th>Bird</th><th>Par</th><th>Bog</th>${adv ? `<th>Ace</th><th>OB</th>${hasHoles && holes >= 18 ? "<th>F/B</th>" : ""}` : ""}</tr></thead><tbody>${playerRows || `<tr><td colspan="6" class="m-muted">No scores saved.</td></tr>`}</tbody></table></div>
+      ${hcounts && adv ? `<div class="m-muted" style="font-size:12px;margin:8px 0">Your holes: ${hcounts.ace ? `${hcounts.ace} ace • ` : ""}${hcounts.bird} birdie • ${hcounts.par} par • ${hcounts.bog} bogey • ${hcounts.dbl} double+ (${holes ? Math.round((hcounts.bird / holes) * 100) : 0}% birdie rate)</div>` : ""}
+      <div style="margin-top:10px">${card}</div>
+      ${r.notes ? `<div class="m-muted" style="font-size:12.5px;margin-top:10px;white-space:pre-wrap">${esc(r.notes)}</div>` : ""}
+      <div style="display:flex;gap:8px;margin-top:14px">
+        <button type="button" class="m-btn danger" id="mdgv-del" style="flex:0 0 auto">Delete</button>
+        <button type="button" class="m-btn" id="mdgv-close" style="flex:1">Close</button>
+        <button type="button" class="m-btn primary" id="mdgv-edit" style="flex:1">✎ Edit</button>
+      </div>`);
+    document.getElementById("mdgv-close").onclick = closeSheet;
+    document.getElementById("mdgv-edit").onclick = () => { closeSheet(); openDiscRoundSheet(r); };
+    document.getElementById("mdgv-del").onclick = async () => {
+      if (!confirm("Delete this round and its scores?")) return;
+      state.snapshot.tables.disc_golf_rounds = tbl("disc_golf_rounds").filter((x) => String(x.id) !== String(r.id));
+      state.snapshot.tables.disc_golf_scores = tbl("disc_golf_scores").filter((x) => String(x.round_id) !== String(r.id));
+      closeSheet();
+      await commitLocalEdit("Round deleted");
+    };
+  }
+  // Read-only disc view
+  function openDiscViewSheet(d) {
+    if (!d) return;
+    const fl = [["Speed", d.speed], ["Glide", d.glide], ["Turn", d.turn], ["Fade", d.fade]];
+    const hasFl = fl.some(([, v]) => v != null && v !== "");
+    const row = (k, v) => (v == null || v === "" ? "" : `<div class="m-row"><div class="m-row-main"><div class="m-row-sub">${esc(k)}</div></div><strong>${v}</strong></div>`);
+    openSheet(`
+      <h3>🥏 ${esc(d.name || d.mold || "Disc")}</h3>
+      <div class="m-muted" style="font-size:12.5px;margin-bottom:8px">${esc([d.brand, d.plastic, d.weight_g ? `${d.weight_g}g` : ""].filter(Boolean).join(" • ") || "—")}${d.aces > 0 ? ` • ★ ${d.aces} ace${d.aces === 1 ? "" : "s"}` : ""}</div>
+      ${hasFl ? `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px">${fl.map(([l, v]) => `<div class="m-kpi" style="text-align:center"><div class="m-muted" style="font-size:10.5px;text-transform:uppercase">${l}</div><div style="font-size:20px;font-weight:800">${v ?? "—"}</div></div>`).join("")}</div>` : `<div class="m-muted" style="font-size:12.5px;margin-bottom:8px">No flight numbers saved.</div>`}
+      ${row("Status", esc(String(d.status || "in_bag").replace(/_/g, " ")))}
+      ${row("Category", esc(String(d.category || d.disc_type || "").replace(/_/g, " ")))}
+      ${row("Color", esc(d.color_name || ""))}
+      ${row("Price", d.price ? `$${Number(d.price).toFixed(2)}` : "")}
+      ${d.notes ? `<div class="m-muted" style="font-size:12.5px;margin-top:8px;white-space:pre-wrap">${esc(d.notes)}</div>` : ""}
+      <div style="display:flex;gap:8px;margin-top:14px">
+        <button type="button" class="m-btn danger" id="mdv-del" style="flex:0 0 auto">Delete</button>
+        <button type="button" class="m-btn" id="mdv-close" style="flex:1">Close</button>
+        <button type="button" class="m-btn primary" id="mdv-edit" style="flex:1">✎ Edit</button>
+      </div>`);
+    document.getElementById("mdv-close").onclick = closeSheet;
+    document.getElementById("mdv-edit").onclick = () => { closeSheet(); openDiscSheet(d); };
+    document.getElementById("mdv-del").onclick = async () => {
+      if (!confirm("Delete this disc?")) return;
+      state.snapshot.tables.disc_golf_discs = tbl("disc_golf_discs").filter((x) => String(x.id) !== String(d.id));
+      closeSheet();
+      await commitLocalEdit("Disc deleted");
     };
   }
 
@@ -27255,10 +27342,10 @@
     const dgAddDisc = document.getElementById("btn-dg-add-disc");
     if (dgAddDisc) dgAddDisc.onclick = () => openDiscSheet();
     document.querySelectorAll("[data-dg-edit-disc]").forEach((el) => {
-      el.onclick = () => { const hit = tbl("disc_golf_discs").find((d) => String(d.id) === el.dataset.dgEditDisc); if (hit) openDiscSheet(hit); };
+      el.onclick = () => { const hit = tbl("disc_golf_discs").find((d) => String(d.id) === el.dataset.dgEditDisc); if (hit) openDiscViewSheet(hit); };
     });
     document.querySelectorAll("[data-dg-edit-round]").forEach((el) => {
-      el.onclick = () => { const hit = tbl("disc_golf_rounds").find((r) => String(r.id) === el.dataset.dgEditRound); if (hit) openDiscRoundSheet(hit); };
+      el.onclick = () => { const hit = tbl("disc_golf_rounds").find((r) => String(r.id) === el.dataset.dgEditRound); if (hit) openDiscRoundViewSheet(hit); };
     });
     document.querySelectorAll("[data-dg-hfilter]").forEach((b) => {
       b.onclick = () => { state.dgHoleFilter = b.dataset.dgHfilter || "all"; render(); };

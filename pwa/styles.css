@@ -4426,3 +4426,6 @@ body:has(.m-header .m-hdr-back) .m-sub-back { display: none; }
 .m-qa-grid::-webkit-scrollbar { display: none; }
 .m-qa-btn { justify-content: center; text-align: center; white-space: normal; line-height: 1.2; min-height: 58px; padding: 10px 8px; font-size: 13.5px; }
 .m-qa-btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+
+/* D2: read-only round/disc view sheets */
+.m-table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
