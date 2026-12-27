@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.106";
+  const PWA_VERSION = "8.2.107";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -23694,42 +23694,114 @@
     const yr = new Date().getFullYear();
     const defTerm = new Date().getMonth() >= 9 || new Date().getMonth() <= 1 ? "Spring" : new Date().getMonth() <= 4 ? "Summer" : "Fall";
     const defYr = new Date().getMonth() >= 9 ? yr + 1 : yr;
-    openSheet(`
-      <h3>🎓 Semester Setup Wizard</h3>
-      <div class="m-muted" style="font-size:12px;margin-bottom:10px">Quickly create your term, add your classes (one per line), and turn on start-of-semester alerts.</div>
-      <form id="m-swz-form" style="display:flex;flex-direction:column;gap:9px">
+    let term = defTerm, yearVal = defYr, startDate = `${defYr}-${defTerm === "Spring" ? "01-13" : defTerm === "Summer" ? "05-18" : "08-24"}`;
+    let endDate = `${defYr}-${defTerm === "Spring" ? "05-08" : defTerm === "Summer" ? "08-07" : "12-12"}`;
+    let alertsOn = readPref("school_sem_notify_enabled", "1") !== "0";
+    const dayOrder = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const draftClasses = [{ code: "", name: "", room: "", credits: 3, days: ["Mon", "Wed", "Fri"], start_time: "09:00", end_time: "09:50", is_online: false }];
+    const renderSwz = () => {
+      openSheet(`
+        <h3>🎓 Semester Setup Wizard</h3>
+        <div class="m-muted" style="font-size:12px;margin-bottom:8px">Pick days &amp; times below — classes automatically appear on your Calendar!</div>
         <div class="m-grid-2">
-          <div class="m-field"><label>Term</label><select class="m-select" name="term">${["Spring", "Summer", "Fall", "Winter"].map((t) => `<option value="${t}" ${defTerm === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
-          <div class="m-field"><label>Year</label><input class="m-input" type="number" name="year" value="${defYr}" /></div>
+          <div class="m-field"><label>Term</label><select class="m-select" id="mswz-term">${["Spring", "Summer", "Fall", "Winter"].map((t) => `<option value="${t}" ${term === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+          <div class="m-field"><label>Year</label><input class="m-input" type="number" id="mswz-year" value="${yearVal}" /></div>
         </div>
-        <div class="m-field"><label>Start Date</label><input class="m-input" type="date" name="start_date" value="${defYr}-${defTerm === "Spring" ? "01-13" : defTerm === "Summer" ? "05-18" : "08-24"}" /></div>
-        <div class="m-field"><label>Classes (one per line, e.g. <code>CS 101 - Intro to CS</code>)</label><textarea class="m-textarea" name="classes_txt" rows="4" placeholder="CS 101 - Intro to CS\nMATH 201 - Calculus II\nENG 110 - Writing"></textarea></div>
-        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="alerts" ${readPref("school_sem_notify_enabled", "1") !== "0" ? "checked" : ""} /><span>Auto-notify before future semesters begin</span></label>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Start Date</label><input class="m-input" type="date" id="mswz-start" value="${startDate}" /></div>
+          <div class="m-field"><label>End Date</label><input class="m-input" type="date" id="mswz-end" value="${endDate}" /></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 4px">
+          <strong style="font-size:12px">Classes (${draftClasses.length})</strong>
+          <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 9px" id="mswz-add-cls">+ Add Class</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;max-height:36dvh;overflow-y:auto">
+          ${draftClasses.map((c, idx) => `
+            <div style="background:var(--surface-2);border-radius:10px;padding:8px 9px;display:flex;flex-direction:column;gap:6px">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <strong style="font-size:11.5px">Class ${idx + 1}</strong>
+                ${draftClasses.length > 1 ? `<button type="button" class="m-pill neutral" style="border:none;color:#f87171;cursor:pointer" data-mswz-del="${idx}">Remove</button>` : ""}
+              </div>
+              <div class="m-grid-2" style="gap:5px">
+                <input class="m-input" placeholder="Code (CS 101)" data-mswz-f="${idx}|code" value="${esc(c.code)}" />
+                <input class="m-input" placeholder="Room (opt)" data-mswz-f="${idx}|room" value="${esc(c.room)}" />
+              </div>
+              <input class="m-input" placeholder="Course Name (Intro to CS)" data-mswz-f="${idx}|name" value="${esc(c.name)}" />
+              <div style="display:flex;gap:4px;flex-wrap:wrap">
+                <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 7px;font-size:10px" data-mswz-pre="${idx}|Mon,Wed,Fri">M/W/F</button>
+                <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 7px;font-size:10px" data-mswz-pre="${idx}|Tue,Thu">Tu/Th</button>
+                <button type="button" class="m-btn ${c.is_online ? "primary" : ""} sm" style="min-height:24px;padding:1px 7px;font-size:10px" data-mswz-onl="${idx}">${c.is_online ? "✓ Online" : "Online"}</button>
+              </div>
+              ${!c.is_online ? `<div style="display:flex;gap:3px;flex-wrap:wrap">${dayOrder.map((d) => `<button type="button" class="m-btn ${c.days.includes(d) ? "primary" : ""} sm" style="min-height:26px;padding:2px 6px;font-size:10.5px;min-width:34px" data-mswz-day="${idx}|${d}">${d.slice(0, 2)}</button>`).join("")}</div>
+              <div class="m-grid-2" style="gap:5px">
+                <input class="m-input" type="time" data-mswz-f="${idx}|start_time" value="${esc(c.start_time)}" />
+                <input class="m-input" type="time" data-mswz-f="${idx}|end_time" value="${esc(c.end_time)}" />
+              </div>` : `<div class="m-muted" style="font-size:11px">Online / Async — no fixed class time</div>`}
+            </div>`).join("")}
+        </div>
+        <label class="m-toggle-row" style="margin-top:6px"><input type="checkbox" class="m-row-check" id="mswz-alerts" ${alertsOn ? "checked" : ""} /><span>Auto-notify before future semesters begin</span></label>
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="mswz-cancel">Cancel</button>
-          <button type="submit" class="m-btn primary">🚀 Launch Semester</button>
+          <button type="button" class="m-btn primary" id="mswz-launch">🚀 Launch Semester</button>
         </div>
-      </form>
-    `, { skipAutoMode: true });
-    document.getElementById("mswz-cancel").onclick = closeSheet;
-    document.getElementById("m-swz-form").onsubmit = async (e) => {
-      e.preventDefault();
-      const f = e.target;
-      const sems = ensureTable("school_semesters");
-      const sid = nextId(sems);
-      const tName = `${f.term.value} ${f.year.value}`;
-      sems.push({ id: sid, name: tName, term: f.term.value, year: Number(f.year.value || defYr), start_date: f.start_date.value || "", status: "active", credits: 12 });
-      const crs = ensureTable("school_courses");
-      let cCount = 0;
-      String(f.classes_txt.value || "").split("\n").map((x) => x.trim()).filter(Boolean).forEach((ln) => {
-        const parts = ln.split(/\s*[-–:]\s*/, 2);
-        crs.push({ id: nextId(crs), semester_id: sid, code: parts.length > 1 ? parts[0].toUpperCase() : "", name: parts.length > 1 ? parts[1] : parts[0], credits: 3, grade: "", book_cost: 0 });
-        cCount += 1;
+      `, { skipAutoMode: true });
+      document.getElementById("mswz-term").onchange = (e) => { term = e.target.value; };
+      document.getElementById("mswz-year").oninput = (e) => { yearVal = Number(e.target.value || defYr); };
+      document.getElementById("mswz-start").onchange = (e) => { startDate = e.target.value; };
+      document.getElementById("mswz-end").onchange = (e) => { endDate = e.target.value; };
+      document.getElementById("mswz-alerts").onchange = (e) => { alertsOn = e.target.checked; };
+      document.getElementById("mswz-add-cls").onclick = () => {
+        draftClasses.push({ code: "", name: "", room: "", credits: 3, days: [], start_time: "10:00", end_time: "10:50", is_online: false });
+        renderSwz();
+      };
+      document.querySelectorAll("[data-mswz-del]").forEach((b) => {
+        b.onclick = () => { draftClasses.splice(Number(b.dataset.mswzDel), 1); renderSwz(); };
       });
-      savePref("school_sem_notify_enabled", f.alerts.checked ? "1" : "0");
-      closeSheet();
-      await commitLocalEdit(`🚀 ${tName} created with ${cCount} class(es)!`);
+      document.querySelectorAll("[data-mswz-f]").forEach((inp) => {
+        inp.oninput = () => { const [i, k] = inp.dataset.mswzF.split("|"); draftClasses[Number(i)][k] = inp.value; };
+      });
+      document.querySelectorAll("[data-mswz-day]").forEach((b) => {
+        b.onclick = () => {
+          const [i, d] = b.dataset.mswzDay.split("|");
+          const c = draftClasses[Number(i)]; c.is_online = false;
+          c.days = c.days.includes(d) ? c.days.filter((x) => x !== d) : dayOrder.filter((x) => x === d || c.days.includes(x));
+          renderSwz();
+        };
+      });
+      document.querySelectorAll("[data-mswz-pre]").forEach((b) => {
+        b.onclick = () => { const [i, ds] = b.dataset.mswzPre.split("|"); draftClasses[Number(i)].is_online = false; draftClasses[Number(i)].days = ds.split(","); renderSwz(); };
+      });
+      document.querySelectorAll("[data-mswz-onl]").forEach((b) => {
+        b.onclick = () => { const c = draftClasses[Number(b.dataset.mswzOnl)]; c.is_online = !c.is_online; renderSwz(); };
+      });
+      document.getElementById("mswz-cancel").onclick = closeSheet;
+      document.getElementById("mswz-launch").onclick = async () => {
+        const sems = ensureTable("school_semesters");
+        const sid = nextId(sems);
+        const tName = `${term} ${yearVal}`;
+        sems.push({ id: sid, name: tName, term, year: yearVal, start_date: startDate, end_date: endDate, status: "active", credits: draftClasses.filter((c) => c.name || c.code).length * 3 });
+        const crs = ensureTable("school_courses");
+        let cCount = 0;
+        draftClasses.filter((c) => (c.name || "").trim() || (c.code || "").trim()).forEach((c) => {
+          crs.push({
+            id: nextId(crs), semester_id: sid,
+            code: String(c.code || "").trim().toUpperCase(),
+            name: String(c.name || c.code || "Class").trim(),
+            credits: Number(c.credits || 3), grade: "", book_cost: 0,
+            room: String(c.room || "").trim(),
+            meeting_days: c.is_online ? "" : (c.days || []).join(","),
+            start_time: c.is_online ? "" : String(c.start_time || ""),
+            end_time: c.is_online ? "" : String(c.end_time || ""),
+            is_online: c.is_online ? 1 : 0,
+          });
+          cCount += 1;
+        });
+        savePref("school_sem_notify_enabled", alertsOn ? "1" : "0");
+        closeSheet();
+        await commitLocalEdit(`🚀 ${tName} created with ${cCount} class(es) & synced to Calendar!`);
+      };
     };
+    renderSwz();
   }
 
   function renderSchoolTab() {
@@ -23757,7 +23829,10 @@
       </div>
       <div class="m-card">
         <div class="m-card-title"><span>📚 Classes (${classes.length})</span></div>
-        ${classes.map((c) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc((c.code ? c.code + " — " : "") + (c.name || "Class"))}</div><div class="m-row-sub">${esc(c.instructor || "")} ${c.credits ? `• ${c.credits} cr` : ""}</div></div></div>`).join("") || `<div class="m-muted" style="font-size:12px">No classes added yet — tap <strong>Setup Wizard</strong> above!</div>`}
+        ${classes.map((c) => {
+          const sched = Number(c.is_online || 0) === 1 ? "Online" : c.meeting_days ? `${String(c.meeting_days).replace(/,/g, "/")}${c.start_time ? ` ${c.start_time}` : ""}` : "";
+          return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc((c.code ? c.code + " — " : "") + (c.name || "Class"))}</div><div class="m-row-sub">${[sched ? `🗓 ${sched}` : "", c.room ? `📍 ${c.room}` : "", c.instructor || "", c.credits ? `${c.credits} cr` : ""].filter(Boolean).map(esc).join(" • ")}</div></div></div>`;
+        }).join("") || `<div class="m-muted" style="font-size:12px">No classes added yet — tap <strong>Setup Wizard</strong> above!</div>`}
       </div>`;
   }
 
@@ -23841,6 +23916,25 @@
     tbl("work_shifts").forEach((s) => pushEv(s.shift_date || s.date, "bill", s.role || s.title || "Work Shift", s.hours ? `${s.hours}h` : ""));
     tbl("work_time_off").forEach((o) => pushEv(o.start_date, "rem", `Time Off: ${o.reason || o.status || ""}`, o.status || ""));
     tbl("assignments").forEach((a) => pushEv(a.due_date, "rem", `Due: ${a.title || "Assignment"}`, a.course || ""));
+    // Recurring class schedule blocks from school_courses
+    const mDowIdx = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+    const mSems = tbl("school_semesters");
+    tbl("school_courses").forEach((c) => {
+      if (Number(c.is_online || 0) === 1 || !c.meeting_days) return;
+      const dSet = new Set(String(c.meeting_days).split(",").map((x) => mDowIdx[x.trim().toLowerCase().slice(0, 3)]).filter((v) => v !== undefined));
+      if (!dSet.size) return;
+      const sem = mSems.find((s) => String(s.id) === String(c.semester_id)) || null;
+      const semSt = sem && sem.start_date ? String(sem.start_date).slice(0, 10) : "";
+      const semEn = sem && sem.end_date ? String(sem.end_date).slice(0, 10) : "";
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dtC = new Date(yr, mo, d);
+        if (!dSet.has(dtC.getDay())) continue;
+        const iso = `${yr}-${String(mo + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        if ((semSt && iso < semSt) || (semEn && iso > semEn)) continue;
+        const sub = [c.start_time ? `${c.start_time}${c.end_time ? `–${c.end_time}` : ""}` : "", c.room || ""].filter(Boolean).join(" • ");
+        pushEv(iso, "rem", `📚 ${c.code || c.name || "Class"}`, sub || c.name || "");
+      }
+    });
     tbl("workouts").forEach((w) => pushEv(w.date, "fit", w.title || w.type || "Workout", w.duration_mins ? `${w.duration_mins} min` : ""));
     tbl("runs").forEach((r) => pushEv(r.date, "fit", r.title || "Run", r.distance_mi ? `${r.distance_mi} mi` : ""));
     tbl("disc_golf_rounds").forEach((d) => pushEv(d.date, "fit", d.course_name || d.course || "Disc Golf", d.total_score ? `Score ${d.total_score}` : ""));
