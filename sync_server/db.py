@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.92"
+SERVER_VERSION = "6.0.93"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -3497,13 +3497,28 @@ class SyncStore:
                 has_prev_ll = prev.get("lat") is not None and prev.get("lng") is not None
                 lat_v = prev.get("lat") if has_prev_ll else pv.get("lat")
                 lng_v = prev.get("lng") if has_prev_ll else pv.get("lng")
+                # Preserve explicit user-linked per-pin par (par_set=True) so e.g. Pin B=Par 4 syncs cleanly while new/unlinked pins stay Par 3
+                if pv.get("par_set") and pv.get("par") is not None:
+                    par_v = int(pv["par"])
+                    par_set_v = True
+                elif prev.get("par_set") and prev.get("par") is not None:
+                    par_v = int(prev["par"])
+                    par_set_v = True
+                elif prev.get("par") in (None, 3) and pv.get("par") not in (None, 3):
+                    par_v = int(pv["par"])
+                    par_set_v = bool(pv.get("par_set"))
+                else:
+                    par_v = int(prev.get("par") if prev.get("par") is not None else (pv.get("par") if pv.get("par") is not None else 3))
+                    par_set_v = False
                 merged = {
-                    "par": int(prev.get("par") if prev.get("par") is not None else (pv.get("par") if pv.get("par") is not None else 3)),
+                    "par": par_v,
                     "dist": int(prev.get("dist") if prev.get("dist") not in (None, 0) else (pv.get("dist") if pv.get("dist") is not None else 0)),
                     "note": str(prev.get("note") if prev.get("note") not in (None, "") else (pv.get("note") if pv.get("note") not in (None, "") else "")),
                     "lat": lat_v,
                     "lng": lng_v,
                 }
+                if par_set_v:
+                    merged["par_set"] = True
                 cur_pos[pk] = merged
             if cur_pos:
                 cur["pins"] = cur_pos

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.90";
+  const PWA_VERSION = "8.2.91";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -13135,6 +13135,10 @@
     return readPref("dg_gps_enabled", "1") !== "0";
   }
   function isDgOptOn(key) {
+    const sv = getMobileSetting(key, null);
+    if (sv !== null && sv !== undefined && sv !== "") {
+      return sv === "1" || String(sv).toLowerCase() === "true";
+    }
     return readPref(key, "0") === "1";
   }
   function _dgGetHolePinEntry(rd, hIdx) {
@@ -13171,9 +13175,15 @@
     const pe = _dgGetHolePinEntry(rd, hIdx);
     const pos = pe.positions[pe.active] || Object.values(pe.positions)[0];
     if (!pos) return;
-    rd.hole_pars[hIdx] = Number(pos.par || 3);
+    if (!Array.isArray(rd.course_base_pars)) rd.course_base_pars = [...rd.hole_pars];
+    const baseP = Number(rd.course_base_pars[hIdx] || 3);
+    const nextPar = Number(pos.par != null && Number(pos.par) > 0 ? pos.par : 3);
+    rd.hole_pars[hIdx] = nextPar;
+    rd.par_overrides = rd.par_overrides || {};
+    if (nextPar !== baseP) rd.par_overrides[k] = true;
+    else delete rd.par_overrides[k];
     rd.hole_distances = rd.hole_distances || Array(rd.holes_count).fill(0);
-    rd.hole_distances[hIdx] = Number(pos.dist || 0);
+    if (pos.dist != null && Number(pos.dist) > 0) rd.hole_distances[hIdx] = Number(pos.dist);
     rd.hole_notes = rd.hole_notes || {};
     if (pos.note) rd.hole_notes[k] = pos.note;
     else delete rd.hole_notes[k];
@@ -13189,8 +13199,12 @@
     c.holes_count = rd.holes_count;
     c.layout = c.layout || rd.layout || `Main ${rd.holes_count}`;
     c.is_active = 1;
-    c.hole_pars = rd.hole_pars.join(",");
-    c.course_par = rd.hole_pars.reduce((a, b) => a + Number(b || 3), 0);
+    // Preserve base course pars so temporary round-only par overrides NEVER overwrite the synced course!
+    const basePars = Array.isArray(rd.course_base_pars) && rd.course_base_pars.length === rd.holes_count
+      ? rd.course_base_pars
+      : rd.hole_pars;
+    c.hole_pars = basePars.join(",");
+    c.course_par = basePars.reduce((a, b) => a + Number(b || 3), 0);
     if (rd.hole_distances && rd.hole_distances.some((x) => Number(x || 0) > 0)) c.hole_distances = rd.hole_distances.join(",");
     if (rd.hole_labels && rd.hole_labels.some((l, i) => l && l !== String(i + 1))) c.hole_labels = rd.hole_labels.join(",");
     if (rd.hole_notes) c.hole_notes_json = JSON.stringify(rd.hole_notes);
@@ -14277,7 +14291,8 @@
             <div class="m-field"><label>Distance (${dUnit})</label><input class="m-input" type="number" min="0" max="2000" id="dgl-adj-dist" value="${curDist > 0 ? curDist : ""}" placeholder="Optional" /></div>
           </div>
           <div class="m-field"><label>OB / Mando / Pin Note</label><input class="m-input" id="dgl-adj-note" value="${esc(curNote)}" placeholder="e.g. Basket moved to long pin, mando left" /></div>
-          ${hasPreset ? `<label class="m-toggle-row"><input type="checkbox" id="dgl-adj-save-preset" /><span>Optional: also permanently update saved preset “${esc(rd.course_name)}”</span></label>` : ""}
+          ${hasPreset ? `<label class="m-toggle-row"><input type="checkbox" id="dgl-adj-link-pin" checked /><span>📌 Link Par to Pin ${esc(_dgGetHolePinEntry(rd, hIdx).active)} (other/new pins stay Par 3)</span></label>` : ""}
+          ${hasPreset ? `<label class="m-toggle-row"><input type="checkbox" id="dgl-adj-save-preset" /><span>Optional: also permanently update hole's base course par</span></label>` : ""}
           <div class="m-btn-row">
             <button type="button" class="m-btn sm" id="dgl-adj-addhole">+ Add Hole After</button>
             ${rd.holes_count > 1 ? `<button type="button" class="m-btn danger sm" id="dgl-adj-remhole">− Remove Hole</button>` : ""}
@@ -14363,11 +14378,25 @@
         const nt = document.getElementById("dgl-adj-note").value.trim();
         if (nt) rd.hole_notes[String(hNum)] = nt; else delete rd.hole_notes[String(hNum)];
         rd.modified_from_preset = true;
+        const cbLinkPin = document.getElementById("dgl-adj-link-pin");
+        const linkedPin = Boolean(cbLinkPin && cbLinkPin.checked);
         const cbSave = document.getElementById("dgl-adj-save-preset");
         const savedCourse = Boolean(cbSave && cbSave.checked);
-        await persistPresetIfChecked();
+        if (linkedPin) {
+          const pe = _dgGetHolePinEntry(rd, hIdx);
+          pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), par: nextPar, par_set: true, dist: rd.hole_distances[hIdx] || 0, note: nt || "" };
+          if (_dgSavePinToPreset(rd)) {
+            await commitLocalEdit(`Linked H${hNum} Pin ${pe.active} → Par ${nextPar} 📌`);
+          }
+        }
+        if (savedCourse) {
+          rd.course_base_pars = [...rd.hole_pars];
+          delete rd.par_overrides[String(hNum)];
+          await persistPresetIfChecked();
+        }
         saveDgLiveRound(rd); closeSheet();
-        toast(`Hole ${rd.hole_labels[hIdx]} set to Par ${nextPar}${savedCourse ? " (saved to course)" : " (this round only)"}`);
+        const peCur = _dgGetHolePinEntry(rd, hIdx);
+        toast(`H${rd.hole_labels[hIdx]} set to Par ${nextPar}${savedCourse ? " (base course updated)" : linkedPin ? ` (linked to Pin ${peCur.active})` : " (this round only)"}`);
         render();
       };
     };
@@ -14586,10 +14615,11 @@
       if (!nm) return;
       const pk = nm.trim().toUpperCase().slice(0, 8);
       if (!pk) return;
-      pe.positions[pk] = { par: rd.hole_pars[rd.hole_idx] || 3, dist: (rd.hole_distances && rd.hole_distances[rd.hole_idx]) || 0, note: "", lat: null, lng: null };
+      pe.positions[pk] = { par: 3, dist: 0, note: "", lat: null, lng: null };
       pe.active = pk;
+      _dgSyncHoleFromActivePin(rd, rd.hole_idx);
       saveDgLiveRound(rd);
-      toast(`Added Pin ${pk} for Hole ${rd.hole_idx + 1}!`);
+      toast(`Added Pin ${pk} (Par 3) for Hole ${rd.hole_idx + 1}!`);
       render();
     };
     document.querySelectorAll("[data-dgl-pmode]").forEach((b) => {
@@ -14706,20 +14736,30 @@
         </div>
         <button type="button" class="m-btn primary" id="dgr-done" style="margin-top:10px">Done</button>
       `);
-      document.getElementById("dgr-done").onclick = () => {
-        savePref("dg_gps_enabled", document.getElementById("dgr-gps").checked ? "1" : "0");
-        savePref("dg_opt_shot_tracking", document.getElementById("dgr-shots").checked ? "1" : "0");
+      document.getElementById("dgr-done").onclick = async () => {
+        const setRule = (k, on) => {
+          savePref(k, on ? "1" : "0");
+          setMobileSetting(k, on ? "true" : "false");
+        };
+        setRule("dg_gps_enabled", document.getElementById("dgr-gps").checked);
+        setRule("dg_opt_shot_tracking", document.getElementById("dgr-shots").checked);
         const fhEl = document.getElementById("dgr-fhelp");
-        if (fhEl) savePref("dg_flight_helper_enabled", fhEl.checked ? "1" : "0");
+        if (fhEl) setRule("dg_flight_helper_enabled", fhEl.checked);
         const tsEl = document.getElementById("dgr-tstyle");
-        if (tsEl) savePref("dg_throw_style", tsEl.value || "rhbh");
-        savePref("dg_opt_water_hazard", document.getElementById("dgr-water").checked ? "1" : "0");
-        savePref("dg_opt_add_stroke", document.getElementById("dgr-pen").checked ? "1" : "0");
+        if (tsEl) {
+          const tv = tsEl.value || "rhbh";
+          savePref("dg_throw_style", tv);
+          setMobileSetting("dg_throw_style", tv);
+        }
+        setRule("dg_opt_water_hazard", document.getElementById("dgr-water").checked);
+        setRule("dg_opt_add_stroke", document.getElementById("dgr-pen").checked);
         const trEl = document.getElementById("dgr-tree");
-        if (trEl) savePref("dg_opt_stuck_in_tree", trEl.checked ? "1" : "0");
-        savePref("dg_opt_mulligan", document.getElementById("dgr-mull").checked ? "1" : "0");
-        savePref("dg_opt_provisional", document.getElementById("dgr-prov").checked ? "1" : "0");
-        closeSheet(); toast("Round rules updated!"); render();
+        if (trEl) setRule("dg_opt_stuck_in_tree", trEl.checked);
+        setRule("dg_opt_mulligan", document.getElementById("dgr-mull").checked);
+        setRule("dg_opt_provisional", document.getElementById("dgr-prov").checked);
+        closeSheet();
+        await commitLocalEdit("Round rules saved & synced ✓");
+        render();
       };
     };
     const mtThrow = document.getElementById("dgl-mark-throw");

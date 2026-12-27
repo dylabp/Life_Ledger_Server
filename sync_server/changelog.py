@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.93",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.93 — Per-Pin Par Merge & Bundle Mobile PWA v8.2.91",
+        "highlights": [
+            "Per-Pin Par Merge Support: Shared course merges now preserve explicitly linked per-pin pars (so linking Pin B to Par 4 syncs to every device while keeping unlinked pins at Par 3).",
+            "Bundled Mobile PWA v8.2.91 paired with Desktop v8.2.91 (per-pin par linking, new pins defaulting to Par 3, and synced Disc Golf house rules).",
+        ],
+    },
+    {
         "version": "6.0.92",
         "date": "2026-12-26",
         "channel": "release",

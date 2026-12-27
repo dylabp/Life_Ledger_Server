@@ -187,7 +187,19 @@
         </div>
 
         <div style="padding:9px 14px;border-top:1px solid var(--border,#273244);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px">
-          <div id="llm-coords" style="font-family:var(--mono,monospace);font-size:11px;color:var(--text-sec,#cbd5e1)"></div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div id="llm-coords" style="font-family:var(--mono,monospace);font-size:11px;color:var(--text-sec,#cbd5e1)"></div>
+            <label id="llm-pin-par-wrap" style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-sec,#cbd5e1)" title="Link a par specifically to the active pin (new pins default to Par 3)">
+              <span id="llm-pin-par-lbl">Pin Par:</span>
+              <select id="llm-pin-par" style="padding:2px 6px;font-size:11px;border-radius:6px;border:1px solid var(--border,#334155);background:var(--bg-elevated,#1e293b);color:inherit">
+                <option value="2">Par 2</option>
+                <option value="3">Par 3</option>
+                <option value="4">Par 4</option>
+                <option value="5">Par 5</option>
+                <option value="6">Par 6</option>
+              </select>
+            </label>
+          </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
             <button type="button" class="btn btn-ghost btn-sm" id="llm-undo" disabled>↩ Undo</button>
             <button type="button" class="btn btn-ghost btn-sm" id="llm-clear-tee" title="Reset only this hole's tee">Clear Tee</button>
@@ -344,6 +356,10 @@
       const tTxt = hasTee ? `${round6(pe.tee_lat)}, ${round6(pe.tee_lng)}` : "—";
       const pTxt = hasPin ? `${round6(pos.lat)}, ${round6(pos.lng)}` : "—";
       overlay.querySelector("#llm-coords").textContent = `🏁 Tee: ${tTxt}   |   🎯 Pin ${pe.active}: ${pTxt}`;
+      const pParSel = overlay.querySelector("#llm-pin-par");
+      const pParLbl = overlay.querySelector("#llm-pin-par-lbl");
+      if (pParSel) pParSel.value = String((pos && pos.par) ? pos.par : 3);
+      if (pParLbl) pParLbl.textContent = `Pin ${pe.active} Par:`;
 
       let dBadge = "";
       if (hasTee && hasPin) {
@@ -617,6 +633,16 @@
       toast(`Cleared Hole ${holeIdx + 1} Tee & Pin ${pe.active}`);
       updateUi(); draw();
     };
+    const pinParEl = overlay.querySelector("#llm-pin-par");
+    if (pinParEl) {
+      pinParEl.addEventListener("change", () => {
+        const pe = ensureEntry(holeIdx);
+        pe.positions = pe.positions || {};
+        pe.positions[pe.active] = { ...(pe.positions[pe.active] || {}), par: Number(pinParEl.value) || 3, par_set: true };
+        toast(`Linked Hole ${holeIdx + 1} Pin ${pe.active} → Par ${pinParEl.value}`);
+        updateUi();
+      });
+    }
     overlay.querySelector("#llm-my-gps").onclick = () => {
       if (!navigator.geolocation) { toast("Geolocation not supported.", true); return; }
       toast("📡 Getting GPS location…");
