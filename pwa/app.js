@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.92";
+  const PWA_VERSION = "8.2.93";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -8200,12 +8200,15 @@
         const sc = tbl("disc_golf_scores").filter((s) => String(s.round_id) === String(existing.id));
         if (sc.length) {
           return sc.map((s) => {
-            const hs = (s.hole_scores || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
+            const rawToks = (s.hole_scores || "").split(",");
             return {
               name: s.player_name, is_me: Boolean(s.is_me),
-              total_score: Number(s.total_score || holeCount * 3),
+              total_score: Number(s.total_score || 0),
               ob_strokes: Number(s.ob_strokes || 0),
-              hole_scores: Array.from({ length: holeCount }, (_, i) => hs[i] || holePars[i] || 3),
+              hole_scores: Array.from({ length: holeCount }, (_, i) => {
+                const v = parseInt((rawToks[i] || "").trim(), 10);
+                return v > 0 ? v : null;
+              }),
             };
           });
         }
@@ -8227,16 +8230,33 @@
       holeCount = Number(nextCount) || 18;
       holePars = Array.from({ length: holeCount }, (_, i) => holePars[i] || 3);
       players.forEach((p) => {
-        p.hole_scores = Array.from({ length: holeCount }, (_, i) => p.hole_scores[i] || holePars[i] || 3);
+        p.hole_scores = Array.from({ length: holeCount }, (_, i) => (p.hole_scores[i] > 0 ? p.hole_scores[i] : null));
       });
+    };
+
+    const _calcHoleStats = (arr) => {
+      let tot = 0, playedPar = 0, played = 0, aces = 0, birdies = 0, pars = 0, bogeys = 0;
+      for (let i = 0; i < holeCount; i++) {
+        const v = arr[i];
+        if (v === null || v === undefined || !(Number(v) > 0)) continue;
+        const sc = Number(v);
+        const pr = Number(holePars[i] || 3);
+        tot += sc; playedPar += pr; played += 1;
+        if (sc === 1) aces += 1;
+        else if (sc < pr) birdies += 1;
+        else if (sc === pr) pars += 1;
+        else bogeys += 1;
+      }
+      return { tot, playedPar, played, diff: tot - playedPar, isPartial: played > 0 && played < holeCount, aces, birdies, pars, bogeys };
     };
 
     const renderDgForm = () => {
       if (activePlayerIdx >= players.length) activePlayerIdx = Math.max(0, players.length - 1);
       const ap = players[activePlayerIdx] || players[0];
       const totPar = holePars.reduce((a, b) => a + b, 0);
-      const apTot = byHole ? ap.hole_scores.reduce((a, b) => a + b, 0) : Number(ap.total_score || totPar);
-      const apDiff = apTot - totPar;
+      const apSt = _calcHoleStats(ap.hole_scores);
+      const apTot = byHole ? apSt.tot : Number(ap.total_score || totPar);
+      const apDiff = byHole ? apSt.diff : (apTot - totPar);
 
       openSheet(`
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
@@ -8280,24 +8300,25 @@
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="mdg-byhole" ${byHole ? "checked" : ""} /><span>Score hole-by-hole (live tap steppers)</span></label>
           ${byHole ? `
             ${players.length > 1 ? `<div class="m-chip-bar">${players.map((p, pi) => {
-              const pTot = p.hole_scores.reduce((a, b) => a + b, 0);
-              const pd = pTot - totPar;
-              return `<button type="button" class="m-chip ${pi === activePlayerIdx ? "active" : ""}" data-dg-ap="${pi}">${esc(p.name)}: ${pTot} (${pd === 0 ? "E" : pd > 0 ? "+" + pd : pd})</button>`;
+              const pst = _calcHoleStats(p.hole_scores);
+              return `<button type="button" class="m-chip ${pi === activePlayerIdx ? "active" : ""}" data-dg-ap="${pi}">${esc(p.name)}: ${pst.played ? `${pst.tot} (${pst.diff === 0 ? "E" : pst.diff > 0 ? "+" + pst.diff : pst.diff}${pst.isPartial ? ` • ${pst.played}/${holeCount}` : ""})` : "Skipped"}</button>`;
             }).join("")}</div>` : ""}
             <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px">
-              <strong>${esc(ap.name)} — ${apTot} (${apDiff === 0 ? "E" : apDiff > 0 ? "+" + apDiff : apDiff})</strong>
+              <strong>${esc(ap.name)} — ${apSt.played ? `${apTot} (${apDiff === 0 ? "E" : apDiff > 0 ? "+" + apDiff : apDiff})${apSt.isPartial ? ` • ${apSt.played}/${holeCount}H` : ""}` : "No holes scored"}</strong>
               <label style="display:flex;align-items:center;gap:6px;color:var(--text-muted);cursor:pointer"><input type="checkbox" class="m-row-check" id="mdg-cpar" ${customPar ? "checked" : ""} />Custom par</label>
             </div>
             <div class="m-hole-stepper-list">
               ${Array.from({ length: holeCount }, (_, i) => {
-                const v = ap.hole_scores[i] || holePars[i] || 3;
+                const v = ap.hole_scores[i];
+                const isSkipped = v === null || v === undefined || !(Number(v) > 0);
                 const hp = holePars[i] || 3;
                 return `<div class="m-hole-stepper-row">
                   <div class="m-hole-badge">H${i + 1} <span class="m-muted" style="font-weight:600;font-size:10.5px">P${hp}</span></div>
                   ${customPar ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:10.5px" data-dg-par-tog="${i}">Par ${hp}</button>` : ""}
+                  <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 6px;font-size:10px;opacity:${isSkipped ? "0.45" : "0.8"}" data-dg-skip="${i}" title="Mark hole skipped">${isSkipped ? "Skipped" : "Skip"}</button>
                   <div class="m-stepper">
                     <button type="button" data-dg-dec="${i}">−</button>
-                    <span class="m-stepper-val ${dgScoreCls(v, hp)}">${v}</span>
+                    <span class="m-stepper-val ${isSkipped ? "m-muted" : dgScoreCls(v, hp)}">${isSkipped ? "—" : v}</span>
                     <button type="button" data-dg-inc="${i}">+</button>
                   </div>
                 </div>`;
@@ -8448,11 +8469,33 @@
       document.querySelectorAll("[data-dg-ap]").forEach((b) => {
         b.onclick = () => { syncMeta(); activePlayerIdx = Number(b.dataset.dgAp); renderDgForm(); };
       });
+      document.querySelectorAll("[data-dg-skip]").forEach((b) => {
+        b.onclick = () => {
+          syncMeta();
+          const i = Number(b.dataset.dgSkip);
+          ap.hole_scores[i] = (ap.hole_scores[i] === null || ap.hole_scores[i] === undefined) ? (holePars[i] || 3) : null;
+          renderDgForm();
+        };
+      });
       document.querySelectorAll("[data-dg-dec]").forEach((b) => {
-        b.onclick = () => { syncMeta(); const i = Number(b.dataset.dgDec); ap.hole_scores[i] = Math.max(1, (ap.hole_scores[i] || 3) - 1); renderDgForm(); };
+        b.onclick = () => {
+          syncMeta();
+          const i = Number(b.dataset.dgDec);
+          const pr = holePars[i] || 3;
+          const cur = ap.hole_scores[i];
+          ap.hole_scores[i] = (cur === null || cur === undefined) ? Math.max(1, pr - 1) : Math.max(1, cur - 1);
+          renderDgForm();
+        };
       });
       document.querySelectorAll("[data-dg-inc]").forEach((b) => {
-        b.onclick = () => { syncMeta(); const i = Number(b.dataset.dgInc); ap.hole_scores[i] = Math.min(15, (ap.hole_scores[i] || 3) + 1); renderDgForm(); };
+        b.onclick = () => {
+          syncMeta();
+          const i = Number(b.dataset.dgInc);
+          const pr = holePars[i] || 3;
+          const cur = ap.hole_scores[i];
+          ap.hole_scores[i] = (cur === null || cur === undefined) ? pr : Math.min(15, cur + 1);
+          renderDgForm();
+        };
       });
       document.querySelectorAll("[data-dg-par-tog]").forEach((b) => {
         b.onclick = () => { syncMeta(); const i = Number(b.dataset.dgParTog); holePars[i] = holePars[i] === 5 ? 3 : holePars[i] + 1; renderDgForm(); };
@@ -8489,17 +8532,17 @@
               notes: meta.notes || "",
               scores: players.map((p) => {
                 const hs = byHole ? p.hole_scores.slice(0, holeCount) : [];
-                const tot = byHole ? hs.reduce((a, b) => a + b, 0) : Number(p.total_score || parTot);
+                const st = byHole ? _calcHoleStats(hs) : null;
                 return {
                   player_name: p.name.trim(),
                   is_me: p.is_me ? 1 : 0,
                   is_recipient: p.name.trim().toLowerCase() === pname.trim().toLowerCase() ? 1 : 0,
-                  total_score: tot,
-                  hole_scores: byHole ? hs.join(",") : "",
-                  aces: byHole ? hs.filter((x) => x === 1).length : 0,
-                  birdies: byHole ? hs.filter((x, i) => x > 1 && x < (holePars[i] || 3)).length : 0,
-                  pars: byHole ? hs.filter((x, i) => x === (holePars[i] || 3)).length : 0,
-                  bogeys: byHole ? hs.filter((x, i) => x > (holePars[i] || 3)).length : 0,
+                  total_score: byHole ? st.tot : Number(p.total_score || parTot),
+                  hole_scores: byHole ? hs.map((v) => (v !== null && v !== undefined && Number(v) > 0 ? Number(v) : "")).join(",") : "",
+                  aces: byHole ? st.aces : 0,
+                  birdies: byHole ? st.birdies : 0,
+                  pars: byHole ? st.pars : 0,
+                  bogeys: byHole ? st.bogeys : 0,
                   ob_strokes: Number(p.ob_strokes || 0),
                 };
               }),
@@ -8528,7 +8571,9 @@
         const roundsArr = ensureTable("disc_golf_rounds");
         const scoresArr = ensureTable("disc_golf_scores");
         const meObj = players.find((p) => p.is_me) || players[0];
-        const meTot = byHole ? meObj.hole_scores.reduce((a, b) => a + b, 0) : Number(meObj.total_score || parTot);
+        const meSt = byHole ? _calcHoleStats(meObj.hole_scores) : null;
+        const meTot = byHole ? meSt.tot : Number(meObj.total_score || parTot);
+        const isPartialRound = byHole ? players.some((p) => _calcHoleStats(p.hole_scores).isPartial) : false;
         const rdRec = {
           date: meta.date || todayISO(),
           course_name: meta.course_name.trim(),
@@ -8541,6 +8586,7 @@
           hole_pars: byHole ? holePars.join(",") : "",
           score: meTot,
           total_score: meTot,
+          is_partial: isPartialRound ? 1 : 0,
           weather: (meta.weather || "").trim(),
           wind: (meta.wind || "").trim(),
           notes: (meta.notes || "").trim(),
@@ -8559,25 +8605,27 @@
         const liveScores = ensureTable("disc_golf_scores");
         players.forEach((p) => {
           const hs = byHole ? p.hole_scores.slice(0, holeCount) : [];
-          const tot = byHole ? hs.reduce((a, b) => a + b, 0) : Number(p.total_score || parTot);
+          const st = byHole ? _calcHoleStats(hs) : null;
           liveScores.push({
             id: nextId(liveScores),
             round_id: rid,
             player_name: p.name.trim(),
             is_me: p.is_me ? 1 : 0,
-            total_score: tot,
-            hole_scores: byHole ? hs.join(",") : "",
-            aces: byHole ? hs.filter((x) => x === 1).length : 0,
-            birdies: byHole ? hs.filter((x, i) => x > 1 && x < (holePars[i] || 3)).length : 0,
-            pars: byHole ? hs.filter((x, i) => x === (holePars[i] || 3)).length : 0,
-            bogeys: byHole ? hs.filter((x, i) => x > (holePars[i] || 3)).length : 0,
+            total_score: byHole ? st.tot : Number(p.total_score || parTot),
+            hole_scores: byHole ? hs.map((v) => (v !== null && v !== undefined && Number(v) > 0 ? Number(v) : "")).join(",") : "",
+            played_holes: byHole ? st.played : holeCount,
+            is_partial: byHole && st.isPartial ? 1 : 0,
+            aces: byHole ? st.aces : 0,
+            birdies: byHole ? st.birdies : 0,
+            pars: byHole ? st.pars : 0,
+            bogeys: byHole ? st.bogeys : 0,
             ob_strokes: Number(p.ob_strokes || 0),
             notes: "",
           });
         });
-        const diff = meTot - parTot;
+        const diff = byHole ? meSt.diff : (meTot - parTot);
         closeSheet();
-        await commitLocalEdit(`Round saved: ${meTot} (${diff === 0 ? "E" : diff > 0 ? "+" + diff : diff}) • ${players.length} player(s) 🥏`);
+        await commitLocalEdit(`Round saved: ${meTot} (${diff === 0 ? "E" : diff > 0 ? "+" + diff : diff}${isPartialRound ? ` • Partial ${meSt.played}/${holeCount}H` : ""}) • ${players.length} player(s) 🥏`);
       };
     };
     renderDgForm();
@@ -12696,6 +12744,7 @@
     const parTot = Number(sr.course_par || hc * 3);
     const meSc = (sr.scores || []).find((s) => Number(s.is_me || 0) === 1) || (sr.scores || [])[0];
     const meTot = meSc ? Number(meSc.total_score || 0) : 0;
+    const srAnyPartial = (sr.scores || []).some((sc) => Boolean(sc.is_partial) || (Number(sc.played_holes || 0) > 0 && Number(sc.played_holes) < hc));
     let rid;
     if (existing) {
       rid = existing.id;
@@ -12705,6 +12754,7 @@
       existing.shot_log_json = JSON.stringify(sr.shot_log || []);
       existing.score = meTot;
       existing.total_score = meTot;
+      existing.is_partial = srAnyPartial ? 1 : 0;
       existing.notes = `Shared Collab Round ${marker}`;
       for (let i = scoresArr.length - 1; i >= 0; i--) {
         if (String(scoresArr[i].round_id) === String(rid)) scoresArr.splice(i, 1);
@@ -12727,6 +12777,7 @@
         shot_log_json: JSON.stringify(sr.shot_log || []),
         score: meTot,
         total_score: meTot,
+        is_partial: srAnyPartial ? 1 : 0,
         weather: "",
         wind: "",
         notes: `Shared Collab Round ${marker}`,
@@ -14314,7 +14365,10 @@
                   <button type="button" class="m-btn danger sm" style="min-height:24px;padding:1px 8px;font-size:10.5px" data-dgl-del-tee="${esc(tk)}">Remove</button>
                 </div>`).join("") : `<div class="m-muted" style="font-size:11px">No challenge tees on this hole yet.</div>`;
               })()}
-              <button type="button" class="m-btn sm" id="dgl-adj-add-ctee">+ Add Challenge Tee</button>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input type="text" class="m-input" id="dgl-adj-ctee-inp" maxlength="20" placeholder="Challenge / Long / Pro" style="min-height:32px;font-size:12px;flex:1" />
+                <button type="button" class="m-btn sm" id="dgl-adj-add-ctee">+ Add Tee</button>
+              </div>
             </div>
           </details>
           <div class="m-btn-row">
@@ -14369,10 +14423,10 @@
         const peT = _dgGetHolePinEntry(rd, hIdx);
         peT.tees = (peT.tees && typeof peT.tees === "object") ? peT.tees : {};
         const defNm = peT.tees.Challenge ? "Long" : "Challenge";
-        const nm = window.prompt("Challenge tee name (e.g. Challenge, Long, Pro, Short):", defNm);
-        if (!nm) return;
-        const clean = nm.trim().slice(0, 20);
-        if (!clean || clean.toLowerCase() === "main") return;
+        const inp = document.getElementById("dgl-adj-ctee-inp");
+        const nm = String((inp && inp.value) || "").trim() || defNm;
+        const clean = nm.slice(0, 20);
+        if (!clean || clean.toLowerCase() === "main") { toast("Enter a tee name other than Main.", true); return; }
         if (!peT.tees.Main && peT.tee_lat != null && peT.tee_lng != null) peT.tees.Main = { lat: peT.tee_lat, lng: peT.tee_lng };
         peT.tees[clean] = peT.tees[clean] || { lat: _dgLastPos ? _dgLastPos.lat : null, lng: _dgLastPos ? _dgLastPos.lng : null, note: "" };
         peT.active_tee = clean;
@@ -14684,16 +14738,32 @@
       const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
       const existing = new Set(Object.keys(pe.positions));
       const next = ["A", "B", "C", "D", "E", "F", "G"].find((l) => !existing.has(l)) || `P${existing.size + 1}`;
-      const nm = window.prompt("New pin position (e.g. B, C, D, E):", next);
-      if (!nm) return;
-      const pk = nm.trim().toUpperCase().slice(0, 8);
-      if (!pk) return;
-      pe.positions[pk] = { par: 3, dist: 0, note: "", lat: null, lng: null };
-      pe.active = pk;
-      _dgSyncHoleFromActivePin(rd, rd.hole_idx);
-      saveDgLiveRound(rd);
-      toast(`Added Pin ${pk} (Par 3) for Hole ${rd.hole_idx + 1}!`);
-      render();
+      openSheet(`
+        <h3>📌 Add Pin — Hole ${rd.hole_idx + 1}</h3>
+        <div class="m-muted" style="font-size:12px">Add a rotating basket location (e.g. B, C, D, Long). New pins default to Par 3.</div>
+        <form id="dgl-add-pin-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+          <div class="m-field"><label>Pin Name</label><input class="m-input" id="dgl-add-pin-inp" maxlength="8" value="${esc(next)}" placeholder="B, C, D, E" required /></div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn sm" id="dgl-add-pin-cancel">Cancel</button>
+            <button type="submit" class="m-btn primary sm">+ Add Pin</button>
+          </div>
+        </form>
+      `);
+      const inp = document.getElementById("dgl-add-pin-inp");
+      if (inp) { inp.focus(); inp.select(); }
+      document.getElementById("dgl-add-pin-cancel").onclick = closeSheet;
+      document.getElementById("dgl-add-pin-form").onsubmit = (e) => {
+        e.preventDefault();
+        const pk = String((inp && inp.value) || "").trim().toUpperCase().slice(0, 8);
+        if (!pk) return;
+        pe.positions[pk] = { par: 3, dist: 0, note: "", lat: null, lng: null };
+        pe.active = pk;
+        _dgSyncHoleFromActivePin(rd, rd.hole_idx);
+        saveDgLiveRound(rd);
+        closeSheet();
+        toast(`Added Pin ${pk} (Par 3) for Hole ${rd.hole_idx + 1}!`);
+        render();
+      };
     };
     document.querySelectorAll("[data-dgl-pmode]").forEach((b) => {
       b.onclick = () => { rd.play_mode = b.dataset.dglPmode; saveDgLiveRound(rd); render(); };
@@ -14886,11 +14956,41 @@
       }
       const parTot = rd.hole_pars.reduce((a, b) => a + Number(b || 3), 0);
       const meP = rd.players.find((p) => p.is_me) || rd.players[0];
-      const fillHole = (p, i) => (p.scores[i] === null || p.scores[i] === undefined) ? Number(rd.hole_pars[i] || 3) : Number(p.scores[i]);
-      const meHs = Array.from({ length: rd.holes_count }, (_, i) => fillHole(meP, i));
-      const meTot = meHs.reduce((a, b) => a + b, 0);
+      const normHole = (p, i) => {
+        const v = p.scores && p.scores[i];
+        if (v === null || v === undefined || v === "" || !(Number(v) > 0)) return null;
+        return Number(v);
+      };
+      const fmtHoleRanges = (nums) => {
+        if (!nums.length) return "";
+        const sorted = [...new Set(nums)].sort((a, b) => a - b);
+        const parts = [];
+        let s = sorted[0], e = sorted[0];
+        for (let i = 1; i < sorted.length; i++) {
+          if (sorted[i] === e + 1) e = sorted[i];
+          else { parts.push(s === e ? String(s) : `${s}–${e}`); s = e = sorted[i]; }
+        }
+        parts.push(s === e ? String(s) : `${s}–${e}`);
+        return parts.join(", ");
+      };
+      const meHs = Array.from({ length: rd.holes_count }, (_, i) => normHole(meP, i));
+      const mePlayedPairs = meHs.map((v, i) => (v !== null ? [i, v] : null)).filter(Boolean);
+      if (!mePlayedPairs.length) {
+        toast("Score at least 1 hole before finishing (or tap Discard).", true);
+        return;
+      }
+      const meSkipped = meHs.map((v, i) => (v === null ? i + 1 : 0)).filter(Boolean);
+      if (meSkipped.length > 0) {
+        const skipTxt = fmtHoleRanges(meSkipped);
+        if (!confirm(`Hole${meSkipped.length === 1 ? "" : "s"} ${skipTxt} ${meSkipped.length === 1 ? "has" : "have"} no score recorded and will be marked Skipped (partial round — excluded from bests & analytics).\n\nFinish & save?`)) return;
+      }
+      const meTot = mePlayedPairs.reduce((a, [, v]) => a + v, 0);
+      const mePlayedPar = mePlayedPairs.reduce((a, [i]) => a + Number(rd.hole_pars[i] || 3), 0);
+      const isPartialRound = rd.players.some((p) => Array.from({ length: rd.holes_count }, (_, i) => normHole(p, i)).some((v) => v === null));
       const roundsArr = ensureTable("disc_golf_rounds");
       const rid = nextId(roundsArr);
+      const noteParts = ["Logged via Live Round Mode"];
+      if (meSkipped.length > 0) noteParts.push(`Skipped H${fmtHoleRanges(meSkipped)}`);
       roundsArr.push({
         id: rid,
         date: rd.date || todayISO(),
@@ -14909,16 +15009,20 @@
         active_pins_json: JSON.stringify(Object.fromEntries(Object.entries(rd.hole_pins || {}).map(([k, v]) => [k, v.active]))),
         score: meTot,
         total_score: meTot,
+        is_partial: isPartialRound ? 1 : 0,
         weather: "",
         wind: "",
-        notes: "Logged via Live Round Mode",
+        notes: noteParts.join(" • "),
         is_demo: 0,
       });
       const scoresArr = ensureTable("disc_golf_scores");
       rd.players.forEach((p) => {
-        const hs = Array.from({ length: rd.holes_count }, (_, i) => fillHole(p, i));
-        let aces = 0, birdies = 0, pars = 0, bogeys = 0, doubles = 0, triples = 0, fly_bogeys = 0;
+        const hs = Array.from({ length: rd.holes_count }, (_, i) => normHole(p, i));
+        let played = 0, tot = 0, aces = 0, birdies = 0, pars = 0, bogeys = 0, doubles = 0, triples = 0, fly_bogeys = 0;
         hs.forEach((sc, i) => {
+          if (sc === null) return;
+          played += 1;
+          tot += sc;
           const pr = Number(rd.hole_pars[i] || 3);
           const df = sc - pr;
           if (sc === 1) aces += 1;
@@ -14937,8 +15041,10 @@
           round_id: rid,
           player_name: p.name,
           is_me: p.is_me ? 1 : 0,
-          total_score: hs.reduce((a, b) => a + b, 0),
-          hole_scores: hs.join(","),
+          total_score: tot,
+          hole_scores: hs.map((v) => (v === null ? "" : String(v))).join(","),
+          played_holes: played,
+          is_partial: played < rd.holes_count ? 1 : 0,
           aces, birdies, pars, bogeys, doubles, triples, fly_bogeys, ob_strokes: obs,
           team_members_json: JSON.stringify(p.team_members || []),
           is_team: p.is_team ? 1 : 0,
@@ -14950,8 +15056,8 @@
       stopDgGpsWatch();
       saveDgLiveRound(null);
       state.tab = "dg_rounds";
-      const rel = meTot - parTot;
-      await commitLocalEdit(`Saved ${rd.course_name}: ${rel === 0 ? "E" : rel > 0 ? `+${rel}` : rel} (${meTot}) 🥏`);
+      const rel = meTot - mePlayedPar;
+      await commitLocalEdit(`Saved ${rd.course_name}: ${rel === 0 ? "E" : rel > 0 ? `+${rel}` : rel} (${meTot}${meSkipped.length ? `, ${mePlayedPairs.length}/${rd.holes_count}H partial` : ""}) 🥏`);
     };
   }
 
@@ -15827,15 +15933,17 @@
           const d = sc - p;
           const parArr = (r.hole_pars || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
           const hasHoles = scs.some((s) => (s.hole_scores || "").trim());
+          const playedHoles = shown && shown.hole_scores ? String(shown.hole_scores).split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0).length : 0;
+          const totalHolesR = Number(r.holes_count || r.holes || 18);
           const scHtml = adv && dgCfg.show_scorecards !== false && hasHoles ? `
             <div class="m-dg-scorecard-scroll">
               <table class="m-dg-sc-tbl">
-                <thead><tr><th>Player</th>${Array.from({ length: Number(r.holes_count || 18) }, (_, i) => `<th>${i + 1}</th>`).join("")}<th>Tot</th></tr></thead>
+                <thead><tr><th>Player</th>${Array.from({ length: totalHolesR }, (_, i) => `<th>${i + 1}</th>`).join("")}<th>Tot</th></tr></thead>
                 <tbody>
-                  <tr><td class="m-muted">Par</td>${Array.from({ length: Number(r.holes_count || 18) }, (_, i) => `<td class="m-muted">${parArr[i] || 3}</td>`).join("")}<td>${p}</td></tr>
+                  <tr><td class="m-muted">Par</td>${Array.from({ length: totalHolesR }, (_, i) => `<td class="m-muted">${parArr[i] || 3}</td>`).join("")}<td>${p}</td></tr>
                   ${scs.map((s) => {
                     const hs = (s.hole_scores || "").split(",").map((x) => parseInt(x.trim(), 10) || 0);
-                    return `<tr><td>${esc(s.player_name)}</td>${Array.from({ length: Number(r.holes_count || 18) }, (_, i) => `<td class="${dgScoreCls(hs[i], parArr[i] || 3)}">${hs[i] || "—"}</td>`).join("")}<td><strong>${s.total_score}</strong></td></tr>`;
+                    return `<tr><td>${esc(s.player_name)}</td>${Array.from({ length: totalHolesR }, (_, i) => `<td class="${hs[i] ? dgScoreCls(hs[i], parArr[i] || 3) : "m-muted"}">${hs[i] || "—"}</td>`).join("")}<td><strong>${s.total_score}</strong></td></tr>`;
                   }).join("")}
                 </tbody>
               </table>
@@ -15843,10 +15951,10 @@
           return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:4px${Number(r.exclude_from_stats || 0) ? ";opacity:0.62" : ""}">
             <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" data-dg-edit-round="${r.id}">
               <div class="m-row-main">
-                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}${_dgIsRoundScramble(r, scs) ? ` <span class="m-pill blue" style="font-size:9px">${_dgFmtLabel(r.round_format)}</span>` : ""}${isPartR ? ` <span class="m-pill amber" style="font-size:9px">⚠ Partial</span>` : ""}${Number(r.exclude_from_stats || 0) ? ` <span class="m-pill amber" style="font-size:9px">🚫 Excluded</span>` : ""}${_dgCountMissingTeeShots(r) ? ` <span class="m-pill amber" style="font-size:9px">⚠ ${_dgCountMissingTeeShots(r)} no tee dist</span>` : ""}</div>
-                <div class="m-row-sub">${esc(r.date || "")} • ${r.holes_count || r.holes || 18}h${r.layout ? ` • ${esc(r.layout)}` : ""}${!meHit && shown ? ` • ${esc(shown.player_name)}` : ""}${scs.length > 1 ? ` • ${scs.length} ${_dgIsRoundScramble(r, scs) ? "teams" : "players"}` : ""}</div>
+                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}${_dgIsRoundScramble(r, scs) ? ` <span class="m-pill blue" style="font-size:9px">${_dgFmtLabel(r.round_format)}</span>` : ""}${isPartR ? ` <span class="m-pill amber" style="font-size:9px">⚠ Partial${playedHoles ? ` ${playedHoles}/${totalHolesR}H` : ""}</span>` : ""}${Number(r.exclude_from_stats || 0) ? ` <span class="m-pill amber" style="font-size:9px">🚫 Excluded</span>` : ""}${_dgCountMissingTeeShots(r) ? ` <span class="m-pill amber" style="font-size:9px">⚠ ${_dgCountMissingTeeShots(r)} no tee dist</span>` : ""}</div>
+                <div class="m-row-sub">${esc(r.date || "")} • ${totalHolesR}h${r.layout ? ` • ${esc(r.layout)}` : ""}${!meHit && shown ? ` • ${esc(shown.player_name)}` : ""}${scs.length > 1 ? ` • ${scs.length} ${_dgIsRoundScramble(r, scs) ? "teams" : "players"}` : ""}</div>
               </div>
-              <strong class="m-num ${isPartR ? "" : (d <= 0 ? "m-pos" : "m-neg")}">${isPartR ? `${sc} (Partial)` : `${sc} (${fmtPar(d)})`}</strong>
+              <strong class="m-num ${isPartR ? "" : (d <= 0 ? "m-pos" : "m-neg")}">${isPartR ? `${sc} (${playedHoles ? `${playedHoles}/${totalHolesR}H` : "Partial"})` : `${sc} (${fmtPar(d)})`}</strong>
             </div>
             ${scHtml}
           </div>`;

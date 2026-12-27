@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.94"
+SERVER_VERSION = "6.0.95"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -3952,7 +3952,7 @@ class SyncStore:
                 "player_name": p_label,
                 "play_mode": str(m.get("play_mode") or "classic"),
                 "total_score": tot,
-                "hole_scores": ",".join(str(v) for v in hs),
+                "hole_scores": ",".join(str(v) if v > 0 else "" for v in hs),
                 "played_holes": len(played_pairs),
                 "is_partial": len(played_pairs) > 0 and len(played_pairs) < hc,
                 "aces": aces,

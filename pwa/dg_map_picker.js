@@ -353,19 +353,37 @@
       });
       const addT = bar.querySelector("#llm-add-tee");
       if (addT) addT.onclick = () => {
-        const nm = window.prompt("Optional challenge tee name (e.g. Challenge, Long, Pro, Short):", extraKeys.includes("Challenge") ? "Long" : "Challenge");
-        if (!nm) return;
-        const clean = nm.trim().slice(0, 20);
-        if (!clean || clean.toLowerCase() === "main") return;
-        pushUndo(holeIdx);
-        pe.tees = (pe.tees && typeof pe.tees === "object") ? pe.tees : {};
-        if (!pe.tees.Main && pe.tee_lat != null && pe.tee_lng != null) pe.tees.Main = { lat: pe.tee_lat, lng: pe.tee_lng };
-        if (!pe.tees[clean]) pe.tees[clean] = { lat: null, lng: null, note: "" };
-        pe.active_tee = clean;
-        dropMode = "tee";
-        toast(`Hole ${holeIdx + 1}: click map to place ${clean} tee`);
-        updateUi();
-        draw();
+        const defNm = extraKeys.includes("Challenge") ? "Long" : "Challenge";
+        bar.innerHTML = `<span style="font-size:10.5px;color:#fbbf24;font-weight:700">New Tee:</span>`
+          + `<input type="text" id="llm-add-tee-inp" maxlength="20" value="${defNm}" placeholder="Challenge / Long / Pro" style="width:110px;padding:2px 6px;font-size:11px;border-radius:6px;border:1px solid rgba(245,158,11,0.55);background:rgba(15,23,42,0.92);color:#fef3c7" />`
+          + `<button type="button" id="llm-add-tee-ok" style="padding:2px 7px;border-radius:6px;font-size:10.5px;font-weight:800;cursor:pointer;border:1px solid #f59e0b;background:rgba(245,158,11,0.28);color:#fde68a">Add</button>`
+          + `<button type="button" id="llm-add-tee-cancel" style="padding:2px 6px;border-radius:6px;font-size:10.5px;cursor:pointer;border:1px solid rgba(148,163,184,0.3);background:transparent;color:#cbd5e1">×</button>`;
+        const inp = bar.querySelector("#llm-add-tee-inp");
+        const commitTee = () => {
+          const clean = String((inp && inp.value) || "").trim().slice(0, 20);
+          if (!clean || clean.toLowerCase() === "main") { renderTeeBar(); return; }
+          pushUndo(holeIdx);
+          pe.tees = (pe.tees && typeof pe.tees === "object") ? pe.tees : {};
+          if (!pe.tees.Main && pe.tee_lat != null && pe.tee_lng != null) pe.tees.Main = { lat: pe.tee_lat, lng: pe.tee_lng };
+          if (!pe.tees[clean]) pe.tees[clean] = { lat: null, lng: null, note: "" };
+          pe.active_tee = clean;
+          dropMode = "tee";
+          toast(`Hole ${holeIdx + 1}: click map to place ${clean} tee`);
+          updateUi();
+          draw();
+        };
+        if (inp) {
+          inp.focus();
+          inp.select();
+          inp.onkeydown = (e) => {
+            if (e.key === "Enter") { e.preventDefault(); commitTee(); }
+            else if (e.key === "Escape") { e.preventDefault(); renderTeeBar(); }
+          };
+        }
+        const okBtn = bar.querySelector("#llm-add-tee-ok");
+        const cnBtn = bar.querySelector("#llm-add-tee-cancel");
+        if (okBtn) okBtn.onclick = commitTee;
+        if (cnBtn) cnBtn.onclick = () => renderTeeBar();
       };
     }
 

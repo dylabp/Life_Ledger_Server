@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.95",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.95 — Collab Skipped Holes & Bundle Mobile PWA v8.2.93",
+        "highlights": [
+            "Collab Shared Rounds Preserve Skipped Holes: Unrecorded holes in collaborative disc golf rooms now stay empty instead of storing zero, cleanly marking partial rounds and keeping skipped holes out of bests and averages.",
+            "Bundled Mobile PWA v8.2.93 paired with Desktop v8.2.93 (skipped holes stay skipped on live finish and scorecard edits, and all Disc Golf prompt popups replaced with inline in-app inputs).",
+        ],
+    },
+    {
         "version": "6.0.94",
         "date": "2026-12-26",
         "channel": "release",
