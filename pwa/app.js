@@ -10,8 +10,8 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "10.0.0";
-  const LOCAL_SCHEMA_VERSION = 33;
+  const PWA_VERSION = "11.0.0";
+  const LOCAL_SCHEMA_VERSION = 34;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -24537,6 +24537,46 @@
     renderSwz();
   }
 
+  // ---- Study & labs (mobile) ----
+  function openMobileStudySheet(ex = null, pre = null) {
+    const s = ex || pre || {};
+    const cls = tbl("school_courses");
+    openSheet(`<h3>${ex ? "Edit Study Session" : "Log Study Time"}</h3>
+      <div class="m-grid-2" style="gap:6px"><div class="m-field"><label>Class</label><select class="m-select" id="mss-course"><option value="">No class</option>${cls.map((c) => `<option value="${c.id}" ${String(s.course_id ?? s.courseId) === String(c.id) ? "selected" : ""}>${esc(c.code || c.name)}</option>`).join("")}</select></div>
+      <div class="m-field"><label>Type</label><select class="m-select" id="mss-kind">${["study", "lab", "project", "class"].map((k) => `<option ${(s.kind || "study") === k ? "selected" : ""}>${k}</option>`).join("")}</select></div></div>
+      <div class="m-grid-2" style="gap:6px"><div class="m-field"><label>Minutes</label><input class="m-input" type="number" min="1" id="mss-min" value="${esc(s.minutes ?? 60)}" /></div><div class="m-field"><label>Date</label><input class="m-input" type="date" id="mss-date" value="${esc(s.date || new Date().toISOString().slice(0, 10))}" /></div></div>
+      <div class="m-btn-row" style="margin-top:8px">${ex ? `<button type="button" class="m-btn danger sm" id="mss-del">Delete</button>` : `<button type="button" class="m-btn sm" id="mss-cancel">Cancel</button>`}<button type="button" class="m-btn primary sm" id="mss-save">Save</button></div>`, { skipAutoMode: true });
+    const cn = document.getElementById("mss-cancel"); if (cn) cn.onclick = closeSheet;
+    const dl = document.getElementById("mss-del");
+    if (dl) dl.onclick = async () => { state.snapshot.tables.school_study_sessions = tbl("school_study_sessions").filter((x) => String(x.id) !== String(ex.id)); closeSheet(); await commitLocalEdit("Session removed"); };
+    document.getElementById("mss-save").onclick = async () => {
+      const rec = { course_id: document.getElementById("mss-course").value ? Number(document.getElementById("mss-course").value) : null, kind: document.getElementById("mss-kind").value, minutes: Math.max(1, Math.min(1440, Number(document.getElementById("mss-min").value) || 1)), date: document.getElementById("mss-date").value || new Date().toISOString().slice(0, 10) };
+      const arr = ensureTable("school_study_sessions");
+      if (ex) { const i = arr.findIndex((x) => String(x.id) === String(ex.id)); if (i >= 0) arr[i] = { ...arr[i], ...rec }; }
+      else arr.push({ id: nextId(arr), notes: "", ...rec, is_demo: 0, created_at: new Date().toISOString() });
+      closeSheet(); await commitLocalEdit("Study time saved");
+    };
+  }
+  function openMobileLabSheet(ex = null) {
+    const l = ex || {}, cls = tbl("school_courses");
+    openSheet(`<h3>${ex ? "Edit Lab Log" : "New Lab / Project Log"}</h3>
+      <div class="m-field"><label>Title</label><input class="m-input" id="mlb-title" value="${esc(l.title || "")}" placeholder="Lab 3: Op-amp circuits" /></div>
+      <div class="m-grid-2" style="gap:6px"><div class="m-field"><label>Class</label><select class="m-select" id="mlb-course"><option value="">No class</option>${cls.map((c) => `<option value="${c.id}" ${String(l.course_id) === String(c.id) ? "selected" : ""}>${esc(c.code || c.name)}</option>`).join("")}</select></div><div class="m-field"><label>Date</label><input class="m-input" type="date" id="mlb-date" value="${esc(l.date || new Date().toISOString().slice(0, 10))}" /></div></div>
+      <div class="m-field"><label>Partners</label><input class="m-input" id="mlb-part" value="${esc(l.partners || "")}" /></div>
+      <div class="m-field"><label>Results / what you found</label><textarea class="m-input" id="mlb-res" rows="4">${esc(l.results || "")}</textarea></div>
+      <div class="m-btn-row" style="margin-top:8px">${ex ? `<button type="button" class="m-btn danger sm" id="mlb-del">Delete</button>` : `<button type="button" class="m-btn sm" id="mlb-cancel">Cancel</button>`}<button type="button" class="m-btn primary sm" id="mlb-save">Save</button></div>`, { skipAutoMode: true });
+    const cn = document.getElementById("mlb-cancel"); if (cn) cn.onclick = closeSheet;
+    const dl = document.getElementById("mlb-del");
+    if (dl) dl.onclick = async () => { state.snapshot.tables.school_lab_logs = tbl("school_lab_logs").filter((x) => String(x.id) !== String(ex.id)); closeSheet(); await commitLocalEdit("Lab log removed"); };
+    document.getElementById("mlb-save").onclick = async () => {
+      const title = (document.getElementById("mlb-title").value || "").trim(); if (!title) return toast("Enter a title.", true);
+      const rec = { title: title.slice(0, 100), course_id: document.getElementById("mlb-course").value ? Number(document.getElementById("mlb-course").value) : null, date: document.getElementById("mlb-date").value || "", partners: (document.getElementById("mlb-part").value || "").trim().slice(0, 200), results: (document.getElementById("mlb-res").value || "").trim().slice(0, 2000) };
+      const arr = ensureTable("school_lab_logs");
+      if (ex) { const i = arr.findIndex((x) => String(x.id) === String(ex.id)); if (i >= 0) arr[i] = { ...arr[i], ...rec }; }
+      else arr.push({ id: nextId(arr), notes: "", ...rec, is_demo: 0, created_at: new Date().toISOString() });
+      closeSheet(); await commitLocalEdit("Lab log saved");
+    };
+  }
   // ---- Degree planner (mobile) ----
   function openMobileDegreeReqSheet(ex = null) {
     openSheet(`<h3>${ex ? "Edit Requirement" : "Add Requirement Group"}</h3>
@@ -24769,6 +24809,7 @@
       <button type="button" class="m-chip ${sub === "schedule" ? "active" : ""}" data-msch-sub="schedule">🗓 Schedule</button>
       <button type="button" class="m-chip ${sub === "classes" ? "active" : ""}" data-msch-sub="classes">📚 Classes (${classes.length})</button>
       <button type="button" class="m-chip ${sub === "grades" ? "active" : ""}" data-msch-sub="grades">📈 Grades</button>
+      <button type="button" class="m-chip ${sub === "study" ? "active" : ""}" data-msch-sub="study">⏱ Study</button>
       <button type="button" class="m-chip ${sub === "degree" ? "active" : ""}" data-msch-sub="degree">🎯 Degree</button>
       <button type="button" class="m-chip ${sub === "assignments" ? "active" : ""}" data-msch-sub="assignments">📝 Homework</button>
       <button type="button" class="m-chip ${sub === "terms" ? "active" : ""}" data-msch-sub="terms">🎓 Terms (${sems.length})</button>
@@ -24791,6 +24832,23 @@
           }).join("")}
         </div>
         ${onlineCls.length ? `<div class="m-card"><div class="m-card-title"><span>🌐 Online / Async (${onlineCls.length})</span></div>${onlineCls.map(classRow).join("")}</div>` : ""}`;
+    }
+    if (sub === "study") {
+      const S = window.LL_STUDY;
+      if (!S) return `${chipBar}<div class="m-card"><div class="m-muted">Study tools are still loading. Reload the app.</div></div>`;
+      const ses = tbl("school_study_sessions"), labs = tbl("school_lab_logs");
+      const nowD = new Date(), todayIso = nowD.getFullYear() + "-" + String(nowD.getMonth() + 1).padStart(2, "0") + "-" + String(nowD.getDate()).padStart(2, "0");
+      const sum = S.rangeSummary(ses, classes, todayIso, 7), t = S.timer.get();
+      const maxDay = Math.max(30, ...sum.strip.map((d) => d.minutes));
+      return `${chipBar}<div class="m-card"><div class="m-card-title"><span>⏱ Study timer</span></div>
+        ${t ? `<div style="font-size:15px;margin-bottom:8px">Running: <strong>${esc(S.fmtMin(S.timer.elapsedMin()))}</strong> so far</div><button type="button" class="m-btn primary sm" data-mst-stop>■ Stop &amp; save</button>`
+            : `<div class="m-grid-2" style="gap:6px"><select class="m-select" id="mst-course"><option value="">No class</option>${classes.map((c) => `<option value="${c.id}">${esc(c.code || c.name)}</option>`).join("")}</select><select class="m-select" id="mst-kind">${["study", "lab", "project", "class"].map((k) => `<option>${k}</option>`).join("")}</select></div>
+               <div style="display:flex;gap:6px;margin-top:8px"><button type="button" class="m-btn primary sm" data-mst-start>▶ Start</button><button type="button" class="m-btn sm" data-mst-add>+ Log time</button></div>`}</div>
+        <div class="m-card"><div class="m-card-title"><span>Last 7 days</span><strong>${esc(S.fmtMin(sum.total))}</strong></div>
+          <div style="display:flex;gap:5px;align-items:flex-end;height:60px;margin-bottom:6px">${sum.strip.map((d) => `<div style="flex:1;background:var(--green,#00c805);opacity:.85;border-radius:3px 3px 0 0;height:${Math.max(4, (d.minutes / maxDay) * 100)}%"></div>`).join("")}</div>
+          ${sum.rows.map((r) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.name)}</div></div><strong>${esc(S.fmtMin(r.minutes))}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12.5px">Nothing logged this week. Start the timer when you sit down to study.</div>`}</div>
+        <div class="m-card"><div class="m-card-title"><span>Recent sessions</span></div>${ses.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 6).map((x) => { const c = classes.find((k) => String(k.id) === String(x.course_id)); return `<div class="m-row" data-mst-edit="${x.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(c ? (c.code || c.name) : "No class")} <span class="m-muted">${esc(x.kind)}</span></div><div class="m-row-sub">${esc(x.date)}</div></div><strong>${esc(S.fmtMin(x.minutes))}</strong></div>`; }).join("") || `<div class="m-muted" style="font-size:12.5px">No sessions yet.</div>`}</div>
+        <div class="m-card"><div class="m-card-title"><span>🔬 Labs &amp; projects</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" data-mlab-add>+ Log</button></div>${labs.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).map((l) => `<div class="m-row" data-mlab-edit="${l.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(l.title)}</div><div class="m-row-sub">${esc(l.date || "")}${l.partners ? " • with " + esc(l.partners) : ""}</div></div></div>`).join("") || `<div class="m-muted" style="font-size:12.5px">Log what you did and found in each lab or project.</div>`}</div>`;
     }
     if (sub === "degree") {
       const D = window.LL_DEGREE;
@@ -26283,6 +26341,14 @@
       if (target.closest("#btn-msch-add-crs")) { openMobileEditCourseSheet(null); return; }
       const schSubBtn = target.closest("[data-msch-sub]");
       if (schSubBtn) { state.schoolSub = schSubBtn.dataset.mschSub || "overview"; render(); return; }
+      if (target.closest("[data-mst-start]")) { const cs = document.getElementById("mst-course"), kd = document.getElementById("mst-kind"); window.LL_STUDY.timer.start(cs && cs.value ? Number(cs.value) : null, kd ? kd.value : "study"); render(); return; }
+      if (target.closest("[data-mst-stop]")) { const r = window.LL_STUDY.timer.stop(); render(); if (r) openMobileStudySheet(null, r); return; }
+      if (target.closest("[data-mst-add]")) { openMobileStudySheet(); return; }
+      const mstEdit = target.closest("[data-mst-edit]");
+      if (mstEdit) { const x = tbl("school_study_sessions").find((k) => String(k.id) === mstEdit.dataset.mstEdit); if (x) openMobileStudySheet(x); return; }
+      if (target.closest("[data-mlab-add]")) { openMobileLabSheet(); return; }
+      const mlabEdit = target.closest("[data-mlab-edit]");
+      if (mlabEdit) { const x = tbl("school_lab_logs").find((k) => String(k.id) === mlabEdit.dataset.mlabEdit); if (x) openMobileLabSheet(x); return; }
       if (target.closest("[data-mdeg-addreq]")) { openMobileDegreeReqSheet(); return; }
       if (target.closest("[data-mdeg-sample]")) { mobileDegreeSample(); return; }
       const mdAddC = target.closest("[data-mdeg-addcourse]");
@@ -28842,7 +28908,7 @@
     } catch {}
   }
 
-  // ---- v8.0.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v9.0.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

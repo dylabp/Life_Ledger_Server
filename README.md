@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v8.0.0`)
+# LifeLedger Sync Server (`v9.0.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v8.0.0` *(bundles Mobile PWA `v10.0.0` at `/m/`)*  
+**Current Version:** `v9.0.0` *(bundles Mobile PWA `v11.0.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v8.0.0` (Current)** — New Degree tab in School on desktop and mobile: group your degree requirements (math, physics, electives...), add the courses in each, and see credits done, in progress and left; Prerequisite warnings when a class is planned before (or without) its prerequisite, plus a plan-by-term view; Paste-in CSV import and a one-tap sample engineering plan to try it; Schema 33 adds two tables (requirements and plan courses); included in backups, sync and Lockdown Bundles Mobile PWA `v10.0.0`.
+- **`v9.0.0` (Current)** — New Study & Labs tab in School on desktop and mobile: a study timer (survives reloads) per class, last-7-days summary with a daily bar strip, and manual time logging; Lab and project logs with date, partners and results; Analyst mode adds study time vs. current grade per class; Schema 34 adds two tables (study sessions and lab logs); included in backups, sync and Lockdown, and a deleted class keeps its logs Bundles Mobile PWA `v11.0.0`.
+- **`v8.0.0`** — New Degree tab in School on desktop and mobile: group your degree requirements (math, physics, electives...), add the courses in each, and see credits done, in progress and left; Prerequisite warnings when a class is planned before (or without) its prerequisite, plus a plan-by-term view; Paste-in CSV import and a one-tap sample engineering plan to try it; Schema 33 adds two tables (requirements and plan courses); included in backups, sync and Lockdown Bundles Mobile PWA `v10.0.0`.
 - **`v7.1.0`** — Upcoming Exams & Quizzes card on the School Overview (desktop and mobile) with days remaining; A numeric grade on an assignment (like 88 or 45/50) now also lands in that class's Grades, matched to the right category; Importing a syllabus now creates the class's grade categories and weights automatically Bundles Mobile PWA `v9.1.0`.
 - **`v7.0.0`** — New Grades tab in School on desktop and mobile: set what each kind of work is worth (homework, exams...), enter scores, and see your current weighted grade and letter per class; 'What do I need?' calculator: tells you the score needed on the next exam or final to finish with the grade you want; One-tap 'typical categories' starter, drop-lowest-scores option, and 'use this as my final grade' to feed GPA; Schema 32 adds two tables (grade categories and scores); they are included in backups, sync and Lockdown, and deleting a class removes its grades Bundles Mobile PWA `v9.0.0`.
 - **`v6.13.0`** — New School layout setting: bundle School and Assignments into one app with a tab strip (default in Basic and Simple), or keep them as separate sidebar apps (default in Advanced and Analyst); switch any time with the link at the top of the School pages; Nothing is deleted when you switch layouts; it only changes how the same screens are arranged Bundles Mobile PWA `v8.15.0`.
