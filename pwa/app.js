@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.129";
+  const PWA_VERSION = "8.2.130";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -2339,6 +2339,7 @@
         const summary = Comm.buildPublicSummary({
           disc_golf_rounds: tbl("disc_golf_rounds"),
           disc_golf_scores: tbl("disc_golf_scores"),
+          disc_golf_courses: tbl("disc_golf_courses"),
           disc_golf_discs: tbl("disc_golf_discs"),
           runs: tbl("runs"),
           running_shoes: tbl("running_shoes"),
@@ -5116,6 +5117,16 @@
     return [...saved, ...extra];
   }
 
+  // Open a friend's shared feed item: round = scorecard + shots + full GPS map; run = stats (routes are never shared).
+  function openSharedItemSheet(item, backFn) {
+    const Comm = window.LifeLedgerCommunity;
+    if (!Comm || !item) return;
+    openSheet(`${backFn ? `<div style="margin-bottom:8px"><button type="button" class="m-btn sm" id="msi-back">‹ Back to Feed</button></div>` : ""}${Comm.sharedItemDetailHtml(item)}`);
+    const host = document.querySelector("#m-modal-host .m-sheet") || document.querySelector(".m-sheet");
+    const back = document.getElementById("msi-back");
+    if (back && backFn) back.onclick = () => backFn();
+    try { Comm.mountSharedItemDetail(host, item); } catch (e) { console.warn("shared detail map", e); }
+  }
   async function openCommunitySheet(preselectUserId = null, initialTab = "members", initialProfileSub = "rounds") {
     const Comm = window.LifeLedgerCommunity;
     if (!Comm) return toast("Community module not loaded.", true);
@@ -5130,13 +5141,14 @@
     const myProf = (status && status.my_profile) || {
       is_public: true, visibility_mode: "server", display_name: "", avatar_emoji: "👤", bio: "",
       share_disc_golf: true, share_running: true, share_wellness: false,
-      share_dg_bag: false, share_dg_extras: false, share_dg_rounds: true, share_dg_round_players: false, share_dg_courses: false,
+      share_dg_bag: false, share_dg_extras: false, share_dg_rounds: true, share_dg_round_players: false, share_dg_round_detail: false, share_dg_courses: false,
       share_runs_detail: true, share_running_shoes: false, share_prs: false, share_goals_habits: false,
       show_on_leaderboards: true, allow_follows: true, hide_from_directory: false, allow_round_tags: true, share_auto_publish: true,
     };
     const myLiveSum = Comm.buildPublicSummary({
       disc_golf_rounds: tbl("disc_golf_rounds"),
       disc_golf_scores: tbl("disc_golf_scores"),
+      disc_golf_courses: tbl("disc_golf_courses"),
       disc_golf_discs: tbl("disc_golf_discs"),
       runs: tbl("runs"),
       running_shoes: tbl("running_shoes"),
@@ -5313,10 +5325,10 @@
         ` : activeTab === "feed" ? `
           <div class="m-chip-bar" style="margin-bottom:6px">${[["all", "All"], ["following", "Following"], ["disc_golf", "Disc Golf"], ["running", "Running"], ["aces", "Aces"]].map(([k, l]) => `<button type="button" class="m-chip ${feedFilter === k ? "active" : ""}" data-mcomm-ff="${k}">${l}</button>`).join("")}</div>
           <div style="display:flex;flex-direction:column;gap:8px;max-height:46dvh;overflow-y:auto">
-            ${feedItems.map((it) => {
+            ${feedItems.map((it, fi) => {
               const a = it.author || {}; const st = it.stats || {}; const isDG = it.kind === "disc_golf_round" || it.kind === "ace";
-              return `<div class="m-card" style="padding:10px">
-                <div style="font-size:12px;font-weight:700">${esc(a.avatar_emoji || "👤")} ${esc(a.display_name || a.username)} <span class="m-muted" style="font-weight:400">• ${esc(it.date)}</span></div>
+              return `<div class="m-card" data-mcomm-open="${fi}" style="padding:10px;cursor:pointer">
+                <div style="font-size:12px;font-weight:700;display:flex;justify-content:space-between;gap:6px"><span>${esc(a.avatar_emoji || "👤")} ${esc(a.display_name || a.username)} <span class="m-muted" style="font-weight:400">• ${esc(it.date)}</span></span><span class="m-muted" style="font-weight:700;font-size:11px">${it.detail ? "🗺 " : ""}Open ›</span></div>
                 <div style="font-weight:700;font-size:13.5px;margin-top:2px">${esc(it.title)}</div>
                 <div class="m-row-sub">${isDG ? `${Comm.fmtDiff(st.diff)} (${st.score || "—"}/${st.par || "—"})` : `${st.distance_mi} mi • ${esc(st.pace_str || "—")}`}</div>
                 <div style="display:flex;gap:4px;margin-top:6px;flex-wrap:wrap">
@@ -5348,6 +5360,7 @@
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_extras" ${myProf.share_dg_extras ? "checked" : ""} /><span>Include Extras discs</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_rounds" ${myProf.share_dg_rounds ? "checked" : ""} /><span>Recent rounds (50)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_round_players" ${myProf.share_dg_round_players ? "checked" : ""} /><span>Cardmates&apos; names on rounds</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_round_detail" ${myProf.share_dg_round_detail ? "checked" : ""} /><span>Share round detail — scorecards, shot GPS &amp; pins so friends can open your rounds (location data)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_courses" ${myProf.share_dg_courses ? "checked" : ""} /><span>Course stats breakdown</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_running" ${myProf.share_running ? "checked" : ""} /><span>🏃 Running totals</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_runs_detail" ${myProf.share_runs_detail ? "checked" : ""} /><span>Recent runs (40, no GPS)</span></label>
@@ -5388,6 +5401,13 @@
       document.querySelectorAll("[data-mcomm-ff]").forEach((b) => { b.onclick = async () => { feedFilter = b.dataset.mcommFf; await loadTab("feed"); renderCommSheet(null); }; });
       document.querySelectorAll("[data-mcomm-lb]").forEach((b) => { b.onclick = async () => { lbMetric = b.dataset.mcommLb; await loadTab("boards"); renderCommSheet(null); }; });
       document.querySelectorAll("[data-mcomm-view]").forEach((b) => { b.onclick = () => { profileSub = "compare"; renderCommSheet(Number(b.dataset.mcommView)); }; });
+      document.querySelectorAll("[data-mcomm-open]").forEach((el) => {
+        el.onclick = (ev) => {
+          if (ev.target.closest("[data-mcomm-rx]")) return;
+          const it = feedItems[Number(el.dataset.mcommOpen)];
+          if (it) openSharedItemSheet(it, () => openCommunitySheet(null, "feed"));
+        };
+      });
       document.querySelectorAll("[data-mcomm-rx]").forEach((b) => { b.onclick = async () => { await api("/sync/v1/community/reactions", { method: "POST", body: JSON.stringify({ target_user_id: Number(b.dataset.uid), item_key: b.dataset.key, emoji: b.dataset.mcommRx }) }); await loadTab("feed"); renderCommSheet(null); }; });
       document.querySelectorAll("[data-mcomm-fresp]").forEach((b) => { b.onclick = async () => { await api(`/sync/v1/community/follows/${b.dataset.mcommFresp}/respond`, { method: "POST", body: JSON.stringify({ action: b.dataset.act }) }); await loadTab("friends"); renderCommSheet(null); }; });
       document.querySelectorAll("[data-mcomm-unfollow]").forEach((b) => { b.onclick = async () => { await api(`/sync/v1/community/follow/${b.dataset.mcommUnfollow}`, { method: "DELETE" }); await loadTab("friends"); renderCommSheet(null); }; });
@@ -5396,7 +5416,7 @@
       const panic = document.getElementById("mcomm-panic-priv");
       if (panic) panic.onclick = async () => {
         if (!confirm("Set profile to PRIVATE and wipe all shared data?")) return;
-        await api("/sync/v1/community/profile", { method: "PUT", body: JSON.stringify({ is_public: false, visibility_mode: "private", share_disc_golf: false, share_dg_bag: false, share_dg_extras: false, share_dg_rounds: false, share_dg_round_players: false, share_dg_courses: false, share_running: false, share_runs_detail: false, share_running_shoes: false, share_prs: false, share_wellness: false, show_on_leaderboards: false, summary: {} }) });
+        await api("/sync/v1/community/profile", { method: "PUT", body: JSON.stringify({ is_public: false, visibility_mode: "private", share_disc_golf: false, share_dg_bag: false, share_dg_extras: false, share_dg_rounds: false, share_dg_round_players: false, share_dg_round_detail: false, share_dg_courses: false, share_running: false, share_runs_detail: false, share_running_shoes: false, share_prs: false, share_wellness: false, show_on_leaderboards: false, summary: {} }) });
         toast("Set to private 🔒");
         openCommunitySheet(null, "privacy");
       };
@@ -5420,6 +5440,7 @@
           share_dg_extras: f.share_dg_extras.checked,
           share_dg_rounds: f.share_dg_rounds.checked,
           share_dg_round_players: f.share_dg_round_players.checked,
+          share_dg_round_detail: f.share_dg_round_detail.checked,
           share_dg_courses: f.share_dg_courses.checked,
           share_running: f.share_running.checked,
           share_runs_detail: f.share_runs_detail.checked,
@@ -5432,6 +5453,7 @@
         const summary = opts.is_public ? Comm.buildPublicSummary({
           disc_golf_rounds: tbl("disc_golf_rounds"),
           disc_golf_scores: tbl("disc_golf_scores"),
+          disc_golf_courses: tbl("disc_golf_courses"),
           disc_golf_discs: tbl("disc_golf_discs"),
           runs: tbl("runs"),
           running_shoes: tbl("running_shoes"),
@@ -14600,6 +14622,8 @@
         coursePins: mergedPins,
         distUnit: rd.distance_unit || "ft",
         hole: Number(rd.hole_idx || 0) + 1,
+        fitPad: 36,
+        fitSingle: 19,
         defaultShowShots: true,
         userPos: _dgLastPos ? { lat: _dgLastPos.lat, lng: _dgLastPos.lng, accFt: _dgLastPos.accFt } : null,
         height: Math.min(440, Math.max(300, Math.round(window.innerHeight * 0.48))),

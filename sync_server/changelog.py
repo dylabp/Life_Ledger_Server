@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.130",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.0.130 — Shared Round Detail For The Community Feed (Opt-In) + Mobile PWA v8.2.130",
+        "highlights": [
+            "New opt-in community privacy flag share_dg_round_detail (default off; additive DB migration, existing profiles unaffected). When on, a member's recent rounds can carry a validated, size-capped detail block (scorecard, shot GPS, pin/tee positions) that the feed serves so friends can open the round.",
+            "Server-side enforcement: detail is stripped on read when the flag is off, only the latest 12 rounds keep it, cardmate names are anonymised unless the member also shares names, coordinates and counts are range-checked, and the 256 KB summary cap drops detail first. Run routes are never stored.",
+            "Admin member list and admin profile update understand the new flag.",
+            "Bundled Mobile PWA v8.2.130: tap a feed round or run to open it with a full GPS map, plus a closer-zoomed live-round map.",
+        ],
+    },
+    {
         "version": "6.0.129",
         "date": "2026-12-27",
         "channel": "release",

@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.129"
+SERVER_VERSION = "6.0.130"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -239,6 +239,7 @@ class SyncStore:
                     share_dg_extras INTEGER NOT NULL DEFAULT 0,
                     share_dg_rounds INTEGER NOT NULL DEFAULT 1,
                     share_dg_round_players INTEGER NOT NULL DEFAULT 0,
+                    share_dg_round_detail INTEGER NOT NULL DEFAULT 0,
                     share_dg_courses INTEGER NOT NULL DEFAULT 0,
                     share_runs_detail INTEGER NOT NULL DEFAULT 1,
                     share_running_shoes INTEGER NOT NULL DEFAULT 0,
@@ -670,6 +671,7 @@ class SyncStore:
                 ("share_dg_extras", "INTEGER NOT NULL DEFAULT 0"),
                 ("share_dg_rounds", "INTEGER NOT NULL DEFAULT 0"),
                 ("share_dg_round_players", "INTEGER NOT NULL DEFAULT 0"),
+                ("share_dg_round_detail", "INTEGER NOT NULL DEFAULT 0"),
                 ("share_dg_courses", "INTEGER NOT NULL DEFAULT 0"),
                 ("share_runs_detail", "INTEGER NOT NULL DEFAULT 0"),
                 ("share_running_shoes", "INTEGER NOT NULL DEFAULT 0"),
@@ -2623,6 +2625,7 @@ class SyncStore:
         "share_dg_extras",
         "share_dg_rounds",
         "share_dg_round_players",
+        "share_dg_round_detail",
         "share_dg_courses",
         "share_runs_detail",
         "share_running_shoes",
@@ -2659,6 +2662,86 @@ class SyncStore:
             return self._is_accepted_follower(conn, viewer_id, tuid)
         return True
 
+    @staticmethod
+    def _clean_round_detail(raw: Any, allow_names: bool = False) -> dict[str, Any] | None:
+        """Validate/cap the optional shared round detail (scorecard + shot GPS + pins). Returns None if unusable."""
+        if not isinstance(raw, dict):
+            return None
+
+        def _i(v: Any, lo: int, hi: int) -> int | None:
+            try:
+                n = int(round(float(v)))
+            except Exception:
+                return None
+            return n if lo <= n <= hi else None
+
+        def _ll(a: Any, b: Any) -> tuple[float, float] | None:
+            try:
+                la, lo = float(a), float(b)
+            except Exception:
+                return None
+            if not (-90.0 <= la <= 90.0 and -180.0 <= lo <= 180.0):
+                return None
+            return round(la, 6), round(lo, 6)
+
+        out: dict[str, Any] = {"v": 1}
+        pars = [_i(x, 1, 9) for x in (raw.get("pars") or [])[:36]] if isinstance(raw.get("pars"), list) else []
+        out["pars"] = [p if p else 3 for p in pars]
+        scores = []
+        for i, sc in enumerate((raw.get("scores") or [])[:8] if isinstance(raw.get("scores"), list) else []):
+            if not isinstance(sc, dict):
+                continue
+            is_me = bool(sc.get("is_me"))
+            nm = str(sc.get("name") or "").strip()[:40] if (allow_names or is_me) else f"Player {i + 1}"
+            hs = [(_i(x, 0, 40) or 0) for x in (sc.get("hole_scores") or [])[:36]] if isinstance(sc.get("hole_scores"), list) else []
+            scores.append({"name": nm or f"Player {i + 1}", "is_me": is_me, "hole_scores": hs, "total": _i(sc.get("total"), 0, 999) or 0})
+        out["scores"] = scores
+        shots = []
+        for sh in (raw.get("shots") or [])[:120] if isinstance(raw.get("shots"), list) else []:
+            if not isinstance(sh, dict):
+                continue
+            hole = _i(sh.get("hole"), 1, 36)
+            if not hole:
+                continue
+            e: dict[str, Any] = {"hole": hole, "stroke": _i(sh.get("stroke"), 0, 99) or 0, "lie": str(sh.get("lie") or "")[:24], "disc_name": str(sh.get("disc_name") or "")[:40]}
+            d = sh.get("dist_ft")
+            try:
+                if d is not None and float(d) >= 0:
+                    e["dist_ft"] = round(float(d), 1)
+            except Exception:
+                pass
+            ll = _ll(sh.get("lat"), sh.get("lng"))
+            if ll:
+                e["lat"], e["lng"] = ll
+            if sh.get("is_mulligan"):
+                e["is_mulligan"] = True
+            if sh.get("is_practice"):
+                e["is_practice"] = True
+            shots.append(e)
+        out["shots"] = shots
+        pins: dict[str, Any] = {}
+        if isinstance(raw.get("pins"), dict):
+            for k, hp in list(raw["pins"].items())[:36]:
+                if not str(k).isdigit() or not isinstance(hp, dict):
+                    continue
+                he: dict[str, Any] = {"active": str(hp.get("active") or "A")[:6]}
+                tee = _ll(hp.get("tee_lat"), hp.get("tee_lng"))
+                if tee:
+                    he["tee_lat"], he["tee_lng"] = tee
+                pm: dict[str, Any] = {}
+                for pk, pv in list((hp.get("pins") or {}).items())[:6] if isinstance(hp.get("pins"), dict) else []:
+                    if isinstance(pv, dict):
+                        ll = _ll(pv.get("lat"), pv.get("lng"))
+                        if ll:
+                            pm[str(pk)[:6]] = {"lat": ll[0], "lng": ll[1]}
+                he["pins"] = pm
+                pins[str(k)] = he
+        out["pins"] = pins
+        out["unit"] = "m" if str(raw.get("unit") or "ft").lower() == "m" else "ft"
+        if not out["scores"] and not out["shots"] and not out["pins"]:
+            return None
+        return out
+
     def _serialize_community_row(self, row: sqlite3.Row | dict[str, Any], include_detail: bool = True, is_owner: bool = False) -> dict[str, Any]:
         d = dict(row)
         is_pub = bool(d.get("is_public"))
@@ -2672,6 +2755,7 @@ class SyncStore:
         sextras = bool(d.get("share_dg_extras"))
         srounds = bool(d.get("share_dg_rounds"))
         splayers = bool(d.get("share_dg_round_players"))
+        sdetail = bool(d.get("share_dg_round_detail"))
         scourses = bool(d.get("share_dg_courses"))
         srdet = bool(d.get("share_runs_detail"))
         sshoes = bool(d.get("share_running_shoes"))
@@ -2713,6 +2797,14 @@ class SyncStore:
                             rc = dict(rd)
                             if not splayers:
                                 rc.pop("players", None)
+                            if sdetail:
+                                cd = self._clean_round_detail(rc.get("detail"), splayers)
+                                if cd:
+                                    rc["detail"] = cd
+                                else:
+                                    rc.pop("detail", None)
+                            else:
+                                rc.pop("detail", None)
                             rds_out.append(rc)
                         dg["recent_rounds"] = rds_out
                     if include_detail and scourses and isinstance(dg_in.get("course_stats"), list):
@@ -2770,6 +2862,7 @@ class SyncStore:
             "share_dg_extras": sextras,
             "share_dg_rounds": srounds,
             "share_dg_round_players": splayers,
+            "share_dg_round_detail": sdetail,
             "share_dg_courses": scourses,
             "share_runs_detail": srdet,
             "share_running_shoes": sshoes,
@@ -2789,7 +2882,7 @@ class SyncStore:
             """SELECT u.id AS user_id, u.username, cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio,
                       cp.share_disc_golf, cp.share_running, cp.share_wellness,
                       cp.visibility_mode, cp.share_dg_bag, cp.share_dg_extras, cp.share_dg_rounds,
-                      cp.share_dg_round_players, cp.share_dg_courses, cp.share_runs_detail,
+                      cp.share_dg_round_players, cp.share_dg_round_detail, cp.share_dg_courses, cp.share_runs_detail,
                       cp.share_running_shoes, cp.share_prs, cp.share_goals_habits,
                       cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
                       cp.allow_round_tags, cp.share_auto_publish,
@@ -2816,6 +2909,7 @@ class SyncStore:
                 "share_dg_extras": False,
                 "share_dg_rounds": True,
                 "share_dg_round_players": False,
+                "share_dg_round_detail": False,
                 "share_dg_courses": False,
                 "share_runs_detail": True,
                 "share_running_shoes": False,
@@ -2842,7 +2936,7 @@ class SyncStore:
                 """SELECT u.id AS user_id, u.username, cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio,
                           cp.share_disc_golf, cp.share_running, cp.share_wellness,
                           cp.visibility_mode, cp.share_dg_bag, cp.share_dg_extras, cp.share_dg_rounds,
-                          cp.share_dg_round_players, cp.share_dg_courses, cp.share_runs_detail,
+                          cp.share_dg_round_players, cp.share_dg_round_detail, cp.share_dg_courses, cp.share_runs_detail,
                           cp.share_running_shoes, cp.share_prs, cp.share_goals_habits,
                           cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
                           cp.allow_round_tags, cp.share_auto_publish,
@@ -2898,6 +2992,11 @@ class SyncStore:
                             rc = dict(rd)
                             if not flags["share_dg_round_players"]:
                                 rc.pop("players", None)
+                            cd = self._clean_round_detail(rc.get("detail"), flags["share_dg_round_players"]) if (flags["share_dg_round_detail"] and len(rds) < 12) else None
+                            if cd:
+                                rc["detail"] = cd
+                            else:
+                                rc.pop("detail", None)
                             rds.append(rc)
                         dg_out["recent_rounds"] = rds
                     if flags["share_dg_courses"] and isinstance(dg_in.get("course_stats"), list):
@@ -2945,17 +3044,26 @@ class SyncStore:
 
         sum_json = json.dumps(clean_sum, separators=(",", ":"))
         if len(sum_json.encode("utf-8")) > 262144:
+            # Round detail (scorecards/GPS) is optional: drop it before rejecting the whole publish.
+            try:
+                for _rd in ((clean_sum.get("disc_golf") or {}).get("recent_rounds") or []):
+                    if isinstance(_rd, dict):
+                        _rd.pop("detail", None)
+                sum_json = json.dumps(clean_sum, separators=(",", ":"))
+            except Exception:
+                pass
+        if len(sum_json.encode("utf-8")) > 262144:
             raise ValueError("Public summary payload exceeds 256 KB limit.")
         now_s = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         conn.execute(
             """INSERT INTO community_profiles (
                    user_id, is_public, visibility_mode, display_name, avatar_emoji, bio,
                    share_disc_golf, share_running, share_wellness,
-                   share_dg_bag, share_dg_extras, share_dg_rounds, share_dg_round_players, share_dg_courses,
+                   share_dg_bag, share_dg_extras, share_dg_rounds, share_dg_round_players, share_dg_round_detail, share_dg_courses,
                    share_runs_detail, share_running_shoes, share_prs, share_goals_habits,
                    show_on_leaderboards, allow_follows, hide_from_directory, allow_round_tags, share_auto_publish,
                    summary_json, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET
                    is_public=excluded.is_public,
                    visibility_mode=excluded.visibility_mode,
@@ -2969,6 +3077,7 @@ class SyncStore:
                    share_dg_extras=excluded.share_dg_extras,
                    share_dg_rounds=excluded.share_dg_rounds,
                    share_dg_round_players=excluded.share_dg_round_players,
+                   share_dg_round_detail=excluded.share_dg_round_detail,
                    share_dg_courses=excluded.share_dg_courses,
                    share_runs_detail=excluded.share_runs_detail,
                    share_running_shoes=excluded.share_running_shoes,
@@ -2995,6 +3104,7 @@ class SyncStore:
                 1 if flags["share_dg_extras"] else 0,
                 1 if flags["share_dg_rounds"] else 0,
                 1 if flags["share_dg_round_players"] else 0,
+                1 if flags["share_dg_round_detail"] else 0,
                 1 if flags["share_dg_courses"] else 0,
                 1 if flags["share_runs_detail"] else 0,
                 1 if flags["share_running_shoes"] else 0,
@@ -3357,6 +3467,8 @@ class SyncStore:
                             "birdies": int(rnd.get("birdies") or 0),
                         },
                         "players": rnd.get("players") or [],
+                        "layout_name": str(rnd.get("layout") or ""),
+                        **({"detail": rnd["detail"]} if isinstance(rnd.get("detail"), dict) else {}),
                         "reactions": rx_map.get((uid, ikey), {}),
                         "comments_count": cmt_counts.get((uid, ikey), 0),
                     })
@@ -5075,7 +5187,7 @@ class SyncStore:
             """SELECT u.id AS user_id, u.username, u.role, u.status, u.created_at,
                       cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio, cp.visibility_mode,
                       cp.share_disc_golf, cp.share_dg_rounds, cp.share_dg_bag, cp.share_dg_extras,
-                      cp.share_dg_round_players, cp.share_dg_courses,
+                      cp.share_dg_round_players, cp.share_dg_round_detail, cp.share_dg_courses,
                       cp.share_running, cp.share_runs_detail, cp.share_running_shoes,
                       cp.share_prs, cp.share_wellness, cp.share_goals_habits,
                       cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
@@ -5134,6 +5246,7 @@ class SyncStore:
                 "share_dg_bag": bool(rd.get("share_dg_bag")),
                 "share_dg_extras": bool(rd.get("share_dg_extras")),
                 "share_dg_round_players": bool(rd.get("share_dg_round_players")),
+                "share_dg_round_detail": bool(rd.get("share_dg_round_detail")),
                 "share_dg_courses": bool(rd.get("share_dg_courses")),
                 "share_running": sh_rn,
                 "share_runs_detail": bool(rd.get("share_runs_detail")),
@@ -5221,7 +5334,7 @@ class SyncStore:
         merged = dict(cur)
         allowed_bools = (
             "is_public", "share_disc_golf", "share_dg_rounds", "share_dg_bag", "share_dg_extras",
-            "share_dg_round_players", "share_dg_courses", "share_running", "share_runs_detail",
+            "share_dg_round_players", "share_dg_round_detail", "share_dg_courses", "share_running", "share_runs_detail",
             "share_running_shoes", "share_prs", "share_wellness", "share_goals_habits",
             "show_on_leaderboards", "allow_follows", "hide_from_directory", "allow_round_tags",
             "share_auto_publish",

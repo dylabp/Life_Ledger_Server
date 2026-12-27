@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v6.0.129`)
+# LifeLedger Sync Server (`v6.0.130`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.0.129` *(bundles Mobile PWA `v8.2.129` at `/m/`)*  
+**Current Version:** `v6.0.130` *(bundles Mobile PWA `v8.2.130` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,11 @@
 
 ## Recent Releases
 
-- **`v6.0.38` (Current)** — Bundled Mobile PWA `v8.2.36` (shows all Mobile Disc Golf rounds + **`⚠ Partial`** / **`🚫 Excluded`** filters).
+- **`v6.0.130` (Current)** — New opt-in community flag **`share_dg_round_detail`** (default off, additive migration): feed rounds can carry a validated scorecard + shot GPS + pin map so friends can open them. Bundles Mobile PWA `v8.2.130`.
+- **`v6.0.129`** — Bundled Mobile PWA `v8.2.129` (Disc Golf cleanup, easy par fix).
+- **`v6.0.128`** — Bundled Mobile PWA `v8.2.128` (Disc Golf rounds filter & live round layout).
+- **`v6.0.127`** — Bundled Mobile PWA `v8.2.127` (desktop Settings overhaul).
+- **`v6.0.38`** — Bundled Mobile PWA `v8.2.36` (shows all Mobile Disc Golf rounds + **`⚠ Partial`** / **`🚫 Excluded`** filters).
 - **`v6.0.37`** — Bundled Mobile PWA `v8.2.35` (honest solo best/avg comparison math across Social Hub, Courses & People).
 - **`v6.0.36`** — Safe Social Hub v2 migration (`comm_v2_migrated_defaults`), `my_user_id` in `/community/status`, `share_auto_publish` default ON, and bundled Mobile PWA `v8.2.34`.
 - **`v6.0.35`** — Bundled Mobile PWA `v8.2.33` (fixed **Edit Home** drag freezes, stuck ghosts & leaked timers).

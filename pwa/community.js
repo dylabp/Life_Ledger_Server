@@ -409,7 +409,7 @@
     };
   }
 
-  function buildDiscGolfSummary(roundsRaw, scoresRaw, opts) {
+  function buildDiscGolfSummary(roundsRaw, scoresRaw, opts, coursesRaw) {
     const o = opts || {};
     const rounds = Array.isArray(roundsRaw) ? roundsRaw : [];
     const scores = Array.isArray(scoresRaw) ? scoresRaw : [];
@@ -472,6 +472,55 @@
         }
       }
       return false;
+    };
+
+    // Optional, opt-in (`share_dg_round_detail`): per-hole scores, shot GPS and pin/tee positions so friends can open the round.
+    const courses = Array.isArray(coursesRaw) ? coursesRaw : [];
+    const _jsonOf = (v, dflt) => { try { return typeof v === "string" ? JSON.parse(v || "null") ?? dflt : (v ?? dflt); } catch (_) { return dflt; } };
+    const _csvInts = (v) => String(v || "").split(",").map((x) => parseInt(x.trim(), 10) || 0);
+    const _buildRoundDetail = (rd, scList, me, parArr, holes, cName) => {
+      const ord = [me, ...scList.filter((x) => x && x !== me)].filter(Boolean).slice(0, 8);
+      const scoresOut = ord.map((sc, i) => ({
+        name: String(sc.player_name || (i === 0 ? "You" : `Player ${i + 1}`)).slice(0, 40),
+        is_me: i === 0,
+        hole_scores: _csvInts(sc.hole_scores).slice(0, 36),
+        total: Number(sc.total_score || 0) || 0,
+      })).filter((x) => x.hole_scores.some((n) => n > 0) || x.total > 0);
+      const rawShots = _jsonOf(rd.shot_log_json, []);
+      const shots = (Array.isArray(rawShots) ? rawShots : [])
+        .filter((sh) => sh && typeof sh === "object" && (!sh.player_name || /^(you|me)$/i.test(String(sh.player_name).trim())))
+        .slice(0, 120)
+        .map((sh) => {
+          const e = { hole: Number(sh.hole) || 0, stroke: Number(sh.stroke) || 0, lie: String(sh.lie || "").slice(0, 24), disc_name: String(sh.disc_name || "").slice(0, 40) };
+          if (sh.dist_ft != null && sh.dist_ft !== "" && Number.isFinite(Number(sh.dist_ft))) e.dist_ft = Math.round(Number(sh.dist_ft) * 10) / 10;
+          if (sh.lat != null && sh.lng != null && Number.isFinite(Number(sh.lat)) && Number.isFinite(Number(sh.lng))) { e.lat = Number(sh.lat); e.lng = Number(sh.lng); }
+          if (sh.is_mulligan) e.is_mulligan = true;
+          if (sh.is_practice) e.is_practice = true;
+          return e;
+        }).filter((e) => e.hole > 0);
+      const course = courses.find((c) => c && _norm(c.name) === _norm(cName)) || null;
+      const coursePins = course ? _jsonOf(course.hole_pins_json, {}) : {};
+      const activePins = _jsonOf(rd.active_pins_json, {}) || {};
+      const pins = {};
+      Object.keys(coursePins || {}).forEach((k) => {
+        if (!/^\d+$/.test(k) || Number(k) > 36) return;
+        const hp = coursePins[k]; if (!hp || typeof hp !== "object") return;
+        const pm = {};
+        const src = (hp.pins && typeof hp.pins === "object") ? hp.pins : ((hp.positions && typeof hp.positions === "object") ? hp.positions : (hp.lat != null && hp.lng != null ? { A: hp } : {}));
+        Object.keys(src).slice(0, 6).forEach((pk) => { const pv = src[pk]; if (pv && Number.isFinite(Number(pv.lat)) && pv.lat !== null && Number.isFinite(Number(pv.lng)) && pv.lng !== null) pm[pk] = { lat: Number(pv.lat), lng: Number(pv.lng) }; });
+        const he = { active: String(activePins[k] || hp.active || Object.keys(pm)[0] || "A"), pins: pm };
+        if (hp.tee_lat != null && hp.tee_lng != null && Number.isFinite(Number(hp.tee_lat)) && Number.isFinite(Number(hp.tee_lng))) { he.tee_lat = Number(hp.tee_lat); he.tee_lng = Number(hp.tee_lng); }
+        if (Object.keys(pm).length || he.tee_lat != null) pins[k] = he;
+      });
+      if (!scoresOut.length && !shots.length && !Object.keys(pins).length) return null;
+      return {
+        v: 1,
+        pars: Array.from({ length: holes }, (_, i) => parArr[i] || 3),
+        scores: scoresOut,
+        shots,
+        pins,
+        unit: String((course && course.distance_unit) || rd.distance_unit || "ft").toLowerCase() === "m" ? "m" : "ft",
+      };
     };
 
     let partialOmitted = 0;
@@ -541,10 +590,15 @@
       if (o.share_dg_round_players) {
         entry.players = scList.map((s) => String((s && s.player_name) || "").trim()).filter(Boolean).slice(0, 8);
       }
+      if (o.share_dg_round_detail) {
+        try { const det = _buildRoundDetail(rd, scList, me, parArr, holes, cName); if (det) entry.detail = det; } catch (_) {}
+      }
       normalized.push(entry);
     });
 
     normalized.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    let _detailKept = 0;
+    normalized.forEach((e) => { if (e.detail) { _detailKept += 1; if (_detailKept > 10) delete e.detail; } });
     recentAces.sort((a, b) => String(b.date).localeCompare(String(a.date)));
     const courseStats = Array.from(courseMap.values()).map((c) => ({
       course_name: c.course_name,
@@ -701,7 +755,7 @@
     const o = opts || {};
     const out = {};
     if (o.share_disc_golf || o.share_dg_bag) {
-      const dg = o.share_disc_golf ? buildDiscGolfSummary(r.disc_golf_rounds, r.disc_golf_scores, o) : {};
+      const dg = o.share_disc_golf ? buildDiscGolfSummary(r.disc_golf_rounds, r.disc_golf_scores, o, r.disc_golf_courses) : {};
       if (o.share_dg_bag) {
         dg.bag = buildDiscGolfBagSummary(r.disc_golf_discs, o);
       }
@@ -980,6 +1034,76 @@
     return true;
   }
 
+  // ---- Shared feed item viewer (desktop modal + mobile sheet): round scorecard + shots + full GPS map, or run stats ----
+  function _srdEsc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  function sharedItemHasMap(item) {
+    const d = item && item.detail;
+    if (!d) return false;
+    if ((d.shots || []).some((sh) => sh && sh.lat != null && sh.lng != null)) return true;
+    return Object.values(d.pins || {}).some((h) => h && (h.tee_lat != null || Object.keys(h.pins || {}).length));
+  }
+  function sharedItemDetailHtml(item) {
+    const it = item || {};
+    const a = it.author || {};
+    const st = it.stats || {};
+    const d = it.detail || null;
+    const who = `${_srdEsc(a.avatar_emoji || "👤")} <strong>${_srdEsc(a.display_name || a.username || "Player")}</strong>`;
+    const head = `<div class="ll-srd-head"><div class="ll-srd-who">${who}<span class="ll-srd-date">${_srdEsc(it.date || "")}</span></div><div class="ll-srd-title">${_srdEsc(it.title || "")}</div>${it.subtitle ? `<div class="ll-srd-sub">${_srdEsc(it.subtitle)}</div>` : ""}</div>`;
+    if (it.kind === "run") {
+      const kv = (k, v) => (v == null || v === "" ? "" : `<div class="ll-srd-kpi"><span>${k}</span><strong>${_srdEsc(v)}</strong></div>`);
+      return `<div class="ll-srd">${head}
+        <div class="ll-srd-kpis">${kv("Distance", st.distance_mi != null ? `${st.distance_mi} mi` : "")}${kv("Time", st.duration_min != null ? `${st.duration_min} min` : "")}${kv("Pace", st.pace_str)}${kv("Elevation", st.elevation_ft != null ? `${st.elevation_ft} ft` : "")}${kv("Shoe", it.subtitle)}</div>
+        <div class="ll-srd-note">🔒 Run routes are never shared — only these summary stats.</div></div>`;
+    }
+    const diff = st.diff;
+    const kpis = `<div class="ll-srd-kpis">
+      <div class="ll-srd-kpi"><span>Score</span><strong>${_srdEsc(st.score != null ? st.score : "—")}</strong></div>
+      <div class="ll-srd-kpi"><span>To Par</span><strong>${_srdEsc(fmtDiff(diff))}</strong></div>
+      <div class="ll-srd-kpi"><span>Par</span><strong>${_srdEsc(st.par != null ? st.par : "—")}</strong></div>
+      <div class="ll-srd-kpi"><span>Holes</span><strong>${_srdEsc(st.holes || 18)}</strong></div>
+      <div class="ll-srd-kpi"><span>Birdies</span><strong>${_srdEsc(st.birdies || 0)}</strong></div>
+      ${st.aces ? `<div class="ll-srd-kpi"><span>Aces</span><strong>${_srdEsc(st.aces)}</strong></div>` : ""}
+    </div>`;
+    if (!d) {
+      return `<div class="ll-srd">${head}${kpis}<div class="ll-srd-note">${_srdEsc(a.display_name || a.username || "This player")} hasn't shared round detail (scorecard &amp; GPS map). They can turn on <strong>Share round detail</strong> in their Privacy settings.</div></div>`;
+    }
+    const pars = Array.isArray(d.pars) ? d.pars : [];
+    const holes = Math.max(pars.length, ...(d.scores || []).map((s) => (s.hole_scores || []).length), 0);
+    const cls = (sc, par) => (!sc ? "" : sc === 1 ? "ll-srd-ace" : sc < par ? "ll-srd-bird" : sc === par ? "" : sc === par + 1 ? "ll-srd-bog" : "ll-srd-dbl");
+    const hdr = Array.from({ length: holes }, (_, i) => `<th>${i + 1}</th>`).join("");
+    const parRow = Array.from({ length: holes }, (_, i) => `<td class="ll-srd-par">${pars[i] || 3}</td>`).join("");
+    const parTot = Array.from({ length: holes }, (_, i) => pars[i] || 3).reduce((x, y) => x + y, 0);
+    const rows = (d.scores || []).map((sc) => `<tr class="${sc.is_me ? "ll-srd-me" : ""}"><td class="ll-srd-name">${_srdEsc(sc.name)}</td>${Array.from({ length: holes }, (_, i) => { const v = (sc.hole_scores || [])[i] || 0; return `<td class="${cls(v, pars[i] || 3)}">${v || "·"}</td>`; }).join("")}<td><strong>${sc.total || ""}</strong></td></tr>`).join("");
+    const card = (d.scores || []).length ? `<div class="ll-srd-sec">Scorecard</div><div class="ll-srd-scroll"><table class="ll-srd-tbl"><thead><tr><th class="ll-srd-name">Player</th>${hdr}<th>Tot</th></tr></thead><tbody><tr><td class="ll-srd-name ll-srd-par">Par</td>${parRow}<td class="ll-srd-par">${parTot}</td></tr>${rows}</tbody></table></div>` : "";
+    const shots = (d.shots || []).filter((sh) => !sh.is_practice);
+    const byHole = {};
+    shots.forEach((sh) => { (byHole[sh.hole] = byHole[sh.hole] || []).push(sh); });
+    const shotList = shots.length ? `<details class="ll-srd-shots"><summary>🎯 Shot list (${shots.length})</summary>${Object.keys(byHole).sort((x, y) => Number(x) - Number(y)).map((h) => `<div class="ll-srd-shole"><strong>Hole ${h}</strong>${byHole[h].map((sh) => `<div>#${sh.stroke || "·"} ${_srdEsc(sh.lie || "Throw")}${sh.disc_name ? ` • ${_srdEsc(sh.disc_name)}` : ""}${sh.dist_ft != null ? ` • ${d.unit === "m" ? `${Math.round(sh.dist_ft * 0.3048)} m` : `${Math.round(sh.dist_ft)} ft`}` : ""}</div>`).join("")}</div>`).join("")}</details>` : "";
+    const map = sharedItemHasMap(it)
+      ? `<div class="ll-srd-sec">GPS Map</div><div class="ll-srd-map" data-srd-map></div>`
+      : `<div class="ll-srd-note">No GPS shots or pins were shared for this round.</div>`;
+    return `<div class="ll-srd">${head}${kpis}${card}${map}${shotList}</div>`;
+  }
+  function mountSharedItemDetail(rootEl, item) {
+    if (!rootEl || !item || !item.detail) return null;
+    const host = rootEl.querySelector("[data-srd-map]");
+    const MP = global.LifeLedgerMapPicker;
+    if (!host || !MP || typeof MP.mountShotMap !== "function") return null;
+    const d = item.detail;
+    const activePins = {};
+    Object.keys(d.pins || {}).forEach((k) => { if (d.pins[k] && d.pins[k].active) activePins[k] = d.pins[k].active; });
+    return MP.mountShotMap(host, {
+      round: { course_name: item.title || "", date: item.date || "", holes_count: (d.pars || []).length || 18, active_pins_json: activePins, shot_log_json: d.shots || [] },
+      coursePins: d.pins || {},
+      distUnit: d.unit || "ft",
+      defaultShowShots: true,
+      showAllPins: true,
+      height: Math.min(460, Math.max(300, Math.round((global.innerHeight || 700) * 0.5))),
+    });
+  }
+
   global.LifeLedgerCommunity = {
     getLinks,
     getLinkedMember,
@@ -1008,6 +1132,9 @@
     compareRunning,
     fmtDiff,
     fmtPace,
+    sharedItemDetailHtml,
+    sharedItemHasMap,
+    mountSharedItemDetail,
     LINKS_KEY,
   };
 })(window);

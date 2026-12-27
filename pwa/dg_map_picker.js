@@ -786,9 +786,11 @@
 
   const FLIGHT_COLORS = ["#38bdf8", "#a78bfa", "#34d399", "#fbbf24", "#f472b6", "#fb923c", "#2dd4bf", "#60a5fa"];
 
-  function fitPoints(points, width, height) {
+  // fo (optional): { pad: px margin around the points (default 76), single: zoom when only one point (default 18) }
+  function fitPoints(points, width, height, fo) {
+    const o = fo || {};
     if (!points.length) return { center: { lat: 39.8283, lng: -98.5795 }, zoom: 4 };
-    if (points.length === 1) return { center: { lat: points[0].lat, lng: points[0].lng }, zoom: 18 };
+    if (points.length === 1) return { center: { lat: points[0].lat, lng: points[0].lng }, zoom: o.single || 18 };
     let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
     points.forEach((p) => {
       if (p.lat < minLat) minLat = p.lat;
@@ -796,7 +798,7 @@
       if (p.lng < minLng) minLng = p.lng;
       if (p.lng > maxLng) maxLng = p.lng;
     });
-    const pad = 76;
+    const pad = o.pad != null ? Number(o.pad) : 76;
     const availW = Math.max(120, width - pad * 2);
     const availH = Math.max(120, height - pad * 2);
     let chosenZoom = 18;
@@ -1496,7 +1498,7 @@
     };
     const refit = () => {
       const rect = canvas.getBoundingClientRect();
-      const f = fitPoints(getPts(), rect.width || 620, height);
+      const f = fitPoints(getPts(), rect.width || 620, height, { pad: opts.fitPad, single: opts.fitSingle });
       state.center = f.center;
       state.zoom = f.zoom;
     };
