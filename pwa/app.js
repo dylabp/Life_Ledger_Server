@@ -10,8 +10,9 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.131";
+  const PWA_VERSION = "8.3.0";
   const LOCAL_SCHEMA_VERSION = 31;
+  window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
   const VaultCrypto = window.PulseVaultCrypto;

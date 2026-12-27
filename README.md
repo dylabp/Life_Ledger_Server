@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v6.0.131`)
+# LifeLedger Sync Server (`v6.1.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v6.0.131` *(bundles Mobile PWA `v8.2.131` at `/m/`)*  
+**Current Version:** `v6.1.0` *(bundles Mobile PWA `v8.3.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v6.0.131` (Current)** — Maintenance release: bundled Mobile PWA `v8.2.131` and refreshed `ARCHITECTURE.md`.
+- **`v6.1.0` (Current)** — Schema: the app, diagnostics, vault backups and mobile exports now report the real schema version (v31) instead of a hardcoded v28, so sync no longer shows false 'older schema' warnings.; Charts: y-axis labels gain decimals on narrow ranges so ticks like 22.0k-22.4k no longer all read 22k.; Releases: new release.py bumps both repos, changelogs and READMEs, rebundles the PWA, runs checks and pushes. Versioning is now semver (patch = fixes, minor = features, major = schema/sync changes). Bundles Mobile PWA `v8.3.0`.
+- **`v6.0.131`** — Maintenance release: bundled Mobile PWA `v8.2.131` and refreshed `ARCHITECTURE.md`.
 - **`v6.0.130`** — New opt-in community flag **`share_dg_round_detail`** (default off, additive migration): feed rounds can carry a validated scorecard + shot GPS + pin map so friends can open them. Bundles Mobile PWA `v8.2.130`.
 - **`v6.0.129`** — Bundled Mobile PWA `v8.2.129` (Disc Golf cleanup, easy par fix).
 - **`v6.0.128`** — Bundled Mobile PWA `v8.2.128` (Disc Golf rounds filter & live round layout).
