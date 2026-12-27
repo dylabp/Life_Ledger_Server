@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.104",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.104 — Bundle Mobile PWA v8.2.102 (Unified People & Social Hub)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.102 paired with Desktop v8.2.102 (merges Disc Golf People and Social into one unified People & Social hub with social accounts auto-linked by name and separate Extra / Guest Players).",
+        ],
+    },
+    {
         "version": "6.0.103",
         "date": "2026-12-26",
         "channel": "release",

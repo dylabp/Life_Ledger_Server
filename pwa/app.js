@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.101";
+  const PWA_VERSION = "8.2.102";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -414,11 +414,11 @@
     ["wellness", "♥", "Wellness"],
     ["dg_rounds", "🥏", "DG Rounds"],
     ["dg_courses", "📍", "DG Courses"],
-    ["dg_people", "👥", "DG People"],
+    ["dg_people", "👥", "DG People & Social"],
     ["dg_analytics", "📊", "DG Analytics"],
     ["dg_bag", "🎒", "DG Bag"],
     ["dg_pbs", "🏆", "DG Stats"],
-    ["dg_social", "🌐", "DG Social"],
+    ["dg_social", "🌐", "DG Social (Unified)"],
     ["dg_settings", "⚙", "DG Settings"],
     ["run_log", "🏃", "Runs"],
     ["run_shoes", "👟", "Shoes"],
@@ -15424,11 +15424,10 @@
         <div class="m-chip-bar">
           ${!isTabDisabled("dg_rounds") ? `<button type="button" class="m-chip ${sub === "dg_rounds" ? "active" : ""}" data-m-tab="dg_rounds">Rounds</button>` : ""}
           ${!isTabDisabled("dg_courses") ? `<button type="button" class="m-chip ${sub === "dg_courses" ? "active" : ""}" data-m-tab="dg_courses">📍 Courses</button>` : ""}
-          ${!isTabDisabled("dg_people") ? `<button type="button" class="m-chip ${sub === "dg_people" ? "active" : ""}" data-m-tab="dg_people">👥 People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>` : ""}
+          ${!isTabDisabled("dg_people") ? `<button type="button" class="m-chip ${sub === "dg_people" || sub === "dg_social" ? "active" : ""}" data-m-tab="dg_people">👥 People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>` : ""}
           ${!isTabDisabled("dg_analytics") ? `<button type="button" class="m-chip ${sub === "dg_analytics" ? "active" : ""}" data-m-tab="dg_analytics">📊 Analytics</button>` : ""}
           ${!isTabDisabled("dg_bag") ? `<button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>` : ""}
           ${!isTabDisabled("dg_pbs") ? `<button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>` : ""}
-          ${!isTabDisabled("dg_social") ? `<button type="button" class="m-chip ${sub === "dg_social" ? "active" : ""}" data-m-tab="dg_social">🌐 Social</button>` : ""}
           ${!isTabDisabled("dg_settings") ? `<button type="button" class="m-chip ${sub === "dg_settings" ? "active" : ""}" data-m-tab="dg_settings">⚙ Settings</button>` : ""}
         </div>
         <div class="dg-hub-actions">
@@ -15509,7 +15508,7 @@
         </div>`;
     }
 
-    if (sub === "dg_people") {
+    if (sub === "dg_people" || sub === "dg_social") {
       const Comm = window.LifeLedgerCommunity;
       const norm = _canonPersonName;
       const dupSavedCnt = _countDuplicateSavedPeople();
@@ -15559,18 +15558,18 @@
       };
       const sentTags = (state.mCommunity && Array.isArray(state.mCommunity.sentRounds)) ? state.mCommunity.sentRounds : [];
       const historyCount = people.filter((p) => p.fromHistory).length;
-      const myUidMobDir = Number(((state.mCommunity && state.mCommunity.my_profile) || {}).user_id || (state.auth && state.auth.user_id) || 0);
-      const coveredMobUids = new Set();
-      people.forEach((p) => {
-        const lk = Comm ? Comm.getLinkedMember(p.name) : null;
-        if (lk && lk.user_id) coveredMobUids.add(Number(lk.user_id));
-      });
-      const socialOnlyMob = ((state.mCommunity && Array.isArray(state.mCommunity.members)) ? state.mCommunity.members : []).filter((m) => {
-        if (!m || !m.user_id) return false;
+      const commMob = state.mCommunity || null;
+      const myUidMobDir = Number(((commMob && commMob.my_profile) || {}).user_id || (state.auth && state.auth.user_id) || 0);
+      const socialRealMob = ((commMob && Array.isArray(commMob.members)) ? commMob.members : []).filter((m) => {
+        if (!m || !m.user_id || m.is_dummy || Number(m.user_id) <= 0) return false;
         if (m.is_self || (myUidMobDir > 0 && Number(m.user_id) === myUidMobDir)) return false;
-        if (coveredMobUids.has(Number(m.user_id))) return false;
-        return Boolean(m.share_disc_golf || m.share_running || m.is_dummy || (m.summary && m.summary.disc_golf));
+        return Boolean(m.share_disc_golf || m.share_running || (m.summary && m.summary.disc_golf));
       });
+      const extraPeopleMob = people.filter((p) => {
+        const lk = Comm ? Comm.getLinkedMember(p.name) : null;
+        return !(Comm && Comm.isOtherRealSocial ? Comm.isOtherRealSocial(lk, myUidMobDir) : (lk && !lk.is_dummy && Number(lk.user_id) > 0 && (myUidMobDir <= 0 || Number(lk.user_id) !== myUidMobDir)));
+      });
+      const myProfMob = (commMob && commMob.my_profile) || {};
       return `${headerStrip}
         ${renderPendingTagsCard()}
         ${dupSavedCnt ? `<div class="m-card" style="border:1px solid rgba(245,185,66,0.55);background:rgba(245,185,66,0.08)">
@@ -15580,8 +15579,48 @@
           </div>
         </div>` : ""}
         <div class="m-card">
-          <div class="m-card-title"><span>👥 People (${people.length + socialOnlyMob.length}${historyCount ? ` • ${savedPeople.length} saved` : ""})</span><div style="display:flex;gap:6px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-m-bulk-link-ppl">🔗 Bulk Link</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ New</button></div></div>
-          ${(people.length || socialOnlyMob.length) ? people.map((p) => {
+          <div class="m-card-title"><span>👥 People &amp; Social</span><span class="m-pill ${commMob && commMob.enabled && myProfMob.is_public ? "green" : "neutral"}" style="font-size:9.5px">${!commMob ? "Loading…" : commMob.error ? (commMob.is_signed_in && !commMob.needs_auth ? "Error" : "Offline") : !commMob.enabled ? "Off" : myProfMob.is_public ? "Public" : "Private"}</span></div>
+          <div class="m-muted" style="font-size:11.5px">Social accounts auto-link by name (tap Link/Override to adjust). Add Extra Players only for guests without an account.</div>
+          ${commMob && commMob.error ? `<div class="m-muted" style="font-size:11.5px;color:#fbbf24">${commMob.is_signed_in && !commMob.needs_auth ? `Could not load server members${commMob.error_msg ? ` (${esc(commMob.error_msg)})` : ""}. Reopen tab to retry.` : `Sign in to your sync server in Settings → Sync to see everyone.`}</div>` : ""}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
+            <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px" id="btn-m-soc-link">🔗 Auto-Link</button>
+            <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px" id="btn-m-bulk-link-ppl">Override</button>
+            <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px" id="btn-m-soc-manage">🔒 Privacy</button>
+            <button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ Extra</button>
+          </div>
+        </div>
+        ${socialRealMob.length ? `<div class="m-card">
+          <div class="m-card-title"><span>🌐 Social Accounts (${socialRealMob.length})</span></div>
+          ${socialRealMob.map((m) => {
+            const dg = (m.summary && m.summary.disc_golf) || {};
+            const localMatch = people.find((p) => { const lk = Comm ? Comm.getLinkedMember(p.name) : null; return lk && Number(lk.user_id) === Number(m.user_id); }) || null;
+            const localSt = localMatch ? pStats(localMatch) : null;
+            const rCnt = Math.max(Number(dg.rounds_count || 0), localSt ? localSt.count : 0);
+            const bDiff = dg.best_diff != null ? fmtPar(dg.best_diff) : "—";
+            const aDiff = dg.avg_diff != null ? fmtPar(dg.avg_diff) : (localSt && localSt.avgDiff !== null ? (Number(localSt.avgDiff) > 0 ? `+${localSt.avgDiff}` : localSt.avgDiff) : "—");
+            return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+                <strong style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span>${esc(m.avatar_emoji || "👤")}</span>
+                  ${esc(m.display_name || m.username || "Member")}
+                  <span class="m-pill blue" style="font-size:9px">@${esc(m.username || "")}</span>
+                </strong>
+                <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+                  <span class="m-pill neutral" style="font-size:9px">🔒 Linked</span>
+                  <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-cmp="${m.user_id}">Compare</button>
+                </div>
+              </div>
+              <div class="m-kpi-grid-3">
+                <div class="m-kpi-mini"><span>Rounds</span><strong>${rCnt}</strong></div>
+                <div class="m-kpi-mini"><span>${localSt && (localSt.wins || localSt.losses || localSt.ties) ? "vs You" : "Best"}</span><strong>${localSt && (localSt.wins || localSt.losses || localSt.ties) ? `${localSt.wins}-${localSt.losses}-${localSt.ties}` : bDiff}</strong></div>
+                <div class="m-kpi-mini"><span>Avg</span><strong>${aDiff}</strong></div>
+              </div>
+            </div>`;
+          }).join("")}
+        </div>` : ""}
+        <div class="m-card">
+          <div class="m-card-title"><span>👥 Extra / Guest Players (${extraPeopleMob.length})</span></div>
+          ${extraPeopleMob.length ? extraPeopleMob.map((p) => {
             const st = pStats(p);
             const lk = Comm ? Comm.getLinkedMember(p.name) : null;
             const myUidM = Number(((state.mCommunity && state.mCommunity.my_profile) || {}).user_id || (state.auth && state.auth.user_id) || 0);
@@ -15618,32 +15657,7 @@
                 <div class="m-kpi-mini"><span>Avg</span><strong>${st.avgDiff !== null ? (Number(st.avgDiff) > 0 ? `+${st.avgDiff}` : st.avgDiff) : "—"}</strong></div>
               </div>
             </div>`;
-          }).join("") + socialOnlyMob.map((m) => {
-            const dg = (m.summary && m.summary.disc_golf) || {};
-            const rCnt = Number(dg.rounds_count || 0);
-            const bDiff = dg.best_diff != null ? fmtPar(dg.best_diff) : "—";
-            const aDiff = dg.avg_diff != null ? fmtPar(dg.avg_diff) : "—";
-            const isDummy = Boolean(m.is_dummy || Number(m.user_id) < 0);
-            return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-                <strong style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                  <span>${isDummy ? "👻" : esc(m.avatar_emoji || "👤")}</span>
-                  ${esc(m.display_name || m.username || "Member")}
-                  <span class="m-pill ${isDummy ? "amber" : "blue"}" style="font-size:9px">@${esc(m.username || "")}</span>
-                  <span class="m-pill neutral" style="font-size:9px">Social</span>
-                </strong>
-                <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
-                  ${isDummy ? `` : `<span class="m-pill neutral" style="font-size:9px">🔒 Linked</span>`}
-                  <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-cmp="${m.user_id}">Compare</button>
-                </div>
-              </div>
-              <div class="m-kpi-grid-3">
-                <div class="m-kpi-mini"><span>Rounds</span><strong>${rCnt}</strong></div>
-                <div class="m-kpi-mini"><span>Best</span><strong>${bDiff}</strong></div>
-                <div class="m-kpi-mini"><span>Avg</span><strong>${aDiff}</strong></div>
-              </div>
-            </div>`;
-          }).join("") : `<div class="m-muted" style="font-size:12.5px">No teammates yet — tap <strong>+ New</strong> to add one!</div>`}
+          }).join("") : `<div class="m-muted" style="font-size:12.5px">No extra guest players — tap <strong>+ Extra</strong> only for non-account guests.</div>`}
         </div>
         ${sentTags.length ? `<div class="m-card">
           <div class="m-card-title"><span>📤 Sent Approvals (${sentTags.length})</span></div>
