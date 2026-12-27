@@ -4536,3 +4536,13 @@ html .dg-live-menu { flex-wrap: wrap; }
 
 /* Today tab: tappable header pill used on every section card */
 .m-pill-link { border: none; cursor: pointer; }
+
+/* Check-In guided stepper (Basic / Simple) */
+.m-ci-dots { display:flex; align-items:center; gap:6px; margin-bottom:12px; }
+.m-ci-dot { width:28px; height:28px; border-radius:50%; border:1px solid var(--border); background:transparent; color:var(--text-muted,inherit); font-weight:700; font-size:12px; }
+.m-ci-dot.active { background:var(--accent,#00c805); border-color:transparent; color:#fff; }
+.m-ci-dot.done { border-color:var(--green,#00c805); color:var(--green,#00c805); }
+.m-ci-panel { display:none; } .m-ci-panel.active { display:block; }
+.m-ci-stepnav { display:flex; justify-content:space-between; gap:8px; margin-top:14px; }
+.m-ci-stepnav [hidden] { display:none; }
+.m-ci-done { padding:18px; }

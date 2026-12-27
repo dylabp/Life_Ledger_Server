@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.5.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.5.0 — Check-In redesign: guided Wrap-up + modular sections + Mobile PWA v8.7.0",
+        "highlights": [
+            "Bundles Mobile PWA v8.7.0.",
+            "Daily Check-In (Wrap-up): Basic/Simple get a guided step-by-step flow with autosave and a done screen; Advanced/Analyst get one page with collapsible sections that remember their state",
+            "Check-In sections (mood, energy, sleep, water, steps, weight, shift, reflection) can be switched on/off in Settings or Customize; desktop and mobile now share the same setting; hiding never deletes data",
+            "Check-In no longer repeats Plan content (bills, assignments); compact Quick log and a link to Plan instead; fixed doubled minus on transaction amounts",
+            "Mobile: guided Check-In stepper for Basic/Simple, new Energy field, sections sync with desktop",
+        ],
+    },
+    {
         "version": "6.4.0",
         "date": "2026-12-27",
         "channel": "release",

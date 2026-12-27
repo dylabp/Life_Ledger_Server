@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.6.0";
+  const PWA_VERSION = "8.7.0";
   const LOCAL_SCHEMA_VERSION = 31;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -6396,9 +6396,13 @@
     return hit && hit.value != null && hit.value !== "" ? String(hit.value) : fallback;
   }
 
+  const CI_FIELDS_DEFAULT = "sleep,water,steps,weight,mood,energy,shift,reflection";
   function getCiFieldsSet() {
-    const raw = getCiSetting("checkin_fields", "sleep,water,steps,weight,mood,shift,reflection");
-    return new Set(String(raw).split(",").map((s) => s.trim()).filter(Boolean));
+    // The synced settings row is shared with the desktop app, so both agree; the local pref is only a fallback.
+    const hit = tbl("settings").find((r) => r.key === "checkin_fields");
+    const synced = hit && hit.value != null && String(hit.value).trim() !== "" ? String(hit.value) : "";
+    const raw = synced || readPref("checkin_fields", "") || CI_FIELDS_DEFAULT;
+    return new Set(String(raw).split(",").map((x) => x.trim()).filter((x) => x && x !== "none"));
   }
 
   function exportCheckinIcsAlarms() {
@@ -7495,7 +7499,7 @@
   let _mCiSaveTimer = null;
   function savePartialMobileCheckin(td, patch, opts = {}) {
     const dStr = td || todayISO();
-    const wKeys = ["sleep_hours", "water_oz", "steps", "weight", "mood"];
+    const wKeys = ["sleep_hours", "water_oz", "steps", "weight", "mood", "energy"];
     let touched = false;
     if (wKeys.some((k) => Object.prototype.hasOwnProperty.call(patch, k))) {
       const wTbl = ensureTable("wellness_daily");
@@ -12439,7 +12443,7 @@
         ${chips.length ? `<div class="m-ci-chips">${chips.map(([id, lbl, ok]) => `<button type="button" class="m-ci-jump ${ok ? "done" : ""}" data-ci-jump="${id}">${lbl}</button>`).join("")}</div>` : ""}
       </div>
 
-      ${fields.has("sleep") ? `
+      ${fields.has("sleep") && !(state.mode === "simple" || state.mode === "basic") ? `
         <div class="m-card m-ci-sec" id="ci-sec-sleep" style="border-left:4px solid var(--purple,#a78bfa)">
           <div class="m-card-title">
             <span>🌙 ${isAfternoonOrEve || sched === "evening" ? "Previous Night's Sleep" : "Last Night's Sleep"}</span>
@@ -12582,24 +12586,49 @@
         </div>
       ` : ""}
 
-      <details class="m-card m-ci-details" ${ciDone ? "" : "open"}>
+      ${(() => {
+        const FB = {
+          water: () => (fields.has("water") && isWellnessMetricOn("hydration") ? `<div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(curW.water_oz ?? "")}" placeholder="${getHydrationGoalOz()}" /><div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px">${getHydrationPresets().map((p) => { const u = (p.unit || "oz").toLowerCase() === "ml" ? "ml" : "oz"; const dz = u === "ml" ? Number(p.amount || 0) * 0.033814 : Number(p.amount || 0); return `<button type="button" class="m-chip" style="min-height:28px;font-size:11px" data-m-water-add="${dz.toFixed(2)}" data-m-water-lbl="${esc(p.name)}">${esc(p.icon || "💧")} +${esc(p.name)}</button>`; }).join("")}</div></div>` : ""),
+          steps: () => (fields.has("steps") && isWellnessMetricOn("steps") ? `<div class="m-field"><label>Steps</label><input class="m-input" type="number" name="steps" value="${esc(curW.steps ?? "")}" placeholder="8000" /></div>` : ""),
+          weight: () => (fields.has("weight") && isWellnessMetricOn("weight") ? `<div class="m-field"><label>Weight</label><input class="m-input" type="number" step="0.1" name="weight" value="${esc(curW.weight ?? "")}" placeholder="lbs" /></div>` : ""),
+          mood: () => (fields.has("mood") && isWellnessMetricOn("mood") ? `<div class="m-field"><label>Mood (1–5)</label><input class="m-input" type="number" min="1" max="5" name="mood" value="${esc(curW.mood ?? "")}" placeholder="4" /></div>` : ""),
+          energy: () => (fields.has("energy") && isWellnessMetricOn("mood") ? `<div class="m-field"><label>Energy (1–5)</label><input class="m-input" type="number" min="1" max="5" name="energy" value="${esc(curW.energy ?? "")}" placeholder="3" /></div>` : ""),
+          sleep: () => (fields.has("sleep") && isWellnessMetricOn("sleep") ? `<div class="m-field"><label>${esc(sleepLabel)}</label><input class="m-input" type="number" step="0.1" min="0" max="24" name="sleep_hours" inputmode="decimal" value="${esc(curW.sleep_hours ?? "")}" placeholder="e.g. 7.5" /></div>` : ""),
+          shift: () => (fields.has("shift") ? `<div class="m-field"><label>Actual Shift Hours (optional)</label><input class="m-input" type="number" step="0.25" name="actual_hours" value="${esc(curC.actual_shift_hours ?? "")}" placeholder="Leave blank for scheduled" /></div>` : ""),
+          reflection: () => (fields.has("reflection") ? `<div class="m-field"><label>Reflection / Notes</label><textarea class="m-textarea" name="notes" rows="2" placeholder="How did today go?">${esc(curC.notes || curW.notes || "")}</textarea></div>` : ""),
+          custom: () => (customPrompts.length ? `<div class="m-field"><label>Custom Prompts</label><div style="display:flex;flex-direction:column;gap:4px">${customPrompts.map((p, i) => `<label class="m-toggle-row" style="padding:5px 8px"><input type="checkbox" class="m-row-check" name="ci_custom_${i}" ${curC["custom_" + i] ? "checked" : ""} /><span>${esc(p)}</span></label>`).join("")}</div></div>` : ""),
+        };
+        const submitBtn = `<button type="submit" class="m-btn primary">${ciDone ? "Update Check-In" : "Complete Daily Check-In ✓"}</button>`;
+        const guidedCi = state.mode === "simple" || state.mode === "basic";
+        if (!guidedCi) {
+          return `<details class="m-card m-ci-details" ${ciDone ? "" : "open"}>
         <summary>
           <span>♥ Vitals, Mood &amp; Reflection</span>
           <span class="m-pill ${ciDone ? "green" : "neutral"}" style="font-size:10.5px">${ciDone ? (vitSummary || "Saved ✓") : "Open"}</span>
         </summary>
         <form id="m-ci-tab-form" style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
-          ${customPrompts.length ? `<div class="m-field"><label>Custom Prompts</label><div style="display:flex;flex-direction:column;gap:4px">${customPrompts.map((p, i) => `<label class="m-toggle-row" style="padding:5px 8px"><input type="checkbox" class="m-row-check" name="ci_custom_${i}" ${curC["custom_" + i] ? "checked" : ""} /><span>${esc(p)}</span></label>`).join("")}</div></div>` : ""}
-          ${fields.has("water") && isWellnessMetricOn("hydration") ? `<div class="m-field"><label>Water (oz)</label><input class="m-input" type="number" name="water_oz" value="${esc(curW.water_oz ?? "")}" placeholder="${getHydrationGoalOz()}" /><div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px">${getHydrationPresets().map((p) => { const u = (p.unit || "oz").toLowerCase() === "ml" ? "ml" : "oz"; const dz = u === "ml" ? Number(p.amount || 0) * 0.033814 : Number(p.amount || 0); return `<button type="button" class="m-chip" style="min-height:28px;font-size:11px" data-m-water-add="${dz.toFixed(2)}" data-m-water-lbl="${esc(p.name)}">${esc(p.icon || "💧")} +${esc(p.name)}</button>`; }).join("")}</div></div>` : ""}
-          ${((fields.has("steps") && isWellnessMetricOn("steps")) || (fields.has("weight") && isWellnessMetricOn("weight")) || (fields.has("mood") && isWellnessMetricOn("mood"))) ? `<div class="m-grid-3">
-            ${fields.has("steps") && isWellnessMetricOn("steps") ? `<div class="m-field"><label>Steps</label><input class="m-input" type="number" name="steps" value="${esc(curW.steps ?? "")}" placeholder="8000" /></div>` : ""}
-            ${fields.has("weight") && isWellnessMetricOn("weight") ? `<div class="m-field"><label>Weight</label><input class="m-input" type="number" step="0.1" name="weight" value="${esc(curW.weight ?? "")}" placeholder="lbs" /></div>` : ""}
-            ${fields.has("mood") && isWellnessMetricOn("mood") ? `<div class="m-field"><label>Mood (1–5)</label><input class="m-input" type="number" min="1" max="5" name="mood" value="${esc(curW.mood ?? "")}" placeholder="4" /></div>` : ""}
-          </div>` : ""}
-          ${fields.has("shift") ? `<div class="m-field"><label>Actual Shift Hours (optional)</label><input class="m-input" type="number" step="0.25" name="actual_hours" value="${esc(curC.actual_shift_hours ?? "")}" placeholder="Leave blank for scheduled" /></div>` : ""}
-          ${fields.has("reflection") ? `<div class="m-field"><label>Reflection / Notes</label><textarea class="m-textarea" name="notes" rows="2" placeholder="How did today go?">${esc(curC.notes || curW.notes || "")}</textarea></div>` : ""}
-          <button type="submit" class="m-btn primary">${ciDone ? "Update Check-In" : "Complete Daily Check-In ✓"}</button>
+          ${FB.custom()}${FB.water()}
+          ${(FB.steps() || FB.weight() || FB.mood() || FB.energy()) ? `<div class="m-grid-3">${FB.steps()}${FB.weight()}${FB.mood()}${FB.energy()}</div>` : ""}
+          ${FB.shift()}${FB.reflection()}${submitBtn}
         </form>
-      </details>
+      </details>`;
+        }
+        // Basic / Simple: guided wrap-up, one short group of questions at a time (every field still autosaves on change)
+        const steps = [
+          { t: "How's your day going?", sub: "A quick feel — skip anything you like.", h: FB.mood() + FB.energy() },
+          { t: "Sleep, water & steps", sub: "Whatever you know right now.", h: FB.sleep() + FB.water() + FB.steps() + FB.weight() },
+          { t: "Wrap up", sub: "A note for tomorrow, then you're done.", h: FB.custom() + FB.reflection() + FB.shift(), last: true },
+        ].filter((x) => x.last || x.h.trim());
+        const cur = Math.max(0, Math.min(Number(state.ciStep) || 0, steps.length - 1));
+        if (ciDone && !state.ciEdit) {
+          return `<div class="m-card m-ci-done"><div style="font-size:34px;text-align:center">🎉</div><div class="m-hero-val" style="text-align:center;font-size:20px">You're all wrapped up for today!</div><div class="m-muted" style="text-align:center;margin:4px 0 10px">${esc(vitSummary || "Check-In saved ✓")}</div><button type="button" class="m-btn sm" data-ci-step="edit" style="width:100%">✎ Edit answers</button></div>`;
+        }
+        return `<form id="m-ci-tab-form" class="m-card m-ci-stepper" data-ci-count="${steps.length}">
+          <div class="m-ci-dots">${steps.map((x, i) => `<button type="button" class="m-ci-dot ${i === cur ? "active" : i < cur ? "done" : ""}" data-ci-step="goto" data-ci-i="${i}">${i + 1}</button>`).join("")}<span class="m-muted" style="font-size:11.5px;margin-left:6px">Step <b class="m-ci-stepnum">${cur + 1}</b> of ${steps.length}</span></div>
+          ${steps.map((x, i) => `<div class="m-ci-panel ${i === cur ? "active" : ""}" data-ci-panel="${i}"><div class="m-card-title"><span>${esc(x.t)}</span></div><div class="m-row-sub" style="margin:-4px 0 8px">${esc(x.sub)}</div><div style="display:flex;flex-direction:column;gap:10px">${x.h}${x.last ? submitBtn : ""}</div></div>`).join("")}
+          <div class="m-ci-stepnav"><button type="button" class="m-btn sm" data-ci-step="back" ${cur === 0 ? "disabled" : ""}>‹ Back</button><button type="button" class="m-btn primary sm" data-ci-step="next" ${cur === steps.length - 1 ? "hidden" : ""}>Next ›</button></div>
+        </form>`;
+      })()}
 
       <div class="m-card" style="padding:12px">
         <div class="m-chip-bar" style="padding:0;flex-wrap:wrap">
@@ -19039,7 +19068,7 @@
       const notifPerm = notifSupported ? Notification.permission : "unsupported";
       const fieldOpts = [
         ["sleep", "Sleep (last night)"], ["water", "Water (oz)"], ["steps", "Steps"],
-        ["weight", "Weight"], ["mood", "Mood (1–5)"], ["shift", "Actual Shift Hrs"], ["reflection", "Notes / Reflection"],
+        ["weight", "Weight"], ["mood", "Mood (1–5)"], ["energy", "Energy (1–5)"], ["shift", "Actual Shift Hrs"], ["reflection", "Notes / Reflection"],
       ];
       const fCfgN = getFocusLevelCfg();
       return `${backToSettings}
@@ -26928,6 +26957,22 @@
       }
     });
     document.addEventListener("click", (e) => {
+      const stepBtn = e.target && e.target.closest && e.target.closest("[data-ci-step]");
+      if (stepBtn) {
+        const k = stepBtn.dataset.ciStep;
+        if (k === "edit") { state.ciEdit = true; state.ciStep = 0; render(); return; }
+        const panels = [...document.querySelectorAll(".m-ci-panel")];
+        if (!panels.length) return;
+        const at = Math.max(0, panels.findIndex((p) => p.classList.contains("active")));
+        const to = Math.max(0, Math.min(k === "next" ? at + 1 : k === "back" ? at - 1 : Number(stepBtn.dataset.ciI) || 0, panels.length - 1));
+        state.ciStep = to;
+        panels.forEach((p, i) => p.classList.toggle("active", i === to));
+        document.querySelectorAll(".m-ci-dot").forEach((d, i) => { d.classList.toggle("active", i === to); d.classList.toggle("done", i < to); });
+        const bk = document.querySelector("[data-ci-step=back]"); if (bk) bk.disabled = to === 0;
+        const nx = document.querySelector("[data-ci-step=next]"); if (nx) nx.hidden = to === panels.length - 1;
+        const num = document.querySelector(".m-ci-stepnum"); if (num) num.textContent = String(to + 1);
+        return;
+      }
       if (e.target && e.target.closest && e.target.closest("#btn-ci-sleep-save")) {
         const inp = document.getElementById("m-ci-sleep-quick");
         const stEl = document.getElementById("m-ci-sleep-status");
@@ -26950,6 +26995,7 @@
         if (form.steps && form.steps.value !== "") w.steps = Number(form.steps.value);
         if (form.weight && form.weight.value !== "") w.weight = Number(form.weight.value);
         if (form.mood && form.mood.value !== "") w.mood = Number(form.mood.value);
+        if (form.energy && form.energy.value !== "") w.energy = Number(form.energy.value);
         if (form.notes) w.notes = form.notes.value.trim();
 
         const cTbl = ensureTable("daily_checkins");
@@ -26962,6 +27008,7 @@
           const idx = cb.name.replace("ci_custom_", "");
           c["custom_" + idx] = cb.checked ? 1 : 0;
         });
+        state.ciEdit = false; state.ciStep = 0;
         commitLocalEdit("Daily Check-In saved! 🎉");
         return;
       }
@@ -26972,9 +27019,16 @@
       savePref("checkin_morning_time", form.checkin_morning_time.value || "08:30");
       savePref("checkin_midday_time", form.checkin_midday_time.value || "12:30");
       savePref("checkin_reminder_time", form.checkin_reminder_time.value || "20:00");
-      savePref("checkin_fields", fieldsVal || "sleep,mood,reflection");
+      const fieldsSave = fieldsVal || "none"; // "none" = all sections off (an empty value would mean "use defaults")
+      savePref("checkin_fields", fieldsSave);
+      if (state.snapshot) { // also a synced row so the desktop app and phone show the same sections
+        const stT = ensureTable("settings");
+        const stHit = stT.find((r) => r.key === "checkin_fields");
+        if (stHit) stHit.value = fieldsSave; else stT.push({ key: "checkin_fields", value: fieldsSave });
+      }
       const custEl = document.getElementById("inp-ci-custom");
       if (custEl) savePref("checkin_custom_items", custEl.value.trim());
+      if (state.snapshot) { commitLocalEdit("Check-In settings saved ✓"); return; } // renders + syncs the shared sections row
       toast("Check-In settings saved ✓");
       render();
     });
