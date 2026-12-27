@@ -103,6 +103,8 @@
     if (pwl) pwl.classList.toggle("hidden", name !== "whitelists");
     const pdp = el("panel-dummies");
     if (pdp) pdp.classList.toggle("hidden", name !== "dummies");
+    const psoc = el("panel-social");
+    if (psoc) psoc.classList.toggle("hidden", name !== "social");
     el("panel-admin").classList.toggle("hidden", name !== "admin");
     el("panel-database").classList.toggle("hidden", name !== "database");
     const psec = el("panel-security");
@@ -127,6 +129,8 @@
       loadWhitelists();
     } else if (name === "dummies" && state.me && (_hasP("manage_users") || _hasP("manage_roles"))) {
       loadDummyPlayersAdmin();
+    } else if (name === "social" && state.me && (_hasP("manage_users") || _hasP("manage_roles"))) {
+      loadSocialAdmin();
     } else if (name === "security" && state.me && _hasP("view_security")) {
       loadSecurityPage();
     } else if (name === "changelog") {
@@ -267,10 +271,12 @@
       if (tbwl) tbwl.classList.add("hidden");
       const tbdp = el("tab-btn-dummies");
       if (tbdp) tbdp.classList.add("hidden");
+      const tbsoc = el("tab-btn-social");
+      if (tbsoc) tbsoc.classList.add("hidden");
       el("tab-btn-db").classList.add("hidden");
       const tbs = el("tab-btn-security");
       if (tbs) tbs.classList.add("hidden");
-      if (state.activeTab === "admin" || state.activeTab === "whitelists" || state.activeTab === "dummies" || state.activeTab === "database" || state.activeTab === "security") switchTab("account");
+      if (state.activeTab === "admin" || state.activeTab === "whitelists" || state.activeTab === "dummies" || state.activeTab === "social" || state.activeTab === "database" || state.activeTab === "security") switchTab("account");
       return;
     }
     const meRes = await api("GET", "/sync/v1/me");
@@ -324,6 +330,8 @@
     if (tbwl2) tbwl2.classList.toggle("hidden", !canWl);
     const tbdp2 = el("tab-btn-dummies");
     if (tbdp2) tbdp2.classList.toggle("hidden", !canWl);
+    const tbsoc2 = el("tab-btn-social");
+    if (tbsoc2) tbsoc2.classList.toggle("hidden", !canWl);
     el("tab-btn-db").classList.toggle("hidden", !canDb);
     const tbs2 = el("tab-btn-security");
     if (tbs2) tbs2.classList.toggle("hidden", !canSec);
@@ -838,6 +846,190 @@
     el("dp-new-aliases").value = "";
     showAlert("Placeholder created (or matched existing)!", "secure");
     loadDummyPlayersAdmin();
+  });
+
+  // --- FULL SOCIAL ADMIN CONSOLE ---
+  let _socTagFilter = "all";
+  function _socShortDate(iso) {
+    return iso ? String(iso).slice(0, 16).replace("T", " ") : "Never";
+  }
+  async function loadSocialAdmin() {
+    const utb = el("soc-users-tbody");
+    const ttb = el("soc-tags-tbody");
+    if (!utb || !ttb || !state.token) return;
+    utb.innerHTML = '<tr><td colspan="6" class="muted">Loading social accounts…</td></tr>';
+    ttb.innerHTML = '<tr><td colspan="5" class="muted">Loading shared rounds…</td></tr>';
+    const r = await api("GET", "/sync/v1/admin/social?tag_status=" + encodeURIComponent(_socTagFilter));
+    if (!r.ok) {
+      const em = esc((r.data && r.data.error) || "Failed to load Social Admin.");
+      utb.innerHTML = '<tr><td colspan="6" class="muted">' + em + "</td></tr>";
+      ttb.innerHTML = '<tr><td colspan="5" class="muted">' + em + "</td></tr>";
+      return;
+    }
+    const st = r.data.stats || {};
+    const cfg = r.data.settings || {};
+    const users = Array.isArray(r.data.users) ? r.data.users : [];
+    const tags = Array.isArray(r.data.round_tags) ? r.data.round_tags : [];
+    if (el("soc-kpi-users")) el("soc-kpi-users").textContent = String(st.total_users || 0);
+    if (el("soc-kpi-public")) el("soc-kpi-public").textContent = String(st.public_users || 0);
+    if (el("soc-kpi-data")) el("soc-kpi-data").textContent = String(st.with_data_users || 0);
+    if (el("soc-kpi-empty")) el("soc-kpi-empty").textContent = String(st.empty_users || 0);
+    if (el("soc-kpi-pending")) el("soc-kpi-pending").textContent = String(st.pending_tags || 0);
+    if (el("soc-kpi-unsynced")) el("soc-kpi-unsynced").textContent = String(st.unsynced_approved_tags || 0);
+    if (el("soc-set-enabled")) el("soc-set-enabled").checked = Boolean(cfg.community_enabled);
+    if (el("soc-set-auto-approve")) el("soc-set-auto-approve").checked = Boolean(cfg.community_auto_approve_tags);
+    if (el("soc-set-auto-courses")) el("soc-set-auto-courses").checked = Boolean(cfg.auto_sync_courses);
+
+    document.querySelectorAll("[data-soc-tf]").forEach((b) => {
+      const act = b.dataset.socTf === _socTagFilter;
+      b.classList.toggle("btn-primary", act);
+      b.classList.toggle("btn-ghost", !act);
+    });
+
+    const flags = [
+      ["is_public", "Public", false],
+      ["share_disc_golf", "DG", false],
+      ["share_dg_rounds", "DG Rds", false],
+      ["share_running", "Runs", false],
+      ["share_runs_detail", "Run Dtl", false],
+      ["show_on_leaderboards", "Boards", false],
+      ["allow_round_tags", "Tags", false],
+      ["share_auto_publish", "Auto-Pub", false],
+      ["hide_from_directory", "Hide Dir", true],
+    ];
+    utb.innerHTML = users.length ? users.map((u) => {
+      const dataBadge = u.has_summary
+        ? '<span class="badge badge-green">Has Data</span>'
+        : '<span class="badge badge-amber">No Data Yet</span>';
+      const pubBadge = u.is_public
+        ? '<span class="badge badge-green">Public</span>'
+        : '<span class="badge badge-danger">Private</span>';
+      const visOpts = ["server", "friends", "private"].map((vm) => (
+        '<option value="' + vm + '"' + (u.visibility_mode === vm ? " selected" : "") + ">" + vm + "</option>"
+      )).join("");
+      const pills = flags.map(([k, lbl, isWarn]) => {
+        const on = Boolean(u[k]);
+        const cls = on ? (isWarn ? "soc-chip is-warn" : "soc-chip is-on") : "soc-chip";
+        return '<button type="button" class="' + cls + '" data-soc-tog-uid="' + esc(u.user_id) + '" data-soc-tog-key="' + k + '" data-soc-tog-val="' + (on ? "0" : "1") + '">' + (on ? "✓ " : "") + lbl + "</button>";
+      }).join("");
+      return (
+        "<tr>" +
+        "<td><strong>" + esc(u.avatar_emoji || "👤") + " " + esc(u.display_name || u.username) + '</strong><div class="mono small muted">@' + esc(u.username) + " • " + esc(u.role) + "</div></td>" +
+        "<td>" + pubBadge + " " + dataBadge + '<div class="small muted">Rev #' + esc(u.latest_rev || 0) + " • Sync " + esc(_socShortDate(u.last_sync_at)) + "</div></td>" +
+        '<td class="small"><div>DG: <strong>' + esc(u.dg_rounds_count || 0) + "</strong> rds" + (u.dg_avg_diff != null ? " (Avg " + esc(u.dg_avg_diff) + ")" : "") + "</div><div>Runs: <strong>" + esc(u.run_count || 0) + "</strong> (" + esc(u.run_miles || 0) + ' mi)</div><div class="muted">Pub: ' + esc(_socShortDate(u.profile_updated_at)) + "</div></td>" +
+        '<td><select class="input input-sm soc-vis-sel" data-soc-vis-uid="' + esc(u.user_id) + '">' + visOpts + "</select></td>" +
+        '<td><div class="soc-toggle-grid">' + pills + "</div></td>" +
+        '<td class="right"><div class="soc-actions-cell"><button type="button" class="btn btn-ghost btn-xs" data-soc-enable-all="' + esc(u.user_id) + '">Enable Defaults</button></div></td>' +
+        "</tr>"
+      );
+    }).join("") : '<tr><td colspan="6" class="muted">No approved sync users found.</td></tr>';
+
+    ttb.innerHTML = tags.length ? tags.map((tg) => {
+      const scs = Array.isArray(tg.scores) ? tg.scores : [];
+      const stCls = tg.status === "approved" ? "badge-green" : (tg.status === "declined" ? "badge-danger" : "badge-amber");
+      const stLbl = tg.status === "approved"
+        ? (tg.client_synced_at ? "Approved (Synced)" : (tg.approved_by_admin ? "Admin-Confirmed (Pending Sync)" : "Approved"))
+        : (tg.status === "declined" ? "Declined" : "Pending Approval");
+      return (
+        "<tr>" +
+        "<td><strong>" + esc(tg.course_name) + '</strong><div class="small muted">' + esc(tg.date) + " • " + esc(tg.layout || "Main 18") + " • " + esc(tg.holes_count || 18) + "H (Par " + esc(tg.course_par || 54) + ")</div></td>" +
+        '<td class="small"><strong>@' + esc(tg.from_username || "?") + "</strong> → <strong>@" + esc(tg.to_username || "?") + '</strong><div class="muted">Sent ' + esc(_socShortDate(tg.created_at)) + "</div></td>" +
+        '<td class="center mono">' + esc(scs.length) + "</td>" +
+        '<td><span class="badge ' + stCls + '">' + esc(stLbl) + "</span></td>" +
+        '<td class="right"><div class="soc-actions-cell">' +
+        (tg.status !== "approved" ? '<button type="button" class="btn btn-primary btn-xs" data-soc-tag-act="confirm" data-soc-tag-id="' + esc(tg.id) + '">✓ Confirm</button>' : "") +
+        (tg.status === "pending" ? '<button type="button" class="btn btn-ghost btn-xs" data-soc-tag-act="decline" data-soc-tag-id="' + esc(tg.id) + '">Decline</button>' : "") +
+        '<button type="button" class="btn btn-danger btn-xs" data-soc-tag-del="' + esc(tg.id) + '">Del</button>' +
+        "</div></td></tr>"
+      );
+    }).join("") : '<tr><td colspan="5" class="muted">No shared round tags matching this filter.</td></tr>';
+
+    utb.querySelectorAll("[data-soc-tog-uid]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const uid = btn.dataset.socTogUid;
+        const key = btn.dataset.socTogKey;
+        const val = btn.dataset.socTogVal === "1";
+        const body = {};
+        body[key] = val;
+        const res = await api("POST", "/sync/v1/admin/social/users/" + encodeURIComponent(uid), body);
+        if (!res.ok) return showAlert((res.data && res.data.error) || "Update failed.", "danger");
+        loadSocialAdmin();
+      });
+    });
+    utb.querySelectorAll("[data-soc-vis-uid]").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        const res = await api("POST", "/sync/v1/admin/social/users/" + encodeURIComponent(sel.dataset.socVisUid), { visibility_mode: sel.value });
+        if (!res.ok) return showAlert((res.data && res.data.error) || "Visibility update failed.", "danger");
+        showAlert("Updated member visibility.", "secure");
+        loadSocialAdmin();
+      });
+    });
+    utb.querySelectorAll("[data-soc-enable-all]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const res = await api("POST", "/sync/v1/admin/social/users/" + encodeURIComponent(btn.dataset.socEnableAll), {
+          is_public: true, visibility_mode: "server", hide_from_directory: false,
+          share_disc_golf: true, share_dg_rounds: true, share_running: true, share_runs_detail: true,
+          show_on_leaderboards: true, allow_round_tags: true, share_auto_publish: true,
+        });
+        if (!res.ok) return showAlert((res.data && res.data.error) || "Reset failed.", "danger");
+        showAlert("Social sharing defaults enabled for user!", "secure");
+        loadSocialAdmin();
+      });
+    });
+    ttb.querySelectorAll("[data-soc-tag-act]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const act = btn.dataset.socTagAct;
+        const res = await api("POST", "/sync/v1/admin/social/round-tags/" + encodeURIComponent(btn.dataset.socTagId) + "/" + act, {});
+        if (!res.ok) return showAlert((res.data && res.data.error) || "Action failed.", "danger");
+        showAlert(act === "confirm" ? "Shared round confirmed! Recipient will auto-import on next sync." : "Shared round declined.", "secure");
+        loadSocialAdmin();
+      });
+    });
+    ttb.querySelectorAll("[data-soc-tag-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!window.confirm("Delete this shared round record?")) return;
+        const res = await api("POST", "/sync/v1/admin/social/round-tags/" + encodeURIComponent(btn.dataset.socTagDel) + "/delete", {});
+        if (!res.ok) return showAlert((res.data && res.data.error) || "Delete failed.", "danger");
+        showAlert("Shared round deleted.", "secure");
+        loadSocialAdmin();
+      });
+    });
+  }
+  const _socRef = el("btn-soc-refresh");
+  if (_socRef) _socRef.addEventListener("click", loadSocialAdmin);
+  const _socRep = el("btn-soc-repair-off");
+  if (_socRep) _socRep.addEventListener("click", async () => {
+    const res = await api("POST", "/sync/v1/admin/social/repair-defaults", { only_empty_or_off: true });
+    if (!res.ok) return showAlert((res.data && res.data.error) || "Repair failed.", "danger");
+    showAlert("Repaired " + ((res.data && res.data.updated_count) || 0) + " off/restricted social profile(s).", "secure");
+    loadSocialAdmin();
+  });
+  const _socCall = el("btn-soc-confirm-all");
+  if (_socCall) _socCall.addEventListener("click", async () => {
+    if (!window.confirm("Confirm ALL pending shared rounds without waiting for recipient approval?")) return;
+    const res = await api("POST", "/sync/v1/admin/social/round-tags/confirm-all", {});
+    if (!res.ok) return showAlert((res.data && res.data.error) || "Bulk confirm failed.", "danger");
+    showAlert("Confirmed " + ((res.data && res.data.confirmed_count) || 0) + " pending shared round(s)!", "secure");
+    loadSocialAdmin();
+  });
+  document.querySelectorAll("[data-soc-tf]").forEach((b) => {
+    b.addEventListener("click", () => {
+      _socTagFilter = b.dataset.socTf || "all";
+      loadSocialAdmin();
+    });
+  });
+  const _socForm = el("soc-settings-form");
+  if (_socForm) _socForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const res = await api("POST", "/sync/v1/admin/social/settings", {
+      community_enabled: Boolean(el("soc-set-enabled") && el("soc-set-enabled").checked),
+      community_auto_approve_tags: Boolean(el("soc-set-auto-approve") && el("soc-set-auto-approve").checked),
+      auto_sync_courses: Boolean(el("soc-set-auto-courses") && el("soc-set-auto-courses").checked),
+    });
+    if (!res.ok) return showAlert((res.data && res.data.error) || "Failed to save social settings.", "danger");
+    if (el("soc-settings-msg")) el("soc-settings-msg").textContent = "Saved!";
+    showAlert("Social Admin settings saved.", "secure");
+    loadSocialAdmin();
   });
 
   async function loadAdmin() {
@@ -2130,7 +2322,7 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "6.0.113",
+      serverVersion: h.version || "6.0.114",
       pwaVersion: h.pwa_version || "8.0.0",
       search: state.aboutSearch || "",
     });
@@ -2464,7 +2656,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v6.0.113</strong>
+      <strong>Welcome to LifeLedger Sync Server v6.0.114</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>

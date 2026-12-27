@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LL Server" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6.0.113" />
-  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=6.0.113" />
-  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=6.0.113" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6.0.114" />
+  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=6.0.114" />
+  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=6.0.114" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>LifeLedger Sync Server (E2EE)</title>
   <link rel="stylesheet" href="/styles.css" />
@@ -30,7 +30,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v6.0.113</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v6.0.114</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -60,6 +60,7 @@
       <button type="button" class="tab-btn hidden" data-tab="admin" id="tab-btn-admin">Admin Console</button>
       <button type="button" class="tab-btn hidden" data-tab="whitelists" id="tab-btn-whitelists">Whitelists</button>
       <button type="button" class="tab-btn hidden" data-tab="dummies" id="tab-btn-dummies">Unclaimed Players</button>
+      <button type="button" class="tab-btn hidden" data-tab="social" id="tab-btn-social">Social Admin</button>
       <button type="button" class="tab-btn hidden" data-tab="database" id="tab-btn-db">Database</button>
       <button type="button" class="tab-btn hidden" data-tab="security" id="tab-btn-security">Security</button>
       <button type="button" class="tab-btn" data-tab="setup" id="tab-btn-setup">Connect &amp; Info</button>
@@ -820,6 +821,101 @@
       </div>
     </section>
 
+    <!-- Tab: Full Social Admin Console (Admin / Staff) -->
+    <section id="panel-social" class="panel hidden">
+      <div class="banner banner-info">
+        <span class="banner-icon">🌐</span>
+        <div><strong>Social Admin Console:</strong> Inspect every sync user&rsquo;s social profile status, sharing flags, last sync timestamp, and published round counts — and confirm shared Disc Golf rounds directly (with or without recipient approval). Zero financial or encrypted vault plaintext is ever shown here.</div>
+      </div>
+
+      <div class="soc-kpi-strip mt-16">
+        <div class="kpi"><div class="kpi-label">Approved Users</div><div class="kpi-val" id="soc-kpi-users">0</div></div>
+        <div class="kpi"><div class="kpi-label">Public Profiles</div><div class="kpi-val" id="soc-kpi-public">0</div></div>
+        <div class="kpi"><div class="kpi-label">With Social Data</div><div class="kpi-val" id="soc-kpi-data">0</div></div>
+        <div class="kpi"><div class="kpi-label">Empty Profiles</div><div class="kpi-val" id="soc-kpi-empty">0</div></div>
+        <div class="kpi"><div class="kpi-label">Pending Shared Rounds</div><div class="kpi-val" id="soc-kpi-pending">0</div></div>
+        <div class="kpi"><div class="kpi-label">Admin-Confirmed (Unsynced)</div><div class="kpi-val" id="soc-kpi-unsynced">0</div></div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Global Social Controls</h3>
+            <div class="muted small">Apply server-wide social defaults and auto-confirm shared rounds without waiting for recipient approval</div>
+          </div>
+          <div class="soc-controls-row">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-soc-repair-off">Repair Off Profiles</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-soc-refresh">↻ Refresh</button>
+          </div>
+        </div>
+        <form id="soc-settings-form">
+          <label class="check-row"><input type="checkbox" id="soc-set-enabled" class="check-input" /> Enable <strong>Member Profiles &amp; Social Compare</strong> on this server</label>
+          <label class="check-row"><input type="checkbox" id="soc-set-auto-approve" class="check-input" /> <strong>Auto-confirm shared rounds</strong> immediately (no recipient approval required; clients auto-import on next sync)</label>
+          <label class="check-row"><input type="checkbox" id="soc-set-auto-courses" class="check-input" /> Auto-sync Disc Golf course tees, pins, and pars across all members</label>
+          <div class="soc-controls-row mt-12">
+            <button type="submit" class="btn btn-primary btn-sm">Save Social Settings</button>
+            <span class="muted small" id="soc-settings-msg"></span>
+          </div>
+        </form>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Sync Users Social Accounts</h3>
+            <div class="muted small">Click any pill to toggle a user&rsquo;s sharing flag immediately. &ldquo;No Data&rdquo; means the user&rsquo;s device has not published rounds/runs to the server yet.</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Profile Status</th>
+                <th>Published Data</th>
+                <th>Visibility</th>
+                <th>Sharing Flags (Click to Toggle)</th>
+                <th class="right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="soc-users-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
+            <h3>Shared Rounds Queue &amp; History</h3>
+            <div class="muted small">Confirm pending shared rounds directly without needing recipient approval — their app imports them automatically on next load</div>
+          </div>
+          <div class="soc-controls-row">
+            <div class="soc-filter-bar" id="soc-tag-filters">
+              <button type="button" class="btn btn-primary btn-xs" data-soc-tf="all">All</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-soc-tf="pending">Pending</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-soc-tf="approved">Approved</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-soc-tf="declined">Declined</button>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-soc-confirm-all">✓ Confirm All Pending</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date / Course</th>
+                <th>From → To</th>
+                <th class="center">Scores</th>
+                <th>Status</th>
+                <th class="right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="soc-tags-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <!-- Tab: Database Inspector (Admin Metadata Only) -->
     <section id="panel-database" class="panel hidden">
       <div class="banner banner-secure">
@@ -1281,7 +1377,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v6.0.113</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v6.0.114</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1424,7 +1520,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v6.0.113 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v6.0.114 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

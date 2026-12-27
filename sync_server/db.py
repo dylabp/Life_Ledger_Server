@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.0.113"
+SERVER_VERSION = "6.0.114"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -299,6 +299,8 @@ class SyncStore:
                     status TEXT NOT NULL DEFAULT 'pending',
                     created_at TEXT NOT NULL,
                     responded_at TEXT,
+                    approved_by_admin INTEGER NOT NULL DEFAULT 0,
+                    client_synced_at TEXT,
                     FOREIGN KEY (from_user_id) REFERENCES users(id) ON DELETE CASCADE,
                     FOREIGN KEY (to_user_id) REFERENCES users(id) ON DELETE CASCADE
                 )"""
@@ -732,6 +734,12 @@ class SyncStore:
                          AND share_disc_golf = 0 AND share_running = 0"""
                 )
                 conn.execute("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('comm_v4_fix_old_ddl_defaults', '1')")
+            # Safe migrations for shared_round_tags admin auto-confirm & client sync tracking
+            srt_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(shared_round_tags)").fetchall()}
+            if "approved_by_admin" not in srt_cols:
+                conn.execute("ALTER TABLE shared_round_tags ADD COLUMN approved_by_admin INTEGER NOT NULL DEFAULT 0")
+            if "client_synced_at" not in srt_cols:
+                conn.execute("ALTER TABLE shared_round_tags ADD COLUMN client_synced_at TEXT")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS community_follows (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1712,6 +1720,7 @@ class SyncStore:
                 "max_users": _gi("max_users", 10, 0, 10000),
                 "public_signup_enabled": _gb("public_signup_enabled", False),
                 "community_enabled": _gb("community_enabled", False),
+                "community_auto_approve_tags": _gb("community_auto_approve_tags", False),
                 "auto_import_starter_courses": _gb("auto_import_starter_courses", True),
                 "auto_sync_courses": _gb("auto_sync_courses", True),
                 "audit_log_enabled": _gb("audit_log_enabled", True),
@@ -1802,6 +1811,7 @@ class SyncStore:
             )
         for bk in (
             "community_enabled",
+            "community_auto_approve_tags",
             "auto_import_starter_courses",
             "auto_sync_courses",
             "audit_log_enabled",
@@ -3828,20 +3838,22 @@ class SyncStore:
         # Raise safe cap on scores & shot log and treat duplicate pending invites idempotently with clear status
         dup = conn.execute(
             """SELECT id FROM shared_round_tags
-               WHERE from_user_id = ? AND to_user_id = ? AND lower(course_name) = lower(?) AND date = ? AND status = 'pending'""",
+               WHERE from_user_id = ? AND to_user_id = ? AND lower(course_name) = lower(?) AND date = ? AND status IN ('pending', 'approved')""",
             (int(from_user_id), to_user_id, course_name, date),
         ).fetchone()
         if dup:
-            raise ValueError(f"Already sent to @{target['username']} and awaiting their approval.")
+            raise ValueError(f"Already shared with @{target['username']} for this course and date.")
 
+        auto_confirm = bool(self.get_settings(conn).get("community_auto_approve_tags", False))
+        init_status = "approved" if auto_confirm else "pending"
         ts = now_iso()
         cur = conn.execute(
             """INSERT INTO shared_round_tags (
                 from_user_id, from_username, to_user_id, to_username,
                 course_name, layout, date, holes_count, course_par, hole_pars,
                 active_pins_json, weather, wind, notes, scores_json, shot_log_json,
-                status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)""",
+                status, created_at, responded_at, approved_by_admin
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 int(from_user_id), str(from_username or "")[:64],
                 to_user_id, str(target["username"] or "")[:64],
@@ -3852,11 +3864,31 @@ class SyncStore:
                 str(payload.get("notes") or "").strip()[:500],
                 json.dumps(clean_scores)[:24000],
                 sl_str,
+                init_status,
                 ts,
+                ts if auto_confirm else None,
+                1 if auto_confirm else 0,
             ),
         )
         row = conn.execute("SELECT * FROM shared_round_tags WHERE id = ?", (int(cur.lastrowid),)).fetchone()
         return self._hydrate_round_tag(row)
+
+    def list_approved_unsynced_round_tags(self, conn: sqlite3.Connection, to_user_id: int) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """SELECT * FROM shared_round_tags
+               WHERE to_user_id = ? AND status = 'approved' AND approved_by_admin = 1
+                 AND COALESCE(client_synced_at, '') = ''
+               ORDER BY created_at DESC LIMIT 50""",
+            (int(to_user_id),),
+        ).fetchall()
+        return [self._hydrate_round_tag(r) for r in rows]
+
+    def mark_round_tag_synced(self, conn: sqlite3.Connection, tag_id: int, to_user_id: int) -> bool:
+        cur = conn.execute(
+            "UPDATE shared_round_tags SET client_synced_at = ? WHERE id = ? AND to_user_id = ?",
+            (now_iso(), int(tag_id), int(to_user_id)),
+        )
+        return cur.rowcount > 0
 
     def list_pending_round_tags(self, conn: sqlite3.Connection, to_user_id: int) -> list[dict[str, Any]]:
         rows = conn.execute(
@@ -4988,4 +5020,274 @@ class SyncStore:
             return False
         conn.execute("DELETE FROM dummy_players WHERE id = ?", (int(dummy_id),))
         self.log_event(conn, "admin_dummy_deleted", actor_id, None, f"dummy={dummy_id} ({row['display_name']})")
+        return True
+
+    # ------------------------------------------------------------------
+    # Full Social Admin Panel Helpers (Staff / Admin Metadata + Round Confirmation)
+    # ------------------------------------------------------------------
+    def admin_list_social_overview(self, conn: sqlite3.Connection, tag_status: str = "all") -> dict[str, Any]:
+        # Make sure every approved account has a profile row with explicit social-ON defaults
+        conn.execute(
+            """INSERT OR IGNORE INTO community_profiles (
+                   user_id, display_name, is_public, visibility_mode,
+                   share_disc_golf, share_dg_rounds, share_running, share_runs_detail,
+                   show_on_leaderboards, allow_round_tags, share_auto_publish, updated_at
+               )
+               SELECT id, username, 1, 'server', 1, 1, 1, 1, 1, 1, 1, ?
+               FROM users WHERE status = 'approved'""",
+            (now_iso(),),
+        )
+        scfg = self.get_settings(conn)
+        urows = conn.execute(
+            """SELECT u.id AS user_id, u.username, u.role, u.status, u.created_at,
+                      cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio, cp.visibility_mode,
+                      cp.share_disc_golf, cp.share_dg_rounds, cp.share_dg_bag, cp.share_dg_extras,
+                      cp.share_dg_round_players, cp.share_dg_courses,
+                      cp.share_running, cp.share_runs_detail, cp.share_running_shoes,
+                      cp.share_prs, cp.share_wellness, cp.share_goals_habits,
+                      cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
+                      cp.allow_round_tags, cp.share_auto_publish,
+                      COALESCE(cp.summary_json, '{}') AS summary_json,
+                      COALESCE(cp.updated_at, '') AS profile_updated_at,
+                      (SELECT MAX(sb.created_at) FROM sync_blobs sb WHERE sb.user_id = u.id) AS last_sync_at,
+                      (SELECT MAX(sb.rev) FROM sync_blobs sb WHERE sb.user_id = u.id) AS latest_rev,
+                      (SELECT COUNT(*) FROM community_follows cf WHERE cf.followee_id = u.id AND cf.status = 'accepted') AS followers_count,
+                      (SELECT COUNT(*) FROM community_follows cf WHERE cf.follower_id = u.id AND cf.status = 'accepted') AS following_count,
+                      (SELECT COUNT(*) FROM shared_round_tags st WHERE st.to_user_id = u.id AND st.status = 'pending') AS pending_in_tags,
+                      (SELECT COUNT(*) FROM shared_round_tags st WHERE st.from_user_id = u.id) AS sent_tags
+               FROM users u
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE u.status = 'approved'
+               ORDER BY LOWER(u.username) ASC"""
+        ).fetchall()
+        users_out: list[dict[str, Any]] = []
+        pub_cnt = with_data_cnt = empty_cnt = dg_cnt = run_cnt = 0
+        for r in urows:
+            rd = dict(r)
+            try:
+                sm = json.loads(rd.get("summary_json") or "{}")
+                if not isinstance(sm, dict):
+                    sm = {}
+            except Exception:
+                sm = {}
+            dg = sm.get("disc_golf") if isinstance(sm.get("disc_golf"), dict) else {}
+            rn = sm.get("running") if isinstance(sm.get("running"), dict) else {}
+            dg_rds = int(dg.get("rounds_count") or 0)
+            rn_cnt = int(rn.get("runs_count") or 0)
+            has_sum = bool(sm) and (dg_rds > 0 or rn_cnt > 0 or bool(dg.get("recent_rounds")) or bool(rn.get("recent_runs")) or float(rn.get("total_miles") or 0) > 0)
+            is_pub = bool(rd.get("is_public"))
+            sh_dg = bool(rd.get("share_disc_golf"))
+            sh_rn = bool(rd.get("share_running"))
+            if is_pub:
+                pub_cnt += 1
+            if has_sum:
+                with_data_cnt += 1
+            else:
+                empty_cnt += 1
+            if sh_dg:
+                dg_cnt += 1
+            if sh_rn:
+                run_cnt += 1
+            users_out.append({
+                "user_id": int(rd["user_id"]),
+                "username": str(rd.get("username") or ""),
+                "role": str(rd.get("role") or "user"),
+                "display_name": str(rd.get("display_name") or rd.get("username") or ""),
+                "avatar_emoji": str(rd.get("avatar_emoji") or "👤"),
+                "is_public": is_pub,
+                "visibility_mode": str(rd.get("visibility_mode") or "server"),
+                "share_disc_golf": sh_dg,
+                "share_dg_rounds": bool(rd.get("share_dg_rounds")),
+                "share_dg_bag": bool(rd.get("share_dg_bag")),
+                "share_dg_extras": bool(rd.get("share_dg_extras")),
+                "share_dg_round_players": bool(rd.get("share_dg_round_players")),
+                "share_dg_courses": bool(rd.get("share_dg_courses")),
+                "share_running": sh_rn,
+                "share_runs_detail": bool(rd.get("share_runs_detail")),
+                "share_running_shoes": bool(rd.get("share_running_shoes")),
+                "share_prs": bool(rd.get("share_prs")),
+                "share_wellness": bool(rd.get("share_wellness")),
+                "share_goals_habits": bool(rd.get("share_goals_habits")),
+                "show_on_leaderboards": bool(rd.get("show_on_leaderboards")),
+                "allow_follows": bool(rd.get("allow_follows")),
+                "hide_from_directory": bool(rd.get("hide_from_directory")),
+                "allow_round_tags": bool(rd.get("allow_round_tags")),
+                "share_auto_publish": bool(rd.get("share_auto_publish")),
+                "profile_updated_at": str(rd.get("profile_updated_at") or ""),
+                "last_sync_at": str(rd.get("last_sync_at") or ""),
+                "latest_rev": int(rd.get("latest_rev") or 0),
+                "has_summary": has_sum,
+                "dg_rounds_count": dg_rds,
+                "dg_best_diff": dg.get("best_diff"),
+                "dg_avg_diff": dg.get("avg_diff"),
+                "dg_aces": int(dg.get("aces") or 0),
+                "run_count": rn_cnt,
+                "run_miles": float(rn.get("total_miles") or 0),
+                "followers_count": int(rd.get("followers_count") or 0),
+                "following_count": int(rd.get("following_count") or 0),
+                "pending_in_tags": int(rd.get("pending_in_tags") or 0),
+                "sent_tags": int(rd.get("sent_tags") or 0),
+            })
+
+        tf = str(tag_status or "all").strip().lower()
+        if tf in ("pending", "approved", "declined"):
+            trows = conn.execute(
+                "SELECT * FROM shared_round_tags WHERE status = ? ORDER BY created_at DESC LIMIT 120",
+                (tf,),
+            ).fetchall()
+        else:
+            trows = conn.execute(
+                "SELECT * FROM shared_round_tags ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 120"
+            ).fetchall()
+        tags_out = []
+        for tr in trows:
+            ht = self._hydrate_round_tag(tr)
+            if ht:
+                ht["approved_by_admin"] = bool(tr["approved_by_admin"]) if "approved_by_admin" in tr.keys() else False
+                ht["client_synced_at"] = str(tr["client_synced_at"] or "") if "client_synced_at" in tr.keys() else ""
+                tags_out.append(ht)
+
+        cnt_rows = conn.execute(
+            "SELECT status, COUNT(*) AS cnt, SUM(CASE WHEN status = 'approved' AND approved_by_admin = 1 AND COALESCE(client_synced_at, '') = '' THEN 1 ELSE 0 END) AS unsynced FROM shared_round_tags GROUP BY status"
+        ).fetchall()
+        tag_counts = {"pending": 0, "approved": 0, "declined": 0, "unsynced_approved": 0}
+        for cr in cnt_rows:
+            st = str(cr["status"] or "")
+            if st in tag_counts:
+                tag_counts[st] = int(cr["cnt"] or 0)
+            tag_counts["unsynced_approved"] += int(cr["unsynced"] or 0)
+
+        return {
+            "settings": {
+                "community_enabled": bool(scfg.get("community_enabled", False)),
+                "community_auto_approve_tags": bool(scfg.get("community_auto_approve_tags", False)),
+                "auto_sync_courses": bool(scfg.get("auto_sync_courses", True)),
+                "auto_import_starter_courses": bool(scfg.get("auto_import_starter_courses", True)),
+            },
+            "stats": {
+                "total_users": len(users_out),
+                "public_users": pub_cnt,
+                "with_data_users": with_data_cnt,
+                "empty_users": empty_cnt,
+                "dg_sharing_users": dg_cnt,
+                "run_sharing_users": run_cnt,
+                "pending_tags": tag_counts["pending"],
+                "approved_tags": tag_counts["approved"],
+                "declined_tags": tag_counts["declined"],
+                "unsynced_approved_tags": tag_counts["unsynced_approved"],
+            },
+            "users": users_out,
+            "round_tags": tags_out,
+        }
+
+    def admin_update_user_social_profile(self, conn: sqlite3.Connection, target_user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        u = conn.execute("SELECT id, username FROM users WHERE id = ?", (int(target_user_id),)).fetchone()
+        if not u:
+            raise ValueError("User not found.")
+        cur = self.get_community_profile(conn, int(target_user_id))
+        merged = dict(cur)
+        allowed_bools = (
+            "is_public", "share_disc_golf", "share_dg_rounds", "share_dg_bag", "share_dg_extras",
+            "share_dg_round_players", "share_dg_courses", "share_running", "share_runs_detail",
+            "share_running_shoes", "share_prs", "share_wellness", "share_goals_habits",
+            "show_on_leaderboards", "allow_follows", "hide_from_directory", "allow_round_tags",
+            "share_auto_publish",
+        )
+        for bk in allowed_bools:
+            if bk in payload:
+                merged[bk] = bool(payload[bk] in (True, 1, "1", "true", "on"))
+        if "visibility_mode" in payload:
+            vm = str(payload["visibility_mode"] or "server").strip().lower()
+            if vm in ("server", "friends", "private"):
+                merged["visibility_mode"] = vm
+                if vm == "private":
+                    merged["is_public"] = False
+                elif vm in ("server", "friends") and "is_public" not in payload:
+                    merged["is_public"] = True
+        if "display_name" in payload:
+            merged["display_name"] = str(payload["display_name"] or u["username"] or "").strip()[:64]
+        if "avatar_emoji" in payload:
+            merged["avatar_emoji"] = str(payload["avatar_emoji"] or "👤").strip()[:8]
+        # Preserve existing summary_json untouched
+        existing_row = conn.execute("SELECT summary_json FROM community_profiles WHERE user_id = ?", (int(target_user_id),)).fetchone()
+        if existing_row and existing_row["summary_json"]:
+            try:
+                merged["summary"] = json.loads(existing_row["summary_json"] or "{}")
+            except Exception:
+                pass
+        return self.upsert_community_profile(conn, int(target_user_id), merged)
+
+    def admin_reset_social_defaults(self, conn: sqlite3.Connection, only_empty_or_off: bool = True) -> int:
+        ts = now_iso()
+        conn.execute(
+            """INSERT OR IGNORE INTO community_profiles (
+                   user_id, display_name, is_public, visibility_mode,
+                   share_disc_golf, share_dg_rounds, share_running, share_runs_detail,
+                   show_on_leaderboards, allow_round_tags, share_auto_publish, updated_at
+               )
+               SELECT id, username, 1, 'server', 1, 1, 1, 1, 1, 1, 1, ?
+               FROM users WHERE status = 'approved'""",
+            (ts,),
+        )
+        if only_empty_or_off:
+            cur = conn.execute(
+                """UPDATE community_profiles
+                   SET is_public = 1, visibility_mode = 'server', hide_from_directory = 0,
+                       share_disc_golf = 1, share_dg_rounds = 1, share_running = 1, share_runs_detail = 1,
+                       show_on_leaderboards = 1, allow_round_tags = 1, share_auto_publish = 1, updated_at = ?
+                   WHERE user_id IN (SELECT id FROM users WHERE status = 'approved')
+                     AND (is_public = 0 OR visibility_mode != 'server' OR hide_from_directory = 1
+                          OR share_disc_golf = 0 OR share_dg_rounds = 0 OR share_running = 0
+                          OR share_runs_detail = 0 OR allow_round_tags = 0 OR share_auto_publish = 0)""",
+                (ts,),
+            )
+            return int(cur.rowcount or 0)
+        cur = conn.execute(
+            """UPDATE community_profiles
+               SET is_public = 1, visibility_mode = 'server', hide_from_directory = 0,
+                   share_disc_golf = 1, share_dg_rounds = 1, share_running = 1, share_runs_detail = 1,
+                   show_on_leaderboards = 1, allow_round_tags = 1, share_auto_publish = 1, updated_at = ?
+               WHERE user_id IN (SELECT id FROM users WHERE status = 'approved')""",
+            (ts,),
+        )
+        return int(cur.rowcount or 0)
+
+    def admin_respond_shared_round_tag(self, conn: sqlite3.Connection, tag_id: int, action: str, actor_id: int | None = None) -> dict[str, Any] | None:
+        act = str(action or "").strip().lower()
+        if act not in ("confirm", "approve", "decline"):
+            raise ValueError("Action must be 'confirm' or 'decline'.")
+        row = conn.execute("SELECT * FROM shared_round_tags WHERE id = ?", (int(tag_id),)).fetchone()
+        if not row:
+            return None
+        new_status = "approved" if act in ("confirm", "approve") else "declined"
+        ts = now_iso()
+        conn.execute(
+            "UPDATE shared_round_tags SET status = ?, responded_at = ?, approved_by_admin = ? WHERE id = ?",
+            (new_status, ts, 1 if new_status == "approved" else 0, int(tag_id)),
+        )
+        updated = conn.execute("SELECT * FROM shared_round_tags WHERE id = ?", (int(tag_id),)).fetchone()
+        self.log_event(conn, f"admin_round_tag_{new_status}", actor_id, int(row["to_user_id"]), f"tag#{tag_id} {row['course_name']} ({row['date']})")
+        ht = self._hydrate_round_tag(updated)
+        if ht:
+            ht["approved_by_admin"] = bool(updated["approved_by_admin"])
+            ht["client_synced_at"] = str(updated["client_synced_at"] or "")
+        return ht
+
+    def admin_confirm_all_pending_round_tags(self, conn: sqlite3.Connection, actor_id: int | None = None) -> int:
+        ts = now_iso()
+        cur = conn.execute(
+            "UPDATE shared_round_tags SET status = 'approved', responded_at = ?, approved_by_admin = 1 WHERE status = 'pending'",
+            (ts,),
+        )
+        cnt = int(cur.rowcount or 0)
+        if cnt:
+            self.log_event(conn, "admin_round_tags_confirm_all", actor_id, None, f"confirmed={cnt}")
+        return cnt
+
+    def admin_delete_shared_round_tag(self, conn: sqlite3.Connection, tag_id: int, actor_id: int | None = None) -> bool:
+        row = conn.execute("SELECT id, course_name, date FROM shared_round_tags WHERE id = ?", (int(tag_id),)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM shared_round_tags WHERE id = ?", (int(tag_id),))
+        self.log_event(conn, "admin_round_tag_deleted", actor_id, None, f"tag#{tag_id} {row['course_name']} ({row['date']})")
         return True

@@ -1517,6 +1517,7 @@ def make_handler(
                     self._send_json({
                         "enabled": True,
                         "tags": store.list_pending_round_tags(conn, int(sess["user_id"])),
+                        "auto_approved": store.list_approved_unsynced_round_tags(conn, int(sess["user_id"])),
                     })
                     return
 
@@ -1602,6 +1603,15 @@ def make_handler(
                         "dummy_players": store.list_dummy_players(conn, include_claimed=True, include_admin=True),
                         "users": [dict(r) for r in urows],
                     })
+                    return
+
+                if path == "/sync/v1/admin/social":
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    qs = parse_qs(parsed.query)
+                    tag_st = (qs.get("tag_status", ["all"])[0] if isinstance(qs.get("tag_status"), list) else str(qs.get("tag_status") or "all")).strip().lower()
+                    self._send_json(store.admin_list_social_overview(conn, tag_status=tag_st))
                     return
 
                 m_comm = re.fullmatch(r"/sync/v1/community/members/(-?\d+)", path)
@@ -4093,6 +4103,90 @@ def make_handler(
                         self._send_error("Placeholder player not found.", 404)
                         return
                     self._send_json({"ok": True})
+                    return
+
+                # --- FULL SOCIAL ADMIN ENDPOINTS ---
+                if path == "/sync/v1/admin/social/settings":
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    allowed_keys = ("community_enabled", "community_auto_approve_tags", "auto_sync_courses", "auto_import_starter_courses")
+                    upd = {k: body[k] for k in allowed_keys if isinstance(body, dict) and k in body}
+                    cfg_new = store.update_settings(conn, upd)
+                    store.log_event(conn, "admin_social_settings_updated", int(adm["user_id"]), None, json.dumps(upd))
+                    self._send_json({
+                        "ok": True,
+                        "settings": {k: cfg_new.get(k) for k in allowed_keys},
+                    })
+                    return
+
+                if path == "/sync/v1/admin/social/repair-defaults":
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    only_off = bool((body or {}).get("only_empty_or_off", True))
+                    updated_cnt = store.admin_reset_social_defaults(conn, only_empty_or_off=only_off)
+                    store.log_event(conn, "admin_social_repair_defaults", int(adm["user_id"]), None, f"updated={updated_cnt}")
+                    self._send_json({"ok": True, "updated_count": updated_cnt})
+                    return
+
+                m_adm_soc_u = re.fullmatch(r"/sync/v1/admin/social/users/(\d+)", path)
+                if m_adm_soc_u:
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    try:
+                        prof_upd = store.admin_update_user_social_profile(conn, int(m_adm_soc_u.group(1)), body or {})
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    store.log_event(conn, "admin_social_profile_updated", int(adm["user_id"]), int(m_adm_soc_u.group(1)), json.dumps(list((body or {}).keys())))
+                    self._send_json({"ok": True, "profile": prof_upd})
+                    return
+
+                if path == "/sync/v1/admin/social/round-tags/confirm-all":
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    cnt_c = store.admin_confirm_all_pending_round_tags(conn, int(adm["user_id"]))
+                    self._send_json({"ok": True, "confirmed_count": cnt_c})
+                    return
+
+                m_adm_srt_act = re.fullmatch(r"/sync/v1/admin/social/round-tags/(\d+)/(confirm|approve|decline)", path)
+                if m_adm_srt_act:
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    try:
+                        res_t = store.admin_respond_shared_round_tag(conn, int(m_adm_srt_act.group(1)), m_adm_srt_act.group(2), int(adm["user_id"]))
+                    except (ValueError, TypeError) as exc:
+                        self._send_error(str(exc), 400)
+                        return
+                    if not res_t:
+                        self._send_error("Shared round tag not found.", 404)
+                        return
+                    self._send_json({"ok": True, "tag": res_t})
+                    return
+
+                m_adm_srt_del = re.fullmatch(r"/sync/v1/admin/social/round-tags/(\d+)/delete", path)
+                if m_adm_srt_del:
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    if not store.admin_delete_shared_round_tag(conn, int(m_adm_srt_del.group(1)), int(adm["user_id"])):
+                        self._send_error("Shared round tag not found.", 404)
+                        return
+                    self._send_json({"ok": True})
+                    return
+
+                m_rsyn = re.fullmatch(r"/sync/v1/community/rounds/(\d+)/mark-synced", path)
+                if m_rsyn:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    ok_s = store.mark_round_tag_synced(conn, int(m_rsyn.group(1)), int(sess["user_id"]))
+                    self._send_json({"ok": ok_s})
+                    return
                     return
 
                 # --- MASTER-WHITELISTED SHARED HUNTER CRASH OUT SYNC (POST) ---

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.111";
+  const PWA_VERSION = "8.2.112";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -15355,7 +15355,7 @@
   }
 
   // Hoisted module-scope helper for single, bulk, and opt-in auto-approve of incoming social round/match tags
-  async function _approveMobilePendingTags(tagList, fromAuto = false) {
+  async function _approveMobilePendingTags(tagList, fromAuto = false, isAdminConfirmed = false) {
     if (state._mAutoApproveRunning || !state.snapshot || !Array.isArray(tagList) || !tagList.length) return;
     state._mAutoApproveRunning = true;
     let ok = 0;
@@ -15392,13 +15392,17 @@
               fly_bogeys: Number(sc.fly_bogeys || 0), ob_strokes: Number(sc.ob_strokes || 0), notes: sc.notes || "", is_demo: 0,
             });
           });
-          await api(`/sync/v1/community/rounds/${tid}/respond`, { method: "POST", body: JSON.stringify({ action: "approve" }) });
+          if (isAdminConfirmed) {
+            await api(`/sync/v1/community/rounds/${tid}/mark-synced`, { method: "POST", body: JSON.stringify({}) });
+          } else {
+            await api(`/sync/v1/community/rounds/${tid}/respond`, { method: "POST", body: JSON.stringify({ action: "approve" }) });
+          }
           ok++;
         } catch {}
       }
       if (ok > 0) {
         state.mCommunity = null;
-        await commitLocalEdit(fromAuto ? `⚡ Auto-approved ${ok} incoming match${ok === 1 ? "" : "es"}!` : `✓ Approved & synced ${ok} incoming match${ok === 1 ? "" : "es"}!`);
+        await commitLocalEdit(isAdminConfirmed ? `✓ Synced ${ok} confirmed shared round${ok === 1 ? "" : "s"}!` : (fromAuto ? `⚡ Auto-approved ${ok} incoming match${ok === 1 ? "" : "es"}!` : `✓ Approved & synced ${ok} incoming match${ok === 1 ? "" : "es"}!`));
       }
     } finally {
       state._mAutoApproveRunning = false;
@@ -15543,7 +15547,7 @@
       state._mCommLoading = true;
       api("/sync/v1/community/status").then(async (sr) => {
         const en = Boolean(sr && sr.enabled);
-        let members = [], dummyPlayers = [], pendingRounds = [], sentRounds = [];
+        let members = [], dummyPlayers = [], pendingRounds = [], autoApprovedRounds = [], sentRounds = [];
         if (en) {
           const [mr, pr, srr] = await Promise.all([
             api("/sync/v1/community/members").catch(() => null),
@@ -15553,6 +15557,7 @@
           members = (mr && mr.members) || [];
           dummyPlayers = (mr && mr.dummy_players) || [];
           pendingRounds = (pr && pr.tags) || [];
+          autoApprovedRounds = (pr && pr.auto_approved) || [];
           sentRounds = (srr && srr.tags) || [];
         }
         state.mCommunity = { enabled: en, my_profile: (sr && sr.my_profile) || {}, members, dummyPlayers, pendingRounds, sentRounds };
@@ -15572,7 +15577,9 @@
             setTimeout(() => scheduleMobileAutoPublishSocial(false), 350);
           }
         }
-        if (readPref("social_auto_approve_matches", "0") === "1" && pendingRounds.length && !state._mAutoApproveRunning) {
+        if (autoApprovedRounds.length && !state._mAutoApproveRunning) {
+          setTimeout(() => _approveMobilePendingTags(autoApprovedRounds, true, true), 60);
+        } else if (readPref("social_auto_approve_matches", "0") === "1" && pendingRounds.length && !state._mAutoApproveRunning) {
           setTimeout(() => _approveMobilePendingTags(pendingRounds, true), 100);
         }
       }).catch((err) => {

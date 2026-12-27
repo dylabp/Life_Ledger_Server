@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.114",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.114 — Full Social Admin Console & Shared Round Auto-Confirm",
+        "highlights": [
+            "New Social Admin Tab on Server Admin Console: See every approved sync user's social profile status (Public/Private, Has Data vs No Data Yet), latest sync revision and timestamp, published Disc Golf and Running counts, visibility dropdown, and clickable per-user sharing toggles with one-click Enable Defaults and Repair Off Profiles.",
+            "Shared Rounds Queue & Auto-Confirm Controls: Added server-wide Auto-confirm shared rounds setting (no recipient approval needed), plus a full Shared Rounds Queue to filter, force-confirm individually, Confirm All Pending, decline, or delete shared round tags.",
+            "Automatic Sync Tracking for Confirmed Rounds: Added client sync tracking so recipient Desktop and Mobile apps automatically import admin-confirmed and auto-confirmed shared rounds on next load without duplicating them.",
+            "Bundled Mobile PWA v8.2.112 paired with Desktop v8.2.112.",
+        ],
+    },
+    {
         "version": "6.0.113",
         "date": "2026-12-26",
         "channel": "release",
