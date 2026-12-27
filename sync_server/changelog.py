@@ -4,6 +4,15 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.0.124",
+        "date": "2026-12-26",
+        "channel": "release",
+        "title": "Release v6.0.124 — Bundle Mobile PWA v8.2.124 (Touch Targets & Quick Add)",
+        "highlights": [
+            "Bundled Mobile PWA v8.2.124: thumb-sized buttons and checkboxes, wrapped medication names, and a two-column Quick Add menu. No data or sync changes.",
+        ],
+    },
+    {
         "version": "6.0.123",
         "date": "2026-12-26",
         "channel": "release",

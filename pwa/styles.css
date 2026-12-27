@@ -4405,3 +4405,24 @@ body:has(.m-header .m-hdr-back) .m-sub-back { display: none; }
 .dg-hub-nav { display: flex; flex-direction: column; gap: 10px; margin-bottom: 4px; }
 .dg-hub-actions { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 8px; }
 .dg-hub-actions .m-btn { min-height: 44px; padding: 8px 6px; white-space: nowrap; justify-content: center; }
+
+/* ===== v8.3 batch 5: tap-size floor for touch screens, readable med names ===== */
+/* Inline sizes on many small buttons (26-30px) are too small for a thumb. Floor them on touch devices,
+   except when the user chose the ultra-compact density on purpose. */
+@media (hover: none), (pointer: coarse) {
+  html:not([data-density="ultra"]) .m-btn.sm { min-height: 38px !important; padding-top: 6px !important; padding-bottom: 6px !important; }
+  html:not([data-density="ultra"]) .m-btn.sm:not(.m-hdr-back) { padding-left: 11px !important; padding-right: 11px !important; }
+  html:not([data-density="ultra"]) .m-chip { min-height: 36px; }
+}
+/* Medication names wrap instead of being cut off by the Dose / Hist / Edit buttons */
+.m-med-head .m-row-title { white-space: normal; overflow: visible; }
+.m-med-head { gap: 8px; }
+@media (hover: none), (pointer: coarse) {
+  html:not([data-density="ultra"]) .m-row-check { width: 28px; height: 28px; min-width: 28px; min-height: 28px; border-radius: 8px; background-size: 17px 17px; }
+}
+
+/* Quick Add: two-column tiles, no overlapping scrollbar */
+.m-qa-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; max-height: 60dvh; overflow-y: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.m-qa-grid::-webkit-scrollbar { display: none; }
+.m-qa-btn { justify-content: center; text-align: center; white-space: normal; line-height: 1.2; min-height: 58px; padding: 10px 8px; font-size: 13.5px; }
+.m-qa-btn:last-child:nth-child(odd) { grid-column: 1 / -1; }

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "8.2.123";
+  const PWA_VERSION = "8.2.124";
   const LOCAL_SCHEMA_VERSION = 31;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -4532,8 +4532,8 @@
     openSheet(`
       <h3>+ Quick Add</h3>
       <div class="m-muted" style="font-size:11.5px;margin-bottom:6px">Showing only enabled modules. Add more anytime in <strong>More → Show / Hide Tabs</strong>.</div>
-      <div style="display:flex;flex-direction:column;gap:7px;max-height:58dvh;overflow-y:auto">
-        ${opts.map(([k, lbl]) => `<button type="button" class="m-btn" style="justify-content:flex-start" data-qa="${k}">${lbl}</button>`).join("")}
+      <div class="m-qa-grid">
+        ${opts.map(([k, lbl]) => `<button type="button" class="m-btn m-qa-btn" data-qa="${k}">${lbl}</button>`).join("")}
       </div>
       <button type="button" class="m-btn sm" id="qa-cancel">Cancel</button>
     `);
