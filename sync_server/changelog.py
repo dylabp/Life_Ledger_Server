@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "6.7.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v6.7.0 — Social round popup shows full round data + Mobile PWA v8.9.0",
+        "highlights": [
+            "Bundles Mobile PWA v8.9.0.",
+            "Clicking a Disc Golf round in the Social feed (yours or a friend's, desktop and mobile) now shows the whole round: course info with layout, weather, wind and format, a per-player breakdown (score, +/-, aces, birdies, pars, bogeys, doubles, OB), the scorecard with Out/In and +/-, round highlights, a score breakdown, a score-to-par line, and shot analytics by disc",
+            "Your own rounds in the feed get an Open full round button (desktop) that opens the complete local round with notes and analytics",
+            "Sync server: shared round detail now also carries weather, wind, format and per-player OB (older clients and servers still work; private round notes are never shared)",
+        ],
+    },
+    {
         "version": "6.6.0",
         "date": "2026-12-27",
         "channel": "release",

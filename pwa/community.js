@@ -485,6 +485,7 @@
         is_me: i === 0,
         hole_scores: _csvInts(sc.hole_scores).slice(0, 36),
         total: Number(sc.total_score || 0) || 0,
+        ob: Math.max(0, Math.min(99, Number(sc.ob_strokes || 0) || 0)),
       })).filter((x) => x.hole_scores.some((n) => n > 0) || x.total > 0);
       const rawShots = _jsonOf(rd.shot_log_json, []);
       const shots = (Array.isArray(rawShots) ? rawShots : [])
@@ -520,6 +521,7 @@
         shots,
         pins,
         unit: String((course && course.distance_unit) || rd.distance_unit || "ft").toLowerCase() === "m" ? "m" : "ft",
+        info: { weather: String(rd.weather || "").slice(0, 40), wind: String(rd.wind || "").slice(0, 40), format: String(rd.round_format || "").slice(0, 24), partial: !!Number(rd.is_partial || 0) },
       };
     };
 
@@ -1044,6 +1046,40 @@
     if ((d.shots || []).some((sh) => sh && sh.lat != null && sh.lng != null)) return true;
     return Object.values(d.pins || {}).some((h) => h && (h.tee_lat != null || Object.keys(h.pins || {}).length));
   }
+  // ---- Derived round stats (all computed from the shared per-hole scores + pars; nothing extra is uploaded) ----
+  function _srdDerive(hs, pars) {
+    const par = (i) => pars[i] || 3;
+    const o = { n: 0, total: 0, parSum: 0, ace: 0, eagle: 0, birdie: 0, par: 0, bogey: 0, dbl: 0, streak: 0, bbOpp: 0, bbHit: 0, p3: [], p4: [], hard: null, easy: null, cum: [], front: null, back: null };
+    let run = 0, cur = 0, prevOver = false, f = 0, fN = 0, b = 0, bN = 0;
+    (hs || []).forEach((v, i) => {
+      if (!(v > 0)) return;
+      const d = v - par(i);
+      o.n++; o.total += v; o.parSum += par(i); run += d; o.cum.push([i + 1, run]);
+      if (v === 1) o.ace++; else if (d <= -2) o.eagle++; else if (d === -1) o.birdie++; else if (d === 0) o.par++; else if (d === 1) o.bogey++; else o.dbl++;
+      if (d <= 0) { cur++; o.streak = Math.max(o.streak, cur); } else cur = 0;
+      if (prevOver) { o.bbOpp++; if (d <= 0) o.bbHit++; }
+      prevOver = d > 0;
+      if (i < 9) { f += v; fN++; } else if (i < 18) { b += v; bN++; }
+      (par(i) === 3 ? o.p3 : o.p4).push(v);
+      const rec = { h: i + 1, d, v, p: par(i) };
+      if (!o.hard || d > o.hard.d) o.hard = rec;
+      if (!o.easy || d < o.easy.d) o.easy = rec;
+    });
+    o.front = fN ? f : null; o.back = bN ? b : null; o.toPar = o.total - o.parSum;
+    return o;
+  }
+  const _srdAvg = (a) => (a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(2) : "—");
+  const _srdFmtLabel = (k) => ({ singles: "Singles", scramble: "🤝 Scramble", alternate: "🔁 Alt shot", worst_shot: "⚠ Worst shot", best_score: "⭐ Best score" }[k] || String(k || "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()));
+  function _srdTrajectory(cum) {
+    if (cum.length < 2) return "";
+    const W = 300, H = 84, pad = 8;
+    const ys = cum.map((c) => c[1]).concat([0]);
+    const lo = Math.min(...ys), hi = Math.max(...ys), span = Math.max(1, hi - lo);
+    const x = (i) => pad + (i / (cum.length - 1)) * (W - pad * 2);
+    const y = (v) => pad + (1 - (v - lo) / span) * (H - pad * 2);
+    const pts = cum.map((c, i) => `${x(i).toFixed(1)},${y(c[1]).toFixed(1)}`).join(" ");
+    return `<svg class="ll-srd-traj" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative score to par by hole"><line x1="${pad}" x2="${W - pad}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" class="ll-srd-traj-zero"/><polyline points="${pts}" class="ll-srd-traj-line"/><circle cx="${x(cum.length - 1).toFixed(1)}" cy="${y(cum[cum.length - 1][1]).toFixed(1)}" r="3.5" class="ll-srd-traj-dot"/></svg>`;
+  }
   function sharedItemDetailHtml(item) {
     const it = item || {};
     const a = it.author || {};
@@ -1076,7 +1112,19 @@
     const parRow = Array.from({ length: holes }, (_, i) => `<td class="ll-srd-par">${pars[i] || 3}</td>`).join("");
     const parTot = Array.from({ length: holes }, (_, i) => pars[i] || 3).reduce((x, y) => x + y, 0);
     const rows = (d.scores || []).map((sc) => `<tr class="${sc.is_me ? "ll-srd-me" : ""}"><td class="ll-srd-name">${_srdEsc(sc.name)}</td>${Array.from({ length: holes }, (_, i) => { const v = (sc.hole_scores || [])[i] || 0; return `<td class="${cls(v, pars[i] || 3)}">${v || "·"}</td>`; }).join("")}<td><strong>${sc.total || ""}</strong></td></tr>`).join("");
-    const card = (d.scores || []).length ? `<div class="ll-srd-sec">Scorecard</div><div class="ll-srd-scroll"><table class="ll-srd-tbl"><thead><tr><th class="ll-srd-name">Player</th>${hdr}<th>Tot</th></tr></thead><tbody><tr><td class="ll-srd-name ll-srd-par">Par</td>${parRow}<td class="ll-srd-par">${parTot}</td></tr>${rows}</tbody></table></div>` : "";
+    const showSplit = holes >= 18;
+    const hdr2 = hdr + (showSplit ? "<th>Out</th><th>In</th>" : "") + "<th>Tot</th><th>+/-</th>";
+    const sumPar = (a, b) => Array.from({ length: Math.max(0, Math.min(holes, b) - a) }, (_, k) => pars[a + k] || 3).reduce((x, y) => x + y, 0);
+    const parRow2 = parRow + (showSplit ? `<td class="ll-srd-par">${sumPar(0, 9)}</td><td class="ll-srd-par">${sumPar(9, 18)}</td>` : "") + `<td class="ll-srd-par">${parTot}</td><td></td>`;
+    const rows2 = (d.scores || []).map((sc) => {
+      const hs = sc.hole_scores || [];
+      const sm = (a, b) => hs.slice(a, b).reduce((x, y) => x + (y || 0), 0);
+      const played = hs.filter((v) => v > 0).length;
+      const tot = sc.total || sm(0, 99);
+      const diffP = played ? tot - Array.from({ length: holes }, (_, i) => (hs[i] > 0 ? (pars[i] || 3) : 0)).reduce((x, y) => x + y, 0) : null;
+      return `<tr class="${sc.is_me ? "ll-srd-me" : ""}"><td class="ll-srd-name">${_srdEsc(sc.name)}</td>${Array.from({ length: holes }, (_, i) => { const v = hs[i] || 0; return `<td class="${cls(v, pars[i] || 3)}">${v || "·"}</td>`; }).join("")}${showSplit ? `<td>${sm(0, 9) || "·"}</td><td>${sm(9, 18) || "·"}</td>` : ""}<td><strong>${tot || ""}</strong></td><td>${diffP == null ? "" : _srdEsc(fmtDiff(diffP))}</td></tr>`;
+    }).join("");
+    const card = (d.scores || []).length ? `<div class="ll-srd-sec">Scorecard</div><div class="ll-srd-scroll"><table class="ll-srd-tbl"><thead><tr><th class="ll-srd-name">Player</th>${hdr2}</tr></thead><tbody><tr><td class="ll-srd-name ll-srd-par">Par</td>${parRow2}</tr>${rows2}</tbody></table></div>` : "";
     const shots = (d.shots || []).filter((sh) => !sh.is_practice);
     const byHole = {};
     shots.forEach((sh) => { (byHole[sh.hole] = byHole[sh.hole] || []).push(sh); });
@@ -1084,7 +1132,53 @@
     const map = sharedItemHasMap(it)
       ? `<div class="ll-srd-sec">GPS Map</div><div class="ll-srd-map" data-srd-map></div>`
       : `<div class="ll-srd-note">No GPS shots or pins were shared for this round.</div>`;
-    return `<div class="ll-srd">${head}${kpis}${card}${map}${shotList}</div>`;
+    // ── Round info chips ──
+    const inf = d.info || {};
+    const chips = [
+      it.layout_name || it.subtitle ? `📍 ${_srdEsc(it.layout_name || it.subtitle)}` : "",
+      `⛳ ${_srdEsc(st.holes || holes || 18)} holes • Par ${_srdEsc(st.par != null ? st.par : parTot)}`,
+      inf.format && inf.format !== "singles" ? _srdEsc(_srdFmtLabel(inf.format)) : (st.is_scramble ? "🤝 Scramble" : ""),
+      inf.weather ? `☁ ${_srdEsc(inf.weather)}` : "",
+      inf.wind ? `🌬 Wind: ${_srdEsc(inf.wind)}` : "",
+      inf.partial ? "Partial round" : "",
+    ].filter(Boolean);
+    const info = `<div class="ll-srd-chips">${chips.map((c) => `<span class="ll-srd-chip">${c}</span>`).join("")}</div>`;
+    // ── Per-player breakdown (derived from the shared hole scores) ──
+    const plist = (d.scores || []).map((sc) => ({ sc, dv: _srdDerive(sc.hole_scores || [], pars) }));
+    const players = plist.length ? `<div class="ll-srd-sec">Players</div><div class="ll-srd-scroll"><table class="ll-srd-tbl"><thead><tr><th class="ll-srd-name">Player</th><th>Score</th><th>+/-</th><th>Ace</th><th>Bird</th><th>Par</th><th>Bog</th><th>Dbl+</th><th>OB</th></tr></thead><tbody>${plist.map(({ sc, dv }) => `<tr class="${sc.is_me ? "ll-srd-me" : ""}"><td class="ll-srd-name">${_srdEsc(sc.name)}</td><td><strong>${_srdEsc(sc.total || dv.total || "—")}</strong></td><td>${dv.n ? _srdEsc(fmtDiff(dv.toPar)) : "—"}</td><td>${dv.n ? dv.ace : "·"}</td><td>${dv.n ? dv.birdie + dv.eagle : "·"}</td><td>${dv.n ? dv.par : "·"}</td><td>${dv.n ? dv.bogey : "·"}</td><td>${dv.n ? dv.dbl : "·"}</td><td>${sc.ob != null ? sc.ob : "·"}</td></tr>`).join("")}</tbody></table></div>` : "";
+    // ── Highlights + score distribution for the author ──
+    const meP = plist.find((x) => x.sc.is_me) || plist[0] || null;
+    let stats = "", dist = "", traj = "";
+    if (meP && meP.dv.n) {
+      const v = meP.dv;
+      const box = (k, val) => `<div class="ll-srd-kpi"><span>${k}</span><strong>${_srdEsc(val)}</strong></div>`;
+      stats = `<div class="ll-srd-sec">Round highlights</div><div class="ll-srd-kpis">
+        ${v.front != null ? box("Front 9", v.front) : ""}${v.back != null ? box("Back 9", v.back) : ""}
+        ${box("Bogey-free run", `${v.streak} holes`)}${v.bbOpp ? box("Bounce-back", `${Math.round((v.bbHit / v.bbOpp) * 100)}%`) : ""}
+        ${box("Par 3 avg", _srdAvg(v.p3))}${v.p4.length ? box("Par 4+ avg", _srdAvg(v.p4)) : ""}
+        ${v.hard ? box("Toughest hole", `H${v.hard.h} (${v.hard.v}/${v.hard.p})`) : ""}${v.easy ? box("Best hole", `H${v.easy.h} (${v.easy.v}/${v.easy.p})`) : ""}
+      </div>`;
+      const cats = [["Ace", v.ace, "ll-srd-ace"], ["Eagle", v.eagle, "ll-srd-ace"], ["Birdie", v.birdie, "ll-srd-bird"], ["Par", v.par, ""], ["Bogey", v.bogey, "ll-srd-bog"], ["Double+", v.dbl, "ll-srd-dbl"]].filter((c) => c[1] > 0);
+      dist = cats.length ? `<div class="ll-srd-sec">Score breakdown</div><div class="ll-srd-dist">${cats.map(([lbl, n, c]) => `<div class="ll-srd-drow"><span class="ll-srd-dlbl ${c}">${lbl}</span><span class="ll-srd-dbar"><i style="width:${Math.max(4, Math.round((n / v.n) * 100))}%"></i></span><span class="ll-srd-dn">${n}</span></div>`).join("")}</div>` : "";
+      const tr = _srdTrajectory(v.cum);
+      traj = tr ? `<div class="ll-srd-sec">Score to par, hole by hole</div>${tr}` : "";
+    }
+    // ── Shot / distance analytics ──
+    const metric = d.unit === "m";
+    const cvt = (ft) => (metric ? Math.round(ft * 0.3048) : Math.round(ft));
+    const uLbl = metric ? "m" : "ft";
+    const dshots = shots.filter((sh) => sh.dist_ft != null && sh.dist_ft > 0);
+    let shotStats = "";
+    if (shots.length) {
+      const longest = dshots.reduce((m, sh) => (sh.dist_ft > m ? sh.dist_ft : m), 0);
+      const avgD = dshots.length ? dshots.reduce((a, sh) => a + sh.dist_ft, 0) / dshots.length : 0;
+      const discs = {};
+      shots.forEach((sh) => { const n = (sh.disc_name || "").trim(); if (!n) return; const e = (discs[n] = discs[n] || { n, throws: 0, sum: 0, cnt: 0, max: 0 }); e.throws++; if (sh.dist_ft > 0) { e.sum += sh.dist_ft; e.cnt++; e.max = Math.max(e.max, sh.dist_ft); } });
+      const dRows = Object.values(discs).sort((a, b) => b.throws - a.throws).slice(0, 12);
+      const box = (k, val) => `<div class="ll-srd-kpi"><span>${k}</span><strong>${_srdEsc(val)}</strong></div>`;
+      shotStats = `<div class="ll-srd-sec">Shot analytics</div><div class="ll-srd-kpis">${box("Tracked shots", shots.length)}${longest ? box("Longest", `${cvt(longest)} ${uLbl}`) : ""}${avgD ? box("Avg throw", `${cvt(avgD)} ${uLbl}`) : ""}${shots.filter((sh) => sh.is_mulligan).length ? box("Mulligans", shots.filter((sh) => sh.is_mulligan).length) : ""}</div>${dRows.length ? `<div class="ll-srd-scroll"><table class="ll-srd-tbl"><thead><tr><th class="ll-srd-name">Disc</th><th>Throws</th><th>Avg</th><th>Longest</th></tr></thead><tbody>${dRows.map((e) => `<tr><td class="ll-srd-name">🥏 ${_srdEsc(e.n)}</td><td>${e.throws}</td><td>${e.cnt ? `${cvt(e.sum / e.cnt)} ${uLbl}` : "·"}</td><td>${e.max ? `${cvt(e.max)} ${uLbl}` : "·"}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+    }
+    return `<div class="ll-srd">${head}${info}${kpis}${players}${card}${stats}${dist}${traj}${map}${shotStats}${shotList}</div>`;
   }
   function mountSharedItemDetail(rootEl, item) {
     if (!rootEl || !item || !item.detail) return null;

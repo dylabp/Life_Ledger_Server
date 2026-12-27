@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "6.6.0"
+SERVER_VERSION = "6.7.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -2694,7 +2694,8 @@ class SyncStore:
             is_me = bool(sc.get("is_me"))
             nm = str(sc.get("name") or "").strip()[:40] if (allow_names or is_me) else f"Player {i + 1}"
             hs = [(_i(x, 0, 40) or 0) for x in (sc.get("hole_scores") or [])[:36]] if isinstance(sc.get("hole_scores"), list) else []
-            scores.append({"name": nm or f"Player {i + 1}", "is_me": is_me, "hole_scores": hs, "total": _i(sc.get("total"), 0, 999) or 0})
+            scores.append({"name": nm or f"Player {i + 1}", "is_me": is_me, "hole_scores": hs, "total": _i(sc.get("total"), 0, 999) or 0,
+                           "ob": _i(sc.get("ob"), 0, 99) or 0})
         out["scores"] = scores
         shots = []
         for sh in (raw.get("shots") or [])[:120] if isinstance(raw.get("shots"), list) else []:
@@ -2738,6 +2739,19 @@ class SyncStore:
                 pins[str(k)] = he
         out["pins"] = pins
         out["unit"] = "m" if str(raw.get("unit") or "ft").lower() == "m" else "ft"
+        info_in = raw.get("info") if isinstance(raw.get("info"), dict) else {}
+        info: dict[str, Any] = {}
+        for k in ("weather", "wind"):
+            v = str(info_in.get(k) or "").strip()[:40]
+            if v:
+                info[k] = v
+        fmt = str(info_in.get("format") or "").strip().lower()[:24]
+        if fmt and re.fullmatch(r"[a-z_]+", fmt):
+            info["format"] = fmt
+        if info_in.get("partial"):
+            info["partial"] = True
+        if info:
+            out["info"] = info
         if not out["scores"] and not out["shots"] and not out["pins"]:
             return None
         return out
@@ -3441,6 +3455,7 @@ class SyncStore:
                 "username": ser["username"],
                 "display_name": ser["display_name"] or ser["username"],
                 "avatar_emoji": ser["avatar_emoji"],
+                "is_self": bool(is_owner),
             }
             dg = (ser["summary"] or {}).get("disc_golf") or {}
             rn = (ser["summary"] or {}).get("running") or {}
@@ -3465,6 +3480,7 @@ class SyncStore:
                             "diff": rnd.get("diff"),
                             "aces": int(rnd.get("aces") or 0),
                             "birdies": int(rnd.get("birdies") or 0),
+                            "is_scramble": bool(rnd.get("is_scramble")),
                         },
                         "players": rnd.get("players") or [],
                         "layout_name": str(rnd.get("layout") or ""),
