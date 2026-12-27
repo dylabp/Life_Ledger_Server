@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "9.3.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v9.3.0 — Workout effort slider (1-10) like Apple Fitness + Mobile PWA v11.3.0",
+        "highlights": [
+            "Bundles Mobile PWA v11.3.0.",
+            "Logging a workout now has an Effort slider from 1 to 10 with plain labels (easy, moderate, hard, all out) on desktop and mobile",
+            "The older low/moderate/high/max intensity is kept in step automatically, so existing lists and charts keep working; effort shows in workout lists",
+            "Adds an optional effort column to workouts (additive, backward compatible)",
+        ],
+    },
+    {
         "version": "9.2.0",
         "date": "2026-12-27",
         "channel": "release",

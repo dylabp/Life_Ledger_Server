@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "11.2.0";
+  const PWA_VERSION = "11.3.0";
   const LOCAL_SCHEMA_VERSION = 34;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -7839,8 +7839,9 @@
         </div>
         <div class="m-grid-2">
           <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${todayISO()}" /></div>
-          <div class="m-field"><label>Intensity</label><select class="m-select" name="intensity"><option>light</option><option selected>moderate</option><option>high</option></select></div>
+          <div class="m-field"></div>
         </div>
+        <div class="m-field"><label>Effort (how hard it felt)</label>${window.LL_EFFORT ? window.LL_EFFORT.sliderHtml({ value: 5, id: "mwk-effort" }) : `<select class="m-select" name="intensity"><option>light</option><option selected>moderate</option><option>high</option></select>`}</div>
         <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" placeholder="Sets, reps, how it felt"></textarea></div>
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="mwk-cancel">Cancel</button>
@@ -7849,11 +7850,12 @@
       </form>
     `);
     document.getElementById("mwk-cancel").onclick = closeSheet;
+    if (window.LL_EFFORT) window.LL_EFFORT.wire(document.getElementById("m-wk-form"));
     document.getElementById("m-wk-form").onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
       const arr = ensureTable("wellness_workouts");
-      arr.push({ id: nextId(arr), date: f.date.value || todayISO(), title: f.title.value.trim(), workout_type: f.workout_type.value, duration_mins: Number(f.duration_mins.value) || 0, intensity: f.intensity.value, notes: f.notes.value.trim() });
+      arr.push({ id: nextId(arr), date: f.date.value || todayISO(), title: f.title.value.trim(), workout_type: f.workout_type.value, duration_mins: Number(f.duration_mins.value) || 0, intensity: f.intensity.value, effort: f.effort ? Number(f.effort.value) || null : null, notes: f.notes.value.trim() });
       closeSheet();
       await commitLocalEdit("Workout logged 💪");
     };
@@ -12693,7 +12695,7 @@
         <div class="m-row-sub">${wks.length} workout(s) logged</div>
       </div>
       <div class="m-card">
-        ${wks.length ? wks.map((w) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(w.title)}</div><div class="m-row-sub">${esc(w.date)} • ${esc(w.workout_type)} • ${esc(w.intensity)}</div></div><strong>${w.duration_mins}m</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No workouts logged yet. Tap + Log Workout to start!</div>`}
+        ${wks.length ? wks.map((w) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(w.title)}</div><div class="m-row-sub">${esc(w.date)} • ${esc(w.workout_type)} • ${esc(w.intensity)}${w.effort ? " • effort " + esc(w.effort) + "/10" : ""}</div></div><strong>${w.duration_mins}m</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No workouts logged yet. Tap + Log Workout to start!</div>`}
       </div>
       ${window.MobileWorkoutPlans ? window.MobileWorkoutPlans.renderPlansSection({ tbl, state }) : ""}`;
   }
@@ -28925,7 +28927,7 @@
     } catch {}
   }
 
-  // ---- v9.2.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v9.3.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
