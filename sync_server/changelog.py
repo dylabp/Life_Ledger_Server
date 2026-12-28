@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.10.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v10.10.0 — Friends' Rounds Open With Full Scorecard & GPS Map + Mobile PWA v12.10.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.10.0.",
+            "Fixed: Friends' rounds now open with the full scorecard, shot list and GPS map (same detail as your own rounds). Round detail was being rejected by the sync server's 16 KB request cap on profile uploads, so friends saw 'hasn't published the scorecard & GPS map'. The profile upload now accepts up to 3 MB and keeps detail for all 50 recent rounds, dropping the oldest first only if a profile is truly huge.",
+            "On By Default For Everyone: Share round detail (and rounds + player names) is switched on for every existing account once by the server. You can still turn it off in Privacy afterwards and that choice sticks.",
+            "Open LifeLedger Once: Rounds are end-to-end encrypted, so each person's app uploads its own detail. It re-sends automatically the next time they open the updated app (desktop or mobile).",
+            "No More Silent Failures: A rejected Social upload is now logged, and shows an error toast when you tap sync, instead of failing quietly. The feed also carries the reason a round has no detail.",
+        ],
+    },
+    {
         "version": "10.9.1",
         "date": "2026-12-27",
         "channel": "release",

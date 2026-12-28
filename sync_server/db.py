@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.9.1"
+SERVER_VERSION = "10.10.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -760,6 +760,18 @@ class SyncStore:
                 # Rounds friends tag you on are added to your rounds automatically (opt-out). Runs once, so a later opt-out sticks.
                 conn.execute("UPDATE community_profiles SET auto_accept_round_tags = 1")
                 conn.execute("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('comm_v6_auto_accept_tags', '1')")
+            if conn.execute("SELECT value FROM server_settings WHERE key = 'comm_v7_round_detail_all'").fetchone() is None:
+                # Friends open each other's rounds with the full scorecard + GPS map by default. Overrides every existing
+                # profile once (including earlier opt-outs); runs once, so anything a person turns off afterwards sticks.
+                conn.execute(
+                    """INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at)
+                       SELECT id, username, datetime('now') FROM users WHERE status = 'approved'"""
+                )
+                conn.execute(
+                    """UPDATE community_profiles SET
+                           share_disc_golf = 1, share_dg_rounds = 1, share_dg_round_players = 1, share_dg_round_detail = 1"""
+                )
+                conn.execute("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('comm_v7_round_detail_all', '1')")
             # Safe migrations for shared_round_tags admin auto-confirm & client sync tracking
             srt_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(shared_round_tags)").fetchall()}
             if "approved_by_admin" not in srt_cols:
@@ -2687,6 +2699,9 @@ class SyncStore:
             return self._is_accepted_follower(conn, viewer_id, tuid)
         return True
 
+    # Public summary cap (includes optional per-round scorecards + shot GPS for up to 50 rounds).
+    _COMM_SUMMARY_MAX_BYTES = 2 * 1024 * 1024
+
     @staticmethod
     def _clean_round_detail(raw: Any, allow_names: bool = False) -> dict[str, Any] | None:
         """Validate/cap the optional shared round detail (scorecard + shot GPS + pins). Returns None if unusable."""
@@ -3037,7 +3052,7 @@ class SyncStore:
                             rc = dict(rd)
                             if not flags["share_dg_round_players"]:
                                 rc.pop("players", None)
-                            cd = self._clean_round_detail(rc.get("detail"), flags["share_dg_round_players"]) if (flags["share_dg_round_detail"] and len(rds) < 20) else None
+                            cd = self._clean_round_detail(rc.get("detail"), flags["share_dg_round_players"]) if flags["share_dg_round_detail"] else None
                             if cd:
                                 rc["detail"] = cd
                                 rc["detail_state"] = "shared"
@@ -3091,17 +3106,22 @@ class SyncStore:
                 clean_sum["wellness"] = dict(incoming_sum["wellness"])
 
         sum_json = json.dumps(clean_sum, separators=(",", ":"))
-        if len(sum_json.encode("utf-8")) > 262144:
-            # Round detail (scorecards/GPS) is optional: drop it before rejecting the whole publish.
+        if len(sum_json.encode("utf-8")) > self._COMM_SUMMARY_MAX_BYTES:
+            # Round detail (scorecards/GPS) is optional: shed it from the OLDEST rounds first (newest keep theirs)
+            # before rejecting the whole publish.
             try:
-                for _rd in ((clean_sum.get("disc_golf") or {}).get("recent_rounds") or []):
-                    if isinstance(_rd, dict):
-                        _rd.pop("detail", None)
-                sum_json = json.dumps(clean_sum, separators=(",", ":"))
+                _rds_all = [x for x in ((clean_sum.get("disc_golf") or {}).get("recent_rounds") or []) if isinstance(x, dict)]
+                _by_age = sorted((x for x in _rds_all if "detail" in x), key=lambda x: str(x.get("date") or ""))
+                for _rd in _by_age:
+                    _rd.pop("detail", None)
+                    _rd["detail_state"] = "not_published"
+                    sum_json = json.dumps(clean_sum, separators=(",", ":"))
+                    if len(sum_json.encode("utf-8")) <= self._COMM_SUMMARY_MAX_BYTES:
+                        break
             except Exception:
                 pass
-        if len(sum_json.encode("utf-8")) > 262144:
-            raise ValueError("Public summary payload exceeds 256 KB limit.")
+        if len(sum_json.encode("utf-8")) > self._COMM_SUMMARY_MAX_BYTES:
+            raise ValueError(f"Public summary payload exceeds {self._COMM_SUMMARY_MAX_BYTES // (1024 * 1024)} MB limit.")
         now_s = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         conn.execute(
             """INSERT INTO community_profiles (
@@ -3521,6 +3541,7 @@ class SyncStore:
                         "players": rnd.get("players") or [],
                         "layout_name": str(rnd.get("layout") or ""),
                         **({"detail": rnd["detail"]} if isinstance(rnd.get("detail"), dict) else {}),
+                        "detail_state": str(rnd.get("detail_state") or ("shared" if isinstance(rnd.get("detail"), dict) else "")),
                         "reactions": rx_map.get((uid, ikey), {}),
                         "comments_count": cmt_counts.get((uid, ikey), 0),
                     })

@@ -600,8 +600,17 @@
     });
 
     normalized.sort((a, b) => String(b.date).localeCompare(String(a.date)));
-    let _detailKept = 0;
-    normalized.forEach((e) => { if (e.detail) { _detailKept += 1; if (_detailKept > 10) delete e.detail; } });
+    // Keep round detail (scorecard + shot GPS) on every shared round, newest first, until a size budget is used up, so
+    // friends can open any of your recent rounds. The server enforces its own hard cap and sheds the oldest detail first.
+    let _detailBytes = 0;
+    normalized.forEach((e, idx) => {
+      if (!e.detail) return;
+      if (idx >= 50 || o._capture) { if (idx >= 50) delete e.detail; return; }
+      let sz = 0;
+      try { sz = JSON.stringify(e.detail).length; } catch (_) { sz = 0; }
+      if (_detailBytes + sz > 1500000) { delete e.detail; return; }
+      _detailBytes += sz;
+    });
     recentAces.sort((a, b) => String(b.date).localeCompare(String(a.date)));
     const courseStats = Array.from(courseMap.values()).map((c) => ({
       course_name: c.course_name,
@@ -1104,7 +1113,7 @@
       ${st.aces ? `<div class="ll-srd-kpi"><span>Aces</span><strong>${_srdEsc(st.aces)}</strong></div>` : ""}
     </div>`;
     if (!d) {
-      return `<div class="ll-srd">${head}${kpis}<div class="ll-srd-note">${_srdEsc(a.display_name || a.username || "This player")} ${it.detail_state === "author_off" ? "turned off round detail, so only the score is visible. They can turn on <strong>Share round detail</strong> in Privacy." : "hasn't published the scorecard &amp; GPS map for this round yet. It shows up after they open LifeLedger (updated to the latest version) with <strong>Share round detail</strong> on in Privacy."}</div></div>`;
+      return `<div class="ll-srd">${head}${kpis}<div class="ll-srd-note">${_srdEsc(a.display_name || a.username || "This player")} ${it.detail_state === "author_off" ? "turned off round detail, so only the score is visible. They can turn on <strong>Share round detail</strong> in Privacy." : "hasn't uploaded the scorecard &amp; GPS map for this round yet. It uploads automatically the next time they open LifeLedger (make sure it's updated to the latest version)."}</div></div>`;
     }
     const pars = Array.isArray(d.pars) ? d.pars : [];
     const holes = Math.max(pars.length, ...(d.scores || []).map((s) => (s.hole_scores || []).length), 0);

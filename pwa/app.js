@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.9.1";
+  const PWA_VERSION = "12.10.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -2389,7 +2389,15 @@
         }, mp);
         const prevRounds = Number((((mp.summary || {}).disc_golf) || {}).rounds_count || 0);
         const newRounds = Number((((summary || {}).disc_golf) || {}).rounds_count || 0);
-        await api("/sync/v1/community/profile", { method: "PUT", body: JSON.stringify({ ...mp, summary }) }).catch(() => null);
+        let pubErr = "";
+        try { await api("/sync/v1/community/profile", { method: "PUT", body: JSON.stringify({ ...mp, summary }) }); }
+        catch (e) { pubErr = String((e && e.message) || e || "upload failed"); }
+        if (pubErr) {
+          // Never pretend it published: a rejected upload (size, auth, server down) would otherwise leave friends on stale data silently.
+          console.warn("Social publish failed:", pubErr);
+          if (force) toast(`Social sync failed: ${pubErr}`, true);
+          return;
+        }
         if (state.mCommunity) {
           state.mCommunity.my_profile = { ...mp, summary };
           if (newRounds > 0 && prevRounds === 0) state.mCommunity.error = false;
@@ -5241,6 +5249,13 @@
       const srvHasPart = Array.isArray(srvDg.recent_rounds) && srvDg.recent_rounds.some((x) => x && (x.is_partial || (Number(x.played_holes || 0) > 0 && Number(x.played_holes) < Number(x.holes_count || 18))));
       let needOptIn = false;
       try { needOptIn = localStorage.getItem("ll_m_social_autoopt_v5") !== "1"; if (needOptIn) localStorage.setItem("ll_m_social_autoopt_v5", "1"); } catch (_) {}
+      // Friends open rounds with the full scorecard + GPS map by default: re-send once (and once per session when the server
+      // still holds rounds without detail) so rounds published before that went out get their detail.
+      try { if (localStorage.getItem("ll_m_social_detail_v7") !== "1") { needOptIn = true; localStorage.setItem("ll_m_social_detail_v7", "1"); } } catch (_) {}
+      if (!needOptIn && myProf.share_dg_round_detail !== false && !window._llDetailRepubTried && Array.isArray(srvDg.recent_rounds) && srvDg.recent_rounds.some((x) => x && x.detail_state === "not_published")) {
+        needOptIn = true;
+      }
+      if (needOptIn) window._llDetailRepubTried = true;
       if (needOptIn || srvHasPart || srvDg.best_diff !== liveDg.best_diff || srvDg.avg_diff !== liveDg.avg_diff || srvDg.rounds_count !== liveDg.rounds_count) {
         scheduleMobileAutoPublishSocial(false);
       }
@@ -29260,7 +29275,7 @@
     } catch {}
   }
 
-  // ---- v10.9.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.10.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

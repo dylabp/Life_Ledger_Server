@@ -396,6 +396,12 @@ LARGE_BODY_PATHS = (
     "/sync/v1/admin/updates/upload-zip",
 )
 
+# Authenticated JSON endpoints that legitimately exceed the small-body cap but are far below blob size.
+# The community profile carries the member's public summary, including optional round detail (scorecards + shot GPS).
+MEDIUM_BODY_PATHS = {
+    "/sync/v1/community/profile": 3 * 1024 * 1024,
+}
+
 ALLOWED_BLOB_KEYS = {"base_rev", "key_epoch", "schema_version", "iv", "aad", "ciphertext", "ciphertext_sha256"}
 ALLOWED_BACKUP_KEYS = {"label", "replace_oldest", "key_epoch", "schema_version", "iv", "aad", "ciphertext", "ciphertext_sha256"}
 ALLOWED_ATTACHMENT_KEYS = {"key_epoch", "iv", "aad", "ciphertext", "ciphertext_sha256"}
@@ -761,7 +767,8 @@ def make_handler(
             if self.headers.get("Transfer-Encoding"):
                 raise ValueError("Chunked transfer encoding is not permitted.")
             if max_bytes is None:
-                is_large = any(path.startswith(p) for p in LARGE_BODY_PATHS)
+                medium_cap = MEDIUM_BODY_PATHS.get(path)
+                is_large = medium_cap is not None or any(path.startswith(p) for p in LARGE_BODY_PATHS)
                 if is_large:
                     auth_hdr = (self.headers.get("Authorization") or "").strip()
                     if not auth_hdr.startswith("Bearer ") or len(auth_hdr) < 16:
@@ -776,10 +783,13 @@ def make_handler(
                             raise PermissionError("Invalid or revoked authentication token.")
                     finally:
                         _tmp_conn.close()
-                    try:
-                        max_bytes = min(1024, int(store.get_settings()["max_upload_mb"])) * 1024 * 1024
-                    except Exception:
-                        max_bytes = 256 * 1024 * 1024
+                    if medium_cap is not None:
+                        max_bytes = medium_cap
+                    else:
+                        try:
+                            max_bytes = min(1024, int(store.get_settings()["max_upload_mb"])) * 1024 * 1024
+                        except Exception:
+                            max_bytes = 256 * 1024 * 1024
                 else:
                     max_bytes = MAX_SMALL_JSON_BYTES
             cl_raw = (self.headers.get("Content-Length") or "0").strip()
