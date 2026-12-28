@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.17.0";
+  const PWA_VERSION = "12.18.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -415,16 +415,15 @@
     ["wellness", "♥", "Wellness"],
     ["dg_rounds", "🥏", "DG Rounds"],
     ["dg_courses", "📍", "DG Courses"],
-    ["dg_people", "👥", "DG People & Social"],
+    ["dg_people", "👥", "DG People"],
     ["dg_analytics", "📊", "DG Analytics"],
     ["dg_bag", "🎒", "DG Bag"],
     ["dg_pbs", "🏆", "DG Stats"],
-    ["dg_social", "🌐", "DG Social (Unified)"],
     ["dg_settings", "⚙", "DG Settings"],
     ["run_log", "🏃", "Runs"],
     ["run_shoes", "👟", "Shoes"],
     ["run_pbs", "🏆", "Run PBs"],
-    ["run_social", "🌐", "Run Social"],
+    ["social", "🌐", "Social"],
     ["work", "💼", "Work"],
     ["school", "🎓", "School"],
     ["vehicles", "🚗", "Vehicles"],
@@ -455,12 +454,11 @@
     dg_analytics: ["disc_golf_rounds", "disc_golf_discs"],
     dg_bag: ["disc_golf_rounds", "disc_golf_discs"],
     dg_pbs: ["disc_golf_rounds", "disc_golf_discs"],
-    dg_social: ["disc_golf_rounds", "disc_golf_discs"],
     dg_settings: ["disc_golf_rounds", "disc_golf_discs"],
     run_log: ["runs", "running_shoes"],
     run_shoes: ["runs", "running_shoes"],
     run_pbs: ["runs", "running_shoes"],
-    run_social: ["runs", "running_shoes"],
+    social: [],
     work: ["paystubs", "jobs", "work_shifts", "spark_entries"],
     school: ["school_semesters", "school_courses", "assignments"],
     vehicles: ["vehicles", "vehicle_maintenance", "vehicle_odometer_logs", "vehicle_records"],
@@ -721,8 +719,9 @@
       ["Money & Planning", ["money", "bills", "goals", "plans", "invest"]],
       ["Work, School & Life", ["work", "school", "vehicles", "mail"]],
       ["Health & Wellness", ["wellness", "meds"]],
-      ["Disc Golf", ["dg_rounds", "dg_courses", "dg_people", "dg_analytics", "dg_bag", "dg_pbs", "dg_social", "dg_settings"]],
-      ["Running", ["run_log", "run_shoes", "run_pbs", "run_social"]],
+      ["Disc Golf", ["dg_rounds", "dg_courses", "dg_people", "dg_analytics", "dg_bag", "dg_pbs", "dg_settings"]],
+      ["Running", ["run_log", "run_shoes", "run_pbs"]],
+      ["Social", ["social"]],
       ["Tools & Archive", ["data", "analytics", "everything"]],
     ];
     const lookup = {};
@@ -1202,7 +1201,9 @@
   }
 
   function ensureValidTab() {
-    if (["hub", "plans", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_courses", "dg_people", "dg_analytics", "dg_settings", "dg_bag", "dg_pbs", "dg_social", "dg_live", "run_log", "run_shoes", "run_pbs", "run_social", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
+    // Old Social sub-tabs now live on the Social tab (pinned home icons and saved tabs keep working).
+    if (state.tab === "dg_social" || state.tab === "run_social") state.tab = "social";
+    if (["hub", "plans", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_courses", "dg_people", "dg_analytics", "dg_settings", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "social", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
       state.tab = preset.tabs[0][0];
@@ -5323,12 +5324,23 @@
     if (back && backFn) back.onclick = () => backFn();
     try { Comm.mountSharedItemDetail(host, item); } catch (e) { console.warn("shared detail map", e); }
   }
-  async function openCommunitySheet(preselectUserId = null, initialTab = "members", initialProfileSub = "rounds") {
+  async function openCommunitySheet(preselectUserId = null, initialTab = "feed", initialProfileSub = "overview", pageHost = null) {
     const Comm = window.LifeLedgerCommunity;
     if (!Comm) return toast("Community module not loaded.", true);
+    // pageHost: draw into the Social tab instead of a pop-up sheet. Everything below works the same either way.
+    let curDetailUid = null;
+    const paint = (html, o) => {
+      if (pageHost) {
+        pageHost.innerHTML = html;
+        try { state.socialTab = activeTab; state.socialSub = profileSub; state.socialSport = profileSport; state.socialUid = curDetailUid; } catch (_) {}
+        try { enhanceChipBars(); } catch (_) {}
+      } else openSheet(html, o || { skipAutoMode: true });
+    };
+    const reopen = (uid, tab, sub) => { if (pageHost) { try { closeSheet(); } catch (_) {} return mountSocialPage(uid, tab, sub); } return openCommunitySheet(uid, tab, sub); };
+    const scr = (n) => (pageHost ? "" : `max-height:${n}dvh;overflow-y:auto`);
     let status = null;
     try { status = await api("/sync/v1/community/status"); } catch (err) {
-      openSheet(`<h3>🌐 Social Hub</h3><div class="m-muted" style="font-size:12.5px;margin-bottom:10px">${esc(err.message || "Sign in to your sync server to view Social Hub.")}</div><button type="button" class="m-btn primary" id="mcomm-done">Done</button>`, { skipAutoMode: true });
+      paint(`<h3>🌐 Social Hub</h3><div class="m-muted" style="font-size:12.5px;margin-bottom:10px">${esc(err.message || "Sign in to your sync server to view Social Hub.")}</div><button type="button" class="m-btn primary" id="mcomm-done">Done</button>`, { skipAutoMode: true });
       const d = document.getElementById("mcomm-done"); if (d) d.onclick = closeSheet;
       return;
     }
@@ -5373,7 +5385,7 @@
     const isSelfM = (m) => Boolean(m && (m.is_self || (myUserId > 0 && Number(m.user_id) === myUserId)));
     const isDummyM = (m) => Boolean(m && (m.is_dummy || Number(m.user_id) < 0));
     const validTabs = ["profile", "feed", "members", "boards", "friends", "privacy"];
-    let activeTab = validTabs.includes(initialTab) ? (initialTab === "members" && !preselectUserId ? "profile" : initialTab) : "profile";
+    let activeTab = validTabs.includes(initialTab) ? (initialTab === "members" && !preselectUserId ? "feed" : initialTab) : "feed";
     let members = [];
     let memberFilter = "all";
     let memberSearch = "";
@@ -5383,12 +5395,13 @@
     let lbEntries = [];
     let followsData = { following: [], followers: [], pending_requests: [] };
     let profRoundsRef = { rows: [], author: null };
-    let profileSub = ["rounds", "bag", "runs", "compare"].includes(initialProfileSub) ? initialProfileSub : "rounds";
+    let profileSport = ["runs", "shoes"].includes(initialProfileSub) ? "running" : (state.socialSport || "");
+    let profileSub = ["overview", "rounds", "courses", "bag", "runs", "shoes", "recent", "compare"].includes(initialProfileSub) ? initialProfileSub : "overview";
 
     const loadTab = async (t) => {
       if (!enabled) return;
       try {
-        if (t === "profile" || t === "members" || t === "privacy") {
+        if (t === "feed" || t === "profile" || t === "members" || t === "privacy") {
           const mr = await api("/sync/v1/community/members");
           members = (mr && mr.members) || [];
           if (t === "profile") { const flr = await api("/sync/v1/community/follows").catch(() => null); if (flr) followsData = flr; }
@@ -5406,8 +5419,9 @@
         activeTab = "members";
         try { const dr = await api(`/sync/v1/community/members/${activeUid}`); detail = dr && dr.member; } catch {}
       }
+      curDetailUid = detail ? Number(detail.user_id) : null;
       if (!enabled) {
-        openSheet(`<h3>🌐 Social Hub</h3><div class="m-muted" style="font-size:12.5px;line-height:1.45;margin-bottom:12px">Social / Community features are disabled on this server. Enable <strong>Community Courses &amp; Feed</strong> in Server Admin → Overview.</div><button type="button" class="m-btn primary" id="mcomm-done">Done</button>`, { skipAutoMode: true });
+        paint(`<h3>🌐 Social Hub</h3><div class="m-muted" style="font-size:12.5px;line-height:1.45;margin-bottom:12px">Social / Community features are disabled on this server. Enable <strong>Community Courses &amp; Feed</strong> in Server Admin → Overview.</div><button type="button" class="m-btn primary" id="mcomm-done">Done</button>`, { skipAutoMode: true });
         document.getElementById("mcomm-done").onclick = closeSheet;
         return;
       }
@@ -5417,6 +5431,7 @@
         const bag = dg.bag || null;
         const theirRounds = (Array.isArray(dg.recent_rounds) ? dg.recent_rounds : []).filter((rd) => rd && !rd.is_partial && !(Number(rd.played_holes || 0) > 0 && Number(rd.played_holes) < Number(rd.holes_count || 18)));
         const rn = (detail.summary && detail.summary.running) || {};
+        const theirCourses = Array.isArray(dg.course_stats) ? dg.course_stats : [];
         const theirRuns = Array.isArray(rn.recent_runs) ? rn.recent_runs : [];
         const theirShoes = Array.isArray(rn.shoes) ? rn.shoes : [];
         const dgCmp = detail.share_disc_golf ? Comm.compareDiscGolf(myLiveSum, detail.summary) : null;
@@ -5425,7 +5440,7 @@
         const linkedP = Comm.getLinkedPlayersForUser(detail.user_id);
         const dSelf = isSelfM(detail);
         const dDummy = isDummyM(detail);
-        openSheet(`
+        paint(`
           <button type="button" class="m-btn sm" id="mcomm-back" style="margin-bottom:8px">← All Players</button>
           <div class="m-card" style="padding:12px;margin-bottom:8px">
             <div style="font-size:15px;font-weight:800">${esc(detail.avatar_emoji || (dDummy ? "👻" : "👤"))} ${esc(detail.display_name || detail.username)} <span class="m-muted" style="font-size:11px;font-weight:400">@${esc(detail.username)}</span>${dDummy ? ` <span class="m-pill amber" style="font-size:9px">Unclaimed</span>` : ""}${dSelf ? ` <span class="m-pill blue" style="font-size:9px">You</span>` : ""}</div>
@@ -5434,34 +5449,73 @@
               ${(!dSelf && !dDummy) ? `<button type="button" class="m-btn ${detail.is_following ? "" : "primary"} sm" id="mcomm-follow-det" data-status="${esc(detail.follow_status || "")}">${detail.is_following ? "✓ Following" : (detail.follow_status === "pending" ? "Requested" : "+ Follow")}</button>` : ""}
             </div>
           </div>
-          <div class="m-chip-bar" style="margin-bottom:8px">
-            <button type="button" class="m-chip ${profileSub === "rounds" ? "active" : ""}" data-mcomm-psub="rounds">🥏 Rounds (${theirRounds.length})</button>
-            <button type="button" class="m-chip ${profileSub === "bag" ? "active" : ""}" data-mcomm-psub="bag">🎒 Bag${bag ? ` (${bag.discs.length})` : ""}</button>
-            <button type="button" class="m-chip ${profileSub === "runs" ? "active" : ""}" data-mcomm-psub="runs">🏃 Runs (${theirRuns.length})</button>
-            <button type="button" class="m-chip ${profileSub === "compare" ? "active" : ""}" data-mcomm-psub="compare">⚖ Compare</button>
-          </div>
-          ${profileSub === "compare" ? `
-            ${dgCmp ? `<div class="m-card" style="padding:10px;margin-bottom:8px"><div class="m-card-title"><span>🥏 Disc Golf</span></div>${dgCmp.rows.map((r) => `<div class="m-row" style="padding:4px 0"><span>${esc(r.label)}</span><strong>${esc(r.me)} vs ${esc(r.them)}</strong></div>`).join("")}</div>` : ""}
-            ${rnCmp ? `<div class="m-card" style="padding:10px;margin-bottom:8px"><div class="m-card-title"><span>🏃 Running</span></div>${rnCmp.map((r) => `<div class="m-row" style="padding:4px 0"><span>${esc(r.label)}</span><strong>${esc(r.me)} vs ${esc(r.them)}</strong></div>`).join("")}</div>` : ""}
-          ` : profileSub === "bag" ? (bag ? `
+          ${(() => {
+            const sports = Comm.memberSports(detail);
+            if (!sports.length) return `<div class="m-card" style="padding:12px"><div class="m-muted" style="font-size:12.5px">${esc(detail.display_name || detail.username)} hasn&apos;t shared any Disc Golf, Running or Workout details.</div></div>`;
+            const nameLbl = detail.display_name || detail.username;
+            const sp = sports.find((x) => x.key === profileSport) || sports[0];
+            const tabs = Comm.memberSportTabs(sp.key, detail);
+            const sub = tabs.find((x) => x.key === profileSub) ? profileSub : "overview";
+            const kp = Comm.memberSportKpis(sp.key, detail);
+            const kpiGrid = `<div class="m-kpi-grid-3" style="margin-bottom:8px">${kp.map((k) => `<div class="m-kpi-mini"><span>${esc(k.label)}</span><strong style="font-size:${String(k.value).length > 9 ? 11 : 14}px">${esc(k.value)}</strong></div>`).join("")}</div>`;
+            const cmpCard = (title, rows) => `<div class="m-card" style="padding:10px;margin-bottom:8px"><div class="m-card-title"><span>${esc(title)}</span></div>${rows.map((r) => `<div class="m-row" style="padding:4px 0"><span>${esc(r.label)}</span><strong>${esc(r.me)} vs ${esc(r.them)}</strong></div>`).join("")}</div>`;
+            let body = "";
+            if (sp.key === "disc_golf") {
+              if (sub === "overview") {
+                const together = Comm.roundsWithMember(detail.user_id, tbl("disc_golf_rounds"), (r) => tbl("disc_golf_scores").filter((x) => String(x.round_id) === String(r.id)));
+                body = `${kpiGrid}${together.length ? `<div class="m-muted" style="font-size:12px">🤝 You've played <strong>${together.length}</strong> round${together.length === 1 ? "" : "s"} together. Open <strong>Compare</strong> to see them.</div>` : ""}`;
+              } else if (sub === "rounds") {
+                body = `${Comm.memberRoundsNote ? Comm.memberRoundsNote(theirRounds, detail) : ""}
+            <div style="${scr(42)}">${(profRoundsRef = { rows: theirRounds, author: detail }, theirRounds).map((rd, ri) => `<div class="m-row" data-mcomm-prof-rd="${ri}" style="padding:6px 0;cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(rd.course_name)}${rd.is_scramble ? ` <span class="m-pill blue" style="font-size:9px">Scramble</span>` : ""}${rd.is_partial ? ` <span class="m-pill amber" style="font-size:9px">Partial</span>` : ""}</div><div class="m-row-sub">${esc(rd.date)}</div></div><strong>${rd.is_partial ? "—" : Comm.fmtDiff(rd.diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared rounds.</div>`}</div>`;
+              } else if (sub === "courses") {
+                body = `<div style="${scr(42)}">${theirCourses.map((c) => `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(c.course_name)}</div><div class="m-row-sub">${c.rounds} round${c.rounds === 1 ? "" : "s"} • avg ${Comm.fmtDiff(c.avg_diff)}</div></div><strong>${Comm.fmtDiff(c.best_diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No course breakdown shared.</div>`}</div>`;
+              } else if (sub === "bag") {
+                body = bag ? `
             ${bagCmp && bagCmp.shared_molds.length ? `<div class="m-pill blue" style="margin-bottom:6px;white-space:normal">Shared molds: ${esc(bagCmp.shared_molds.slice(0, 6).join(", "))}</div>` : ""}
-            <div style="display:flex;flex-direction:column;gap:6px;max-height:42dvh;overflow-y:auto">
+            <div style="display:flex;flex-direction:column;gap:6px;${scr(48)}">
               ${bag.discs.map((dc) => `<div class="m-card" style="padding:8px 10px;border-left:4px solid ${esc(dc.color_hex || "#3b82f6")}">
                 <div style="font-weight:700;font-size:13px">${esc(dc.name)}${dc.status === "backup" ? ` <span class="m-pill neutral" style="font-size:9px">Extras</span>` : ""}</div>
                 <div class="m-row-sub">${esc([dc.brand, dc.plastic, dc.weight_g ? `${dc.weight_g}g` : "", [dc.speed, dc.glide, dc.turn, dc.fade].some((v) => v != null) ? `${dc.speed ?? "—"}/${dc.glide ?? "—"}/${dc.turn ?? "—"}/${dc.fade ?? "—"}` : ""].filter(Boolean).join(" • "))}</div>
               </div>`).join("")}
-            </div>
-          ` : `<div class="m-muted" style="font-size:12px">Bag is private.</div>`)
-          : profileSub === "rounds" ? `
-            ${Comm.memberRoundsNote ? Comm.memberRoundsNote(theirRounds, detail) : ""}
-            <div style="max-height:42dvh;overflow-y:auto">${(profRoundsRef = { rows: theirRounds, author: detail }, theirRounds).map((rd, ri) => `<div class="m-row" data-mcomm-prof-rd="${ri}" style="padding:6px 0;cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(rd.course_name)}${rd.is_scramble ? ` <span class="m-pill blue" style="font-size:9px">Scramble</span>` : ""}${rd.is_partial ? ` <span class="m-pill amber" style="font-size:9px">Partial</span>` : ""}</div><div class="m-row-sub">${esc(rd.date)}</div></div><strong>${rd.is_partial ? "—" : Comm.fmtDiff(rd.diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared rounds.</div>`}</div>
-          ` : `
-            ${theirShoes.length ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px">${theirShoes.map((s) => `<span class="m-pill neutral">👟 ${esc(s.brand)} ${esc(s.model)} (${s.miles} mi)</span>`).join("")}</div>` : ""}
-            <div style="max-height:42dvh;overflow-y:auto">${theirRuns.map((r) => `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(r.title || "Run")}</div><div class="m-row-sub">${esc(r.date)} • ${esc(r.pace_str || "—")}</div></div><strong>${r.distance_mi} mi</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared runs.</div>`}</div>
-          `}
+            </div>` : `<div class="m-muted" style="font-size:12px">Bag is private.</div>`;
+              } else {
+                const together = Comm.roundsWithMember(detail.user_id, tbl("disc_golf_rounds"), (r) => tbl("disc_golf_scores").filter((x) => String(x.round_id) === String(r.id)));
+                body = `${dgCmp ? cmpCard("🥏 Disc Golf", dgCmp.rows) : `<div class="m-muted" style="font-size:12px">Disc Golf stats are private.</div>`}
+            ${bagCmp ? `<div class="m-muted" style="font-size:12px;margin-bottom:8px">🎒 Bag overlap: <strong>${bagCmp.shared_molds.length}</strong> shared mold(s)</div>` : ""}
+            ${together.length ? `<div class="m-card" style="padding:10px"><div class="m-card-title"><span>🤝 Rounds together (${together.length})</span></div>${together.slice(0, 15).map((t) => `<div class="m-row" style="padding:4px 0"><div class="m-row-main"><div class="m-row-title">${esc(t.round.course_name)}</div><div class="m-row-sub">${esc(t.round.date)}</div></div><strong>${t.myRow ? esc(String(t.myRow.total_score || "—")) : "—"} vs ${esc(String(t.theirRow.total_score || "—"))}</strong></div>`).join("")}</div>` : ""}`;
+              }
+            } else if (sp.key === "running") {
+              if (sub === "overview") {
+                body = kpiGrid;
+              } else if (sub === "runs") {
+                body = `<div style="${scr(42)}">${theirRuns.map((r) => `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(r.title || "Run")}</div><div class="m-row-sub">${esc(r.date)} • ${esc(r.pace_str || "—")}</div></div><strong>${r.distance_mi} mi</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared runs.</div>`}</div>`;
+              } else if (sub === "shoes") {
+                body = `<div style="display:flex;gap:5px;flex-wrap:wrap">${theirShoes.map((s) => `<span class="m-pill neutral">👟 ${esc(s.brand)} ${esc(s.model)} (${s.miles} mi)</span>`).join("")}</div>`;
+              } else {
+                body = rnCmp ? cmpCard("🏃 Running", rnCmp) : `<div class="m-muted" style="font-size:12px">Running stats are private.</div>`;
+              }
+            } else {
+              const wl = (detail.summary && detail.summary.wellness) || {};
+              if (sub === "overview") {
+                const types = Object.entries(wl.workout_types || {}).sort((a, b) => b[1] - a[1]).slice(0, 8);
+                body = `${kpiGrid}${types.length ? `<div style="display:flex;gap:5px;flex-wrap:wrap">${types.map(([t, n]) => `<span class="m-pill neutral">${esc(t)} × ${n}</span>`).join("")}</div>` : ""}`;
+              } else if (sub === "recent") {
+                const wr = Array.isArray(wl.recent_workouts) ? wl.recent_workouts : [];
+                body = `<div style="${scr(42)}">${wr.map((w) => `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(w.title || w.type || "Workout")}</div><div class="m-row-sub">${esc(w.date)}${w.type && w.title && w.title !== w.type ? ` • ${esc(w.type)}` : ""}</div></div><strong>${w.duration_min ? `${w.duration_min} min` : "—"}${w.effort ? ` • ${w.effort}/10` : ""}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No recent workouts shared yet.</div>`}</div>`;
+              } else {
+                body = cmpCard("💪 Workouts", Comm.compareWorkouts(myLiveSum, detail.summary));
+              }
+            }
+            return `
+          ${sports.length > 1 ? `<div class="m-chip-bar" style="margin-bottom:6px">${sports.map((x) => `<button type="button" class="m-chip ${x.key === sp.key ? "active" : ""}" data-mcomm-sport="${x.key}">${x.label}</button>`).join("")}</div>` : ""}
+          <div class="m-muted" style="font-size:11px;margin-bottom:6px">👀 Viewing ${esc(nameLbl)}&apos;s ${esc(sp.label.replace(/^\S+\s/, ""))} — read-only, only what they chose to share.</div>
+          <div class="m-chip-bar" style="margin-bottom:8px">${tabs.map((x) => `<button type="button" class="m-chip ${x.key === sub ? "active" : ""}" data-mcomm-psub="${x.key}">${x.label}</button>`).join("")}</div>
+          ${body}`;
+          })()}
         `, { skipAutoMode: true });
         document.getElementById("mcomm-back").onclick = () => renderCommSheet(null);
         document.querySelectorAll("[data-mcomm-psub]").forEach((b) => { b.onclick = () => { profileSub = b.dataset.mcommPsub; renderCommSheet(detail.user_id); }; });
+        document.querySelectorAll("[data-mcomm-sport]").forEach((b) => { b.onclick = () => { profileSport = b.dataset.mcommSport; profileSub = "overview"; renderCommSheet(detail.user_id); }; });
         const folBtn = document.getElementById("mcomm-follow-det");
         if (folBtn) folBtn.onclick = async () => {
           const st = detail.follow_status || "";
@@ -5476,7 +5530,9 @@
       }
 
       const pendCnt = Number((followsData.pending_requests || []).length || status.pending_follow_requests || 0);
-      const otherMembers = members.filter((m) => !isSelfM(m));
+      const meCtxS = mobileMeContext();
+      // A placeholder that's really me ("Dylan", "You") is not another player.
+      const otherMembers = members.filter((m) => !isSelfM(m) && !(isDummyM(m) && meCtxS && Comm.isMe(m.display_name || m.username, meCtxS)));
       const myDg = (myLiveSum && myLiveSum.disc_golf) || {};
       const myRn = (myLiveSum && myLiveSum.running) || {};
       const myUname = (state.auth && state.auth.username) || myProf.username || "you";
@@ -5487,15 +5543,15 @@
         if (memberFilter === "following") return Boolean(m.is_following);
         return true;
       });
-      openSheet(`
-        <h3>🌐 Social Hub</h3>
+      paint(`
+        ${pageHost ? "" : "<h3>🌐 Social Hub</h3>"}
         <div class="m-chip-bar" style="margin-bottom:8px;overflow-x:auto">
-          <button type="button" class="m-chip ${activeTab === "profile" ? "active" : ""}" data-mcomm-tab="profile">👤 Me</button>
-          <button type="button" class="m-chip ${activeTab === "members" ? "active" : ""}" data-mcomm-tab="members">🌐 Players (${otherMembers.length})</button>
           <button type="button" class="m-chip ${activeTab === "feed" ? "active" : ""}" data-mcomm-tab="feed">📰 Feed</button>
+          <button type="button" class="m-chip ${activeTab === "members" ? "active" : ""}" data-mcomm-tab="members">🌐 People (${otherMembers.length})</button>
           <button type="button" class="m-chip ${activeTab === "boards" ? "active" : ""}" data-mcomm-tab="boards">🏆 Boards</button>
           <button type="button" class="m-chip ${activeTab === "friends" ? "active" : ""}" data-mcomm-tab="friends">👥 Friends${pendCnt ? ` (${pendCnt})` : ""}</button>
           <button type="button" class="m-chip ${activeTab === "privacy" ? "active" : ""}" data-mcomm-tab="privacy">🔒 Privacy</button>
+          <button type="button" class="m-chip ${activeTab === "profile" ? "active" : ""}" data-mcomm-tab="profile">👤 Me</button>
         </div>
         ${activeTab === "profile" ? `
           <div class="m-card" style="padding:12px;margin-bottom:8px;background:rgba(0,200,5,0.06);border:1px solid rgba(0,200,5,0.28)">
@@ -5518,7 +5574,7 @@
             </div>
           </div>
           <div class="m-muted" style="font-size:11px;font-weight:700;margin:6px 0 4px">Compare Against Players (${otherMembers.length})</div>
-          <div style="display:flex;flex-direction:column;gap:6px;max-height:28dvh;overflow-y:auto">
+          <div style="display:flex;flex-direction:column;gap:6px;${scr(28)}">
             ${otherMembers.slice(0, 6).map((m) => {
               const dg = (m.summary && m.summary.disc_golf) || {};
               const dm = isDummyM(m);
@@ -5530,29 +5586,29 @@
             }).join("") || `<div class="m-muted" style="font-size:12px">No other players yet.</div>`}
           </div>
         ` : activeTab === "feed" ? `
-          <div class="m-chip-bar" style="margin-bottom:6px">${[["all", "All"], ["following", "Following"], ["disc_golf", "Disc Golf"], ["running", "Running"], ["aces", "Aces"]].map(([k, l]) => `<button type="button" class="m-chip ${feedFilter === k ? "active" : ""}" data-mcomm-ff="${k}">${l}</button>`).join("")}</div>
-          <div style="display:flex;flex-direction:column;gap:8px;max-height:46dvh;overflow-y:auto">
+          <div class="m-chip-bar" style="margin-bottom:6px">${[["all", "All"], ["following", "Following"], ["disc_golf", "Disc Golf"], ["running", "Runs"], ["workouts", "Workouts"], ["aces", "Aces"]].map(([k, l]) => `<button type="button" class="m-chip ${feedFilter === k ? "active" : ""}" data-mcomm-ff="${k}">${l}</button>`).join("")}</div>
+          <div style="display:flex;flex-direction:column;gap:8px;${scr(46)}">
             ${feedItems.map((it, fi) => {
               const a = it.author || {}; const st = it.stats || {}; const isDG = it.kind === "disc_golf_round" || it.kind === "ace";
               return `<div class="m-card" data-mcomm-open="${fi}" style="padding:10px;cursor:pointer">
                 <div style="font-size:12px;font-weight:700;display:flex;justify-content:space-between;gap:6px"><span>${esc(a.avatar_emoji || "👤")} ${esc(a.display_name || a.username)} <span class="m-muted" style="font-weight:400">• ${esc(it.date)}</span></span><span class="m-muted" style="font-weight:700;font-size:11px">${it.detail ? "🗺 " : ""}Open ›</span></div>
                 <div style="font-weight:700;font-size:13.5px;margin-top:2px">${esc(it.title)}</div>
-                <div class="m-row-sub">${isDG ? `${Comm.fmtDiff(st.diff)} (${st.score || "—"}/${st.par || "—"})` : `${st.distance_mi} mi • ${esc(st.pace_str || "—")}`}</div>
+                <div class="m-row-sub">${isDG ? `${Comm.fmtDiff(st.diff)} (${st.score || "—"}/${st.par || "—"})` : (it.kind === "workout" ? `💪 ${esc(it.subtitle || "Workout")}${st.duration_min ? ` • ${st.duration_min} min` : ""}${st.effort ? ` • effort ${st.effort}/10` : ""}` : `${st.distance_mi} mi • ${esc(st.pace_str || "—")}`)}</div>
                 <div style="display:flex;gap:4px;margin-top:6px;flex-wrap:wrap">
                   ${["🔥", "🥏", "👏", "💪"].map((em) => { const e = (it.reactions && it.reactions[em]) || { count: 0, mine: false }; return `<button type="button" class="m-btn ${e.mine ? "primary" : ""} sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-mcomm-rx="${em}" data-uid="${a.user_id}" data-key="${esc(it.item_key)}">${em}${e.count ? ` ${e.count}` : ""}</button>`; }).join("")}
                 </div>
               </div>`;
-            }).join("") || `<div class="m-muted" style="font-size:12px;padding:8px">No activity yet — enable sharing in Privacy!</div>`}
+            }).join("") || `<div class="m-muted" style="font-size:12px;padding:8px">Nothing here yet. This is where friends&apos; rounds, runs and workouts show up (yours stay in Disc Golf, Running and Workouts). Turn on sharing in Privacy or follow friends.</div>`}
           </div>
         ` : activeTab === "boards" ? `
           <div class="m-chip-bar" style="margin-bottom:6px">${[["dg_rounds", "DG Rounds"], ["dg_best", "Best"], ["dg_aces", "Aces"], ["run_miles", "Run Mi"], ["streak", "Streak"]].map(([k, l]) => `<button type="button" class="m-chip ${lbMetric === k ? "active" : ""}" data-mcomm-lb="${k}">${l}</button>`).join("")}</div>
-          <div style="max-height:46dvh;overflow-y:auto">${lbEntries.map((e) => `<div class="m-row" data-mcomm-view="${e.user_id}" style="cursor:pointer"><span><strong>${e.rank <= 3 ? ["🥇", "🥈", "🥉"][e.rank - 1] : e.rank}.</strong> ${esc(e.avatar_emoji || "👤")} ${esc(e.display_name)}</span><strong>${esc(e.display)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No leaderboard opt-ins yet.</div>`}</div>
+          <div style="${scr(46)}">${lbEntries.map((e) => `<div class="m-row" data-mcomm-view="${e.user_id}" style="cursor:pointer"><span><strong>${e.rank <= 3 ? ["🥇", "🥈", "🥉"][e.rank - 1] : e.rank}.</strong> ${esc(e.avatar_emoji || "👤")} ${esc(e.display_name)}</span><strong>${esc(e.display)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No leaderboard opt-ins yet.</div>`}</div>
         ` : activeTab === "friends" ? `
           ${(followsData.pending_requests || []).map((p) => `<div class="m-row"><span>${esc(p.avatar_emoji || "👤")} <strong>${esc(p.display_name || p.username)}</strong></span><div style="display:flex;gap:4px"><button type="button" class="m-btn primary sm" data-mcomm-fresp="${p.user_id}" data-act="approve">Accept</button><button type="button" class="m-btn sm" data-mcomm-fresp="${p.user_id}" data-act="decline">No</button></div></div>`).join("")}
           <div class="m-muted" style="font-size:11.5px;font-weight:700;margin:6px 0 4px">Following (${(followsData.following || []).length})</div>
           ${(followsData.following || []).map((u) => `<div class="m-row"><span data-mcomm-view="${u.user_id}" style="cursor:pointer">${esc(u.avatar_emoji || "👤")} <strong>${esc(u.display_name || u.username)}</strong></span><button type="button" class="m-btn sm" data-mcomm-unfollow="${u.user_id}">Unfollow</button></div>`).join("") || `<div class="m-muted" style="font-size:12px">Not following anyone yet.</div>`}
         ` : activeTab === "privacy" ? `
-          <form id="m-comm-prof-form" style="display:flex;flex-direction:column;gap:6px;max-height:50dvh;overflow-y:auto">
+          <form id="m-comm-prof-form" style="display:flex;flex-direction:column;gap:6px;${scr(50)}">
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="is_public" ${myProf.is_public ? "checked" : ""} /><span>Enable Social Profile</span></label>
             <div class="m-field"><label>Who can view?</label><select class="m-select" name="visibility_mode"><option value="server" ${(myProf.visibility_mode || "server") === "server" ? "selected" : ""}>All server members</option><option value="friends" ${myProf.visibility_mode === "friends" ? "selected" : ""}>Friends only</option><option value="private" ${myProf.visibility_mode === "private" ? "selected" : ""}>Private</option></select></div>
             <div class="m-grid-2">
@@ -5574,7 +5630,7 @@
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_runs_detail" ${myProf.share_runs_detail ? "checked" : ""} /><span>Recent runs (40, no GPS)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_running_shoes" ${myProf.share_running_shoes ? "checked" : ""} /><span>Shoe rotation (no prices)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_prs" ${myProf.share_prs ? "checked" : ""} /><span>PRs &amp; aces log</span></label>
-            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_wellness" ${myProf.share_wellness ? "checked" : ""} /><span>💪 Workout counts &amp; streak</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_wellness" ${myProf.share_wellness ? "checked" : ""} /><span>💪 Workouts (counts, streak &amp; recent sessions)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="show_on_leaderboards" ${myProf.show_on_leaderboards ? "checked" : ""} /><span>🏆 Show on Leaderboards</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_auto_publish" ${myProf.share_auto_publish !== false ? "checked" : ""} /><span>🔄 Auto-sync updates to Social Hub</span></label>
             <div class="m-muted" style="font-size:11px;padding:2px 0">Ready: <strong>${tbl("disc_golf_discs").length}</strong> discs • <strong>${tbl("disc_golf_rounds").length}</strong> rounds • <strong>${tbl("runs").length}</strong> runs</div>
@@ -5586,7 +5642,7 @@
         ` : `
           <input type="search" class="m-input" id="mcomm-search" value="${esc(memberSearch)}" placeholder="Search players…" style="margin-bottom:6px;min-height:36px" />
           <div class="m-chip-bar" style="margin-bottom:6px">${[["all", "All"], ["real", "Accounts"], ["dummy", "👻 Unclaimed"], ["following", "Following"]].map(([k, l]) => `<button type="button" class="m-chip ${memberFilter === k ? "active" : ""}" data-mcomm-mf="${k}">${l}</button>`).join("")}</div>
-          <div style="display:flex;flex-direction:column;gap:6px;max-height:42dvh;overflow-y:auto">
+          <div style="display:flex;flex-direction:column;gap:6px;${scr(42)}">
             ${filtM.map((m) => {
               const dg = m.summary && m.summary.disc_golf; const rn = m.summary && m.summary.running;
               const dm = isDummyM(m);
@@ -5615,14 +5671,14 @@
           const item = rd && Comm.profileRoundItem ? Comm.profileRoundItem(rd, profRoundsRef.author) : null;
           if (!item) return;
           const uid = profRoundsRef.author && profRoundsRef.author.user_id;
-          openSharedItemSheet(item, () => openCommunitySheet(uid != null ? Number(uid) : null, "members", "rounds"));
+          openSharedItemSheet(item, () => reopen(uid != null ? Number(uid) : null, "members", "rounds"));
         };
       });
       document.querySelectorAll("[data-mcomm-open]").forEach((el) => {
         el.onclick = (ev) => {
           if (ev.target.closest("[data-mcomm-rx]")) return;
           const it = feedItems[Number(el.dataset.mcommOpen)];
-          if (it) openSharedItemSheet(it, () => openCommunitySheet(null, "feed"));
+          if (it) openSharedItemSheet(it, () => reopen(null, "feed"));
         };
       });
       document.querySelectorAll("[data-mcomm-rx]").forEach((b) => { b.onclick = async () => { await api("/sync/v1/community/reactions", { method: "POST", body: JSON.stringify({ target_user_id: Number(b.dataset.uid), item_key: b.dataset.key, emoji: b.dataset.mcommRx }) }); await loadTab("feed"); renderCommSheet(null); }; });
@@ -5635,7 +5691,7 @@
         if (!confirm("Set profile to PRIVATE and wipe all shared data?")) return;
         await api("/sync/v1/community/profile", { method: "PUT", body: JSON.stringify({ is_public: false, visibility_mode: "private", share_disc_golf: false, share_dg_bag: false, share_dg_extras: false, share_dg_rounds: false, share_dg_round_players: false, share_dg_round_detail: false, share_dg_courses: false, share_running: false, share_runs_detail: false, share_running_shoes: false, share_prs: false, share_wellness: false, show_on_leaderboards: false, summary: {} }) });
         toast("Set to private 🔒");
-        openCommunitySheet(null, "privacy");
+        reopen(null, "privacy");
       };
       const mSyncNow = document.getElementById("mcomm-sync-now");
       if (mSyncNow) mSyncNow.onclick = () => scheduleMobileAutoPublishSocial(true);
@@ -5680,11 +5736,42 @@
         try {
           await api("/sync/v1/community/profile", { method: "PUT", body: JSON.stringify({ ...opts, summary }) });
           toast(opts.is_public ? "Social profile & privacy saved ✓" : "Set to private & wiped ✓");
-          openCommunitySheet(null, "privacy");
+          reopen(null, "privacy");
         } catch (err) { toast(err.message, true); }
       };
     };
     await renderCommSheet(preselectUserId);
+  }
+
+  // ── Social tab: everyone else's rounds, runs and workouts. Disc Golf / Running / Workouts stay 100% yours. ──
+  function socialFeatureOn() { return getMobileSetting("feature_social_enabled", "true") !== "false"; }
+  function openSocialTab(uid = null, tab = "feed", sub = "overview") {
+    state.socialUid = uid; state.socialTab = tab; state.socialSub = sub;
+    // Tapping an "Open Social" button is an explicit ask, so switch the tab on if it was hidden (nothing is deleted either way).
+    if (isTabDisabled("social")) { const d = getDisabledTabs(); d.delete("social"); saveDisabledTabs(d); }
+    if (state.tab !== "social") state.prevTab = state.tab;
+    state.tab = "social";
+    try { closeSheet(); } catch (_) {}
+    render();
+    window.scrollTo(0, 0);
+  }
+  function renderSocialTab() {
+    if (!socialFeatureOn()) {
+      return `<div class="m-card"><div class="m-card-title"><span>🌐 Social is switched off</span></div><div class="m-muted" style="font-size:12.5px;line-height:1.5">Turn it back on in More → Full Mobile Setup Wizard (section 5, Features &amp; Modules) or in Settings on the desktop app. Nothing was deleted: your rounds, runs and workouts are all still here.</div></div>`;
+    }
+    if (!(state.auth && state.auth.token)) {
+      return `<div class="m-card"><div class="m-card-title"><span>🌐 Social</span></div><div class="m-muted" style="font-size:12.5px;line-height:1.5">Social shows your friends&apos; rounds, runs and workouts from your LifeLedger sync server. Sign in to a sync server to use it. Your own Disc Golf, Running and Workouts always stay on this phone, signed in or not.</div></div>`;
+    }
+    return `<div id="m-social-host"><div class="m-card"><div class="m-muted" style="font-size:12.5px">Loading Social…</div></div></div>`;
+  }
+  function mountSocialPage(uid = null, tab = "feed", sub = "overview") {
+    const host = document.getElementById("m-social-host");
+    if (!host) return;
+    state._socialMountSeq = (state._socialMountSeq || 0) + 1;
+    const seq = state._socialMountSeq;
+    openCommunitySheet(uid, tab, sub, host).catch((e) => {
+      if (seq === state._socialMountSeq && host.isConnected) host.innerHTML = `<div class="m-card"><div class="m-muted" style="font-size:12.5px">Couldn&apos;t load Social${e && e.message ? ` (${esc(e.message)})` : ""}. Pull down or reopen the tab to retry.</div></div>`;
+    });
   }
 
   async function openBulkLinkPlayersSheet(preselectName = "") {
@@ -11142,9 +11229,9 @@
     const map = {
       today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Credit", mail: "Mail", money: "Money", bills: "Bills", goals: "Goals",
       shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
-      wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf", dg_courses: "DG Courses", dg_people: "DG People & Social", dg_analytics: "DG Analytics", dg_settings: "DG Settings", dg_live: "Live Round",
-      dg_bag: "Disc Bag", dg_pbs: "DG Stats", dg_social: "DG Social", run_log: "Running",
-      run_shoes: "Shoes", run_pbs: "Run PBs", run_social: "Run Social", data: "All Categories",
+      wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf", dg_courses: "DG Courses", dg_people: "DG People", dg_analytics: "DG Analytics", dg_settings: "DG Settings", dg_live: "Live Round",
+      dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
+      run_shoes: "Shoes", run_pbs: "Run PBs", social: "Social", data: "All Categories",
       analytics: "Analytics", mydata: "My Data & Storage", everything: "Everything",
     };
     return map[t] || "LifeLedger";
@@ -11271,6 +11358,7 @@
         <div class="m-field"><label>5. v7.0 Features &amp; Modules</label>
           <div style="display:flex;flex-direction:column;gap:6px">
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="trendsOn" ${readPref("feature_trends_enabled", "0") === "1" ? "checked" : ""} /><span>📈 Trends page (changes over time)</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="socialOn" ${socialFeatureOn() ? "checked" : ""} /><span>🌐 Social (friends&apos; rounds, runs &amp; workouts). Off hides it; nothing is deleted</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="smartDet" ${readPref("exp_smart_detectors_enabled", "0") === "1" ? "checked" : ""} /><span>🛰️ Smart Detectors (bills, dupes, fees, meds)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="quickLinks" ${readPref("exp_quick_links_enabled", "0") === "1" ? "checked" : ""} /><span>🔗 Quick-Pay / Bank App Deep Links</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="autoLoan" ${readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "checked" : ""} /><span>🏦 Auto-Recognize Loan Payments</span></label>
@@ -11309,6 +11397,7 @@
       savePref("bg_pattern", f.bgPattern.value);
       savePref("exp_smart_detectors_enabled", f.smartDet.checked ? "1" : "0");
       savePref("feature_trends_enabled", f.trendsOn.checked ? "1" : "0");
+      if (f.socialOn && f.socialOn.checked !== socialFeatureOn()) { setMobileSetting("feature_social_enabled", f.socialOn.checked ? "true" : "false"); markDirty(); }
       savePref("exp_quick_links_enabled", f.quickLinks.checked ? "1" : "0");
       savePref("exp_auto_loan_payment_enabled", f.autoLoan.checked ? "1" : "0");
       savePref("feature_cycle_tracker_enabled", f.cycleTrk.checked ? "1" : "0");
@@ -16350,7 +16439,7 @@
         state.mCommunity = { error: true, needs_auth: isAuth, is_signed_in: hasToken, error_msg: em, enabled: false, members: [], pendingRounds: [], sentRounds: [] };
       }).finally(() => { state._mCommLoading = false; safeBgRender(); });
     };
-    if (sub === "dg_social" || sub === "dg_people" || sub === "dg_rounds") loadMobComm();
+    if (sub === "dg_people" || sub === "dg_rounds") loadMobComm();
     if (sub === "dg_courses" || sub === "dg_rounds") autoPullSharedCourses({ silent: true }).catch(() => {});
 
     const pendingTags = (state.mCommunity && Array.isArray(state.mCommunity.pendingRounds)) ? state.mCommunity.pendingRounds : [];
@@ -16387,7 +16476,7 @@
         <div class="m-chip-bar">
           ${!isTabDisabled("dg_rounds") ? `<button type="button" class="m-chip ${sub === "dg_rounds" ? "active" : ""}" data-m-tab="dg_rounds">Rounds</button>` : ""}
           ${!isTabDisabled("dg_courses") ? `<button type="button" class="m-chip ${sub === "dg_courses" ? "active" : ""}" data-m-tab="dg_courses">Courses</button>` : ""}
-          ${!isTabDisabled("dg_people") ? `<button type="button" class="m-chip ${sub === "dg_people" || sub === "dg_social" ? "active" : ""}" data-m-tab="dg_people">People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>` : ""}
+          ${!isTabDisabled("dg_people") ? `<button type="button" class="m-chip ${sub === "dg_people" ? "active" : ""}" data-m-tab="dg_people">People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>` : ""}
           ${!isTabDisabled("dg_analytics") ? `<button type="button" class="m-chip ${sub === "dg_analytics" ? "active" : ""}" data-m-tab="dg_analytics">Analytics</button>` : ""}
           ${!isTabDisabled("dg_bag") ? `<button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>` : ""}
           ${!isTabDisabled("dg_pbs") ? `<button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>` : ""}
@@ -16467,7 +16556,7 @@
         </div>`;
     }
 
-    if (sub === "dg_people" || sub === "dg_social") {
+    if (sub === "dg_people") {
       const Comm = window.LifeLedgerCommunity;
       const norm = _canonPersonName;
       const dupSavedCnt = _countDuplicateSavedPeople();
@@ -16524,10 +16613,8 @@
         if (m.is_self || (myUidMobDir > 0 && Number(m.user_id) === myUidMobDir)) return false;
         return Boolean(m.share_disc_golf || m.share_running || (m.summary && m.summary.disc_golf));
       });
-      const extraPeopleMob = people.filter((p) => {
-        const lk = Comm ? Comm.getLinkedMember(p.name) : null;
-        return !(Comm && Comm.isOtherRealSocial ? Comm.isOtherRealSocial(lk, myUidMobDir) : (lk && !lk.is_dummy && Number(lk.user_id) > 0 && (myUidMobDir <= 0 || Number(lk.user_id) !== myUidMobDir)));
-      });
+      const extraPeopleMob = people; // everyone from your rounds; linked friends get an @badge + Social profile button
+      const socOnMob = socialFeatureOn();
       const myProfMob = (commMob && commMob.my_profile) || {};
       return `${headerStrip}
         ${renderPendingTagsCard()}
@@ -16538,49 +16625,16 @@
           </div>
         </div>` : ""}
         <div class="m-card">
-          <div class="m-card-title"><span>👥 People &amp; Social</span><span class="m-pill ${commMob && commMob.enabled && myProfMob.is_public ? "green" : "neutral"}" style="font-size:9.5px">${!commMob ? "Loading…" : commMob.error ? (commMob.is_signed_in && !commMob.needs_auth ? "Error" : "Offline") : !commMob.enabled ? "Off" : myProfMob.is_public ? "Public" : "Private"}</span></div>
-          <div class="m-muted" style="font-size:11.5px">Social accounts auto-link by name (tap Link/Override to adjust). Add Extra Players only for guests without an account.</div>
-          ${commMob && !commMob.error && commMob.enabled === false ? `<div class="m-banner" style="font-size:12px;line-height:1.45">🌐 <strong>Social is switched off on this server.</strong> Your rounds, courses and stats all still work on this phone. ${state.auth && state.auth.role === "admin" ? `As the admin you can turn it on.<div style="margin-top:8px"><button type="button" class="m-btn sm" data-m-jump-more="server_admin">Open Server Admin</button></div>` : "Ask the server admin to enable Community to see friends and compare rounds."}</div>` : ""}
-          ${commMob && commMob.error ? `<div class="m-muted" style="font-size:11.5px;color:#fbbf24">${commMob.is_signed_in && !commMob.needs_auth ? `Could not load server members${commMob.error_msg ? ` (${esc(commMob.error_msg)})` : ""}. Reopen tab to retry.` : `Sign in to your sync server in Settings → Sync to see everyone.`}</div>` : ""}
+          <div class="m-card-title"><span>👥 People</span></div>
+          <div class="m-muted" style="font-size:11.5px;line-height:1.45">Everyone you&apos;ve played with, and how you stack up. A name that matches someone on Social (spelling doesn&apos;t have to be perfect) links automatically, and their profile is one tap away.</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
-            <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px" id="btn-m-bulk-link-ppl">🔗 Link / Override</button>
-            <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px" id="btn-m-soc-manage">🔒 Privacy</button>
-            <button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ Extra</button>
+            <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px" id="btn-m-bulk-link-ppl">🔗 Link names</button>
+            ${socOnMob ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px" id="btn-m-soc-feed">🌐 Open Social</button>` : ""}
+            <button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ Add person</button>
           </div>
         </div>
-        ${socialRealMob.length ? `<div class="m-card" data-fold="dgp-social" data-fold-open>
-          <div class="m-card-title"><span>🌐 Social Accounts (${socialRealMob.length})</span></div>
-          ${socialRealMob.map((m) => {
-            const dg = (m.summary && m.summary.disc_golf) || {};
-            const linkedNamesM = Comm && Comm.getLinkedPlayersForUser ? Comm.getLinkedPlayersForUser(m.user_id) : [];
-            const localMatch = people.find((p) => { const lk = Comm ? Comm.getLinkedMember(p.name) : null; return lk && Number(lk.user_id) === Number(m.user_id); }) || null;
-            const localSt = localMatch ? pStats(localMatch) : null;
-            const rCnt = Math.max(Number(dg.rounds_count || 0), localSt ? localSt.count : 0);
-            const bDiff = dg.best_diff != null ? fmtPar(dg.best_diff) : "—";
-            const aDiff = dg.avg_diff != null ? fmtPar(dg.avg_diff) : (localSt && localSt.avgDiff !== null ? (Number(localSt.avgDiff) > 0 ? `+${localSt.avgDiff}` : localSt.avgDiff) : "—");
-            return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-                <strong style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                  <span>${esc(m.avatar_emoji || "👤")}</span>
-                  ${esc(m.display_name || m.username || "Member")}
-                  <span class="m-pill blue" style="font-size:9px">@${esc(m.username || "")}</span>
-                </strong>
-                <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
-                  <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-profile="${m.user_id}">👤 Profile</button>
-                  <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-cmp="${m.user_id}">⚖ Compare</button>
-                </div>
-              </div>
-              ${linkedNamesM.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span class="m-muted" style="font-size:10px">Linked:</span>${linkedNamesM.map((ln) => `<span class="m-pill neutral" style="display:inline-flex;align-items:center;gap:3px;font-size:10px;padding:1px 6px">${esc(ln)}<button type="button" style="background:none;border:none;color:#f87171;font-weight:800;font-size:11px;line-height:1;padding:0 1px;cursor:pointer" data-m-unlink-name="${esc(ln)}" aria-label="Remove ${esc(ln)}">×</button></span>`).join("")}${linkedNamesM.length >= 3 ? `<button type="button" class="m-btn sm" style="min-height:22px;padding:1px 6px;font-size:10px;color:#fbbf24" data-m-dg-blink="">Manage</button>` : ""}</div>` : ""}
-              <div class="m-kpi-grid-3">
-                <div class="m-kpi-mini"><span>Rounds</span><strong>${rCnt}</strong></div>
-                <div class="m-kpi-mini"><span>${localSt && (localSt.wins || localSt.losses || localSt.ties) ? "vs You" : "Best"}</span><strong>${localSt && (localSt.wins || localSt.losses || localSt.ties) ? `${localSt.wins}-${localSt.losses}-${localSt.ties}` : bDiff}</strong></div>
-                <div class="m-kpi-mini"><span>Avg</span><strong>${aDiff}</strong></div>
-              </div>
-            </div>`;
-          }).join("")}
-        </div>` : ""}
         <div class="m-card" data-fold="dgp-guests" ${extraPeopleMob.length ? "data-fold-open" : ""}>
-          <div class="m-card-title"><span>👥 Extra / Guest Players (${extraPeopleMob.length})</span></div>
+          <div class="m-card-title"><span>👥 Players from your rounds (${extraPeopleMob.length})</span></div>
           ${extraPeopleMob.length ? extraPeopleMob.map((p) => {
             const st = pStats(p);
             const lk = Comm ? Comm.getLinkedMember(p.name) : null;
@@ -16600,14 +16654,14 @@
                   ${dup && !isOtherSocM ? `<span class="m-pill amber" style="font-size:9px">Match: ${esc(dup.name)}?</span>` : ""}
                 </strong>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
-                  ${isOtherSocM ? `
-                    <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-profile="${lk.user_id}">👤 Profile</button>
-                    <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-cmp="${lk.user_id}">⚖ Compare</button>
-                  ` : `
+                  ${isOtherSocM && socOnMob ? `
+                    <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-profile="${lk.user_id}">🌐 Social profile</button>
+                  ` : ""}
+                  ${`
                     ${dup ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-merge-from="${esc(p.name)}" data-m-dg-merge-into="${esc(dup.name)}">⇄ Merge → ${esc(dup.name)}</button>` : ""}
                     ${p.fromHistory ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-save-person="${esc(p.name)}">+ Save</button>` : ""}
                     ${!p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-blink="${esc(p.name)}">${lk ? `Aliases` : `🔗 Link`}</button>` : ""}
-                    ${lk && !p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-profile="${lk.user_id}">👤 Profile</button><button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">⚖ Compare</button>` : ""}
+                    ${lk && !p.is_me && !isOtherSocM && socOnMob ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-profile="${lk.user_id}">👤 Profile</button>` : ""}${lk && !p.is_me && socOnMob ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">⚖ Compare</button>` : ""}
                     ${!p.fromHistory && p.id != null ? `<button type="button" class="m-btn danger sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-del-person="${p.id}" aria-label="Delete ${esc(p.name)}">✕</button>` : ""}
                   `}
                 </div>
@@ -16618,7 +16672,7 @@
                 <div class="m-kpi-mini"><span>Avg</span><strong>${st.avgDiff !== null ? (Number(st.avgDiff) > 0 ? `+${st.avgDiff}` : st.avgDiff) : "—"}</strong></div>
               </div>
             </div>`;
-          }).join("") : `<div class="m-muted" style="font-size:12.5px">No extra guest players — tap <strong>+ Extra</strong> only for non-account guests.</div>`}
+          }).join("") : `<div class="m-muted" style="font-size:12.5px">No other players yet. Log a round with friends and they show up here automatically.</div>`}
         </div>
         ${sentTags.length ? `<div class="m-card" data-fold="dgp-sent">
           <div class="m-card-title"><span>📤 Sent Approvals (${sentTags.length})</span></div>
@@ -16815,59 +16869,6 @@
             <button type="button" class="m-btn sm" id="btn-mdg-repair-rounds" style="width:100%">🔧 Repair Imported / Partial Rounds</button>
             <div class="m-muted" style="font-size:10.5px;margin-top:4px">Fixes partial rounds, par mismatches, recalculates birdies/pars/bogeys, and auto-tags legacy "Player + Player" scramble/doubles rounds.</div>
           </div>
-        </div>`;
-    }
-
-    if (sub === "dg_social") {
-      const comm = state.mCommunity || null;
-      const Comm = window.LifeLedgerCommunity;
-      const myUidM = Number((state.auth && state.auth.user_id) || (comm && comm.my_profile && comm.my_profile.user_id) || 0);
-      const isSelfD = (m) => Boolean(m && (m.is_self || (myUidM > 0 && Number(m.user_id) === myUidM)));
-      const list = (comm && Array.isArray(comm.members)) ? comm.members.filter((m) => !isSelfD(m) && (m.share_disc_golf || m.is_dummy)) : [];
-      const myProfM = (comm && comm.my_profile) || {};
-      const myDgSolo = rounds.filter((r) => !Number(r.exclude_from_stats || 0) && !Number(r.is_partial || 0) && !_dgIsRoundScramble(r, scoresFor(r.id)) && Number(r.holes_count || r.holes || 18) === 18);
-      const myDiffs = myDgSolo.map((r) => {
-        const me = scoresFor(r.id).find((s) => Number(s.is_me || 0) === 1 && !Number(s.is_team || 0));
-        if (!me || !(Number(me.total_score || 0) > 0)) return null;
-        return Number(me.total_score) - Number(r.course_par || r.par || 54);
-      }).filter((x) => x !== null);
-      const myBest = myDiffs.length ? Math.min(...myDiffs) : null;
-      const myAvg = myDiffs.length ? (myDiffs.reduce((a, b) => a + b, 0) / myDiffs.length).toFixed(1) : null;
-      return `${headerStrip}
-        ${renderPendingTagsCard()}
-        <div class="m-card" style="background:rgba(0,200,5,0.06);border:1px solid rgba(0,200,5,0.28)">
-          <div class="m-card-title"><span>${esc(myProfM.avatar_emoji || "👤")} My Profile</span><span class="m-pill ${myProfM.is_public ? "green" : "neutral"}" style="font-size:9px">${myProfM.is_public ? "Public" : "Private"}</span></div>
-          <div class="m-kpi-grid-3">
-            <div class="m-kpi-mini"><span>18h Rds</span><strong>${myDgSolo.length}</strong></div>
-            <div class="m-kpi-mini"><span>Best</span><strong>${myBest !== null ? fmtPar(myBest) : "—"}</strong></div>
-            <div class="m-kpi-mini"><span>Avg</span><strong>${myAvg !== null ? fmtPar(myAvg) : "—"}</strong></div>
-          </div>
-          <div style="display:flex;gap:6px;margin-top:8px">
-            <button type="button" class="m-btn sm" style="flex:1" id="btn-m-soc-link">🔗 Auto-Link</button>
-            <button type="button" class="m-btn primary sm" style="flex:1" id="btn-m-soc-manage">🔒 Privacy &amp; Hub</button>
-          </div>
-        </div>
-        <div class="m-card" data-fold="dgsoc-list" data-fold-open>
-          <div class="m-card-title"><span>🌐 Players &amp; Compare (${list.length})</span></div>
-          ${!comm ? `<div class="m-muted" style="font-size:12px">Loading server players…</div>`
-            : comm.error ? (comm.is_signed_in && !comm.needs_auth
-              ? `<div class="m-muted" style="font-size:12px">Could not load players from your sync server${comm.error_msg ? ` (${esc(comm.error_msg)})` : ""}. Tap Refresh or reopen this tab to retry.</div>`
-              : `<div class="m-muted" style="font-size:12px">${comm.needs_auth && state.auth && state.auth.token ? "Sync session expired — sign in again in Settings → Sync." : "Sign in to your sync server to view &amp; compare players."}</div>`)
-            : !comm.enabled ? `<div class="m-muted" style="font-size:12px">Member Profiles are disabled on this sync server. Ask your admin to enable them.</div>`
-            : list.length ? list.map((m) => {
-                const dg = (m.summary && m.summary.disc_golf) || {};
-                const lk = Comm ? Comm.getLinkedPlayersForUser(m.user_id) : [];
-                const dm = Boolean(m.is_dummy || Number(m.user_id) < 0);
-                return `<div class="m-menu-row" style="cursor:default;flex-wrap:wrap;gap:6px">
-                  <span class="m-menu-ico">${esc(m.avatar_emoji || (dm ? "👻" : "👤"))}</span>
-                  <span class="m-menu-main"><div class="m-menu-title">${esc(m.display_name || m.username)}${dm ? ` <span class="m-pill amber" style="font-size:8.5px">Unclaimed</span>` : ""}</div><div class="m-menu-sub">🥏 ${dg.rounds_count || 0} rds${dg.best_diff != null ? ` • Best ${fmtPar(dg.best_diff)}` : ""} • ${dg.aces || 0} ace${(dg.aces || 0) === 1 ? "" : "s"}${lk.length ? ` • ${esc(lk.join(", "))}` : ""}</div></span>
-                  <div style="display:flex;gap:4px;flex-wrap:wrap">
-                    <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-profile="${m.user_id}">👤 Profile</button>
-                    <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-cmp="${m.user_id}">⚖ Compare</button>
-                  </div>
-                </div>`;
-              }).join("")
-            : `<div class="m-muted" style="font-size:12px">No other Disc Golf profiles yet — import rounds to compare or invite friends!</div>`}
         </div>`;
     }
 
@@ -17169,7 +17170,6 @@
             ${!isTabDisabled("run_log") ? `<button type="button" class="m-chip ${sub === "run_log" ? "active" : ""}" data-m-tab="run_log">Runs</button>` : ""}
             ${!isTabDisabled("run_shoes") ? `<button type="button" class="m-chip ${sub === "run_shoes" ? "active" : ""}" data-m-tab="run_shoes">Shoes (${shoes.length})</button>` : ""}
             ${!isTabDisabled("run_pbs") ? `<button type="button" class="m-chip ${sub === "run_pbs" ? "active" : ""}" data-m-tab="run_pbs">PBs</button>` : ""}
-            ${!isTabDisabled("run_social") ? `<button type="button" class="m-chip ${sub === "run_social" ? "active" : ""}" data-m-tab="run_social">🌐 Social</button>` : ""}
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -17179,77 +17179,6 @@
         </div>
       </div>
     `;
-
-    if (sub === "run_social") {
-      const comm = state.mCommunity || null;
-      if (!comm && !state._mCommLoading) {
-        state._mCommLoading = true;
-        api("/sync/v1/community/status").then(async (sr) => {
-          const en = Boolean(sr && sr.enabled);
-          let members = [], pendingRounds = [], sentRounds = [];
-          if (en) {
-            const [mr, pr, srr] = await Promise.all([
-              api("/sync/v1/community/members").catch(() => null),
-              api("/sync/v1/community/rounds/pending").catch(() => null),
-              api("/sync/v1/community/rounds/sent").catch(() => null),
-            ]);
-            members = (mr && mr.members) || [];
-            pendingRounds = (pr && pr.tags) || [];
-            sentRounds = (srr && srr.tags) || [];
-          }
-          state.mCommunity = { enabled: en, my_profile: (sr && sr.my_profile) || {}, members, pendingRounds, sentRounds };
-          if (en && state.mCommunity.my_profile && state.mCommunity.my_profile.is_public && state.mCommunity.my_profile.share_auto_publish !== false) {
-          const hasLocalDgOrRun = tbl("disc_golf_rounds").length > 0 || tbl("runs").length > 0;
-          const srvSum = (state.mCommunity.my_profile && state.mCommunity.my_profile.summary) || {};
-          const srvDgCnt = Number(((srvSum.disc_golf) || {}).rounds_count || 0);
-          if (hasLocalDgOrRun && (srvDgCnt === 0 || !state._mAutoPubDone)) {
-            state._mAutoPubDone = true;
-            setTimeout(() => scheduleMobileAutoPublishSocial(false), 350);
-          }
-        }
-        if (readPref("social_auto_approve_matches", "0") === "1" && pendingRounds.length && !state._mAutoApproveRunning) {
-            setTimeout(() => _approveMobilePendingTags(pendingRounds, true), 100);
-          }
-        }).catch((err) => {
-          const hasTokenR = Boolean(state.auth && state.auth.token);
-          const em = String((err && err.message) || "").trim();
-          const isAuth = !hasTokenR || /\b401\b|unauthoriz|sign in/i.test(em);
-          state.mCommunity = { error: true, needs_auth: isAuth, is_signed_in: hasTokenR, error_msg: em, enabled: false, members: [], pendingRounds: [], sentRounds: [] };
-        }).finally(() => { state._mCommLoading = false; safeBgRender(); });
-      }
-      const Comm = window.LifeLedgerCommunity;
-      const list = (comm && Array.isArray(comm.members)) ? comm.members.filter((m) => m.share_running) : [];
-      const pendingRunTags = (comm && Array.isArray(comm.pendingRounds)) ? comm.pendingRounds : [];
-      const pendingRunCard = pendingRunTags.length ? `<div class="m-card" style="border:1px solid var(--green);background:rgba(0,200,5,0.06)">
-        <div class="m-card-title"><span>📥 Pending Incoming Matches</span><span class="m-pill green">${pendingRunTags.length}</span></div>
-        ${pendingRunTags.length >= 2 ? `<div style="display:flex;gap:6px"><button type="button" class="m-btn primary sm" style="flex:1" id="btn-mdg-approve-all-tags">✓ Approve All (${pendingRunTags.length})</button><button type="button" class="m-btn sm" id="btn-mdg-decline-all-tags">Decline All</button></div>` : ""}
-        ${pendingRunTags.map((tg) => `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:5px"><div><strong>${esc(tg.course_name || "Match")}</strong> <span class="m-muted" style="font-size:11.5px">From @${esc(tg.from_username || "friend")} • ${esc(tg.date || "")}</span></div><div style="display:flex;gap:6px"><button type="button" class="m-btn primary sm" style="flex:1" data-mdg-approve-tag="${tg.id}">✓ Approve</button><button type="button" class="m-btn sm" data-mdg-decline-tag="${tg.id}">Decline</button></div></div>`).join("")}
-      </div>` : "";
-      return `${headerStrip}
-        ${pendingRunCard}
-        <div class="m-card">
-          <div class="m-card-title"><span>🌐 Running Social</span><div style="display:flex;gap:5px"><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px" id="btn-m-soc-link">🔗 Link</button><button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-m-soc-manage">🔒 My Privacy</button></div></div>
-          <label class="m-toggle-row" style="padding:4px 0 8px"><input type="checkbox" class="m-row-check" data-mdg-set-pref="social_auto_approve_matches" ${isDgOptOn("social_auto_approve_matches") ? "checked" : ""} /><span><strong style="font-size:12.5px">⚡ Auto-Approve Incoming Matches</strong><span class="m-muted" style="display:block;font-size:11px">OFF by default</span></span></label>
-          ${!comm ? `<div class="m-muted" style="font-size:12px">Loading server members…</div>`
-            : comm.error ? (comm.is_signed_in && !comm.needs_auth
-              ? `<div class="m-muted" style="font-size:12px">Could not load public members from your sync server${comm.error_msg ? ` (${esc(comm.error_msg)})` : ""}. Tap Refresh or reopen this tab to retry.</div>`
-              : `<div class="m-muted" style="font-size:12px">${comm.needs_auth && state.auth && state.auth.token ? "Sync session expired — sign in again in Settings → Sync." : "Sign in to your sync server to view public members."}</div>`)
-            : !comm.enabled ? `<div class="m-muted" style="font-size:12px">Member Profiles are disabled on this sync server. Ask your admin to enable them.</div>`
-            : list.length ? list.map((m) => {
-                const rn = (m.summary && m.summary.running) || {};
-                const lk = Comm ? Comm.getLinkedPlayersForUser(m.user_id) : [];
-                return `<div class="m-menu-row" style="cursor:default;flex-wrap:wrap;gap:6px">
-                  <span class="m-menu-ico">${esc(m.avatar_emoji || "👤")}</span>
-                  <span class="m-menu-main"><div class="m-menu-title">${esc(m.display_name || m.username)}</div><div class="m-menu-sub">🏃 ${rn.total_miles || 0} mi • ${rn.runs_count || 0} runs • Avg ${esc(rn.avg_pace_str || "—")}${lk.length ? ` • Linked: ${esc(lk.join(", "))}` : ""}</div></span>
-                  <div style="display:flex;gap:4px;flex-wrap:wrap">
-                    <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-profile="${m.user_id}">👤 Profile</button>
-                    <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-cmp="${m.user_id}">⚖ Compare</button>
-                  </div>
-                </div>`;
-              }).join("")
-            : `<div class="m-muted" style="font-size:12px">No public Running profiles yet — tap <strong>Privacy &amp; Members</strong> to opt in!</div>`}
-        </div>`;
-    }
 
     if (sub === "run_shoes") {
       return `${headerStrip}
@@ -19944,7 +19873,7 @@
         <div class="m-card">
           <div class="m-card-title"><span>🌐 Social &amp; Sharing</span></div>
           <div class="m-row-sub">Separate from your sync login — choose what friends see on Disc Golf &amp; Running.</div>
-          <button type="button" class="m-btn primary sm" id="btn-more-community" style="width:100%">Open Social Hub &amp; Privacy →</button>
+          <button type="button" class="m-btn primary sm" id="btn-more-community" style="width:100%">Open Social &amp; Privacy →</button>
         </div>
         <details class="m-notice-details" ${classicSet ? "open" : ""}>
           <summary><span>⚙ Advanced Account, 2FA &amp; Password Mode</span><span>▾</span></summary>
@@ -22581,13 +22510,14 @@
     ["wellness", "💚", "Wellness", "#16a34a"],
     ["run_log", "🏃", "Running", "#ff5000"],
     ["dg_rounds", "🥏", "Disc Golf", "#0ea5e9"],
+    ["social", "🌐", "Social", "#38bdf8"],
     ["analytics", "📊", "Analytics", "#3b82f6"],
     ["data", "🗄️", "Data", "#64748b"],
     ["more", "⚙️", "Settings", "#94a3b8"],
   ];
 
   function getHubQuickLinks() {
-    return MOBILE_HUB_BASE_LINKS.filter(([k]) => k === "more" || k === "today" || !isTabDisabled(k));
+    return MOBILE_HUB_BASE_LINKS.filter(([k]) => (k === "more" || k === "today" || !isTabDisabled(k)) && (k !== "social" || socialFeatureOn()));
   }
 
   function getDisabledHubEntries() {
@@ -24537,6 +24467,7 @@
         : t === "meds" ? renderMedsTab()
         : t === "workouts" ? renderWorkoutsTab()
         : t === "wellness" ? renderWellnessTab()
+        : t === "social" ? renderSocialTab()
         : t.startsWith("dg_") ? renderDiscGolfTab(t)
         : t.startsWith("run_") ? renderRunningTab(t)
         : t === "more" ? renderMoreTab()
@@ -24571,6 +24502,7 @@
       bindAppEvents();
       enhanceChipBars();
       if (t === "hub") bindMobileHubEditEvents();
+      if (t === "social") mountSocialPage(state.socialUid || null, state.socialTab || "feed", state.socialSub || "overview");
       try { applyMobileListFilters(t); } catch (e) { console.warn("MobileFilter error:", e); }
       if (fwPromptsOn && fwId && FW && !FW.isDone(fwId, getMobileSetting) && t !== "more" && t !== "today" && t !== "divisions" && t !== "everything" && t !== "data" && !_mFwAutoSeenThisSession.has(fwId)) {
         const sheetEl = document.querySelector("#m-modal-host .m-sheet");
@@ -24591,8 +24523,8 @@
   const _mListFilterQueries = Object.create(null);
   const _mFilterSkipTabs = new Set([
     "hub", "today", "checkin", "analytics", "mydata", "everything", "data",
-    "more", "mail", "dg_live", "dg_analytics", "dg_settings", "dg_social",
-    "run_social", "divisions", "plans",
+    "more", "mail", "dg_live", "dg_analytics", "dg_settings", "social",
+    "divisions", "plans",
   ]);
   const _mFilterPlaceholders = {
     dg_bag: "Search My Bag (disc, brand, plastic, flight #, type)…",
@@ -26887,12 +26819,13 @@
       if (target.closest("#btn-m-ios-widget")) { openIosWidgetSheet(); return; }
       if (target.closest("#btn-more-people")) { openPeopleManagerSheet("disc_golf"); return; }
       if (target.closest("#btn-m-soc-link")) { openBulkLinkPlayersSheet(); return; }
-      if (target.closest("#btn-m-soc-manage")) { openCommunitySheet(null, "profile"); return; }
-      if (target.closest("#btn-more-community")) { openCommunitySheet(null, "profile"); return; }
+      if (target.closest("#btn-m-soc-manage")) { openSocialTab(null, "privacy"); return; }
+      if (target.closest("#btn-m-soc-feed")) { openSocialTab(null, "feed"); return; }
+      if (target.closest("#btn-more-community")) { openSocialTab(null, "feed"); return; }
       const mSocProf = target.closest("[data-m-soc-profile]");
-      if (mSocProf) { openCommunitySheet(Number(mSocProf.dataset.mSocProfile), "members", "rounds"); return; }
+      if (mSocProf) { openSocialTab(Number(mSocProf.dataset.mSocProfile), "members", "overview"); return; }
       const mSocCmp = target.closest("[data-m-soc-cmp]");
-      if (mSocCmp) { openCommunitySheet(Number(mSocCmp.dataset.mSocCmp), "members", "compare"); return; }
+      if (mSocCmp) { openSocialTab(Number(mSocCmp.dataset.mSocCmp), "members", "compare"); return; }
       if (target.closest("#btn-msch-wizard") || target.closest("#btn-msch-wizard-top")) { openMobileSemesterWizardSheet(); return; }
       if (target.closest("#btn-msch-add-crs")) { openMobileEditCourseSheet(null); return; }
       const schSubBtn = target.closest("[data-msch-sub]");
@@ -29488,7 +29421,7 @@
     } catch {}
   }
 
-  // ---- v10.17.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.18.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

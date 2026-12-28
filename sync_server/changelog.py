@@ -4,6 +4,20 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.18.0",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.18.0 — Mobile: a real Social tab + Mobile PWA v12.18.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.18.0.",
+            "Mobile now has a Social tab (Feed, People, Boards, Friends, Privacy, Me) that holds everyone else's rounds, runs and workouts; Disc Golf, Running and Workouts stay personal",
+            "Member profiles on mobile switch between Disc Golf, Running and Workouts as read-only views with Compare",
+            "Disc Golf People shows only players from your rounds, one You, with an @badge and a Social profile button for linked friends",
+            "Workouts appear in the mobile feed and open in the viewer; old DG Social and Run Social shortcuts now open Social",
+            "New Social on/off switch on mobile (synced with desktop); turning it off hides Social and never deletes data",
+        ],
+    },
+    {
         "version": "10.17.0",
         "date": "2026-12-28",
         "channel": "release",
