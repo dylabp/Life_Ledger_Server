@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "9.9.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v9.9.0 — Social is opt-out: auto-share rounds, clickable profile rounds, duplicate-people fix + Mobile PWA v11.9.0",
+        "highlights": [
+            "Bundles Mobile PWA v11.9.0.",
+            "Social sharing now starts ON for everyone, including existing accounts (one-time server migration): rounds, round detail, players, bag, courses, runs, PRs and wellness. Every privacy toggle is still there and anything you turn off stays off",
+            "Rounds on a player's profile can now be tapped to open the full round (scorecard, shots, map when they share detail), on desktop and mobile",
+            "Existing rounds are re-sent once with full detail so friends can open them",
+            "Mobile: 'Clean Up' for duplicate saved people now sticks; the extra rows are deactivated instead of being re-imported by sync on the next launch",
+        ],
+    },
+    {
         "version": "9.8.0",
         "date": "2026-12-27",
         "channel": "release",

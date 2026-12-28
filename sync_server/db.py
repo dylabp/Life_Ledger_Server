@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "9.8.0"
+SERVER_VERSION = "9.9.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -233,18 +233,18 @@ class SyncStore:
                     bio TEXT NOT NULL DEFAULT '',
                     share_disc_golf INTEGER NOT NULL DEFAULT 1,
                     share_running INTEGER NOT NULL DEFAULT 1,
-                    share_wellness INTEGER NOT NULL DEFAULT 0,
+                    share_wellness INTEGER NOT NULL DEFAULT 1,
                     visibility_mode TEXT NOT NULL DEFAULT 'server',
-                    share_dg_bag INTEGER NOT NULL DEFAULT 0,
-                    share_dg_extras INTEGER NOT NULL DEFAULT 0,
+                    share_dg_bag INTEGER NOT NULL DEFAULT 1,
+                    share_dg_extras INTEGER NOT NULL DEFAULT 1,
                     share_dg_rounds INTEGER NOT NULL DEFAULT 1,
-                    share_dg_round_players INTEGER NOT NULL DEFAULT 0,
-                    share_dg_round_detail INTEGER NOT NULL DEFAULT 0,
-                    share_dg_courses INTEGER NOT NULL DEFAULT 0,
+                    share_dg_round_players INTEGER NOT NULL DEFAULT 1,
+                    share_dg_round_detail INTEGER NOT NULL DEFAULT 1,
+                    share_dg_courses INTEGER NOT NULL DEFAULT 1,
                     share_runs_detail INTEGER NOT NULL DEFAULT 1,
-                    share_running_shoes INTEGER NOT NULL DEFAULT 0,
-                    share_prs INTEGER NOT NULL DEFAULT 0,
-                    share_goals_habits INTEGER NOT NULL DEFAULT 0,
+                    share_running_shoes INTEGER NOT NULL DEFAULT 1,
+                    share_prs INTEGER NOT NULL DEFAULT 1,
+                    share_goals_habits INTEGER NOT NULL DEFAULT 1,
                     show_on_leaderboards INTEGER NOT NULL DEFAULT 1,
                     allow_follows INTEGER NOT NULL DEFAULT 1,
                     hide_from_directory INTEGER NOT NULL DEFAULT 0,
@@ -667,17 +667,17 @@ class SyncStore:
             cp_cols = {r["name"] for r in conn.execute("PRAGMA table_info(community_profiles)").fetchall()}
             for _col_name, _col_def in (
                 ("visibility_mode", "TEXT NOT NULL DEFAULT 'server'"),
-                ("share_dg_bag", "INTEGER NOT NULL DEFAULT 0"),
-                ("share_dg_extras", "INTEGER NOT NULL DEFAULT 0"),
-                ("share_dg_rounds", "INTEGER NOT NULL DEFAULT 0"),
-                ("share_dg_round_players", "INTEGER NOT NULL DEFAULT 0"),
-                ("share_dg_round_detail", "INTEGER NOT NULL DEFAULT 0"),
-                ("share_dg_courses", "INTEGER NOT NULL DEFAULT 0"),
-                ("share_runs_detail", "INTEGER NOT NULL DEFAULT 0"),
-                ("share_running_shoes", "INTEGER NOT NULL DEFAULT 0"),
-                ("share_prs", "INTEGER NOT NULL DEFAULT 0"),
-                ("share_goals_habits", "INTEGER NOT NULL DEFAULT 0"),
-                ("show_on_leaderboards", "INTEGER NOT NULL DEFAULT 0"),
+                ("share_dg_bag", "INTEGER NOT NULL DEFAULT 1"),
+                ("share_dg_extras", "INTEGER NOT NULL DEFAULT 1"),
+                ("share_dg_rounds", "INTEGER NOT NULL DEFAULT 1"),
+                ("share_dg_round_players", "INTEGER NOT NULL DEFAULT 1"),
+                ("share_dg_round_detail", "INTEGER NOT NULL DEFAULT 1"),
+                ("share_dg_courses", "INTEGER NOT NULL DEFAULT 1"),
+                ("share_runs_detail", "INTEGER NOT NULL DEFAULT 1"),
+                ("share_running_shoes", "INTEGER NOT NULL DEFAULT 1"),
+                ("share_prs", "INTEGER NOT NULL DEFAULT 1"),
+                ("share_goals_habits", "INTEGER NOT NULL DEFAULT 1"),
+                ("show_on_leaderboards", "INTEGER NOT NULL DEFAULT 1"),
                 ("allow_follows", "INTEGER NOT NULL DEFAULT 1"),
                 ("hide_from_directory", "INTEGER NOT NULL DEFAULT 0"),
                 ("allow_round_tags", "INTEGER NOT NULL DEFAULT 1"),
@@ -736,6 +736,24 @@ class SyncStore:
                          AND share_disc_golf = 0 AND share_running = 0"""
                 )
                 conn.execute("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('comm_v4_fix_old_ddl_defaults', '1')")
+            _cm5_row = conn.execute("SELECT value FROM server_settings WHERE key = 'comm_v5_auto_optin_all'").fetchone()
+            if _cm5_row is None:
+                # Social is opt-OUT: every sharing option starts ON for everyone, including existing profiles.
+                # All privacy toggles remain; this runs once, so anything a person turns off afterwards sticks.
+                conn.execute(
+                    """INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at)
+                       SELECT id, username, datetime('now') FROM users WHERE status = 'approved'"""
+                )
+                conn.execute(
+                    """UPDATE community_profiles SET
+                           is_public = 1, visibility_mode = 'server', hide_from_directory = 0,
+                           share_disc_golf = 1, share_running = 1, share_wellness = 1,
+                           share_dg_bag = 1, share_dg_extras = 1, share_dg_rounds = 1,
+                           share_dg_round_players = 1, share_dg_round_detail = 1, share_dg_courses = 1,
+                           share_runs_detail = 1, share_running_shoes = 1, share_prs = 1, share_goals_habits = 1,
+                           show_on_leaderboards = 1, allow_follows = 1, allow_round_tags = 1, share_auto_publish = 1"""
+                )
+                conn.execute("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('comm_v5_auto_optin_all', '1')")
             # Safe migrations for shared_round_tags admin auto-confirm & client sync tracking
             srt_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(shared_round_tags)").fetchall()}
             if "approved_by_admin" not in srt_cols:
@@ -2918,17 +2936,17 @@ class SyncStore:
                 "visibility_mode": "server",
                 "share_disc_golf": True,
                 "share_running": True,
-                "share_wellness": False,
-                "share_dg_bag": False,
-                "share_dg_extras": False,
+                "share_wellness": True,
+                "share_dg_bag": True,
+                "share_dg_extras": True,
                 "share_dg_rounds": True,
-                "share_dg_round_players": False,
-                "share_dg_round_detail": False,
-                "share_dg_courses": False,
+                "share_dg_round_players": True,
+                "share_dg_round_detail": True,
+                "share_dg_courses": True,
                 "share_runs_detail": True,
-                "share_running_shoes": False,
-                "share_prs": False,
-                "share_goals_habits": False,
+                "share_running_shoes": True,
+                "share_prs": True,
+                "share_goals_habits": True,
                 "show_on_leaderboards": True,
                 "allow_follows": True,
                 "hide_from_directory": False,

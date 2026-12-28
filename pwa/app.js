@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "11.8.0";
+  const PWA_VERSION = "11.9.0";
   const LOCAL_SCHEMA_VERSION = 34;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -4808,13 +4808,26 @@
   }
 
   function _dedupeSavedPeopleInSnapshot() {
+    // Soft-delete: the extra rows are deactivated (newer updated_at) instead of removed. The sync merge is a union by id,
+    // so rows that are simply dropped come straight back from the server copy on the next launch.
     const arr = ensureTable("saved_people");
     const active = arr.filter((p) => p && p.is_active !== 0 && _canonPersonName(p.name));
     const deduped = _dedupeSavedPeopleRows(active);
     const removed = Math.max(0, active.length - deduped.length);
     if (!removed) return 0;
-    const inactive = arr.filter((p) => !p || p.is_active === 0);
-    state.snapshot.tables.saved_people = [...deduped.map((p) => ({ ...p, sports_json: JSON.stringify(p.sports || _parsePersonSports(p)), is_active: 1 })), ...inactive];
+    const now = new Date().toISOString();
+    const keep = new Map(deduped.map((p) => [String(p.id), p]));
+    arr.forEach((p) => {
+      if (!p || p.is_active === 0 || !_canonPersonName(p.name)) return;
+      const k = keep.get(String(p.id));
+      if (k) {
+        const { sports, ...rest } = k;
+        Object.assign(p, rest, { sports_json: JSON.stringify(sports || _parsePersonSports(k)), is_active: 1, updated_at: now });
+      } else {
+        p.is_active = 0;
+        p.updated_at = now;
+      }
+    });
     return removed;
   }
 
@@ -5174,7 +5187,7 @@
   function openSharedItemSheet(item, backFn) {
     const Comm = window.LifeLedgerCommunity;
     if (!Comm || !item) return;
-    openSheet(`${backFn ? `<div style="margin-bottom:8px"><button type="button" class="m-btn sm" id="msi-back">‹ Back to Feed</button></div>` : ""}${Comm.sharedItemDetailHtml(item)}`);
+    openSheet(`${backFn ? `<div style="margin-bottom:8px"><button type="button" class="m-btn sm" id="msi-back">‹ Back</button></div>` : ""}${Comm.sharedItemDetailHtml(item)}`);
     const host = document.querySelector("#m-modal-host .m-sheet") || document.querySelector(".m-sheet");
     const back = document.getElementById("msi-back");
     if (back && backFn) back.onclick = () => backFn();
@@ -5193,9 +5206,9 @@
     const isAdmin = Boolean((status && status.is_admin) || (state.auth && state.auth.is_admin));
     const myProf = (status && status.my_profile) || {
       is_public: true, visibility_mode: "server", display_name: "", avatar_emoji: "👤", bio: "",
-      share_disc_golf: true, share_running: true, share_wellness: false,
-      share_dg_bag: false, share_dg_extras: false, share_dg_rounds: true, share_dg_round_players: false, share_dg_round_detail: false, share_dg_courses: false,
-      share_runs_detail: true, share_running_shoes: false, share_prs: false, share_goals_habits: false,
+      share_disc_golf: true, share_running: true, share_wellness: true,
+      share_dg_bag: true, share_dg_extras: true, share_dg_rounds: true, share_dg_round_players: true, share_dg_round_detail: true, share_dg_courses: true,
+      share_runs_detail: true, share_running_shoes: true, share_prs: true, share_goals_habits: true,
       show_on_leaderboards: true, allow_follows: true, hide_from_directory: false, allow_round_tags: true, share_auto_publish: true,
     };
     const myLiveSum = Comm.buildPublicSummary({
@@ -5212,7 +5225,9 @@
       const srvDg = (myProf.summary && myProf.summary.disc_golf) || {};
       const liveDg = (myLiveSum && myLiveSum.disc_golf) || {};
       const srvHasPart = Array.isArray(srvDg.recent_rounds) && srvDg.recent_rounds.some((x) => x && (x.is_partial || (Number(x.played_holes || 0) > 0 && Number(x.played_holes) < Number(x.holes_count || 18))));
-      if (srvHasPart || srvDg.best_diff !== liveDg.best_diff || srvDg.avg_diff !== liveDg.avg_diff || srvDg.rounds_count !== liveDg.rounds_count) {
+      let needOptIn = false;
+      try { needOptIn = localStorage.getItem("ll_m_social_autoopt_v5") !== "1"; if (needOptIn) localStorage.setItem("ll_m_social_autoopt_v5", "1"); } catch (_) {}
+      if (needOptIn || srvHasPart || srvDg.best_diff !== liveDg.best_diff || srvDg.avg_diff !== liveDg.avg_diff || srvDg.rounds_count !== liveDg.rounds_count) {
         scheduleMobileAutoPublishSocial(false);
       }
     }
@@ -5230,6 +5245,7 @@
     let lbMetric = "dg_rounds";
     let lbEntries = [];
     let followsData = { following: [], followers: [], pending_requests: [] };
+    let profRoundsRef = { rows: [], author: null };
     let profileSub = ["rounds", "bag", "runs", "compare"].includes(initialProfileSub) ? initialProfileSub : "rounds";
 
     const loadTab = async (t) => {
@@ -5300,7 +5316,7 @@
             </div>
           ` : `<div class="m-muted" style="font-size:12px">Bag is private.</div>`)
           : profileSub === "rounds" ? `
-            <div style="max-height:42dvh;overflow-y:auto">${theirRounds.map((rd) => `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(rd.course_name)}${rd.is_scramble ? ` <span class="m-pill blue" style="font-size:9px">Scramble</span>` : ""}${rd.is_partial ? ` <span class="m-pill amber" style="font-size:9px">Partial</span>` : ""}</div><div class="m-row-sub">${esc(rd.date)}</div></div><strong>${rd.is_partial ? "—" : Comm.fmtDiff(rd.diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared rounds.</div>`}</div>
+            <div style="max-height:42dvh;overflow-y:auto">${(profRoundsRef = { rows: theirRounds, author: detail }, theirRounds).map((rd, ri) => `<div class="m-row" data-mcomm-prof-rd="${ri}" style="padding:6px 0;cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(rd.course_name)}${rd.is_scramble ? ` <span class="m-pill blue" style="font-size:9px">Scramble</span>` : ""}${rd.is_partial ? ` <span class="m-pill amber" style="font-size:9px">Partial</span>` : ""}</div><div class="m-row-sub">${esc(rd.date)}</div></div><strong>${rd.is_partial ? "—" : Comm.fmtDiff(rd.diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared rounds.</div>`}</div>
           ` : `
             ${theirShoes.length ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px">${theirShoes.map((s) => `<span class="m-pill neutral">👟 ${esc(s.brand)} ${esc(s.model)} (${s.miles} mi)</span>`).join("")}</div>` : ""}
             <div style="max-height:42dvh;overflow-y:auto">${theirRuns.map((r) => `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(r.title || "Run")}</div><div class="m-row-sub">${esc(r.date)} • ${esc(r.pace_str || "—")}</div></div><strong>${r.distance_mi} mi</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared runs.</div>`}</div>
@@ -5454,6 +5470,15 @@
       document.querySelectorAll("[data-mcomm-ff]").forEach((b) => { b.onclick = async () => { feedFilter = b.dataset.mcommFf; await loadTab("feed"); renderCommSheet(null); }; });
       document.querySelectorAll("[data-mcomm-lb]").forEach((b) => { b.onclick = async () => { lbMetric = b.dataset.mcommLb; await loadTab("boards"); renderCommSheet(null); }; });
       document.querySelectorAll("[data-mcomm-view]").forEach((b) => { b.onclick = () => { profileSub = "compare"; renderCommSheet(Number(b.dataset.mcommView)); }; });
+      document.querySelectorAll("[data-mcomm-prof-rd]").forEach((el) => {
+        el.onclick = () => {
+          const rd = (profRoundsRef.rows || [])[Number(el.dataset.mcommProfRd)];
+          const item = rd && Comm.profileRoundItem ? Comm.profileRoundItem(rd, profRoundsRef.author) : null;
+          if (!item) return;
+          const uid = profRoundsRef.author && profRoundsRef.author.user_id;
+          openSharedItemSheet(item, () => openCommunitySheet(uid != null ? Number(uid) : null, "members", "rounds"));
+        };
+      });
       document.querySelectorAll("[data-mcomm-open]").forEach((el) => {
         el.onclick = (ev) => {
           if (ev.target.closest("[data-mcomm-rx]")) return;
@@ -28969,7 +28994,7 @@
     } catch {}
   }
 
-  // ---- v9.8.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v9.9.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

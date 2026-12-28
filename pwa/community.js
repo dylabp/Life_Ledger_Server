@@ -1202,6 +1202,23 @@
       detail: e.detail || null,
     };
   }
+  // A round from someone else's profile (their shared `recent_rounds` entry) as the same item shape the feed popup renders.
+  // `detail` is only present when they turned on round-detail sharing; without it the popup still shows the summary.
+  function profileRoundItem(e, author) {
+    if (!e) return null;
+    const a = author || {};
+    return {
+      kind: "disc_golf_round",
+      date: e.date,
+      title: e.course_name,
+      subtitle: e.layout,
+      layout_name: e.layout,
+      author: { display_name: a.display_name || a.username || "Player", username: a.username, avatar_emoji: a.avatar_emoji || "👤", user_id: a.user_id },
+      stats: { holes: e.holes_count, score: e.total_score, par: e.par, diff: e.diff, aces: e.aces, birdies: e.birdies, is_scramble: e.is_scramble },
+      players: e.players || [],
+      detail: e.detail || null,
+    };
+  }
   function mountSharedItemDetail(rootEl, item) {
     if (!rootEl || !item || !item.detail) return null;
     const host = rootEl.querySelector("[data-srd-map]");
@@ -1252,6 +1269,7 @@
     sharedItemHasMap,
     mountSharedItemDetail,
     buildOwnRoundItem,
+    profileRoundItem,
     LINKS_KEY,
   };
 })(window);
