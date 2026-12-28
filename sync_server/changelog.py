@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.5.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v10.5.0 — Trends: compare to previous period, custom windows, reorder, and a friendly first run + Mobile PWA v12.5.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.5.0.",
+            "Advanced and Analyst modes can overlay the previous period as a dashed line on any line trend, and type any number of days as the window",
+            "Reorder trend cards with up and down arrows; first visit shows a 'Pick your trends' starter prompt",
+            "People using more than one module get the Trends page turned on once (it only adds a menu item; switch it off in Settings and it stays off)",
+            "Mobile Trends can now chart estimated net worth from your saved balance snapshots",
+        ],
+    },
+    {
         "version": "10.4.0",
         "date": "2026-12-27",
         "channel": "release",

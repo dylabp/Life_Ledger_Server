@@ -85,7 +85,8 @@
     const delta = value !== null && prev !== null ? value - prev : null;
     const pct = delta !== null && prev ? (delta / Math.abs(prev)) * 100 : null;
     const points = bucketPoints(m, dm, fromIso, todayIso, win);
-    return { metric: m, value, prev, delta, pct, dir: slopeDir(points), points, count: [...dm.keys()].filter((d) => d >= fromIso && d <= todayIso).length };
+    const prevPoints = win ? bucketPoints(m, dm, addDays(fromIso, -win), addDays(fromIso, -1), win) : null;
+    return { metric: m, value, prev, delta, pct, dir: slopeDir(points), points, prevPoints, count: [...dm.keys()].filter((d) => d >= fromIso && d <= todayIso).length };
   }
 
   function fmt(v, m) {
@@ -94,18 +95,25 @@
     const s = m.unit === "$" ? "$" + a.toLocaleString("en-US", { maximumFractionDigits: a >= 100 ? 0 : 2 }) : (a >= 1000 ? Math.round(a).toLocaleString("en-US") : String(Math.round(a * 10) / 10)) + (m.unit ? " " + m.unit : "");
     return (v < 0 ? "-" : "") + s;
   }
-  function spark(points, chart, w, h, color) {
+  function spark(points, chart, w, h, color, prevPoints) {
     const vals = points.map((p) => p.value).filter((v) => v !== null);
+    const pv = chart === "line" && prevPoints ? prevPoints.map((p) => p.value).filter((v) => v !== null) : [];
     if (vals.length < 2) return `<div style="height:${h}px;display:flex;align-items:center;font-size:12px;opacity:.6">Not enough data yet</div>`;
-    const lo = Math.min(...vals, chart === "bar" ? 0 : Infinity), hi = Math.max(...vals), span = hi - lo || 1;
+    const lo = Math.min(...vals, ...pv, chart === "bar" ? 0 : Infinity), hi = Math.max(...vals, ...pv), span = hi - lo || 1;
     const n = points.length, x = (i) => (n === 1 ? 0 : (i / (n - 1)) * (w - 4) + 2), y = (v) => h - 3 - ((v - lo) / span) * (h - 8);
     if (chart === "bar") {
       const bw = Math.max(2, (w - 4) / n - 2);
       return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none">${points.map((p, i) => p.value === null ? "" : `<rect x="${(x(i) - bw / 2).toFixed(1)}" y="${y(p.value).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, h - 3 - y(p.value)).toFixed(1)}" fill="${color}" opacity=".85" rx="1.5"/>`).join("")}</svg>`;
     }
+    let prevLine = "";
+    if (pv.length >= 2 && prevPoints) {
+      const np = prevPoints.length; let pd = "", pp = false;
+      prevPoints.forEach((p, i) => { if (p.value === null) { pp = false; return; } const px = np === 1 ? 0 : (i / (np - 1)) * (w - 4) + 2; pd += `${pp ? "L" : "M"}${px.toFixed(1)},${y(p.value).toFixed(1)} `; pp = true; });
+      prevLine = `<path d="${pd}" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>`;
+    }
     let d = "", pen = false;
     points.forEach((p, i) => { if (p.value === null) { pen = false; return; } d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(1)} `; pen = true; });
-    return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none"><path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
+    return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none"><path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>${prevLine}</svg>`;
   }
   function tone(r) {
     const g = r.metric.good;
@@ -115,19 +123,22 @@
   const ARROW = { up: "↑", down: "↓", flat: "→" };
   const DIRTXT = { up: "trending up", down: "trending down", flat: "holding steady" };
 
-  function cardHtml(spec, r, i, canEdit) {
+  function cardHtml(spec, r, i, canEdit, adv, total) {
     const m = r.metric, color = tone(r);
     const deltaTxt = r.delta === null ? (spec.window ? "no earlier data to compare" : "") : `${r.delta >= 0 ? "+" : "-"}${fmt(Math.abs(r.delta), m)}${r.pct !== null ? ` (${r.pct >= 0 ? "+" : ""}${r.pct.toFixed(0)}%)` : ""} vs the period before`;
     return `<div class="ll-trend-card" style="border:1px solid var(--border-subtle,rgba(128,128,128,.25));border-radius:14px;padding:12px;background:var(--surface-2,rgba(128,128,128,.08))">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px"><div><div style="font-weight:700">${m.icon} ${esc(m.label)}</div><div style="font-size:11.5px;opacity:.65">${esc(m.what)}</div></div>
-        ${canEdit ? `<button type="button" data-tr-remove="${i}" title="Remove" style="background:none;border:none;color:inherit;opacity:.6;font-size:16px;cursor:pointer">✕</button>` : ""}</div>
+        ${canEdit ? `<div style="display:flex;gap:2px;flex-shrink:0">${i > 0 ? `<button type="button" data-tr-up="${i}" title="Move earlier" aria-label="Move earlier" style="background:none;border:none;color:inherit;opacity:.6;font-size:14px;cursor:pointer">▲</button>` : ""}${i < total - 1 ? `<button type="button" data-tr-down="${i}" title="Move later" aria-label="Move later" style="background:none;border:none;color:inherit;opacity:.6;font-size:14px;cursor:pointer">▼</button>` : ""}<button type="button" data-tr-remove="${i}" title="Remove" style="background:none;border:none;color:inherit;opacity:.6;font-size:16px;cursor:pointer">✕</button></div>` : ""}</div>
       <div style="display:flex;align-items:baseline;gap:8px;margin-top:6px"><span style="font-size:24px;font-weight:800">${esc(fmt(r.value, m))}</span><span style="font-size:12px;opacity:.7">${spec.window ? (m.agg === "sum" ? "total" : "average") : "all time"}</span></div>
       <div style="font-size:12.5px;color:${color};font-weight:600">${r.value === null ? "No data in this window yet" : `${ARROW[r.dir]} ${DIRTXT[r.dir]}`}</div>
       ${deltaTxt ? `<div style="font-size:11.5px;opacity:.75">${esc(deltaTxt)}</div>` : ""}
-      ${spec.chart === "number" ? "" : `<div style="margin-top:8px">${spark(r.points, spec.chart, 300, 56, color)}</div>`}
+      ${spec.chart === "number" ? "" : `<div style="margin-top:8px">${spark(r.points, spec.chart, 300, 56, color, adv && spec.compare && spec.chart === "line" ? r.prevPoints : null)}</div>`}
       ${canEdit ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
-        <select data-tr-win="${i}" style="font-size:12px">${WINDOWS.map(([d, l]) => `<option value="${d}" ${Number(spec.window) === d ? "selected" : ""}>${l}</option>`).join("")}</select>
-        <select data-tr-chart="${i}" style="font-size:12px">${[["line", "Line"], ["bar", "Bars"], ["number", "Number"]].map(([k, l]) => `<option value="${k}" ${spec.chart === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}
+        <select data-tr-win="${i}" style="font-size:12px">${(WINDOWS.some(([d]) => d === Number(spec.window)) ? WINDOWS : [...WINDOWS, [Number(spec.window), `${Number(spec.window)} days`]]).map(([d, l]) => `<option value="${d}" ${Number(spec.window) === d ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <select data-tr-chart="${i}" style="font-size:12px">${[["line", "Line"], ["bar", "Bars"], ["number", "Number"]].map(([k, l]) => `<option value="${k}" ${spec.chart === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+        ${adv ? `<label style="font-size:12px;display:flex;align-items:center;gap:4px" title="Draws the period before this one as a dashed line (line charts only)"><input type="checkbox" data-tr-compare="${i}" ${spec.compare ? "checked" : ""}/> Compare</label>
+        <label style="font-size:12px;display:flex;align-items:center;gap:4px" title="Type any number of days"><input type="number" min="2" max="1825" placeholder="days" data-tr-custom="${i}" style="width:62px;font-size:12px"/> custom</label>` : ""}
+      </div>` : ""}
     </div>`;
   }
 
@@ -145,20 +156,29 @@
     }
     function draw() {
       const cfg = load(), tables = ctx.getTables(), on = ctx.modulesOn(), today = ctx.todayIso();
+      const firstRun = !(ctx.loadConfig() && Array.isArray((ctx.loadConfig() || {}).cards));
       const adv = ["advanced", "analyst"].includes(String(ctx.mode ? ctx.mode() : "basic"));
       const allowed = CATALOG.filter((m) => m.module === "money" || on.has(m.module));
       const cards = cfg.cards.filter((c) => byId(c.metric) && allowed.some((m) => m.id === c.metric));
       const addable = allowed.filter((m) => !cards.some((c) => c.metric === m.id));
       rootEl.innerHTML = `<div style="max-width:1100px">
         <div style="font-size:13px;opacity:.8;margin-bottom:12px;max-width:70ch">See how things are changing over time, across the parts of LifeLedger you use. Pick what you want to watch and for how long. Arrows compare this period with the one right before it.</div>
-        ${cards.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px">${cards.map((c, i) => { const r = compute(c.metric, tables, Number(c.window), today); return cardHtml(c, r, i, true); }).join("")}</div>` : `<div style="padding:18px;border:1px dashed rgba(128,128,128,.4);border-radius:14px">Nothing to watch yet. Pick a trend below to get started.</div>`}
+        ${firstRun ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;border:1px solid var(--border-subtle,rgba(128,128,128,.3));border-radius:12px"><span style="font-size:13px"><strong>Pick your trends.</strong> Here is a starter set based on what you have turned on. Use ✕ to remove one, ▲ ▼ to reorder, or “+ Add a trend” below.</span><button type="button" data-tr-keep style="font-size:12px">Keep this set</button></div>` : ""}
+        ${cards.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px">${cards.map((c, i) => { const r = compute(c.metric, tables, Number(c.window), today); return cardHtml(c, r, i, true, adv, cards.length); }).join("")}</div>` : `<div style="padding:18px;border:1px dashed rgba(128,128,128,.4);border-radius:14px">Nothing to watch yet. Pick a trend below to get started.</div>`}
         <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           ${addable.length ? `<select data-tr-add-select style="font-size:13px"><option value="">+ Add a trend…</option>${addable.map((m) => `<option value="${m.id}">${m.icon} ${esc(m.label)}</option>`).join("")}</select>` : `<span style="font-size:12.5px;opacity:.7">You're watching everything available.</span>`}
           <button type="button" data-tr-reset style="font-size:12px;background:none;border:none;color:inherit;opacity:.65;text-decoration:underline;cursor:pointer">Reset to starter set</button>
         </div>
-        ${adv ? `<div style="margin-top:14px;font-size:12px;opacity:.7">Advanced: turn on more modules in Settings to unlock more trends. Windows run 7 days to all time. “Number” hides the chart.</div>` : ""}
+        ${adv ? `<div style="margin-top:14px;font-size:12px;opacity:.7">Advanced: turn on more modules in Settings to unlock more trends. Windows run 7 days to all time, or type any number of days. “Compare” draws the period before as a dashed line. “Number” hides the chart.</div>` : ""}
       </div>`;
       const save = (next) => { ctx.saveConfig(next); draw(); };
+      const keep = rootEl.querySelector("[data-tr-keep]");
+      if (keep) keep.onclick = () => save(load());
+      const swap = (i, j) => { const n = load(); const a = cards[i], b = cards[j]; if (!a || !b) return; const ia = n.cards.findIndex((x) => x.metric === a.metric), ib = n.cards.findIndex((x) => x.metric === b.metric); if (ia < 0 || ib < 0) return; [n.cards[ia], n.cards[ib]] = [n.cards[ib], n.cards[ia]]; save(n); };
+      rootEl.querySelectorAll("[data-tr-up]").forEach((b) => { b.onclick = () => swap(Number(b.dataset.trUp), Number(b.dataset.trUp) - 1); });
+      rootEl.querySelectorAll("[data-tr-down]").forEach((b) => { b.onclick = () => swap(Number(b.dataset.trDown), Number(b.dataset.trDown) + 1); });
+      rootEl.querySelectorAll("[data-tr-compare]").forEach((c) => { c.onchange = () => { const n = load(); const spec = cards[Number(c.dataset.trCompare)]; const t = n.cards.find((x) => x.metric === spec.metric); if (t) t.compare = c.checked; save(n); }; });
+      rootEl.querySelectorAll("[data-tr-custom]").forEach((c) => { c.onchange = () => { const v = Math.round(Number(c.value)); if (!(v >= 2 && v <= 1825)) return; const n = load(); const spec = cards[Number(c.dataset.trCustom)]; const t = n.cards.find((x) => x.metric === spec.metric); if (t) t.window = v; save(n); }; });
       rootEl.querySelectorAll("[data-tr-remove]").forEach((b) => { b.onclick = () => { const n = load(); const spec = cards[Number(b.dataset.trRemove)]; n.cards = n.cards.filter((c) => c !== n.cards.find((x) => x.metric === spec.metric)); save(n); }; });
       rootEl.querySelectorAll("[data-tr-win]").forEach((s) => { s.onchange = () => { const n = load(); const spec = cards[Number(s.dataset.trWin)]; const t = n.cards.find((x) => x.metric === spec.metric); if (t) t.window = Number(s.value); save(n); }; });
       rootEl.querySelectorAll("[data-tr-chart]").forEach((s) => { s.onchange = () => { const n = load(); const spec = cards[Number(s.dataset.trChart)]; const t = n.cards.find((x) => x.metric === spec.metric); if (t) t.chart = s.value; save(n); }; });
