@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.15.0";
+  const PWA_VERSION = "12.16.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -1336,6 +1336,29 @@
     el.textContent = msg;
     host.appendChild(el);
     setTimeout(() => el.remove(), 3200);
+  }
+
+  // A toast with an Undo button. Resolves true when the wait runs out (go ahead) or false when Undo is tapped (cancel).
+  function undoToast(msg, ms = 10000) {
+    return new Promise((resolve) => {
+      const host = document.getElementById("m-toast-host");
+      if (!host) { resolve(true); return; }
+      const el = document.createElement("div");
+      el.className = "m-toast has-action";
+      const span = document.createElement("span");
+      span.textContent = msg;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "m-toast-undo";
+      btn.textContent = "Undo";
+      let done = false;
+      const finish = (v) => { if (done) return; done = true; el.remove(); resolve(v); };
+      btn.onclick = () => finish(false);
+      el.appendChild(span);
+      el.appendChild(btn);
+      host.appendChild(el);
+      setTimeout(() => finish(true), ms);
+    });
   }
 
   /* Universal Temporary Form Draft Auto-Save (24h localStorage TTL, zero server upload) */
@@ -4796,6 +4819,20 @@
 
   /* ---------------- People / Teammates & Course Presets ---------------- */
 
+  // Who am I, for name matching: account username / social display name + my saved "is me" people (one shared definition).
+  function mobileMeContext() {
+    const Comm = window.LifeLedgerCommunity;
+    if (!Comm || typeof Comm.meContext !== "function") return null;
+    const prof = (state.mCommunity && state.mCommunity.my_profile) || {};
+    const saved = getSavedPeople("disc_golf").filter((p) => p && Number(p.is_me || 0) === 1).map((p) => p.name);
+    return Comm.meContext({
+      username: (state.auth && state.auth.username) || prof.username || "",
+      display_name: prof.display_name || "",
+      userId: Number(prof.user_id || (state.auth && state.auth.user_id) || 0),
+      extra: saved,
+    });
+  }
+
   function _canonPersonName(name) {
     const Comm = window.LifeLedgerCommunity;
     if (Comm && typeof Comm.canonicalName === "function") return Comm.canonicalName(name);
@@ -5005,9 +5042,11 @@
     const mpf = (state.mCommunity && state.mCommunity.my_profile) || {};
     addMyName(mpf.display_name); addMyName(mpf.username);
     const myUser = _canonPersonName((state.auth && state.auth.username) || "");
+    const meCtx = mobileMeContext();
     const isMyName = (nm) => {
       const k = _canonPersonName(nm);
       if (!k) return false;
+      if (Comm && typeof Comm.isMe === "function" && meCtx && Comm.isMe(nm, meCtx)) return true;
       return myNameKeys.has(k) || Boolean(myUser && k.length >= 3 && myUser.startsWith(k));
     };
     const extra = [];
@@ -5020,7 +5059,7 @@
           const clean = String(pt || "").trim();
           const k = _canonPersonName(clean);
           if (!k || seen.has(k)) return;
-          if (hasSavedMe && (k === "you" || k === "me")) return;
+          if (hasSavedMe && (k === "you" || k === "me" || isMyName(clean))) return;
           seen.add(k);
           extra.push({ id: null, name: clean, is_me: (s.is_me && parts.length === 1) ? 1 : 0, color_hex: (s.is_me && parts.length === 1) ? "#00c805" : "#3b82f6", fromHistory: true });
         });
@@ -5030,9 +5069,13 @@
     if (!hasSavedMe) {
       // Fold the "You"/"Me" history row into the person who is actually the account owner (saved or history).
       const selfRow = all.find((p) => isMyName(p.name) && !_isYouAlias(p.name));
-      const youRows = all.filter((p) => _isYouAlias(p.name) && p.fromHistory);
-      if (selfRow && youRows.length) {
-        all = all.filter((p) => !youRows.includes(p)).map((p) => (p === selfRow ? { ...p, is_me: 1, color_hex: p.color_hex || "#00c805" } : p));
+      // Any other history spelling of me ("Dylan P", a typo) is the same person too: one row, never two.
+      const dupMe = all.filter((p) => p !== selfRow && p.fromHistory && !p.id && (isMyName(p.name) || _isYouAlias(p.name)));
+      if (selfRow && dupMe.length) {
+        all = all.filter((p) => !dupMe.includes(p)).map((p) => (p === selfRow ? { ...p, is_me: 1, color_hex: p.color_hex || "#00c805" } : p));
+      } else if (!selfRow && dupMe.length > 1) {
+        const keep = dupMe.find((p) => _isYouAlias(p.name)) || dupMe[0];
+        all = all.filter((p) => p === keep || !dupMe.includes(p)).map((p) => (p === keep ? { ...p, is_me: 1, color_hex: "#00c805" } : p));
       }
     }
     return all;
@@ -15992,17 +16035,57 @@
       const mr = await api("/sync/v1/community/members").catch(() => null);
       const members = (mr && mr.members) || [];
       const myUid = Number((st.my_profile && st.my_profile.user_id) || st.my_user_id || 0);
-      const res = await Comm.autoShareRound({ ...r, scores }, {
-        members, myUserId: myUid,
+      if (!state.mCommunity) state.mCommunity = { enabled: true, my_profile: st.my_profile || {}, members, dummyPlayers: [], pendingRounds: [], sentRounds: [] };
+      const meCtx = Comm.meContext({
+        username: (state.auth && state.auth.username) || (st.my_profile && st.my_profile.username) || "",
+        display_name: (st.my_profile && st.my_profile.display_name) || "",
+        userId: myUid,
+        extra: getSavedPeople("disc_golf").filter((p) => p && Number(p.is_me || 0) === 1).map((p) => p.name),
+      });
+      const deps = {
+        members, myUserId: myUid, me: meCtx,
         send: async (payload) => {
           try { await api("/sync/v1/community/rounds/tag", { method: "POST", body: JSON.stringify(payload) }); return { ok: true }; }
           catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
         },
-      });
+        onFuzzy: (i) => undoToast(`🥏 Linking "${i.name}" to @${i.member.username} (${i.how}) and sharing this round…`),
+      };
+      const full = { ...r, scores };
+      const res = await Comm.autoShareRound(full, deps);
       const msg = Comm.autoShareSummary(res);
       if (msg) toast("🥏 " + msg);
+      if (res.ambiguous && res.ambiguous.length) askMobileWhoIsThis(full, res.ambiguous, { ...deps, onFuzzy: null });
       if (typeof scheduleMobileAutoPublishSocial === "function") scheduleMobileAutoPublishSocial(false);
     } catch (_) {}
+  }
+
+  // "Who is this?": a typed player name fits two Social members, so ask once and remember the answer.
+  function askMobileWhoIsThis(rd, ambiguous, deps) {
+    const Comm = window.LifeLedgerCommunity;
+    const list = (ambiguous || []).filter((a) => a && a.candidates && a.candidates.length);
+    if (!Comm || !list.length) return;
+    const a = list[0];
+    openSheet(`
+      <h3>Who is this player?</h3>
+      <div class="m-muted" style="font-size:12.5px;line-height:1.45;margin-bottom:10px">You typed <strong>${esc(a.name)}</strong> on this round, and more than one person on Social fits. Pick the right one and the round goes straight to them. We'll remember it next time.</div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${a.candidates.map((m) => `<button type="button" class="m-btn" data-who-pick="${Number(m.user_id)}" style="text-align:left">${esc(m.avatar_emoji || "👤")} ${esc(m.display_name || m.username)} <span class="m-muted">@${esc(m.username)}</span></button>`).join("")}
+        <button type="button" class="m-btn" data-who-pick="0">Not on Social (keep it only on my account)</button>
+      </div>
+    `, { skipAutoMode: true });
+    document.querySelectorAll("[data-who-pick]").forEach((b) => {
+      b.onclick = async () => {
+        const uid = Number(b.dataset.whoPick);
+        closeSheet();
+        if (uid) {
+          const m = a.candidates.find((x) => Number(x.user_id) === uid);
+          const r = await Comm.shareRoundToMember(rd, a.name, m, deps);
+          toast(r.ok ? `🥏 Shared with @${m.username} and linked "${a.name}" to them` : "Couldn't send that round right now.", !r.ok);
+          if (typeof scheduleMobileAutoPublishSocial === "function") scheduleMobileAutoPublishSocial(false);
+        }
+        if (list.length > 1) setTimeout(() => askMobileWhoIsThis(rd, list.slice(1), deps), 250);
+      };
+    });
   }
 
   // Quietly pull in rounds friends tagged me on (server-approved always; pending when auto-add is on).
@@ -16032,10 +16115,14 @@
         try {
           const tid = Number(tag.id);
           const scs = Array.isArray(tag.scores) ? tag.scores : [];
-          const _myCands = new Set([myProf.display_name, myProf.username, tag.recipient_player_name].filter(Boolean).map((x) => String(x).trim().toLowerCase()));
-          const _recIdx = scs.findIndex((x) => x.is_recipient) >= 0
-            ? scs.findIndex((x) => x.is_recipient)
-            : scs.findIndex((x) => !x.is_me && _myCands.has(String(x.player_name || "").trim().toLowerCase()));
+          const CommIn = window.LifeLedgerCommunity;
+          const _recIdx = CommIn ? CommIn.findMyScoreIndex(scs, mobileMeContext(), tag.recipient_player_name) : scs.findIndex((x) => x.is_recipient);
+          // The sender is stored under their real Social name and linked to their account, so "their" scores stay theirs.
+          const _senderM = ((state.mCommunity && state.mCommunity.members) || []).find((m) => Number(m.user_id) === Number(tag.from_user_id)) || null;
+          const _senderName = (_senderM && (_senderM.display_name || _senderM.username)) || tag.from_username || "";
+          if (CommIn && tag.from_user_id && _senderName) {
+            try { CommIn.linkPlayer(_senderName, _senderM || { user_id: tag.from_user_id, username: tag.from_username || "", display_name: _senderName }); } catch (_) {}
+          }
           const recSc = _recIdx >= 0 ? scs[_recIdx] : null;
           const meTot = recSc ? Number(recSc.total_score || 0) : 0;
           const _dup = roundsArr.some((r0) => String(r0.date || "").slice(0, 10) === String(tag.date || "").slice(0, 10)
@@ -16058,7 +16145,7 @@
           scs.forEach((sc, idx) => {
             scoresArr.push({
               id: nextId(scoresArr), round_id: rid,
-              player_name: idx === _recIdx ? "You" : (sc.is_me ? (tag.from_username || sc.player_name) : sc.player_name),
+              player_name: idx === _recIdx ? "You" : (sc.is_me ? (_senderName || sc.player_name) : sc.player_name),
               is_me: idx === _recIdx ? 1 : 0, total_score: Number(sc.total_score || 0), hole_scores: sc.hole_scores || "",
               aces: Number(sc.aces || 0), birdies: Number(sc.birdies || 0), pars: Number(sc.pars || 0),
               bogeys: Number(sc.bogeys || 0), doubles: Number(sc.doubles || 0), triples: Number(sc.triples || 0),
@@ -16163,6 +16250,8 @@
         members: comm.members || [],
         dummyPlayers: comm.dummyPlayers || [],
         myAliases,
+        me: mobileMeContext(),
+        myUserId: Number((comm.my_profile && comm.my_profile.user_id) || (state.auth && state.auth.user_id) || 0),
         rounds: tbl("disc_golf_rounds"),
         scores: tbl("disc_golf_scores"),
         allowCreateDummies: true,
@@ -29399,7 +29488,7 @@
     } catch {}
   }
 
-  // ---- v10.15.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.16.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

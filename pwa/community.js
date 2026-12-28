@@ -91,6 +91,137 @@
     return out;
   }
 
+  // ── Name matching (one engine for auto-share, auto-link, "is this me?" and incoming tags) ─────────────────────────
+  // Tiers (lower = surer): 1 same name (spaces/punctuation ignored: "hunter merchant" = "huntermerchant"),
+  // 2 minor typo ("huntr merchant"), 3 first name + initial or a clear partial ("Hunter M", "hunter merch"),
+  // 4 first name / username start only ("hunter"). Tiers 3-4 only auto-link when exactly one person fits.
+  function _compactName(s) { return canonicalName(s).replace(/\s+/g, ""); }
+  function _typoTol(len) { return len < 5 ? 0 : (len <= 9 ? 1 : 2); }
+
+  function nameTier(name, targets) {
+    const ck = canonicalName(name);
+    if (!ck) return 0;
+    const cc = ck.replace(/\s+/g, "");
+    const toks = ck.split(" ");
+    let best = 0;
+    const set = (t) => { if (!best || t < best) best = t; };
+    (targets || []).forEach((tg) => {
+      const tk = canonicalName(tg);
+      if (!tk) return;
+      const tc = tk.replace(/\s+/g, "");
+      const ttoks = tk.split(" ");
+      if (tk === ck || tc === cc) { set(1); return; }
+      if (cc.length >= 5 && tc.length >= 5 && cc[0] === tc[0] && _levenshtein(cc, tc) <= _typoTol(Math.min(cc.length, tc.length))) { set(2); return; }
+      const last = toks[toks.length - 1];
+      if (toks.length >= 2 && last.length === 1) {
+        const first = toks.slice(0, -1).join("");
+        const firstOk = ttoks.length >= 2
+          ? (toks[0] === ttoks[0] || (toks[0].length >= 5 && ttoks[0].length >= 5 && toks[0][0] === ttoks[0][0] && _levenshtein(toks[0], ttoks[0]) <= 1)) && ttoks[ttoks.length - 1][0] === last
+          : false;
+        if (firstOk || (tc.length > first.length && tc.startsWith(first + last))) { set(3); return; }
+      }
+      if (toks.length >= 2 && cc.length >= 5 && tc.length >= 5 && (tc.startsWith(cc) || cc.startsWith(tc))) { set(3); return; }
+      if (toks.length === 1) {
+        if (cc.length >= 3 && ttoks[0] === cc) { set(4); return; }
+        if (cc.length >= 4 && tc.startsWith(cc)) { set(4); return; }
+        if (cc.length >= 5 && ttoks[0].length >= 5 && cc[0] === ttoks[0][0] && _levenshtein(cc, ttoks[0]) <= 1) { set(4); return; }
+      }
+    });
+    return best;
+  }
+
+  function _memberNames(m) {
+    const out = [];
+    if (!m) return out;
+    if (m.display_name) out.push(m.display_name);
+    if (m.username) out.push(m.username);
+    return out;
+  }
+
+  /** Who am I? o = {username, display_name, userId, extra:[names]} -> context for isMe() / findMyScoreIndex(). */
+  function meContext(o) {
+    o = o || {};
+    const names = [o.username, o.display_name].concat(Array.isArray(o.extra) ? o.extra : []).map((x) => String(x || "").trim()).filter(Boolean);
+    return { names, userId: Number(o.userId || 0) };
+  }
+
+  /** True when a typed player name is the account owner ("You", my username/display name, close spellings, a name linked to my account). */
+  function isMe(name, me) {
+    const ck = canonicalName(name);
+    if (!ck) return false;
+    if (ck === "you" || ck === "me" || ck === "myself") return true;
+    if (!me) return false;
+    if (me.userId) {
+      const lk = getLinkedMember(name, { fuzzy: false });
+      if (lk && Number(lk.user_id) === me.userId) return true;
+    }
+    return nameTier(name, me.names) > 0;
+  }
+
+  /** Index of MY row in a tag's score list: the flagged recipient, else the recipient name, else any row that is me. -1 when none. */
+  function findMyScoreIndex(scores, me, hintName) {
+    const list = Array.isArray(scores) ? scores : [];
+    let i = list.findIndex((x) => x && x.is_recipient);
+    if (i >= 0) return i;
+    const hint = canonicalName(hintName);
+    if (hint) {
+      i = list.findIndex((x) => x && !x.is_me && canonicalName(x.player_name) === hint);
+      if (i >= 0) return i;
+    }
+    const cands = list.map((x, idx) => ({ x, idx })).filter((o) => o.x && !o.x.is_me && isMe(o.x.player_name, me));
+    if (!cands.length) return -1;
+    cands.sort((a, b) => nameTier(a.x.player_name, (me && me.names) || []) - nameTier(b.x.player_name, (me && me.names) || []));
+    return cands[0].idx;
+  }
+
+  /**
+   * Match one typed name to a real Social member.
+   * Returns {member, how, tier} | {ambiguous:[members]} | null.  ctx: {myUserId, me, claimed:Set(user_id), maxTier}
+   */
+  function matchMember(name, members, ctx) {
+    ctx = ctx || {};
+    if (!canonicalName(name)) return null;
+    if (ctx.me && isMe(name, ctx.me)) return null;
+    const my = Number(ctx.myUserId || 0);
+    const pool = (members || []).filter((m) => m && Number(m.user_id) > 0 && !m.is_dummy && Number(m.user_id) !== my);
+    if (!pool.length) return null;
+    const lk = getLinkedMember(name, { fuzzy: false });
+    if (lk) {
+      const hit = pool.find((m) => Number(m.user_id) === Number(lk.user_id));
+      if (hit) return { member: hit, how: "link", tier: 0 };
+    }
+    const claimed = ctx.claimed instanceof Set ? ctx.claimed : new Set();
+    const maxTier = ctx.maxTier || 4;
+    const scored = pool.map((m) => ({ m, t: nameTier(name, _memberNames(m)) })).filter((x) => x.t > 0 && x.t <= maxTier);
+    if (!scored.length) return null;
+    const best = Math.min.apply(null, scored.map((x) => x.t));
+    const hits = scored.filter((x) => x.t === best).map((x) => x.m);
+    const free = best >= 3 ? hits.filter((m) => !claimed.has(Number(m.user_id))) : hits;
+    if (!free.length) return null;
+    if (hits.length === 1) return { member: free[0], how: best === 1 ? "same name" : best === 2 ? "close spelling" : best === 3 ? "partial name" : "first name", tier: best };
+    return free.length >= 2 ? { ambiguous: free } : null;
+  }
+
+  /** Match many names from one round card together, so one person is never claimed twice by a loose guess. -> Map(name -> result) */
+  function matchPlayers(names, members, ctx) {
+    ctx = ctx || {};
+    const claimed = new Set();
+    const out = new Map();
+    const uniq = Array.from(new Set((names || []).map((n) => String(n || "").trim()).filter(Boolean)));
+    const run = (maxTier) => {
+      uniq.forEach((nm) => {
+        if (out.has(nm)) return;
+        const r = matchMember(nm, members, { ...ctx, claimed, maxTier });
+        if (!r) return;
+        if (r.member) claimed.add(Number(r.member.user_id));
+        out.set(nm, r);
+      });
+    };
+    run(2);
+    run(4);
+    return out;
+  }
+
   function _round1(n) {
     const v = Number(n);
     return Number.isFinite(v) ? Math.round(v * 10) / 10 : 0;
@@ -765,11 +896,29 @@
       if (days.has(iso)) streak += 1;
       else if (i > 0) break;
     }
+    // Recent sessions so a friend's Workouts profile has something to show (same opt-in as the counts above).
+    const recent = workouts
+      .filter((w) => w && w.date)
+      .slice()
+      .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+      .slice(0, 30)
+      .map((w) => {
+        const dur = Number(w.duration_mins != null ? w.duration_mins : (w.duration_min != null ? w.duration_min : w.minutes));
+        const eff = Number(w.effort);
+        return {
+          date: String(w.date).slice(0, 10),
+          type: String(w.workout_type || w.type || "Workout").slice(0, 24),
+          title: String(w.title || "").slice(0, 40),
+          duration_min: Number.isFinite(dur) && dur > 0 ? Math.round(dur) : null,
+          effort: Number.isFinite(eff) && eff > 0 ? Math.max(1, Math.min(10, Math.round(eff))) : null,
+        };
+      });
     return {
       workouts_total: workouts.length,
       workouts_30d: w30,
       active_streak_days: streak,
       workout_types: types,
+      recent_workouts: recent,
     };
   }
 
@@ -981,7 +1130,7 @@
       splitTeamNames(nm).forEach((pt) => {
         const clean = String(pt || "").trim();
         const ck = canonicalName(clean);
-        if (!clean || !ck || myAliasKeys.has(ck) || seenRaw.has(clean)) return;
+        if (!clean || !ck || myAliasKeys.has(ck) || (opts.me && isMe(clean, opts.me)) || seenRaw.has(clean)) return;
         seenRaw.add(clean);
         rawNames.push(clean);
       });
@@ -998,6 +1147,7 @@
     // Skip anything that already has an explicit link (preserves manual overrides)
     const realMembers = members.filter((m) => m && Number(m.user_id) > 0 && !m.is_dummy);
     const toEnsure = [];
+    const ambiguous = [];
     let matchedLocal = 0;
 
     groups.forEach((aliases, ck) => {
@@ -1005,12 +1155,10 @@
       const existing = opts.force ? null : getLinkedMember(primary, { fuzzy: false });
       if (existing && Number(existing.user_id) !== 0) return;
 
-      // Match against real signed-up members first
-      const rHit = realMembers.find((m) =>
-        canonicalName(m.username) === ck ||
-        canonicalName(m.display_name || "") === ck ||
-        (ck.length >= 4 && (nameSimilarity(ck, m.username) >= 0.86 || nameSimilarity(ck, m.display_name || "") >= 0.86))
-      );
+      // Match against real signed-up members first (same engine as auto-share: exact, typo, "Hunter M", unique first name)
+      const mm = matchMember(primary, realMembers, { myUserId: opts.myUserId, me: opts.me });
+      if (mm && mm.ambiguous) { ambiguous.push({ name: primary, aliases, candidates: mm.ambiguous }); return; }
+      const rHit = mm && mm.member;
       if (rHit) {
         linkPlayersBulk(aliases, rHit);
         matchedLocal++;
@@ -1045,7 +1193,7 @@
         else ensured++;
       });
     }
-    return { upgraded, matchedLocal, ensured, created, total_candidates: groups.size };
+    return { upgraded, matchedLocal, ensured, created, ambiguous, total_candidates: groups.size };
   }
 
   function isOtherRealSocial(linkedMember, myUserId) {
@@ -1374,33 +1522,55 @@
 
   // ── Auto-share a saved round with the friends on it ───────────────────────────────────────────────────────────────
   // rd: the saved round payload ({date, course_name, ..., scores:[{player_name,is_me,...}]}).
-  // deps: { members: [{user_id, username, display_name}], myUserId, send(payload) -> Promise<{ok, data?, error?}> }
-  // Each non-me player is matched to a member (a saved link, else an exact, UNIQUE name match which is then remembered).
-  // Returns { sent: [@username], dup: n, failed: [{name, error}], unmatched: [names] }. Never throws.
+  // deps: { members, myUserId, me (meContext), send(payload) -> Promise<{ok, data?, error?}>,
+  //         onFuzzy(info) -> Promise<boolean>   // optional: called for loose matches; resolve false to cancel (Undo)
+  //       }
+  // Each non-me player is matched to a member by name: a saved link, the same name, a minor misspelling, "Hunter M",
+  // or just "hunter" when only ONE member fits. The match is remembered as a link. Names that fit two members are returned
+  // in `ambiguous` so the UI can ask once. Returns { sent:[@username], dup, failed:[{name,error}], unmatched:[names],
+  // linked:[{name,username,user_id,how}], ambiguous:[{name, candidates}] }. Never throws.
   async function autoShareRound(rd, deps) {
-    const out = { sent: [], dup: 0, failed: [], unmatched: [] };
+    const out = { sent: [], dup: 0, failed: [], unmatched: [], linked: [], ambiguous: [] };
     try {
       const d = deps || {};
+      const me = d.me || null;
       const members = (d.members || []).filter((m) => m && Number(m.user_id) && Number(m.user_id) !== Number(d.myUserId));
       const scores = Array.isArray(rd && rd.scores) ? rd.scores : [];
-      const byUid = new Map(); // user_id -> {member, hitSc}
-      const seenUnmatched = new Set();
+      const partOf = new Map(); // typed part -> the score row it came from
       scores.forEach((sc) => {
         if (!sc || sc.is_me) return;
         splitTeamNames(sc.player_name).forEach((part) => {
-          const ck = canonicalName(part);
-          if (!ck) return;
-          let m = getLinkedMember(part);
-          if (!m) {
-            const hits = members.filter((x) => canonicalName(x.display_name) === ck || canonicalName(x.username) === ck);
-            if (hits.length === 1) { m = hits[0]; try { linkPlayer(part, m); } catch (_) {} }
-          }
-          if (m && Number(m.user_id) !== Number(d.myUserId) && members.some((x) => Number(x.user_id) === Number(m.user_id))) {
-            if (!byUid.has(Number(m.user_id))) byUid.set(Number(m.user_id), { member: m, hitSc: sc, name: part });
-          } else if (!seenUnmatched.has(ck)) { seenUnmatched.add(ck); out.unmatched.push(String(part).trim()); }
+          const clean = String(part || "").trim();
+          if (d.onlyName && clean !== d.onlyName) return;
+          if (clean && !partOf.has(clean)) partOf.set(clean, sc);
         });
       });
+      const matches = matchPlayers(Array.from(partOf.keys()), members, { myUserId: d.myUserId, me });
+      const byUid = new Map(); // user_id -> {member, hitSc, name, how, tier}
+      partOf.forEach((sc, part) => {
+        if (me && isMe(part, me)) return;
+        const r = matches.get(part);
+        if (r && r.member) {
+          const uid = Number(r.member.user_id);
+          if (!byUid.has(uid)) byUid.set(uid, { member: r.member, hitSc: sc, name: part, how: r.how, tier: r.tier });
+        } else if (r && r.ambiguous) {
+          out.ambiguous.push({ name: part, candidates: r.ambiguous, score: sc });
+        } else {
+          out.unmatched.push(part);
+        }
+      });
       for (const [uid, hit] of byUid) {
+        if (hit.tier >= 1) {
+          // Not a saved link yet. A same-name match goes straight through; a guess (typo, "Hunter M", "hunter") waits behind
+          // "Linked Hunter → @huntermerchant · Undo" so it can still be cancelled before anything is sent.
+          let go = true;
+          if (hit.tier >= 2 && typeof d.onFuzzy === "function") {
+            try { go = (await d.onFuzzy({ name: hit.name, member: hit.member, how: hit.how, tier: hit.tier })) !== false; } catch (_) { go = true; }
+          }
+          if (!go) { out.unmatched.push(hit.name); continue; }
+          try { linkPlayer(hit.name, hit.member); } catch (_) {}
+          out.linked.push({ name: hit.name, username: hit.member.username, user_id: uid, how: hit.how });
+        }
         const payload = {
           to_user_id: uid,
           recipient_player_name: hit.hitSc.player_name,
@@ -1431,12 +1601,22 @@
     } catch (_) {}
     return out;
   }
+  /** Send a saved round to ONE member the user picked from the "Who is this?" chooser (links the typed name too). */
+  async function shareRoundToMember(rd, typedName, member, deps) {
+    try {
+      if (!rd || !member || !member.user_id) return { ok: false, error: "No member chosen" };
+      try { linkPlayer(typedName, member); } catch (_) {}
+      const res = await autoShareRound(rd, { ...(deps || {}), members: [member], onlyName: String(typedName || "").trim(), onFuzzy: null });
+      return { ok: res.sent.length > 0 || res.dup > 0, res };
+    } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
+  }
   /** One short sentence about what autoShareRound did (empty string when nothing happened). */
   function autoShareSummary(r) {
     if (!r) return "";
     const parts = [];
     if (r.sent.length) parts.push(`Shared this round with ${r.sent.join(", ")}`);
-    if (r.unmatched.length) parts.push(`couldn't match ${r.unmatched.join(", ")} to a member (link them under Social)`);
+    if (r.ambiguous && r.ambiguous.length) parts.push(`not sure who ${r.ambiguous.map((a) => a.name).join(", ")} is — tap to choose`);
+    if (r.unmatched.length) parts.push(`${r.unmatched.join(", ")} ${r.unmatched.length === 1 ? "isn't" : "aren't"} on Social, so only you have ${r.unmatched.length === 1 ? "them" : "those"}`);
     if (r.failed.length) parts.push(`${r.failed.length} couldn't be sent`);
     return parts.join(" · ");
   }
@@ -1445,6 +1625,13 @@
     getLinks,
     autoShareRound,
     autoShareSummary,
+    shareRoundToMember,
+    nameTier,
+    matchMember,
+    matchPlayers,
+    meContext,
+    isMe,
+    findMyScoreIndex,
     getLinkedMember,
     getLinkedMembersInEntry,
     isOtherRealSocial,
