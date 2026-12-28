@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.0.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v10.0.0 — Duplicates: Merge into one with Undo, tighter matching, synced 'not a duplicate' + Mobile PWA v12.0.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.0.0.",
+            "Possible double charges can now be merged into one with a single tap: the first transaction is kept, any category or notes it was missing are filled in from the second, and the second is removed. Nothing merges on its own",
+            "Every merge is saved in a new log (schema 35, additive table) and shows under Recently merged with an Undo button that restores the removed transaction exactly, on desktop and mobile",
+            "Tighter matching: a charge that was pending and then posted is no longer flagged, and two rows from the same place only count as doubles on the same or next day",
+            "Mobile: 'They're different' answers are now saved in a synced setting so they survive a reinstall and carry across devices",
+        ],
+    },
+    {
         "version": "9.9.0",
         "date": "2026-12-27",
         "channel": "release",

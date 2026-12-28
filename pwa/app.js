@@ -10,8 +10,8 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "11.9.0";
-  const LOCAL_SCHEMA_VERSION = 34;
+  const PWA_VERSION = "12.0.0";
+  const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -19767,9 +19767,8 @@
       const normM = (t) => String(t.merchant || t.description || "").toLowerCase().replace(/#\d+|\b\d{4,}\b|[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 48);
       const todayMs = Date.now();
       const dayMs = 86400000;
-      const disKey = "ll_m_sd_dismissed";
-      let disSet = new Set();
-      try { disSet = new Set(JSON.parse(localStorage.getItem(disKey) || "[]")); } catch {}
+      
+      const disSet = _sdLoadDismissed();
 
       // 1. Recurring bills detector (on-device)
       const groups = new Map();
@@ -19834,6 +19833,10 @@
             if (Math.abs(da - db) / dayMs > 2) continue;
             const ka = normM(a), kb = normM(b);
             if (ka && kb && ka !== kb && !ka.includes(kb) && !kb.includes(ka)) continue;
+            // Same rules as the desktop detector: pending-then-posted is one purchase settling; same source only counts on the same or next day.
+            const stA = String(a.status || "").toLowerCase(), stB = String(b.status || "").toLowerCase();
+            if ((stA === "pending" || stB === "pending") && !(stA === "pending" && stB === "pending")) continue;
+            if (String(a.source || "manual") === String(b.source || "manual") && Math.abs(da - db) / dayMs > 1) continue;
             const fp = `dup:${Math.min(Number(a.id || 0), Number(b.id || 0))}:${Math.max(Number(a.id || 0), Number(b.id || 0))}`;
             if (disSet.has(fp)) continue;
             dups.push({ fp, a, b, amt: Math.abs(Number(a.amount || 0)) });
@@ -19889,10 +19892,11 @@
             <div class="m-row-sub">First: ${esc(d.a.date)} • ${esc(d.a.merchant || d.a.description)} • ${esc(SL(d.a))}</div>
             <div class="m-row-sub">Second: ${esc(d.b.date)} • ${esc(d.b.merchant || d.b.description)} • ${esc(SL(d.b))}</div>
             <div style="display:flex;gap:6px;margin-top:6px">
-              <button type="button" class="m-btn sm" data-m-sd-dis="${esc(d.fp)}">They're different, keep both</button>
+              <button type="button" class="m-btn sm primary" data-m-sd-merge="${esc(d.a.id)}:${esc(d.b.id)}">Merge into one</button>
+              <button type="button" class="m-btn sm" data-m-sd-dis="${esc(d.fp)}">They're different</button>
             </div>
-            <div class="m-row-sub" style="margin-top:4px">To remove the extra one, open Transactions or use the desktop app (it saves a backup first).</div>
           </div>`; }).join("") || `<div class="m-row-sub">No duplicate pairs detected.</div>`}
+          ${tbl("transaction_merge_log").length ? `<div style="border-top:1px solid var(--m-border);margin-top:8px;padding-top:8px"><div class="m-row-sub" style="font-weight:700">Recently merged</div>${[...tbl("transaction_merge_log")].reverse().slice(0, 8).map((m) => { let r = {}; try { r = JSON.parse(m.removed_json || "{}"); } catch {} return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0"><span class="m-row-sub">${esc(String(r.date || "").slice(0, 10))} • ${esc(r.merchant || r.description || "Transaction")} • $${Math.abs(Number(r.amount || 0)).toFixed(2)}</span><button type="button" class="m-btn sm" data-m-sd-undo="${esc(m.id)}">Undo</button></div>`; }).join("")}</div>` : ""}
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>${esc(window.LL_DETECT ? window.LL_DETECT.KINDS.anomalies.icon + " " + window.LL_DETECT.KINDS.anomalies.name : "🚨 Fee Alerts")} (${fees.length})</span></div>
@@ -23295,6 +23299,48 @@
     return pref !== "" ? pref : fallback;
   }
 
+  // Smart Detectors: "not a duplicate" answers live in a synced setting (and mirror to localStorage) so they survive a reinstall.
+  function _sdLoadDismissed() {
+    const out = new Set();
+    try { JSON.parse(getMobileSetting("detector_dismissed_json", "[]") || "[]").forEach((x) => out.add(String(x))); } catch {}
+    try { JSON.parse(localStorage.getItem("ll_m_sd_dismissed") || "[]").forEach((x) => out.add(String(x))); } catch {}
+    return out;
+  }
+  function _sdSaveDismissed(set) {
+    const arr = [...set];
+    try { localStorage.setItem("ll_m_sd_dismissed", JSON.stringify(arr)); } catch {}
+    setMobileSetting("detector_dismissed_json", JSON.stringify(arr));
+  }
+  const _SD_GENERIC_CATS = new Set(["", "other", "uncategorized"]);
+  // Merge a duplicate into the transaction to keep. The removed row is stored whole in transaction_merge_log so Undo can bring it back.
+  function _sdMerge(keptId, removedId) {
+    const arr = ensureTable("transactions");
+    const kept = arr.find((t) => String(t.id) === String(keptId));
+    const gone = arr.find((t) => String(t.id) === String(removedId));
+    if (!kept || !gone || String(keptId) === String(removedId)) return false;
+    const before = {};
+    if (_SD_GENERIC_CATS.has(String(kept.category || "").trim().toLowerCase()) && !_SD_GENERIC_CATS.has(String(gone.category || "").trim().toLowerCase())) { before.category = kept.category; kept.category = gone.category; }
+    ["notes", "tags"].forEach((c) => { if (!String(kept[c] || "").trim() && String(gone[c] || "").trim()) { before[c] = kept[c]; kept[c] = gone[c]; } });
+    const log = ensureTable("transaction_merge_log");
+    log.push({ id: nextId(log), kept_id: kept.id, removed_id: gone.id, removed_json: JSON.stringify(gone), kept_before_json: JSON.stringify(before), merged_at: new Date().toISOString() });
+    arr.splice(arr.indexOf(gone), 1);
+    return true;
+  }
+  function _sdUndoMerge(logId) {
+    const log = ensureTable("transaction_merge_log");
+    const row = log.find((r) => String(r.id) === String(logId));
+    if (!row) return false;
+    let removed = {}, before = {};
+    try { removed = JSON.parse(row.removed_json || "{}"); before = JSON.parse(row.kept_before_json || "{}"); } catch {}
+    const arr = ensureTable("transactions");
+    if (!removed || removed.id == null || arr.some((t) => String(t.id) === String(removed.id))) return false;
+    arr.push(removed);
+    const kept = arr.find((t) => String(t.id) === String(row.kept_id));
+    if (kept) Object.keys(before).forEach((c) => { kept[c] = before[c]; });
+    log.splice(log.indexOf(row), 1);
+    return true;
+  }
+
   function setMobileSetting(key, value) {
     const arr = ensureTable("settings");
     const idx = arr.findIndex((r) => r && r.key === key);
@@ -26570,19 +26616,28 @@
       }
       const sdDis = target.closest("[data-m-sd-dis]");
       if (sdDis) {
-        try {
-          const arr = JSON.parse(localStorage.getItem("ll_m_sd_dismissed") || "[]");
-          if (!arr.includes(sdDis.dataset.mSdDis)) arr.push(sdDis.dataset.mSdDis);
-          localStorage.setItem("ll_m_sd_dismissed", JSON.stringify(arr));
-        } catch {}
-        toast("Dismissed.");
-        safeBgRender();
+        const dset = _sdLoadDismissed();
+        dset.add(String(sdDis.dataset.mSdDis));
+        _sdSaveDismissed(dset);
+        commitLocalEdit("Marked as different");
+        return;
+      }
+      const sdMerge = target.closest("[data-m-sd-merge]");
+      if (sdMerge) {
+        const [kid, rid] = String(sdMerge.dataset.mSdMerge || "").split(":");
+        if (_sdMerge(kid, rid)) commitLocalEdit("Merged into one. You can undo it under Recently merged.");
+        else toast("Couldn't merge those two.", true);
+        return;
+      }
+      const sdUndo = target.closest("[data-m-sd-undo]");
+      if (sdUndo) {
+        if (_sdUndoMerge(sdUndo.dataset.mSdUndo)) commitLocalEdit("Merge undone. Both transactions are back.");
+        else toast("Couldn't undo that merge.", true);
         return;
       }
       if (target.closest("#btn-m-sd-restore")) {
-        try { localStorage.removeItem("ll_m_sd_dismissed"); } catch {}
-        toast("Dismissed detections restored.");
-        safeBgRender();
+        _sdSaveDismissed(new Set());
+        commitLocalEdit("Dismissed detections restored.");
         return;
       }
       const sdAddSub = target.closest("[data-m-sd-add-sub]");
@@ -28994,7 +29049,7 @@
     } catch {}
   }
 
-  // ---- v9.9.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.0.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
