@@ -255,6 +255,32 @@
     if (target.closest("#btn-m-fp-new")) { openPlanSheet(null, ctx); return true; }
     const qk = target.closest("[data-m-fp-quick]");
     if (qk) { openPlanSheet({ plan_type: qk.dataset.mFpQuick, depth_mode: "basic", horizon_months: qk.dataset.mFpQuick === "retirement" ? 240 : 36, linked_account_ids: "[]", auto_sync_balances: 1 }, ctx); return true; }
+    const msDone = target.closest("[data-fp-ms-done]");
+    if (msDone) {
+      const [, iid] = msDone.dataset.fpMsDone.split("|");
+      const row = tbl("financial_plan_items").find((x) => String(x.id) === String(iid));
+      if (row) { row.is_completed = 1; commitLocalEdit("Step done ✓"); }
+      return true;
+    }
+    const msAdd = target.closest("[data-fp-ms-add]");
+    if (msAdd) {
+      const pid = Number(msAdd.dataset.fpMsAdd);
+      openSheet(`<h3>Add a step</h3><form id="m-fpms-form" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-field"><label>What needs to happen?</label><input class="m-input" name="title" required placeholder="e.g. Open a savings account" /></div>
+        <div class="m-field"><label>By when (optional)</label><input class="m-input" type="date" name="target_date" /></div>
+        <div class="m-btn-row"><button type="button" class="m-btn" id="m-fpms-cancel">Cancel</button><button type="submit" class="m-btn primary">Add step</button></div>
+      </form>`);
+      document.getElementById("m-fpms-cancel").onclick = closeSheet;
+      document.getElementById("m-fpms-form").onsubmit = (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const items = ensureTable("financial_plan_items");
+        items.push({ id: nextId(items), plan_id: pid, kind: "milestone", title: String(fd.get("title") || "").trim(), target_date: String(fd.get("target_date") || ""), amount: 0, is_completed: 0 });
+        closeSheet();
+        commitLocalEdit("Step added");
+      };
+      return true;
+    }
     const roadB = target.closest("[data-fp-road]");
     if (roadB) { selId = roadB.dataset.fpRoad; whatIf = 0; render(); return true; }
     const selB = target.closest("[data-m-fp-sel]");

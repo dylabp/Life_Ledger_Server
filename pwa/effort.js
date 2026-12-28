@@ -24,5 +24,19 @@
       inp.addEventListener("input", upd); upd();
     });
   }
-  root.LL_EFFORT = { label, intensityFor, sliderHtml, wire };
+  /** Tiny read-only effort bar (1-10) for list rows. */
+  function bar(n) {
+    const v = Math.max(0, Math.min(10, Number(n) || 0));
+    if (!v) return "";
+    const col = v >= 9 ? "#ef4444" : v >= 7 ? "#f59e0b" : v >= 4 ? "#22c55e" : "#60a5fa";
+    return `<span title="Effort ${v}/10" aria-label="Effort ${v} of 10" style="display:inline-block;vertical-align:middle;width:44px;height:6px;border-radius:3px;background:rgba(128,128,128,.25);overflow:hidden"><span style="display:block;height:100%;width:${v * 10}%;background:${col}"></span></span>`;
+  }
+  /** Average effort over the last `days` days -> number (1 decimal) or null. rows need {date, effort}. */
+  function avg(rows, days, todayIso) {
+    const d = new Date(todayIso + "T00:00:00"); d.setDate(d.getDate() - days);
+    const from = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    const r = (rows || []).filter((w) => Number(w.effort) > 0 && String(w.date) >= from).map((w) => Number(w.effort));
+    return r.length ? Math.round((r.reduce((a, b) => a + b, 0) / r.length) * 10) / 10 : null;
+  }
+  root.LL_EFFORT = { label, intensityFor, sliderHtml, wire, bar, avg };
 })(typeof window !== "undefined" ? window : globalThis);

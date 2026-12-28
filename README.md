@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.5.0`)
+# LifeLedger Sync Server (`v10.6.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.5.0` *(bundles Mobile PWA `v12.5.0` at `/m/`)*  
+**Current Version:** `v10.6.0` *(bundles Mobile PWA `v12.6.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.5.0` (Current)** — Advanced and Analyst modes can overlay the previous period as a dashed line on any line trend, and type any number of days as the window; Reorder trend cards with up and down arrows; first visit shows a 'Pick your trends' starter prompt; People using more than one module get the Trends page turned on once (it only adds a menu item; switch it off in Settings and it stays off); Mobile Trends can now chart estimated net worth from your saved balance snapshots Bundles Mobile PWA `v12.5.0`.
+- **`v10.6.0` (Current)** — The Roadmap card now has a Done button on the next step and an Add a step link on every plan, so you can keep a plan moving without opening it (desktop and mobile); Workout lists show a small effort bar next to the effort number; mobile also shows your 7 and 30 day average effort Bundles Mobile PWA `v12.6.0`.
+- **`v10.5.0`** — Advanced and Analyst modes can overlay the previous period as a dashed line on any line trend, and type any number of days as the window; Reorder trend cards with up and down arrows; first visit shows a 'Pick your trends' starter prompt; People using more than one module get the Trends page turned on once (it only adds a menu item; switch it off in Settings and it stays off); Mobile Trends can now chart estimated net worth from your saved balance snapshots Bundles Mobile PWA `v12.5.0`.
 - **`v10.4.0`** — Mail drafts are now saved encrypted with your Mail passphrase (never as readable text, never on the server). Reopen Compose to Restore or Discard; sending clears it. Fixes a leak where the generic form-draft feature stored compose text unencrypted in the browser, and removes any old copies; Compose shows Sending / Sent / Couldn't send with the plain-language reason right in the window; Basic and Simple mode keep the inbox clean: Compose, Unlock and search, with Clear RAM, Settings and technical counters moved to Advanced. Mobile hides its cache options the same way and gives a clearer empty-inbox message Bundles Mobile PWA `v12.4.0`.
 - **`v10.3.2`** — Clearing all data now also removes the 'recently merged' history (it keeps copies of merged transactions), and it is included in the finance lock group so locked records can't be merged around Bundles Mobile PWA `v12.3.2`.
 - **`v10.3.1`** — Tapping a weekday (or a toggle) while adding classes in the setup wizard keeps your scroll position, on desktop and mobile Bundles Mobile PWA `v12.3.1`.

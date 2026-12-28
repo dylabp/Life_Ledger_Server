@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.5.0";
+  const PWA_VERSION = "12.6.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -12734,10 +12734,10 @@
     return `${pillBar}
       <div class="m-card m-card-hero">
         <div class="m-card-title"><span>💪 Workouts</span><button type="button" class="m-btn primary sm" style="min-height:30px;padding:2px 11px;font-size:12px" id="btn-w-add">+ Log Workout</button></div>
-        <div class="m-row-sub">${wks.length} workout(s) logged</div>
+        <div class="m-row-sub">${wks.length} workout(s) logged${(() => { if (!window.LL_EFFORT) return ""; const t = todayISO(), a7 = window.LL_EFFORT.avg(wks, 7, t), a30 = window.LL_EFFORT.avg(wks, 30, t); return a7 || a30 ? ` • avg effort ${a7 ? a7 + "/10 (7d)" : ""}${a7 && a30 ? " · " : ""}${a30 ? a30 + "/10 (30d)" : ""}` : ""; })()}</div>
       </div>
       <div class="m-card">
-        ${wks.length ? wks.map((w) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(w.title)}</div><div class="m-row-sub">${esc(w.date)} • ${esc(w.workout_type)} • ${esc(w.intensity)}${w.effort ? " • effort " + esc(w.effort) + "/10" : ""}</div></div><strong>${w.duration_mins}m</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No workouts logged yet. Tap + Log Workout to start!</div>`}
+        ${wks.length ? wks.map((w) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(w.title)}</div><div class="m-row-sub">${esc(w.date)} • ${esc(w.workout_type)} • ${esc(w.intensity)}${w.effort ? " • effort " + esc(w.effort) + "/10 " + (window.LL_EFFORT && window.LL_EFFORT.bar ? window.LL_EFFORT.bar(w.effort) : "") : ""}</div></div><strong>${w.duration_mins}m</strong></div>`).join("") : `<div class="m-muted" style="font-size:13px">No workouts logged yet. Tap + Log Workout to start!</div>`}
       </div>
       ${window.MobileWorkoutPlans ? window.MobileWorkoutPlans.renderPlansSection({ tbl, state }) : ""}`;
   }
@@ -29179,7 +29179,7 @@
     } catch {}
   }
 
-  // ---- v10.5.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.6.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
