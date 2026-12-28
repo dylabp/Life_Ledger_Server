@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.10.0";
+  const PWA_VERSION = "12.11.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -29275,7 +29275,7 @@
     } catch {}
   }
 
-  // ---- v10.10.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.11.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.10.0"
+SERVER_VERSION = "10.11.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -2702,6 +2702,26 @@ class SyncStore:
     # Public summary cap (includes optional per-round scorecards + shot GPS for up to 50 rounds).
     _COMM_SUMMARY_MAX_BYTES = 2 * 1024 * 1024
 
+    def _fit_summary_json(self, summary: dict[str, Any]) -> str:
+        """Serialize a public summary within the size cap. Round detail is optional, so it is shed from the OLDEST
+        rounds first; raises ValueError if it is still too large. Never truncates the JSON text."""
+        out = json.dumps(summary, separators=(",", ":"))
+        if len(out.encode("utf-8")) <= self._COMM_SUMMARY_MAX_BYTES:
+            return out
+        try:
+            rds = [x for x in (((summary.get("disc_golf") or {}).get("recent_rounds")) or []) if isinstance(x, dict) and "detail" in x]
+            for rd in sorted(rds, key=lambda x: str(x.get("date") or "")):
+                rd.pop("detail", None)
+                rd["detail_state"] = "not_published"
+                out = json.dumps(summary, separators=(",", ":"))
+                if len(out.encode("utf-8")) <= self._COMM_SUMMARY_MAX_BYTES:
+                    return out
+        except Exception:
+            pass
+        if len(out.encode("utf-8")) > self._COMM_SUMMARY_MAX_BYTES:
+            raise ValueError(f"Public summary payload exceeds {self._COMM_SUMMARY_MAX_BYTES // (1024 * 1024)} MB limit.")
+        return out
+
     @staticmethod
     def _clean_round_detail(raw: Any, allow_names: bool = False) -> dict[str, Any] | None:
         """Validate/cap the optional shared round detail (scorecard + shot GPS + pins). Returns None if unusable."""
@@ -2936,6 +2956,140 @@ class SyncStore:
             "updated_at": str(d.get("updated_at") or ""),
         }
 
+    # ── Cardmate detail ────────────────────────────────────────────────────────────────────────────
+    # A round that reached someone's profile through a friend's tag (or from an old app) has no scorecard/GPS of
+    # its own, but the cardmate who recorded it usually shares the full detail. When we can prove it is the same
+    # round (same date + course, and the same hole scores / name / total), the viewer sees that copy.
+    @staticmethod
+    def _cm_norm(v: Any) -> str:
+        return re.sub(r"[^a-z0-9]", "", str(v or "").lower())
+
+    @staticmethod
+    def _cm_ints(v: Any) -> list[int]:
+        if isinstance(v, str):
+            v = [x.strip() for x in v.split(",")]
+        out: list[int] = []
+        for x in (v or []):
+            try:
+                out.append(int(x))
+            except Exception:
+                out.append(0)
+        while out and out[-1] <= 0:
+            out.pop()
+        return out
+
+    def _cardmate_index(self, sers: list[dict[str, Any]]) -> dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]]:
+        """Index every visible, already-serialized round that carries real detail by (date, course)."""
+        idx: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]] = {}
+        for ser in sers:
+            uid = int(ser.get("user_id") or 0)
+            dg = ((ser.get("summary") or {}).get("disc_golf")) or {}
+            for rd in (dg.get("recent_rounds") or []):
+                if not isinstance(rd, dict) or rd.get("detail_state") == "cardmate":
+                    continue
+                det = rd.get("detail")
+                if not isinstance(det, dict) or not det.get("scores"):
+                    continue
+                idx.setdefault((str(rd.get("date") or "").strip(), self._cm_norm(rd.get("course_name"))), []).append((uid, ser, rd))
+        return idx
+
+    def _attach_cardmate_detail(self, conn: sqlite3.Connection, ser: dict[str, Any], index: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]]) -> int:
+        """Fill rounds with no detail of their own from a cardmate's copy. Only when it provably is the same round."""
+        if not index:
+            return 0
+        sub_uid = int(ser.get("user_id") or 0)
+        dg = ((ser.get("summary") or {}).get("disc_golf"))
+        if not isinstance(dg, dict):
+            return 0
+        pending = [r for r in (dg.get("recent_rounds") or []) if isinstance(r, dict) and not r.get("detail") and r.get("detail_state") == "not_published"]
+        if not pending:
+            return 0
+        tag_ids = sorted({int(r["from_shared_tag_id"]) for r in pending if str(r.get("from_shared_tag_id") or "").isdigit() and int(r["from_shared_tag_id"]) > 0})
+        tagger: dict[int, int] = {}
+        if tag_ids:
+            try:
+                marks = ",".join("?" for _ in tag_ids)
+                for tr in conn.execute(f"SELECT id, from_user_id FROM shared_round_tags WHERE id IN ({marks})", tag_ids).fetchall():
+                    tagger[int(tr["id"])] = int(tr["from_user_id"])
+            except Exception:
+                tagger = {}
+        dn = str(ser.get("display_name") or "").strip()
+        my_names = {self._cm_norm(ser.get("username")), self._cm_norm(dn), self._cm_norm(dn.split()[0] if dn.split() else "")}
+        my_names.discard("")
+        attached = 0
+        for rnd in pending:
+            cands = [c for c in index.get((str(rnd.get("date") or "").strip(), self._cm_norm(rnd.get("course_name"))), []) if c[0] != sub_uid]
+            if not cands:
+                continue
+            my_hs = self._cm_ints(rnd.get("hole_scores"))
+            my_total = int(rnd.get("total_score") or 0)
+            pref_owner = tagger.get(int(rnd.get("from_shared_tag_id") or 0), 0)
+            # (score, owner id, owner serialized, owner round, row index in that round's card)
+            best: list[tuple[int, int, dict[str, Any], dict[str, Any], int]] = []
+            for (ouid, oser, orn) in cands:
+                rows = (orn.get("detail") or {}).get("scores") or []
+                for ri, sc in enumerate(rows):
+                    if not isinstance(sc, dict):
+                        continue
+                    pts = 0
+                    if my_hs and self._cm_ints(sc.get("hole_scores")) == my_hs:
+                        pts += 100
+                    if not sc.get("is_me") and self._cm_norm(sc.get("name")) in my_names:
+                        pts += 10
+                    if my_total > 0 and int(sc.get("total") or 0) == my_total:
+                        pts += 5
+                    # Accept only on real evidence: identical hole scores, a name match, or (as the sole candidate round) an equal total.
+                    if pts >= 10 or (pts == 5 and len(cands) == 1):
+                        best.append((pts + (1 if ouid == pref_owner else 0), ouid, oser, orn, ri))
+            if not best:
+                continue
+            top = max(b[0] for b in best)
+            tops = [b for b in best if b[0] == top]
+            # One owner with several equally good cards/rows for this round -> ambiguous, attach nothing.
+            if len({(b[1], id(b[3]), b[4]) for b in tops if b[1] == tops[0][1]}) > 1:
+                continue
+            tops.sort(key=lambda b: (b[1] != pref_owner, b[1]))
+            _score, ouid, oser, orn, ri = tops[0]
+            det = json.loads(json.dumps(orn["detail"]))
+            owner_name = str(oser.get("display_name") or oser.get("username") or "A cardmate")
+            for row in det.get("scores") or []:
+                if row.get("is_me"):
+                    nm = self._cm_norm(row.get("name"))
+                    if nm in ("", "you", "me") or re.fullmatch(r"player\d+", nm):
+                        row["name"] = owner_name[:40]
+                row["is_me"] = False
+            target = det["scores"][ri]
+            target["is_me"] = True
+            tnm = self._cm_norm(target.get("name"))
+            if tnm in ("", "you", "me") or re.fullmatch(r"player\d+", tnm):
+                target["name"] = (dn or str(ser.get("username") or "Player"))[:40]
+            rnd["detail"] = det
+            rnd["detail_state"] = "cardmate"
+            rnd["detail_from"] = owner_name
+            attached += 1
+        return attached
+
+    def _attach_cardmate_detail_for(self, conn: sqlite3.Connection, ser: dict[str, Any], viewer_id: int) -> None:
+        """Member-profile view: build the index from every profile the viewer may see, then attach to this one."""
+        dg = ((ser.get("summary") or {}).get("disc_golf")) or {}
+        if not any(isinstance(r, dict) and not r.get("detail") and r.get("detail_state") == "not_published" for r in (dg.get("recent_rounds") or [])):
+            return
+        sers: list[dict[str, Any]] = []
+        for row in conn.execute(
+            """SELECT u.id AS user_id, u.username, cp.*
+               FROM community_profiles cp
+               JOIN users u ON u.id = cp.user_id
+               WHERE cp.is_public = 1 AND u.status = 'approved'"""
+        ).fetchall():
+            rd2 = dict(row)
+            uid2 = int(rd2["user_id"])
+            if uid2 == int(ser.get("user_id") or 0):
+                continue
+            if uid2 != int(viewer_id) and not self._can_view_community_profile(conn, rd2, viewer_id):
+                continue
+            sers.append(self._serialize_community_row(rd2, include_detail=True, is_owner=(uid2 == int(viewer_id))))
+        self._attach_cardmate_detail(conn, ser, self._cardmate_index(sers))
+
     def get_community_profile(self, conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         row = conn.execute(
             """SELECT u.id AS user_id, u.username, cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio,
@@ -3105,23 +3259,7 @@ class SyncStore:
             if (flags["share_wellness"] or flags["share_goals_habits"]) and isinstance(incoming_sum.get("wellness"), dict):
                 clean_sum["wellness"] = dict(incoming_sum["wellness"])
 
-        sum_json = json.dumps(clean_sum, separators=(",", ":"))
-        if len(sum_json.encode("utf-8")) > self._COMM_SUMMARY_MAX_BYTES:
-            # Round detail (scorecards/GPS) is optional: shed it from the OLDEST rounds first (newest keep theirs)
-            # before rejecting the whole publish.
-            try:
-                _rds_all = [x for x in ((clean_sum.get("disc_golf") or {}).get("recent_rounds") or []) if isinstance(x, dict)]
-                _by_age = sorted((x for x in _rds_all if "detail" in x), key=lambda x: str(x.get("date") or ""))
-                for _rd in _by_age:
-                    _rd.pop("detail", None)
-                    _rd["detail_state"] = "not_published"
-                    sum_json = json.dumps(clean_sum, separators=(",", ":"))
-                    if len(sum_json.encode("utf-8")) <= self._COMM_SUMMARY_MAX_BYTES:
-                        break
-            except Exception:
-                pass
-        if len(sum_json.encode("utf-8")) > self._COMM_SUMMARY_MAX_BYTES:
-            raise ValueError(f"Public summary payload exceeds {self._COMM_SUMMARY_MAX_BYTES // (1024 * 1024)} MB limit.")
+        sum_json = self._fit_summary_json(clean_sum)
         now_s = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         conn.execute(
             """INSERT INTO community_profiles (
@@ -3300,6 +3438,10 @@ class SyncStore:
         if not is_owner and not self._can_view_community_profile(conn, rd, viewer_user_id):
             return None
         ser = self._serialize_community_row(rd, include_detail=True, is_owner=is_owner)
+        try:
+            self._attach_cardmate_detail_for(conn, ser, int(viewer_user_id))
+        except Exception:
+            pass
         out_map, in_set = self._follow_status_map(conn, viewer_user_id)
         ser["followers_count"] = int(rd.get("followers_count") or 0)
         ser["follow_status"] = out_map.get(int(target_user_id), "")
@@ -3497,6 +3639,22 @@ class SyncStore:
             if int(r["actor_user_id"]) == int(viewer_id):
                 e["mine"] = True
 
+        # Serialize everything the viewer may see first, so a round with no detail of its own can borrow the
+        # scorecard/GPS of a cardmate who recorded it (see _attach_cardmate_detail).
+        vis_sers: dict[int, dict[str, Any]] = {}
+        for r0 in rows:
+            rd0 = dict(r0)
+            uid0 = int(rd0["user_id"])
+            if uid0 != int(viewer_id) and not self._can_view_community_profile(conn, rd0, viewer_id):
+                continue
+            vis_sers[uid0] = self._serialize_community_row(rd0, include_detail=True, is_owner=(uid0 == int(viewer_id)))
+        cm_index = self._cardmate_index(list(vis_sers.values()))
+        for ser0 in vis_sers.values():
+            try:
+                self._attach_cardmate_detail(conn, ser0, cm_index)
+            except Exception:
+                pass
+
         for r in rows:
             rd = dict(r)
             uid = int(rd["user_id"])
@@ -3505,7 +3663,7 @@ class SyncStore:
                 continue
             if f == "following" and not is_owner and out_map.get(uid) != "accepted":
                 continue
-            ser = self._serialize_community_row(rd, include_detail=True, is_owner=is_owner)
+            ser = vis_sers.get(uid) or self._serialize_community_row(rd, include_detail=True, is_owner=is_owner)
             author = {
                 "user_id": uid,
                 "username": ser["username"],
@@ -3542,6 +3700,7 @@ class SyncStore:
                         "layout_name": str(rnd.get("layout") or ""),
                         **({"detail": rnd["detail"]} if isinstance(rnd.get("detail"), dict) else {}),
                         "detail_state": str(rnd.get("detail_state") or ("shared" if isinstance(rnd.get("detail"), dict) else "")),
+                        **({"detail_from": str(rnd["detail_from"])} if rnd.get("detail_from") else {}),
                         "reactions": rx_map.get((uid, ikey), {}),
                         "comments_count": cmt_counts.get((uid, ikey), 0),
                     })
@@ -5592,7 +5751,7 @@ class SyncStore:
             cur_sum["disc_golf"] = dg
             conn.execute(
                 "UPDATE community_profiles SET summary_json = ?, updated_at = ? WHERE user_id = ?",
-                (json.dumps(cur_sum)[:64000], now_iso(), to_uid),
+                (self._fit_summary_json(cur_sum), now_iso(), to_uid),
             )
             return True
         except Exception:

@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.11.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v10.11.0 — Friends' Rounds Use Your Cardmate's Scorecard & GPS + Mobile PWA v12.11.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.11.0.",
+            "Fixed: Friends you tag on a round (like Tristan and Tarin) now open with the full scorecard, shot list and GPS map. Their own app never recorded those rounds, so there was nothing for it to upload. The server now shows the scorecard & GPS from the cardmate who recorded the same round, only when it provably is the same round (same date and course, plus matching hole scores or player name).",
+            "Clear Labelling: Rounds that borrow a cardmate's copy say whose copy it is, and the map shows that player's throws. Rounds still show the old 'hasn't uploaded' note only when nobody has a copy to share.",
+            "Respects Privacy: Detail is only borrowed from people whose profile you can already see, and never for a player who turned round detail off.",
+            "Fixed Profile Corruption Risk: A friend tagging you on a round could cut a large Social profile (over 64 KB) off mid-way and break it. Profiles are now size-trimmed safely, dropping the oldest round detail first, instead of being truncated.",
+        ],
+    },
+    {
         "version": "10.10.0",
         "date": "2026-12-27",
         "channel": "release",

@@ -1188,7 +1188,9 @@
       const box = (k, val) => `<div class="ll-srd-kpi"><span>${k}</span><strong>${_srdEsc(val)}</strong></div>`;
       shotStats = `<div class="ll-srd-sec">Shot analytics</div><div class="ll-srd-kpis">${box("Tracked shots", shots.length)}${longest ? box("Longest", `${cvt(longest)} ${uLbl}`) : ""}${avgD ? box("Avg throw", `${cvt(avgD)} ${uLbl}`) : ""}${shots.filter((sh) => sh.is_mulligan).length ? box("Mulligans", shots.filter((sh) => sh.is_mulligan).length) : ""}</div>${dRows.length ? `<div class="ll-srd-scroll"><table class="ll-srd-tbl"><thead><tr><th class="ll-srd-name">Disc</th><th>Throws</th><th>Avg</th><th>Longest</th></tr></thead><tbody>${dRows.map((e) => `<tr><td class="ll-srd-name">🥏 ${_srdEsc(e.n)}</td><td>${e.throws}</td><td>${e.cnt ? `${cvt(e.sum / e.cnt)} ${uLbl}` : "·"}</td><td>${e.max ? `${cvt(e.max)} ${uLbl}` : "·"}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
     }
-    return `<div class="ll-srd">${head}${info}${kpis}${players}${card}${stats}${dist}${traj}${map}${shotStats}${shotList}</div>`;
+    // The scorecard & GPS came from a cardmate who recorded this same round (the author's own app never sent any).
+    const cmNote = it.detail_from ? `<div class="ll-srd-note">📋 Scorecard &amp; GPS map from <strong>${_srdEsc(it.detail_from)}</strong>'s copy of this round. Shots on the map are ${_srdEsc(it.detail_from)}'s throws.</div>` : "";
+    return `<div class="ll-srd">${head}${cmNote}${info}${kpis}${players}${card}${stats}${dist}${traj}${map}${shotStats}${shotList}</div>`;
   }
   // Your OWN round as a detail item (same shape the Social feed popup renders). No sharing filters apply:
   // it never leaves the device, so partial / excluded rounds and every stored field are included. Private notes are not part of it.
@@ -1227,6 +1229,7 @@
       players: e.players || [],
       detail: e.detail || null,
       detail_state: e.detail_state || (e.detail ? "shared" : ""),
+      detail_from: e.detail_from || "",
     };
   }
   function mountSharedItemDetail(rootEl, item) {
