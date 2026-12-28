@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.14.1";
+  const PWA_VERSION = "12.15.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -2009,6 +2009,9 @@
         return true;
       }
       const dec = await Crypto.decryptBlob(res.blob, { user_id: state.auth.user_id, blob_type: "snapshot" });
+      // Older builds uploaded sample data. It's a local preview only, so never bring it back from the cloud.
+      const strippedCloudSample = Boolean(Starter && Starter.hasSampleData(dec));
+      if (strippedCloudSample) Starter.clearSampleData(dec);
       if (!force && state.dirty && state.snapshot && remoteRev > state.localRev) {
         // Smart auto-merge: combine non-conflicting changes silently, back up & log overrides,
         // and only prompt if an important financial/security field has an ambiguous clash!
@@ -2087,6 +2090,11 @@
       state.syncState = "ok";
       state.syncMsg = `Synced r${remoteRev}`;
       if (!silent) toast(`Synced latest snapshot (r${remoteRev})`);
+      if (strippedCloudSample) {
+        // Replace the cloud copy with the cleaned one so the sample rows are gone everywhere.
+        state.dirty = true;
+        setTimeout(() => { pushLocalToServer({ silent: true }).catch(() => {}); }, 0);
+      }
       return true;
     } catch (err) {
       if (err.status === 401) { await handleRevokedSession(); return false; }
@@ -2120,6 +2128,17 @@
       total += arr.filter((r) => !r || Number(r.is_demo || 0) !== 1).length;
     });
     return total;
+  }
+
+  async function _mobileRemoteLossIsSampleOnly() {
+    try {
+      const chk = await api("/sync/v1/blobs/latest");
+      if (!chk || !chk.exists || !chk.blob) return false;
+      const dec = await Crypto.decryptBlob(chk.blob, { user_id: state.auth.user_id, blob_type: "snapshot", key_epoch: chk.blob.key_epoch });
+      return Boolean(Starter && Starter.hasSampleData(dec)) && _countMobileUserRows(state.snapshot) >= _countMobileUserRows(dec);
+    } catch {
+      return false; // can't prove it's sample-only: keep the protection
+    }
   }
 
   async function openMobileRevisionRestoreSheet() {
@@ -2202,9 +2221,15 @@
     }
   }
 
-  async function pushLocalToServer({ overwrite = false, silent = false, allowBlankOverwrite = false } = {}) {
+  async function pushLocalToServer({ overwrite = false, silent = false, allowBlankOverwrite = false, sampleShrinkOk = false } = {}) {
     if (state.simMode) { if (!silent) toast("Fresh Sim active — real cloud push paused."); return false; }
     if (!state.auth || !state.auth.token || !Crypto.isUnlocked() || !state.snapshot) return false;
+    // Sample data is a local preview only: syncing removes it so only the user's own records ever reach the cloud.
+    if (Starter && Starter.hasSampleData(state.snapshot)) {
+      const nSample = Starter.clearSampleData(state.snapshot);
+      await saveEncryptedLocalSnapshot();
+      if (!silent) toast(`Sample data removed (${nSample}) so only your own info syncs.`);
+    }
     // SAFETY GUARD 1: On a fresh browser/device (no local rev, never pulled yet), NEVER push before pulling first!
     if (!allowBlankOverwrite && !state.hasPulledFromServer && state.localRev === 0) {
       state.syncState = "err";
@@ -2265,7 +2290,7 @@
         }
       }
       const enc = await Crypto.encryptBlob(state.snapshot, { user_id: state.auth.user_id, blob_type: "snapshot", rev: nextRev });
-      const blobHeaders = allowBlankOverwrite ? { "X-LifeLedger-Allow-Shrink": "1" } : {};
+      const blobHeaders = (allowBlankOverwrite || sampleShrinkOk) ? { "X-LifeLedger-Allow-Shrink": "1" } : {};
       const res = await api("/sync/v1/blobs", {
         method: "POST",
         headers: blobHeaders,
@@ -2317,6 +2342,11 @@
       if (err.status === 409) {
         const d409 = (err.data && typeof err.data === "object") ? err.data : {};
         if (d409.code === "shrink_blocked") {
+          // The cloud copy is only bigger because it holds sample data (older builds uploaded it): safe to replace.
+          if (!sampleShrinkOk && await _mobileRemoteLossIsSampleOnly()) {
+            state.syncBusy = false;
+            return pushLocalToServer({ overwrite, silent, sampleShrinkOk: true });
+          }
           state.syncState = "err";
           state.initialPullError = `Server blocked overwriting r${d409.latest_rev} with a much smaller snapshot. Your cloud data is safe.`;
           state.syncMsg = state.initialPullError;
@@ -11321,6 +11351,25 @@
     };
   }
 
+  function renderSampleBanner() {
+    const inPreview = Boolean(state.simMode && state.simKind === "sample");
+    if (!inPreview && !(Starter && state.snapshot && Starter.hasSampleData(state.snapshot))) return "";
+    const note = inPreview ? "Nothing here is saved or synced." : "It stays on this phone and is removed automatically when you sync.";
+    return `<div class="m-banner warn" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="min-width:0">🧪 <strong>You're exploring sample data.</strong> ${note}</div><button type="button" class="m-btn primary sm" style="min-height:32px;padding:3px 12px;flex-shrink:0" id="btn-sample-fresh">Start fresh</button></div>`;
+  }
+
+  async function startFreshFromSample() {
+    if (state.simMode && state.simKind === "sample") {
+      exitMobileFreshSim();
+      toast("Back to your own data ✓");
+      return;
+    }
+    if (!Starter || !state.snapshot) return;
+    if (!confirm("Remove the sample data and start fresh? Anything you added yourself stays.")) return;
+    const cnt = Starter.clearSampleData(state.snapshot);
+    await commitLocalEdit(`Sample data removed (${cnt}) — fresh start ✓`);
+  }
+
   function renderTodayTab() {
     if (!state.snapshot) {
       return `
@@ -11377,6 +11426,7 @@
     const relinkBanks = [...getMobilePlaidEnrs(), ...getMobileTellerEnrs()].filter((e) => e.status === "needs_relink");
     const liveRd = getDgLiveRound();
     return `
+      ${renderSampleBanner()}
       ${liveRd ? `<div class="m-banner ok" id="btn-resume-dg-live" style="cursor:pointer">🥏 <strong>Live round in progress:</strong> ${esc(liveRd.course_name)} • Hole ${Number(liveRd.hole_idx || 0) + 1}/${liveRd.holes_count} — Tap to resume!</div>` : ""}
       ${renderMobileQuotaBanner()}
       ${state.syncState === "conflict" ? `<div class="m-banner err" id="btn-open-conflict" style="cursor:pointer">⚠ <strong>Sync conflict detected.</strong> Tap to resolve.</div>` : ""}
@@ -23207,6 +23257,7 @@
     };
     return `
       <div id="m-hub-root">
+      ${renderSampleBanner()}
       ${editing ? `<div class="m-hub-edit-bar">
         <div class="m-hub-edit-hint"><strong>Edit Mode:</strong> Drag icons between Home, More Apps &amp; Folders • <strong>×</strong> hides • Tap icon to personalize</div>
         <div class="m-hub-edit-actions">
@@ -27167,9 +27218,11 @@
         render();
         return;
       }
+      if (target.closest("#btn-sample-fresh")) { startFreshFromSample(); return; }
       if (target.closest("#btn-more-sample")) {
         (async () => {
           if (!Starter) return;
+          if (state.auth && state.auth.token && !state.simMode) { enterMobileFreshSim("sample"); return; }
           if (state.snapshot && !confirm("Replace current data with fresh sample data? (Export a backup first if needed.)")) return;
           state.snapshot = Starter.buildSampleSnapshot((state.auth && state.auth.username) || "Demo User");
           await commitLocalEdit("Sample data loaded! 🧪");
@@ -28440,6 +28493,7 @@
     const emptySample = document.getElementById("btn-empty-sample");
     if (emptySample) emptySample.onclick = async () => {
       if (!Starter) return;
+      if (state.auth && state.auth.token && !state.simMode) { enterMobileFreshSim("sample"); return; }
       state.snapshot = Starter.buildSampleSnapshot((state.auth && state.auth.username) || "Demo User");
       await commitLocalEdit("Loaded sample data! 🧪");
     };
@@ -29345,14 +29399,14 @@
     } catch {}
   }
 
-  // ---- v10.14.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.15.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
     const lbl = document.getElementById("m-sim-exit-label");
     if (!bar) return;
     bar.classList.toggle("hidden", !state.simMode);
-    if (lbl && state.simMode) lbl.textContent = state.simKind === "auth" ? "🧪 New Account Sim" : "🧪 Fresh Sim";
+    if (lbl && state.simMode) lbl.textContent = state.simKind === "auth" ? "🧪 New Account Sim" : (state.simKind === "sample" ? "🧪 Sample Preview" : "🧪 Fresh Sim");
   }
   function enterMobileFreshSim(kind = "blank") {
     if (state.simMode) return;
@@ -29410,6 +29464,7 @@
         diet_entries: [], diet_foods: [], diet_goals: [], diet_fasts: [],
       },
     };
+    if (kind === "sample" && Starter) state.snapshot = Starter.buildSampleSnapshot((_mSimStash.auth && _mSimStash.auth.username) || "Demo User");
     applyAppearancePrefs();
     updateMobileSimBar();
     if (kind === "auth") {
@@ -29421,8 +29476,12 @@
       state.auth = { username: "new_user_sim", user_id: "sim", role: "user", token: "" };
       state.screen = "app";
       render();
-      toast("🧪 Blank New-User Sim active! Tap ✕ Exit Sim (top-right) to return.");
-      setTimeout(() => { if (state.simMode) openInterfaceSetupWizard(); }, 250);
+      if (kind === "sample") {
+        toast("🧪 Sample Preview — nothing here is saved or synced. Tap Start fresh or ✕ Exit to return.");
+      } else {
+        toast("🧪 Blank New-User Sim active! Tap ✕ Exit Sim (top-right) to return.");
+        setTimeout(() => { if (state.simMode) openInterfaceSetupWizard(); }, 250);
+      }
     }
   }
   function exitMobileFreshSim() {

@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.15.0",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.15.0 — Sample data stays local + Mobile PWA v12.15.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.15.0.",
+            "Sample data is a local preview only and never syncs",
+            "Start fresh banner removes only sample records",
+        ],
+    },
+    {
         "version": "10.14.1",
         "date": "2026-12-28",
         "channel": "release",

@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.14.1`)
+# LifeLedger Sync Server (`v10.15.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.14.1` *(bundles Mobile PWA `v12.14.1` at `/m/`)*  
+**Current Version:** `v10.15.0` *(bundles Mobile PWA `v12.15.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.14.1` (Current)** — Gig deposit scan now matches desktop: Auto/daily/weekly mode, pay account, skips weeks you logged by hand; New Auto-recognize deposits card on the phone, and it runs after a bank import or Plaid sync; Fix double-counted earnings button removes auto-logged rows that overlap your own entries Bundles Mobile PWA `v12.14.1`.
+- **`v10.15.0` (Current)** — Sample data is a local preview only and never syncs; Start fresh banner removes only sample records Bundles Mobile PWA `v12.15.0`.
+- **`v10.14.1`** — Gig deposit scan now matches desktop: Auto/daily/weekly mode, pay account, skips weeks you logged by hand; New Auto-recognize deposits card on the phone, and it runs after a bank import or Plaid sync; Fix double-counted earnings button removes auto-logged rows that overlap your own entries Bundles Mobile PWA `v12.14.1`.
 - **`v10.14.0`** — See every Spark/gig entry with desktop stats, mileage deduction, $/hr and charts; tap to edit or delete; Shifts, Jobs & Paystubs and Time Off on the phone, saved in the desktop format; Fix: shifts added on the phone could stop desktop sync; Tax Center gig pay showed $0; Transactions: Show more, search in every mode, month groups Bundles Mobile PWA `v12.14.0`.
 - **`v10.13.0`** — Emails open full screen and fit the phone width, with Text size A-/A+ controls; Cleaner inbox: bigger rows, sender names, short dates, compact toolbar, account options tucked away; Compose is full screen and always shows Subject and Message (they were hidden in Basic mode) Bundles Mobile PWA `v12.13.0`.
 - **`v10.12.0`** — Group rounds: when several people played the same round (group lobby, or each recorded their own copy, auto-linked or linked by hand), opening it in Social now shows a 📋 Notecard (standings, combined scorecard, score-to-par chart, who has GPS) plus one tab per player with their own stats, map and shot list.; Mixed data is fine: a player with full shot-by-shot GPS gets their own map, a player with only a scorecard gets a clear 'scorecard only' note, and a player without a LifeLedger account still appears from the card. Only people whose profile you can already see contribute data.; Links made later count: linking or unlinking a player now republishes your rounds so friends see the right people on each card.; Stale profiles are obvious: if a friend's profile only contains rounds you played together, the Rounds tab says they need to open LifeLedger once (v12.10 or newer) to publish their own games.; Mobile People tab: your live-round 'You' and your own name (for example 'Dylan') are one person instead of two, and the Extra / Guest Players list opens by default when it has people. Bundles Mobile PWA `v12.12.0`.
