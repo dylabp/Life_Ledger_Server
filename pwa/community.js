@@ -1583,11 +1583,17 @@
   }
   // A round from someone else's profile (their shared `recent_rounds` entry) as the same item shape the feed popup renders.
   // `detail` is only present when they turned on round-detail sharing; without it the popup still shows the summary.
+  /** The server builds feed keys as dg:{date}:{course[:24]}:{score}; building the same key here keeps kudos and comments in step. */
+  function itemKeyForRound(e) {
+    const course = Array.from(String((e && e.course_name) || "")).slice(0, 24).join("");
+    return `dg:${(e && e.date) || ""}:${course}:${e && e.total_score != null ? e.total_score : 0}`;
+  }
   function profileRoundItem(e, author) {
     if (!e) return null;
     const a = author || {};
     return {
       kind: "disc_golf_round",
+      item_key: itemKeyForRound(e),
       date: e.date,
       title: e.course_name,
       subtitle: e.layout,
@@ -1600,6 +1606,131 @@
       detail_from: e.detail_from || "",
     };
   }
+  /** "👏 3 · Hunter, Sam and 1 other" (or a gentle nudge when there are none yet). */
+  function kudosText(k) {
+    const c = Number((k && k.count) || 0);
+    if (c <= 0) return "Be the first to give kudos";
+    const names = ((k && k.names) || []).filter(Boolean).slice(0, 2);
+    const rest = c - names.length;
+    const who = names.length ? ` · ${names.join(", ")}${rest > 0 ? ` and ${rest} other${rest === 1 ? "" : "s"}` : ""}` : "";
+    return `👏 ${c}${who}`;
+  }
+
+  function _saWhen(iso) {
+    try { const d = new Date(iso); if (isNaN(d)) return ""; return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }); } catch (_) { return ""; }
+  }
+
+  /**
+   * Kudos + comments block under a shared post (round, run or workout). Same code for desktop and mobile.
+   * o.request(method, path, body) -> Promise<data> (throws Error with .message on failure), o.myUserId, o.focusComments.
+   */
+  async function mountSocialActions(rootEl, item, o) {
+    const opt = o || {};
+    if (!rootEl || !item || typeof opt.request !== "function") return null;
+    const a = item.author || {};
+    const tuid = Number(a.user_id || 0);
+    const ik = String(item.item_key || "");
+    if (!tuid || !ik) return null;
+    const me = Number(opt.myUserId || 0);
+    const mine = Boolean(a.is_self) || (me > 0 && me === tuid);
+    const host = document.createElement("div");
+    host.className = "ll-sa";
+    rootEl.appendChild(host);
+    const qs = `target_user_id=${tuid}&item_key=${encodeURIComponent(ik)}`;
+    const st = {
+      kudos: { count: Number(item.kudos && item.kudos.count || 0), mine: Boolean(item.kudos && item.kudos.mine), names: (item.kudos && item.kudos.names) || [] },
+      allowKudos: item.allow_kudos !== false, allowComments: item.allow_comments !== false,
+      comments: [], busy: false, err: "", loaded: false,
+    };
+    const paint = () => {
+      const kudosBtn = mine
+        ? ""
+        : (st.allowKudos
+          ? `<button type="button" class="ll-sa-kudos${st.kudos.mine ? " on" : ""}" data-sa-kudos aria-pressed="${st.kudos.mine}" ${st.busy ? "disabled" : ""}>👏 ${st.kudos.mine ? "Kudos given" : "Give kudos"}</button>`
+          : `<span class="ll-sa-off">Kudos are turned off for this post</span>`);
+      const line = (!mine && !st.allowKudos) ? "" : `<span class="ll-sa-who">${_srdEsc(kudosText(st.kudos))}</span>`;
+      const list = st.comments.map((c) => {
+        const canDel = me > 0 && (Number(c.author_user_id) === me || tuid === me);
+        return `<div class="ll-sa-cmt"><span class="ll-sa-cav">${_srdEsc(c.avatar_emoji || "👤")}</span><div class="ll-sa-cbody"><div class="ll-sa-chead"><strong>${_srdEsc(c.display_name || c.username || "Player")}</strong><span>${_srdEsc(_saWhen(c.created_at))}</span>${canDel ? `<button type="button" class="ll-sa-del" data-sa-del="${Number(c.id)}" aria-label="Delete comment">✕</button>` : ""}</div><div class="ll-sa-ctext">${_srdEsc(c.body)}</div></div></div>`;
+      }).join("");
+      const form = st.allowComments || mine
+        ? `<form class="ll-sa-form" data-sa-form><input type="text" maxlength="240" placeholder="Add a comment…" aria-label="Add a comment" autocomplete="off" /><button type="submit" ${st.busy ? "disabled" : ""}>Post</button></form>`
+        : `<div class="ll-sa-off">Comments are turned off for this post</div>`;
+      host.innerHTML = `<div class="ll-sa-bar">${kudosBtn}${line}</div>
+        <div class="ll-sa-title">💬 Comments${st.comments.length ? ` (${st.comments.length})` : ""}</div>
+        <div class="ll-sa-list">${list || (st.loaded && (st.allowComments || mine) ? `<div class="ll-sa-empty">No comments yet. Say something nice.</div>` : "")}</div>
+        ${st.err ? `<div class="ll-sa-err">${_srdEsc(st.err)}</div>` : ""}${form}`;
+      const kb = host.querySelector("[data-sa-kudos]");
+      if (kb) kb.onclick = toggleKudos;
+      const fm = host.querySelector("[data-sa-form]");
+      if (fm) fm.onsubmit = postComment;
+      host.querySelectorAll("[data-sa-del]").forEach((b) => { b.onclick = () => delComment(Number(b.dataset.saDel)); });
+    };
+    const fail = (e) => {
+      const msg = String((e && e.message) || e || "Something went wrong");
+      if (/turned off kudos/i.test(msg)) st.allowKudos = false;
+      if (/turned off comments/i.test(msg)) st.allowComments = false;
+      st.err = msg;
+    };
+    async function toggleKudos() {
+      if (st.busy) return;
+      const prev = { ...st.kudos, names: [...st.kudos.names] };
+      st.busy = true; st.err = "";
+      st.kudos.mine = !st.kudos.mine; st.kudos.count = Math.max(0, st.kudos.count + (st.kudos.mine ? 1 : -1)); // instant feedback
+      paint();
+      try {
+        const r = await opt.request("POST", "/sync/v1/community/reactions", { target_user_id: tuid, item_key: ik, emoji: "👏" });
+        if (r && typeof r.count === "number") st.kudos.count = r.count;
+        if (r && typeof r.active === "boolean") st.kudos.mine = r.active;
+        try { const k = await opt.request("GET", `/sync/v1/community/kudos?${qs}`); st.kudos.names = (k.kudos || []).slice(0, 3).map((x) => x.display_name || x.username); } catch (_) {}
+      } catch (e) { st.kudos = prev; fail(e); }
+      st.busy = false; paint();
+      if (typeof opt.onChange === "function") { try { opt.onChange({ kudos: st.kudos, comments: st.comments.length }); } catch (_) {} }
+    }
+    async function reloadComments() {
+      const r = await opt.request("GET", `/sync/v1/community/comments?${qs}`);
+      st.comments = (r && r.comments) || [];
+    }
+    async function postComment(ev) {
+      ev.preventDefault();
+      const inp = host.querySelector("[data-sa-form] input");
+      const txt = String((inp && inp.value) || "").trim();
+      if (!txt || st.busy) return;
+      st.busy = true; st.err = ""; paint();
+      try {
+        await opt.request("POST", "/sync/v1/community/comments", { target_user_id: tuid, item_key: ik, body: txt });
+        await reloadComments();
+      } catch (e) { fail(e); }
+      st.busy = false; paint();
+      if (typeof opt.onChange === "function") { try { opt.onChange({ kudos: st.kudos, comments: st.comments.length }); } catch (_) {} }
+    }
+    async function delComment(id) {
+      if (!id || st.busy) return;
+      st.busy = true; st.err = ""; paint();
+      try { await opt.request("DELETE", `/sync/v1/community/comments/${id}`); await reloadComments(); } catch (e) { fail(e); }
+      st.busy = false; paint();
+      if (typeof opt.onChange === "function") { try { opt.onChange({ kudos: st.kudos, comments: st.comments.length }); } catch (_) {} }
+    }
+    paint();
+    // Fresh numbers (the feed copy can be a minute old, and profile rounds have none at all).
+    const [kr, cr] = await Promise.all([
+      opt.request("GET", `/sync/v1/community/kudos?${qs}`).catch(() => null),
+      opt.request("GET", `/sync/v1/community/comments?${qs}`).catch(() => null),
+    ]);
+    if (kr && Array.isArray(kr.kudos)) {
+      st.kudos.count = kr.kudos.length;
+      st.kudos.names = kr.kudos.slice(0, 3).map((x) => x.display_name || x.username);
+      st.kudos.mine = me > 0 ? kr.kudos.some((x) => Number(x.user_id) === me) : st.kudos.mine;
+    }
+    if (cr && Array.isArray(cr.comments)) st.comments = cr.comments;
+    st.loaded = true; paint();
+    if (opt.focusComments) {
+      const inp = host.querySelector("[data-sa-form] input");
+      try { host.scrollIntoView({ block: "nearest" }); if (inp) inp.focus({ preventScroll: true }); } catch (_) {}
+    }
+    return host;
+  }
+
   function mountSharedItemDetail(rootEl, item) {
     if (!rootEl || !item || !item.detail) return null;
     const MP = global.LifeLedgerMapPicker;
@@ -1750,6 +1881,9 @@
     autoShareRound,
     autoShareSummary,
     shareRoundToMember,
+    kudosText,
+    mountSocialActions,
+    itemKeyForRound,
     nameTier,
     matchMember,
     matchPlayers,

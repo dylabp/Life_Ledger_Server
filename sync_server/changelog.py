@@ -4,6 +4,20 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.19.0",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.19.0 — Kudos and comments on every Social post + Mobile PWA v12.19.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.19.0.",
+            "Every feed post (rounds, runs, workouts) now has a Kudos button and comments; kudos replace the old emoji row, and comments open in the post viewer on desktop and mobile",
+            "New lifetime kudos stat on My Profile, on each member profile and as a new Boards ranking",
+            "Privacy switches: let people give kudos, let people comment, and get notified; turning them off hides the buttons and your lifetime kudos from others and deletes nothing",
+            "Kudos notices are batched into one (for example Hunter and 2 others gave kudos to your round); comments notify the post owner",
+            "Server adds allow_kudos, allow_comments and notify_social profile columns (additive migration) and a kudos list endpoint",
+        ],
+    },
+    {
         "version": "10.18.0",
         "date": "2026-12-28",
         "channel": "release",

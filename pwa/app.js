@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.18.0";
+  const PWA_VERSION = "12.19.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -5315,7 +5315,7 @@
   }
 
   // Open a friend's shared feed item: round = scorecard + shots + full GPS map; run = stats (routes are never shared).
-  function openSharedItemSheet(item, backFn) {
+  function openSharedItemSheet(item, backFn, opts = {}) {
     const Comm = window.LifeLedgerCommunity;
     if (!Comm || !item) return;
     openSheet(`${backFn ? `<div style="margin-bottom:8px"><button type="button" class="m-btn sm" id="msi-back">‹ Back</button></div>` : ""}${Comm.sharedItemDetailHtml(item)}`);
@@ -5323,6 +5323,14 @@
     const back = document.getElementById("msi-back");
     if (back && backFn) back.onclick = () => backFn();
     try { Comm.mountSharedItemDetail(host, item); } catch (e) { console.warn("shared detail map", e); }
+    // Kudos + comments on every kind of post
+    try {
+      Comm.mountSocialActions(host.querySelector(".ll-srd") || host, item, {
+        myUserId: Number(state.socialMyUserId || (state.auth && state.auth.user_id) || 0),
+        focusComments: Boolean(opts && opts.focusComments),
+        request: (method, path, body) => api(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) }),
+      });
+    } catch (e) { console.warn("social actions", e); }
   }
   async function openCommunitySheet(preselectUserId = null, initialTab = "feed", initialProfileSub = "overview", pageHost = null) {
     const Comm = window.LifeLedgerCommunity;
@@ -5346,7 +5354,9 @@
     }
     const enabled = Boolean(status && status.enabled);
     const isAdmin = Boolean((status && status.is_admin) || (state.auth && state.auth.is_admin));
+    try { const mu = Number((status && (status.my_user_id || (status.my_profile && status.my_profile.user_id))) || 0); if (mu) state.socialMyUserId = mu; } catch (_) {}
     const myProf = (status && status.my_profile) || {
+      allow_kudos: true, allow_comments: true, notify_social: true,
       is_public: true, visibility_mode: "server", display_name: "", avatar_emoji: "👤", bio: "",
       share_disc_golf: true, share_running: true, share_wellness: true,
       share_dg_bag: true, share_dg_extras: true, share_dg_rounds: true, share_dg_round_players: true, share_dg_round_detail: true, share_dg_courses: true,
@@ -5445,6 +5455,7 @@
           <div class="m-card" style="padding:12px;margin-bottom:8px">
             <div style="font-size:15px;font-weight:800">${esc(detail.avatar_emoji || (dDummy ? "👻" : "👤"))} ${esc(detail.display_name || detail.username)} <span class="m-muted" style="font-size:11px;font-weight:400">@${esc(detail.username)}</span>${dDummy ? ` <span class="m-pill amber" style="font-size:9px">Unclaimed</span>` : ""}${dSelf ? ` <span class="m-pill blue" style="font-size:9px">You</span>` : ""}</div>
             ${detail.bio ? `<div class="m-muted" style="font-size:12px">${esc(detail.bio)}</div>` : ""}
+            ${(detail.kudos_received != null && !dDummy) ? `<div style="margin-top:4px"><span class="m-pill green" style="font-size:10px">👏 ${detail.kudos_received} lifetime kudos</span></div>` : ""}
             <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
               ${(!dSelf && !dDummy) ? `<button type="button" class="m-btn ${detail.is_following ? "" : "primary"} sm" id="mcomm-follow-det" data-status="${esc(detail.follow_status || "")}">${detail.is_following ? "✓ Following" : (detail.follow_status === "pending" ? "Requested" : "+ Follow")}</button>` : ""}
             </div>
@@ -5567,6 +5578,7 @@
               <div class="m-kpi-mini"><span>DG Rds</span><strong>${myDg.rounds_18_count ?? myDg.rounds_count ?? 0}</strong></div>
               <div class="m-kpi-mini"><span>Best / Avg</span><strong>${Comm.fmtDiff(myDg.best_diff)} / ${Comm.fmtDiff(myDg.avg_diff)}</strong></div>
               <div class="m-kpi-mini"><span>Run Mi</span><strong>${myRn.total_miles != null ? myRn.total_miles : "—"}</strong></div>
+              <div class="m-kpi-mini"><span>👏 Lifetime kudos</span><strong>${myProf.kudos_received != null ? myProf.kudos_received : 0}</strong></div>
             </div>
             <div style="display:flex;gap:6px;margin-top:8px">
               <button type="button" class="m-btn sm" style="flex:1" id="mcomm-myprof-sync">🔄 Publish</button>
@@ -5594,14 +5606,20 @@
                 <div style="font-size:12px;font-weight:700;display:flex;justify-content:space-between;gap:6px"><span>${esc(a.avatar_emoji || "👤")} ${esc(a.display_name || a.username)} <span class="m-muted" style="font-weight:400">• ${esc(it.date)}</span></span><span class="m-muted" style="font-weight:700;font-size:11px">${it.detail ? "🗺 " : ""}Open ›</span></div>
                 <div style="font-weight:700;font-size:13.5px;margin-top:2px">${esc(it.title)}</div>
                 <div class="m-row-sub">${isDG ? `${Comm.fmtDiff(st.diff)} (${st.score || "—"}/${st.par || "—"})` : (it.kind === "workout" ? `💪 ${esc(it.subtitle || "Workout")}${st.duration_min ? ` • ${st.duration_min} min` : ""}${st.effort ? ` • effort ${st.effort}/10` : ""}` : `${st.distance_mi} mi • ${esc(st.pace_str || "—")}`)}</div>
-                <div style="display:flex;gap:4px;margin-top:6px;flex-wrap:wrap">
-                  ${["🔥", "🥏", "👏", "💪"].map((em) => { const e = (it.reactions && it.reactions[em]) || { count: 0, mine: false }; return `<button type="button" class="m-btn ${e.mine ? "primary" : ""} sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-mcomm-rx="${em}" data-uid="${a.user_id}" data-key="${esc(it.item_key)}">${em}${e.count ? ` ${e.count}` : ""}</button>`; }).join("")}
-                </div>
+                ${(() => {
+                  const k = it.kudos || { count: 0, mine: false, names: [] };
+                  const own = Boolean(a.is_self) || (Number(state.socialMyUserId || 0) > 0 && Number(a.user_id) === Number(state.socialMyUserId));
+                  const kOff = it.allow_kudos === false;
+                  const btn = own ? `<span class="ll-kd-btn off">👏 ${k.count || 0}</span>`
+                    : (kOff ? `<span class="ll-kd-btn off">👏 Kudos off</span>`
+                      : `<button type="button" class="ll-kd-btn${k.mine ? " on" : ""}" data-mcomm-kudos="${fi}" aria-pressed="${k.mine ? "true" : "false"}">👏 ${k.mine ? "Kudos given" : "Give kudos"}${k.count ? ` · ${k.count}` : ""}</button>`);
+                  return `<div class="ll-kd-row">${btn}<button type="button" class="ll-kd-btn" data-mcomm-cmt="${fi}">💬 ${it.comments_count || 0}</button></div>`;
+                })()}
               </div>`;
             }).join("") || `<div class="m-muted" style="font-size:12px;padding:8px">Nothing here yet. This is where friends&apos; rounds, runs and workouts show up (yours stay in Disc Golf, Running and Workouts). Turn on sharing in Privacy or follow friends.</div>`}
           </div>
         ` : activeTab === "boards" ? `
-          <div class="m-chip-bar" style="margin-bottom:6px">${[["dg_rounds", "DG Rounds"], ["dg_best", "Best"], ["dg_aces", "Aces"], ["run_miles", "Run Mi"], ["streak", "Streak"]].map(([k, l]) => `<button type="button" class="m-chip ${lbMetric === k ? "active" : ""}" data-mcomm-lb="${k}">${l}</button>`).join("")}</div>
+          <div class="m-chip-bar" style="margin-bottom:6px">${[["dg_rounds", "DG Rounds"], ["dg_best", "Best"], ["dg_aces", "Aces"], ["run_miles", "Run Mi"], ["streak", "Streak"], ["kudos", "👏 Kudos"]].map(([k, l]) => `<button type="button" class="m-chip ${lbMetric === k ? "active" : ""}" data-mcomm-lb="${k}">${l}</button>`).join("")}</div>
           <div style="${scr(46)}">${lbEntries.map((e) => `<div class="m-row" data-mcomm-view="${e.user_id}" style="cursor:pointer"><span><strong>${e.rank <= 3 ? ["🥇", "🥈", "🥉"][e.rank - 1] : e.rank}.</strong> ${esc(e.avatar_emoji || "👤")} ${esc(e.display_name)}</span><strong>${esc(e.display)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No leaderboard opt-ins yet.</div>`}</div>
         ` : activeTab === "friends" ? `
           ${(followsData.pending_requests || []).map((p) => `<div class="m-row"><span>${esc(p.avatar_emoji || "👤")} <strong>${esc(p.display_name || p.username)}</strong></span><div style="display:flex;gap:4px"><button type="button" class="m-btn primary sm" data-mcomm-fresp="${p.user_id}" data-act="approve">Accept</button><button type="button" class="m-btn sm" data-mcomm-fresp="${p.user_id}" data-act="decline">No</button></div></div>`).join("")}
@@ -5619,6 +5637,11 @@
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="allow_follows" ${myProf.allow_follows !== false ? "checked" : ""} /><span>Allow follow requests</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="allow_round_tags" ${myProf.allow_round_tags !== false ? "checked" : ""} /><span>Allow round tags</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="auto_accept_round_tags" ${myProf.auto_accept_round_tags !== false ? "checked" : ""} /><span>Add tagged rounds automatically</span></label>
+            <div class="m-muted" style="font-size:11.5px;font-weight:700;margin-top:4px">👏 Kudos &amp; comments</div>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="allow_kudos" ${myProf.allow_kudos !== false ? "checked" : ""} /><span>Let people give me kudos</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="allow_comments" ${myProf.allow_comments !== false ? "checked" : ""} /><span>Let people comment on my posts</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="notify_social" ${myProf.notify_social !== false ? "checked" : ""} /><span>Tell me about kudos &amp; comments</span></label>
+            <div class="m-muted" style="font-size:11px">Off hides the buttons on your posts and your lifetime kudos from others. Nothing is deleted.</div>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_disc_golf" ${myProf.share_disc_golf ? "checked" : ""} /><span>🥏 Disc Golf stats</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_bag" ${myProf.share_dg_bag ? "checked" : ""} /><span>🎒 Share My Bag (no prices/photos)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_extras" ${myProf.share_dg_extras ? "checked" : ""} /><span>Include Extras discs</span></label>
@@ -5676,12 +5699,38 @@
       });
       document.querySelectorAll("[data-mcomm-open]").forEach((el) => {
         el.onclick = (ev) => {
-          if (ev.target.closest("[data-mcomm-rx]")) return;
+          if (ev.target.closest("[data-mcomm-kudos], [data-mcomm-cmt]")) return;
           const it = feedItems[Number(el.dataset.mcommOpen)];
           if (it) openSharedItemSheet(it, () => reopen(null, "feed"));
         };
       });
-      document.querySelectorAll("[data-mcomm-rx]").forEach((b) => { b.onclick = async () => { await api("/sync/v1/community/reactions", { method: "POST", body: JSON.stringify({ target_user_id: Number(b.dataset.uid), item_key: b.dataset.key, emoji: b.dataset.mcommRx }) }); await loadTab("feed"); renderCommSheet(null); }; });
+      document.querySelectorAll("[data-mcomm-kudos]").forEach((b) => {
+        b.onclick = async (ev) => {
+          ev.stopPropagation();
+          const it = feedItems[Number(b.dataset.mcommKudos)];
+          if (!it || !it.author) return;
+          const k = it.kudos || (it.kudos = { count: 0, mine: false, names: [] });
+          const prev = { ...k };
+          k.mine = !k.mine; k.count = Math.max(0, (k.count || 0) + (k.mine ? 1 : -1));
+          renderCommSheet(null);
+          try {
+            const r = await api("/sync/v1/community/reactions", { method: "POST", body: JSON.stringify({ target_user_id: Number(it.author.user_id), item_key: it.item_key, emoji: "👏" }) });
+            if (r && typeof r.count === "number") { k.count = r.count; k.mine = Boolean(r.active); }
+          } catch (err) {
+            Object.assign(k, prev);
+            if (/turned off kudos/i.test(String(err && err.message))) it.allow_kudos = false;
+            toast((err && err.message) || "Couldn't give kudos.", true);
+          }
+          renderCommSheet(null);
+        };
+      });
+      document.querySelectorAll("[data-mcomm-cmt]").forEach((b) => {
+        b.onclick = (ev) => {
+          ev.stopPropagation();
+          const it = feedItems[Number(b.dataset.mcommCmt)];
+          if (it) openSharedItemSheet(it, () => reopen(null, "feed"), { focusComments: true });
+        };
+      });
       document.querySelectorAll("[data-mcomm-fresp]").forEach((b) => { b.onclick = async () => { await api(`/sync/v1/community/follows/${b.dataset.mcommFresp}/respond`, { method: "POST", body: JSON.stringify({ action: b.dataset.act }) }); await loadTab("friends"); renderCommSheet(null); }; });
       document.querySelectorAll("[data-mcomm-unfollow]").forEach((b) => { b.onclick = async () => { await api(`/sync/v1/community/follow/${b.dataset.mcommUnfollow}`, { method: "DELETE" }); await loadTab("friends"); renderCommSheet(null); }; });
       const mAdm = document.getElementById("mcomm-open-admin");
@@ -5708,6 +5757,9 @@
           allow_follows: f.allow_follows.checked,
           allow_round_tags: f.allow_round_tags.checked,
           auto_accept_round_tags: f.auto_accept_round_tags ? f.auto_accept_round_tags.checked : true,
+          allow_kudos: f.allow_kudos ? f.allow_kudos.checked : true,
+          allow_comments: f.allow_comments ? f.allow_comments.checked : true,
+          notify_social: f.notify_social ? f.notify_social.checked : true,
           share_auto_publish: f.share_auto_publish ? f.share_auto_publish.checked : true,
           share_disc_golf: f.share_disc_golf.checked,
           share_dg_bag: f.share_dg_bag.checked,
@@ -29421,7 +29473,7 @@
     } catch {}
   }
 
-  // ---- v10.18.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.19.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

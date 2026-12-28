@@ -1584,6 +1584,25 @@ def make_handler(
                     self._send_json({"comments": store.list_community_comments(conn, int(tuid_r), ik)})
                     return
 
+                if path == "/sync/v1/community/kudos":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    qs = parse_qs(parsed.query)
+                    tuid_k = (qs.get("target_user_id", [""])[0] or "").strip()
+                    ik_k = (qs.get("item_key", [""])[0] or "").strip()
+                    if not tuid_k.isdigit() or not ik_k:
+                        self._send_error("target_user_id and item_key are required.", 400)
+                        return
+                    if not store.get_public_community_member(conn, int(tuid_k), int(sess["user_id"])):
+                        self._send_error("Profile is private or not found.", 404)
+                        return
+                    self._send_json({"kudos": store.list_kudos(conn, int(tuid_k), ik_k)})
+                    return
+
                 if path == "/sync/v1/community/courses":
                     sess = self._require_user(conn)
                     if not sess:
@@ -4066,6 +4085,9 @@ def make_handler(
                         return
                     try:
                         res = store.toggle_community_reaction(conn, int(sess["user_id"]), tuid, str(body.get("item_key") or ""), str(body.get("emoji") or "🔥"))
+                    except PermissionError as exc:
+                        self._send_error(str(exc), 403)
+                        return
                     except ValueError as exc:
                         self._send_error(str(exc), 400)
                         return
@@ -4085,6 +4107,9 @@ def make_handler(
                         return
                     try:
                         cm = store.add_community_comment(conn, int(sess["user_id"]), tuid, str(body.get("item_key") or ""), str(body.get("body") or ""))
+                    except PermissionError as exc:
+                        self._send_error(str(exc), 403)
+                        return
                     except ValueError as exc:
                         self._send_error(str(exc), 400)
                         return

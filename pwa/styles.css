@@ -2770,7 +2770,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v10.18.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v10.19.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -3618,7 +3618,7 @@ html[data-theme="light"] .m-hub-kpi {
   background: #ffffff;
 }
 
-/* ---- v10.18.0: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
+/* ---- v10.19.0: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
 html[data-card-style="elevated"] .m-card { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28); border-color: transparent; }
 html[data-card-style="tinted"] .m-card { background: color-mix(in srgb, var(--green) 7%, var(--surface)); }
 html[data-card-style="glass"] .m-card {
@@ -3686,7 +3686,7 @@ html[data-theme="mono_pro"][data-mode="light"] {
   --text: #0a0a0a; --text-muted: #6e6e6e; --green: #18181b; --green-soft: rgba(24,24,27,0.1);
 }
 
-/* ---- v10.18.0: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
+/* ---- v10.19.0: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
 .m-sim-exit-bar {
   position: fixed;
   top: calc(var(--safe-top) + 8px);
@@ -4751,3 +4751,32 @@ html .dg-live-menu { flex-wrap: wrap; }
 .m-work-row:active { background: var(--surface-2); }
 .m-more-btn { width: 100%; margin-top: 8px; }
 .m-tx-month { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 2px 4px; margin-top: 4px; font-size: 11.5px; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; color: var(--text-muted); border-bottom: 1px solid var(--border-subtle); }
+
+/* Kudos + comments under a shared post */
+.ll-sa { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--border-subtle, rgba(255,255,255,0.12)); }
+.ll-sa-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ll-sa-kudos { border: 1px solid var(--border-subtle, rgba(255,255,255,0.2)); background: var(--surface-2, rgba(255,255,255,0.06)); color: inherit; border-radius: 999px; padding: 8px 16px; min-height: 40px; font-weight: 800; font-size: 14px; cursor: pointer; }
+.ll-sa-kudos.on { background: var(--accent, #00c805); border-color: var(--accent, #00c805); color: #04210a; }
+.ll-sa-kudos:disabled { opacity: 0.6; }
+.ll-sa-who { font-size: 12.5px; opacity: 0.8; }
+.ll-sa-title { font-size: 13px; font-weight: 800; }
+.ll-sa-list { display: flex; flex-direction: column; gap: 8px; }
+.ll-sa-cmt { display: flex; gap: 8px; align-items: flex-start; }
+.ll-sa-cav { font-size: 20px; line-height: 1.2; }
+.ll-sa-cbody { flex: 1; min-width: 0; }
+.ll-sa-chead { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; }
+.ll-sa-chead span { opacity: 0.6; font-size: 11.5px; }
+.ll-sa-ctext { font-size: 13.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ll-sa-del { margin-left: auto; background: none; border: none; color: inherit; opacity: 0.55; cursor: pointer; min-width: 32px; min-height: 28px; font-size: 13px; }
+.ll-sa-empty, .ll-sa-off { font-size: 12.5px; opacity: 0.7; }
+.ll-sa-err { font-size: 12.5px; color: #ef4444; }
+.ll-sa-form { display: flex; gap: 8px; }
+.ll-sa-form input { flex: 1; min-width: 0; min-height: 40px; border-radius: 10px; border: 1px solid var(--border-subtle, rgba(255,255,255,0.2)); background: var(--surface-2, rgba(255,255,255,0.06)); color: inherit; padding: 0 12px; font-size: 14px; }
+.ll-sa-form button { min-height: 40px; padding: 0 16px; border-radius: 10px; border: none; font-weight: 800; background: var(--accent, #00c805); color: #04210a; cursor: pointer; }
+.ll-sa-form button:disabled { opacity: 0.6; }
+/* Kudos / comment buttons on feed cards */
+.ll-kd-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.ll-kd-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-subtle, rgba(255,255,255,0.2)); background: var(--surface-2, rgba(255,255,255,0.06)); color: inherit; border-radius: 999px; padding: 6px 14px; min-height: 36px; font-weight: 800; font-size: 13px; cursor: pointer; }
+.ll-kd-btn.on { background: var(--accent, #00c805); border-color: var(--accent, #00c805); color: #04210a; }
+.ll-kd-btn:disabled, .ll-kd-btn.off { opacity: 0.5; cursor: default; }
+.ll-kd-who { font-size: 12px; opacity: 0.75; }

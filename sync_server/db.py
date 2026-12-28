@@ -15,10 +15,11 @@ import re
 import secrets
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.18.0"
+SERVER_VERSION = "10.19.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -251,6 +252,9 @@ class SyncStore:
                     allow_round_tags INTEGER NOT NULL DEFAULT 1,
                     auto_accept_round_tags INTEGER NOT NULL DEFAULT 1,
                     share_auto_publish INTEGER NOT NULL DEFAULT 1,
+                    allow_kudos INTEGER NOT NULL DEFAULT 1,
+                    allow_comments INTEGER NOT NULL DEFAULT 1,
+                    notify_social INTEGER NOT NULL DEFAULT 1,
                     summary_json TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -684,6 +688,9 @@ class SyncStore:
                 ("allow_round_tags", "INTEGER NOT NULL DEFAULT 1"),
                 ("auto_accept_round_tags", "INTEGER NOT NULL DEFAULT 1"),
                 ("share_auto_publish", "INTEGER NOT NULL DEFAULT 1"),
+                ("allow_kudos", "INTEGER NOT NULL DEFAULT 1"),
+                ("allow_comments", "INTEGER NOT NULL DEFAULT 1"),
+                ("notify_social", "INTEGER NOT NULL DEFAULT 1"),
             ):
                 if _col_name not in cp_cols:
                     conn.execute(f"ALTER TABLE community_profiles ADD COLUMN {_col_name} {_col_def}")
@@ -2673,9 +2680,102 @@ class SyncStore:
         "allow_round_tags",
         "auto_accept_round_tags",
         "share_auto_publish",
+        "allow_kudos",
+        "allow_comments",
+        "notify_social",
     )
 
     _COMM_EMOJIS = ("🔥", "🥏", "👏", "💪", "🏆", "⚡", "🎯")
+    KUDOS_EMOJI = "👏"  # Kudos are stored as this reaction, so older clients' claps simply count as kudos.
+
+    @staticmethod
+    def _kudos_kind(item_key: str) -> str:
+        k = str(item_key or "")
+        return "round" if k.startswith("dg:") else ("run" if k.startswith("run:") else ("workout" if k.startswith("wk:") else "post"))
+
+    def _social_prefs(self, conn: sqlite3.Connection, user_id: int) -> dict[str, bool]:
+        """allow_kudos / allow_comments / notify_social for one member (missing profile row = everything on)."""
+        row = conn.execute(
+            "SELECT allow_kudos, allow_comments, notify_social FROM community_profiles WHERE user_id = ?", (int(user_id),)
+        ).fetchone()
+        g = (lambda k: True if (row is None or row[k] is None) else bool(row[k]))
+        return {"allow_kudos": g("allow_kudos"), "allow_comments": g("allow_comments"), "notify_social": g("notify_social")}
+
+    def _display_name_of(self, conn: sqlite3.Connection, user_id: int) -> str:
+        r = conn.execute(
+            """SELECT u.username, COALESCE(cp.display_name, '') AS dn FROM users u
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id WHERE u.id = ?""", (int(user_id),)
+        ).fetchone()
+        return (str(r["dn"]).strip() or str(r["username"])) if r else "Someone"
+
+    def kudos_totals(self, conn: sqlite3.Connection) -> dict[int, dict[str, int]]:
+        """Lifetime kudos per member: received on their posts and given to others (self-kudos never counts)."""
+        out: dict[int, dict[str, int]] = {}
+        for r in conn.execute(
+            """SELECT target_user_id AS uid, COUNT(*) AS c FROM community_reactions
+               WHERE emoji = ? AND target_user_id > 0 AND actor_user_id != target_user_id GROUP BY target_user_id""",
+            (self.KUDOS_EMOJI,),
+        ).fetchall():
+            out.setdefault(int(r["uid"]), {"received": 0, "given": 0})["received"] = int(r["c"])
+        for r in conn.execute(
+            """SELECT actor_user_id AS uid, COUNT(*) AS c FROM community_reactions
+               WHERE emoji = ? AND target_user_id > 0 AND actor_user_id != target_user_id GROUP BY actor_user_id""",
+            (self.KUDOS_EMOJI,),
+        ).fetchall():
+            out.setdefault(int(r["uid"]), {"received": 0, "given": 0})["given"] = int(r["c"])
+        return out
+
+    def _attach_kudos_totals(self, ser: dict[str, Any], totals: dict[int, dict[str, int]], is_owner: bool) -> None:
+        t = totals.get(int(ser.get("user_id") or 0), {"received": 0, "given": 0})
+        if is_owner or ser.get("allow_kudos", True):
+            ser["kudos_received"] = int(t["received"]); ser["kudos_given"] = int(t["given"])
+        else:  # they turned kudos off: their lifetime numbers aren't shown to others
+            ser["kudos_received"] = None; ser["kudos_given"] = None
+
+    def list_kudos(self, conn: sqlite3.Connection, target_user_id: int, item_key: str) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """SELECT r.actor_user_id AS user_id, u.username, COALESCE(cp.display_name, '') AS display_name,
+                      COALESCE(cp.avatar_emoji, '👤') AS avatar_emoji, r.created_at
+               FROM community_reactions r JOIN users u ON u.id = r.actor_user_id
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE r.target_user_id = ? AND r.item_key = ? AND r.emoji = ? ORDER BY r.id DESC LIMIT 200""",
+            (int(target_user_id), str(item_key or "")[:80], self.KUDOS_EMOJI),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def _notify_kudos(self, conn: sqlite3.Connection, author_id: int) -> None:
+        """One batched notice per author ("Hunter and 2 others gave kudos to your round"). Push at most every 30 min."""
+        try:
+            cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=24)).isoformat(timespec="seconds")
+            rows = conn.execute(
+                """SELECT actor_user_id, item_key FROM community_reactions
+                   WHERE target_user_id = ? AND emoji = ? AND actor_user_id != ? AND created_at >= ? ORDER BY id DESC""",
+                (int(author_id), self.KUDOS_EMOJI, int(author_id), cutoff),
+            ).fetchall()
+            if not rows:
+                return
+            actors: list[int] = []
+            for r in rows:
+                if int(r["actor_user_id"]) not in actors:
+                    actors.append(int(r["actor_user_id"]))
+            items = {str(r["item_key"]) for r in rows}
+            names = [self._display_name_of(conn, a) for a in actors[:2]]
+            who = names[0] if len(actors) == 1 else (f"{names[0]} and {names[1]}" if len(actors) == 2 else f"{names[0]} and {len(actors) - 1} others")
+            what = f"your {self._kudos_kind(next(iter(items)))}" if len(items) == 1 else f"{len(items)} of your posts"
+            last = getattr(self, "_kudos_push_last", None)
+            if last is None:
+                last = self._kudos_push_last = {}
+            now_m = time.monotonic()
+            push_ok = (now_m - last.get(int(author_id), -1e9)) > 1800
+            if push_ok:
+                last[int(author_id)] = now_m
+            self.create_notification(
+                conn, title="👏 New kudos", message=f"{who} gave kudos to {what}", severity="info", category="social_kudos",
+                audience="user", target_user_id=int(author_id), created_by=None, expires_hours=72,
+                replace_existing_for_user=True, skip_push=not push_ok,
+            )
+        except Exception:
+            pass  # notices are best-effort; never block the kudos itself
 
     def _is_accepted_follower(self, conn: sqlite3.Connection, viewer_id: int, target_id: int) -> bool:
         if int(viewer_id) == int(target_id):
@@ -2846,6 +2946,9 @@ class SyncStore:
         atags = True if d.get("allow_round_tags") is None else bool(d.get("allow_round_tags"))
         aaccept = True if d.get("auto_accept_round_tags") is None else bool(d.get("auto_accept_round_tags"))
         sauto = bool(d.get("share_auto_publish"))
+        akudos = True if d.get("allow_kudos") is None else bool(d.get("allow_kudos"))
+        acomments = True if d.get("allow_comments") is None else bool(d.get("allow_comments"))
+        nsocial = True if d.get("notify_social") is None else bool(d.get("notify_social"))
 
         raw_sum: dict[str, Any] = {}
         try:
@@ -2957,6 +3060,9 @@ class SyncStore:
             "allow_round_tags": atags,
             "auto_accept_round_tags": aaccept,
             "share_auto_publish": sauto,
+            "allow_kudos": akudos,
+            "allow_comments": acomments,
+            "notify_social": nsocial,
             "summary": summary,
             "updated_at": str(d.get("updated_at") or ""),
         }
@@ -3337,6 +3443,7 @@ class SyncStore:
                       cp.share_running_shoes, cp.share_prs, cp.share_goals_habits,
                       cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
                       cp.allow_round_tags, cp.auto_accept_round_tags, cp.share_auto_publish,
+                      cp.allow_kudos, cp.allow_comments, cp.notify_social,
                       COALESCE(cp.summary_json, '{}') AS summary_json,
                       COALESCE(cp.updated_at, '') AS updated_at
                FROM users u
@@ -3372,6 +3479,9 @@ class SyncStore:
                 "allow_round_tags": True,
                 "auto_accept_round_tags": True,
                 "share_auto_publish": True,
+                "allow_kudos": True,
+                "allow_comments": True,
+                "notify_social": True,
                 "summary": {},
                 "updated_at": "",
             }
@@ -3392,6 +3502,7 @@ class SyncStore:
                           cp.share_running_shoes, cp.share_prs, cp.share_goals_habits,
                           cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
                           cp.allow_round_tags, cp.auto_accept_round_tags, cp.share_auto_publish,
+                          cp.allow_kudos, cp.allow_comments, cp.notify_social,
                           COALESCE(cp.summary_json, '{}') AS summary_json,
                           COALESCE(cp.updated_at, '') AS updated_at
                    FROM users u
@@ -3399,7 +3510,12 @@ class SyncStore:
                    WHERE u.id = ?""",
                 (int(user_id),),
             ).fetchone()
-        return self._serialize_community_row(row, include_detail=True, is_owner=True)
+        ser_me = self._serialize_community_row(row, include_detail=True, is_owner=True)
+        try:
+            self._attach_kudos_totals(ser_me, self.kudos_totals(conn), True)
+        except Exception:
+            pass
+        return ser_me
 
     def upsert_community_profile(self, conn: sqlite3.Connection, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
         cur = self.get_community_profile(conn, user_id)
@@ -3414,7 +3530,7 @@ class SyncStore:
         bio = str(payload.get("bio", cur["bio"]) or "").strip()[:140]
         flags: dict[str, bool] = {}
         for k in self._COMM_PRIV_COLS:
-            flags[k] = bool(payload[k]) if k in payload else bool(cur.get(k, k in ("allow_follows", "allow_round_tags", "auto_accept_round_tags", "share_auto_publish")))
+            flags[k] = bool(payload[k]) if k in payload else bool(cur.get(k, k in ("allow_follows", "allow_round_tags", "auto_accept_round_tags", "share_auto_publish", "allow_kudos", "allow_comments", "notify_social")))
 
         incoming_sum = payload.get("summary")
         if not isinstance(incoming_sum, dict):
@@ -3506,8 +3622,9 @@ class SyncStore:
                    share_dg_bag, share_dg_extras, share_dg_rounds, share_dg_round_players, share_dg_round_detail, share_dg_courses,
                    share_runs_detail, share_running_shoes, share_prs, share_goals_habits,
                    show_on_leaderboards, allow_follows, hide_from_directory, allow_round_tags, auto_accept_round_tags, share_auto_publish,
+                   allow_kudos, allow_comments, notify_social,
                    summary_json, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET
                    is_public=excluded.is_public,
                    visibility_mode=excluded.visibility_mode,
@@ -3533,6 +3650,9 @@ class SyncStore:
                    allow_round_tags=excluded.allow_round_tags,
                    auto_accept_round_tags=excluded.auto_accept_round_tags,
                    share_auto_publish=excluded.share_auto_publish,
+                   allow_kudos=excluded.allow_kudos,
+                   allow_comments=excluded.allow_comments,
+                   notify_social=excluded.notify_social,
                    summary_json=excluded.summary_json,
                    updated_at=excluded.updated_at""",
             (
@@ -3561,6 +3681,9 @@ class SyncStore:
                 1 if flags["allow_round_tags"] else 0,
                 1 if flags["auto_accept_round_tags"] else 0,
                 1 if flags["share_auto_publish"] else 0,
+                1 if flags["allow_kudos"] else 0,
+                1 if flags["allow_comments"] else 0,
+                1 if flags["notify_social"] else 0,
                 sum_json,
                 now_s,
             ),
@@ -3606,6 +3729,7 @@ class SyncStore:
                ORDER BY LOWER(COALESCE(NULLIF(cp.display_name, ''), u.username)) ASC"""
         ).fetchall()
         out_map, in_set = self._follow_status_map(conn, viewer_user_id) if viewer_user_id else ({}, set())
+        k_tot = self.kudos_totals(conn)
         result: list[dict[str, Any]] = []
         for r in rows:
             rd = dict(r)
@@ -3626,6 +3750,7 @@ class SyncStore:
             ser["is_mutual"] = out_map.get(tuid) == "accepted" and tuid in in_set
             ser["is_self"] = bool(is_owner)
             ser["is_dummy"] = False
+            self._attach_kudos_totals(ser, k_tot, bool(is_owner))
             result.append(ser)
         # Also include unclaimed dummy placeholder players so anyone can compare against them immediately
         try:
@@ -3690,6 +3815,7 @@ class SyncStore:
         ser["is_following"] = out_map.get(int(target_user_id)) == "accepted"
         ser["is_mutual"] = out_map.get(int(target_user_id)) == "accepted" and int(target_user_id) in in_set
         ser["reactions"] = self.get_reactions_for_user(conn, int(target_user_id), int(viewer_user_id))
+        self._attach_kudos_totals(ser, self.kudos_totals(conn), is_owner)
         return ser
 
     def follow_community_member(self, conn: sqlite3.Connection, follower_id: int, followee_id: int) -> dict[str, Any]:
@@ -3790,6 +3916,10 @@ class SyncStore:
             raise ValueError("item_key is required.")
         if em not in self._COMM_EMOJIS:
             raise ValueError("Unsupported reaction emoji.")
+        if int(actor_id) == int(target_user_id) and em == self.KUDOS_EMOJI:
+            raise ValueError("You can't give kudos to your own post.")
+        if int(actor_id) != int(target_user_id) and not self._social_prefs(conn, int(target_user_id))["allow_kudos"]:
+            raise PermissionError("This member has turned off kudos.")
         exists = conn.execute(
             "SELECT id FROM community_reactions WHERE target_user_id = ? AND item_key = ? AND actor_user_id = ? AND emoji = ?",
             (int(target_user_id), ik, int(actor_id), em),
@@ -3807,6 +3937,8 @@ class SyncStore:
             "SELECT COUNT(*) FROM community_reactions WHERE target_user_id = ? AND item_key = ? AND emoji = ?",
             (int(target_user_id), ik, em),
         ).fetchone()[0])
+        if active and em == self.KUDOS_EMOJI and int(actor_id) != int(target_user_id) and self._social_prefs(conn, int(target_user_id))["notify_social"]:
+            self._notify_kudos(conn, int(target_user_id))
         return {"ok": True, "active": active, "emoji": em, "count": cnt, "item_key": ik}
 
     def list_community_comments(self, conn: sqlite3.Connection, target_user_id: int, item_key: str) -> list[dict[str, Any]]:
@@ -3829,6 +3961,8 @@ class SyncStore:
         txt = str(body or "").strip()[:240]
         if not ik or not txt:
             raise ValueError("Comment text is required.")
+        if int(author_id) != int(target_user_id) and not self._social_prefs(conn, int(target_user_id))["allow_comments"]:
+            raise PermissionError("This member has turned off comments.")
         cur = conn.execute(
             "INSERT INTO community_comments (target_user_id, item_key, author_user_id, body, created_at) VALUES (?, ?, ?, ?, ?)",
             (int(target_user_id), ik, int(author_id), txt, now_iso()),
@@ -3846,6 +3980,17 @@ class SyncStore:
                WHERE c.id = ?""",
             (int(cur.lastrowid),),
         ).fetchone()
+        if int(author_id) != int(target_user_id) and self._social_prefs(conn, int(target_user_id))["notify_social"]:
+            try:
+                who = self._display_name_of(conn, int(author_id))
+                snip = txt if len(txt) <= 80 else txt[:79] + "…"
+                self.create_notification(
+                    conn, title="💬 New comment", message=f"{who} commented on your {self._kudos_kind(ik)}: “{snip}”",
+                    severity="info", category="social_comment", audience="user", target_user_id=int(target_user_id),
+                    created_by=None, expires_hours=72,
+                )
+            except Exception:
+                pass
         return dict(row) if row else {}
 
     def delete_community_comment(self, conn: sqlite3.Connection, comment_id: int, actor_id: int, is_admin: bool = False) -> bool:
@@ -3871,6 +4016,21 @@ class SyncStore:
             (int(r["target_user_id"]), str(r["item_key"])): int(r["cnt"])
             for r in conn.execute("SELECT target_user_id, item_key, COUNT(*) AS cnt FROM community_comments GROUP BY target_user_id, item_key").fetchall()
         }
+        kudos_map: dict[tuple[int, str], dict[str, Any]] = {}
+        for kr in conn.execute(
+            """SELECT r.target_user_id, r.item_key, r.actor_user_id, COALESCE(NULLIF(cp.display_name, ''), u.username) AS nm
+               FROM community_reactions r JOIN users u ON u.id = r.actor_user_id
+               LEFT JOIN community_profiles cp ON cp.user_id = u.id
+               WHERE r.emoji = ? AND r.actor_user_id != r.target_user_id ORDER BY r.id DESC""",
+            (self.KUDOS_EMOJI,),
+        ).fetchall():
+            kb = kudos_map.setdefault((int(kr["target_user_id"]), str(kr["item_key"])), {"count": 0, "mine": False, "names": []})
+            kb["count"] += 1
+            if int(kr["actor_user_id"]) == int(viewer_id):
+                kb["mine"] = True
+            if len(kb["names"]) < 3:
+                kb["names"].append(str(kr["nm"]))
+        _no_kudos = {"count": 0, "mine": False, "names": []}
         rx_all = conn.execute("SELECT target_user_id, item_key, emoji, actor_user_id FROM community_reactions").fetchall()
         rx_map: dict[tuple[int, str], dict[str, Any]] = {}
         for r in rx_all:
@@ -3950,6 +4110,9 @@ class SyncStore:
                         "detail_state": str(rnd.get("detail_state") or ("shared" if isinstance(rnd.get("detail"), dict) else "")),
                         **({"detail_from": str(rnd["detail_from"])} if rnd.get("detail_from") else {}),
                         "reactions": rx_map.get((uid, ikey), {}),
+                        "kudos": kudos_map.get((uid, ikey), _no_kudos),
+                        "allow_kudos": bool(ser.get("allow_kudos", True)),
+                        "allow_comments": bool(ser.get("allow_comments", True)),
                         "comments_count": cmt_counts.get((uid, ikey), 0),
                     })
             if f in ("all", "following", "running"):
@@ -3969,6 +4132,9 @@ class SyncStore:
                             "elevation_ft": run.get("elevation_ft"),
                         },
                         "reactions": rx_map.get((uid, ikey), {}),
+                        "kudos": kudos_map.get((uid, ikey), _no_kudos),
+                        "allow_kudos": bool(ser.get("allow_kudos", True)),
+                        "allow_comments": bool(ser.get("allow_comments", True)),
                         "comments_count": cmt_counts.get((uid, ikey), 0),
                     })
             if f in ("all", "following", "workouts") and (ser.get("share_wellness") or f == "workouts"):
@@ -3996,6 +4162,9 @@ class SyncStore:
                         "subtitle": wtype,
                         "stats": {"duration_min": wdur, "effort": weff},
                         "reactions": rx_map.get((uid, ikey), {}),
+                        "kudos": kudos_map.get((uid, ikey), _no_kudos),
+                        "allow_kudos": bool(ser.get("allow_kudos", True)),
+                        "allow_comments": bool(ser.get("allow_comments", True)),
                         "comments_count": cmt_counts.get((uid, ikey), 0),
                     })
         items.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
@@ -4009,6 +4178,7 @@ class SyncStore:
                WHERE cp.is_public = 1 AND cp.show_on_leaderboards = 1 AND u.status = 'approved'"""
         ).fetchall()
         m = str(metric or "dg_rounds").strip().lower()
+        k_tot = self.kudos_totals(conn) if m == "kudos" else {}
         entries: list[dict[str, Any]] = []
         for r in rows:
             rd = dict(r)
@@ -4021,7 +4191,9 @@ class SyncStore:
             wl = (ser["summary"] or {}).get("wellness") or {}
             val = None
             disp = ""
-            if m == "dg_rounds" and ser["share_disc_golf"]:
+            if m == "kudos" and ser.get("allow_kudos", True):
+                val = int((k_tot.get(uid) or {}).get("received", 0)); disp = f"{val} kudos"
+            elif m == "dg_rounds" and ser["share_disc_golf"]:
                 val = int(dg.get("rounds_count") or 0); disp = f"{val} rds"
             elif m == "dg_best" and ser["share_disc_golf"] and dg.get("best_diff") is not None:
                 val = float(dg["best_diff"]); disp = "E" if val == 0 else (f"+{int(val)}" if val > 0 else f"{int(val)}")
