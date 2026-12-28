@@ -1703,6 +1703,17 @@ def make_handler(
                     })
                     return
 
+                if path == "/sync/v1/admin/course-changes":
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    qs_cc = parse_qs(parsed.query)
+                    st_cc = (qs_cc.get("status", ["open"])[0] or "open").strip().lower()
+                    if st_cc not in ("open", "auto", "kept", "reverted", "all"):
+                        st_cc = "open"
+                    self._send_json({"changes": store.list_course_changes(conn, st_cc), "open_count": store.count_open_course_changes(conn)})
+                    return
+
                 if path == "/sync/v1/admin/dummy-players":
                     adm = self._require_perm(conn, ("manage_users", "manage_roles"))
                     if not adm:
@@ -4168,6 +4179,29 @@ def make_handler(
                     self._send_json({"ok": True, "dummy": updated_dp})
                     return
 
+                if path == "/sync/v1/admin/course-changes/keep-all":
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    n_kept = store.keep_all_course_changes(conn, str(adm.get("username") or "admin"))
+                    store.log_event(conn, "admin_course_changes_keep_all", int(adm["user_id"]), None, str(n_kept))
+                    self._send_json({"ok": True, "kept": n_kept, "open_count": store.count_open_course_changes(conn)})
+                    return
+
+                m_cc = re.fullmatch(r"/sync/v1/admin/course-changes/(\d+)/(revert|keep)", path)
+                if m_cc:
+                    adm = self._require_perm(conn, ("manage_users", "manage_roles"))
+                    if not adm:
+                        return
+                    res_cc = store.resolve_course_change(conn, int(m_cc.group(1)), m_cc.group(2), str(adm.get("username") or "admin"))
+                    if not res_cc:
+                        self._send_error("Change not found.", 404)
+                        return
+                    store.log_event(conn, f"admin_course_change_{m_cc.group(2)}", int(adm["user_id"]), None, m_cc.group(1))
+                    res_cc["open_count"] = store.count_open_course_changes(conn)
+                    self._send_json(res_cc)
+                    return
+
                 if path == "/sync/v1/admin/dummy-players":
                     adm = self._require_perm(conn, ("manage_users", "manage_roles"))
                     if not adm:
@@ -4254,7 +4288,7 @@ def make_handler(
                     adm = self._require_perm(conn, ("manage_users", "manage_roles"))
                     if not adm:
                         return
-                    allowed_keys = ("community_enabled", "community_auto_approve_tags", "auto_sync_courses", "auto_import_starter_courses")
+                    allowed_keys = ("community_enabled", "community_auto_approve_tags", "auto_sync_courses", "auto_import_starter_courses", "course_move_alerts")
                     upd = {k: body[k] for k in allowed_keys if isinstance(body, dict) and k in body}
                     cfg_new = store.update_settings(conn, upd)
                     store.log_event(conn, "admin_social_settings_updated", int(adm["user_id"]), None, json.dumps(upd))

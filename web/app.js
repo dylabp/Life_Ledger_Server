@@ -865,6 +865,64 @@
   function _socShortDate(iso) {
     return iso ? String(iso).slice(0, 16).replace("T", " ") : "Never";
   }
+  // --- Course changes (moved tees/pins: keep or revert) ---
+  let _ccFilter = "open";
+  function _ccWhat(c) {
+    const ft = Number(c.feet || 0);
+    const item = c.kind === "tee" ? (c.item_key ? "Tee " + c.item_key : "Tee") : "Pin " + c.item_key;
+    return c.action === "moved" ? item + " moved " + ft + " ft" : item + " added";
+  }
+  async function loadCourseChanges() {
+    const tb = el("soc-cc-tbody");
+    if (!tb || !state.token) return;
+    const r = await api("GET", "/sync/v1/admin/course-changes?status=" + encodeURIComponent(_ccFilter));
+    if (!r.ok) {
+      tb.innerHTML = '<tr><td colspan="7" class="muted">' + esc((r.data && r.data.error) || "Could not load course changes.") + "</td></tr>";
+      return;
+    }
+    const rows = Array.isArray(r.data.changes) ? r.data.changes : [];
+    const open = Number(r.data.open_count || 0);
+    const badge = el("soc-cc-badge");
+    if (badge) { badge.textContent = String(open); badge.classList.toggle("hidden", open <= 0); }
+    document.querySelectorAll("[data-soc-cc]").forEach((b) => {
+      const act = b.dataset.socCc === _ccFilter;
+      b.classList.toggle("btn-primary", act);
+      b.classList.toggle("btn-ghost", !act);
+    });
+    tb.innerHTML = rows.length ? rows.map((c) => {
+      const isOpen = c.status === "open";
+      const stCls = isOpen ? "badge-amber" : (c.status === "reverted" ? "badge-neutral" : "badge-green");
+      const stTxt = c.status === "auto" ? "added" : c.status;
+      return "<tr><td>" + esc(_socShortDate(c.created_at)) + "</td><td>" + esc(c.course_name) + ' <span class="muted small">' + esc(c.layout) + "</span></td><td>" + esc(c.hole) +
+        "</td><td>" + esc(_ccWhat(c)) + "</td><td>@" + esc(c.by_name || "?") + '</td><td><span class="badge ' + stCls + '">' + esc(stTxt) + "</span></td><td>" +
+        ((isOpen || c.status === "auto" || c.status === "kept")
+          ? '<button type="button" class="btn btn-danger btn-xs" data-cc-act="revert" data-cc-id="' + Number(c.id) + '">Revert</button> '
+          : "") +
+        (isOpen ? '<button type="button" class="btn btn-ghost btn-xs" data-cc-act="keep" data-cc-id="' + Number(c.id) + '">Keep</button>' : "") +
+        "</td></tr>";
+    }).join("") : '<tr><td colspan="7" class="muted">' + (_ccFilter === "open" ? "Nothing to review. Moved tees and pins will show up here." : "No changes in this view yet.") + "</td></tr>";
+    tb.querySelectorAll("[data-cc-act]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const act = btn.dataset.ccAct;
+        if (act === "revert" && !window.confirm("Put the previous position back on the shared course?")) return;
+        const res = await api("POST", "/sync/v1/admin/course-changes/" + encodeURIComponent(btn.dataset.ccId) + "/" + act, {});
+        if (!res.ok) return showAlert((res.data && res.data.error) || "Could not update.", "danger");
+        showAlert(act === "revert" ? "Reverted. Members get the old position on their next sync." : "Kept.", "secure");
+        loadCourseChanges();
+      });
+    });
+  }
+  document.querySelectorAll("[data-soc-cc]").forEach((b) => {
+    b.addEventListener("click", () => { _ccFilter = b.dataset.socCc; loadCourseChanges(); });
+  });
+  const _ccKeepAll = el("btn-soc-cc-keepall");
+  if (_ccKeepAll) _ccKeepAll.addEventListener("click", async () => {
+    const res = await api("POST", "/sync/v1/admin/course-changes/keep-all", {});
+    if (!res.ok) return showAlert((res.data && res.data.error) || "Could not update.", "danger");
+    showAlert("Kept " + ((res.data && res.data.kept) || 0) + " move(s).", "secure");
+    loadCourseChanges();
+  });
+
   async function loadSocialAdmin() {
     const utb = el("soc-users-tbody");
     const ttb = el("soc-tags-tbody");
@@ -891,6 +949,8 @@
     if (el("soc-set-enabled")) el("soc-set-enabled").checked = Boolean(cfg.community_enabled);
     if (el("soc-set-auto-approve")) el("soc-set-auto-approve").checked = Boolean(cfg.community_auto_approve_tags);
     if (el("soc-set-auto-courses")) el("soc-set-auto-courses").checked = Boolean(cfg.auto_sync_courses);
+    if (el("soc-set-move-alerts")) el("soc-set-move-alerts").checked = cfg.course_move_alerts !== false;
+    loadCourseChanges();
 
     document.querySelectorAll("[data-soc-tf]").forEach((b) => {
       const act = b.dataset.socTf === _socTagFilter;
@@ -1037,6 +1097,7 @@
       community_enabled: Boolean(el("soc-set-enabled") && el("soc-set-enabled").checked),
       community_auto_approve_tags: Boolean(el("soc-set-auto-approve") && el("soc-set-auto-approve").checked),
       auto_sync_courses: Boolean(el("soc-set-auto-courses") && el("soc-set-auto-courses").checked),
+      course_move_alerts: Boolean(el("soc-set-move-alerts") && el("soc-set-move-alerts").checked),
     });
     if (!res.ok) return showAlert((res.data && res.data.error) || "Failed to save social settings.", "danger");
     if (el("soc-settings-msg")) el("soc-settings-msg").textContent = "Saved!";
@@ -1048,6 +1109,7 @@
     const _me = state.me || {};
     const _p = Array.isArray(_me.permissions) ? _me.permissions : [];
     const _full = _me.role === "admin" || Boolean(_me.is_full_admin);
+    if (_full || _p.includes("manage_users") || _p.includes("manage_roles")) loadCourseChanges(); // keeps the tab badge fresh
     const _staff = _full || Boolean(_me.is_staff) || _p.length > 0;
     if (!state.token || !state.me || !_staff) return;
     if (_full || _p.includes("manage_updates")) loadUpdaterStatus(false);
@@ -2351,8 +2413,8 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "10.19.0",
-      pwaVersion: h.pwa_version || "10.19.0",
+      serverVersion: h.version || "10.19.1",
+      pwaVersion: h.pwa_version || "10.19.1",
       search: state.aboutSearch || "",
     });
     const inp = el("srv-about-search");
@@ -2685,7 +2747,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v10.19.0</strong>
+      <strong>Welcome to LifeLedger Sync Server v10.19.1</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>

@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.19.0"
+SERVER_VERSION = "10.19.1"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -260,6 +260,28 @@ class SyncStore:
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )"""
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS course_changes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    course_id INTEGER NOT NULL,
+                    course_name TEXT NOT NULL DEFAULT '',
+                    layout TEXT NOT NULL DEFAULT '',
+                    hole TEXT NOT NULL DEFAULT '',
+                    kind TEXT NOT NULL DEFAULT 'pin',
+                    item_key TEXT NOT NULL DEFAULT '',
+                    action TEXT NOT NULL DEFAULT 'moved',
+                    old_json TEXT NOT NULL DEFAULT 'null',
+                    new_json TEXT NOT NULL DEFAULT 'null',
+                    meters REAL NOT NULL DEFAULT 0,
+                    by_user_id INTEGER,
+                    by_name TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'open',
+                    resolved_by TEXT NOT NULL DEFAULT '',
+                    resolved_at TEXT NOT NULL DEFAULT ''
+                )"""
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_status ON course_changes(status, id)")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS shared_courses (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1768,6 +1790,7 @@ class SyncStore:
                 "community_auto_approve_tags": _gb("community_auto_approve_tags", False),
                 "auto_import_starter_courses": _gb("auto_import_starter_courses", True),
                 "auto_sync_courses": _gb("auto_sync_courses", True),
+                "course_move_alerts": _gb("course_move_alerts", True),
                 "audit_log_enabled": _gb("audit_log_enabled", True),
                 "auto_update_main_enabled": _gb("auto_update_main_enabled", False),
                 "dev_auto_update_beta_enabled": _gb("dev_auto_update_beta_enabled", False),
@@ -1859,6 +1882,7 @@ class SyncStore:
             "community_auto_approve_tags",
             "auto_import_starter_courses",
             "auto_sync_courses",
+            "course_move_alerts",
             "audit_log_enabled",
             "auto_update_main_enabled",
             "dev_auto_update_beta_enabled",
@@ -4467,6 +4491,222 @@ class SyncStore:
             out.append(d)
         return out
 
+    # ---- Delta sync: the server copy is the latest; real moves are recorded so admins can keep or revert them ----
+    MOVE_THRESHOLD_M = 3.0  # smaller shifts are GPS jitter, not a move
+
+    @staticmethod
+    def _meters_between(a_lat: Any, a_lng: Any, b_lat: Any, b_lng: Any) -> float:
+        try:
+            import math
+            la1, lo1, la2, lo2 = (float(a_lat), float(a_lng), float(b_lat), float(b_lng))
+            r = 6371000.0
+            p1, p2 = math.radians(la1), math.radians(la2)
+            dp, dl = p2 - p1, math.radians(lo2 - lo1)
+            h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+            return 2 * r * math.asin(min(1.0, math.sqrt(h)))
+        except Exception:
+            return 0.0
+
+    @staticmethod
+    def _has_ll(d: Any) -> bool:
+        return isinstance(d, dict) and d.get("lat") is not None and d.get("lng") is not None
+
+    def _apply_pin_deltas(self, existing: dict[str, Any], incoming: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Apply a client's *changed* tees/pins on top of the server copy. Returns (merged, change records)."""
+        out: dict[str, Any] = json.loads(json.dumps(existing if isinstance(existing, dict) else {}))
+        changes: list[dict[str, Any]] = []
+
+        def _rec(hole: str, kind: str, key: str, old: Any, new: Any) -> None:
+            if old is None:
+                changes.append({"hole": hole, "kind": kind, "key": key, "action": "added", "old": None, "new": new, "meters": 0.0})
+            else:
+                m = self._meters_between(old.get("lat"), old.get("lng"), new.get("lat"), new.get("lng"))
+                changes.append({"hole": hole, "kind": kind, "key": key, "action": "moved", "old": old, "new": new, "meters": round(m, 1)})
+
+        for hkey, hval in (incoming or {}).items():
+            if not isinstance(hval, dict):
+                continue
+            hk = str(hkey)
+            cur = out.get(hk) if isinstance(out.get(hk), dict) else {}
+            cur_pins = {}
+            for pk in ("pins", "positions"):
+                if isinstance(cur.get(pk), dict):
+                    for k2, v2 in cur[pk].items():
+                        if isinstance(v2, dict):
+                            cur_pins[str(k2)] = {**cur_pins.get(str(k2), {}), **v2}
+            cur.pop("positions", None)
+            inc_pins: dict[str, Any] = {}
+            for pk in ("pins", "positions"):
+                if isinstance(hval.get(pk), dict):
+                    for k2, v2 in hval[pk].items():
+                        if isinstance(v2, dict):
+                            inc_pins[str(k2)] = {**inc_pins.get(str(k2), {}), **v2}
+            # pins
+            for pk, pv in inc_pins.items():
+                prev = cur_pins.get(pk) if isinstance(cur_pins.get(pk), dict) else None
+                new_item = dict(prev or {})
+                for f in ("par", "dist", "note", "par_set"):
+                    if f in pv and pv[f] is not None:
+                        new_item[f] = pv[f]
+                if self._has_ll(pv):
+                    if prev is None or not self._has_ll(prev):
+                        new_item["lat"], new_item["lng"] = pv["lat"], pv["lng"]
+                        _rec(hk, "pin", pk, None, {"lat": pv["lat"], "lng": pv["lng"]})
+                    elif self._meters_between(prev["lat"], prev["lng"], pv["lat"], pv["lng"]) > self.MOVE_THRESHOLD_M:
+                        _rec(hk, "pin", pk, {k: prev.get(k) for k in ("lat", "lng", "par", "dist", "note", "par_set") if prev.get(k) is not None},
+                             {"lat": pv["lat"], "lng": pv["lng"]})
+                        new_item["lat"], new_item["lng"] = pv["lat"], pv["lng"]
+                if new_item:
+                    new_item.setdefault("par", 3)
+                    cur_pins[pk] = new_item
+            if cur_pins:
+                cur["pins"] = cur_pins
+            # the hole's main tee
+            if hval.get("tee_lat") is not None and hval.get("tee_lng") is not None:
+                old_t = {"lat": cur["tee_lat"], "lng": cur["tee_lng"]} if (cur.get("tee_lat") is not None and cur.get("tee_lng") is not None) else None
+                if old_t is None:
+                    cur["tee_lat"], cur["tee_lng"] = hval["tee_lat"], hval["tee_lng"]
+                    _rec(hk, "tee", "", None, {"lat": hval["tee_lat"], "lng": hval["tee_lng"]})
+                elif self._meters_between(old_t["lat"], old_t["lng"], hval["tee_lat"], hval["tee_lng"]) > self.MOVE_THRESHOLD_M:
+                    _rec(hk, "tee", "", old_t, {"lat": hval["tee_lat"], "lng": hval["tee_lng"]})
+                    cur["tee_lat"], cur["tee_lng"] = hval["tee_lat"], hval["tee_lng"]
+            # named tees (Main / Challenge / ...)
+            if isinstance(hval.get("tees"), dict):
+                cur_tees = cur.get("tees") if isinstance(cur.get("tees"), dict) else {}
+                for tk, tv in hval["tees"].items():
+                    if not isinstance(tv, dict):
+                        continue
+                    tname = str(tk or "").strip()[:24]
+                    if not tname:
+                        continue
+                    prev_t = cur_tees.get(tname) if isinstance(cur_tees.get(tname), dict) else None
+                    entry = dict(prev_t or {})
+                    if tv.get("note") is not None:
+                        entry["note"] = str(tv.get("note") or "")[:120]
+                    if self._has_ll(tv):
+                        if prev_t is None or not self._has_ll(prev_t):
+                            entry["lat"], entry["lng"] = tv["lat"], tv["lng"]
+                            _rec(hk, "tee", tname, None, {"lat": tv["lat"], "lng": tv["lng"]})
+                        elif self._meters_between(prev_t["lat"], prev_t["lng"], tv["lat"], tv["lng"]) > self.MOVE_THRESHOLD_M:
+                            _rec(hk, "tee", tname, {"lat": prev_t.get("lat"), "lng": prev_t.get("lng")}, {"lat": tv["lat"], "lng": tv["lng"]})
+                            entry["lat"], entry["lng"] = tv["lat"], tv["lng"]
+                    if entry:
+                        cur_tees[tname] = entry
+                if cur_tees:
+                    cur["tees"] = cur_tees
+            if not cur.get("active") and hval.get("active"):
+                cur["active"] = str(hval["active"])
+            if not cur.get("active_tee") and hval.get("active_tee"):
+                cur["active_tee"] = str(hval["active_tee"])[:24]
+            if not cur.get("source") and hval.get("source"):
+                cur["source"] = str(hval["source"])
+            if cur:
+                out[hk] = cur
+        return out, changes
+
+    def _record_course_changes(self, conn: sqlite3.Connection, course_id: int, name: str, layout: str, user_id: int, username: str, changes: list[dict[str, Any]]) -> int:
+        """Log tee/pin adds (history) and moves (open, with an admin alert). Returns the number of moves."""
+        moves = 0
+        ts = now_iso()
+        for c in changes:
+            is_move = c["action"] == "moved"
+            moves += 1 if is_move else 0
+            conn.execute(
+                """INSERT INTO course_changes (course_id, course_name, layout, hole, kind, item_key, action, old_json, new_json,
+                       meters, by_user_id, by_name, created_at, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (int(course_id), name, layout, str(c["hole"]), c["kind"], str(c["key"]), c["action"],
+                 json.dumps(c["old"]), json.dumps(c["new"]), float(c["meters"]), int(user_id), str(username or "")[:64], ts,
+                 "open" if is_move else "auto"),
+            )
+        # keep history bounded
+        conn.execute("DELETE FROM course_changes WHERE id NOT IN (SELECT id FROM course_changes ORDER BY id DESC LIMIT 2000)")
+        if moves and self.get_settings(conn).get("course_move_alerts", True):
+            try:
+                mv = [c for c in changes if c["action"] == "moved"]
+                def _lbl(c):
+                    what = ("Tee" if not c["key"] else f"Tee {c['key']}") if c["kind"] == "tee" else f"Pin {c['key']}"
+                    return f"{what} on Hole {c['hole']} moved {int(round(c['meters'] * 3.281))} ft"
+                msg = f"{_lbl(mv[0])} at {name}" if len(mv) == 1 else f"{len(mv)} tees/pins moved at {name}"
+                self.create_notification(
+                    conn, title="📍 Course pin/tee moved", message=f"{msg} by @{username or 'someone'}. Open Admin Console → Social Admin → Course changes to keep or revert.",
+                    severity="warn", category="course_move", audience="admins", created_by=int(user_id), expires_hours=336,
+                )
+            except Exception:
+                pass
+        return moves
+
+    def list_course_changes(self, conn: sqlite3.Connection, status: str = "open", limit: int = 200) -> list[dict[str, Any]]:
+        st = str(status or "open").lower()
+        if st == "all":
+            rows = conn.execute("SELECT * FROM course_changes ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM course_changes WHERE status = ? ORDER BY id DESC LIMIT ?", (st, int(limit))).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            for k in ("old_json", "new_json"):
+                try:
+                    d[k.replace("_json", "")] = json.loads(d.pop(k) or "null")
+                except Exception:
+                    d[k.replace("_json", "")] = None
+            d["feet"] = int(round(float(d.get("meters") or 0) * 3.281))
+            out.append(d)
+        return out
+
+    def count_open_course_changes(self, conn: sqlite3.Connection) -> int:
+        return int(conn.execute("SELECT COUNT(*) FROM course_changes WHERE status = 'open'").fetchone()[0])
+
+    def resolve_course_change(self, conn: sqlite3.Connection, change_id: int, action: str, admin_name: str) -> dict[str, Any] | None:
+        row = conn.execute("SELECT * FROM course_changes WHERE id = ?", (int(change_id),)).fetchone()
+        if not row:
+            return None
+        ts = now_iso()
+        if action == "keep":
+            conn.execute("UPDATE course_changes SET status='kept', resolved_by=?, resolved_at=? WHERE id=?", (str(admin_name)[:64], ts, int(change_id)))
+            return {"ok": True, "status": "kept"}
+        # revert: put the old tee/pin back on the shared course (or remove it if it was an addition)
+        crow = conn.execute("SELECT * FROM shared_courses WHERE id = ?", (int(row["course_id"]),)).fetchone()
+        if not crow:
+            conn.execute("UPDATE course_changes SET status='kept', resolved_by=?, resolved_at=? WHERE id=?", (str(admin_name)[:64], ts, int(change_id)))
+            return {"ok": True, "status": "kept", "note": "Course no longer exists."}
+        try:
+            pins = json.loads(crow["hole_pins_json"] or "{}")
+        except Exception:
+            pins = {}
+        old = json.loads(row["old_json"] or "null")
+        hole = pins.get(str(row["hole"])) if isinstance(pins.get(str(row["hole"])), dict) else {}
+        key = str(row["item_key"] or "")
+        if row["kind"] == "pin":
+            pm = hole.get("pins") if isinstance(hole.get("pins"), dict) else {}
+            if old is None:
+                pm.pop(key, None)
+            else:
+                pm[key] = old
+            hole["pins"] = pm
+        elif key == "":
+            if old is None:
+                hole.pop("tee_lat", None); hole.pop("tee_lng", None)
+            else:
+                hole["tee_lat"], hole["tee_lng"] = old.get("lat"), old.get("lng")
+        else:
+            tm = hole.get("tees") if isinstance(hole.get("tees"), dict) else {}
+            if old is None:
+                tm.pop(key, None)
+            else:
+                tm[key] = {**(tm.get(key) if isinstance(tm.get(key), dict) else {}), "lat": old.get("lat"), "lng": old.get("lng")}
+            hole["tees"] = tm
+        pins[str(row["hole"])] = hole
+        conn.execute(
+            "UPDATE shared_courses SET hole_pins_json = ?, version = version + 1, updated_at = ?, updated_by_name = ? WHERE id = ?",
+            (json.dumps(pins)[:64000], ts, f"{str(admin_name)[:40]} (revert)", int(row["course_id"])),
+        )
+        conn.execute("UPDATE course_changes SET status='reverted', resolved_by=?, resolved_at=? WHERE id=?", (str(admin_name)[:64], ts, int(change_id)))
+        return {"ok": True, "status": "reverted"}
+
+    def keep_all_course_changes(self, conn: sqlite3.Connection, admin_name: str) -> int:
+        cur = conn.execute("UPDATE course_changes SET status='kept', resolved_by=?, resolved_at=? WHERE status='open'", (str(admin_name)[:64], now_iso()))
+        return int(cur.rowcount or 0)
+
     def upsert_shared_course(self, conn: sqlite3.Connection, user_id: int, username: str, payload: dict[str, Any]) -> dict[str, Any]:
         name = str(payload.get("name") or "").strip()[:120]
         if not name:
@@ -4497,7 +4737,12 @@ class SyncStore:
             inc_pins = raw_pins
         else:
             inc_pins = {}
-        merged_pins = self._merge_hole_pins(ex_pins, inc_pins, replace_all=replace_all)
+        delta_mode = bool(payload.get("delta", False))
+        pin_changes: list[dict[str, Any]] = []
+        if delta_mode:
+            merged_pins, pin_changes = self._apply_pin_deltas(ex_pins, inc_pins)
+        else:
+            merged_pins = self._merge_hole_pins(ex_pins, inc_pins, replace_all=replace_all)
         hp_str = str(payload.get("hole_pars") or "").strip()
         hp_vals = [int(x) for x in hp_str.split(",") if x.strip().isdigit()][:hc] if hp_str else []
         cpar = sum(hp_vals) if len(hp_vals) == hc else int(payload.get("course_par") or hc * 3)
@@ -4550,8 +4795,18 @@ class SyncStore:
                 ),
             )
             cid = int(cur.lastrowid)
+        moves = 0
+        if pin_changes:
+            moves = self._record_course_changes(conn, cid, name, layout, int(user_id), str(username or ""), pin_changes)
         row = conn.execute("SELECT * FROM shared_courses WHERE id=?", (cid,)).fetchone()
-        return dict(row) if row else {}
+        out_c = dict(row) if row else {}
+        if out_c:
+            try:
+                out_c["hole_pins"] = json.loads(out_c.get("hole_pins_json") or "{}")
+            except Exception:
+                out_c["hole_pins"] = {}
+            out_c["moves"] = moves
+        return out_c
 
     def delete_shared_course(self, conn: sqlite3.Connection, course_id: int, user_id: int, is_admin: bool = False) -> bool:
         if is_admin:
@@ -5989,6 +6244,7 @@ class SyncStore:
                 "community_enabled": bool(scfg.get("community_enabled", False)),
                 "community_auto_approve_tags": bool(scfg.get("community_auto_approve_tags", False)),
                 "auto_sync_courses": bool(scfg.get("auto_sync_courses", True)),
+                "course_move_alerts": bool(scfg.get("course_move_alerts", True)),
                 "auto_import_starter_courses": bool(scfg.get("auto_import_starter_courses", True)),
             },
             "stats": {

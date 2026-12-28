@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.19.0";
+  const PWA_VERSION = "12.19.1";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -2411,6 +2411,7 @@
     state.dirty = true;
     await enqueuePendingOp(msg || "Local change");
     await saveEncryptedLocalSnapshot();
+    mobileCourseSyncNote();
     if (msg) toast(msg);
     render();
     if (readPref("auto_push_edits", "1") !== "1") return;
@@ -5159,119 +5160,67 @@
     return JSON.stringify(out);
   }
 
-  let _mAutoSyncCoursesDisabled = false;
-  let _mAutoPullCoursesAt = 0;
-  const _mAutoPushCourseTimers = new Map();
-  function autoPushSharedCourse(courseObj) {
-    if (!courseObj || !courseObj.name || !state.auth || !state.auth.token || !navigator.onLine) return;
-    if (_mAutoSyncCoursesDisabled) return;
-    const ck = `${normDgCourseName(courseObj.name)}|${String(courseObj.layout || "Main 18").trim().toLowerCase()}`;
-    if (_mAutoPushCourseTimers.has(ck)) clearTimeout(_mAutoPushCourseTimers.get(ck));
-    const snap = {
-      name: String(courseObj.name || "").trim(),
-      layout: String(courseObj.layout || "Main 18").trim(),
-      pin_config: String(courseObj.pin_config || "").trim(),
-      holes_count: Number(courseObj.holes_count || 18),
-      course_par: Number(courseObj.course_par || 54),
-      hole_pars: String(courseObj.hole_pars || ""),
-      hole_distances: String(courseObj.hole_distances || ""),
-      hole_labels: String(courseObj.hole_labels || ""),
-      hole_notes_json: typeof courseObj.hole_notes_json === "string" ? courseObj.hole_notes_json : JSON.stringify(courseObj.hole_notes_json || {}),
-      hole_pins_json: _normCoursePinsCanonical(courseObj.hole_pins_json),
-      distance_unit: String(courseObj.distance_unit || "ft"),
-      location: String(courseObj.location || ""),
-      notes: String(courseObj.notes || ""),
-      replace_all: false,
-      auto: true,
-    };
-    _mAutoPushCourseTimers.set(ck, setTimeout(async () => {
-      _mAutoPushCourseTimers.delete(ck);
-      try {
-        await api("/sync/v1/community/courses", { method: "POST", body: JSON.stringify(snap) });
-      } catch (err) {
-        if (err && (err.status === 403 || /disabled/i.test(String(err.message || "")))) {
-          _mAutoSyncCoursesDisabled = true;
-        }
-      }
-    }, 1200));
+  // Course pins & tees: one shared sync (LifeLedgerCommunity.courseSync). The server copy holds the latest tees/pins;
+  // this device pushes what it changed and pulls everyone else's, for every course (presets and new ones alike).
+  let _mCourseSync = null;
+  let _mCourseSyncBusy = false;
+  function _mShareCoursePinsOn() {
+    const v = String(getMobileSetting("share_course_pins", "true") == null ? "true" : getMobileSetting("share_course_pins", "true")).toLowerCase();
+    return !(v === "0" || v === "false" || v === "off");
   }
-
-  async function autoPullSharedCourses({ force = false, silent = true } = {}) {
-    if (!state.auth || !state.auth.token || !navigator.onLine) return { changed: false, added: 0, merged: 0 };
-    if (!force && (Date.now() - _mAutoPullCoursesAt) < 180000) return { changed: false, added: 0, merged: 0 };
-    if (!force && _mAutoSyncCoursesDisabled) return { changed: false, added: 0, merged: 0 };
-    _mAutoPullCoursesAt = Date.now();
-    try {
-      const res = await api("/sync/v1/community/courses");
-      if (!res || res.enabled === false || res.auto_sync_courses === false) {
-        _mAutoSyncCoursesDisabled = true;
-        return { changed: false, added: 0, merged: 0 };
-      }
-      _mAutoSyncCoursesDisabled = false;
-      const sharedList = Array.isArray(res.courses) ? res.courses : [];
-      if (!sharedList.length || !state.snapshot) return { changed: false, added: 0, merged: 0 };
-      const arr = ensureTable("disc_golf_courses");
-      let added = 0;
-      let merged = 0;
-      const updatedNames = [];
-      sharedList.forEach((sc) => {
-        if (!sc || !sc.name) return;
-        const scNorm = normDgCourseName(sc.name);
-        const scLay = String(sc.layout || "Main 18").trim().toLowerCase();
-        const match = arr.find((x) => normDgCourseName(x.name) === scNorm && String(x.layout || "Main 18").trim().toLowerCase() === scLay)
-          || arr.find((x) => normDgCourseName(x.name) === scNorm && Number(x.holes_count || 18) === Number(sc.holes_count || 18));
-        const scPinsNorm = _normCoursePinsCanonical(sc.hole_pins_json);
-        if (!match) {
-          arr.push({
-            id: nextId(arr),
-            name: sc.name,
-            layout: sc.layout || "Main 18",
-            pin_config: sc.pin_config || "",
-            holes_count: Number(sc.holes_count || 18),
-            course_par: Number(sc.course_par || 54),
-            hole_pars: sc.hole_pars || "",
-            hole_distances: sc.hole_distances || "",
-            hole_labels: sc.hole_labels || "",
-            hole_notes_json: sc.hole_notes_json || "{}",
-            hole_pins_json: scPinsNorm,
-            distance_unit: sc.distance_unit || "ft",
-            location: sc.location || "",
-            notes: sc.notes || "",
-            is_active: 1,
-          });
-          added++;
-          updatedNames.push(sc.name);
-          return;
+  function mobileCourseSync() {
+    if (_mCourseSync) return _mCourseSync;
+    const Comm = window.LifeLedgerCommunity;
+    if (!Comm || !Comm.courseSync) return null;
+    _mCourseSync = Comm.courseSync.create({
+      request: async (method, path, body) => {
+        try {
+          const data = await api(path, body ? { method, body: JSON.stringify(body) } : { method });
+          return { ok: true, status: 200, data: data || {} };
+        } catch (err) {
+          return { ok: false, status: Number(err && err.status) || 0, data: {} };
         }
-        const beforePins = _normCoursePinsCanonical(match.hole_pins_json);
-        const nextPins = _mergeDgPins(beforePins, scPinsNorm);
-        let didChange = false;
-        if (_countDgCoursePins(nextPins) > _countDgCoursePins(beforePins)) {
-          match.hole_pins_json = nextPins;
-          didChange = true;
-        }
-        if (!match.hole_distances && sc.hole_distances) { match.hole_distances = sc.hole_distances; didChange = true; }
-        if (!match.hole_labels && sc.hole_labels) { match.hole_labels = sc.hole_labels; didChange = true; }
-        if (!match.location && sc.location) { match.location = sc.location; didChange = true; }
-        if ((!match.hole_notes_json || match.hole_notes_json === "{}") && sc.hole_notes_json && sc.hole_notes_json !== "{}") { match.hole_notes_json = sc.hole_notes_json; didChange = true; }
-        if (didChange) {
-          merged++;
-          updatedNames.push(match.name);
-        }
-      });
-      if (added || merged) {
+      },
+      enabled: () => Boolean(state.auth && state.auth.token && navigator.onLine && state.snapshot) && _mShareCoursePinsOn(),
+      getCourses: () => ensureTable("disc_golf_courses").filter((c) => c && c.is_active !== 0),
+      saveCourse: (c, patch) => { Object.assign(c, patch); },
+      createCourse: (f) => { const arr = ensureTable("disc_golf_courses"); arr.push({ id: nextId(arr), ...f, is_active: 1 }); },
+      onChanged: () => {
         markDirty();
-        if (!silent) toast(`☁ Synced ${updatedNames.length} course${updatedNames.length === 1 ? "" : "s"} (${updatedNames.slice(0, 2).join(", ")})`);
-        if (state.tab === "dg_courses" || state.tab === "dg_rounds") render();
-      }
-      return { changed: Boolean(added || merged), added, merged };
-    } catch (err) {
-      if (err && (err.status === 403 || /disabled/i.test(String(err.message || "")))) {
-        _mAutoSyncCoursesDisabled = true;
-      }
-      return { changed: false, added: 0, merged: 0 };
-    }
+        if (state.tab === "dg_courses" || state.tab === "dg_rounds" || state.tab === "dg_live") safeBgRender();
+      },
+    });
+    return _mCourseSync;
   }
+  async function runMobileCourseSync(opts) {
+    const cs = mobileCourseSync();
+    if (!cs || _mCourseSyncBusy) return null;
+    _mCourseSyncBusy = true;
+    try { return await cs.run(opts || {}); } finally { _mCourseSyncBusy = false; }
+  }
+  function autoPushSharedCourse() {
+    const cs = mobileCourseSync();
+    if (cs) cs.schedule(1500);
+  }
+  async function autoPullSharedCourses({ force = false } = {}) {
+    return runMobileCourseSync({ force });
+  }
+  // Central hook: any local edit that changed a course's pins/tees (editor, round save, live round, import, collab) syncs.
+  let _mCourseSig = null;
+  function mobileCourseSyncNote() {
+    try {
+      const arr = (state.snapshot && state.snapshot.tables && state.snapshot.tables.disc_golf_courses) || [];
+      let h = 0;
+      const str = arr.map((c) => `${c.id}|${c.name}|${c.hole_pins_json && typeof c.hole_pins_json === "object" ? JSON.stringify(c.hole_pins_json) : (c.hole_pins_json || "")}`).join("~");
+      for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+      const sig = `${arr.length}:${h}`;
+      if (_mCourseSig !== null && sig !== _mCourseSig) autoPushSharedCourse();
+      _mCourseSig = sig;
+    } catch {}
+  }
+  setTimeout(() => { runMobileCourseSync({ force: true }).catch(() => {}); }, 9000);
+  setInterval(() => { runMobileCourseSync({ force: true }).catch(() => {}); }, 120000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") runMobileCourseSync({}).catch(() => {}); });
 
   function _dedupeDgCoursesList(rows) {
     const byKey = new Map();
@@ -16914,6 +16863,7 @@
           ${mRow("dg_auto_link_social", "🔗 Auto-Link Names to Social Accounts", "ON by default. Auto-matches imported & existing names (incl. scramble partners) to real accounts, or creates unclaimed placeholders an admin can link later.", getMobileSetting("dg_auto_link_social", "true") !== "false" && readPref("dg_auto_link_social", "1") !== "0")}
           ${mRow("social_auto_approve_matches", "⚡ Add rounds friends tag me on", "ON by default. Rounds you play with friends on your server are added to your Disc Golf rounds automatically. Turn off to approve each one yourself.", isDgOptOn("social_auto_approve_matches"))}
           ${mRow("social_auto_send_rounds", "🥏 Send my rounds to the friends on them", "ON by default. When you save or finish a round with friends who are on your server, it also goes to their rounds (scorecard and GPS shots).", isDgOptOn("social_auto_send_rounds"))}
+          ${mRow("share_course_pins", "📍 Share my course pins & tees with the group", "ON by default. Pins and tees you map (or move) on any course go to your server so everyone has the latest. New courses you add are shared too. Turn off to keep your course maps to yourself; nothing is deleted.", _mShareCoursePinsOn())}
         </div>
         <div class="m-card" data-fold="dgset-fix">
           <div class="m-card-title"><span>🔧 Maintenance</span></div>
@@ -29473,7 +29423,7 @@
     } catch {}
   }
 
-  // ---- v10.19.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.19.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

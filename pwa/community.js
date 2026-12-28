@@ -1876,7 +1876,241 @@
     return parts.join(" · ");
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // courseSync: Disc Golf course pins & tees stay in step with the server copy (desktop + mobile).
+  //  - the server copy is the latest; each device remembers the last server copy it saw ("base")
+  //  - push only what YOU changed since that base (new pins/tees, moved ones, edited par/dist/note)
+  //  - pull per item: if you have not changed it since the base, the server value wins
+  //  - with no base yet (new device) the server wins conflicts and local-only items are added
+  // ---------------------------------------------------------------------------------------------
+  const CS_BASE_PREFIX = "ll_course_base_";
+  const CS_JITTER_M = 3; // matches the server: smaller shifts are GPS noise, not a move
+
+  function csParse(raw) {
+    let o = raw;
+    if (typeof raw === "string") { try { o = JSON.parse(raw || "{}"); } catch { o = {}; } }
+    return o && typeof o === "object" ? o : {};
+  }
+  function csHasLL(o) { return !!o && typeof o === "object" && o.lat != null && o.lng != null && isFinite(Number(o.lat)) && isFinite(Number(o.lng)); }
+  function csMeters(a, b) {
+    const R = 6371000, rad = Math.PI / 180;
+    const dLat = (Number(b.lat) - Number(a.lat)) * rad, dLng = (Number(b.lng) - Number(a.lng)) * rad;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(Number(a.lat) * rad) * Math.cos(Number(b.lat) * rad) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  /** Canonical shape: { "<hole>": { tee_lat, tee_lng, tees:{Name:{lat,lng,note}}, active_tee, active, source, pins:{A:{lat,lng,par,dist,note,par_set}} } } */
+  function csCanon(raw) {
+    const obj = csParse(raw), out = {};
+    Object.keys(obj).forEach((hk) => {
+      const hv = obj[hk];
+      if (!hv || typeof hv !== "object") return;
+      const e = { ...hv }, pm = {};
+      ["pins", "positions"].forEach((k) => {
+        if (hv[k] && typeof hv[k] === "object") Object.keys(hv[k]).forEach((pk) => { if (hv[k][pk] && typeof hv[k][pk] === "object") pm[String(pk)] = { ...(pm[String(pk)] || {}), ...hv[k][pk] }; });
+      });
+      delete e.positions;
+      if (Object.keys(pm).length) e.pins = pm; else delete e.pins;
+      if (hv.tees && typeof hv.tees === "object") {
+        const tm = {};
+        Object.keys(hv.tees).forEach((tk) => { if (hv.tees[tk] && typeof hv.tees[tk] === "object") tm[String(tk)] = { ...hv.tees[tk] }; });
+        if (Object.keys(tm).length) e.tees = tm; else delete e.tees;
+      }
+      out[String(hk)] = e;
+    });
+    return out;
+  }
+  /** Flatten to addressable items: "h|pin|A", "h|tee|" (main tee), "h|tee|Name". */
+  function csItems(raw) {
+    const c = csCanon(raw), m = {};
+    Object.keys(c).forEach((hk) => {
+      const h = c[hk];
+      if (h.tee_lat != null && h.tee_lng != null) m[`${hk}|tee|`] = { lat: Number(h.tee_lat), lng: Number(h.tee_lng) };
+      Object.keys(h.tees || {}).forEach((tk) => { m[`${hk}|tee|${tk}`] = { ...h.tees[tk] }; });
+      Object.keys(h.pins || {}).forEach((pk) => { m[`${hk}|pin|${pk}`] = { ...h.pins[pk] }; });
+    });
+    return m;
+  }
+  function csSame(a, b) {
+    if (!a || !b) return false;
+    if (csHasLL(a) !== csHasLL(b)) return false;
+    if (csHasLL(a) && csMeters(a, b) > CS_JITTER_M) return false;
+    return ["par", "dist", "note"].every((f) => String(a[f] == null ? "" : a[f]) === String(b[f] == null ? "" : b[f]));
+  }
+  function csCount(raw) { return Object.values(csItems(raw)).filter(csHasLL).length; }
+
+  /** The items you changed compared with `base` (or, with no base, the ones the server lacks). Returns a pins object. */
+  function diffCourse(localRaw, baseRaw, serverRaw) {
+    const L = csItems(localRaw);
+    const ref = baseRaw ? csItems(baseRaw) : csItems(serverRaw || {});
+    const out = {};
+    Object.keys(L).forEach((k) => {
+      const it = L[k];
+      if (!csHasLL(it) && k.indexOf("|pin|") < 0) return;
+      const r = ref[k];
+      const changed = baseRaw ? !csSame(it, r) : !r || !csHasLL(r);
+      if (!changed) return;
+      const [hk, kind, key] = k.split("|");
+      const h = out[hk] || (out[hk] = {});
+      if (kind === "pin") { (h.pins || (h.pins = {}))[key] = it; }
+      else if (key === "") { h.tee_lat = it.lat; h.tee_lng = it.lng; }
+      else { (h.tees || (h.tees = {}))[key] = it; }
+    });
+    // active tee / pin selections are only filled in, never forced
+    const lc = csCanon(localRaw);
+    Object.keys(out).forEach((hk) => {
+      if (lc[hk] && lc[hk].active_tee) out[hk].active_tee = lc[hk].active_tee;
+      if (lc[hk] && lc[hk].active) out[hk].active = lc[hk].active;
+    });
+    return out;
+  }
+  /** Merge the server copy into the local pins. Returns { pins (object), changed (count) }. */
+  function applyServerCourse(localRaw, serverRaw, baseRaw) {
+    const local = csCanon(localRaw), server = csCanon(serverRaw);
+    const LI = csItems(local), SI = csItems(server), BI = baseRaw ? csItems(baseRaw) : null;
+    let changed = 0;
+    Object.keys(SI).forEach((k) => {
+      const s = SI[k], l = LI[k];
+      if (!csHasLL(s) && k.indexOf("|pin|") < 0) return;
+      let take = false;
+      if (!l) take = true;
+      else if (csSame(l, s)) take = false;
+      else if (!BI) take = true;                        // no base: the server wins
+      else take = csSame(l, BI[k]);                     // I did not touch it since the base: the server wins
+      if (!take) return;
+      const [hk, kind, key] = k.split("|");
+      const h = local[hk] || (local[hk] = {});
+      if (kind === "pin") { h.pins = h.pins || {}; h.pins[key] = { ...(h.pins[key] || {}), ...s }; }
+      else if (key === "") { h.tee_lat = s.lat; h.tee_lng = s.lng; }
+      else { h.tees = h.tees || {}; h.tees[key] = { ...(h.tees[key] || {}), ...s }; }
+      changed++;
+    });
+    // things that are only ever filled in
+    Object.keys(server).forEach((hk) => {
+      const s = server[hk], h = local[hk] || (local[hk] = {});
+      if (!h.active_tee && s.active_tee) { h.active_tee = s.active_tee; changed++; }
+      if (!h.active && s.active) { h.active = s.active; changed++; }
+      if (!h.source && s.source) h.source = s.source;
+    });
+    return { pins: local, changed };
+  }
+
+  function csKey(name, layout) { return `${String(name || "").trim().toLowerCase()}|${String(layout || "Main 18").trim().toLowerCase()}`; }
+  function readBase(key) {
+    try { const v = global.localStorage.getItem(CS_BASE_PREFIX + key); return v ? JSON.parse(v) : null; } catch { return null; }
+  }
+  function writeBase(key, pins) {
+    try { global.localStorage.setItem(CS_BASE_PREFIX + key, JSON.stringify(csCanon(pins))); } catch {}
+  }
+  function csNorm(nm) {
+    return String(nm || "").trim().toLowerCase().replace(/\b(disc\s*golf\s*course|disc\s*golf|dgc|course)\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+  }
+  const CS_META = ["pin_config", "hole_pars", "hole_distances", "hole_labels", "location", "notes"];
+
+  /**
+   * Make a sync runner. adapter = {
+   *   request(method, path, body) -> { ok, status, data },   // talks to /sync/v1/*
+   *   getCourses() -> [local course],                         // active local courses
+   *   saveCourse(local, patch) -> void|Promise,               // apply fields (incl. hole_pins_json string)
+   *   createCourse(fields) -> void|Promise,                   // a course that only the server had
+   *   enabled() -> boolean,                                   // the user's "share my pins & tees" switch
+   *   onChanged(n) }                                          // optional: something local changed
+   */
+  function createCourseSync(adapter) {
+    let running = false, again = false, timer = null, lastRun = 0, lastResult = null, off = false;
+    async function run(opts) {
+      const force = !!(opts && opts.force);
+      if (running) { again = true; return lastResult; }
+      if (!force && Date.now() - lastRun < 8000) return lastResult;
+      if (typeof adapter.enabled === "function" && !adapter.enabled()) return { skipped: "off" };
+      running = true; lastRun = Date.now();
+      const res = { pushed: 0, pulled: 0, created: 0, skipped: "" };
+      try {
+        const sr = await adapter.request("GET", "/sync/v1/community/courses");
+        if (!sr || !sr.ok || !sr.data || sr.data.enabled === false || sr.data.auto_sync_courses === false) {
+          res.skipped = "server-off"; lastResult = res; return res;
+        }
+        let shared = Array.isArray(sr.data.courses) ? sr.data.courses.slice() : [];
+        const locals = (await adapter.getCourses()) || [];
+        const used = new Set();
+        let changedLocal = 0;
+        for (const lc of locals) {
+          if (!lc || !lc.name) continue;
+          const lay = String(lc.layout || "Main 18").trim().toLowerCase(), nn = csNorm(lc.name);
+          let sc = shared.find((x) => !used.has(x.id) && String(x.name || "").trim().toLowerCase() === String(lc.name).trim().toLowerCase() && String(x.layout || "Main 18").trim().toLowerCase() === lay)
+            || shared.find((x) => !used.has(x.id) && csNorm(x.name) === nn && String(x.layout || "Main 18").trim().toLowerCase() === lay)
+            || shared.find((x) => !used.has(x.id) && csNorm(x.name) === nn && Number(x.holes_count || 18) === Number(lc.holes_count || 18));
+          if (sc) used.add(sc.id);
+          const key = sc ? csKey(sc.name, sc.layout) : csKey(lc.name, lc.layout);
+          const base = readBase(key);
+          const lp = csCanon(lc.hole_pins_json);
+          const delta = diffCourse(lp, base, sc ? sc.hole_pins : null);
+          const fillMeta = {};
+          if (!sc) CS_META.forEach((f) => { if (lc[f]) fillMeta[f] = lc[f]; });
+          else CS_META.forEach((f) => { if (lc[f] && !String(sc[f] || "").trim()) fillMeta[f] = lc[f]; });
+          const hasNew = Object.keys(delta).length > 0 || Object.keys(fillMeta).length > 0 || !sc;
+          if (hasNew) {
+            const body = {
+              name: String(lc.name).trim(), layout: String(lc.layout || "Main 18").trim(),
+              holes_count: Number(lc.holes_count || 18), course_par: Number(lc.course_par || 54),
+              distance_unit: String(lc.distance_unit || "ft"),
+              hole_notes_json: typeof lc.hole_notes_json === "string" ? lc.hole_notes_json : JSON.stringify(lc.hole_notes_json || {}),
+              ...fillMeta, hole_pins_json: delta, auto: true, delta: true,
+            };
+            if (sc && !fillMeta.hole_pars) body.hole_pars = sc.hole_pars || "";
+            const pr = await adapter.request("POST", "/sync/v1/community/courses", body);
+            if (pr && pr.status === 403) { res.skipped = "forbidden"; break; }
+            if (pr && pr.ok && pr.data && pr.data.course) {
+              if (pr.data.skipped) { res.skipped = "server-off"; break; }
+              res.pushed++;
+              sc = pr.data.course;
+              if (typeof sc.hole_pins === "undefined") sc.hole_pins = csParse(sc.hole_pins_json);
+              used.add(sc.id);
+              if (!shared.some((x) => x.id === sc.id)) shared.push(sc);
+            } else if (!sc) continue;
+          }
+          if (!sc) continue;
+          const sp = csParse(sc.hole_pins != null ? sc.hole_pins : sc.hole_pins_json);
+          const ap = applyServerCourse(lp, sp, base);
+          const patch = {};
+          if (ap.changed > 0) patch.hole_pins_json = JSON.stringify(ap.pins);
+          CS_META.forEach((f) => { if (!String(lc[f] || "").trim() && String(sc[f] || "").trim()) patch[f] = sc[f]; });
+          if ((!lc.hole_notes_json || lc.hole_notes_json === "{}") && sc.hole_notes_json && sc.hole_notes_json !== "{}") patch.hole_notes_json = sc.hole_notes_json;
+          if (Object.keys(patch).length) { await adapter.saveCourse(lc, patch); res.pulled++; changedLocal++; }
+          writeBase(key, sp);
+        }
+        // courses the server has that this device has never seen (a friend's new course, a preset someone mapped)
+        for (const sc of shared) {
+          if (!sc || !sc.name || used.has(sc.id)) continue;
+          await adapter.createCourse({
+            name: sc.name, layout: sc.layout || "Main 18", pin_config: sc.pin_config || "", holes_count: Number(sc.holes_count || 18),
+            course_par: Number(sc.course_par || 54), hole_pars: sc.hole_pars || "", hole_distances: sc.hole_distances || "",
+            hole_labels: sc.hole_labels || "", hole_notes_json: sc.hole_notes_json || "{}",
+            hole_pins_json: JSON.stringify(csCanon(sc.hole_pins != null ? sc.hole_pins : sc.hole_pins_json)),
+            distance_unit: sc.distance_unit || "ft", location: sc.location || "", notes: sc.notes || "",
+          });
+          writeBase(csKey(sc.name, sc.layout), sc.hole_pins != null ? sc.hole_pins : sc.hole_pins_json);
+          res.created++; changedLocal++;
+        }
+        if (changedLocal && typeof adapter.onChanged === "function") adapter.onChanged(changedLocal, res);
+      } catch (err) {
+        res.error = String((err && err.message) || err);
+      } finally {
+        running = false; lastResult = res;
+        if (again) { again = false; schedule(1500); }
+      }
+      return res;
+    }
+    function schedule(ms) {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { timer = null; run({ force: true }); }, ms == null ? 1500 : ms);
+    }
+    return { run, schedule, get lastResult() { return lastResult; } };
+  }
+
+  const courseSync = { diffCourse, applyServerCourse, readBase, writeBase, csKey, csCount, canon: csCanon, items: csItems, create: createCourseSync };
+
   global.LifeLedgerCommunity = {
+    courseSync,
     getLinks,
     autoShareRound,
     autoShareSummary,

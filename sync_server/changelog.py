@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.19.1",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.19.1 — Course pins and tees sync automatically + Mobile PWA v12.19.1",
+        "highlights": [
+            "Bundles Mobile PWA v12.19.1.",
+            "Pins and tees you map (or move) on any course sync to the server automatically; every member's copy stays current, including tee-only changes and brand-new courses",
+            "Server copy is the latest: moved pins/tees are applied, logged and shown in Admin Console > Social Admin > Course changes with Keep / Revert",
+            "New 'Share my course pins & tees with the group' switch (on by default; off pauses sharing, deletes nothing) and admin alert toggle",
+        ],
+    },
+    {
         "version": "10.19.0",
         "date": "2026-12-28",
         "channel": "release",
