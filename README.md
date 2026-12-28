@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.3.1`)
+# LifeLedger Sync Server (`v10.3.2`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.3.1` *(bundles Mobile PWA `v12.3.1` at `/m/`)*  
+**Current Version:** `v10.3.2` *(bundles Mobile PWA `v12.3.2` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.3.1` (Current)** — Tapping a weekday (or a toggle) while adding classes in the setup wizard keeps your scroll position, on desktop and mobile Bundles Mobile PWA `v12.3.1`.
+- **`v10.3.2` (Current)** — Clearing all data now also removes the 'recently merged' history (it keeps copies of merged transactions), and it is included in the finance lock group so locked records can't be merged around Bundles Mobile PWA `v12.3.2`.
+- **`v10.3.1`** — Tapping a weekday (or a toggle) while adding classes in the setup wizard keeps your scroll position, on desktop and mobile Bundles Mobile PWA `v12.3.1`.
 - **`v10.3.0`** — Trends can now chart disc golf score vs par, grade average and estimated net worth (each only appears when its module is on; turning a module off hides it and never deletes data); Plans Roadmap: when a plan is slightly or fully behind, it suggests roughly what monthly amount would reach the target date (simple math that ignores interest, so treat it as a guide); Workouts show your average effort for the last 7 and 30 days Bundles Mobile PWA `v12.3.0`.
 - **`v10.2.0`** — Mail errors now explain themselves: a rejected login, an app-password requirement, a wrong server name, a timeout, a secure-connection mismatch, a full mailbox, a bad recipient or a locked account each get a plain title, what it means and what to do (with provider-specific app-password steps for Gmail, iCloud, Outlook and Yahoo). The raw technical text stays available under Technical detail; Used for Test Connection, loading mail and sending, on desktop and mobile; Compose hides Cc and Bcc behind a + Add Cc / Bcc link unless they are already filled in; An empty inbox now says what to do next instead of a bare 'no messages matched'. Passwords are still never stored in plain text and the relay is unchanged Bundles Mobile PWA `v12.2.0`.
 - **`v10.1.0`** — Type a line like 'Dentist Tue 3pm' or 'Rent due 1/2' and press Add to create an appointment; understands today/tomorrow, weekday names, dates like 3/14 or Mar 14, 'in 2 weeks' and times like 3pm or 15:30. If it can't find a date it opens the full form with your text; A 'What shows here' panel (desktop) and sheet (mobile) puts the Integrations switches right in the calendar, so you can hide bills, school, workouts and more without leaving it. Hiding never deletes anything; A short color/icon legend explains what each kind of date is Bundles Mobile PWA `v12.1.0`.
