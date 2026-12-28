@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.4.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v10.4.0 — Mail: private draft autosave, send status, simpler Basic inbox + Mobile PWA v12.4.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.4.0.",
+            "Mail drafts are now saved encrypted with your Mail passphrase (never as readable text, never on the server). Reopen Compose to Restore or Discard; sending clears it. Fixes a leak where the generic form-draft feature stored compose text unencrypted in the browser, and removes any old copies",
+            "Compose shows Sending / Sent / Couldn't send with the plain-language reason right in the window",
+            "Basic and Simple mode keep the inbox clean: Compose, Unlock and search, with Clear RAM, Settings and technical counters moved to Advanced. Mobile hides its cache options the same way and gives a clearer empty-inbox message",
+        ],
+    },
+    {
         "version": "10.3.2",
         "date": "2026-12-27",
         "channel": "release",

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.3.2";
+  const PWA_VERSION = "12.4.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -20764,6 +20764,25 @@
 
   /* ---------------- Mobile Mail (Zero-Storage Stateless Relay + mailto Fallback) ---------------- */
 
+  // ---- Encrypted local mail draft ----
+  const MAIL_DRAFT_KEY_M = "ll_m_mail_draft_enc";
+  function mailDraftPurgeLegacyM() { try { localStorage.removeItem(M_DRAFT_PREFIX + "m-mc-form"); } catch (_) {} }
+  async function mailDraftSaveM(obj) {
+    try {
+      if (!MailCrypto || !MailCrypto.isUnlocked()) return false;
+      localStorage.setItem(MAIL_DRAFT_KEY_M, JSON.stringify(await MailCrypto.encryptSecret(JSON.stringify(obj))));
+      return true;
+    } catch (_) { return false; }
+  }
+  async function mailDraftLoadM() {
+    try {
+      const raw = localStorage.getItem(MAIL_DRAFT_KEY_M);
+      if (!MailCrypto || !MailCrypto.isUnlocked() || !raw) return null;
+      return JSON.parse(await MailCrypto.decryptSecret(JSON.parse(raw)));
+    } catch (_) { return null; }
+  }
+  function mailDraftClearM() { try { localStorage.removeItem(MAIL_DRAFT_KEY_M); } catch (_) {} }
+
   // Plain-language version of a raw mail error (static/mail_help.js). Falls back to the original text.
   function mailFriendlyM(raw, provider) {
     try { return window.LL_MAILHELP ? window.LL_MAILHELP.line(raw, provider) : String(raw || ""); } catch (_) { return String(raw || ""); }
@@ -21234,13 +21253,15 @@
     openSheet(`
       <h3>✉ ${prefill.in_reply_to ? "Reply" : "Compose Email"}</h3>
       <div id="m-mc-err" class="m-banner err hidden"></div>
-      <form id="m-mc-form" style="display:flex;flex-direction:column;gap:9px">
+      <form id="m-mc-form" data-no-draft="1" style="display:flex;flex-direction:column;gap:9px">
+        <div id="m-mc-draft-banner" class="m-banner warn" style="display:none;font-size:12px"></div>
         ${accs.length ? `<div class="m-field"><label>From</label><select class="m-select" name="acc_id">${accs.map((a) => `<option value="${esc(a.id)}" ${active && String(a.id) === String(active.id) ? "selected" : ""}>${esc(a.label)} (${esc(a.email_address)})</option>`).join("")}</select></div>` : ""}
         <div class="m-field"><label>To</label><input class="m-input" name="to" required value="${esc(prefill.to || "")}" placeholder="recipient@example.com" /></div>
         ${prefill.cc ? "" : `<a href="#" id="m-mc-show-cc" class="m-row-sub" style="text-decoration:underline;margin:-2px 0 2px">+ Add Cc</a>`}
         <div class="m-field" id="m-mc-cc-wrap" ${prefill.cc ? "" : 'style="display:none"'}><label>Cc (optional)</label><input class="m-input" name="cc" value="${esc(prefill.cc || "")}" placeholder="cc@example.com" /></div>
         <div class="m-field"><label>Subject</label><input class="m-input" name="subject" value="${esc(prefill.subject || "")}" placeholder="Subject" /></div>
         <div class="m-field"><label>Message</label><textarea class="m-textarea" name="body" rows="6" placeholder="Write your message…">${esc(prefill.body || "")}</textarea></div>
+        <div id="m-mc-status" class="m-row-sub" role="status" style="min-height:16px"></div>
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="m-mc-mailto">Open in Mail App</button>
           <button type="submit" class="m-btn primary" id="m-mc-send" ${relayOn && accs.length ? "" : "disabled"}>${relayOn ? "Send Email" : "Relay Off"}</button>
@@ -21255,6 +21276,33 @@
       const body = encodeURIComponent(f.body.value);
       window.location.href = `mailto:${to}?subject=${subj}&body=${body}`;
     };
+    // Encrypted local draft (never plaintext on disk, never the server). Only saved while Mail is unlocked with a passphrase.
+    mailDraftPurgeLegacyM();
+    const _mcf = document.getElementById("m-mc-form");
+    let _mcTimerM = null;
+    if (!(prefill.to || prefill.subject || prefill.body || prefill.cc)) {
+      mailDraftLoadM().then((d) => {
+        const bn = document.getElementById("m-mc-draft-banner");
+        if (!d || !bn) return;
+        bn.style.display = "";
+        bn.innerHTML = `📝 Unsent draft${d.subject ? ` “${esc(String(d.subject).slice(0, 40))}”` : ""}. <a href="#" id="m-mc-draft-restore" style="text-decoration:underline">Restore</a> · <a href="#" id="m-mc-draft-discard" style="text-decoration:underline">Discard</a>`;
+        document.getElementById("m-mc-draft-restore").onclick = (ev) => {
+          ev.preventDefault();
+          ["to", "cc", "subject", "body"].forEach((k) => { if (_mcf[k] && d[k] != null) _mcf[k].value = d[k]; });
+          if (d.cc) { const w = document.getElementById("m-mc-cc-wrap"); if (w) w.style.display = ""; const l = document.getElementById("m-mc-show-cc"); if (l) l.style.display = "none"; }
+          bn.style.display = "none";
+        };
+        document.getElementById("m-mc-draft-discard").onclick = (ev) => { ev.preventDefault(); mailDraftClearM(); bn.style.display = "none"; };
+      });
+    }
+    _mcf.addEventListener("input", () => {
+      clearTimeout(_mcTimerM);
+      _mcTimerM = setTimeout(() => {
+        if (!document.getElementById("m-mc-form")) return;
+        if (!(_mcf.to.value || _mcf.subject.value || _mcf.body.value)) return;
+        mailDraftSaveM({ to: _mcf.to.value, cc: _mcf.cc ? _mcf.cc.value : "", subject: _mcf.subject.value, body: _mcf.body.value });
+      }, 1500);
+    });
     const mcShowCc = document.getElementById("m-mc-show-cc");
     if (mcShowCc) mcShowCc.onclick = (ev) => { ev.preventDefault(); const w = document.getElementById("m-mc-cc-wrap"); if (w) w.style.display = ""; mcShowCc.style.display = "none"; };
     document.getElementById("m-mc-form").onsubmit = async (e) => {
@@ -21263,6 +21311,8 @@
       const btn = document.getElementById("m-mc-send");
       errEl.classList.add("hidden");
       btn.disabled = true; btn.textContent = "Sending…";
+      const stM = document.getElementById("m-mc-status"); if (stM) stM.textContent = "Sending…";
+      clearTimeout(_mcTimerM);
       try {
         const fd = new FormData(e.target);
         const acc = tbl("email_accounts").find((x) => String(x.id) === String(fd.get("acc_id"))) || active;
@@ -21286,10 +21336,12 @@
             in_reply_to: prefill.in_reply_to || "",
           }),
         });
+        mailDraftClearM();
         closeSheet();
         toast(res.message || "Email sent ✓");
       } catch (err) {
         errEl.textContent = mailFriendlyM(err.message || "Send failed.");
+        if (stM) stM.textContent = "Couldn't send. Your draft is still here.";
         errEl.classList.remove("hidden");
         btn.disabled = false; btn.textContent = "Send Email";
       }
@@ -21451,7 +21503,8 @@
             ${active ? `<button type="button" class="m-chip" id="btn-m-mail-edit-acc">✎ Edit</button>` : ""}
           </div>
         ` : `<div class="m-muted" style="font-size:12.5px">No mail accounts added yet. Add one here or sync your Desktop mail accounts via E2EE!</div>`}
-        <details class="m-details-card">
+        ${["advanced", "analyst"].includes(readPref("mode", "basic")) ? "" : `<div class="m-row-sub" style="margin:4px 0">More mail options (images, local cache) are in Advanced mode.</div>`}
+        <details class="m-details-card" ${["advanced", "analyst"].includes(readPref("mode", "basic")) ? "" : 'style="display:none"'}>
           <summary><span>⚙ Mail Options (Cache &amp; Images)</span><span class="m-pill neutral">▾</span></summary>
           <div class="m-details-body">
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="mail_auto_images" ${autoImgs ? "checked" : ""} /><span><strong>Auto-load remote images</strong> in HTML mail (makes emails look right; senders may detect opens)</span></label>
@@ -21501,7 +21554,7 @@
                 </div>
                 <div class="m-mail-subj">${esc(m.subject || "(No subject)")}</div>
               </span>
-            </button>`).join("") : `<div class="m-muted" style="padding:18px;text-align:center;font-size:12.5px">${state.mailBusy ? "Loading messages…" : "Tap ↻ to fetch messages from this folder."}</div>`}
+            </button>`).join("") : `<div class="m-muted" style="padding:18px;text-align:center;font-size:12.5px">${state.mailBusy ? "Loading messages…" : (state.mailSearch || state.mailUnreadOnly ? "Nothing matches that. Clear the search or turn off Unread." : "No messages here yet. Tap ↻ to fetch them. If it stays empty, open ✎ Edit on your account and check the connection.")}</div>`}
         </div>
       ` : ""}
     `;
@@ -29101,7 +29154,7 @@
     } catch {}
   }
 
-  // ---- v10.3.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.4.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
