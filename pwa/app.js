@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.12.0";
+  const PWA_VERSION = "12.13.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -21013,19 +21013,63 @@
     }
     return false;
   }
-  function prepareEmailHtml(rawHtml, allowRemote) {
+  // Reader text size (percent), kept on this phone only.
+  function getMailZoomM() {
+    const z = parseInt(readPref("mail_reader_zoom", "100"), 10);
+    return Math.max(80, Math.min(180, Number.isFinite(z) ? z : 100));
+  }
+  // "Jane Doe" <jane@x.com>  ->  Jane Doe (falls back to the address, then "Unknown")
+  function mailSenderNameM(from) {
+    const s = String(from || "").trim();
+    if (!s) return "Unknown";
+    const m = s.match(/^\s*"?([^"<]*?)"?\s*<([^>]*)>\s*$/);
+    const name = m ? m[1].trim() : "";
+    if (name) return name;
+    return ((m ? m[2] : s.replace(/[<>]/g, "")).trim()) || "Unknown";
+  }
+  function mailSenderAddrM(from) {
+    const s = String(from || "");
+    const m = s.match(/<([^>]+)>/);
+    if (m) return m[1].trim();
+    return s.includes("@") ? s.trim() : "";
+  }
+  // Short, phone-friendly date for list rows: time today, Yesterday, "Dec 3", or "3/4/25".
+  function mailShortDateM(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    const t = Date.parse(s);
+    if (!Number.isFinite(t)) return s.slice(0, 16);
+    const d = new Date(t), now = new Date();
+    const dayStart = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diffDays = Math.round((dayStart(now) - dayStart(d)) / 86400000);
+    if (diffDays === 0) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    if (diffDays === 1) return "Yesterday";
+    if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString([], { month: "short", day: "numeric" });
+    return d.toLocaleDateString([], { year: "2-digit", month: "numeric", day: "numeric" });
+  }
+  // Builds a complete, phone-fitting email document: CSP + viewport + responsive base CSS injected into the
+  // sender's own <head> (or wrapped around a fragment). Remote images stay blocked unless allowRemote.
+  function prepareEmailHtml(rawHtml, allowRemote, zoomPct) {
     const src = String(rawHtml || "");
     if (!src) return { html: "", blockedCount: 0 };
-    const csp = allowRemote
-      ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:; font-src https: http: data:;">`
-      : `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">`;
-    if (allowRemote) return { html: csp + src, blockedCount: 0 };
+    const z = Math.max(80, Math.min(180, Number(zoomPct) || 100));
+    const media = allowRemote ? "img-src https: http: data:; font-src https: http: data:;" : "img-src data:; font-src data:;";
+    const meta = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; ${media}"><base target="_blank">`;
+    const css = `<style>html{${z !== 100 ? `zoom:${z}%;` : ""}-webkit-text-size-adjust:100%;text-size-adjust:100%}body{margin:12px!important;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:16px;line-height:1.5;overflow-wrap:anywhere;word-break:break-word;max-width:100%!important;min-width:0!important}img{max-width:100%!important;height:auto!important}table,td,th{width:auto!important;min-width:0!important}table,td,th,div,center,section,article,p,h1,h2,h3{max-width:100%!important;box-sizing:border-box}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{overflow-wrap:anywhere}</style>`;
+    let body = src;
     let blockedCount = 0;
-    const safe = src.replace(/(<img\b[^>]*?)\bsrc\s*=\s*(["'])\s*https?:\/\/[^"']*\2/gi, (_, pre) => {
-      blockedCount += 1;
-      return `${pre}data-blocked-img="1" alt="[Image blocked]"`;
-    });
-    return { html: csp + safe, blockedCount };
+    if (!allowRemote) {
+      body = src.replace(/(<img\b[^>]*?)\bsrc\s*=\s*(["'])\s*https?:\/\/[^"']*\2/gi, (_, pre) => {
+        blockedCount += 1;
+        return `${pre}data-blocked-img="1" alt="[Image blocked]"`;
+      });
+    }
+    const inject = meta + css;
+    let doc;
+    if (/<head[^>]*>/i.test(body)) doc = body.replace(/<head[^>]*>/i, (h) => h + inject);
+    else if (/<html[^>]*>/i.test(body)) doc = body.replace(/<html[^>]*>/i, (h) => `${h}<head>${inject}</head>`);
+    else doc = `<!doctype html><html><head>${inject}<style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#111827;background:#fff}a{color:#2563eb}</style></head><body>${body}</body></html>`;
+    return { html: doc, blockedCount };
   }
 
   function lockMailSession() {
@@ -21388,25 +21432,33 @@
     const accs = tbl("email_accounts").filter((a) => a.is_enabled !== 0 && a.is_enabled !== false);
     const active = getActiveMailAccount();
     const relayOn = Boolean(state.mailProxyInfo && state.mailProxyInfo.enabled);
+    const fromRow = accs.length > 1
+      ? `<div class="m-mail-fld"><label for="m-mc-from">From</label><select class="m-mail-fld-in" id="m-mc-from" name="acc_id">${accs.map((a) => `<option value="${esc(a.id)}" ${active && String(a.id) === String(active.id) ? "selected" : ""}>${esc(a.label || a.email_address)} (${esc(a.email_address)})</option>`).join("")}</select></div>`
+      : (accs.length ? `<input type="hidden" name="acc_id" value="${esc(accs[0].id)}" />` : "");
     openSheet(`
-      <h3>✉ ${prefill.in_reply_to ? "Reply" : "Compose Email"}</h3>
-      <div id="m-mc-err" class="m-banner err hidden"></div>
-      <form id="m-mc-form" data-no-draft="1" style="display:flex;flex-direction:column;gap:9px">
-        <div id="m-mc-draft-banner" class="m-banner warn" style="display:none;font-size:12px"></div>
-        ${accs.length ? `<div class="m-field"><label>From</label><select class="m-select" name="acc_id">${accs.map((a) => `<option value="${esc(a.id)}" ${active && String(a.id) === String(active.id) ? "selected" : ""}>${esc(a.label)} (${esc(a.email_address)})</option>`).join("")}</select></div>` : ""}
-        <div class="m-field"><label>To</label><input class="m-input" name="to" required value="${esc(prefill.to || "")}" placeholder="recipient@example.com" /></div>
-        ${prefill.cc ? "" : `<a href="#" id="m-mc-show-cc" class="m-row-sub" style="text-decoration:underline;margin:-2px 0 2px">+ Add Cc</a>`}
-        <div class="m-field" id="m-mc-cc-wrap" ${prefill.cc ? "" : 'style="display:none"'}><label>Cc (optional)</label><input class="m-input" name="cc" value="${esc(prefill.cc || "")}" placeholder="cc@example.com" /></div>
-        <div class="m-field"><label>Subject</label><input class="m-input" name="subject" value="${esc(prefill.subject || "")}" placeholder="Subject" /></div>
-        <div class="m-field"><label>Message</label><textarea class="m-textarea" name="body" rows="6" placeholder="Write your message…">${esc(prefill.body || "")}</textarea></div>
-        <div id="m-mc-status" class="m-row-sub" role="status" style="min-height:16px"></div>
-        <div class="m-btn-row">
-          <button type="button" class="m-btn" id="m-mc-mailto">Open in Mail App</button>
-          <button type="submit" class="m-btn primary" id="m-mc-send" ${relayOn && accs.length ? "" : "disabled"}>${relayOn ? "Send Email" : "Relay Off"}</button>
+      <form id="m-mc-form" data-no-draft="1" class="m-mail-compose">
+        <div class="m-mail-rd-top">
+          <button type="button" class="m-btn sm" id="m-mc-cancel">Cancel</button>
+          <strong class="m-mail-fs-title">${prefill.in_reply_to ? "Reply" : "New email"}</strong>
+          <button type="submit" class="m-btn primary sm" id="m-mc-send" ${relayOn && accs.length ? "" : "disabled"}>${relayOn ? "Send" : "Relay off"}</button>
         </div>
-        ${!relayOn ? `<div class="m-muted" style="font-size:11px">Server Mail Relay is OFF — enable <strong>Mobile Mail Relay Control</strong> in your Server Admin Console (<code>/</code>). Tap <strong>Open in Mail App</strong> to send immediately via iPhone Mail.</div>` : ""}
+        <div id="m-mc-err" class="m-banner err hidden"></div>
+        <div id="m-mc-draft-banner" class="m-banner warn" style="display:none;font-size:12px"></div>
+        ${fromRow}
+        <div class="m-mail-fld"><label for="m-mc-to">To</label><input class="m-mail-fld-in" id="m-mc-to" name="to" required inputmode="email" autocapitalize="none" autocomplete="email" value="${esc(prefill.to || "")}" placeholder="recipient@example.com" />${prefill.cc ? "" : `<a href="#" id="m-mc-show-cc" class="m-mail-cc-link">Cc</a>`}</div>
+        <div class="m-mail-fld" id="m-mc-cc-wrap" ${prefill.cc ? "" : 'style="display:none"'}><label for="m-mc-cc">Cc</label><input class="m-mail-fld-in" id="m-mc-cc" name="cc" inputmode="email" autocapitalize="none" value="${esc(prefill.cc || "")}" placeholder="cc@example.com" /></div>
+        <div class="m-mail-fld"><label for="m-mc-subj">Subject</label><input class="m-mail-fld-in" id="m-mc-subj" name="subject" value="${esc(prefill.subject || "")}" placeholder="Subject" /></div>
+        <textarea class="m-mail-compose-body" name="body" aria-label="Message" placeholder="Write your message…">${esc(prefill.body || "")}</textarea>
+        <div id="m-mc-status" class="m-row-sub" role="status" style="min-height:16px"></div>
+        <div class="m-mail-compose-foot">
+          <button type="button" class="m-btn sm" id="m-mc-mailto">Open in Mail app</button>
+          ${!relayOn ? `<div class="m-muted" style="font-size:11px;margin-top:6px">Sending from here needs the Mobile Mail Relay turned on in your Server Admin Console. Until then, tap <strong>Open in Mail app</strong> to send with your phone's Mail app.</div>` : ""}
+        </div>
       </form>
-    `);
+    `, { skipAutoMode: true });
+    const mcSheet = document.querySelector("#m-modal-host .m-sheet");
+    if (mcSheet) mcSheet.classList.add("m-sheet-fullscreen", "m-mail-fs");
+    document.getElementById("m-mc-cancel").onclick = closeSheet;
     document.getElementById("m-mc-mailto").onclick = () => {
       const f = document.getElementById("m-mc-form");
       const to = encodeURIComponent(f.to.value.trim());
@@ -21457,7 +21509,7 @@
         if (!isMobileMailUnlocked()) {
           const ok = await tryAutoUnlockMobileMail();
           if (!ok) {
-            btn.disabled = false; btn.textContent = "Send Email";
+            btn.disabled = false; btn.textContent = "Send";
             openMailUnlockSheet(() => openMailComposeSheet(prefill));
             return;
           }
@@ -21481,7 +21533,7 @@
         errEl.textContent = mailFriendlyM(err.message || "Send failed.");
         if (stM) stM.textContent = "Couldn't send. Your draft is still here.";
         errEl.classList.remove("hidden");
-        btn.disabled = false; btn.textContent = "Send Email";
+        btn.disabled = false; btn.textContent = "Send";
       }
     };
   }
@@ -21532,30 +21584,45 @@
       let viewHtml = Boolean(msg.html);
       let allowRemoteImgs = isMailAutoImagesEnabled();
       const renderMsgSheet = () => {
-        const prepared = prepareEmailHtml(msg.html || "", allowRemoteImgs);
+        const zoom = getMailZoomM();
+        const prepared = prepareEmailHtml(msg.html || "", allowRemoteImgs, zoom);
+        const fromName = mailSenderNameM(msg.from);
+        const fromAddr = mailSenderAddrM(msg.from);
+        const atts = msg.attachments && msg.attachments.length ? msg.attachments.map((at) => esc(at.filename)).join(", ") : "";
         openSheet(`
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
-            <h3 style="margin:0;font-size:15.5px;line-height:1.3">${esc(msg.subject || "(No subject)")}</h3>
-            ${msg.html ? `<button type="button" class="m-pill neutral" style="border:none;cursor:pointer;flex-shrink:0" id="m-mr-tog">${viewHtml ? "Text" : "HTML"}</button>` : ""}
-          </div>
-          <div class="m-muted" style="font-size:11.5px;line-height:1.4">
-            <strong>From:</strong> ${esc(msg.from || "")}${fromCache ? ` • <span class="m-pill neutral" style="font-size:9.5px">Cached</span>` : ""}<br/>
-            <strong>Date:</strong> ${esc(msg.date || "")}
-            ${msg.attachments && msg.attachments.length ? `<br/><strong>Attachments:</strong> ${msg.attachments.map((at) => esc(at.filename)).join(", ")}` : ""}
-          </div>
-          ${viewHtml && msg.html && prepared.blockedCount > 0 ? `<button type="button" class="m-btn sm" id="m-mr-load-imgs" style="width:100%">🖼 Load ${prepared.blockedCount} Remote Image${prepared.blockedCount === 1 ? "" : "s"}</button>` : ""}
-          ${viewHtml && msg.html
-            ? `<iframe class="m-mail-frame" sandbox="" srcdoc="${esc(prepared.html)}" title="Email body"></iframe>`
-            : `<div class="m-mail-plain">${esc(msg.text || "(Empty message)")}</div>`}
-          <div class="m-btn-row">
-            <button type="button" class="m-btn primary sm" id="m-mr-reply">↩ Reply</button>
-            <button type="button" class="m-btn sm" id="m-mr-read">${msg.seen ? "Mark Unread" : "Mark Read"}</button>
-          </div>
-          <div class="m-btn-row">
-            <button type="button" class="m-btn sm" id="m-mr-star">${msg.flagged ? "☆ Unstar" : "★ Star"}</button>
-            <button type="button" class="m-btn danger sm" id="m-mr-del">🗑 Delete</button>
+          <div class="m-mail-reader">
+            <div class="m-mail-rd-top">
+              <button type="button" class="m-btn sm" id="m-mr-close">‹ Back</button>
+              <span class="m-mail-rd-spacer"></span>
+              ${msg.html ? `<button type="button" class="m-btn sm" id="m-mr-tog">${viewHtml ? "Text" : "HTML"}</button>` : ""}
+              <button type="button" class="m-mail-ib" id="m-mr-reply" aria-label="Reply" title="Reply">↩</button>
+              <button type="button" class="m-mail-ib" id="m-mr-star" aria-label="${msg.flagged ? "Unstar" : "Star"}" title="${msg.flagged ? "Unstar" : "Star"}">${msg.flagged ? "★" : "☆"}</button>
+              <button type="button" class="m-mail-ib" id="m-mr-del" aria-label="Delete" title="Delete">🗑</button>
+            </div>
+            <div class="m-mail-rd-meta">
+              <div class="m-mail-rd-subj">${esc(msg.subject || "(No subject)")}</div>
+              <div class="m-mail-rd-from"><strong>${esc(fromName)}</strong>${fromAddr && fromAddr !== fromName ? ` <span>${esc(fromAddr)}</span>` : ""}${fromCache ? ` <span class="m-pill neutral" style="font-size:9.5px">Cached</span>` : ""}</div>
+              <div class="m-mail-rd-date">${esc(msg.date || "")}${atts ? ` • 📎 ${atts}` : ""}</div>
+            </div>
+            ${viewHtml && msg.html && prepared.blockedCount > 0 ? `<button type="button" class="m-btn sm" id="m-mr-load-imgs">🖼 Load ${prepared.blockedCount} remote image${prepared.blockedCount === 1 ? "" : "s"}</button>` : ""}
+            ${viewHtml && msg.html
+              ? `<iframe class="m-mail-frame" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" srcdoc="${esc(prepared.html)}" title="Email body"></iframe>`
+              : `<div class="m-mail-plain" style="font-size:${Math.round(16 * zoom / 100)}px">${esc(msg.text || "(Empty message)")}</div>`}
+            <div class="m-mail-rd-bot">
+              <button type="button" class="m-btn sm" id="m-mr-read">${msg.seen ? "Mark unread" : "Mark read"}</button>
+              <span class="m-mail-rd-spacer"></span>
+              <span class="m-muted" style="font-size:11px">Text size</span>
+              <button type="button" class="m-mail-ib" id="m-mr-zoom-out" aria-label="Smaller text">A−</button>
+              <button type="button" class="m-mail-ib" id="m-mr-zoom-in" aria-label="Larger text">A+</button>
+            </div>
           </div>
         `);
+        const sheetEl = document.querySelector("#m-modal-host .m-sheet");
+        if (sheetEl) sheetEl.classList.add("m-sheet-fullscreen", "m-mail-fs");
+        document.getElementById("m-mr-close").onclick = closeSheet;
+        const setZoom = (z) => { savePref("mail_reader_zoom", Math.max(80, Math.min(180, z))); renderMsgSheet(); };
+        document.getElementById("m-mr-zoom-out").onclick = () => setZoom(zoom - 10);
+        document.getElementById("m-mr-zoom-in").onclick = () => setZoom(zoom + 10);
         const tog = document.getElementById("m-mr-tog");
         if (tog) tog.onclick = () => { viewHtml = !viewHtml; renderMsgSheet(); };
         const liBtn = document.getElementById("m-mr-load-imgs");
@@ -21620,37 +21687,36 @@
     const cacheStats = countLocalCachedMail();
     const folders = state.mailFolders && state.mailFolders.length ? state.mailFolders : [{ name: "INBOX" }];
     const msgs = state.mailMessages || [];
+    const advMode = ["advanced", "analyst"].includes(readPref("mode", "basic"));
     return `
-      <details class="m-notice-details">
-        <summary><span>✉ Zero-Storage Mail Relay Notice</span><span>▾</span></summary>
+      ${relayOn ? "" : `<details class="m-notice-details">
+        <summary><span>✉ How phone mail works</span><span>▾</span></summary>
         Mobile browsers can't open raw IMAP/SMTP sockets directly. Toggle <strong>Mobile Mail Relay</strong> in your Server Admin Dashboard (or set <code>MAIL_PROXY_ENABLED=1</code> in <code>.env</code>). Requests run over TLS-only ports (SSRF-protected) with zero disk storage or logging on the server.
-      </details>
-      <div class="m-card">
-        <div class="m-card-title">
-          <span>✉ Mail</span>
-          <span class="m-pill ${relayOn ? "green" : "amber"}">${state.mailProxyInfo === null ? "Checking…" : relayOn ? "Relay Ready" : "Relay Off"}</span>
-        </div>
-        <div class="m-btn-row">
-          <button type="button" class="m-btn primary sm" id="btn-m-mail-compose">✎ Compose</button>
-          <button type="button" class="m-btn sm" id="btn-m-mail-add-acc">＋ Account</button>
-          ${unlocked ? `<button type="button" class="m-btn sm" id="btn-m-mail-lock">🔒 Lock</button>` : ""}
-        </div>
-        ${accs.length ? `
-          <div class="m-mail-acc-bar">
+      </details>`}
+      <div class="m-card m-mail-head">
+        <div class="m-mail-head-row">
+          ${accs.length ? `<div class="m-mail-acc-bar">
             ${accs.map((a) => `<button type="button" class="m-chip ${active && String(a.id) === String(active.id) ? "active" : ""}" data-m-mail-acc="${esc(a.id)}">${esc(a.label || a.email_address)}</button>`).join("")}
-            ${active ? `<button type="button" class="m-chip" id="btn-m-mail-edit-acc">✎ Edit</button>` : ""}
-          </div>
-        ` : `<div class="m-muted" style="font-size:12.5px">No mail accounts added yet. Add one here or sync your Desktop mail accounts via E2EE!</div>`}
-        ${["advanced", "analyst"].includes(readPref("mode", "basic")) ? "" : `<div class="m-row-sub" style="margin:4px 0">More mail options (images, local cache) are in Advanced mode.</div>`}
-        <details class="m-details-card" ${["advanced", "analyst"].includes(readPref("mode", "basic")) ? "" : 'style="display:none"'}>
-          <summary><span>⚙ Mail Options (Cache &amp; Images)</span><span class="m-pill neutral">▾</span></summary>
+          </div>` : `<div class="m-muted" style="flex:1;font-size:12.5px">No mail accounts yet. Add one, or sync your desktop mail accounts.</div>`}
+          <button type="button" class="m-btn primary sm" id="btn-m-mail-compose">✎ Compose</button>
+        </div>
+        ${accs.length ? "" : `<button type="button" class="m-btn sm" id="btn-m-mail-add-acc">＋ Add account</button>`}
+        ${accs.length ? `<details class="m-details-card">
+          <summary><span>⚙ Account &amp; options</span><span class="m-pill ${relayOn ? "green" : "amber"}">${state.mailProxyInfo === null ? "Checking…" : relayOn ? "Relay ready" : "Relay off"}</span></summary>
           <div class="m-details-body">
-            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="mail_auto_images" ${autoImgs ? "checked" : ""} /><span><strong>Auto-load remote images</strong> in HTML mail (makes emails look right; senders may detect opens)</span></label>
-            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="mail_save_local" ${cacheOn ? "checked" : ""} /><span><strong>Save mail locally on this phone</strong> (instant loading to reduce delay, never uploaded to sync server; max 80 headers/folder &amp; 25 bodies)</span></label>
-            ${cacheOn ? `<div class="m-banner warn" style="font-size:11px;line-height:1.4">⚠ <strong>Local Storage Risks:</strong> Cached emails sit unencrypted in browser <code>localStorage</code> until cleared, use device storage, and may be evicted by Safari if not installed to Home Screen.</div>` : ""}
-            <button type="button" class="m-btn sm" id="btn-m-mail-clear-cache" style="width:100%">🗑 Clear Local Mail Cache (${cacheStats.listsCnt} hdr / ${cacheStats.bodyCnt} body)</button>
+            <div class="m-btn-row">
+              <button type="button" class="m-btn sm" id="btn-m-mail-add-acc">＋ Account</button>
+              ${active ? `<button type="button" class="m-btn sm" id="btn-m-mail-edit-acc">✎ Edit</button>` : ""}
+              ${unlocked ? `<button type="button" class="m-btn sm" id="btn-m-mail-lock">🔒 Lock</button>` : ""}
+            </div>
+            ${advMode ? `
+              <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="mail_auto_images" ${autoImgs ? "checked" : ""} /><span><strong>Auto-load remote images</strong> in HTML mail (makes emails look right; senders may detect opens)</span></label>
+              <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="mail_save_local" ${cacheOn ? "checked" : ""} /><span><strong>Save mail locally on this phone</strong> (instant loading to reduce delay, never uploaded to sync server; max 80 headers/folder &amp; 25 bodies)</span></label>
+              ${cacheOn ? `<div class="m-banner warn" style="font-size:11px;line-height:1.4">⚠ <strong>Local Storage Risks:</strong> Cached emails sit unencrypted in browser <code>localStorage</code> until cleared, use device storage, and may be evicted by Safari if not installed to Home Screen.</div>` : ""}
+              <button type="button" class="m-btn sm" id="btn-m-mail-clear-cache" style="width:100%">🗑 Clear Local Mail Cache (${cacheStats.listsCnt} hdr / ${cacheStats.bodyCnt} body)</button>
+            ` : `<div class="m-row-sub">More mail options (images, local cache) are in Advanced mode.</div>`}
           </div>
-        </details>
+        </details>` : ""}
       </div>
       ${!relayOn && state.mailProxyInfo !== null ? `
         <div class="m-card">
@@ -21666,19 +21732,19 @@
           <button type="button" class="m-btn primary" id="btn-m-mail-unlock">${allLinked ? "🔓 Open Linked Mail" : "🔓 Unlock Mail"}</button>
         </div>`;
       })() : accs.length ? `
-        <div class="m-card" style="padding:10px 12px;gap:8px">
+        <div class="m-card m-mail-bar">
           <div class="m-mail-toolbar">
-            <select class="m-select" id="sel-m-mail-folder" style="flex:1;min-height:38px">
+            <select class="m-select" id="sel-m-mail-folder" aria-label="Folder">
               ${folders.map((f) => `<option value="${esc(f.name)}" ${(state.mailFolder || "INBOX") === f.name ? "selected" : ""}>${esc(f.name)}</option>`).join("")}
             </select>
             <button type="button" class="m-btn sm ${state.mailUnreadOnly ? "primary" : ""}" id="btn-m-mail-unread">Unread</button>
-            <button type="button" class="m-btn sm" id="btn-m-mail-refresh">${state.mailBusy ? "…" : "↻"}</button>
+            <button type="button" class="m-btn sm" id="btn-m-mail-refresh" aria-label="Refresh">${state.mailBusy ? "…" : "↻"}</button>
           </div>
-          ${state.mailShowingCached ? `<div class="m-muted" style="font-size:11px">💾 Showing cached mail from this phone • Tap ↻ for live updates.</div>` : ""}
-          <form id="m-mail-search-form" style="display:flex;gap:6px">
-            <input class="m-input" type="search" id="inp-m-mail-search" value="${esc(state.mailSearch || "")}" placeholder="Search subject or sender…" style="min-height:38px" />
-            <button type="submit" class="m-btn sm">Go</button>
+          <form id="m-mail-search-form" class="m-mail-search">
+            <input class="m-input" type="search" id="inp-m-mail-search" value="${esc(state.mailSearch || "")}" placeholder="Search subject or sender…" />
+            <button type="submit" class="m-btn sm">Search</button>
           </form>
+          ${state.mailShowingCached ? `<div class="m-muted" style="font-size:11px">💾 Showing cached mail from this phone • Tap ↻ for live updates.</div>` : ""}
         </div>
         ${state.mailErr ? `<div class="m-banner err">${esc(state.mailErr)}</div>` : ""}
         <div class="m-card" style="padding:0;overflow:hidden">
@@ -21686,13 +21752,13 @@
             <button type="button" class="m-mail-row ${m.seen ? "" : "unread"}" data-m-mail-uid="${esc(m.uid)}">
               <span class="m-mail-dot"></span>
               <span class="m-mail-main">
-                <div class="m-mail-top">
-                  <span class="m-mail-from">${m.flagged ? "★ " : ""}${esc(m.from || "Unknown")}</span>
-                  <span class="m-mail-date">${esc((m.date || "").slice(0, 16))}</span>
-                </div>
-                <div class="m-mail-subj">${esc(m.subject || "(No subject)")}</div>
+                <span class="m-mail-top">
+                  <span class="m-mail-from">${m.flagged ? "★ " : ""}${esc(mailSenderNameM(m.from))}</span>
+                  <span class="m-mail-date">${esc(mailShortDateM(m.date))}</span>
+                </span>
+                <span class="m-mail-subj">${esc(m.subject || "(No subject)")}</span>
               </span>
-            </button>`).join("") : `<div class="m-muted" style="padding:18px;text-align:center;font-size:12.5px">${state.mailBusy ? "Loading messages…" : (state.mailSearch || state.mailUnreadOnly ? "Nothing matches that. Clear the search or turn off Unread." : "No messages here yet. Tap ↻ to fetch them. If it stays empty, open ✎ Edit on your account and check the connection.")}</div>`}
+            </button>`).join("") : `<div class="m-muted" style="padding:18px;text-align:center;font-size:13.5px">${state.mailBusy ? "Loading messages…" : (state.mailSearch || state.mailUnreadOnly ? "Nothing matches that. Clear the search or turn off Unread." : "No messages here yet. Tap ↻ to fetch them. If it stays empty, open ⚙ Account & options → Edit and check the connection.")}</div>`}
         </div>
       ` : ""}
     `;
@@ -29310,7 +29376,7 @@
     } catch {}
   }
 
-  // ---- v10.12.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.13.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

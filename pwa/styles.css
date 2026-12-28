@@ -2365,25 +2365,35 @@ html[data-app-layout="power_8"] .m-nav-btn { padding: 6px 2px; font-size: 9px; }
 .m-more-jump-bar::-webkit-scrollbar { display: none; }
 
 /* Mobile Mail Reader & Composer */
+.m-mail-head { padding: 10px 12px; gap: 8px; }
+.m-mail-head-row { display: flex; align-items: center; gap: 8px; }
+.m-mail-head-row .m-btn { flex-shrink: 0; }
 .m-mail-acc-bar {
   display: flex;
+  flex: 1;
+  min-width: 0;
   gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding-bottom: 2px;
 }
 .m-mail-acc-bar::-webkit-scrollbar { display: none; }
+.m-mail-acc-bar .m-chip { flex-shrink: 0; }
+.m-mail-bar { padding: 10px 12px; gap: 8px; }
 .m-mail-toolbar {
   display: flex;
   gap: 6px;
   align-items: center;
-  flex-wrap: wrap;
 }
+.m-mail-toolbar .m-select { flex: 1; min-width: 0; min-height: 42px; }
+.m-mail-search { display: flex; gap: 6px; }
+.m-mail-search .m-input { flex: 1; min-width: 0; min-height: 42px; }
 .m-mail-row {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 14px 16px;
+  min-height: 64px;
+  box-sizing: border-box;
   border: none;
   border-bottom: 1px solid var(--border-subtle);
   background: transparent;
@@ -2394,39 +2404,159 @@ html[data-app-layout="power_8"] .m-nav-btn { padding: 6px 2px; font-size: 9px; }
   font-family: inherit;
 }
 .m-mail-row:last-child { border-bottom: none; }
-.m-mail-row.unread .m-mail-subj { font-weight: 800; color: var(--text); }
+.m-mail-row:active { background: var(--surface-2); }
+.m-mail-row.unread .m-mail-subj { font-weight: 700; color: var(--text); }
+.m-mail-row.unread .m-mail-from { font-weight: 800; }
 .m-mail-dot {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  margin-top: 6px;
+  margin-top: 5px;
   flex-shrink: 0;
   background: transparent;
 }
 .m-mail-row.unread .m-mail-dot { background: var(--blue); }
-.m-mail-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.m-mail-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-.m-mail-from { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.m-mail-date { font-size: 10.5px; color: var(--text-muted); flex-shrink: 0; }
-.m-mail-subj { font-size: 13px; color: var(--text-sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-mail-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.m-mail-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.m-mail-from { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.m-mail-date { font-size: 12px; color: var(--text-muted); flex-shrink: 0; }
+.m-mail-subj {
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--text-sec);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* Full-screen mail reader + composer (reuses .m-sheet-fullscreen) */
+.m-mail-reader, .m-mail-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+}
+.m-mail-rd-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.m-mail-rd-spacer { flex: 1; }
+.m-mail-fs-title { flex: 1; text-align: center; font-size: 15px; }
+.m-mail-ib {
+  appearance: none;
+  min-width: 42px;
+  height: 42px;
+  padding: 0 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.m-mail-ib:active { transform: scale(0.94); }
+.m-mail-rd-meta { flex: 0 0 auto; display: flex; flex-direction: column; gap: 2px; }
+.m-mail-rd-subj {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.m-mail-rd-from { font-size: 14px; overflow-wrap: anywhere; }
+.m-mail-rd-from span { color: var(--text-muted); font-size: 12.5px; }
+.m-mail-rd-date { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.m-mail-rd-bot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
 .m-mail-frame {
+  flex: 1 1 auto;
   width: 100%;
-  min-height: 280px;
+  min-height: 0;
+  height: 100%;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   background: #ffffff;
 }
 .m-mail-plain {
+  flex: 1 1 auto;
+  min-height: 0;
   white-space: pre-wrap;
-  word-break: break-word;
-  font-size: 13px;
-  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.55;
   color: var(--text);
-  max-height: 45dvh;
   overflow-y: auto;
-  padding: 10px;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px;
   border-radius: 10px;
   background: var(--surface-2);
+}
+.m-mail-fld {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  min-height: 46px;
+}
+.m-mail-fld label { width: 56px; flex-shrink: 0; font-size: 13px; color: var(--text-muted); }
+.m-mail-fld-in {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 16px; /* prevents iOS zoom on focus */
+}
+.m-mail-cc-link { font-size: 13px; padding: 10px 6px; text-decoration: underline; color: var(--text-sec); flex-shrink: 0; }
+.m-mail-compose-body {
+  flex: 1 1 auto;
+  min-height: 140px;
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  padding: 10px 0;
+}
+.m-mail-compose-foot { flex: 0 0 auto; }
+/* Tablet/desktop width: keep the mail screens a comfortable centered column */
+@media (min-width: 700px) {
+  .m-sheet.m-sheet-fullscreen.m-mail-fs {
+    inset: 4dvh 0 !important;
+    width: 820px !important;
+    max-width: 100vw !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 auto !important;
+    border-radius: 20px !important;
+    border: 1px solid var(--border) !important;
+  }
 }
 
 /* Admin Server Updater Branch Chips */
@@ -2628,7 +2758,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v10.12.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v10.13.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -3476,7 +3606,7 @@ html[data-theme="light"] .m-hub-kpi {
   background: #ffffff;
 }
 
-/* ---- v10.12.0: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
+/* ---- v10.13.0: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
 html[data-card-style="elevated"] .m-card { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28); border-color: transparent; }
 html[data-card-style="tinted"] .m-card { background: color-mix(in srgb, var(--green) 7%, var(--surface)); }
 html[data-card-style="glass"] .m-card {
@@ -3544,7 +3674,7 @@ html[data-theme="mono_pro"][data-mode="light"] {
   --text: #0a0a0a; --text-muted: #6e6e6e; --green: #18181b; --green-soft: rgba(24,24,27,0.1);
 }
 
-/* ---- v10.12.0: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
+/* ---- v10.13.0: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
 .m-sim-exit-bar {
   position: fixed;
   top: calc(var(--safe-top) + 8px);

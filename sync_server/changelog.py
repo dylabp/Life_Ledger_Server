@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.13.0",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.13.0 — Mobile Mail: Phone-Friendly Reader, Inbox & Composer + Mobile PWA v12.13.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.13.0.",
+            "Emails open full screen and fit the phone width, with Text size A-/A+ controls",
+            "Cleaner inbox: bigger rows, sender names, short dates, compact toolbar, account options tucked away",
+            "Compose is full screen and always shows Subject and Message (they were hidden in Basic mode)",
+        ],
+    },
+    {
         "version": "10.12.0",
         "date": "2026-12-28",
         "channel": "release",
