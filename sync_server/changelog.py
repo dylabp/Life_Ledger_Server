@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.14.0",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.14.0 — Mobile Work & Gig: Full Desktop Parity + Mobile PWA v12.14.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.14.0.",
+            "See every Spark/gig entry with desktop stats, mileage deduction, $/hr and charts; tap to edit or delete",
+            "Shifts, Jobs & Paystubs and Time Off on the phone, saved in the desktop format",
+            "Fix: shifts added on the phone could stop desktop sync; Tax Center gig pay showed $0",
+            "Transactions: Show more, search in every mode, month groups",
+        ],
+    },
+    {
         "version": "10.13.0",
         "date": "2026-12-28",
         "channel": "release",

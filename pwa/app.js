@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.13.0";
+  const PWA_VERSION = "12.14.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -6800,6 +6800,7 @@
     });
   }
   function openMobileGigLogSheet(defaultPlatId = "") {
+    if (window.MobileWork && window.MobileWork.openGigSheet) { window.MobileWork.openGigSheet(mobileWorkCtx(), { platform: defaultPlatId }); return; }
     const all = getMobileGigPlatforms();
     const enabled = all.filter((p) => p.enabled);
     const list = enabled.length ? enabled : all.slice(0, 1);
@@ -11542,7 +11543,7 @@
     const q = (state.txSearch || "").trim().toLowerCase();
     const tf = state.txFilter || "all";
     const allTxs = [...tbl("transactions")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.id) - Number(a.id)));
-    const filteredTxs = allTxs.filter((t) => {
+    const matchedTxs = allTxs.filter((t) => {
       const ty = String(t.type || "").toLowerCase();
       const isIn = ["income", "deposit", "refund"].includes(ty);
       const isXfer = Number(t.is_transfer) === 1 || ty === "transfer";
@@ -11552,7 +11553,26 @@
       if (tf === "pending" && String(t.status || "").toLowerCase() !== "pending") return false;
       if (q && !`${t.merchant || ""} ${t.description || ""} ${t.category || ""} ${t.notes || ""}`.toLowerCase().includes(q)) return false;
       return true;
-    }).slice(0, adv ? 60 : 20);
+    });
+    const txLimit = state.txLimit || (adv ? 60 : 25);
+    const filteredTxs = matchedTxs.slice(0, txLimit);
+    const txMonthNet = {};
+    matchedTxs.forEach((t) => {
+      const mo = String(t.date || "").slice(0, 7);
+      const ty = String(t.type || "").toLowerCase();
+      if (!mo || Number(t.is_transfer) === 1 || ty === "transfer") return;
+      const amt = Math.abs(Number(t.amount || 0));
+      txMonthNet[mo] = (txMonthNet[mo] || 0) + (["income", "deposit", "refund"].includes(ty) ? amt : -amt);
+    });
+    let _txLastMo = "";
+    const txMonthHead = (t) => {
+      const mo = String(t.date || "").slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(mo) || mo === _txLastMo) return "";
+      _txLastMo = mo;
+      const lbl = new Date(Number(mo.slice(0, 4)), Number(mo.slice(5, 7)) - 1, 1).toLocaleString("en-US", { month: "long", year: "numeric" });
+      const net = txMonthNet[mo] || 0;
+      return `<div class="m-tx-month"><span>${lbl}</span><span class="${net >= 0 ? "m-pos" : "m-neg"}">${money(net, true)}</span></div>`;
+    };
     const groups = [
       ["Cash & Checking", net.accounts.filter((a) => CASH_TYPES.has(String(a.type || "").toLowerCase()))],
       ["Investments & Retirement", net.accounts.filter((a) => !CASH_TYPES.has(String(a.type || "").toLowerCase()) && !LIABILITY_TYPES.has(String(a.type || "").toLowerCase()))],
@@ -11613,18 +11633,20 @@
       `).join("")}
       <div class="m-card">
         <div class="m-card-title"><span>Recent Transactions</span><span style="display:flex;align-items:center;gap:6px"><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-m-match-transfers" title="Match internal transfers &amp; CC payments">⇄ Match</button><span class="m-pill neutral">${filteredTxs.length}</span></span></div>
-        ${adv ? `
+        ${adv || state.mode !== "basic" ? `
           <div class="m-chip-bar">
             ${[["all", "All"], ["out", "Expenses"], ["in", "Income"], ["transfer", "Transfers"], ["pending", "Pending"]].map(([k, lbl]) => `<button type="button" class="m-chip ${tf === k ? "active" : ""}" data-tx-filter="${k}">${lbl}</button>`).join("")}
           </div>
-          <input class="m-input" id="m-tx-search" placeholder="Search merchant, category, notes…" value="${esc(state.txSearch || "")}" style="min-height:36px;font-size:13px" />
         ` : ""}
+        <input class="m-input" id="m-tx-search" placeholder="Search merchant, category, notes…" value="${esc(state.txSearch || "")}" style="min-height:36px;font-size:13px;margin:2px 0 6px" />
         ${filteredTxs.length ? filteredTxs.map((t) => {
           const isIn = ["income", "deposit", "refund"].includes(String(t.type || "").toLowerCase());
           const isXfer = Number(t.is_transfer) === 1;
           const isPend = String(t.status || "").toLowerCase() === "pending";
-          return `<div class="m-row" data-m-tx-open="${t.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(t.merchant || t.description || "Transaction")}${isPend ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">Pending</span>` : ""}${isXfer ? ` <span class="m-pill neutral" style="font-size:9px;padding:1px 5px">⇄ Transfer</span>` : ""}${Number(t.manual_override) === 1 ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">🔒</span>` : ""}</div><div class="m-row-sub">${esc(t.date || "")} • ${esc(t.category || "Other")}${adv && t.notes ? ` • ${esc(t.notes)}` : ""}</div></div><strong class="m-num ${isIn ? "m-pos" : "m-neg"}" style="${isXfer ? "opacity:.68" : ""}">${isIn ? "+" : "-"}${money(t.amount)}</strong></div>`;
+          return txMonthHead(t) + `<div class="m-row" data-m-tx-open="${t.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(t.merchant || t.description || "Transaction")}${isPend ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">Pending</span>` : ""}${isXfer ? ` <span class="m-pill neutral" style="font-size:9px;padding:1px 5px">⇄ Transfer</span>` : ""}${Number(t.manual_override) === 1 ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">🔒</span>` : ""}</div><div class="m-row-sub">${esc(t.date || "")} • ${esc(t.category || "Other")}${adv && t.notes ? ` • ${esc(t.notes)}` : ""}</div></div><strong class="m-num ${isIn ? "m-pos" : "m-neg"}" style="${isXfer ? "opacity:.68" : ""}">${isIn ? "+" : "-"}${money(t.amount)}</strong></div>`;
         }).join("") : `<div class="m-muted" style="font-size:13px">No matching transactions. Tap + Transaction to log one!</div>`}
+        ${matchedTxs.length > filteredTxs.length ? `<div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:8px">Showing ${filteredTxs.length} of ${matchedTxs.length}</div>
+          <div style="display:flex;gap:8px"><button type="button" class="m-btn sm m-more-btn" id="btn-m-tx-more">Show more (+50)</button>${matchedTxs.length - filteredTxs.length > 200 ? `<button type="button" class="m-btn sm m-more-btn" id="btn-m-tx-all">Show all</button>` : ""}</div>` : (matchedTxs.length > 25 ? `<div class="m-muted" style="text-align:center;font-size:11.5px;margin-top:8px">All ${matchedTxs.length} shown</div>` : "")}
       </div>
     `;
   }
@@ -20856,13 +20878,13 @@
     const yr = new Date().getFullYear();
     const yrStr = String(yr);
     const paystubs = tbl("paystubs").filter((p) => String(p.pay_date || p.date || "").startsWith(yrStr));
-    const spark = tbl("spark_shifts").filter((s) => String(s.date || "").startsWith(yrStr));
+    const spark = tbl("spark_entries").filter((s) => String(s.week_end || s.week_start || "").startsWith(yrStr));
     const grossPay = paystubs.reduce((s, p) => s + Number(p.gross_pay || 0), 0);
     const fedTax = paystubs.reduce((s, p) => s + Number(p.federal_tax || 0), 0);
     const stateTax = paystubs.reduce((s, p) => s + Number(p.state_tax || 0), 0);
     const ficaTax = paystubs.reduce((s, p) => s + Number(p.social_security || 0) + Number(p.medicare || 0), 0);
     const netPay = paystubs.reduce((s, p) => s + Number(p.net_pay || 0), 0);
-    const gigGross = spark.reduce((s, r) => s + Number(r.earnings || r.total_pay || r.amount || 0), 0);
+    const gigGross = spark.reduce((s, r) => s + Number(r.base_pay || 0) + Number(r.tips || 0) + Number(r.incentives || 0), 0);
     const totWithheld = fedTax + stateTax + ficaTax;
     const effRate = grossPay > 0 ? ((totWithheld / grossPay) * 100).toFixed(1) : "0.0";
     openSheet(`
@@ -20873,7 +20895,7 @@
         <div class="m-row"><span class="m-sec">Federal / State / FICA Withheld</span><strong class="m-num m-neg">${money(totWithheld)}</strong></div>
         <div class="m-row"><span class="m-sec">Effective Withholding Rate</span><strong class="m-num">${effRate}%</strong></div>
         <div class="m-row"><span class="m-sec">W-2 Net Take-Home</span><strong class="m-num m-pos">${money(netPay)}</strong></div>
-        <div class="m-row"><span class="m-sec">Gig / Spark Gross (${spark.length} shift${spark.length === 1 ? "" : "s"})</span><strong class="m-num">${money(gigGross)}</strong></div>
+        <div class="m-row"><span class="m-sec">Gig / Spark Gross (${spark.length} entr${spark.length === 1 ? "y" : "ies"})</span><strong class="m-num">${money(gigGross)}</strong></div>
         <div class="m-row"><span class="m-sec">Est. 15–22% Set-Aside for Gig</span><strong class="m-num">${money(gigGross * 0.2)}</strong></div>
       </div>
       <button type="button" class="m-btn primary" id="m-tax-close">Done</button>
@@ -24339,6 +24361,7 @@
     if (state.screen === "app") {
       _migrateLegacyHealthImportTables();
       if (!state._carUpkeepChecked && state.snapshot) { state._carUpkeepChecked = true; try { if (migrateCarUpkeepOnce()) markDirty(); } catch (e) { console.warn("car upkeep migration", e); } }
+      if (!state._workShiftsChecked && state.snapshot) { state._workShiftsChecked = true; try { if (migrateLegacyWorkShifts()) markDirty(); } catch (e) { console.warn("work shift migration", e); } }
       ensureValidTab();
       document.documentElement.setAttribute("data-depth", state.mode || "basic");
       const t = state.tab;
@@ -24638,29 +24661,18 @@
     </div>`).join("") + `<div class="m-muted" style="text-align:center;font-size:11.5px;padding:2px 0 8px">Tap a day to open it in Calendar</div>`;
   }
 
-  function renderWorkTab() {
-    const shifts = tbl("work_shifts").slice().sort((a, b) => String(b.shift_date || b.date || "").localeCompare(String(a.shift_date || a.date || "")));
-    const spark = tbl("spark_entries").slice().sort((a, b) => String(b.week_start || "").localeCompare(String(a.week_start || "")));
-    const to = tbl("work_time_off");
-    return `
-      <div class="m-card">
-        <div class="m-card-title"><span>💼 Work Shifts (${shifts.length})</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-mw-add-shift">+ Shift</button></div>
-        ${shifts.slice(0, 8).map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.role || s.title || "Shift")}</div><div class="m-row-sub">${esc(s.shift_date || s.date || "")} • ${esc(s.hours || 0)}h</div></div><strong>${s.hourly_rate ? money(Number(s.hours || 0) * Number(s.hourly_rate)) : ""}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shifts logged yet.</div>`}
-      </div>
-      <div class="m-card">
-        <div class="m-card-title"><span>🚗 Gig Work (${spark.length})</span><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-mw-scan-spark">↻ Scan Deposits</button><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" data-more-sub="gig_work">Presets</button><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-mw-add-spark">+ Log</button></div></div>
-        ${(() => {
-          const pMap = Object.fromEntries(getMobileGigPlatforms().map((p) => [p.id, p]));
-          return spark.slice(0, 8).map((e) => {
-            const p = pMap[String(e.platform || "spark")] || { emoji: "⚡", name: e.platform || "Walmart Spark" };
-            const amt = Number(e.base_pay || e.earnings || 0) + Number(e.tips || 0) + Number(e.incentives || 0);
-            const hrs = e.hours_worked || e.hours || 0;
-            return `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(p.emoji || "🚗")} ${esc(p.name)} • ${esc(e.week_start || "")}</div><div class="m-row-sub">${esc(e.mileage || 0)} mi • ${esc(hrs)}h</div></div><strong class="m-pos">${money(amt)}</strong></div>`;
-          }).join("") || `<div class="m-muted" style="font-size:12px">No gig entries yet. Tap <strong>Presets</strong> to enable Spark, DoorDash, Instacart &amp; more.</div>`;
-        })()}
-      </div>
-      ${to.length ? `<div class="m-card"><div class="m-card-title"><span>🏖 Time Off</span></div>${to.slice(0, 6).map((o) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(o.reason || "Time off")}</div><div class="m-row-sub">${esc(o.start_date || "")} → ${esc(o.end_date || o.start_date || "")}</div></div><span class="m-pill ${o.status === "approved" ? "green" : o.status === "declined" ? "red" : "amber"}">${esc(o.status || "pending")}</span></div>`).join("")}</div>` : ""}`;
+  function mobileWorkCtx() {
+    return {
+      tbl, ensureTable, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast, money, sFlag,
+      readPref, savePref, state, todayISO, isAdv, getGigPlatforms: getMobileGigPlatforms,
+    };
   }
+
+  function renderWorkTab() {
+    if (window.MobileWork) return window.MobileWork.renderTab(mobileWorkCtx());
+    return `<div class="m-card"><div class="m-row-sub">The Work view didn't load. Pull to refresh or reopen the app.</div></div>`;
+  }
+
 
   function getMobileSemNotifyStatus() {
     const enabled = readPref("school_sem_notify_enabled", "1") !== "0";
@@ -25411,6 +25423,25 @@
 
   /* One-time (per snapshot): car-looking Home Upkeep items move into vehicle maintenance. Same rules as the desktop migration;
      the synced flag row keeps either side from repeating it, and the originals are backed up in settings. */
+  // Older phone builds saved shifts as {role, shift_date, hours, hourly_rate}; desktop needs date/job_name/etc.
+  function migrateLegacyWorkShifts() {
+    let changed = false;
+    const today = todayISO();
+    tbl("work_shifts").forEach((s) => {
+      if (!s || s.date) return;
+      s.date = String(s.shift_date || "").slice(0, 10) || today;
+      if (!s.job_name && s.role) s.job_name = s.role;
+      const h = Number(s.hours || 0);
+      if (h > 0 && !s.hours_override) s.hours_override = h;
+      if (!s.start_time) s.start_time = "09:00";
+      if (!s.end_time) s.end_time = "17:00";
+      if (s.unpaid_break_mins == null) s.unpaid_break_mins = 0;
+      if (!s.status) s.status = s.date < today ? "completed" : "scheduled";
+      changed = true;
+    });
+    return changed;
+  }
+
   function migrateCarUpkeepOnce() {
     const st = ensureTable("settings");
     const flag = st.find((r) => r.key === "car_upkeep_moved_v1");
@@ -25801,7 +25832,7 @@
     tbl("reminders").forEach((r) => pushEv(r.due_date, "rem", `☑ ${r.title || "Reminder"}`, r.is_completed ? "Done ✓" : (r.priority || "Reminder"), r.due_time || ""));
     useSrc("shifts");
     tbl("work_shifts").forEach((s) => pushEv(s.shift_date || s.date, "bill", `◴ ${s.job_name || s.role || s.title || "Work Shift"}`, [s.start_time && s.end_time ? `${s.start_time}–${s.end_time}` : "", s.hours ? `${s.hours}h` : ""].filter(Boolean).join(" • "), s.start_time || ""));
-    tbl("work_time_off").forEach((o) => pushEv(o.start_date, "rem", `🌴 Time Off: ${o.reason || o.status || ""}`, o.status || ""));
+    tbl("work_time_off").forEach((o) => pushEv(o.start_date, "rem", `🌴 ${o.time_off_type || o.reason || "Time Off"}${o.job_name ? ` (${o.job_name})` : ""}`, o.status || ""));
 
     // 7. School semesters, courses, assignments
     useSrc("school");
@@ -26264,11 +26295,6 @@
       if (ciJump) {
         const el = document.getElementById(ciJump.dataset.ciJump);
         if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
-        return;
-      }
-      if (target.closest("#btn-mw-add-shift")) {
-        openSheet(`<h3>+ Work Shift</h3><form id="mw-sh-f" style="display:flex;flex-direction:column;gap:9px"><input class="m-input" name="role" required placeholder="Role / Job" /><input class="m-input" type="date" name="shift_date" value="${todayISO()}" /><div class="m-grid-2"><input class="m-input" type="number" step="0.25" name="hours" required placeholder="Hours" /><input class="m-input" type="number" step="0.01" name="hourly_rate" placeholder="$/hr" /></div><button type="submit" class="m-btn primary">Save Shift</button></form>`);
-        document.getElementById("mw-sh-f").onsubmit = async (ev) => { ev.preventDefault(); const f = ev.target; const arr = ensureTable("work_shifts"); arr.push({ id: nextId(arr), role: f.role.value.trim(), shift_date: f.shift_date.value, hours: Number(f.hours.value || 0), hourly_rate: Number(f.hourly_rate.value || 0) }); closeSheet(); await commitLocalEdit("Shift saved 💼"); };
         return;
       }
       if (target.closest("#btn-mw-scan-spark")) {
@@ -26898,6 +26924,7 @@
         })();
         return;
       }
+      if (window.MobileWork && state.tab === "work" && window.MobileWork.handleClick(target, mobileWorkCtx())) return;
       if (window.MobileFinancialPlans && state.tab === "plans" && window.MobileFinancialPlans.handleClick(target, { ensureTable, tbl, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast })) return;
       if (target.closest("#btn-m-sim-blank")) { enterMobileFreshSim("blank"); return; }
       if (target.closest("#btn-m-sim-auth")) { enterMobileFreshSim("auth"); return; }
@@ -28801,11 +28828,16 @@
 
     // Finance Advanced bindings (tx filter/search, quick balance edit, goal bump, tx delete)
     document.querySelectorAll("[data-tx-filter]").forEach((b) => {
-      b.onclick = () => { state.txFilter = b.dataset.txFilter; render(); };
+      b.onclick = () => { state.txFilter = b.dataset.txFilter; state.txLimit = null; render(); };
     });
+    const txMore = document.getElementById("btn-m-tx-more");
+    if (txMore) txMore.onclick = () => { state.txLimit = (state.txLimit || (isPresetAdv("finance") ? 60 : 25)) + 50; render(); };
+    const txAll = document.getElementById("btn-m-tx-all");
+    if (txAll) txAll.onclick = () => { state.txLimit = 100000; render(); };
     const txSearch = document.getElementById("m-tx-search");
     if (txSearch) txSearch.oninput = () => {
       state.txSearch = txSearch.value;
+      state.txLimit = null;
       const pos = txSearch.selectionStart || txSearch.value.length;
       render();
       const next = document.getElementById("m-tx-search");
@@ -29376,7 +29408,7 @@
     } catch {}
   }
 
-  // ---- v10.13.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.14.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

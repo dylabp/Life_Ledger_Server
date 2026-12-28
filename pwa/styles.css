@@ -2758,7 +2758,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v10.13.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v10.14.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -3606,7 +3606,7 @@ html[data-theme="light"] .m-hub-kpi {
   background: #ffffff;
 }
 
-/* ---- v10.13.0: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
+/* ---- v10.14.0: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
 html[data-card-style="elevated"] .m-card { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28); border-color: transparent; }
 html[data-card-style="tinted"] .m-card { background: color-mix(in srgb, var(--green) 7%, var(--surface)); }
 html[data-card-style="glass"] .m-card {
@@ -3674,7 +3674,7 @@ html[data-theme="mono_pro"][data-mode="light"] {
   --text: #0a0a0a; --text-muted: #6e6e6e; --green: #18181b; --green-soft: rgba(24,24,27,0.1);
 }
 
-/* ---- v10.13.0: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
+/* ---- v10.14.0: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
 .m-sim-exit-bar {
   position: fixed;
   top: calc(var(--safe-top) + 8px);
@@ -4727,3 +4727,15 @@ html .dg-live-menu { flex-wrap: wrap; }
 .m-wiz-p { font-size: 13px; line-height: 1.55; margin: 0 0 8px; }
 .m-wiz-link { padding: 8px 10px; border-radius: 10px; background: rgba(128,128,128,0.14); margin-bottom: 8px; word-break: break-all; font-size: 11px; }
 .m-wiz-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+
+/* ---- Work tab (gig / shifts / jobs & pay / time off) ---- */
+.m-work-seg { margin-bottom: 10px; }
+.m-work-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.m-work-kpi { background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 10px 11px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.m-work-kpi span { font-size: 10.5px; color: var(--text-muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+.m-work-kpi strong { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-work-kpi em { font-style: normal; font-size: 11px; color: var(--text-sec); line-height: 1.35; }
+.m-work-row { cursor: pointer; min-height: 52px; }
+.m-work-row:active { background: var(--surface-2); }
+.m-more-btn { width: 100%; margin-top: 8px; }
+.m-tx-month { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 2px 4px; margin-top: 4px; font-size: 11.5px; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; color: var(--text-muted); border-bottom: 1px solid var(--border-subtle); }

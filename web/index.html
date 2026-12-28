@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LL Server" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=10.13.0" />
-  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=10.13.0" />
-  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=10.13.0" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=10.14.0" />
+  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=10.14.0" />
+  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=10.14.0" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>LifeLedger Sync Server (E2EE)</title>
   <link rel="stylesheet" href="/styles.css" />
@@ -30,7 +30,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v10.13.0</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v10.14.0</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -395,7 +395,7 @@
               <li><strong>Sign up free:</strong> Go to <strong><code>https://dashboard.plaid.com/signup</code></strong> (no credit card). Choosing <em>Personal use</em> drops you into <strong>Sandbox</strong> (fake test data) first — that's normal; Plaid doesn't ask about the Trial during signup.</li>
               <li><strong>Unlock real banks (Free Trial, 10 live banks):</strong> While signed in, visit <strong><code>https://dashboard.plaid.com/trial-plan</code></strong> (or click <em>Get Free Trial</em> / <em>Request Production Access</em> on the Dashboard home). Approval in the US/Canada is usually automated in under a minute.</li>
               <li><strong>Copy the right secret:</strong> Open <strong>Developers → Keys</strong> and copy your <strong><code>client_id</code></strong> and your <strong><code>production</code></strong> <strong><code>secret</code></strong> <em>(NOT the <code>sandbox</code> secret!)</em>. <strong>Warning:</strong> removing an Item (<code>/item/remove</code>) does <strong>not</strong> reset the 10-Item Trial cap — use <code>sandbox</code> if you're only testing.</li>
-              <li><strong>In the App:</strong> On Desktop (<code>v10.13.0+</code>), paste your keys in <strong>Settings → Bank Sync → Mode A</strong> (strictly local) or <strong>Mode B</strong> (relay). On Mobile (<code>/m/</code>), open <strong>Settings → Bank Sync</strong>, paste your keys locally, and tap <strong>＋ Add a Bank</strong>! <em>(Optional host key: paste above, pick <code>production</code>, click <strong>Save &amp; Enable Plaid</strong>, and check <code>/api/plaid-proxy/config</code>.)</em></li>
+              <li><strong>In the App:</strong> On Desktop (<code>v10.14.0+</code>), paste your keys in <strong>Settings → Bank Sync → Mode A</strong> (strictly local) or <strong>Mode B</strong> (relay). On Mobile (<code>/m/</code>), open <strong>Settings → Bank Sync</strong>, paste your keys locally, and tap <strong>＋ Add a Bank</strong>! <em>(Optional host key: paste above, pick <code>production</code>, click <strong>Save &amp; Enable Plaid</strong>, and check <code>/api/plaid-proxy/config</code>.)</em></li>
             </ol>
           </div>
         </details>
@@ -1378,7 +1378,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v10.13.0</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v10.14.0</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1521,7 +1521,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v10.13.0 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v10.14.0 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 
