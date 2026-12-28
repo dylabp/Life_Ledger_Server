@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.2.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v10.2.0 — Mail: plain-language errors, tidier compose, friendlier empty inbox + Mobile PWA v12.2.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.2.0.",
+            "Mail errors now explain themselves: a rejected login, an app-password requirement, a wrong server name, a timeout, a secure-connection mismatch, a full mailbox, a bad recipient or a locked account each get a plain title, what it means and what to do (with provider-specific app-password steps for Gmail, iCloud, Outlook and Yahoo). The raw technical text stays available under Technical detail",
+            "Used for Test Connection, loading mail and sending, on desktop and mobile",
+            "Compose hides Cc and Bcc behind a + Add Cc / Bcc link unless they are already filled in",
+            "An empty inbox now says what to do next instead of a bare 'no messages matched'. Passwords are still never stored in plain text and the relay is unchanged",
+        ],
+    },
+    {
         "version": "10.1.0",
         "date": "2026-12-27",
         "channel": "release",

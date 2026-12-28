@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.1.0";
+  const PWA_VERSION = "12.2.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -20764,6 +20764,10 @@
 
   /* ---------------- Mobile Mail (Zero-Storage Stateless Relay + mailto Fallback) ---------------- */
 
+  // Plain-language version of a raw mail error (static/mail_help.js). Falls back to the original text.
+  function mailFriendlyM(raw, provider) {
+    try { return window.LL_MAILHELP ? window.LL_MAILHELP.line(raw, provider) : String(raw || ""); } catch (_) { return String(raw || ""); }
+  }
   const MAIL_PRESETS = {
     gmail: { label: "Gmail", imap_host: "imap.gmail.com", imap_port: 993, smtp_host: "smtp.gmail.com", smtp_port: 465 },
     icloud: { label: "iCloud Mail", imap_host: "imap.mail.me.com", imap_port: 993, smtp_host: "smtp.mail.me.com", smtp_port: 587 },
@@ -20992,7 +20996,7 @@
         writeMailCache(mc);
       }
     } catch (err) {
-      state.mailErr = err.message || "Could not load emails.";
+      state.mailErr = mailFriendlyM(err.message || "Could not load emails.");
     } finally {
       state.mailBusy = false;
       if (state.tab === "mail") safeBgRender();
@@ -21233,7 +21237,8 @@
       <form id="m-mc-form" style="display:flex;flex-direction:column;gap:9px">
         ${accs.length ? `<div class="m-field"><label>From</label><select class="m-select" name="acc_id">${accs.map((a) => `<option value="${esc(a.id)}" ${active && String(a.id) === String(active.id) ? "selected" : ""}>${esc(a.label)} (${esc(a.email_address)})</option>`).join("")}</select></div>` : ""}
         <div class="m-field"><label>To</label><input class="m-input" name="to" required value="${esc(prefill.to || "")}" placeholder="recipient@example.com" /></div>
-        <div class="m-field"><label>Cc (optional)</label><input class="m-input" name="cc" value="${esc(prefill.cc || "")}" placeholder="cc@example.com" /></div>
+        ${prefill.cc ? "" : `<a href="#" id="m-mc-show-cc" class="m-row-sub" style="text-decoration:underline;margin:-2px 0 2px">+ Add Cc</a>`}
+        <div class="m-field" id="m-mc-cc-wrap" ${prefill.cc ? "" : 'style="display:none"'}><label>Cc (optional)</label><input class="m-input" name="cc" value="${esc(prefill.cc || "")}" placeholder="cc@example.com" /></div>
         <div class="m-field"><label>Subject</label><input class="m-input" name="subject" value="${esc(prefill.subject || "")}" placeholder="Subject" /></div>
         <div class="m-field"><label>Message</label><textarea class="m-textarea" name="body" rows="6" placeholder="Write your message…">${esc(prefill.body || "")}</textarea></div>
         <div class="m-btn-row">
@@ -21250,6 +21255,8 @@
       const body = encodeURIComponent(f.body.value);
       window.location.href = `mailto:${to}?subject=${subj}&body=${body}`;
     };
+    const mcShowCc = document.getElementById("m-mc-show-cc");
+    if (mcShowCc) mcShowCc.onclick = (ev) => { ev.preventDefault(); const w = document.getElementById("m-mc-cc-wrap"); if (w) w.style.display = ""; mcShowCc.style.display = "none"; };
     document.getElementById("m-mc-form").onsubmit = async (e) => {
       e.preventDefault();
       const errEl = document.getElementById("m-mc-err");
@@ -21282,7 +21289,7 @@
         closeSheet();
         toast(res.message || "Email sent ✓");
       } catch (err) {
-        errEl.textContent = err.message || "Send failed.";
+        errEl.textContent = mailFriendlyM(err.message || "Send failed.");
         errEl.classList.remove("hidden");
         btn.disabled = false; btn.textContent = "Send Email";
       }
@@ -21398,7 +21405,7 @@
       };
       renderMsgSheet();
     } catch (err) {
-      openSheet(`<h3>✉ Error</h3><div class="m-banner err">${esc(err.message || "Failed to load message.")}</div><button type="button" class="m-btn" id="m-mr-close">Close</button>`);
+      openSheet(`<h3>✉ Error</h3><div class="m-banner err">${esc(mailFriendlyM(err.message || "Failed to load message."))}</div><button type="button" class="m-btn" id="m-mr-close">Close</button>`);
       document.getElementById("m-mr-close").onclick = closeSheet;
     }
   }
@@ -29081,7 +29088,7 @@
     } catch {}
   }
 
-  // ---- v10.1.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.2.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
