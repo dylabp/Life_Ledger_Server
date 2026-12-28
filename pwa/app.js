@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.7.0";
+  const PWA_VERSION = "12.8.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -23425,6 +23425,9 @@
     return true;
   }
 
+  window._llGetShortcutLinks = () => getMobileSetting("shortcuts_icloud_links_json", "{}");
+  window._llSetShortcutLinks = (json) => { setMobileSetting("shortcuts_icloud_links_json", json); commitLocalEdit("Links saved ✓"); };
+
   function setMobileSetting(key, value) {
     const arr = ensureTable("settings");
     const idx = arr.findIndex((r) => r && r.key === key);
@@ -29189,7 +29192,7 @@
     } catch {}
   }
 
-  // ---- v10.7.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.8.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

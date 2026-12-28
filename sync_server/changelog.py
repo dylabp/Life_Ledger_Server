@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.8.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v10.8.0 — Shortcuts: paste your own ready-made Shortcut links + Mobile PWA v12.8.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.8.0.",
+            "Settings → iPhone & Automations (and More → Shortcuts on mobile) has a Ready-made Shortcut links section. Build a Shortcut once, share it as an iCloud link, paste it here, and the guided setup shows a one-tap Get Shortcut button. Links are checked, saved with your settings so desktop and phone agree, and nothing is shipped in the app",
+        ],
+    },
+    {
         "version": "10.7.0",
         "date": "2026-12-27",
         "channel": "release",

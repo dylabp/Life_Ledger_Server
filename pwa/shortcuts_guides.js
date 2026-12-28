@@ -177,6 +177,15 @@ window.LL_SHORTCUTS = (function () {
   // Generic iCloud "Get Shortcut" links go here (Phase 5). Keep them generic: no server URL, token or personal data.
   const ICLOUD_LINKS = { health: "", apple_pay: "", meds: "", workout: "" };
   const _ICLOUD_OK = /^https:\/\/www\.icloud\.com\/shortcuts\/[A-Za-z0-9]+$/;
+  // Links each person/self-hoster pastes in Settings (never shipped in the repo). They take priority over the built-in (empty) ones.
+  let USER_LINKS = {};
+  function setUserLinks(obj) {
+    const out = {};
+    Object.keys(ICLOUD_LINKS).forEach((k) => { const v = obj && typeof obj[k] === "string" ? obj[k].trim() : ""; if (v && _ICLOUD_OK.test(v)) out[k] = v; });
+    USER_LINKS = out;
+    return out;
+  }
+  const parseUserLinks = (raw) => { try { const o = JSON.parse(raw || "{}"); return o && typeof o === "object" ? o : {}; } catch (_) { return {}; } };
 
   const _GOALS = [
     { id: "history", ico: "🍎", title: "Bring in my Health history", sub: "One-time file • no setup needed • about 2 min" },
@@ -216,7 +225,7 @@ window.LL_SHORTCUTS = (function () {
         { type: "file", t: "Pick export.xml", p: ["Tap the button and choose <code>export.xml</code> from that folder. Everything stays on your phone; big files can take a few minutes, so keep the screen on."] },
       ] };
     }
-    const icl = ICLOUD_LINKS[goal];
+    const icl = USER_LINKS[goal] || ICLOUD_LINKS[goal];
     const auto = {
       health: { t: "Make it automatic", p: ["In Shortcuts open the <strong>Automation</strong> tab → <strong>＋</strong> → <strong>Time of Day</strong> → pick <strong>10:00 PM</strong>, <strong>Daily</strong> → <strong>Run Immediately</strong> → choose “" + sc + "”.", "Want sleep, weight or heart rate too? Open <em>All guides</em> at the bottom."] },
       apple_pay: { t: "Done!", p: ["Now every tap-to-pay with those cards is logged for you. Check the Money tab after your next purchase."] },
@@ -284,6 +293,11 @@ window.LL_SHORTCUTS = (function () {
     moreGoals: _MORE_GOALS,
     kinds: _KIND,
     iclouds: ICLOUD_LINKS,
+    setUserLinks,
+    parseUserLinks,
+    userLinks: () => ({ ...USER_LINKS }),
+    linkGoals: [["health", "🌙 Send my steps every night"], ["apple_pay", "💳 Log Apple Pay purchases"], ["meds", "💊 Log meds with Siri"], ["workout", "🏃 Log my workouts"]],
+    isValidIcloud: (v) => _ICLOUD_OK.test(String(v || "").trim()),
     guides,
     wizard,
     describe,

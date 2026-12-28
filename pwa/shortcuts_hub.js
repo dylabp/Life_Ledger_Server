@@ -823,6 +823,7 @@ window.MobileShortcutsHub = (function () {
 
   function render(state) {
     const sh = ensureStore(state);
+    try { if (window._llGetShortcutLinks) _S.setUserLinks(_S.parseUserLinks(window._llGetShortcutLinks())); } catch (_) {}
     const signedIn = Boolean(state.auth && state.auth.token);
     if (signedIn && !sh.loading && sh.tokens.length === 0 && !sh.err && navigator.onLine && !sh._didAuto) {
       sh._didAuto = true;
@@ -865,6 +866,10 @@ window.MobileShortcutsHub = (function () {
       <details class="m-card m-details-card" ${isAdv ? "open" : ""}>
         <summary><span>🔧 Private links &amp; full technical reference</span><span class="m-pill neutral">${isAdv ? "Advanced" : "Tap to open ▾"}</span></summary>
         <div class="m-details-body" style="display:flex;flex-direction:column;gap:10px">
+          ${window._llGetShortcutLinks ? `<div class="m-card"><div class="m-card-title"><span>Ready-made Shortcut links (optional)</span></div>
+            <div class="m-row-sub" style="margin-bottom:6px">Built a Shortcut once and shared it as an iCloud link? Paste it here and the guide shows a one-tap “Get Shortcut” button. Links look like https://www.icloud.com/shortcuts/… Leave empty to use the step-by-step guide.</div>
+            ${_S.linkGoals.map(([k, lbl]) => `<div class="m-field"><label>${esc(lbl)}</label><input class="m-input" type="url" data-m-sc-link="${esc(k)}" value="${esc(_S.userLinks()[k] || "")}" placeholder="https://www.icloud.com/shortcuts/…" /></div>`).join("")}
+            <button type="button" class="m-btn primary sm" id="btn-m-sc-links-save">Save links</button></div>` : ""}
           ${signedIn ? `
         <div class="m-card">
           <div class="m-card-title"><span>🔑 Private links (${sh.tokens.length})</span><button type="button" class="m-btn primary sm" id="btn-m-sc-new-tok">＋ New Token</button></div>
@@ -952,6 +957,13 @@ window.MobileShortcutsHub = (function () {
     const { state, api, upsert, tbl, saveLocal, toast, rerender } = ctx;
     const sh = ensureStore(state);
     // ── Wizard ──
+    if (target.closest("#btn-m-sc-links-save") && window._llSetShortcutLinks) {
+      const out = {}; let bad = false;
+      document.querySelectorAll("[data-m-sc-link]").forEach((i) => { const v = i.value.trim(); if (!v) return; if (_S.isValidIcloud(v)) out[i.dataset.mScLink] = v; else bad = true; });
+      if (bad) { toast("That doesn't look like an iCloud Shortcut link (https://www.icloud.com/shortcuts/…).", true); return true; }
+      window._llSetShortcutLinks(JSON.stringify(out));
+      return true;
+    }
     const goalBtn = target.closest("[data-m-wiz-goal]");
     if (goalBtn) { sh.goal = goalBtn.dataset.mWizGoal; sh.step = 0; sh.testMsg = ""; sh.testOk = false; rerender(); _syncPoll(ctx); return true; }
     const wizBtn = target.closest("[data-m-wiz]");

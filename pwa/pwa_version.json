@@ -1,6 +1,6 @@
 {
-  "pwa_version": "12.7.0",
-  "bundled_at": "2026-12-28T00:34:14+00:00",
+  "pwa_version": "12.8.0",
+  "bundled_at": "2026-12-28T00:36:29+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "about_catalog.js",
