@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.3.1",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v10.3.1 — Semester Setup Wizard no longer jumps to the top when you tap a weekday + Mobile PWA v12.3.1",
+        "highlights": [
+            "Bundles Mobile PWA v12.3.1.",
+            "Tapping a weekday (or a toggle) while adding classes in the setup wizard keeps your scroll position, on desktop and mobile",
+        ],
+    },
+    {
         "version": "10.3.0",
         "date": "2026-12-27",
         "channel": "release",

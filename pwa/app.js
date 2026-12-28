@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.3.0";
+  const PWA_VERSION = "12.3.1";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -24554,7 +24554,7 @@
     let alertsOn = readPref("school_sem_notify_enabled", "1") !== "0";
     const dayOrder = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     const draftClasses = [{ code: "", name: "", room: "", credits: 3, days: ["Mon", "Wed", "Fri"], start_time: "09:00", end_time: "09:50", is_online: false }];
-    const renderSwz = () => {
+    const renderSwzRaw = () => {
       openSheet(`
         <h3>🎓 Semester Setup Wizard</h3>
         <div class="m-muted" style="font-size:12px;margin-bottom:8px">Pick days &amp; times below — classes automatically appear on your Calendar!</div>
@@ -24655,6 +24655,19 @@
         closeSheet();
         await commitLocalEdit(`🚀 ${tName} created with ${cCount} class(es) & synced to Calendar!`);
       };
+    };
+    // Re-rendering rebuilds the sheet; keep the scroll position so tapping a weekday doesn't jump to the top.
+    const renderSwz = () => {
+      const host = document.getElementById("m-modal-host");
+      const saved = [];
+      if (host) host.querySelectorAll("*").forEach((el, n) => { if (el.scrollTop > 0) saved.push([n, el.scrollTop]); });
+      const hostTop = host ? host.scrollTop : 0;
+      renderSwzRaw();
+      const host2 = document.getElementById("m-modal-host");
+      if (!host2) return;
+      const all = host2.querySelectorAll("*");
+      saved.forEach(([n, top]) => { if (all[n]) all[n].scrollTop = top; });
+      if (hostTop) host2.scrollTop = hostTop;
     };
     renderSwz();
   }
@@ -29088,7 +29101,7 @@
     } catch {}
   }
 
-  // ---- v10.3.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.3.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
