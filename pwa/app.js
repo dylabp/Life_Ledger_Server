@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.8.0";
+  const PWA_VERSION = "12.9.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -5223,7 +5223,7 @@
       share_disc_golf: true, share_running: true, share_wellness: true,
       share_dg_bag: true, share_dg_extras: true, share_dg_rounds: true, share_dg_round_players: true, share_dg_round_detail: true, share_dg_courses: true,
       share_runs_detail: true, share_running_shoes: true, share_prs: true, share_goals_habits: true,
-      show_on_leaderboards: true, allow_follows: true, hide_from_directory: false, allow_round_tags: true, share_auto_publish: true,
+      show_on_leaderboards: true, allow_follows: true, hide_from_directory: false, allow_round_tags: true, auto_accept_round_tags: true, share_auto_publish: true,
     };
     const myLiveSum = Comm.buildPublicSummary({
       disc_golf_rounds: tbl("disc_golf_rounds"),
@@ -5438,6 +5438,7 @@
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="hide_from_directory" ${myProf.hide_from_directory ? "checked" : ""} /><span>Unlisted from directory</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="allow_follows" ${myProf.allow_follows !== false ? "checked" : ""} /><span>Allow follow requests</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="allow_round_tags" ${myProf.allow_round_tags !== false ? "checked" : ""} /><span>Allow round tags</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="auto_accept_round_tags" ${myProf.auto_accept_round_tags !== false ? "checked" : ""} /><span>Add tagged rounds automatically</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_disc_golf" ${myProf.share_disc_golf ? "checked" : ""} /><span>🥏 Disc Golf stats</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_bag" ${myProf.share_dg_bag ? "checked" : ""} /><span>🎒 Share My Bag (no prices/photos)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_extras" ${myProf.share_dg_extras ? "checked" : ""} /><span>Include Extras discs</span></label>
@@ -5526,6 +5527,7 @@
           hide_from_directory: f.hide_from_directory.checked,
           allow_follows: f.allow_follows.checked,
           allow_round_tags: f.allow_round_tags.checked,
+          auto_accept_round_tags: f.auto_accept_round_tags ? f.auto_accept_round_tags.checked : true,
           share_auto_publish: f.share_auto_publish ? f.share_auto_publish.checked : true,
           share_disc_golf: f.share_disc_golf.checked,
           share_dg_bag: f.share_dg_bag.checked,
@@ -9038,6 +9040,7 @@
         const diff = byHole ? meSt.diff : (meTot - parTot);
         closeSheet();
         await commitLocalEdit(`Round saved: ${meTot} (${diff === 0 ? "E" : diff > 0 ? "+" + diff : diff}${isPartialRound ? ` • Partial ${meSt.played}/${holeCount}H` : ""}) • ${players.length} player(s) 🥏`);
+        mobileAutoShareRound(rid);
       };
     };
     renderDgForm();
@@ -15846,7 +15849,50 @@
       state.tab = "dg_rounds";
       const rel = meTot - mePlayedPar;
       await commitLocalEdit(`Saved ${rd.course_name}: ${rel === 0 ? "E" : rel > 0 ? `+${rel}` : rel} (${meTot}${meSkipped.length ? `, ${mePlayedPairs.length}/${rd.holes_count}H partial` : ""}) 🥏`);
+      if (!rd.collab_room_id) mobileAutoShareRound(rid);
     };
+  }
+
+  // ── Auto-share a saved round with the friends on it (opt-out via social_auto_send_rounds) ──
+  async function mobileAutoShareRound(rid) {
+    try {
+      if (!isDgOptOn("social_auto_send_rounds")) return;
+      const Comm = window.LifeLedgerCommunity;
+      if (!Comm || !Comm.autoShareRound || !(state.auth && state.auth.token) || !state.snapshot) return;
+      const r = tbl("disc_golf_rounds").find((x) => String(x.id) === String(rid));
+      if (!r) return;
+      const scores = tbl("disc_golf_scores").filter((x) => String(x.round_id) === String(rid));
+      if (!scores.some((x) => !x.is_me)) return;
+      const st = await api("/sync/v1/community/status").catch(() => null);
+      if (!st || !st.enabled) return;
+      const mr = await api("/sync/v1/community/members").catch(() => null);
+      const members = (mr && mr.members) || [];
+      const myUid = Number((st.my_profile && st.my_profile.user_id) || st.my_user_id || 0);
+      const res = await Comm.autoShareRound({ ...r, scores }, {
+        members, myUserId: myUid,
+        send: async (payload) => {
+          try { await api("/sync/v1/community/rounds/tag", { method: "POST", body: JSON.stringify(payload) }); return { ok: true }; }
+          catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+        },
+      });
+      const msg = Comm.autoShareSummary(res);
+      if (msg) toast("🥏 " + msg);
+      if (typeof scheduleMobileAutoPublishSocial === "function") scheduleMobileAutoPublishSocial(false);
+    } catch (_) {}
+  }
+
+  // Quietly pull in rounds friends tagged me on (server-approved always; pending when auto-add is on).
+  async function mobileAutoReceiveTags() {
+    try {
+      if (state._mAutoApproveRunning || !state.snapshot || !(state.auth && state.auth.token)) return;
+      const st = await api("/sync/v1/community/status").catch(() => null);
+      if (!st || !st.enabled) return;
+      if (!state.mCommunity || state.mCommunity.error) state.mCommunity = { enabled: true, my_profile: st.my_profile || {}, members: [], dummyPlayers: [], pendingRounds: [], sentRounds: [] };
+      const pr = await api("/sync/v1/community/rounds/pending").catch(() => null);
+      if (!pr) return;
+      if ((pr.auto_approved || []).length) await _approveMobilePendingTags(pr.auto_approved, true, true);
+      if ((pr.tags || []).length && isDgOptOn("social_auto_approve_matches")) await _approveMobilePendingTags(pr.tags, true, false);
+    } catch (_) {}
   }
 
   // Hoisted module-scope helper for single, bulk, and opt-in auto-approve of incoming social round/match tags
@@ -15861,7 +15907,6 @@
       for (const tag of tagList) {
         try {
           const tid = Number(tag.id);
-          const rid = nextId(roundsArr);
           const scs = Array.isArray(tag.scores) ? tag.scores : [];
           const _myCands = new Set([myProf.display_name, myProf.username, tag.recipient_player_name].filter(Boolean).map((x) => String(x).trim().toLowerCase()));
           const _recIdx = scs.findIndex((x) => x.is_recipient) >= 0
@@ -15869,13 +15914,22 @@
             : scs.findIndex((x) => !x.is_me && _myCands.has(String(x.player_name || "").trim().toLowerCase()));
           const recSc = _recIdx >= 0 ? scs[_recIdx] : null;
           const meTot = recSc ? Number(recSc.total_score || 0) : 0;
+          const _dup = roundsArr.some((r0) => String(r0.date || "").slice(0, 10) === String(tag.date || "").slice(0, 10)
+            && String(r0.course_name || "").trim().toLowerCase() === String(tag.course_name || "").trim().toLowerCase()
+            && (!meTot || Number(r0.total_score || r0.score || 0) === meTot || !Number(r0.total_score || r0.score || 0)));
+          if (_dup) {
+            if (isAdminConfirmed) await api(`/sync/v1/community/rounds/${tid}/mark-synced`, { method: "POST", body: JSON.stringify({}) });
+            else await api(`/sync/v1/community/rounds/${tid}/respond`, { method: "POST", body: JSON.stringify({ action: "approve" }) });
+            continue;
+          }
+          const rid = nextId(roundsArr);
           roundsArr.push({
             id: rid, date: tag.date || todayISO(), course_name: tag.course_name, course: tag.course_name,
             layout: tag.layout || "Main 18", holes_count: tag.holes_count || 18, holes: tag.holes_count || 18,
             course_par: tag.course_par || 54, par: tag.course_par || 54, hole_pars: tag.hole_pars || "",
             active_pins_json: tag.active_pins_json || "{}", shot_log_json: tag.shot_log_json || "[]",
             score: meTot, total_score: meTot, weather: tag.weather || "", wind: tag.wind || "",
-            notes: `${tag.notes ? tag.notes + " • " : ""}Approved from @${tag.from_username || "friend"}`, is_demo: 0,
+            notes: `${tag.notes ? tag.notes + " • " : ""}Added from @${tag.from_username || "friend"}`, is_demo: 0,
           });
           scs.forEach((sc, idx) => {
             scoresArr.push({
@@ -16074,7 +16128,7 @@
         }
         if (autoApprovedRounds.length && !state._mAutoApproveRunning) {
           setTimeout(() => _approveMobilePendingTags(autoApprovedRounds, true, true), 60);
-        } else if (readPref("social_auto_approve_matches", "0") === "1" && pendingRounds.length && !state._mAutoApproveRunning) {
+        } else if (isDgOptOn("social_auto_approve_matches") && pendingRounds.length && !state._mAutoApproveRunning) {
           setTimeout(() => _approveMobilePendingTags(pendingRounds, true), 100);
         }
       }).catch((err) => {
@@ -16539,7 +16593,8 @@
         <div class="m-card" data-fold="dgset-soc">
           <div class="m-card-title"><span>🔗 Social &amp; Matching</span></div>
           ${mRow("dg_auto_link_social", "🔗 Auto-Link Names to Social Accounts", "ON by default. Auto-matches imported & existing names (incl. scramble partners) to real accounts, or creates unclaimed placeholders an admin can link later.", getMobileSetting("dg_auto_link_social", "true") !== "false" && readPref("dg_auto_link_social", "1") !== "0")}
-          ${mRow("social_auto_approve_matches", "⚡ Auto-Approve Incoming Matches", "OFF by default. Auto-approves &amp; syncs tagged Disc Golf / Running matches from friends on your server.", isDgOptOn("social_auto_approve_matches"))}
+          ${mRow("social_auto_approve_matches", "⚡ Add rounds friends tag me on", "ON by default. Rounds you play with friends on your server are added to your Disc Golf rounds automatically. Turn off to approve each one yourself.", isDgOptOn("social_auto_approve_matches"))}
+          ${mRow("social_auto_send_rounds", "🥏 Send my rounds to the friends on them", "ON by default. When you save or finish a round with friends who are on your server, it also goes to their rounds (scorecard and GPS shots).", isDgOptOn("social_auto_send_rounds"))}
         </div>
         <div class="m-card" data-fold="dgset-fix">
           <div class="m-card-title"><span>🔧 Maintenance</span></div>
@@ -20779,6 +20834,15 @@
   /* ---------------- Mobile Mail (Zero-Storage Stateless Relay + mailto Fallback) ---------------- */
 
   // One-time: people using 2+ modules get the Trends page turned on (it only adds a menu row; switching it off later sticks).
+  // One-time: Social round sharing becomes automatic (opt-out).
+  function maybeSocialAutoV6M() {
+    try {
+      if (readPref("social_auto_v6", "0") === "1") return;
+      setMobileSetting("social_auto_v6", "1");
+      setMobileSetting("social_auto_approve_matches", "1");
+      setMobileSetting("social_auto_send_rounds", "1");
+    } catch (_) {}
+  }
   function maybeAutoEnableTrendsM() {
     try {
       if (readPref("trends_auto_checked", "0") === "1") return;
@@ -29005,6 +29069,10 @@
 
   async function boot() {
     maybeAutoEnableTrendsM();
+    setTimeout(maybeSocialAutoV6M, 2500);
+    setTimeout(mobileAutoReceiveTags, 9000);
+    setInterval(mobileAutoReceiveTags, 5 * 60 * 1000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - Number(state._mLastTagPull || 0) > 60000) { state._mLastTagPull = Date.now(); mobileAutoReceiveTags(); } });
     registerSW();
     if (window.LifeLedgerBugReporter) {
       window.LifeLedgerBugReporter.init({
@@ -29192,7 +29260,7 @@
     } catch {}
   }
 
-  // ---- v10.8.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.9.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

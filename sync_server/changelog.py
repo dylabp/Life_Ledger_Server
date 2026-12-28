@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.9.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v10.9.0 — Disc golf rounds now sync to friends automatically + Mobile PWA v12.9.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.9.0.",
+            "Saving a round (or ending a live round) sends it to the friends on it when their names match Social members; one toast lists anyone it couldn't match",
+            "Rounds friends tag you on are added to your Disc Golf automatically (duplicates skipped), with an 'Added from @friend' note; both are opt-out toggles in Disc Golf settings and Social privacy",
+            "Server: new auto_accept_round_tags privacy flag (on for everyone, opt out any time); round detail is kept for 20 rounds and viewers now see why a scorecard is missing",
+        ],
+    },
+    {
         "version": "10.8.0",
         "date": "2026-12-27",
         "channel": "release",

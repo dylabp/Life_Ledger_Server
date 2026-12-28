@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.8.0"
+SERVER_VERSION = "10.9.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -249,6 +249,7 @@ class SyncStore:
                     allow_follows INTEGER NOT NULL DEFAULT 1,
                     hide_from_directory INTEGER NOT NULL DEFAULT 0,
                     allow_round_tags INTEGER NOT NULL DEFAULT 1,
+                    auto_accept_round_tags INTEGER NOT NULL DEFAULT 1,
                     share_auto_publish INTEGER NOT NULL DEFAULT 1,
                     summary_json TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL,
@@ -681,6 +682,7 @@ class SyncStore:
                 ("allow_follows", "INTEGER NOT NULL DEFAULT 1"),
                 ("hide_from_directory", "INTEGER NOT NULL DEFAULT 0"),
                 ("allow_round_tags", "INTEGER NOT NULL DEFAULT 1"),
+                ("auto_accept_round_tags", "INTEGER NOT NULL DEFAULT 1"),
                 ("share_auto_publish", "INTEGER NOT NULL DEFAULT 1"),
             ):
                 if _col_name not in cp_cols:
@@ -754,6 +756,10 @@ class SyncStore:
                            show_on_leaderboards = 1, allow_follows = 1, allow_round_tags = 1, share_auto_publish = 1"""
                 )
                 conn.execute("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('comm_v5_auto_optin_all', '1')")
+            if conn.execute("SELECT value FROM server_settings WHERE key = 'comm_v6_auto_accept_tags'").fetchone() is None:
+                # Rounds friends tag you on are added to your rounds automatically (opt-out). Runs once, so a later opt-out sticks.
+                conn.execute("UPDATE community_profiles SET auto_accept_round_tags = 1")
+                conn.execute("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('comm_v6_auto_accept_tags', '1')")
             # Safe migrations for shared_round_tags admin auto-confirm & client sync tracking
             srt_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(shared_round_tags)").fetchall()}
             if "approved_by_admin" not in srt_cols:
@@ -2653,6 +2659,7 @@ class SyncStore:
         "allow_follows",
         "hide_from_directory",
         "allow_round_tags",
+        "auto_accept_round_tags",
         "share_auto_publish",
     )
 
@@ -2797,6 +2804,7 @@ class SyncStore:
         afol = True if d.get("allow_follows") is None else bool(d.get("allow_follows"))
         hdir = bool(d.get("hide_from_directory"))
         atags = True if d.get("allow_round_tags") is None else bool(d.get("allow_round_tags"))
+        aaccept = True if d.get("auto_accept_round_tags") is None else bool(d.get("auto_accept_round_tags"))
         sauto = bool(d.get("share_auto_publish"))
 
         raw_sum: dict[str, Any] = {}
@@ -2833,10 +2841,13 @@ class SyncStore:
                                 cd = self._clean_round_detail(rc.get("detail"), splayers)
                                 if cd:
                                     rc["detail"] = cd
+                                    rc["detail_state"] = "shared"
                                 else:
                                     rc.pop("detail", None)
+                                    rc["detail_state"] = "not_published"
                             else:
                                 rc.pop("detail", None)
+                                rc["detail_state"] = "author_off"
                             rds_out.append(rc)
                         dg["recent_rounds"] = rds_out
                     if include_detail and scourses and isinstance(dg_in.get("course_stats"), list):
@@ -2904,6 +2915,7 @@ class SyncStore:
             "allow_follows": afol,
             "hide_from_directory": hdir,
             "allow_round_tags": atags,
+            "auto_accept_round_tags": aaccept,
             "share_auto_publish": sauto,
             "summary": summary,
             "updated_at": str(d.get("updated_at") or ""),
@@ -2917,7 +2929,7 @@ class SyncStore:
                       cp.share_dg_round_players, cp.share_dg_round_detail, cp.share_dg_courses, cp.share_runs_detail,
                       cp.share_running_shoes, cp.share_prs, cp.share_goals_habits,
                       cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
-                      cp.allow_round_tags, cp.share_auto_publish,
+                      cp.allow_round_tags, cp.auto_accept_round_tags, cp.share_auto_publish,
                       COALESCE(cp.summary_json, '{}') AS summary_json,
                       COALESCE(cp.updated_at, '') AS updated_at
                FROM users u
@@ -2951,6 +2963,7 @@ class SyncStore:
                 "allow_follows": True,
                 "hide_from_directory": False,
                 "allow_round_tags": True,
+                "auto_accept_round_tags": True,
                 "share_auto_publish": True,
                 "summary": {},
                 "updated_at": "",
@@ -2971,7 +2984,7 @@ class SyncStore:
                           cp.share_dg_round_players, cp.share_dg_round_detail, cp.share_dg_courses, cp.share_runs_detail,
                           cp.share_running_shoes, cp.share_prs, cp.share_goals_habits,
                           cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
-                          cp.allow_round_tags, cp.share_auto_publish,
+                          cp.allow_round_tags, cp.auto_accept_round_tags, cp.share_auto_publish,
                           COALESCE(cp.summary_json, '{}') AS summary_json,
                           COALESCE(cp.updated_at, '') AS updated_at
                    FROM users u
@@ -2994,7 +3007,7 @@ class SyncStore:
         bio = str(payload.get("bio", cur["bio"]) or "").strip()[:140]
         flags: dict[str, bool] = {}
         for k in self._COMM_PRIV_COLS:
-            flags[k] = bool(payload[k]) if k in payload else bool(cur.get(k, k in ("allow_follows", "allow_round_tags", "share_auto_publish")))
+            flags[k] = bool(payload[k]) if k in payload else bool(cur.get(k, k in ("allow_follows", "allow_round_tags", "auto_accept_round_tags", "share_auto_publish")))
 
         incoming_sum = payload.get("summary")
         if not isinstance(incoming_sum, dict):
@@ -3024,11 +3037,14 @@ class SyncStore:
                             rc = dict(rd)
                             if not flags["share_dg_round_players"]:
                                 rc.pop("players", None)
-                            cd = self._clean_round_detail(rc.get("detail"), flags["share_dg_round_players"]) if (flags["share_dg_round_detail"] and len(rds) < 12) else None
+                            cd = self._clean_round_detail(rc.get("detail"), flags["share_dg_round_players"]) if (flags["share_dg_round_detail"] and len(rds) < 20) else None
                             if cd:
                                 rc["detail"] = cd
+                                rc["detail_state"] = "shared"
                             else:
                                 rc.pop("detail", None)
+                                # Tell viewers WHY there is no detail: the author switched it off vs. it simply was not published (old app, size, or older than the newest rounds).
+                                rc["detail_state"] = "author_off" if not flags["share_dg_round_detail"] else "not_published"
                             rds.append(rc)
                         dg_out["recent_rounds"] = rds
                     if flags["share_dg_courses"] and isinstance(dg_in.get("course_stats"), list):
@@ -3093,9 +3109,9 @@ class SyncStore:
                    share_disc_golf, share_running, share_wellness,
                    share_dg_bag, share_dg_extras, share_dg_rounds, share_dg_round_players, share_dg_round_detail, share_dg_courses,
                    share_runs_detail, share_running_shoes, share_prs, share_goals_habits,
-                   show_on_leaderboards, allow_follows, hide_from_directory, allow_round_tags, share_auto_publish,
+                   show_on_leaderboards, allow_follows, hide_from_directory, allow_round_tags, auto_accept_round_tags, share_auto_publish,
                    summary_json, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET
                    is_public=excluded.is_public,
                    visibility_mode=excluded.visibility_mode,
@@ -3119,6 +3135,7 @@ class SyncStore:
                    allow_follows=excluded.allow_follows,
                    hide_from_directory=excluded.hide_from_directory,
                    allow_round_tags=excluded.allow_round_tags,
+                   auto_accept_round_tags=excluded.auto_accept_round_tags,
                    share_auto_publish=excluded.share_auto_publish,
                    summary_json=excluded.summary_json,
                    updated_at=excluded.updated_at""",
@@ -3146,6 +3163,7 @@ class SyncStore:
                 1 if flags["allow_follows"] else 0,
                 1 if flags["hide_from_directory"] else 0,
                 1 if flags["allow_round_tags"] else 0,
+                1 if flags["auto_accept_round_tags"] else 0,
                 1 if flags["share_auto_publish"] else 0,
                 sum_json,
                 now_s,
@@ -3952,7 +3970,7 @@ class SyncStore:
         target = conn.execute("SELECT id, username, status FROM users WHERE id = ?", (to_user_id,)).fetchone()
         if not target or str(target["status"] or "") != "approved":
             raise ValueError("Target user not found or not approved.")
-        tp_row = conn.execute("SELECT allow_round_tags FROM community_profiles WHERE user_id = ?", (to_user_id,)).fetchone()
+        tp_row = conn.execute("SELECT allow_round_tags, auto_accept_round_tags FROM community_profiles WHERE user_id = ?", (to_user_id,)).fetchone()
         if tp_row is not None and not bool(tp_row["allow_round_tags"]):
             raise ValueError("This member has turned off round tagging in their privacy settings.")
         course_name = str(payload.get("course_name") or "").strip()[:120]
@@ -4011,7 +4029,9 @@ class SyncStore:
         if dup:
             raise ValueError(f"Already shared with @{target['username']} for this course and date.")
 
-        auto_confirm = bool(self.get_settings(conn).get("community_auto_approve_tags", False))
+        # Approved straight away when the server admin says so OR the recipient accepts tagged rounds automatically (default on).
+        recipient_auto = True if tp_row is None else bool(tp_row["auto_accept_round_tags"])
+        auto_confirm = bool(self.get_settings(conn).get("community_auto_approve_tags", False)) or recipient_auto
         init_status = "approved" if auto_confirm else "pending"
         ts = now_iso()
         cur = conn.execute(
@@ -5225,7 +5245,7 @@ class SyncStore:
                       cp.share_running, cp.share_runs_detail, cp.share_running_shoes,
                       cp.share_prs, cp.share_wellness, cp.share_goals_habits,
                       cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
-                      cp.allow_round_tags, cp.share_auto_publish,
+                      cp.allow_round_tags, cp.auto_accept_round_tags, cp.share_auto_publish,
                       COALESCE(cp.summary_json, '{}') AS summary_json,
                       COALESCE(cp.updated_at, '') AS profile_updated_at,
                       (SELECT MAX(sb.created_at) FROM sync_blobs sb WHERE sb.user_id = u.id) AS last_sync_at,

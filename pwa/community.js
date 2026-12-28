@@ -1104,7 +1104,7 @@
       ${st.aces ? `<div class="ll-srd-kpi"><span>Aces</span><strong>${_srdEsc(st.aces)}</strong></div>` : ""}
     </div>`;
     if (!d) {
-      return `<div class="ll-srd">${head}${kpis}<div class="ll-srd-note">${_srdEsc(a.display_name || a.username || "This player")} hasn't shared round detail (scorecard &amp; GPS map). They can turn on <strong>Share round detail</strong> in their Privacy settings.</div></div>`;
+      return `<div class="ll-srd">${head}${kpis}<div class="ll-srd-note">${_srdEsc(a.display_name || a.username || "This player")} ${it.detail_state === "author_off" ? "turned off round detail, so only the score is visible. They can turn on <strong>Share round detail</strong> in Privacy." : "hasn't published the scorecard &amp; GPS map for this round yet. It shows up after they open LifeLedger (updated to the latest version) with <strong>Share round detail</strong> on in Privacy."}</div></div>`;
     }
     const pars = Array.isArray(d.pars) ? d.pars : [];
     const holes = Math.max(pars.length, ...(d.scores || []).map((s) => (s.hole_scores || []).length), 0);
@@ -1217,6 +1217,7 @@
       stats: { holes: e.holes_count, score: e.total_score, par: e.par, diff: e.diff, aces: e.aces, birdies: e.birdies, is_scramble: e.is_scramble },
       players: e.players || [],
       detail: e.detail || null,
+      detail_state: e.detail_state || (e.detail ? "shared" : ""),
     };
   }
   function mountSharedItemDetail(rootEl, item) {
@@ -1237,8 +1238,79 @@
     });
   }
 
+  // ── Auto-share a saved round with the friends on it ───────────────────────────────────────────────────────────────
+  // rd: the saved round payload ({date, course_name, ..., scores:[{player_name,is_me,...}]}).
+  // deps: { members: [{user_id, username, display_name}], myUserId, send(payload) -> Promise<{ok, data?, error?}> }
+  // Each non-me player is matched to a member (a saved link, else an exact, UNIQUE name match which is then remembered).
+  // Returns { sent: [@username], dup: n, failed: [{name, error}], unmatched: [names] }. Never throws.
+  async function autoShareRound(rd, deps) {
+    const out = { sent: [], dup: 0, failed: [], unmatched: [] };
+    try {
+      const d = deps || {};
+      const members = (d.members || []).filter((m) => m && Number(m.user_id) && Number(m.user_id) !== Number(d.myUserId));
+      const scores = Array.isArray(rd && rd.scores) ? rd.scores : [];
+      const byUid = new Map(); // user_id -> {member, hitSc}
+      const seenUnmatched = new Set();
+      scores.forEach((sc) => {
+        if (!sc || sc.is_me) return;
+        splitTeamNames(sc.player_name).forEach((part) => {
+          const ck = canonicalName(part);
+          if (!ck) return;
+          let m = getLinkedMember(part);
+          if (!m) {
+            const hits = members.filter((x) => canonicalName(x.display_name) === ck || canonicalName(x.username) === ck);
+            if (hits.length === 1) { m = hits[0]; try { linkPlayer(part, m); } catch (_) {} }
+          }
+          if (m && Number(m.user_id) !== Number(d.myUserId) && members.some((x) => Number(x.user_id) === Number(m.user_id))) {
+            if (!byUid.has(Number(m.user_id))) byUid.set(Number(m.user_id), { member: m, hitSc: sc, name: part });
+          } else if (!seenUnmatched.has(ck)) { seenUnmatched.add(ck); out.unmatched.push(String(part).trim()); }
+        });
+      });
+      for (const [uid, hit] of byUid) {
+        const payload = {
+          to_user_id: uid,
+          recipient_player_name: hit.hitSc.player_name,
+          date: rd.date, course_name: rd.course_name, layout: rd.layout || "Main 18",
+          holes_count: rd.holes_count || 18, course_par: rd.course_par || 54,
+          hole_pars: rd.hole_pars || "", active_pins_json: rd.active_pins_json || "{}",
+          shot_log_json: rd.shot_log_json || "[]", weather: rd.weather || "", wind: rd.wind || "", notes: rd.notes || "",
+          scores: scores.map((sc) => ({
+            player_name: sc.player_name, is_me: sc.is_me ? 1 : 0, is_recipient: sc === hit.hitSc ? 1 : 0,
+            total_score: Number(sc.total_score || 0), hole_scores: sc.hole_scores || "",
+            aces: Number(sc.aces || 0), birdies: Number(sc.birdies || 0), pars: Number(sc.pars || 0),
+            bogeys: Number(sc.bogeys || 0), doubles: Number(sc.doubles || 0), triples: Number(sc.triples || 0),
+            fly_bogeys: Number(sc.fly_bogeys || 0), ob_strokes: Number(sc.ob_strokes || 0), notes: sc.notes || "",
+          })),
+        };
+        try {
+          const r = await d.send(payload);
+          if (r && r.ok) out.sent.push("@" + String(hit.member.username || hit.name));
+          else {
+            const em = String((r && ((r.data && r.data.error) || r.error)) || "Rejected by server");
+            if (/already (sent|shared)/i.test(em)) out.dup += 1; else out.failed.push({ name: hit.name, error: em });
+          }
+        } catch (err) {
+          const em = String((err && err.message) || "Network error");
+          if (/already (sent|shared)/i.test(em)) out.dup += 1; else out.failed.push({ name: hit.name, error: em });
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+  /** One short sentence about what autoShareRound did (empty string when nothing happened). */
+  function autoShareSummary(r) {
+    if (!r) return "";
+    const parts = [];
+    if (r.sent.length) parts.push(`Shared this round with ${r.sent.join(", ")}`);
+    if (r.unmatched.length) parts.push(`couldn't match ${r.unmatched.join(", ")} to a member (link them under Social)`);
+    if (r.failed.length) parts.push(`${r.failed.length} couldn't be sent`);
+    return parts.join(" · ");
+  }
+
   global.LifeLedgerCommunity = {
     getLinks,
+    autoShareRound,
+    autoShareSummary,
     getLinkedMember,
     getLinkedMembersInEntry,
     isOtherRealSocial,
