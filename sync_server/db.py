@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.11.0"
+SERVER_VERSION = "10.12.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -2754,8 +2754,13 @@ class SyncStore:
             is_me = bool(sc.get("is_me"))
             nm = str(sc.get("name") or "").strip()[:40] if (allow_names or is_me) else f"Player {i + 1}"
             hs = [(_i(x, 0, 40) or 0) for x in (sc.get("hole_scores") or [])[:36]] if isinstance(sc.get("hole_scores"), list) else []
-            scores.append({"name": nm or f"Player {i + 1}", "is_me": is_me, "hole_scores": hs, "total": _i(sc.get("total"), 0, 999) or 0,
-                           "ob": _i(sc.get("ob"), 0, 99) or 0})
+            row = {"name": nm or f"Player {i + 1}", "is_me": is_me, "hole_scores": hs, "total": _i(sc.get("total"), 0, 999) or 0,
+                   "ob": _i(sc.get("ob"), 0, 99) or 0}
+            # Optional hint from the author's own link: this row is that account. Only ever a hint (see _round_group_for).
+            mid = _i(sc.get("member_id"), 1, 2_000_000_000)
+            if mid and not is_me:
+                row["member_id"] = mid
+            scores.append(row)
         out["scores"] = scores
         shots = []
         for sh in (raw.get("shots") or [])[:120] if isinstance(raw.get("shots"), list) else []:
@@ -3089,6 +3094,239 @@ class SyncStore:
                 continue
             sers.append(self._serialize_community_row(rd2, include_detail=True, is_owner=(uid2 == int(viewer_id))))
         self._attach_cardmate_detail(conn, ser, self._cardmate_index(sers))
+
+    # ── Round groups (one tab per player in the app) ─────────────────────────────────────────────
+    # A round's detail is author-centred: every player's hole scores, but GPS shots only from the author. When several
+    # people recorded the same round (group lobby, or each their own copy, linked automatically or by hand), build one
+    # participant list from every copy the viewer may see. Each participant carries their OWN shots when their app
+    # shared them, otherwise just the scorecard. Runtime only, never stored.
+    def _cm_user_names(self, ser: dict[str, Any]) -> set[str]:
+        dn = str(ser.get("display_name") or "").strip()
+        names = {self._cm_norm(ser.get("username")), self._cm_norm(dn), self._cm_norm(dn.split()[0] if dn.split() else "")}
+        names.discard("")
+        return names
+
+    @staticmethod
+    def _cm_generic_name(nm: str) -> bool:
+        return nm in ("", "you", "me") or bool(re.fullmatch(r"player\d+", nm))
+
+    def _light_index(self, sers: list[dict[str, Any]]) -> dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]]:
+        """Rounds with NO detail of their own (tag-merged or old apps), by (date, course). They carry no shots, but they prove
+        which account a card row belongs to, so a guest row can be linked to its member."""
+        idx: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]] = {}
+        for ser in sers:
+            uid = int(ser.get("user_id") or 0)
+            for rd in ((((ser.get("summary") or {}).get("disc_golf")) or {}).get("recent_rounds") or []):
+                if not isinstance(rd, dict):
+                    continue
+                if isinstance(rd.get("detail"), dict) and rd.get("detail_state") != "cardmate":
+                    continue
+                idx.setdefault((str(rd.get("date") or "").strip(), self._cm_norm(rd.get("course_name"))), []).append((uid, ser, rd))
+        return idx
+
+    def _round_group_for(self, ser: dict[str, Any], rnd: dict[str, Any], index: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]], light: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]] | None = None) -> dict[str, Any] | None:
+        det = rnd.get("detail")
+        if not isinstance(det, dict):
+            return None
+        rows = [r for r in (det.get("scores") or []) if isinstance(r, dict)]
+        me_row = next((r for r in rows if r.get("is_me")), None)
+        if not rows or me_row is None:
+            return None
+        sub_uid = int(ser.get("user_id") or 0)
+        own = rnd.get("detail_state") != "cardmate"
+        key = (str(rnd.get("date") or "").strip(), self._cm_norm(rnd.get("course_name")))
+        all_cands = index.get(key, [])
+        sub_hs = [h for h in (self._cm_ints(r.get("hole_scores")) for r in rows) if h]
+        sub_other_names = {self._cm_norm(r.get("name")) for r in rows if not r.get("is_me")}
+        sub_names = self._cm_user_names(ser)
+
+        # 1) Which other accounts recorded this same round? Best copy per account; ties for one account are ambiguous -> skipped.
+        best_by_uid: dict[int, list[tuple[int, dict[str, Any], dict[str, Any]]]] = {}
+        best_pts: dict[int, int] = {}
+        for (ouid, oser, orn) in all_cands:
+            if ouid == sub_uid:
+                continue
+            orows = [r for r in ((orn.get("detail") or {}).get("scores") or []) if isinstance(r, dict)]
+            if not any(r.get("is_me") for r in orows):
+                continue
+            pts = 0
+            for r in orows:
+                h = self._cm_ints(r.get("hole_scores"))
+                if h and h in sub_hs:
+                    pts += 100
+                    break
+            onames = self._cm_user_names(oser)
+            if onames & {n for n in sub_other_names if not self._cm_generic_name(n)}:
+                pts += 10
+            if sub_names & {self._cm_norm(r.get("name")) for r in orows if not r.get("is_me") and not self._cm_generic_name(self._cm_norm(r.get("name")))}:
+                pts += 10
+            if pts < 10:
+                continue
+            if pts > best_pts.get(ouid, 0):
+                best_pts[ouid] = pts
+                best_by_uid[ouid] = [(ouid, oser, orn)]
+            elif pts == best_pts.get(ouid, 0):
+                best_by_uid[ouid].append((ouid, oser, orn))
+        seeds = [v[0] for v in best_by_uid.values() if len(v) == 1]
+
+        def _hs(row: dict[str, Any]) -> list[int]:
+            out: list[int] = []
+            for x in (row.get("hole_scores") or []):
+                try:
+                    out.append(int(x))
+                except Exception:
+                    out.append(0)
+            return out
+
+        parts: list[dict[str, Any]] = []
+
+        def _user_part(uid: int, user: dict[str, Any], row: dict[str, Any], shots: list[Any], is_own_card: bool) -> dict[str, Any]:
+            return {
+                "user_id": uid, "username": str(user.get("username") or ""),
+                "name": str(user.get("display_name") or user.get("username") or "Player")[:40],
+                "avatar": str(user.get("avatar_emoji") or "\U0001F464")[:8],
+                "is_author": uid == sub_uid, "hole_scores": _hs(row), "total": int(row.get("total") or 0), "ob": int(row.get("ob") or 0),
+                "shots": [x for x in shots if isinstance(x, dict)] if is_own_card else [],
+                "_names": self._cm_user_names(user),
+            }
+
+        parts.append(_user_part(sub_uid, ser, me_row, det.get("shots") or [], own))
+        for (ouid, oser, orn) in seeds:
+            orows = [r for r in ((orn.get("detail") or {}).get("scores") or []) if isinstance(r, dict)]
+            orow = next((r for r in orows if r.get("is_me")), None)
+            if orow is not None and not any(p["user_id"] == ouid for p in parts):
+                parts.append(_user_part(ouid, oser, orow, (orn.get("detail") or {}).get("shots") or [], True))
+
+        def _find(row: dict[str, Any]) -> dict[str, Any] | None:
+            mid = int(row.get("member_id") or 0)
+            if mid:
+                for p in parts:
+                    if p["user_id"] == mid:
+                        return p
+            h = self._cm_ints(row.get("hole_scores"))
+            if h:
+                for p in parts:
+                    if self._cm_ints(p["hole_scores"]) == h:
+                        return p
+            nm = self._cm_norm(row.get("name"))
+            if not self._cm_generic_name(nm):
+                for p in parts:
+                    if nm in p["_names"]:
+                        return p
+            return None
+
+        sources: list[tuple[list[dict[str, Any]], bool]] = [([r for r in rows if not r.get("is_me")], True)]
+        for (_ouid, _oser, orn) in seeds:
+            sources.append(([r for r in ((orn.get("detail") or {}).get("scores") or []) if isinstance(r, dict) and not r.get("is_me")], False))
+        for srows, _is_sub in sources:
+            for row in srows:
+                p = _find(row)
+                nm = str(row.get("name") or "").strip()[:40]
+                if p is not None:
+                    if not p["hole_scores"] and _hs(row):
+                        p["hole_scores"] = _hs(row)
+                        p["total"] = p["total"] or int(row.get("total") or 0)
+                    if p["user_id"] is None and nm and self._cm_generic_name(self._cm_norm(p["name"])) and not self._cm_generic_name(self._cm_norm(nm)):
+                        p["name"] = nm
+                    if p["user_id"] is None and nm:
+                        p["_names"].add(self._cm_norm(nm))
+                    continue
+                if len(parts) >= 8:
+                    continue
+                mid = int(row.get("member_id") or 0)
+                hinted = next(((u, us, rn2) for (u, us, rn2) in all_cands if u == mid and mid != sub_uid), None) if mid else None
+                if hinted is not None and not any(q["user_id"] == mid for q in parts):
+                    hrows = [r for r in ((hinted[2].get("detail") or {}).get("scores") or []) if isinstance(r, dict)]
+                    hrow = next((r for r in hrows if r.get("is_me")), None)
+                    if hrow is not None:
+                        parts.append(_user_part(mid, hinted[1], hrow, (hinted[2].get("detail") or {}).get("shots") or [], True))
+                        continue
+                parts.append({"user_id": None, "username": "", "name": nm or f"Player {len(parts) + 1}", "avatar": "", "is_author": False,
+                              "hole_scores": _hs(row), "total": int(row.get("total") or 0), "ob": int(row.get("ob") or 0), "shots": [],
+                              "_names": {self._cm_norm(nm)} - {""}})
+        # Link leftover guest rows to members who have a matching round but shared no detail (identity only, no shots).
+        if light:
+            used = {p["user_id"] for p in parts if p["user_id"]}
+            for p in parts:
+                if p["user_id"] is not None:
+                    continue
+                h = self._cm_ints(p["hole_scores"])
+                pn = self._cm_norm(p["name"])
+                hits = []
+                for (u, us, lr) in light.get(key, []):
+                    if u in used or u == sub_uid:
+                        continue
+                    lh = self._cm_ints(lr.get("hole_scores"))
+                    if (h and lh == h) or (not self._cm_generic_name(pn) and pn in self._cm_user_names(us) and int(lr.get("total_score") or 0) == p["total"] > 0):
+                        hits.append((u, us))
+                if len(hits) == 1:
+                    u, us = hits[0]
+                    used.add(u)
+                    p.update({"user_id": u, "username": str(us.get("username") or ""), "name": str(us.get("display_name") or us.get("username") or p["name"])[:40],
+                              "avatar": str(us.get("avatar_emoji") or "\U0001F464")[:8]})
+        if len(parts) < 2:
+            return None
+        for p in parts:
+            p.pop("_names", None)
+            shots = p["shots"]
+            p["has_gps"] = any(x.get("lat") is not None and x.get("lng") is not None for x in shots)
+            p["shots_count"] = len(shots)
+            p["source"] = "own" if shots or p["user_id"] in {sub_uid if own else -1, *[u for (u, _s, _r) in seeds]} else "scorecard"
+        # Course layout: fill pins/pars from the best copy when the subject's own detail lacks them.
+        if not det.get("pins"):
+            best_pins: dict[str, Any] = {}
+            for (_u, _s, orn) in seeds:
+                pn = (orn.get("detail") or {}).get("pins") or {}
+                if isinstance(pn, dict) and len(pn) > len(best_pins):
+                    best_pins = pn
+            if best_pins:
+                det["pins"] = json.loads(json.dumps(best_pins))
+        if not det.get("pars"):
+            for (_u, _s, orn) in seeds:
+                pr = (orn.get("detail") or {}).get("pars")
+                if isinstance(pr, list) and pr:
+                    det["pars"] = list(pr)
+                    break
+        parts.sort(key=lambda p: (not p["is_author"], not p["has_gps"], p["user_id"] is None))
+        return {"players": parts, "any_gps": any(p["has_gps"] for p in parts)}
+
+    def _attach_round_groups(self, ser: dict[str, Any], index: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]], limit: int = 25, light: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]] | None = None) -> int:
+        dg = ((ser.get("summary") or {}).get("disc_golf"))
+        if not isinstance(dg, dict) or not index:
+            return 0
+        n = 0
+        for rnd in (dg.get("recent_rounds") or [])[:limit]:
+            if not isinstance(rnd, dict) or not isinstance(rnd.get("detail"), dict):
+                continue
+            try:
+                grp = self._round_group_for(ser, rnd, index, light)
+            except Exception:
+                grp = None
+            if grp:
+                rnd["detail"]["group"] = grp
+                n += 1
+        return n
+
+    def _attach_round_groups_for(self, conn: sqlite3.Connection, ser: dict[str, Any], viewer_id: int) -> None:
+        """Member-profile view: index every profile the viewer may see, INCLUDING the one being viewed, then group its rounds."""
+        dg = ((ser.get("summary") or {}).get("disc_golf")) or {}
+        if not any(isinstance(r, dict) and isinstance(r.get("detail"), dict) for r in (dg.get("recent_rounds") or [])):
+            return
+        sers: list[dict[str, Any]] = [ser]
+        for row in conn.execute(
+            """SELECT u.id AS user_id, u.username, cp.*
+               FROM community_profiles cp
+               JOIN users u ON u.id = cp.user_id
+               WHERE cp.is_public = 1 AND u.status = 'approved'"""
+        ).fetchall():
+            rd2 = dict(row)
+            uid2 = int(rd2["user_id"])
+            if uid2 == int(ser.get("user_id") or 0):
+                continue
+            if uid2 != int(viewer_id) and not self._can_view_community_profile(conn, rd2, viewer_id):
+                continue
+            sers.append(self._serialize_community_row(rd2, include_detail=True, is_owner=(uid2 == int(viewer_id))))
+        self._attach_round_groups(ser, self._cardmate_index(sers), light=self._light_index(sers))
 
     def get_community_profile(self, conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         row = conn.execute(
@@ -3442,6 +3680,10 @@ class SyncStore:
             self._attach_cardmate_detail_for(conn, ser, int(viewer_user_id))
         except Exception:
             pass
+        try:
+            self._attach_round_groups_for(conn, ser, int(viewer_user_id))
+        except Exception:
+            pass
         out_map, in_set = self._follow_status_map(conn, viewer_user_id)
         ser["followers_count"] = int(rd.get("followers_count") or 0)
         ser["follow_status"] = out_map.get(int(target_user_id), "")
@@ -3652,6 +3894,12 @@ class SyncStore:
         for ser0 in vis_sers.values():
             try:
                 self._attach_cardmate_detail(conn, ser0, cm_index)
+            except Exception:
+                pass
+        light_index = self._light_index(list(vis_sers.values()))
+        for ser0 in vis_sers.values():
+            try:
+                self._attach_round_groups(ser0, cm_index, light=light_index)
             except Exception:
                 pass
 

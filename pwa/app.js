@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.11.0";
+  const PWA_VERSION = "12.12.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -2368,6 +2368,8 @@
   }
 
   let _mAutoPubTimer = null;
+  // Linking/unlinking a player changes who each shared round's card rows point to, so republish (debounced inside).
+  window.addEventListener("ll-social-links-changed", () => { try { scheduleMobileAutoPublishSocial(false); } catch (_) {} });
   function scheduleMobileAutoPublishSocial(force = false) {
     if (_mAutoPubTimer) clearTimeout(_mAutoPubTimer);
     _mAutoPubTimer = setTimeout(async () => {
@@ -4958,6 +4960,25 @@
       }
     });
     const hasSavedMe = saved.some((p) => Number(p.is_me || 0) === 1);
+    // Names that identify the account owner (username / social display name), so a live-round "You" and an imported
+    // "Dylan" resolve to ONE person (display only; nothing is written to saved_people).
+    const myNameKeys = new Set();
+    const addMyName = (v) => {
+      const k = _canonPersonName(v);
+      if (!k) return;
+      myNameKeys.add(k);
+      const first = k.split(" ")[0];
+      if (first && first.length >= 3) myNameKeys.add(first);
+    };
+    addMyName(state.auth && state.auth.username);
+    const mpf = (state.mCommunity && state.mCommunity.my_profile) || {};
+    addMyName(mpf.display_name); addMyName(mpf.username);
+    const myUser = _canonPersonName((state.auth && state.auth.username) || "");
+    const isMyName = (nm) => {
+      const k = _canonPersonName(nm);
+      if (!k) return false;
+      return myNameKeys.has(k) || Boolean(myUser && k.length >= 3 && myUser.startsWith(k));
+    };
     const extra = [];
     if (!sport || sport === "disc_golf") {
       tbl("disc_golf_scores").forEach((s) => {
@@ -4974,7 +4995,20 @@
         });
       });
     }
-    return [...saved, ...extra];
+    let all = [...saved, ...extra];
+    if (!hasSavedMe) {
+      // Fold the "You"/"Me" history row into the person who is actually the account owner (saved or history).
+      const selfRow = all.find((p) => isMyName(p.name) && !_isYouAlias(p.name));
+      const youRows = all.filter((p) => _isYouAlias(p.name) && p.fromHistory);
+      if (selfRow && youRows.length) {
+        all = all.filter((p) => !youRows.includes(p)).map((p) => (p === selfRow ? { ...p, is_me: 1, color_hex: p.color_hex || "#00c805" } : p));
+      }
+    }
+    return all;
+  }
+  function _isYouAlias(name) {
+    const k = _canonPersonName(name);
+    return k === "you" || k === "me";
   }
 
   function _countDgCoursePins(raw) {
@@ -5345,6 +5379,7 @@
             </div>
           ` : `<div class="m-muted" style="font-size:12px">Bag is private.</div>`)
           : profileSub === "rounds" ? `
+            ${Comm.memberRoundsNote ? Comm.memberRoundsNote(theirRounds, detail) : ""}
             <div style="max-height:42dvh;overflow-y:auto">${(profRoundsRef = { rows: theirRounds, author: detail }, theirRounds).map((rd, ri) => `<div class="m-row" data-mcomm-prof-rd="${ri}" style="padding:6px 0;cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(rd.course_name)}${rd.is_scramble ? ` <span class="m-pill blue" style="font-size:9px">Scramble</span>` : ""}${rd.is_partial ? ` <span class="m-pill amber" style="font-size:9px">Partial</span>` : ""}</div><div class="m-row-sub">${esc(rd.date)}</div></div><strong>${rd.is_partial ? "—" : Comm.fmtDiff(rd.diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared rounds.</div>`}</div>
           ` : `
             ${theirShoes.length ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px">${theirShoes.map((s) => `<span class="m-pill neutral">👟 ${esc(s.brand)} ${esc(s.model)} (${s.miles} mi)</span>`).join("")}</div>` : ""}
@@ -16279,7 +16314,7 @@
         const pName = typeof pObj === "string" ? pObj : pObj.name;
         const pIsMe = typeof pObj === "object" && Number(pObj.is_me || 0) === 1;
         const key = norm(pName);
-        if (pIsMe && savedMeCount === 1 && Number(sc.is_me || 0) === 1 && !Number(sc.is_team || 0)) return true;
+        if (pIsMe && savedMeCount <= 1 && Number(sc.is_me || 0) === 1 && !Number(sc.is_team || 0)) return true;
         const lk = Comm ? Comm.getLinkedMember(pName) : null;
         const aliasKeys = new Set([key]);
         if (lk && Array.isArray(lk.aliases)) lk.aliases.forEach((a) => { const ak = norm(a); if (ak) aliasKeys.add(ak); });
@@ -16381,7 +16416,7 @@
             </div>`;
           }).join("")}
         </div>` : ""}
-        <div class="m-card" data-fold="dgp-guests">
+        <div class="m-card" data-fold="dgp-guests" ${extraPeopleMob.length ? "data-fold-open" : ""}>
           <div class="m-card-title"><span>👥 Extra / Guest Players (${extraPeopleMob.length})</span></div>
           ${extraPeopleMob.length ? extraPeopleMob.map((p) => {
             const st = pStats(p);
@@ -29275,7 +29310,7 @@
     } catch {}
   }
 
-  // ---- v10.11.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.12.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

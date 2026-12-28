@@ -2628,7 +2628,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v10.11.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v10.12.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -3476,7 +3476,7 @@ html[data-theme="light"] .m-hub-kpi {
   background: #ffffff;
 }
 
-/* ---- v10.11.0: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
+/* ---- v10.12.0: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
 html[data-card-style="elevated"] .m-card { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28); border-color: transparent; }
 html[data-card-style="tinted"] .m-card { background: color-mix(in srgb, var(--green) 7%, var(--surface)); }
 html[data-card-style="glass"] .m-card {
@@ -3544,7 +3544,7 @@ html[data-theme="mono_pro"][data-mode="light"] {
   --text: #0a0a0a; --text-muted: #6e6e6e; --green: #18181b; --green-soft: rgba(24,24,27,0.1);
 }
 
-/* ---- v10.11.0: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
+/* ---- v10.12.0: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
 .m-sim-exit-bar {
   position: fixed;
   top: calc(var(--safe-top) + 8px);
@@ -4533,6 +4533,18 @@ html .dg-live-menu { flex-wrap: wrap; }
 .ll-srd-shots { border: 1px solid var(--border-subtle, rgba(255,255,255,0.1)); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; }
 .ll-srd-shots > summary { cursor: pointer; font-weight: 700; min-height: 32px; display: flex; align-items: center; }
 .ll-srd-shole { padding: 6px 0; border-top: 1px solid var(--border-subtle, rgba(255,255,255,0.08)); display: flex; flex-direction: column; gap: 2px; }
+.ll-srd-tabs { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; scrollbar-width: thin; }
+.ll-srd-tab { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border-subtle, rgba(255,255,255,0.14)); background: var(--surface-2, rgba(255,255,255,0.05)); color: inherit; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.ll-srd-tab em { font-style: normal; font-size: 10px; font-weight: 600; opacity: 0.65; }
+.ll-srd-tab.active { background: var(--accent, #00c805); border-color: var(--accent, #00c805); color: #04130a; }
+.ll-srd-tab.active em { opacity: 0.8; }
+.ll-srd-tab:focus-visible { outline: 2px solid var(--accent, #0a84ff); outline-offset: 2px; }
+.ll-srd-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ll-srd-panel[hidden] { display: none; }
+.ll-srd-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; flex: 0 0 9px; vertical-align: middle; }
+.ll-srd-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; }
+.ll-srd-lg { display: inline-flex; align-items: center; gap: 5px; }
+.ll-srd-lg i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
 
 /* Today tab: tappable header pill used on every section card */
 .m-pill-link { border: none; cursor: pointer; }
