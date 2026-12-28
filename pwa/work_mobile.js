@@ -198,8 +198,8 @@
     </div>`;
 
     const tools = `<div class="m-card"><div class="m-card-title"><span>🚗 Gig Work</span><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="m-pill blue" style="border:none;cursor:pointer" id="btn-mw-add-spark">+ Log</button></div></div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="m-btn sm" id="btn-mw-scan-spark">↻ Scan deposits</button><button type="button" class="m-btn sm" data-open-imp="stride">⇪ Import CSV</button><button type="button" class="m-btn sm" data-more-sub="gig_work">⚙ Presets</button></div></div>`;
-    return `${tools}${odoHtml}${chips}${kpis}${charts}${dedHtml}${hist}`;
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="m-btn sm" data-open-imp="stride">⇪ Import CSV</button><button type="button" class="m-btn sm" data-more-sub="gig_work">⚙ Presets</button></div></div>`;
+    return `${tools}${renderDepositCard(ctx)}${odoHtml}${chips}${kpis}${charts}${dedHtml}${hist}`;
   }
 
   function openGigSheet(ctx, opts) {
@@ -229,7 +229,7 @@
         <div class="m-grid-2">${nf("Base pay $", "base_pay", ex && ex.base_pay)}${nf("Tips $", "tips", ex && ex.tips)}</div>
         <div class="m-grid-2">${nf("Miles", "mileage", ex && ex.mileage, "0.1")}${nf("Hours", "hours_worked", ex && ex.hours_worked, "0.25")}</div>
         <details class="m-details-card" ${adv || (ex && (num(ex.incentives) || num(ex.gas_expense) || num(ex.other_expenses) || num(ex.trips_count) || ex.notes || ex.odometer_start != null)) ? "open" : ""}>
-          <summary>More details</summary>
+          <summary>More details <span class="m-muted">▾</span></summary>
           <div style="display:flex;flex-direction:column;gap:9px;margin-top:8px">
             <div class="m-grid-2">${nf("Bonus / incentives $", "incentives", ex && ex.incentives)}${nf("Trips / deliveries", "trips_count", ex && ex.trips_count, "1")}</div>
             <div class="m-grid-2">${nf("Gas $", "gas_expense", ex && ex.gas_expense)}${nf("Other expenses $", "other_expenses", ex && ex.other_expenses)}</div>
@@ -333,7 +333,7 @@
         <div class="m-grid-2"><div class="m-field"><label>Start</label><input class="m-input" type="time" name="start_time" value="${esc(s.start_time || "09:00")}" /></div><div class="m-field"><label>End</label><input class="m-input" type="time" name="end_time" value="${esc(s.end_time || "17:00")}" /></div></div>
         <div class="m-grid-2"><div class="m-field"><label>Unpaid break (min)</label><input class="m-input" type="number" name="unpaid_break_mins" min="0" step="5" inputmode="numeric" value="${esc(s.unpaid_break_mins ?? 30)}" /></div><div class="m-field"><label>Pay rate $/hr</label><input class="m-input" type="number" name="hourly_rate" min="0" step="0.01" inputmode="decimal" value="${esc(v(s.hourly_rate))}" /></div></div>
         <div class="m-row-sub" id="mw-sh-calc" style="font-weight:700"></div>
-        <details class="m-details-card" ${ex && (s.hours_override || s.notes) ? "open" : ""}><summary>More details</summary><div style="display:flex;flex-direction:column;gap:9px;margin-top:8px">
+        <details class="m-details-card" ${ex && (s.hours_override || s.notes) ? "open" : ""}><summary>More details <span class="m-muted">▾</span></summary><div style="display:flex;flex-direction:column;gap:9px;margin-top:8px">
           <div class="m-field"><label>Status</label><select class="m-select" name="status">${["scheduled", "completed", "missed", "cancelled"].map((k) => `<option ${String(s.status || "scheduled") === k ? "selected" : ""}>${k}</option>`).join("")}</select></div>
           <div class="m-field"><label>Hours override (optional)</label><input class="m-input" type="number" name="hours_override" min="0" step="0.25" inputmode="decimal" value="${esc(v(s.hours_override))}" /></div>
           <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" rows="2">${esc(s.notes || "")}</textarea></div>
@@ -516,7 +516,7 @@
         <div class="m-grid-2">${nf("Regular hours", "regular_hours", s.regular_hours, "0.01")}${nf("Hourly rate $", "regular_rate", s.regular_rate)}</div>
         <div class="m-grid-2">${nf("Gross pay $", "gross_pay", s.gross_pay)}${nf("Net pay $", "net_pay", s.net_pay)}</div>
         <div class="m-grid-2">${nf("Federal tax $", "federal_tax", s.federal_tax)}${nf("State tax $", "state_tax", s.state_tax)}</div>
-        <details class="m-details-card" ${adv || (ex && (num(s.overtime_hours) || num(s.bonus_pay) || num(s.social_security) || num(s.medicare) || num(s.other_deductions) || s.notes)) ? "open" : ""}><summary>More details</summary><div style="display:flex;flex-direction:column;gap:9px;margin-top:8px">
+        <details class="m-details-card" ${adv || (ex && (num(s.overtime_hours) || num(s.bonus_pay) || num(s.social_security) || num(s.medicare) || num(s.other_deductions) || s.notes)) ? "open" : ""}><summary>More details <span class="m-muted">▾</span></summary><div style="display:flex;flex-direction:column;gap:9px;margin-top:8px">
           <div class="m-grid-2">${nf("Overtime hours", "overtime_hours", s.overtime_hours)}${nf("Overtime rate $", "overtime_rate", s.overtime_rate)}</div>
           <div class="m-grid-2">${nf("Bonus $", "bonus_pay", s.bonus_pay)}${nf("Other deductions $", "other_deductions", s.other_deductions)}</div>
           <div class="m-grid-2">${nf("Social Security $", "social_security", s.social_security)}${nf("Medicare $", "medicare", s.medicare)}</div>
@@ -631,6 +631,183 @@
     };
   }
 
+  /* ===================== DEPOSIT RECOGNITION (port of backend/gig_platforms.py) ===================== */
+  const DEP_KEYWORDS = [
+    ["uber_eats", ["uber eats", "ubereats"]],
+    ["doordash", ["doordash", "door dash", "dasher"]],
+    ["instacart", ["instacart", "maplebear"]],
+    ["amazon_flex", ["amazon flex", "amzn flex"]],
+    ["grubhub", ["grubhub", "grub hub"]],
+    ["shipt", ["shipt"]],
+    ["lyft", ["lyft"]],
+    ["uber", ["uber technologies", "uber bv", "uber trip", "uber"]],
+    ["spark", ["walmart spark", "delivery drivers inc", "delivery drivers", "ddi ", "onepay", "one pay", "one finance", "branch app", "branch messenger", "spark driver", "spark payout", "spark"]],
+  ];
+  const DEP_GENERIC = ["direct deposit", "ach deposit", "ach credit", "instant pay", "deposit", "payroll", "payout", "walmart", "ddi", "branch", "onepay", "one pay"];
+  const DEP_SKIP = ["interest paid", "interest earned", "dividend", "tax refund", "irs treas", "cash back", "cashback", "reward"];
+  const DEP_BAD_ACCT = ["credit_card", "car_loan", "student_loan", "loan", "pay_in_4", "mortgage"];
+  const DEP_DEFAULT_KW = "spark,onepay,one pay,walmart spark,branch,ddi,doordash,instacart,uber,lyft,grubhub,amazon flex,shipt";
+
+  function depSettings(ctx) {
+    const en = String(ctx.sFlag("spark_auto_recognize_deposits", "true")).trim().toLowerCase();
+    let mode = String(ctx.sFlag("spark_deposit_mode", "auto")).trim().toLowerCase();
+    if (!["auto", "daily", "weekly"].includes(mode)) mode = "auto";
+    return { enabled: !["false", "0", "off", "no"].includes(en), mode, acc: String(ctx.sFlag("spark_deposit_account_id", "")).trim() };
+  }
+  function isOnepayAcct(acc) {
+    if (!acc) return false;
+    const hay = `${acc.name || ""} ${acc.institution || ""}`.toLowerCase();
+    return ["onepay", "one pay", "one finance", "spark", "branch"].some((k) => hay.includes(k));
+  }
+  function matchDeposit(tx, acc, enabledIds, dedicatedId, extraKws) {
+    const hay = `${tx.merchant || ""} ${tx.description || ""} ${tx.notes || ""}`.toLowerCase().replace(/\s+/g, " ").trim();
+    const isDedicated = dedicatedId != null && tx.account_id != null && Number(tx.account_id) === dedicatedId;
+    const onepay = isOnepayAcct(acc) || isDedicated;
+    const instant = ["onepay", "one pay", "one finance", "branch", "instant"].some((k) => hay.includes(k));
+    if (DEP_SKIP.some((k) => hay.includes(k))) return [null, false];
+    for (const [pid, kws] of DEP_KEYWORDS) {
+      if (!enabledIds.has(pid)) continue;
+      if (kws.some((k) => hay.includes(k))) return [pid, !!(onepay || instant || pid === "spark")];
+    }
+    if (enabledIds.has("spark") && onepay && (DEP_GENERIC.some((k) => hay.includes(k)) || isDedicated)) return ["spark", true];
+    if (enabledIds.has("spark") && extraKws.length && extraKws.some((k) => k.length >= 3 && hay.includes(k))) return ["spark", !!(onepay || instant)];
+    return [null, false];
+  }
+
+  /** Finds bank deposits that are gig pay and logs them into spark_entries without duplicates.
+   *  Mutates the snapshot (unless dryRun); the caller commits. Returns {skipped, reason, count, total, items}. */
+  function scanDeposits(ctx, opts) {
+    const dry = !!(opts && opts.dryRun);
+    const none = (reason) => ({ ok: true, skipped: true, reason, count: 0, total: 0, items: [] });
+    if (secOff(ctx, "spark")) return none("The Gig / Spark module is turned off.");
+    const set = depSettings(ctx);
+    if (!set.enabled) return none("Deposit auto-recognition is turned off. Switch on Auto-log to use it.");
+    const dedicated = /^\d+$/.test(set.acc) ? Number(set.acc) : null;
+    const extraKws = String(ctx.sFlag("spark_deposit_keywords", DEP_DEFAULT_KW)).split(",").map((k) => k.trim().toLowerCase()).filter((k) => k.length >= 3);
+    const platforms = (ctx.getGigPlatforms() || []).filter((p) => p.enabled);
+    if (!platforms.length) return none("No gig apps are switched on. Enable one in Presets first.");
+    const pMap = Object.fromEntries(platforms.map((p) => [p.id, p]));
+    const enabledIds = new Set(Object.keys(pMap));
+    const accMap = new Map(ctx.tbl("accounts").map((a) => [Number(a.id), a]));
+    const sp = ctx.ensureTable("spark_entries");
+
+    const seen = new Set(), weekly = new Map(), manual = [];
+    sp.forEach((e) => {
+      if (!String(e.notes || "").toLowerCase().includes("auto-recognized")) manual.push([String(e.platform || "spark"), String(e.week_start || "").slice(0, 10), String(e.week_end || "").slice(0, 10)]);
+    });
+    sp.forEach((e) => {
+      if (e.synced_transaction_id != null && e.synced_transaction_id !== "") seen.add(Number(e.synced_transaction_id));
+      String(e.notes || "").replace(/tx#(\d+)/g, (_, id) => { seen.add(Number(id)); return ""; });
+      weekly.set(`${e.platform || "spark"}|${String(e.week_start || "").slice(0, 10)}|${String(e.week_end || "").slice(0, 10)}`, e);
+    });
+
+    const txs = ctx.tbl("transactions").filter((t) => {
+      const ty = String(t.type || "").toLowerCase();
+      return (ty === "income" || ty === "deposit") && Number(t.amount) > 0 && (t.to_account_id == null || t.to_account_id === "") && !["spark", "paystub"].includes(String(t.source || "").toLowerCase());
+    }).sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || num(a.id) - num(b.id));
+
+    const items = []; let total = 0, skippedManual = 0;
+    for (const tx of txs) {
+      const tid = Number(tx.id);
+      if (seen.has(tid)) continue;
+      const acc = tx.account_id != null ? accMap.get(Number(tx.account_id)) : null;
+      if (acc && DEP_BAD_ACCT.includes(String(acc.type || "").toLowerCase())) continue;
+      const [pid, onepay] = matchDeposit(tx, acc, enabledIds, dedicated, extraKws);
+      if (!pid) continue;
+      const pInfo = pMap[pid] || { name: "Walmart Spark", schedule: "weekly" };
+      const dstr = String(tx.date || "").slice(0, 10);
+      const m = dstr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!m) continue;
+      const amt = r2(Math.abs(num(tx.amount)));
+      if (amt <= 0) continue;
+      if (manual.some(([mp, ms, me]) => mp === pid && ms <= dstr && dstr <= me)) { skippedManual++; seen.add(tid); continue; }
+      const daily = set.mode === "daily" ? true : set.mode === "weekly" ? false : !!(onepay || String(pInfo.schedule || "").toLowerCase() === "daily");
+      const label = String(tx.merchant || tx.description || "Deposit").trim().slice(0, 80);
+      const noteLine = `Auto-recognized ${pInfo.name || pid} deposit (tx#${tid}): ${label}`;
+      let ws = dstr, we = dstr;
+      if (!daily) {
+        const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+        const mon = new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 86400000);
+        ws = mon.toISOString().slice(0, 10); we = new Date(mon.getTime() + 6 * 86400000).toISOString().slice(0, 10);
+      }
+      if (!dry) {
+        const key = `${pid}|${ws}|${we}`;
+        if (!daily && weekly.has(key)) {
+          const ex = weekly.get(key);
+          ex.base_pay = r2(num(ex.base_pay) + amt);
+          ex.notes = `${String(ex.notes || "").trim()}\n${noteLine}`.trim();
+          if (ex.deposit_account_id == null) ex.deposit_account_id = tx.account_id != null ? tx.account_id : null;
+        } else {
+          const row = { id: ctx.nextId(sp), platform: pid, week_start: ws, week_end: we, base_pay: amt, tips: 0, incentives: 0, mileage: 0, hours_worked: 0, trips_count: 0, gas_expense: 0, other_expenses: 0, deposit_account_id: tx.account_id != null ? tx.account_id : null, synced_transaction_id: tid, notes: noteLine, is_demo: 0 };
+          sp.push(row);
+          if (!daily) weekly.set(key, row);
+        }
+        if (num(tx.manual_override) === 0 && ["", "other", "uncategorized", "income", "deposit"].includes(String(tx.category || "").trim().toLowerCase())) {
+          tx.category = pid === "spark" ? "Walmart Spark" : String(pInfo.name || "Gig Income");
+        }
+      }
+      seen.add(tid); total += amt;
+      items.push({ transaction_id: tid, platform: pid, date: dstr, week_start: ws, week_end: we, mode: daily ? "daily" : "weekly", amount: amt, merchant: label });
+    }
+    return { ok: true, skipped: false, mode: set.mode, count: items.length, total: r2(total), skippedAlreadyLogged: skippedManual, items };
+  }
+
+  /** Auto-logged rows that sit inside a week you also entered by hand (double counted). Only those are ever removed. */
+  function findDuplicates(ctx, remove) {
+    const rows = ctx.tbl("spark_entries").filter((r) => num(r.is_demo) === 0);
+    const isAuto = (r) => String(r.notes || "").toLowerCase().includes("auto-recognized");
+    const man = rows.filter((r) => !isAuto(r));
+    const dups = rows.filter(isAuto).filter((r) => {
+      const ws = String(r.week_start).slice(0, 10), we = String(r.week_end).slice(0, 10);
+      return man.some((m) => m.platform === r.platform && String(m.week_start).slice(0, 10) <= ws && we <= String(m.week_end).slice(0, 10));
+    }).map((r) => ({ id: r.id, amount: r2(num(r.base_pay) + num(r.tips) + num(r.incentives)) }));
+    if (remove && dups.length) {
+      const ids = new Set(dups.map((d) => String(d.id)));
+      ctx.state.snapshot.tables.spark_entries = ctx.tbl("spark_entries").filter((r) => !ids.has(String(r.id)));
+    }
+    return { count: dups.length, total: r2(dups.reduce((a, d) => a + d.amount, 0)) };
+  }
+
+  async function runScan(ctx) {
+    const r = scanDeposits(ctx);
+    if (r.skipped) { ctx.toast(r.reason, true); return; }
+    if (r.count > 0) await ctx.commitLocalEdit(`⚡ Auto-logged ${r.count} gig deposit(s) (${ctx.money(r.total)})!`);
+    else ctx.toast("All deposits checked — no new gig payouts found.");
+  }
+  async function runDedupe(ctx) {
+    const pre = findDuplicates(ctx, false);
+    if (!pre.count) { ctx.toast("No double-counted earnings found."); return; }
+    if (!confirm(`Found ${pre.count} auto-logged deposit row(s) totalling ${ctx.money(pre.total)} that overlap weeks you entered by hand.\n\nRemove these duplicate rows? Your bank transactions and your own entries are not touched.`)) return;
+    findDuplicates(ctx, true);
+    await ctx.commitLocalEdit(`✓ Removed ${pre.count} duplicate row(s) — ${ctx.money(pre.total)} no longer double-counted.`);
+  }
+
+  let depOpen = false;
+  function renderDepositCard(ctx) {
+    const set = depSettings(ctx);
+    const accts = ctx.tbl("accounts").filter((a) => num(a.is_active ?? 1) !== 0 && a.is_active !== 0 && !DEP_BAD_ACCT.includes(String(a.type || "").toLowerCase()));
+    return `<details class="m-card m-details-card" ${depOpen ? "open" : ""}>
+      <summary data-mw-depsum="1"><span>⚡ Auto-recognize deposits <span class="m-pill ${set.enabled ? "green" : "neutral"}" style="font-size:9.5px;margin-left:6px">${set.enabled ? "On" : "Off"}</span></span><span class="m-muted">▾</span></summary>
+      <div style="display:flex;flex-direction:column;gap:9px;margin-top:8px">
+        <div class="m-row-sub">Finds incoming Spark, OnePay, DoorDash, Instacart and other gig payouts in your bank transactions and logs them here without duplicates.${set.enabled ? " It also runs after a bank import or Plaid sync on this phone." : ""}</div>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="mw-dep-auto" ${set.enabled ? "checked" : ""} /><span>Auto-log gig deposits</span></label>
+        <div class="m-field"><label>How to log them</label><select class="m-select" id="mw-dep-mode">
+          <option value="auto" ${set.mode === "auto" ? "selected" : ""}>Auto (daily for OnePay)</option>
+          <option value="daily" ${set.mode === "daily" ? "selected" : ""}>Every day (1 row per deposit)</option>
+          <option value="weekly" ${set.mode === "weekly" ? "selected" : ""}>Weekly (Mon–Sun)</option></select></div>
+        <div class="m-field"><label>Pay account</label><select class="m-select" id="mw-dep-acc"><option value="">Any cash / checking account</option>${accts.map((a) => `<option value="${esc(a.id)}" ${String(set.acc) === String(a.id) ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="m-btn sm primary" id="btn-mw-scan-spark">↻ Scan deposits now</button><button type="button" class="m-btn sm" id="btn-mw-dedupe" title="Finds bank deposits that were logged on top of weeks you entered by hand">🧹 Fix double-counted earnings</button></div>
+      </div></details>`;
+  }
+
+  function handleChange(t, ctx) {
+    if (!t || !t.id) return false;
+    if (t.id === "mw-dep-auto") { setSetting(ctx, "spark_auto_recognize_deposits", t.checked ? "true" : "false"); ctx.commitLocalEdit(t.checked ? "Gig deposit auto-recognition ON" : "Gig deposit auto-recognition OFF"); return true; }
+    if (t.id === "mw-dep-mode") { setSetting(ctx, "spark_deposit_mode", t.value); ctx.commitLocalEdit(`Deposit logging mode: ${t.value}`); return true; }
+    if (t.id === "mw-dep-acc") { setSetting(ctx, "spark_deposit_account_id", t.value); ctx.commitLocalEdit(t.value ? "Pay account saved" : "Scanning all checking/cash accounts"); return true; }
+    return false;
+  }
+
   /* ===================== TAB SHELL ===================== */
   function segments(ctx) {
     const out = [];
@@ -653,6 +830,9 @@
   function handleClick(target, ctx) {
     const q = (sel) => target.closest(sel);
     let el;
+    if (q("[data-mw-depsum]")) { depOpen = !depOpen; return true; }
+    if (q("#btn-mw-scan-spark")) { runScan(ctx); return true; }
+    if (q("#btn-mw-dedupe")) { runDedupe(ctx); return true; }
     if ((el = q("[data-mw-seg]"))) { ctx.savePref("work_sub", el.dataset.mwSeg); resetLimits(); ctx.render(); return true; }
     if ((el = q("[data-mw-gyear]"))) { gigYear = el.dataset.mwGyear; lim.gig = PAGE; ctx.render(); return true; }
     if ((el = q("[data-mw-gplat]"))) { gigPlat = el.dataset.mwGplat; lim.gig = PAGE; ctx.render(); return true; }
@@ -673,5 +853,5 @@
     return false;
   }
 
-  window.MobileWork = { renderTab, handleClick, openGigSheet, _test: { gigCalc, gigSummary, mileRate, calcHours } };
+  window.MobileWork = { renderTab, handleClick, handleChange, openGigSheet, scanDeposits, findDuplicates, _test: { gigCalc, gigSummary, mileRate, calcHours } };
 })();

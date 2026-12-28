@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.14.0";
+  const PWA_VERSION = "12.14.1";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -4317,11 +4317,12 @@
       }
     }
     saveMobilePlaidEnrs(enrs);
+    const gigLogged = imported ? autoLogGigDeposits() : 0;
     const matched = touched.length ? matchMobileTransfers(touched) : 0;
     const matchedLoans = matchMobileLoanPayments(true);
     const clearedRems = reconcileMobilePaymentReminders();
-    const protNote = [balancesUpdated ? `${balancesUpdated} live bal` : "", matchedLoans ? `${matchedLoans} loan pmt` : "", clearedRems ? `${clearedRems} reminder/bill cleared` : "", skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
-    if (imported || updated || removed || matched || matchedLoans || clearedRems || balancesUpdated) {
+    const protNote = [gigLogged ? `${gigLogged} gig deposit(s) logged` : "", balancesUpdated ? `${balancesUpdated} live bal` : "", matchedLoans ? `${matchedLoans} loan pmt` : "", clearedRems ? `${clearedRems} reminder/bill cleared` : "", skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
+    if (imported || updated || removed || matched || matchedLoans || clearedRems || balancesUpdated || gigLogged) {
       await commitLocalEdit(`Plaid Sync: +${imported} new, ${updated} updated, ${removed} removed, ${matched} transfer pair(s)${protNote ? ` • ${protNote}` : ""}`);
     } else if (errs.length) {
       toast(errs[0], true);
@@ -10891,7 +10892,8 @@
             if (updBal && clean.account_id) adjustAccountBal(clean.account_id, clean.type === "income" ? clean.amount : -clean.amount);
             added++;
           });
-          msg = `Imported ${added} transaction(s) (${parsedState.dup_count} duplicate(s) skipped) 🏦`;
+          const gigAuto = added ? autoLogGigDeposits() : 0;
+          msg = `Imported ${added} transaction(s) (${parsedState.dup_count} duplicate(s) skipped) 🏦${gigAuto ? ` • ⚡ ${gigAuto} gig deposit(s) logged` : ""}`;
         } else if (kind === "udisc") {
           const rArr = ensureTable("disc_golf_rounds");
           const sArr = ensureTable("disc_golf_scores");
@@ -24668,6 +24670,15 @@
     };
   }
 
+  // Logs new gig/Spark bank deposits after a bank import or Plaid sync (respects the Auto-log setting).
+  function autoLogGigDeposits() {
+    try {
+      if (!window.MobileWork) return 0;
+      const r = window.MobileWork.scanDeposits(mobileWorkCtx());
+      return r && !r.skipped ? r.count : 0;
+    } catch (e) { console.warn("gig deposit auto-log", e); return 0; }
+  }
+
   function renderWorkTab() {
     if (window.MobileWork) return window.MobileWork.renderTab(mobileWorkCtx());
     return `<div class="m-card"><div class="m-row-sub">The Work view didn't load. Pull to refresh or reopen the app.</div></div>`;
@@ -26297,81 +26308,6 @@
         if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
         return;
       }
-      if (target.closest("#btn-mw-scan-spark")) {
-        const enabledPlats = getMobileGigPlatforms().filter((p) => p.enabled);
-        if (!enabledPlats.length) { toast("Enable a gig platform in Presets first.", true); return; }
-        const enabledIds = new Set(enabledPlats.map((p) => p.id));
-        const accMap = new Map(tbl("accounts").map((a) => [Number(a.id), a]));
-        const spArr = ensureTable("spark_entries");
-        const seenTx = new Set();
-        spArr.forEach((e) => {
-          if (e.synced_transaction_id != null) seenTx.add(Number(e.synced_transaction_id));
-          String(e.notes || "").replace(/tx#(\d+)/g, (_, id) => { seenTx.add(Number(id)); return ""; });
-        });
-        const kwMap = [
-          ["uber_eats", ["uber eats", "ubereats"]],
-          ["doordash", ["doordash", "door dash", "dasher"]],
-          ["instacart", ["instacart", "maplebear"]],
-          ["amazon_flex", ["amazon flex", "amzn flex"]],
-          ["grubhub", ["grubhub", "grub hub"]],
-          ["shipt", ["shipt"]],
-          ["lyft", ["lyft"]],
-          ["uber", ["uber"]],
-          ["spark", ["walmart spark", "delivery drivers", "ddi ", "onepay", "one pay", "one finance", "branch", "spark"]],
-        ];
-        let added = 0, total = 0;
-        tbl("transactions").forEach((t) => {
-          const tid = Number(t.id);
-          if (seenTx.has(tid) || t.to_account_id != null) return;
-          const typ = String(t.type || "").toLowerCase();
-          if (typ !== "income" && typ !== "deposit") return;
-          if (["spark", "paystub"].includes(String(t.source || "").toLowerCase())) return;
-          const amt = Math.round(Math.abs(Number(t.amount || 0)) * 100) / 100;
-          if (amt <= 0) return;
-          const acc = t.account_id != null ? accMap.get(Number(t.account_id)) : null;
-          if (acc && ["credit_card", "car_loan", "student_loan", "loan", "pay_in_4", "mortgage"].includes(String(acc.type || "").toLowerCase())) return;
-          const hay = `${t.merchant || ""} ${t.description || ""} ${t.notes || ""}`.toLowerCase();
-          if (["interest paid", "interest earned", "dividend", "tax refund", "irs treas", "cashback", "cash back"].some((k) => hay.includes(k))) return;
-          let matchedPid = null;
-          for (const [pid, kws] of kwMap) {
-            if (enabledIds.has(pid) && kws.some((k) => hay.includes(k))) { matchedPid = pid; break; }
-          }
-          const accHay = acc ? `${acc.name || ""} ${acc.institution || ""}`.toLowerCase() : "";
-          const isOnepayAcc = ["onepay", "one pay", "one finance", "spark", "branch"].some((k) => accHay.includes(k));
-          if (!matchedPid && enabledIds.has("spark") && isOnepayAcc && ["direct deposit", "ach deposit", "ach credit", "instant pay", "deposit", "payout", "walmart"].some((k) => hay.includes(k))) {
-            matchedPid = "spark";
-          }
-          if (!matchedPid) return;
-          const dStr = String(t.date || todayISO()).slice(0, 10);
-          spArr.push({
-            id: nextId(spArr),
-            platform: matchedPid,
-            week_start: dStr,
-            week_end: dStr,
-            base_pay: amt,
-            tips: 0,
-            incentives: 0,
-            mileage: 0,
-            hours_worked: 0,
-            trips_count: 0,
-            gas_expense: 0,
-            other_expenses: 0,
-            deposit_account_id: t.account_id || null,
-            synced_transaction_id: tid,
-            notes: `Auto-recognized deposit (tx#${tid}): ${t.merchant || t.description || ""}`,
-            is_demo: 0,
-          });
-          seenTx.add(tid);
-          added++;
-          total += amt;
-        });
-        if (added > 0) {
-          Promise.resolve(commitLocalEdit(`⚡ Logged ${added} Spark/gig deposit(s) (${money(total)})!`)).catch(() => {});
-        } else {
-          toast("No new OnePay / Spark deposits found.");
-        }
-        return;
-      }
       if (target.closest("#btn-mw-add-spark")) {
         openMobileGigLogSheet();
         return;
@@ -27523,6 +27459,7 @@
     document.addEventListener("change", (e) => {
       const t = e.target;
       if (window.MobileServerAdmin && t && window.MobileServerAdmin.handleChange(t, { state, api, toast, rerender: safeBgRender })) return;
+      if (window.MobileWork && state.tab === "work" && window.MobileWork.handleChange(t, mobileWorkCtx())) return;
       if (window.MobileFinancialPlans && state.tab === "plans" && window.MobileFinancialPlans.handleChange(t, { ensureTable, tbl, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast })) return;
       if (t && t.id === "sel-m-mail-folder") { state.mailFolder = t.value; refreshMobileMail(); return; }
       if (t && t.id === "chk-m-quick-links") {
@@ -29408,7 +29345,7 @@
     } catch {}
   }
 
-  // ---- v10.14.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.14.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
