@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.1.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v10.1.0 — Calendar: quick add, 'What shows here' switches and a color legend + Mobile PWA v12.1.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.1.0.",
+            "Type a line like 'Dentist Tue 3pm' or 'Rent due 1/2' and press Add to create an appointment; understands today/tomorrow, weekday names, dates like 3/14 or Mar 14, 'in 2 weeks' and times like 3pm or 15:30. If it can't find a date it opens the full form with your text",
+            "A 'What shows here' panel (desktop) and sheet (mobile) puts the Integrations switches right in the calendar, so you can hide bills, school, workouts and more without leaving it. Hiding never deletes anything",
+            "A short color/icon legend explains what each kind of date is",
+        ],
+    },
+    {
         "version": "10.0.0",
         "date": "2026-12-27",
         "channel": "release",

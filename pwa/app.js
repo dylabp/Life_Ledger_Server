@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.0.0";
+  const PWA_VERSION = "12.1.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -25362,6 +25362,31 @@
     };
   }
 
+  // Quick add: "Dentist Tue 3pm" -> an appointment. Falls back to the full form when no date can be read.
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target && ev.target.id === "m-cal-quick") { ev.preventDefault(); mobileCalQuickAdd(); } });
+  function mobileCalQuickAdd() {
+    const inp = document.getElementById("m-cal-quick");
+    const text = String((inp && inp.value) || "").trim();
+    if (!text) { toast('Type something like "Dentist Tue 3pm" first.'); return; }
+    const r = window.LL_QUICKADD ? window.LL_QUICKADD.parse(text, todayISO()) : { ok: false };
+    if (!r.ok) { toast("I couldn't find a date in that, so here's the full form."); openMobileAppointmentSheet(null, state.calSelected); return; }
+    const list = ensureTable("appointments");
+    list.push({ id: nextId(list), title: r.title, date: r.date, time: r.time, category: "personal", location: "", contact_info: "", status: "upcoming", notes: "", is_demo: 0, created_at: new Date().toISOString() });
+    state.calSelected = r.date;
+    state.calMonth = r.date.slice(0, 7);
+    commitLocalEdit(`Added “${r.title}” on ${r.date}${r.time ? " at " + r.time : ""} 📅`);
+  }
+  // "What shows here": the same switches as More → Integrations, right inside the calendar.
+  function openCalendarSourcesSheet() {
+    const cat = window.LL_INTEGRATIONS || { sources: [] };
+    const rows = (cat.sources || []).filter((s) => s.calendar && (s.calendar.platforms || ["mobile"]).includes("mobile"));
+    openSheet(`<h3>What shows on your calendar</h3>
+      <div class="m-row-sub" style="margin-bottom:8px">Turn a group off to hide it here. Nothing is deleted and you can turn it back on any time.</div>
+      ${rows.map((s) => `<label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-m-cal-src="${esc(s.calendar.key)}" ${intOn("calendar", s.id) ? "checked" : ""} /><span>${esc(s.icon || "")} ${esc(s.label)}</span></label>`).join("")}
+      <div class="m-btn-row" style="margin-top:10px"><button type="button" class="m-btn primary" id="m-cal-src-done">Done</button></div>`, { skipAutoMode: true });
+    const done = document.getElementById("m-cal-src-done"); if (done) done.onclick = () => { closeSheet(); render(); };
+  }
+
   function openMobileCalendarAddSheet() {
     openSheet(`
       <h3>📅 Add to Calendar</h3>
@@ -25565,7 +25590,10 @@
 
     const calAdv = ["advanced", "analyst"].includes(readPref("mode", "basic"));
     const calFine = calAdv || Boolean(state.calFine);
+    const calLegend = [["📅", "Appointments"], ["☑", "Reminders"], ["↻", "Bills"], ["🎓", "School"], ["💼", "Shifts"], ["💪", "Workouts"], ["🏃", "Runs"], ["🔧", "Upkeep"]].map(([i, l]) => `${i} ${l}`).join(" · ");
     const viewBar = `
+      <div style="display:flex;gap:6px;margin:0 0 6px"><input class="m-input" id="m-cal-quick" placeholder='Quick add: "Dentist Tue 3pm"' autocomplete="off" style="flex:1" /><button type="button" class="m-btn primary sm" id="m-cal-quick-go">Add</button></div>
+      <div class="m-row-sub" style="margin:0 4px 6px">${calLegend} · <a href="#" id="m-cal-src-open" style="text-decoration:underline">What shows here</a></div>
       ${calAdv ? "" : `<div class="m-row-sub" style="margin:0 4px 6px">Your calendar gathers dates from the parts of LifeLedger you use: pay days, bills, school, appointments, reminders and more. Tap a group to focus on it, or Fine-tune for individual types.</div>`}
       <div class="m-card m-cal-toolbar" style="padding:10px 12px;gap:8px">
         <div class="m-cal-seg" role="tablist" aria-label="Calendar view">
@@ -25859,6 +25887,10 @@
         return;
       }
       if (target.closest("#btn-cal-add-any")) { openMobileCalendarAddSheet(); return; }
+      if (target.closest("#m-cal-quick-go")) { mobileCalQuickAdd(); return; }
+      if (target.closest("#m-cal-src-open")) { e.preventDefault(); openCalendarSourcesSheet(); return; }
+      const calSrcEl = target.closest("[data-m-cal-src]");
+      if (calSrcEl) { setIntegrationFlags({ [calSrcEl.dataset.mCalSrc]: calSrcEl.checked ? "true" : "false" }, calSrcEl.checked ? "Shown ✓" : "Hidden (data kept)"); return; }
       if (target.closest("#btn-cal-add-appt")) { openMobileAppointmentSheet(null, state.calSelected); return; }
       if (target.closest("#btn-cal-add-rem") || target.closest("#btn-ci-add-rem")) { openReminderSheet(); return; }
       if (target.closest("#btn-cal-add-tx") || target.closest("#btn-ci-add-tx")) { openTxSheet(); return; }
@@ -29049,7 +29081,7 @@
     } catch {}
   }
 
-  // ---- v10.0.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.1.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
