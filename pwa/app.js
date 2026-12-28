@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.19.2";
+  const PWA_VERSION = "12.19.3";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -13812,6 +13812,7 @@
     const holeLabels = Array.from({ length: hc }, (_, i) => lblToks[i] || String(i + 1));
     let hpins = {};
     try { hpins = typeof room.hole_pins_json === "string" ? JSON.parse(room.hole_pins_json || "{}") : (room.hole_pins_json || {}); } catch {}
+    hpins = _dgLivePinsFromCourse(hpins, holePars, holeDists);
     const meM = room.my_member || (room.members || []).find((m) => m.is_me) || { play_mode: "classic", self_scores: [], self_obs: [], self_shots: [] };
     const trackOthers = Boolean(room.track_others_mode);
     const activeMs = (room.members || []).filter((m) => m.invite_status === "joined" || m.invite_status === "ready");
@@ -14176,9 +14177,145 @@
     }
     return { name: "Main", isExtra: false, lat: pe ? pe.tee_lat : null, lng: pe ? pe.tee_lng : null, note: "" };
   }
+  // ---- Live-round GPS helpers: keep the course's own tees/pins, and never trust a GPS fix that is nowhere near the hole ----
+  const DG_FAR_FT = 3000;        // farther than this from every known point of the hole = "not at the hole" (≈3x the longest hole)
+  const DG_FAR_COURSE_FT = 6000; // same idea when the hole has no points yet and we compare with the rest of the course
+  // Course/room pins are stored canonically ({tee_lat, tee_lng, tees, active_tee, active, pins:{A:{lat,lng,par,dist,note}}}); the live round works on `positions`.
+  function _dgToLiveEntry(e, par, dist) {
+    if (!e || typeof e !== "object") return e;
+    const out = { ...e };
+    const src = {};
+    ["pins", "positions"].forEach((key) => {
+      if (e[key] && typeof e[key] === "object") {
+        Object.entries(e[key]).forEach(([pk, pv]) => { if (pv && typeof pv === "object") src[String(pk)] = { ...(src[String(pk)] || {}), ...pv }; });
+      }
+    });
+    if (!Object.keys(src).length && e.lat != null && e.lng != null) src.A = { lat: Number(e.lat), lng: Number(e.lng) };
+    if (!Object.keys(src).length) src.A = { lat: null, lng: null };
+    Object.keys(src).forEach((pk) => {
+      const p = src[pk];
+      src[pk] = { ...p, par: Number(p.par) > 0 ? Number(p.par) : Number(par || 3), dist: Number(p.dist) > 0 ? Number(p.dist) : Number(dist || 0), note: p.note || "", lat: p.lat != null ? Number(p.lat) : null, lng: p.lng != null ? Number(p.lng) : null };
+    });
+    delete out.pins;
+    out.positions = src;
+    out.active = (e.active && src[e.active]) ? e.active : Object.keys(src)[0];
+    out.tee_lat = e.tee_lat != null ? Number(e.tee_lat) : null;
+    out.tee_lng = e.tee_lng != null ? Number(e.tee_lng) : null;
+    return out;
+  }
+  function _dgLivePinsFromCourse(raw, pars, dists) {
+    let obj = {};
+    try { obj = typeof raw === "string" ? JSON.parse(raw || "{}") : (raw || {}); } catch { obj = {}; }
+    const out = {};
+    if (!obj || typeof obj !== "object") return out;
+    Object.entries(obj).forEach(([hk, hv]) => {
+      if (!hv || typeof hv !== "object") return;
+      const i = Number(hk) - 1;
+      out[String(hk)] = _dgToLiveEntry(hv, pars && pars[i], dists && dists[i]);
+    });
+    return out;
+  }
+  function _dgCourseForRound(rd) {
+    const arr = tbl("disc_golf_courses");
+    let c = rd.course_id != null ? arr.find((x) => String(x.id) === String(rd.course_id)) : null;
+    if (!c && rd.course_name) {
+      const nm = String(rd.course_name).trim().toLowerCase();
+      const ly = String(rd.layout || "Main 18").trim().toLowerCase();
+      c = arr.find((x) => String(x.name || "").trim().toLowerCase() === nm && String(x.layout || "Main 18").trim().toLowerCase() === ly) || null;
+    }
+    return c;
+  }
+  let _dgCrCache = { s: null, o: {} };
+  function _dgCourseRecordPins(rd) {
+    const c = _dgCourseForRound(rd);
+    const s = c && c.hole_pins_json ? (typeof c.hole_pins_json === "string" ? c.hole_pins_json : JSON.stringify(c.hole_pins_json)) : "";
+    if (!s) return {};
+    if (_dgCrCache.s !== s) {
+      let o = {};
+      try { o = JSON.parse(s); } catch { o = {}; }
+      _dgCrCache = { s, o: (o && typeof o === "object") ? o : {} };
+    }
+    return _dgCrCache.o;
+  }
+  function _dgEntryPoints(e, skip) {
+    const pts = [];
+    if (!e || typeof e !== "object") return pts;
+    const ok = (la, ln) => la != null && ln != null && Number.isFinite(Number(la)) && Number.isFinite(Number(ln));
+    if (skip !== "tee") {
+      if (ok(e.tee_lat, e.tee_lng)) pts.push({ lat: Number(e.tee_lat), lng: Number(e.tee_lng) });
+      if (e.tees && typeof e.tees === "object") Object.values(e.tees).forEach((t) => { if (t && ok(t.lat, t.lng)) pts.push({ lat: Number(t.lat), lng: Number(t.lng) }); });
+    }
+    if (skip !== "pin") {
+      ["pins", "positions"].forEach((key) => {
+        if (e[key] && typeof e[key] === "object") Object.values(e[key]).forEach((p) => { if (p && ok(p.lat, p.lng)) pts.push({ lat: Number(p.lat), lng: Number(p.lng) }); });
+      });
+    }
+    return pts;
+  }
+  // skip: "tee" (I'm about to move the tee), "pin" (about to move a pin) or "" (measuring). Returns { far, feet, scope }.
+  function _dgFarFromHole(rd, hIdx, pos, skip) {
+    if (!pos || pos.lat == null || pos.lng == null) return { far: false, feet: null, scope: "" };
+    const k = String(hIdx + 1);
+    const crp = _dgCourseRecordPins(rd);
+    let pts = _dgEntryPoints(rd.hole_pins && rd.hole_pins[k], skip).concat(_dgEntryPoints(crp[k], skip));
+    let scope = "hole", limit = DG_FAR_FT;
+    if (!pts.length) {
+      pts = [];
+      Object.entries(rd.hole_pins || {}).forEach(([hk, e]) => { if (hk !== k) pts.push(..._dgEntryPoints(e)); });
+      Object.entries(crp).forEach(([hk, e]) => { if (hk !== k) pts.push(..._dgEntryPoints(e)); });
+      scope = "course"; limit = DG_FAR_COURSE_FT;
+    }
+    if (!pts.length) return { far: false, feet: null, scope: "" };
+    let best = Infinity;
+    pts.forEach((p) => { const f = _haversineFeet(p.lat, p.lng, pos.lat, pos.lng).feet; if (f < best) best = f; });
+    return { far: best > limit, feet: best, scope };
+  }
+  function _dgFmtFar(rd, feet) {
+    if (String(rd && rd.distance_unit) === "m") {
+      const km = feet * 0.3048 / 1000;
+      return km >= 1 ? `${km.toFixed(1)} km` : `${Math.round(feet * 0.3048)} m`;
+    }
+    return feet >= 5280 ? `${(feet / 5280).toFixed(1)} mi` : `${feet.toLocaleString()} ft`;
+  }
+  function _dgConfirmFarMark(rd, hIdx, pos, what) {
+    const f = _dgFarFromHole(rd, hIdx, pos, what);
+    if (!f.far) return true;
+    const rel = what === "tee" ? "this hole's pin" : "this hole's tee";
+    return confirm(`You're about ${_dgFmtFar(rd, f.feet)} from ${f.scope === "hole" ? rel : `the rest of this course (Hole ${hIdx + 1} has no GPS yet)`}.\n\nMark the ${what} here anyway? It is saved to the course and synced if you share course pins.`);
+  }
+  // Shot #1's distance is measured from the tee; if the tee was marked after the shot, fill it in now.
+  function _dgFillTeeDist(rd, hNum) {
+    const s = (rd.shot_log || []).filter((x) => Number(x.hole) === hNum && !x.is_mulligan)[0];
+    if (!s || s.ignore_missing || s.far_from_hole || s.lat == null || s.lng == null || Number(s.dist_ft) > 0) return false;
+    const t = _dgGetActiveTee(_dgGetHolePinEntry(rd, hNum - 1));
+    if (t.lat == null || t.lng == null) return false;
+    const ft = _haversineFeet(t.lat, t.lng, s.lat, s.lng).feet;
+    if (ft > DG_FAR_FT) { s.far_from_hole = true; return true; } // that fix was nowhere near the tee, so it is not a real throw distance
+    if (!(ft > 0)) return false;
+    s.dist_ft = ft; s.tee_lat = t.lat; s.tee_lng = t.lng; s.backfilled_from_tee = true;
+    delete s.missing_tee_gps;
+    return true;
+  }
   function _dgGetHolePinEntry(rd, hIdx) {
     const k = String(hIdx + 1);
     rd.hole_pins = rd.hole_pins && typeof rd.hole_pins === "object" ? rd.hole_pins : {};
+    const _par = Number((rd.hole_pars && rd.hole_pars[hIdx]) || 3);
+    const _dist = Number((rd.hole_distances && rd.hole_distances[hIdx]) || 0);
+    if (rd.hole_pins[k] && typeof rd.hole_pins[k] === "object" && !rd.hole_pins[k].positions) {
+      rd.hole_pins[k] = _dgToLiveEntry(rd.hole_pins[k], _par, _dist); // course-format entry: keep it, don't rebuild from this phone's old stores
+    } else if (!rd.hole_pins[k]) {
+      const cr = _dgCourseRecordPins(rd)[k];
+      if (cr && typeof cr === "object" && _dgEntryPoints(cr).length) rd.hole_pins[k] = _dgToLiveEntry(cr, _par, _dist);
+    }
+    if (rd.hole_pins[k] && rd.hole_pins[k].positions) {
+      // fill gaps from the course record first, then from this phone's old per-device stores
+      const e = rd.hole_pins[k];
+      const cr = _dgCourseRecordPins(rd)[k];
+      if ((e.tee_lat == null || e.tee_lng == null) && cr && cr.tee_lat != null && cr.tee_lng != null) { e.tee_lat = Number(cr.tee_lat); e.tee_lng = Number(cr.tee_lng); }
+      const ap = e.positions[e.active];
+      const crp = cr && (cr.pins || cr.positions) ? (cr.pins || cr.positions)[e.active] : null;
+      if (ap && (ap.lat == null || ap.lng == null) && crp && crp.lat != null && crp.lng != null) { ap.lat = Number(crp.lat); ap.lng = Number(crp.lng); }
+    }
     if (!rd.hole_pins[k] || !rd.hole_pins[k].positions) {
       const fbTee = getDgCourseTees(rd.course_name, rd.layout)[k] || null;
       const fbPin = getDgCoursePins(rd.course_name, rd.layout)[k] || null;
@@ -14363,6 +14500,11 @@
     }
     const hIdx = Number(rd.hole_idx || 0);
     const pe = _dgGetHolePinEntry(rd, hIdx);
+    const farNow = _dgFarFromHole(rd, hIdx, _dgLastPos);
+    if (farNow.far) {
+      box.innerHTML = `<div style="font-size:12px"><strong>📍 You're ${_dgFmtFar(rd, farNow.feet)} from Hole ${hIdx + 1}.</strong></div><div class="m-muted" style="font-size:11.5px">Distances start when you're at the course. GPS ±${_dgLastPos.accFt} ft</div>`;
+      return;
+    }
     const activePos = pe.positions[pe.active] || {};
     const legacyPin = getDgCoursePins(rd.course_name, rd.layout)[String(hIdx + 1)];
     const pin = (activePos.lat != null && activePos.lng != null) ? { lat: activePos.lat, lng: activePos.lng } : legacyPin;
@@ -14736,6 +14878,7 @@
         try { hpins = c && c.hole_pins_json ? (typeof c.hole_pins_json === "string" ? JSON.parse(c.hole_pins_json) : c.hole_pins_json) : {}; } catch {}
         const holePars = Array.from({ length: hCnt }, (_, i) => ps[i] || 3);
         const holeDists = Array.from({ length: hCnt }, (_, i) => ds[i] || 0);
+        hpins = _dgLivePinsFromCourse(hpins, holePars, holeDists);
         const holeLabels = Array.from({ length: hCnt }, (_, i) => ls[i] || String(i + 1));
         const isScramble = roundFormat !== "singles";
         let players = [];
@@ -14874,7 +15017,9 @@
     const hParOverridden = Boolean(rd.par_overrides && rd.par_overrides[String(hNum)]);
     const basePar = (rd.course_base_pars && Number(rd.course_base_pars[hIdx]) > 0) ? Number(rd.course_base_pars[hIdx]) : hPar;
     const lastDisc = (rd.hole_discs && rd.hole_discs[String(hNum)]) || (recentFirst && recentList.length ? (bagDiscs.find((d) => String(d.name || "").toLowerCase() === recentList[0]) || {}).name || "" : "");
-    const firstMissingTee = holeShots.find((s) => !s.is_mulligan && !s.ignore_missing && s.lat != null && s.lng != null && !(Number(s.dist_ft) > 0));
+    if (_dgFillTeeDist(rd, hNum)) saveDgLiveRound(rd);
+    const _fm1 = countedShots[0];
+    const firstMissingTee = (_fm1 && !_fm1.ignore_missing && !_fm1.far_from_hole && _fm1.lat != null && _fm1.lng != null && !(Number(_fm1.dist_ft) > 0)) ? _fm1 : null;
     const defaultLie = countedShots.length === 0 ? "Tee Shot" : "Fairway";
     const activeLie = _dgSelectedLie || defaultLie;
     const body = _dgViewMode === "gps" ? `
@@ -15017,12 +15162,12 @@
       <div class="m-card" style="padding:10px 12px;gap:6px">
         <div class="m-card-title"><span>🎯 Hole ${hNum} Shot Log (${holeShots.length})</span><span class="m-muted" style="font-size:11px">Score: <strong>${me.scores[hIdx] != null ? me.scores[hIdx] : "—"}</strong></span></div>
         ${holeShots.length ? holeShots.map((sh, si) => {
-          const isMiss = !sh.is_mulligan && !sh.ignore_missing && si === 0 && sh.lat != null && !(Number(sh.dist_ft) > 0);
+          const isMiss = !sh.is_mulligan && !sh.ignore_missing && !sh.far_from_hole && sh === countedShots[0] && sh.lat != null && !(Number(sh.dist_ft) > 0);
           const isPracRow = Boolean(sh.is_practice);
           const pStatus = sh.practice_status || (sh.is_mulligan ? "picked_up" : "played");
           return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;background:var(--surface-2);border-radius:8px;${isPracRow && pStatus === "picked_up" ? "opacity:0.82" : ""}">
             <span style="min-width:0;overflow:hidden;text-overflow:ellipsis">
-              <strong>${isPracRow && sh.is_mulligan ? "P" : `#${sh.stroke || si + 1}`}</strong> ${esc(sh.lie || "Throw")}${sh.disc_name ? ` • 🥏 ${esc(sh.disc_name)}` : ""}${sh.dist_ft ? ` • <strong>${sh.dist_ft} ft</strong>${sh.backfilled_from_tee ? " ✓" : ""}` : ""}${isMiss ? ` <span class="m-pill amber" style="font-size:9px">No tee dist</span>` : ""}${isPracRow ? ` <span class="m-pill ${pStatus === "played" ? "green" : "neutral"}" style="font-size:9px">${pStatus === "played" ? "Played ✓" : "Practice / Picked Up"}</span>` : (sh.tag ? ` <span class="m-pill amber" style="font-size:9px">${esc(sh.tag)}</span>` : "")}
+              <strong>${isPracRow && sh.is_mulligan ? "P" : `#${sh.stroke || si + 1}`}</strong> ${esc(sh.lie || "Throw")}${sh.disc_name ? ` • 🥏 ${esc(sh.disc_name)}` : ""}${sh.dist_ft ? ` • <strong>${sh.dist_ft} ft</strong>${sh.backfilled_from_tee ? " ✓" : ""}` : ""}${isMiss ? ` <span class="m-pill amber" style="font-size:9px">No tee dist</span>` : ""}${sh.far_from_hole ? ` <span class="m-pill neutral" style="font-size:9px">Not at hole</span>` : ""}${isPracRow ? ` <span class="m-pill ${pStatus === "played" ? "green" : "neutral"}" style="font-size:9px">${pStatus === "played" ? "Played ✓" : "Practice / Picked Up"}</span>` : (sh.tag ? ` <span class="m-pill amber" style="font-size:9px">${esc(sh.tag)}</span>` : "")}
             </span>
             <span style="display:flex;gap:4px;align-items:center;flex-shrink:0">
               ${isPracRow ? `<button type="button" class="m-btn ${pStatus === "played" ? "" : "primary"} sm" style="min-height:24px;padding:0 7px;font-size:10px" data-dgl-prac-act="${si}">${pStatus === "played" ? "Pick Up" : "Play"}</button>` : ""}
@@ -15610,6 +15755,7 @@
     const doSavePin = (pos, targetIdx) => {
       const hIdx = Math.max(0, Math.min(rd.holes_count - 1, Number(targetIdx ?? rd.hole_idx)));
       const pe = _dgGetHolePinEntry(rd, hIdx);
+      if (!_dgConfirmFarMark(rd, hIdx, pos, "pin")) { toast("Pin not marked: you're not at this hole."); return; }
       const existingPin = pe.positions[pe.active];
       if (existingPin && existingPin.lat != null && existingPin.lng != null) {
         const letters = ["A", "B", "C", "D", "E", "F", "G", "H"];
@@ -15648,6 +15794,7 @@
     const doSaveTee = (pos, targetIdx) => {
       const hIdx = Math.max(0, Math.min(rd.holes_count - 1, Number(targetIdx ?? rd.hole_idx)));
       const pe = _dgGetHolePinEntry(rd, hIdx);
+      if (!_dgConfirmFarMark(rd, hIdx, pos, "tee")) { toast("Tee not marked: you're not at this hole."); return; }
       const actT = _dgGetActiveTee(pe);
       if (actT.lat != null && actT.lng != null) {
         const oldTxt = `${Number(actT.lat).toFixed(5)}, ${Number(actT.lng).toFixed(5)}`;
@@ -15843,13 +15990,15 @@
       const measureFromTee = Boolean(opts.from_tee || (opts.is_practice && (_dgSelectedLie === "Tee Shot" || opts.lie === "Tee Shot" || prior.filter((s) => !s.is_mulligan).length === 0)));
       const refLat = measureFromTee ? actTeeShot.lat : (prevGps ? prevGps.lat : actTeeShot.lat);
       const refLng = measureFromTee ? actTeeShot.lng : (prevGps ? prevGps.lng : actTeeShot.lng);
-      const distFt = (_dgLastPos && refLat != null && refLng != null)
+      const farInfo = _dgLastPos ? _dgFarFromHole(rd, rd.hole_idx, _dgLastPos) : { far: false };
+      const isFar = Boolean(farInfo.far); // GPS says you're nowhere near this hole: keep the score, skip distance + position
+      const distFt = (!isFar && _dgLastPos && refLat != null && refLng != null)
         ? _haversineFeet(refLat, refLng, _dgLastPos.lat, _dgLastPos.lng).feet
         : 0;
       const countedPrior = prior.filter((s) => !s.is_mulligan).length;
       const discNm = (document.getElementById("dgl-disc-sel") && document.getElementById("dgl-disc-sel").value) || (rd.hole_discs && rd.hole_discs[String(hNum)]) || "";
       if (discNm) _dgPushRecentDisc(rd, discNm);
-      const isMissingTee = countedPrior === 0 && !opts.is_mulligan && _dgLastPos && (pe.tee_lat == null || pe.tee_lng == null);
+      const isMissingTee = !isFar && countedPrior === 0 && !opts.is_mulligan && _dgLastPos && (pe.tee_lat == null || pe.tee_lng == null);
       rd.shot_log.push({
         hole: hNum,
         stroke: opts.is_mulligan ? countedPrior : countedPrior + 1,
@@ -15861,9 +16010,10 @@
         is_practice: Boolean(opts.is_practice),
         practice_status: opts.is_practice ? (opts.is_mulligan ? "picked_up" : "played") : undefined,
         penalty: Number(opts.penalty || 0),
-        lat: _dgLastPos ? _dgLastPos.lat : null,
-        lng: _dgLastPos ? _dgLastPos.lng : null,
+        lat: (_dgLastPos && !isFar) ? _dgLastPos.lat : null,
+        lng: (_dgLastPos && !isFar) ? _dgLastPos.lng : null,
         dist_ft: distFt,
+        far_from_hole: isFar ? true : undefined,
         missing_tee_gps: isMissingTee ? true : undefined,
         ts: new Date().toISOString(),
       });
@@ -15873,7 +16023,7 @@
         me.scores[rd.hole_idx] = Math.max(1, totalForHole);
       }
       vib(); saveDgLiveRound(rd);
-      toast(opts.toastMsg || `Shot #${countedPrior + 1} logged${distFt ? ` (${distFt} ft)` : ""}!`);
+      toast(isFar ? `Shot #${countedPrior + 1} logged. You're ${_dgFmtFar(rd, farInfo.feet)} from this hole, so no distance was saved.` : (opts.toastMsg || `Shot #${countedPrior + 1} logged${distFt ? ` (${distFt} ft)` : ""}!`));
       render();
     };
     const logShotBtn = document.getElementById("dgl-log-shot");
@@ -29477,7 +29627,7 @@
     } catch {}
   }
 
-  // ---- v10.19.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.19.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
