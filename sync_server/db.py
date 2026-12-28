@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.19.1"
+SERVER_VERSION = "10.19.2"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -807,6 +807,10 @@ class SyncStore:
                 conn.execute("ALTER TABLE shared_round_tags ADD COLUMN approved_by_admin INTEGER NOT NULL DEFAULT 0")
             if "client_synced_at" not in srt_cols:
                 conn.execute("ALTER TABLE shared_round_tags ADD COLUMN client_synced_at TEXT")
+            # Collab rooms: per-hole par overrides that only the room owner may set (additive)
+            dcr_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(dg_collab_rooms)").fetchall()}
+            if "par_overrides_json" not in dcr_cols:
+                conn.execute("ALTER TABLE dg_collab_rooms ADD COLUMN par_overrides_json TEXT NOT NULL DEFAULT '{}'")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS community_follows (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -5089,10 +5093,27 @@ class SyncStore:
             "players": players_cmp,
         }
 
+    def _clean_par_overrides(self, raw: Any, hc: int) -> dict[str, int]:
+        """Normalise {"hole_number": par} (holes 1..hc, par 1..9). Anything else is dropped."""
+        if isinstance(raw, str):
+            raw = self._safe_json_loads(raw, {})
+        out: dict[str, int] = {}
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                try:
+                    hk, pv = int(k), int(v)
+                except Exception:
+                    continue
+                if 1 <= hk <= hc and 1 <= pv <= 9:
+                    out[str(hk)] = pv
+        return out
+
     def _build_dg_collab_shared_round(self, room: dict[str, Any], members: list[dict[str, Any]]) -> dict[str, Any]:
         hc = max(1, min(36, int(room.get("holes_count") or 18)))
         par_toks = [int(x.strip()) for x in str(room.get("hole_pars") or "").split(",") if x.strip().isdigit() and int(x.strip()) > 0]
         pars = [par_toks[i] if i < len(par_toks) else 3 for i in range(hc)]
+        for hk, pv in self._clean_par_overrides(room.get("par_overrides") or room.get("par_overrides_json"), hc).items():
+            pars[int(hk) - 1] = pv
         cpar = sum(pars)
         active_members = [m for m in members if m.get("invite_status") in ("joined", "ready")]
         scores_out: list[dict[str, Any]] = []
@@ -5195,6 +5216,7 @@ class SyncStore:
             "hole_distances": str(r.get("hole_distances") or ""),
             "hole_labels": str(r.get("hole_labels") or ""),
             "hole_pins_json": str(r.get("hole_pins_json") or "{}"),
+            "par_overrides": self._clean_par_overrides(r.get("par_overrides_json"), int(r.get("holes_count") or 18)),
             "distance_unit": str(r.get("distance_unit") or "ft"),
             "round_format": str(r.get("round_format") or "singles"),
             "track_others_mode": track_others,
@@ -5557,6 +5579,14 @@ class SyncStore:
                 finished, fin_at, ts, int(m["id"]),
             ),
         )
+        # Hole par overrides: ONLY the room owner may set them (everyone else's value is ignored).
+        if isinstance(payload.get("par_overrides"), dict) and int(row["owner_user_id"]) == int(user_id) and row["status"] in ("lobby", "active"):
+            new_ovr = self._clean_par_overrides(payload.get("par_overrides"), hc)
+            if new_ovr != self._clean_par_overrides(row["par_overrides_json"], hc):
+                conn.execute(
+                    "UPDATE dg_collab_rooms SET par_overrides_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(new_ovr), ts, int(room_id)),
+                )
         # Merge live tee/pin updates strictly fill-only (static after placement, zero conflicts)
         inc_pins_raw = payload.get("hole_pins") if isinstance(payload.get("hole_pins"), dict) else None
         if inc_pins_raw is None and payload.get("hole_pins_json"):

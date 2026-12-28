@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.19.1";
+  const PWA_VERSION = "12.19.2";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -13530,6 +13530,50 @@
   }
   let _dgCollabPushTimer = null;
   let _dgCollabPollTimer = null;
+  // Everyone in the room can always see everyone's scores (read from the room, not only "track others" mode).
+  function _collabLiveMembers(room) {
+    return (room.members || []).filter((m) => m.invite_status === "joined" || m.invite_status === "ready").map((m) => ({
+      user_id: m.user_id, name: m.display_name || m.username,
+      total_score: m.total_score || 0, finished: Boolean(m.finished),
+      play_mode: m.play_mode || "classic",
+      scores: Array.isArray(m.self_scores) ? m.self_scores.map((v) => (Number(v) > 0 ? Number(v) : null)) : [],
+      holes_done: (m.self_scores || []).filter((v) => Number(v || 0) > 0).length,
+      is_me: Boolean(m.is_me),
+    }));
+  }
+  function _dgCanEditPar(rd) { return !rd || !rd.collab_room_id || Boolean(rd.collab_is_owner); }
+  // Only the room owner may override hole pars. Owner's overrides are stored on the room; everyone else receives them here.
+  function _applyCollabParOverrides(cur, room, seed = false) {
+    if (!cur || !room) return false;
+    cur.collab_is_owner = Boolean(room.is_owner);
+    cur.collab_owner_name = room.owner_username || "";
+    if (room.is_owner && !seed) return false;
+    const hc = Math.min(Number(cur.holes_count || 0), (cur.hole_pars || []).length);
+    const ov = room.par_overrides && typeof room.par_overrides === "object" ? room.par_overrides : {};
+    const baseToks = String(room.hole_pars || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
+    cur.par_overrides = cur.par_overrides || {};
+    cur.collab_ovr_applied = cur.collab_ovr_applied || {};
+    if (!Array.isArray(cur.course_base_pars) || cur.course_base_pars.length !== cur.holes_count) {
+      cur.course_base_pars = Array.from({ length: cur.holes_count }, (_, i) => baseToks[i] || Number(cur.hole_pars[i] || 3));
+    }
+    let changed = false;
+    for (let i = 0; i < hc; i++) {
+      const k = String(i + 1);
+      const o = Number(ov[k] || 0);
+      if (o > 0) {
+        if (cur.hole_pars[i] !== o) changed = true;
+        cur.hole_pars[i] = o;
+        cur.par_overrides[k] = true;
+        cur.collab_ovr_applied[k] = true;
+      } else if (cur.collab_ovr_applied[k]) {
+        cur.hole_pars[i] = Number(cur.course_base_pars[i] || 3);
+        delete cur.par_overrides[k];
+        delete cur.collab_ovr_applied[k];
+        changed = true;
+      }
+    }
+    return changed;
+  }
   function _buildDgCollabScorePayload(rd, finished = false) {
     const me = (rd.players || []).find((p) => p.is_me) || (rd.players || [])[0];
     const hc = Number(rd.holes_count || 18);
@@ -13544,6 +13588,14 @@
       play_mode: rd.play_mode === "shots" ? "shots" : "classic",
       finished: Boolean(finished),
     };
+    if (rd.collab_is_owner) {
+      const po = {};
+      Object.keys(rd.par_overrides || {}).forEach((k) => {
+        const pv = Number((rd.hole_pars || [])[Number(k) - 1] || 0);
+        if (rd.par_overrides[k] && pv > 0) po[k] = pv;
+      });
+      payload.par_overrides = po;
+    }
     if (rd.collab_track_others) {
       const otherScores = {};
       (rd.players || []).forEach((p) => {
@@ -13610,22 +13662,17 @@
         if (rr && rr.room) {
           const fresh = getDgLiveRound();
           if (!fresh || Number(fresh.collab_room_id) !== Number(cur.collab_room_id)) return;
-          fresh.collab_members_live = (rr.room.members || []).map((m) => ({
-            user_id: m.user_id, name: m.display_name || m.username,
-            total_score: m.total_score || 0, finished: Boolean(m.finished),
-            play_mode: m.play_mode || "classic",
-            holes_done: (m.self_scores || []).filter((v) => Number(v || 0) > 0).length,
-            is_me: Boolean(m.is_me),
-          }));
+          fresh.collab_members_live = _collabLiveMembers(rr.room);
           const pinsAdded = _applyCollabRoomPinsToLive(fresh, rr.room.hole_pins_json);
+          const parsChanged = _applyCollabParOverrides(fresh, rr.room);
           fresh.collab_status = rr.room.status;
           try { localStorage.setItem(DG_LIVE_KEY, JSON.stringify(fresh)); } catch {}
           const el = document.getElementById("dgl-collab-strip-scores");
           if (el) el.innerHTML = _renderDgCollabStripInner(fresh);
-          if (pinsAdded) {
-            toast("📍 Course tee/pin updated live from collab room!");
-            if (_dgViewMode !== "gps" && state.tab === "dg_live") render();
-          }
+          if (pinsAdded) toast("📍 Course tee/pin updated live from collab room!");
+          if (parsChanged) toast("⛳ The room owner changed a hole's par.");
+          // The Card tab shows everyone's scores live, so keep it fresh too.
+          if ((pinsAdded || parsChanged || _dgViewMode === "scorecard") && _dgViewMode !== "gps" && state.tab === "dg_live") render();
         }
       } catch {}
     }, 6000);
@@ -13642,13 +13689,8 @@
           body: JSON.stringify(_buildDgCollabScorePayload(cur, false)),
         });
         if (res && res.room) {
-          cur.collab_members_live = (res.room.members || []).map((m) => ({
-            user_id: m.user_id, name: m.display_name || m.username,
-            total_score: m.total_score || 0, finished: Boolean(m.finished),
-            play_mode: m.play_mode || "classic",
-            holes_done: (m.self_scores || []).filter((v) => Number(v || 0) > 0).length,
-            is_me: Boolean(m.is_me),
-          }));
+          cur.collab_members_live = _collabLiveMembers(res.room);
+          _applyCollabParOverrides(cur, res.room);
           const otherShots = [];
           (res.room.members || []).forEach((m) => {
             if (m.is_me || !Array.isArray(m.self_shots)) return;
@@ -13823,14 +13865,11 @@
         });
         return out;
       })(),
-      collab_members_live: activeMs.map((m) => ({
-        user_id: m.user_id, name: m.display_name || m.username,
-        total_score: m.total_score || 0, finished: Boolean(m.finished),
-        play_mode: m.play_mode || "classic",
-        holes_done: (m.self_scores || []).filter((v) => Number(v || 0) > 0).length,
-        is_me: Boolean(m.is_me),
-      })),
+      collab_members_live: _collabLiveMembers(room),
+      collab_is_owner: Boolean(room.is_owner),
+      collab_owner_name: room.owner_username || "",
     };
+    _applyCollabParOverrides(live, room, true);
     saveDgLiveRound(live);
     _dgViewMode = live.play_mode === "shots" ? "shots" : "play";
     _dgShowMoreDiscs = false;
@@ -14174,10 +14213,12 @@
     if (!Array.isArray(rd.course_base_pars)) rd.course_base_pars = [...rd.hole_pars];
     const baseP = Number(rd.course_base_pars[hIdx] || 3);
     const nextPar = Number(pos.par != null && Number(pos.par) > 0 ? pos.par : 3);
-    rd.hole_pars[hIdx] = nextPar;
-    rd.par_overrides = rd.par_overrides || {};
-    if (nextPar !== baseP) rd.par_overrides[k] = true;
-    else delete rd.par_overrides[k];
+    if (_dgCanEditPar(rd)) { // in a collab round only the room owner changes par (pin switches included)
+      rd.hole_pars[hIdx] = nextPar;
+      rd.par_overrides = rd.par_overrides || {};
+      if (nextPar !== baseP) rd.par_overrides[k] = true;
+      else delete rd.par_overrides[k];
+    }
     rd.hole_distances = rd.hole_distances || Array(rd.holes_count).fill(0);
     if (pos.dist != null && Number(pos.dist) > 0) rd.hole_distances[hIdx] = Number(pos.dist);
     rd.hole_notes = rd.hole_notes || {};
@@ -14787,7 +14828,14 @@
     };
     const me = rd.players.find((p) => p.is_me) || rd.players[0];
     const meSt = statsForPlayer(me);
-    const ranked = [...rd.players].map((p) => ({ name: p.name, is_me: p.is_me, ...statsForPlayer(p) })).sort((a, b) => a.rel - b.rel || a.total - b.total);
+    // Card tab: in a collab room always show EVERY member's scores (read-only rows for people I'm not tracking).
+    const _haveIds = new Set(rd.players.filter((p) => p.collab_user_id != null).map((p) => String(p.collab_user_id)));
+    const cardPlayers = rd.collab_room_id
+      ? [...rd.players, ...(Array.isArray(rd.collab_members_live) ? rd.collab_members_live : [])
+          .filter((m) => !m.is_me && !_haveIds.has(String(m.user_id)))
+          .map((m) => ({ name: m.name, is_me: false, readonly: true, obs: [], scores: Array.from({ length: rd.holes_count }, (_, i) => (m.scores && m.scores[i] > 0 ? Number(m.scores[i]) : null)) }))]
+      : rd.players;
+    const ranked = cardPlayers.map((p) => ({ name: p.name, is_me: p.is_me, ...statsForPlayer(p) })).sort((a, b) => a.rel - b.rel || a.total - b.total);
     const gpsOn = isDgGpsActive();
     const curPinEntry = _dgGetHolePinEntry(rd, hIdx);
     const curPinKeys = Object.keys(curPinEntry.positions);
@@ -14853,10 +14901,10 @@
           <table class="dg-sc-table">
             <thead>
               <tr><th class="name">Player</th><th>+/-</th><th>Tot</th>${Array.from({ length: rd.holes_count }, (_, i) => `<th data-dgl-jump="${i}" style="cursor:pointer;${i === hIdx ? "color:var(--green)" : ""}">${i + 1}</th>`).join("")}</tr>
-              <tr><th class="name m-muted">Par</th><th></th><th class="m-muted">${rd.hole_pars.reduce((a, b) => a + Number(b || 3), 0)}</th>${rd.hole_pars.map((pr, i) => `<th class="${rd.par_overrides && rd.par_overrides[String(i + 1)] ? "" : "m-muted"}" data-dgl-editpar="${i}" style="cursor:pointer;${rd.par_overrides && rd.par_overrides[String(i + 1)] ? "color:#fbbf24;font-weight:800" : ""}" title="Tap to override Hole ${i + 1} par">${pr}${rd.par_overrides && rd.par_overrides[String(i + 1)] ? "*" : ""}</th>`).join("")}</tr>
+              <tr><th class="name m-muted">Par</th><th></th><th class="m-muted">${rd.hole_pars.reduce((a, b) => a + Number(b || 3), 0)}</th>${rd.hole_pars.map((pr, i) => `<th class="${rd.par_overrides && rd.par_overrides[String(i + 1)] ? "" : "m-muted"}" data-dgl-editpar="${i}" style="cursor:pointer;${rd.par_overrides && rd.par_overrides[String(i + 1)] ? "color:#fbbf24;font-weight:800" : ""}" title="${_dgCanEditPar(rd) ? `Tap to override Hole ${i + 1} par` : "Only the room owner can change par"}">${pr}${rd.par_overrides && rd.par_overrides[String(i + 1)] ? "*" : ""}</th>`).join("")}</tr>
             </thead>
             <tbody>
-              ${rd.players.map((p) => {
+              ${cardPlayers.map((p) => {
                 const st = statsForPlayer(p);
                 return `<tr><td class="name">${esc(p.name)}</td><td style="font-weight:700;color:${st.rel < 0 ? "#4ade80" : st.rel > 0 ? "#fbbf24" : "inherit"}">${st.played ? fmtR(st.rel) : "—"}</td><td>${st.played ? st.total : "—"}</td>${p.scores.map((sc, i) => {
                   const pr = Number(rd.hole_pars[i] || 3);
@@ -15312,15 +15360,17 @@
       const dUnit = rd.distance_unit || "ft";
       const hasPreset = rd.course_id != null && tbl("disc_golf_courses").some((x) => String(x.id) === String(rd.course_id));
       let nextPar = curPar;
+      const parLocked = !_dgCanEditPar(rd);
       openSheet(`
         <h3>⚙ Adjust Hole ${esc(curLbl)}</h3>
+        ${parLocked ? `<div class="m-banner warn" style="font-size:11.5px;margin-top:4px">🔒 <strong>Only the room owner${rd.collab_owner_name ? ` (@${esc(rd.collab_owner_name)})` : ""} can change a hole's par</strong> in a collab round. You can still adjust label, distance and notes.</div>` : rd.collab_room_id ? `<div class="m-banner" style="font-size:11.5px;margin-top:4px">👑 You own this room: par changes here are shared with everyone in it.</div>` : ""}
         <div class="m-banner warn" style="font-size:11.5px;margin-top:4px"><strong>Round-only override:</strong> Changing Par here only affects <em>this round</em> (e.g. temporary pin move) unless you check an option below.</div>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
           <div class="m-field"><label>Hole Par (This Round Only)${isOvr ? ` — Course default: Par ${origPar}` : ""}</label>
             <div style="display:flex;gap:6px">
-              ${[2, 3, 4, 5, 6].map((pv) => `<button type="button" class="m-btn ${nextPar === pv ? "primary" : ""} sm" data-dgl-setpar="${pv}" style="flex:1;min-height:40px;font-size:15px;font-weight:800">${pv}</button>`).join("")}
+              ${[2, 3, 4, 5, 6].map((pv) => `<button type="button" class="m-btn ${nextPar === pv ? "primary" : ""} sm" data-dgl-setpar="${pv}" ${parLocked ? "disabled" : ""} style="flex:1;min-height:40px;font-size:15px;font-weight:800">${pv}</button>`).join("")}
             </div>
-            ${isOvr ? `<button type="button" class="m-btn sm" id="dgl-adj-reset-par" style="margin-top:5px">↺ Reset to Course Par (${origPar})</button>` : ""}
+            ${isOvr && !parLocked ? `<button type="button" class="m-btn sm" id="dgl-adj-reset-par" style="margin-top:5px">↺ Reset to Course Par (${origPar})</button>` : ""}
           </div>
           <div class="m-btn-row">
             <button type="button" class="m-btn" id="dgl-adj-cancel">Cancel</button>
@@ -15351,8 +15401,8 @@
             </div>
           </details>
           <div class="m-btn-row">
-            <button type="button" class="m-btn sm" id="dgl-adj-addhole">+ Add Hole After</button>
-            ${rd.holes_count > 1 ? `<button type="button" class="m-btn danger sm" id="dgl-adj-remhole">− Remove Hole</button>` : ""}
+            ${parLocked ? "" : `<button type="button" class="m-btn sm" id="dgl-adj-addhole">+ Add Hole After</button>`}
+            ${rd.holes_count > 1 && !parLocked ? `<button type="button" class="m-btn danger sm" id="dgl-adj-remhole">− Remove Hole</button>` : ""}
           </div>
         </div>
       `, { skipAutoMode: true });
@@ -15426,7 +15476,8 @@
           render();
         };
       });
-      document.getElementById("dgl-adj-addhole").onclick = async () => {
+      const addH = document.getElementById("dgl-adj-addhole");
+      if (addH) addH.onclick = async () => {
         const ins = hIdx + 1;
         rd.hole_pars.splice(ins, 0, 3);
         if (Array.isArray(rd.course_base_pars)) rd.course_base_pars.splice(ins, 0, 3);
@@ -15460,10 +15511,13 @@
         render();
       };
       document.getElementById("dgl-adj-apply").onclick = async () => {
+        if (parLocked) nextPar = curPar; // non-owners never change par in a collab round
         rd.hole_pars[hIdx] = nextPar;
         rd.par_overrides = rd.par_overrides || {};
-        if (nextPar !== origPar) rd.par_overrides[String(hNum)] = true;
-        else delete rd.par_overrides[String(hNum)];
+        if (!parLocked) {
+          if (nextPar !== origPar) rd.par_overrides[String(hNum)] = true;
+          else delete rd.par_overrides[String(hNum)];
+        }
         rd.hole_distances = rd.hole_distances || Array(rd.holes_count).fill(0);
         rd.hole_distances[hIdx] = Math.max(0, Number(document.getElementById("dgl-adj-dist").value || 0));
         rd.hole_labels = rd.hole_labels || Array.from({ length: rd.holes_count }, (_, i) => String(i + 1));
@@ -29423,7 +29477,7 @@
     } catch {}
   }
 
-  // ---- v10.19.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.19.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

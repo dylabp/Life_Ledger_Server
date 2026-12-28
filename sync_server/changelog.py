@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.19.2",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.19.2 — Collab live round: everyone's scores on the Card tab, owner-only par + Mobile PWA v12.19.2",
+        "highlights": [
+            "Bundles Mobile PWA v12.19.2.",
+            "Collab live round: the Card tab always shows every player's scores and the leaderboard, not just yours",
+            "Only the room owner can override hole pars in a collab round; the owner's changes reach everyone live, and the finished round uses them",
+            "Server: additive par_overrides_json on collab rooms; non-owner par changes are ignored",
+        ],
+    },
+    {
         "version": "10.19.1",
         "date": "2026-12-28",
         "channel": "release",
