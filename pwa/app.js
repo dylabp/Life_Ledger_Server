@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.6.0";
+  const PWA_VERSION = "12.7.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -25729,15 +25729,17 @@
     if (cView === "agenda") {
       const blocks = [];
       const baseD = new Date();
+      let quietDays = 0;
       for (let i = 0; i < 30; i++) {
         const d = new Date(baseD.getFullYear(), baseD.getMonth(), baseD.getDate() + i);
         const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
         const evs = getEvs(iso);
-        if (!evs.length) continue;
+        if (!evs.length) { if (i === 0) blocks.push(`<div class="m-card"><div class="m-cal-day-hdr"><strong>Today • ${esc(fmtDayShort(iso))}</strong><span class="m-pill neutral">0</span></div><div class="m-row-sub">Nothing planned today.</div></div>`); else quietDays++; continue; }
         const lbl = i === 0 ? `Today • ${fmtDayShort(iso)}` : i === 1 ? `Tomorrow • ${fmtDayShort(iso)}` : fmtDayShort(iso);
         blocks.push(`<div class="m-card"><div class="m-cal-day-hdr"><strong>${esc(lbl)}</strong><span class="m-pill neutral">${evs.length}</span></div>${renderEvList(evs)}</div>`);
       }
-      return `${viewBar}${blocks.length ? blocks.join("") : `<div class="m-card"><div class="m-muted" style="font-size:12.5px">Nothing coming up in the next 30 days matching this filter.</div></div>`}`;
+      const quietNote = quietDays && blocks.length ? `<div class="m-row-sub" style="text-align:center;margin:4px 0 8px">${quietDays} quiet day${quietDays === 1 ? "" : "s"} with nothing planned are hidden</div>` : "";
+      return `${viewBar}${blocks.length ? blocks.join("") + quietNote : `<div class="m-card"><div class="m-muted" style="font-size:12.5px">Nothing coming up in the next 30 days matching this filter.</div></div>`}`;
     }
 
     if (cView === "week") {
@@ -25770,6 +25772,7 @@
               return `<button type="button" class="m-cal-week-pill ${w.iso === td ? "today" : ""} ${w.iso === sel ? "selected" : ""}" data-cal-day="${w.iso}">
                 <span class="m-muted" style="font-size:10px">${w.dow}</span>
                 <strong>${w.num}</strong>
+                ${w.iso === td ? `<span style="font-size:8.5px;font-weight:800;color:var(--green);letter-spacing:.3px">TODAY</span>` : ""}
                 <span class="m-cal-dots">${cnt ? `<span class="m-cal-dot appt"></span>` : ""}</span>
               </button>`;
             }).join("")}
@@ -25778,7 +25781,14 @@
         <div class="m-card">
           <div class="m-cal-day-hdr"><strong>${esc(fmtDayShort(sel))}${sel === td ? " • Today" : ""}</strong><span class="m-pill neutral">${selEvsW.length}</span></div>
           ${renderEvList(selEvsW)}
-        </div>`;
+        </div>
+        ${(() => {
+          const others = wDays.filter((w) => w.iso !== sel);
+          const busy = others.map((w) => ({ w, evs: getEvs(w.iso) })).filter((x) => x.evs.length);
+          const quiet = others.length - busy.length;
+          return busy.map((x) => `<div class="m-card"><div class="m-cal-day-hdr"><strong>${esc(fmtDayShort(x.w.iso))}${x.w.iso === td ? " • Today" : ""}</strong><span class="m-pill neutral">${x.evs.length}</span></div>${renderEvList(x.evs)}</div>`).join("")
+            + (quiet ? `<div class="m-row-sub" style="text-align:center;margin:4px 0 8px">${quiet} other day${quiet === 1 ? "" : "s"} this week with nothing planned</div>` : "");
+        })()}`;
     }
 
     // Default: Month Grid
@@ -29179,7 +29189,7 @@
     } catch {}
   }
 
-  // ---- v10.6.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.7.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

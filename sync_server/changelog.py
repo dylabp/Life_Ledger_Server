@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.7.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v10.7.0 — Mobile calendar: clearer week and upcoming views + Mobile PWA v12.7.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.7.0.",
+            "Week view marks today, shows the rest of the week's events below the selected day and folds empty days into one line",
+            "Upcoming view always shows a Today card and notes how many quiet days are hidden",
+        ],
+    },
+    {
         "version": "10.6.0",
         "date": "2026-12-27",
         "channel": "release",
