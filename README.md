@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.16.0`)
+# LifeLedger Sync Server (`v10.17.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.16.0` *(bundles Mobile PWA `v12.16.0` at `/m/`)*  
+**Current Version:** `v10.17.0` *(bundles Mobile PWA `v12.17.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.16.0` (Current)** — Rounds auto-share to friends even when you type hunter, Hunter M or a misspelling, as long as only one person fits; Guesses show an Undo toast before anything is sent; two close matches ask Who is this player; One You: every spelling of your own name folds into a single person; Friends' rounds saved to your Disc Golf name the sender and link them; Workouts profile data (recent sessions) is shared with the existing Workouts opt-in Bundles Mobile PWA `v12.16.0`.
+- **`v10.17.0` (Current)** — Disc Golf People tab is now only your own players: one You, @username badges and a Social profile button for linked friends; Disc Golf and Running no longer have a Social sub-tab; Social page opens on the Feed (rounds, runs and workouts) with People, Compare, Boards, Friends, Privacy and My Profile; A friend's profile switches between their Disc Golf, Running and Workouts, a read-only copy of those tabs with rounds, courses, bag, runs, shoes and a Compare tab with rounds you played together; Workouts now show in the Social feed and open in a viewer; New Social on/off switch in Settings (Master Control Center); off hides it and keeps all your data; Fix: Social auto-link stopped completely whenever a round had a guest player (undefined helper) Bundles Mobile PWA `v12.17.0`.
+- **`v10.16.0`** — Rounds auto-share to friends even when you type hunter, Hunter M or a misspelling, as long as only one person fits; Guesses show an Undo toast before anything is sent; two close matches ask Who is this player; One You: every spelling of your own name folds into a single person; Friends' rounds saved to your Disc Golf name the sender and link them; Workouts profile data (recent sessions) is shared with the existing Workouts opt-in Bundles Mobile PWA `v12.16.0`.
 - **`v10.15.0`** — Sample data is a local preview only and never syncs; Start fresh banner removes only sample records Bundles Mobile PWA `v12.15.0`.
 - **`v10.14.1`** — Gig deposit scan now matches desktop: Auto/daily/weekly mode, pay account, skips weeks you logged by hand; New Auto-recognize deposits card on the phone, and it runs after a bank import or Plaid sync; Fix double-counted earnings button removes auto-logged rows that overlap your own entries Bundles Mobile PWA `v12.14.1`.
 - **`v10.14.0`** — See every Spark/gig entry with desktop stats, mileage deduction, $/hr and charts; tap to edit or delete; Shifts, Jobs & Paystubs and Time Off on the phone, saved in the desktop format; Fix: shifts added on the phone could stop desktop sync; Tax Center gig pay showed $0; Transactions: Show more, search in every mode, month groups Bundles Mobile PWA `v12.14.0`.

@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.16.0"
+SERVER_VERSION = "10.17.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -3968,6 +3968,33 @@ class SyncStore:
                             "pace_str": run.get("pace_str") or "—",
                             "elevation_ft": run.get("elevation_ft"),
                         },
+                        "reactions": rx_map.get((uid, ikey), {}),
+                        "comments_count": cmt_counts.get((uid, ikey), 0),
+                    })
+            if f in ("all", "following", "workouts") and (ser.get("share_wellness") or f == "workouts"):
+                wl = (ser["summary"] or {}).get("wellness") or {}
+                for wk in (wl.get("recent_workouts") or [])[:10]:
+                    if not isinstance(wk, dict):
+                        continue
+                    wdate = str(wk.get("date") or "")[:10]
+                    wtype = str(wk.get("type") or "Workout")[:24]
+                    try:
+                        wdur = int(wk.get("duration_min")) if wk.get("duration_min") is not None else None
+                    except (TypeError, ValueError):
+                        wdur = None
+                    try:
+                        weff = int(wk.get("effort")) if wk.get("effort") is not None else None
+                    except (TypeError, ValueError):
+                        weff = None
+                    ikey = f"wk:{wdate}:{wtype}:{wdur or 0}"
+                    items.append({
+                        "kind": "workout",
+                        "item_key": ikey,
+                        "date": wdate,
+                        "author": author,
+                        "title": str(wk.get("title") or wtype)[:48],
+                        "subtitle": wtype,
+                        "stats": {"duration_min": wdur, "effort": weff},
                         "reactions": rx_map.get((uid, ikey), {}),
                         "comments_count": cmt_counts.get((uid, ikey), 0),
                     })

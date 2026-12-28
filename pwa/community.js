@@ -875,7 +875,7 @@
     return out;
   }
 
-  function buildWellnessSummary(workoutsRaw) {
+  function buildWellnessSummary(workoutsRaw, includeRecent) {
     const workouts = Array.isArray(workoutsRaw) ? workoutsRaw : [];
     const now = new Date();
     const cut30 = new Date(now.getTime() - 30 * 86400000).toISOString().slice(0, 10);
@@ -897,7 +897,7 @@
       else if (i > 0) break;
     }
     // Recent sessions so a friend's Workouts profile has something to show (same opt-in as the counts above).
-    const recent = workouts
+    const recent = includeRecent === false ? [] : workouts
       .filter((w) => w && w.date)
       .slice()
       .sort((a, b) => String(b.date).localeCompare(String(a.date)))
@@ -937,7 +937,7 @@
       out.running = buildRunningSummary(r.runs, r.running_shoes, o);
     }
     if (o.share_wellness || o.share_goals_habits) {
-      out.wellness = buildWellnessSummary(r.workouts);
+      out.wellness = buildWellnessSummary(r.workouts, Boolean(o.share_wellness));
     }
     return out;
   }
@@ -1014,6 +1014,21 @@
       { label: "Longest Run", me: a.longest_run_mi != null ? `${a.longest_run_mi} mi` : "—", them: b.longest_run_mi != null ? `${b.longest_run_mi} mi` : "—" },
       { label: "Avg Pace", me: a.avg_pace_str || "—", them: b.avg_pace_str || "—" },
     ];
+  }
+
+  // A round is a scramble/team format when flagged, not "singles", or any score row is a team (same rule as buildDiscGolfSummary).
+  function _isScrambleRound(rd, scList) {
+    if (!rd) return false;
+    if (Number(rd.is_scramble || 0) === 1 || rd.is_scramble === true) return true;
+    const fmt = String(rd.round_format || "singles").toLowerCase();
+    if (fmt && fmt !== "singles") return true;
+    return (scList || []).some((sc) => {
+      if (!sc) return false;
+      if (Number(sc.is_team || 0) === 1 || sc.is_team === true) return true;
+      const nm = String(sc.player_name || "");
+      if (/[+&/]/.test(nm) && splitTeamNames(nm).length >= 2) return true;
+      return Array.isArray(sc.team_members) && sc.team_members.length >= 2;
+    });
   }
 
   function buildDummyPlayerSummary(playerName, rounds, scores) {
@@ -1196,6 +1211,109 @@
     return { upgraded, matchedLocal, ensured, created, ambiguous, total_candidates: groups.size };
   }
 
+  // ── Member profile model (shared by the desktop Social page and the mobile Social tab) ───────────────────────────
+  // A person's profile is a read-only view of what their own Disc Golf / Running / Workouts tabs would show, limited to
+  // what they chose to share. These helpers decide WHICH sports and sections exist; each platform draws them its own way.
+  /** Sports this member shares, in display order: [{key, label}] */
+  function memberSports(m) {
+    const out = [];
+    if (!m) return out;
+    const sum = m.summary || {};
+    if (m.share_disc_golf && sum.disc_golf) out.push({ key: "disc_golf", label: "🥏 Disc Golf" });
+    if (m.share_running && sum.running) out.push({ key: "running", label: "🏃 Running" });
+    if (m.share_wellness && sum.wellness) out.push({ key: "workouts", label: "💪 Workouts" });
+    return out;
+  }
+  /** Sections inside one sport, mirroring the personal tab: [{key, label}] */
+  function memberSportTabs(sport, m) {
+    const sum = (m && m.summary) || {};
+    if (sport === "disc_golf") {
+      const dg = sum.disc_golf || {};
+      const rounds = Array.isArray(dg.recent_rounds) ? dg.recent_rounds.length : 0;
+      const courses = Array.isArray(dg.course_stats) ? dg.course_stats.length : 0;
+      const bag = dg.bag && Array.isArray(dg.bag.discs) ? dg.bag.discs.length : 0;
+      const tabs = [{ key: "overview", label: "Overview" }, { key: "rounds", label: `Rounds (${rounds})` }];
+      if (courses) tabs.push({ key: "courses", label: `Courses (${courses})` });
+      if (dg.bag) tabs.push({ key: "bag", label: `Bag (${bag})` });
+      tabs.push({ key: "compare", label: "⚖ Compare" });
+      return tabs;
+    }
+    if (sport === "running") {
+      const rn = sum.running || {};
+      const tabs = [{ key: "overview", label: "Overview" }, { key: "runs", label: `Runs (${Array.isArray(rn.recent_runs) ? rn.recent_runs.length : 0})` }];
+      if (Array.isArray(rn.shoes) && rn.shoes.length) tabs.push({ key: "shoes", label: `Shoes (${rn.shoes.length})` });
+      tabs.push({ key: "compare", label: "⚖ Compare" });
+      return tabs;
+    }
+    const wl = sum.wellness || {};
+    return [{ key: "overview", label: "Overview" }, { key: "recent", label: `Recent (${Array.isArray(wl.recent_workouts) ? wl.recent_workouts.length : 0})` }, { key: "compare", label: "⚖ Compare" }];
+  }
+  /** Headline numbers for a sport's Overview: [{label, value}] */
+  function memberSportKpis(sport, m) {
+    const sum = (m && m.summary) || {};
+    if (sport === "disc_golf") {
+      const dg = sum.disc_golf || {};
+      return [
+        { label: "Rounds", value: String(dg.rounds_18_count != null ? dg.rounds_18_count : (dg.rounds_count || 0)) },
+        { label: "Best vs par", value: dg.best_diff != null ? fmtDiff(dg.best_diff) : "—" },
+        { label: "Avg vs par", value: dg.avg_diff != null ? fmtDiff(dg.avg_diff) : "—" },
+        { label: "Aces", value: String(dg.aces || 0) },
+        { label: "Birdies", value: String(dg.birdies || 0) },
+        { label: "Favorite course", value: dg.favorite_course || "—" },
+      ];
+    }
+    if (sport === "running") {
+      const rn = sum.running || {};
+      const pr = rn.prs || {};
+      return [
+        { label: "Total miles", value: rn.total_miles != null ? String(rn.total_miles) : "—" },
+        { label: "Runs", value: String(rn.runs_count || 0) },
+        { label: "Avg pace", value: rn.avg_pace_str || "—" },
+        { label: "Longest run", value: pr.longest_run_mi ? `${pr.longest_run_mi} mi` : (rn.longest_run_mi ? `${rn.longest_run_mi} mi` : "—") },
+        { label: "Fastest 5K", value: pr.fastest_5k_str || "—" },
+        { label: "Fastest 10K", value: pr.fastest_10k_str || "—" },
+      ];
+    }
+    const wl = sum.wellness || {};
+    const types = Object.entries(wl.workout_types || {}).sort((a, b) => b[1] - a[1]);
+    return [
+      { label: "Last 30 days", value: String(wl.workouts_30d || 0) },
+      { label: "All time", value: String(wl.workouts_total || 0) },
+      { label: "Active streak", value: `${wl.active_streak_days || 0} d` },
+      { label: "Top type", value: types.length ? types[0][0] : "—" },
+    ];
+  }
+  /** Side-by-side workout rows (you vs them) built from the two public summaries. */
+  function compareWorkouts(mySum, theirSum) {
+    const a = (mySum && mySum.wellness) || {};
+    const b = (theirSum && theirSum.wellness) || {};
+    return [
+      { label: "Workouts (30 days)", me: String(a.workouts_30d || 0), them: String(b.workouts_30d || 0) },
+      { label: "Workouts (all time)", me: String(a.workouts_total || 0), them: String(b.workouts_total || 0) },
+      { label: "Active streak", me: `${a.active_streak_days || 0} d`, them: `${b.active_streak_days || 0} d` },
+    ];
+  }
+  /** My own rounds that this member was on (found through name links): [{round, theirRow, myRow}] newest first. */
+  function roundsWithMember(userId, rounds, scoresOf) {
+    const uid = Number(userId);
+    const out = [];
+    (Array.isArray(rounds) ? rounds : []).forEach((r) => {
+      const scs = typeof scoresOf === "function" ? scoresOf(r) : (Array.isArray(r.scores) ? r.scores : []);
+      let their = null, mine = null;
+      (scs || []).forEach((sc) => {
+        if (!sc) return;
+        if (Number(sc.is_me || 0) === 1 && !Number(sc.is_team || 0) && !mine) mine = sc;
+        splitTeamNames(sc.player_name).forEach((part) => {
+          const lk = getLinkedMember(part, { fuzzy: false });
+          if (lk && Number(lk.user_id) === uid && !their) their = sc;
+        });
+      });
+      if (their) out.push({ round: r, theirRow: their, myRow: mine });
+    });
+    out.sort((x, y) => String(y.round.date || "").localeCompare(String(x.round.date || "")));
+    return out;
+  }
+
   function isOtherRealSocial(linkedMember, myUserId) {
     if (!linkedMember) return false;
     const uid = Number(linkedMember.user_id || 0);
@@ -1374,6 +1492,12 @@
       return `<div class="ll-srd">${head}
         <div class="ll-srd-kpis">${kv("Distance", st.distance_mi != null ? `${st.distance_mi} mi` : "")}${kv("Time", st.duration_min != null ? `${st.duration_min} min` : "")}${kv("Pace", st.pace_str)}${kv("Elevation", st.elevation_ft != null ? `${st.elevation_ft} ft` : "")}${kv("Shoe", it.subtitle)}</div>
         <div class="ll-srd-note">🔒 Run routes are never shared — only these summary stats.</div></div>`;
+    }
+    if (it.kind === "workout") {
+      const kv = (k, v) => (v == null || v === "" ? "" : `<div class="ll-srd-kpi"><span>${k}</span><strong>${_srdEsc(v)}</strong></div>`);
+      return `<div class="ll-srd">${head}
+        <div class="ll-srd-kpis">${kv("Type", it.subtitle)}${kv("Time", st.duration_min != null ? `${st.duration_min} min` : "")}${kv("Effort", st.effort != null ? `${st.effort}/10` : "")}</div>
+        <div class="ll-srd-note">🔒 Only the type, time and effort are shared. Exercises, notes and body stats stay private.</div></div>`;
     }
     const diff = st.diff;
     const kpis = `<div class="ll-srd-kpis">
@@ -1635,6 +1759,11 @@
     getLinkedMember,
     getLinkedMembersInEntry,
     isOtherRealSocial,
+    memberSports,
+    memberSportTabs,
+    memberSportKpis,
+    compareWorkouts,
+    roundsWithMember,
     canonicalName,
     nameSimilarity,
     splitTeamNames,

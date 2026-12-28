@@ -4,6 +4,21 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.17.0",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.17.0 — Desktop: Social holds everyone, Disc Golf holds you + Mobile PWA v12.17.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.17.0.",
+            "Disc Golf People tab is now only your own players: one You, @username badges and a Social profile button for linked friends",
+            "Disc Golf and Running no longer have a Social sub-tab; Social page opens on the Feed (rounds, runs and workouts) with People, Compare, Boards, Friends, Privacy and My Profile",
+            "A friend's profile switches between their Disc Golf, Running and Workouts, a read-only copy of those tabs with rounds, courses, bag, runs, shoes and a Compare tab with rounds you played together",
+            "Workouts now show in the Social feed and open in a viewer",
+            "New Social on/off switch in Settings (Master Control Center); off hides it and keeps all your data",
+            "Fix: Social auto-link stopped completely whenever a round had a guest player (undefined helper)",
+        ],
+    },
+    {
         "version": "10.16.0",
         "date": "2026-12-28",
         "channel": "release",
