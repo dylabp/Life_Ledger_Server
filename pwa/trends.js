@@ -25,6 +25,9 @@
     { id: "workout_min", module: "wellness", icon: "💪", label: "Workout minutes", unit: "min", agg: "sum", good: "up", what: "Total minutes of logged workouts.", rows: (t) => (t.wellness_workouts || []).map((x) => [day(x.date), num(x.duration_mins)]) },
     { id: "effort", module: "wellness", icon: "🔥", label: "Workout effort", unit: "/10", agg: "avg", good: null, what: "Average effort rating of your workouts.", rows: (t) => (t.wellness_workouts || []).map((x) => [day(x.date), num(x.effort)]) },
     { id: "run_miles", module: "running", icon: "🏃", label: "Running miles", unit: "mi", agg: "sum", good: "up", what: "Total miles run.", rows: (t) => (t.runs || []).map((x) => [day(x.date), num(x.distance_mi)]) },
+    { id: "dg_vs_par", module: "disc_golf", icon: "🥏", label: "Disc golf score", unit: "vs par", agg: "avg", good: "down", what: "Your average score compared to par (lower is better).", rows: (t) => (t.dg_rounds || []).map((x) => [day(x.date), num(x.vs_par)]) },
+    { id: "grade_avg", module: "school", icon: "🎓", label: "Grades", unit: "%", agg: "avg", good: "up", what: "Average grade across graded work.", rows: (t) => (t.grades || []).map((x) => [day(x.date), num(x.out_of) ? Math.round((num(x.score) / num(x.out_of)) * 1000) / 10 : null]) },
+    { id: "net_worth", module: "money", icon: "🏦", label: "Net worth (estimated)", unit: "$", agg: "avg", good: "up", what: "Estimated from your account balances and history.", rows: (t) => (t.net_worth || []).map((x) => [day(x.date), num(x.value)]) },
     { id: "study_min", module: "school", icon: "📚", label: "Study time", unit: "min", agg: "sum", good: "up", what: "Total minutes studied.", rows: (t) => (t.school_study_sessions || []).map((x) => [day(x.date), num(x.minutes)]) },
   ];
   const WINDOWS = [[7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "1 year"], [0, "All time"]];

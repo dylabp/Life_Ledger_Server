@@ -40,6 +40,16 @@
     if (late <= 0) { out.state = "on_track"; out.label = "On track"; out.tone = "green"; out.why = `Projected ${monthLabel(finishIso)}, before your ${monthLabel(target)} target.`; }
     else if (late <= 90) { out.state = "at_risk"; out.label = "Slightly behind"; out.tone = "amber"; out.why = `Projected ${monthLabel(finishIso)}, about ${Math.max(1, Math.round(late / 30))} month(s) after your ${monthLabel(target)} target.`; }
     else { out.state = "behind"; out.label = "Behind"; out.tone = "red"; out.why = `Projected ${monthLabel(finishIso)}, about ${Math.round(late / 30)} months after your ${monthLabel(target)} target. A higher monthly amount would close the gap.`; }
+    // Simple, honest suggestion (ignores interest, so it errs on the high side): what monthly amount would hit the target on time.
+    if (out.state === "at_risk" || out.state === "behind") {
+      const tgt = Number(plan.target_amount) || 0, cur = Number(plan.monthly_contribution) || 0;
+      const pct = Number(proj && proj.progressPct); const left = tgt > 0 && Number.isFinite(pct) ? tgt * (1 - Math.min(100, Math.max(0, pct)) / 100) : 0;
+      const monthsLeft = Math.max(1, Math.round(daysBetween(today, target) / 30.44));
+      if (left > 0 && cur > 0 && daysBetween(today, target) > 0) {
+        const need = Math.ceil(left / monthsLeft);
+        if (need > cur) { out.suggestMonthly = need; out.why += ` Roughly $${need.toLocaleString("en-US")} a month (instead of $${Math.round(cur).toLocaleString("en-US")}) would reach it by the target date.`; }
+      }
+    }
     return out;
   }
   /** rows: [{plan, items}] -> flat list of dated milestones with a state: done | overdue | soon | later */

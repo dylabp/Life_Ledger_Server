@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.2.0";
+  const PWA_VERSION = "12.3.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -19746,9 +19746,9 @@
       setTimeout(() => {
         const host = document.getElementById("m-trends-root");
         if (!host || !window.LL_TRENDS) return;
-        const on = new Set(["wellness", "running", "school"].filter((k) => !isTabDisabled(k)));
+        const on = new Set(["wellness", "running", "school", "disc_golf"].filter((k) => !isTabDisabled(k)));
         window.LL_TRENDS.mount(host, {
-          getTables: () => ({ transactions: tbl("transactions"), wellness_daily: tbl("wellness_daily"), wellness_workouts: tbl("wellness_workouts"), runs: tbl("runs"), school_study_sessions: tbl("school_study_sessions") }),
+          getTables: () => ({ dg_rounds: (() => { const rs = new Map(tbl("disc_golf_rounds").filter((r) => !Number(r.exclude_from_stats)).map((r) => [String(r.id), r])); return tbl("disc_golf_scores").filter((x) => Number(x.is_me) && rs.has(String(x.round_id))).map((x) => ({ date: rs.get(String(x.round_id)).date, vs_par: Number(x.total_score) - Number(rs.get(String(x.round_id)).course_par || 0) })); })(), grades: tbl("school_grades").filter((g) => g.score != null && Number(g.out_of) > 0 && g.date), transactions: tbl("transactions"), wellness_daily: tbl("wellness_daily"), wellness_workouts: tbl("wellness_workouts"), runs: tbl("runs"), school_study_sessions: tbl("school_study_sessions") }),
           modulesOn: () => on,
           mode: () => readPref("mode", "basic"),
           todayIso: () => todayISO(),
@@ -29088,7 +29088,7 @@
     } catch {}
   }
 
-  // ---- v10.2.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.3.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

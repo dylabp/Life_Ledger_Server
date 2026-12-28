@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.3.0",
+        "date": "2026-12-27",
+        "channel": "release",
+        "title": "Release v10.3.0 — Trends, Plans and effort polish: more metrics, plan suggestions, average effort + Mobile PWA v12.3.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.3.0.",
+            "Trends can now chart disc golf score vs par, grade average and estimated net worth (each only appears when its module is on; turning a module off hides it and never deletes data)",
+            "Plans Roadmap: when a plan is slightly or fully behind, it suggests roughly what monthly amount would reach the target date (simple math that ignores interest, so treat it as a guide)",
+            "Workouts show your average effort for the last 7 and 30 days",
+        ],
+    },
+    {
         "version": "10.2.0",
         "date": "2026-12-27",
         "channel": "release",
