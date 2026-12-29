@@ -2770,7 +2770,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v10.21.5 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v10.21.6 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -3618,7 +3618,7 @@ html[data-theme="light"] .m-hub-kpi {
   background: #ffffff;
 }
 
-/* ---- v10.21.5: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
+/* ---- v10.21.6: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
 html[data-card-style="elevated"] .m-card { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28); border-color: transparent; }
 html[data-card-style="tinted"] .m-card { background: color-mix(in srgb, var(--green) 7%, var(--surface)); }
 html[data-card-style="glass"] .m-card {
@@ -3686,7 +3686,7 @@ html[data-theme="mono_pro"][data-mode="light"] {
   --text: #0a0a0a; --text-muted: #6e6e6e; --green: #18181b; --green-soft: rgba(24,24,27,0.1);
 }
 
-/* ---- v10.21.5: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
+/* ---- v10.21.6: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
 .m-sim-exit-bar {
   position: fixed;
   top: calc(var(--safe-top) + 8px);
@@ -4780,3 +4780,23 @@ html .dg-live-menu { flex-wrap: wrap; }
 .ll-kd-btn.on { background: var(--accent, #00c805); border-color: var(--accent, #00c805); color: #04210a; }
 .ll-kd-btn:disabled, .ll-kd-btn.off { opacity: 0.5; cursor: default; }
 .ll-kd-who { font-size: 12px; opacity: 0.75; }
+
+/* ---- Category strip + sheet tree (header v2) ---- */
+.m-header { flex-wrap: wrap; row-gap: 8px; }
+.m-cat-strip { flex: 1 1 100%; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px -4px; padding: 2px 16px 2px; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; }
+.m-cat-strip::-webkit-scrollbar { display: none; }
+.m-cat-chip { flex: 0 0 auto; scroll-snap-align: start; border: 1px solid var(--border-subtle); background: var(--surface); color: var(--text-secondary); font: inherit; font-size: 12.5px; font-weight: 700; padding: 6px 12px; border-radius: 999px; cursor: pointer; white-space: nowrap; min-height: 32px; }
+.m-cat-chip.active { background: var(--green, #00c805); border-color: transparent; color: var(--accent-fg, #04130a); }
+.m-cat-sheet { display: flex; flex-direction: column; gap: 4px; max-height: 66dvh; overflow-y: auto; }
+.m-cat-app { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px; font-weight: 600; padding: 13px 10px; border-radius: 12px; cursor: pointer; list-style: none; min-height: 48px; }
+.m-cat-app::-webkit-details-marker { display: none; }
+.m-cat-app:active, .m-cat-kid:active { background: var(--surface-hover, var(--surface)); }
+.m-cat-app.active { color: var(--green, #00c805); }
+.m-cat-ico { width: 24px; text-align: center; }
+.m-cat-caret { margin-left: auto; opacity: .6; transition: transform .12s; }
+.m-cat-tree[open] .m-cat-caret { transform: rotate(90deg); }
+.m-cat-kids { display: flex; flex-direction: column; padding: 0 0 6px 34px; }
+.m-cat-kid { text-align: left; border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-size: 14.5px; padding: 11px 10px; border-radius: 10px; cursor: pointer; min-height: 44px; }
+
+/* Per-app tab chips stay pinned under the header while the page scrolls */
+.m-app-tabs { position: sticky; top: var(--m-hdr-h, 64px); z-index: 15; background: var(--bg); padding-top: 6px !important; margin-top: -6px; }

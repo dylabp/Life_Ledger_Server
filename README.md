@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.21.5`)
+# LifeLedger Sync Server (`v10.21.6`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.21.5` *(bundles Mobile PWA `v12.21.5` at `/m/`)*  
+**Current Version:** `v10.21.6` *(bundles Mobile PWA `v12.21.6` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.21.5` (Current)** — Vehicles has its own sidebar group and tree: Garage, Maintenance, Service Records; Garage tab holds your cars, specs, linked loan and odometer log; Maintenance and Records are their own tabs; Mobile: Vehicles tab gets Garage / Maintenance / Records chips; More splits into separate School and Vehicles zones; Settings, launcher and sidebar customizer no longer say School & Life Bundles Mobile PWA `v12.21.5`.
+- **`v10.21.6` (Current)** — Desktop: a category bar (Today, Money, Work, Health, Sports, School, Vehicles, Tools) under the header; each category opens a tree of its apps and their tabs, built from the sidebar so every toggle and custom layout applies; Top Bar layouts use the category bar instead of the long app ribbon; Dock and Simple Home keep their own navigation; Slimmer top bar: breadcrumb next to the page title, and the mode switch, themes and settings tuck into a ⋯ menu on narrower windows; New toggle: Settings → Themes & Layouts → Show Category Bar; Mobile: swipeable category strip under the header opens a bottom-sheet tree of apps and tabs; per-app tab chips stay pinned while scrolling; username and version moved into the ⋯ sheet Bundles Mobile PWA `v12.21.6`.
+- **`v10.21.5`** — Vehicles has its own sidebar group and tree: Garage, Maintenance, Service Records; Garage tab holds your cars, specs, linked loan and odometer log; Maintenance and Records are their own tabs; Mobile: Vehicles tab gets Garage / Maintenance / Records chips; More splits into separate School and Vehicles zones; Settings, launcher and sidebar customizer no longer say School & Life Bundles Mobile PWA `v12.21.5`.
 - **`v10.21.4`** — School is now one app with a sidebar tree: Overview, Homework, Schedule, Classes, Grades, Degree, Study & Labs, Costs & Aid; Fixed the Homework button sending you to the home screen when the Homework toggle was off: Homework is now a tab inside School and falls back to School Overview; New School Overview: Up Next deadlines with check-off, today's classes, grade snapshot, then costs; mobile School and the Divisions hub follow the same layout; Vehicles has its own sidebar group Bundles Mobile PWA `v12.21.4`.
 - **`v10.21.3`** — Health & Wellness is now an expandable sidebar tree with its own pages for Overview, Sleep, Activity & Steps, Body & Weight, Hydration, Mood & Energy, Workouts & Plans, Supplements and Medications (Cycle/Diet when on); Running is its own app under a new Sports & Activities group with Disc Golf (Overview, Activities, PBs, Shoes, Import & Garmin); all runs, shoes and Garmin syncs unchanged; Workout Plans moved inside Workouts; Workouts & Running layout setting is now Both / Workouts only / Running only (old Combined reads as Both); Mobile: Health & Wellness gets Sleep/Activity/Body/Hydration/Mood segments; hub splits into Health & Wellness and Sports & Activities Bundles Mobile PWA `v12.21.3`.
 - **`v10.21.2`** — Transactions, Subscriptions & Bills and Smart Detectors are now one app: Transactions & Bills, with Transactions, Bills & Subscriptions, Import and Smart Detectors tabs under a shared cash-flow header; Old Subscriptions and Smart Detectors links, search results and saved start views redirect to the right tab; every import, auto-pay, detector and automation flow is unchanged; Mobile: the Money tab gets an Overview & Transactions / Bills & Subs switch; the Bills tab key still works as a shortcut Bundles Mobile PWA `v12.21.2`.

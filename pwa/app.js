@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.21.5";
+  const PWA_VERSION = "12.21.6";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -11436,6 +11436,118 @@
     return map[t] || "LifeLedger";
   }
 
+
+  // ---- Category header: one strip of categories; each opens a bottom-sheet tree (app -> tabs) ----
+  // Mirrors the desktop category bar. Every entry follows the same toggles as the hub / More tab.
+  function mobileCategoryModel() {
+    const on = (k) => !isTabDisabled(k);
+    const fm = getFitnessMode();
+    const noWork = state.focus === "no_workout";
+    const A = (ico, title, tab, kids, extra) => ({ ico, title, tab, kids: kids || null, ...(extra || {}) });
+    const K = (label, attrs) => ({ label, attrs });
+    const cats = [
+      { id: "today", ico: "☀", label: "Today", apps: [
+        on("today") && A("☀", "Today / My Day", "today"),
+        on("checkin") && A("✓", "Daily Check-In", "checkin"),
+        on("calendar") && A("📅", "Calendar", "calendar"),
+        on("planner") && A("🗓", "7-Day Planner", "planner"),
+        on("tasks") && A("☑", "Reminders & Tasks", "tasks"),
+        on("routines") && A("🔁", "Routines", "routines"),
+        on("shopping") && A("🛒", "Shopping List", "shopping"),
+        on("mail") && A("✉", "Mail", "mail"),
+      ] },
+      { id: "money", ico: "◈", label: "Money", apps: [
+        on("money") && A("◈", "Money & Transactions", "money", on("bills") ? [K("Overview & Transactions", 'data-m-tab="money" data-m-money-sub="money"'), K("↻ Bills & Subs", 'data-m-tab="money" data-m-money-sub="bills"')] : null),
+        on("goals") && A("◎", "Savings Goals", "goals"),
+        on("invest") && A("📈", "Investments & Retirement", "invest", [K("Overview", 'data-m-tab="invest" data-m-inv-sub="overview"'), K("Stocks & IRAs", 'data-m-tab="invest" data-m-inv-sub="stocks"'), K("401(k)", 'data-m-tab="invest" data-m-inv-sub="k401"')]),
+      ] },
+      { id: "work", ico: "💼", label: "Work", apps: [
+        on("work") && A("💼", "Jobs, Shifts & Spark", "work"),
+      ] },
+      { id: "health", ico: "♥", label: "Health", apps: [
+        on("wellness") && A("♥", "Health & Wellness", "wellness", availableWellSegs().map(([k, lbl]) => K(lbl, `data-m-tab="wellness" data-m-well-sub="${k}"`))),
+        on("meds") && A("💊", "Medications", "meds"),
+        !noWork && fm !== "running_only" && A("💪", "Workouts", "workouts"),
+      ] },
+      { id: "sports", ico: "🏃", label: "Sports", apps: [
+        !noWork && on("run_log") && fm !== "workouts_only" && A("🏃", "Running", "run_log", [K("Runs", 'data-m-tab="run_log"'), K("👟 Shoes", 'data-m-tab="run_shoes"'), K("🏅 Personal Bests", 'data-m-tab="run_pbs"')]),
+        !noWork && on("dg_rounds") && A("🥏", "Disc Golf", "dg_rounds", [K("Rounds", 'data-m-tab="dg_rounds"'), K("📍 Courses", 'data-m-tab="dg_courses"'), K("👥 People", 'data-m-tab="dg_people"'), K("📊 Analytics", 'data-m-tab="dg_analytics"'), K("🎒 Disc Bag", 'data-m-tab="dg_bag"'), K("🏆 Stats & PBs", 'data-m-tab="dg_pbs"')]),
+        on("social") && A("👥", "Social", "social"),
+      ] },
+      { id: "school", ico: "🎓", label: "School", apps: [
+        on("school") && A("🎓", "School & Homework", "school", [
+          K("🎓 Overview", 'data-m-tab="school" data-m-school-sub="overview"'), K("📝 Homework", 'data-m-tab="school" data-m-school-sub="assignments"'), K("🗓 Schedule", 'data-m-tab="school" data-m-school-sub="schedule"'),
+          K("📚 Classes", 'data-m-tab="school" data-m-school-sub="classes"'), K("📈 Grades", 'data-m-tab="school" data-m-school-sub="grades"'), K("🎯 Degree", 'data-m-tab="school" data-m-school-sub="degree"'),
+          K("⏱ Study & Labs", 'data-m-tab="school" data-m-school-sub="study"'), K("💰 Terms & Costs", 'data-m-tab="school" data-m-school-sub="terms"'),
+        ]),
+      ] },
+      { id: "vehicles", ico: "🚗", label: "Vehicles", apps: [
+        on("vehicles") && A("🚗", "Vehicles", "vehicles", [K("🚗 Garage", 'data-m-tab="vehicles" data-m-veh-sub="garage"'), K("🔧 Maintenance", 'data-m-tab="vehicles" data-m-veh-sub="maintenance"'), K("🧾 Service Records", 'data-m-tab="vehicles" data-m-veh-sub="records"')]),
+      ] },
+      { id: "tools", ico: "🧰", label: "Tools", apps: [
+        A("🗄", "File Cabinet", "more", null, { attrs: 'data-m-tab="more" data-more-sub-go="file_cabinet"' }),
+        on("analytics") && A("📊", "Analytics & Insights", "analytics"),
+        A("💽", "My Data & Storage", "mydata"),
+        A("⚙", "More & Settings", "more"),
+      ] },
+    ];
+    return cats.map((c) => ({ ...c, apps: c.apps.filter(Boolean) })).filter((c) => c.apps.length);
+  }
+  function mobileTabCategoryId(tab) {
+    if (/^(dg_|run_)/.test(tab) || ["social"].includes(tab)) return "sports";
+    const map = { today: "today", checkin: "today", calendar: "today", planner: "today", tasks: "today", routines: "today", shopping: "today", mail: "today", money: "money", bills: "money", goals: "money", invest: "money", work: "work", wellness: "health", meds: "health", workouts: "health", health: "health", school: "school", vehicles: "vehicles", analytics: "tools", mydata: "tools", more: "tools", data: "tools", everything: "tools" };
+    return map[tab] || "";
+  }
+  function renderCategoryStrip() {
+    if (readPref("m_cat_strip", "1") === "0") return "";
+    if (["hub", "more", "divisions"].includes(state.tab)) return "";
+    const cur = mobileTabCategoryId(state.tab === "bills" ? "money" : state.tab);
+    const cats = mobileCategoryModel();
+    if (!cats.length) return "";
+    return `<nav class="m-cat-strip" aria-label="App categories">${cats.map((c) => `<button type="button" class="m-cat-chip ${c.id === cur ? "active" : ""}" data-m-cat="${c.id}">${c.ico} ${esc(c.label)}</button>`).join("")}</nav>`;
+  }
+  function openCategorySheet(catId) {
+    const cat = mobileCategoryModel().find((c) => c.id === catId);
+    if (!cat) return;
+    const curTab = state.tab === "bills" ? "money" : state.tab;
+    const rows = cat.apps.map((a, i) => {
+      const own = a.attrs || `data-m-tab="${a.tab}"`;
+      if (!a.kids || !a.kids.length) return `<button type="button" class="m-cat-app ${a.tab === curTab ? "active" : ""}" ${own}><span class="m-cat-ico">${a.ico}</span><span>${esc(a.title)}</span></button>`;
+      const open = a.tab === curTab || cat.apps.length === 1;
+      return `<details class="m-cat-tree" ${open ? "open" : ""}><summary class="m-cat-app ${a.tab === curTab ? "active" : ""}"><span class="m-cat-ico">${a.ico}</span><span>${esc(a.title)}</span><span class="m-cat-caret">›</span></summary><div class="m-cat-kids">${a.kids.map((k) => `<button type="button" class="m-cat-kid" ${k.attrs}>${esc(k.label)}</button>`).join("")}</div></details>`;
+    }).join("");
+    openSheet(`<h3>${cat.ico} ${esc(cat.label)}</h3><div class="m-cat-sheet">${rows}</div>`);
+    // The shared [data-m-tab] binding handles navigation; bind it for the freshly rendered sheet and close on use
+    document.querySelectorAll("#m-modal-host [data-m-tab]").forEach((b) => {
+      const go = () => {
+        const sub = b.dataset;
+        if (sub.mSchoolSub) openSchoolSub(sub.mSchoolSub);
+        if (sub.mVehSub) openVehSeg(sub.mVehSub);
+        if (sub.mMoneySub) { state.moneySeg = sub.mMoneySub; }
+        if (sub.mInvSub) { state.investSeg = sub.mInvSub; }
+        if (sub.mWellSub) { state.wellSeg = sub.mWellSub; try { savePref("well_seg", state.wellSeg); } catch {} }
+        state.prevTab = state.tab;
+        state.tab = sub.mTab;
+        state.mDrawerOpen = false;
+        state.moreSub = sub.moreSubGo || "";
+        closeSheet();
+        render();
+        window.scrollTo({ top: 0, behavior: "auto" });
+      };
+      b.onclick = (ev) => {
+        ev.preventDefault();
+        if (sub_needs_bio(b.dataset.mTab)) requireBioScope("money", "Money & Bills", go); else go();
+      };
+    });
+  }
+  function sub_needs_bio(t) { return t === "money" || t === "bills" || t === "goals"; }
+
+  function headerSubForState() {
+    const cid = mobileTabCategoryId(state.tab === "bills" ? "money" : state.tab);
+    const cat = cid && mobileCategoryModel().find((c) => c.id === cid);
+    return cat ? cat.label : ((state.auth && state.auth.username) || "LifeLedger");
+  }
+
   function renderHeader(showBack = false) {
     const title = headerTitleForState();
     const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict" || state.syncState === "quota") ? "err" : "";
@@ -11483,7 +11595,7 @@
           ${isHub && state.tab !== "hub" ? `<button type="button" class="m-hdr-back" data-m-tab="hub" aria-label="Back to Hub">‹</button>` : (showBack && !isDrawerL && !isDrawerR ? `<button type="button" class="m-hdr-back" id="btn-hdr-back" aria-label="Back">‹</button>` : "")}
           <div style="min-width:0">
             <div class="m-header-title">${esc(title)}</div>
-            <div class="m-header-sub">${esc((state.auth && state.auth.username) || "LifeLedger")} • v${PWA_VERSION}</div>
+            <div class="m-header-sub">${esc(headerSubForState())}</div>
           </div>
         </div>
         <div class="m-header-actions">
@@ -11494,6 +11606,7 @@
           ${isDrawerR ? `<button type="button" class="m-hdr-more" id="btn-m-drawer-toggle" aria-label="Open Navigation Menu">☰</button>` : ""}
           <button type="button" class="m-hdr-more" id="btn-hdr-opts" aria-label="Section options &amp; advanced">⋯</button>
         </div>
+        ${renderCategoryStrip()}
       </header>
       ${connBanner}
       ${pullErrBanner}
@@ -29518,11 +29631,21 @@
   }
 
   function bindAppEvents() {
+    document.querySelectorAll("[data-m-cat]").forEach((b) => { b.onclick = () => openCategorySheet(b.dataset.mCat); });
+    try {
+      const hdr = document.querySelector(".m-header");
+      if (hdr) document.documentElement.style.setProperty("--m-hdr-h", `${hdr.offsetHeight}px`);
+      const act = document.querySelector(".m-cat-chip.active");
+      if (act && act.scrollIntoView) act.scrollIntoView({ block: "nearest", inline: "center" });
+    } catch {}
     document.querySelectorAll("[data-m-tab]").forEach((b) => {
       b.onclick = () => {
         const nextTab = b.dataset.mTab;
         if (b.dataset.mSchoolSub) openSchoolSub(b.dataset.mSchoolSub); // e.g. Homework shortcuts open School > Homework
         if (b.dataset.mVehSub) openVehSeg(b.dataset.mVehSub); // e.g. Maintenance shortcuts open Vehicles > Maintenance
+        if (b.dataset.mMoneySub) state.moneySeg = b.dataset.mMoneySub;
+        if (b.dataset.mInvSub) state.investSeg = b.dataset.mInvSub;
+        if (b.dataset.mWellSub) { state.wellSeg = b.dataset.mWellSub; try { savePref("well_seg", state.wellSeg); } catch {} }
         const go = () => {
           const isSame = state.tab === nextTab;
           if (!isSame && !["data", "analytics", "everything"].includes(state.tab)) {
@@ -30467,6 +30590,13 @@
     }
     openSheet(`
       <h3>⋯ ${esc(headerTitleForState())} Options</h3>
+      <div class="m-muted" style="font-size:12px;margin:-4px 0 8px">${esc((state.auth && state.auth.username) || "LifeLedger")} • v${PWA_VERSION}</div>
+      <div class="m-field"><label>Category strip under the header</label>
+        <div class="m-theme-mode-seg" style="width:100%">
+          <button type="button" style="flex:1" class="${readPref("m_cat_strip", "1") !== "0" ? "active" : ""}" data-sec-opt-catstrip="1">On</button>
+          <button type="button" style="flex:1" class="${readPref("m_cat_strip", "1") === "0" ? "active" : ""}" data-sec-opt-catstrip="0">Off</button>
+        </div>
+      </div>
       <div class="m-field"><label>Theme (${esc(getMobileThemeLabel(state.theme))}) — Light / Dark</label>
         <div class="m-theme-mode-seg" style="width:100%">
           <button type="button" style="flex:1" class="${(state.themeMode || "dark") === "light" ? "active" : ""}" data-sec-opt-theme-mode="light">☀ Light</button>
@@ -30486,6 +30616,9 @@
         <button type="button" class="m-btn sm" id="sec-opt-settings">⚙ Settings</button>
       </div>
     `);
+    document.querySelectorAll("[data-sec-opt-catstrip]").forEach((b) => {
+      b.onclick = () => { savePref("m_cat_strip", b.dataset.secOptCatstrip); closeSheet(); render(); };
+    });
     document.querySelectorAll("[data-sec-opt-theme-mode]").forEach((b) => {
       b.onclick = () => {
         const tm = b.dataset.secOptThemeMode;
@@ -30745,7 +30878,7 @@
     } catch {}
   }
 
-  // ---- v10.21.5: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.21.6: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
