@@ -23,6 +23,7 @@
     "Coffee & Cafes", "Hobbies & Disc Golf", "Running & Fitness",
     "Travel & Lodging", "Gifts & Donations", "Personal Care",
     "Home & Household", "Software & Cloud", "Taxes & Fees", "Savings", "Investment",
+    "Cash Advance", "Cash Advance Fees & Interest",
   ]);
 
   const BASIC_RULES = [

@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.21.9`)
+# LifeLedger Sync Server (`v10.21.10`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.21.9` *(bundles Mobile PWA `v12.21.9` at `/m/`)*  
+**Current Version:** `v10.21.10` *(bundles Mobile PWA `v12.21.10` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.21.9` (Current)** — Financial Plans moved into the Finance Dashboard as a Dashboard / Financial Plans tab: no separate sidebar entry or app tile; Mobile: Plans is now a segment of the Money tab next to Bills; New on/off switch: Finance Dashboard: Financial Plans (default on, turning it off only hides the tab); Old Financial Plans links, search results and saved layouts redirect to the new tab Bundles Mobile PWA `v12.21.9`.
+- **`v10.21.10` (Current)** — Cash advances are detected from card transfers to checking, ATM cash, convenience checks and advance apps, and kept out of income and spending totals; Cash-advance fees and interest get their own category and link to the advance; apps like EarnIn are review-only; New Cash Advances card in Smart Detectors (off / review / auto, default review) with undo, plus a checkbox in the transaction editor and a cash-advance line on card accounts, on desktop and mobile; Fixed the transfer matcher relabelling a cash advance deposit as a credit card payment; existing mislabelled pairs are repaired Bundles Mobile PWA `v12.21.10`.
+- **`v10.21.9`** — Financial Plans moved into the Finance Dashboard as a Dashboard / Financial Plans tab: no separate sidebar entry or app tile; Mobile: Plans is now a segment of the Money tab next to Bills; New on/off switch: Finance Dashboard: Financial Plans (default on, turning it off only hides the tab); Old Financial Plans links, search results and saved layouts redirect to the new tab Bundles Mobile PWA `v12.21.9`.
 - **`v10.21.8`** — Desktop: Work Schedule, Walmart Spark and Jobs & Paystubs are now one sidebar app, Work & Gigs, with tabs Overview, Shifts, Gigs, Jobs & Pay and Time off (matches mobile); New Overview tab on desktop and mobile: this week's shifts, next 14 days, gig earnings, paystubs net, next shifts and latest gig entries; Gigs tab shows every platform (Spark, DoorDash, Instacart...) with a platform filter and a link to Platforms & presets; Each part still has its own on/off toggle and turning one off never deletes data; old links, saved sidebar layouts, colors and labels keep working; Sidebar groups (Health, School, Vehicles) now start collapsed instead of auto-opening on launch; Mobile: fixed saving a shift failing when no job was set up yet Bundles Mobile PWA `v12.21.8`.
 - **`v10.21.7`** — Feed rounds only show 'w/' when you played with someone, never list the round's own player, and mark you as 'You' when you were in the round; Mobile feed cards now show who played too Bundles Mobile PWA `v12.21.7`.
 - **`v10.21.6`** — Desktop: a category bar (Today, Money, Work, Health, Sports, School, Vehicles, Tools) under the header; each category opens a tree of its apps and their tabs, built from the sidebar so every toggle and custom layout applies; Top Bar layouts use the category bar instead of the long app ribbon; Dock and Simple Home keep their own navigation; Slimmer top bar: breadcrumb next to the page title, and the mode switch, themes and settings tuck into a ⋯ menu on narrower windows; New toggle: Settings → Themes & Layouts → Show Category Bar; Mobile: swipeable category strip under the header opens a bottom-sheet tree of apps and tabs; per-app tab chips stay pinned while scrolling; username and version moved into the ⋯ sheet Bundles Mobile PWA `v12.21.6`.

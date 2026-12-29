@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.21.9";
+  const PWA_VERSION = "12.21.10";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -3127,7 +3127,7 @@
         }
         a.t.is_transfer = 1; a.t.linked_transaction_id = b.t.id;
         b.t.is_transfer = 1; b.t.linked_transaction_id = a.t.id;
-        _upgradeMobileTransferPair(a.t, b.t, accTypeById);
+        _upgradeMobileTransferPair(a.t, b.t, accTypeMap);
         paired.add(idA); paired.add(chosen); pairs += 1;
       }
     }
@@ -3152,6 +3152,9 @@
     if (l1 === l2) return false;
     const funding = l1 ? t2 : t1;
     const liab = l1 ? t1 : t2;
+    // A card/loan CHARGE paired with a deposit is a cash advance (borrowed money arriving), not a payment to the card.
+    if (!["payment", "income", "deposit", "refund"].includes(String(liab.type || "").toLowerCase())) return false;
+    if (["income", "deposit", "refund"].includes(String(funding.type || "").toLowerCase())) return false;
     if (Number(funding.manual_override || 0) === 1) return false;
     const liabAid = Number(liab.account_id);
     if (Number(funding.to_account_id || 0) === liabAid && String(funding.type || "").toLowerCase() === "payment") return false;
@@ -3178,6 +3181,7 @@
     const seenPairs = new Set();
     const txById = new Map();
     for (const t of txs) txById.set(String(t.id), t);
+    _caRepairMobileAdvances(txs, txById, accTypeById);   // older versions labelled a card cash advance's deposit as a card payment
     for (const t of txs) {
       if (Number(t.is_transfer || 0) === 1 && t.linked_transaction_id != null) {
         const ot = txById.get(String(t.linked_transaction_id));
@@ -3202,6 +3206,7 @@
       if (mask.length >= 4) codes.push(mask);
       const nmLow = String(acc.name || "").trim().toLowerCase();
       const paidTx = txs.find((t) => {
+        if (_caIsAdvanceLeg(t, txById, accTypeById)) return false;   // a cash advance is not a payment toward the card
         const d = String(t.date || "").slice(0, 10);
         if (d < cutIso || d > td) return false;
         const src = Number(t.account_id || 0);
@@ -4471,9 +4476,9 @@
     const matched = touched.length ? matchMobileTransfers(touched) : 0;
     const matchedLoans = matchMobileLoanPayments(true);
     const clearedRems = reconcileMobilePaymentReminders();
-    const auto = imported ? _sdRunAutomations("plaid_sync") : { merged: 0, bills: 0, reminders: 0 };
-    const dupMerged = auto.merged + auto.bills + auto.reminders;
-    const protNote = [auto.merged ? `${auto.merged} duplicate(s) merged` : "", auto.bills ? `${auto.bills} bill(s) tracked` : "", auto.reminders ? `${auto.reminders} reminder(s) made` : "", gigLogged ? `${gigLogged} gig deposit(s) logged` : "", balancesUpdated ? `${balancesUpdated} live bal` : "", matchedLoans ? `${matchedLoans} loan pmt` : "", clearedRems ? `${clearedRems} reminder/bill cleared` : "", skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
+    const auto = imported ? _sdRunAutomations("plaid_sync") : { merged: 0, bills: 0, reminders: 0, cash: 0 };
+    const dupMerged = auto.merged + auto.bills + auto.reminders + (auto.cash || 0);
+    const protNote = [auto.cash ? `${auto.cash} cash advance(s) marked` : "", auto.merged ? `${auto.merged} duplicate(s) merged` : "", auto.bills ? `${auto.bills} bill(s) tracked` : "", auto.reminders ? `${auto.reminders} reminder(s) made` : "", gigLogged ? `${gigLogged} gig deposit(s) logged` : "", balancesUpdated ? `${balancesUpdated} live bal` : "", matchedLoans ? `${matchedLoans} loan pmt` : "", clearedRems ? `${clearedRems} reminder/bill cleared` : "", skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
     if (imported || updated || removed || matched || matchedLoans || clearedRems || balancesUpdated || gigLogged || dupMerged) {
       await commitLocalEdit(`Plaid Sync: +${imported} new, ${updated} updated, ${removed} removed, ${matched} transfer pair(s)${protNote ? ` • ${protNote}` : ""}`);
     } else if (errs.length) {
@@ -12168,7 +12173,7 @@
             const defTag = isDef ? ` <span class="m-pill blue" style="font-size:9px;padding:1px 5px">${psd ? `Starts ${esc(psd)}` : "Deferred"}</span>` : "";
             const _dueOv = _mAccDueOverride(a);
             const dueOvTag = _dueOv ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px" title="You set this payment date. Tap the account to change it.">Next due ${esc(_dueOv)} (set by you)</span>` : "";
-            return `<div class="m-row" data-m-edit-acc="${a.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}${subTag}${defTag}${dueOvTag}${Number(a.balance_locked) === 1 ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">🔒 Locked</span>` : ""}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))} • Tap to edit</div></div><strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`;
+            return `<div class="m-row" data-m-edit-acc="${a.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}${subTag}${defTag}${dueOvTag}${Number(a.balance_locked) === 1 ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">🔒 Locked</span>` : ""}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))} • Tap to edit${_caCardNote(a)}</div></div><strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`;
           }).join("")}
         </div>
       `).join("")}
@@ -20977,8 +20982,14 @@
       const recentTx = txns.filter((t) => { const ms = Date.parse(String(t.date || "").slice(0, 10)); return ms && (todayMs - ms) / dayMs <= 120; });
 
       // 3. Fee alerts (last 60 days)
-      const feeRe = /\b(overdraft|nsf\s*fee|late\s*fee|atm\s*fee|maintenance\s*fee|annual\s*fee|wire\s*fee|foreign\s*transaction\s*fee)\b/i;
+      const feeRe = /\b(overdraft|nsf\s*fee|late\s*fee|atm\s*fee|maintenance\s*fee|annual\s*fee|wire\s*fee|foreign\s*transaction\s*fee|cash\s*adv(?:ance)?\s*(?:fee|interest|chg|charge))\b/i;
       const fees = recentTx.filter((t) => String(t.type || "") === "expense" && feeRe.test(`${t.merchant || ""} ${t.description || ""}`) && !disSet.has(`fee:${t.id}`)).slice(0, 15);
+
+      // 3b. Cash advances (card advances, their fees, advance apps) - same rules as the desktop, see cash_advance_rules.js
+      const caMode = _caMode();
+      const caList = caMode !== "off" ? _caFindings() : [];
+      const caHigh = caList.filter((f) => f.confidence === "high").length;
+      const caKinds = (window.LL_DETECT && window.LL_DETECT.cashKinds) || {};
 
       // 4. Cross-app life alerts (credit utilization, low meds, goals near target)
       const life = [];
@@ -21016,7 +21027,17 @@
             </select>
             <div style="display:flex;gap:6px;margin-top:6px">
               <button type="button" class="m-btn sm" id="btn-m-sd-preview">Preview</button>
-              ${dupMode === "auto" || _sdFlag("exp_auto_track_bills") || _sdFlag("exp_auto_alert_reminders") ? `<button type="button" class="m-btn sm" id="btn-m-sd-run" title="Run every automation that is on, right now">Run now</button>` : ""}
+              ${dupMode === "auto" || caMode === "auto" || _sdFlag("exp_auto_track_bills") || _sdFlag("exp_auto_alert_reminders") ? `<button type="button" class="m-btn sm" id="btn-m-sd-run" title="Run every automation that is on, right now">Run now</button>` : ""}
+            </div>
+            <div style="border-top:1px solid var(--m-border);margin-top:8px;padding-top:8px">
+              <strong>💳 Cash advances</strong>
+              <div class="m-row-sub" style="margin:2px 0 6px">${esc((window.LL_DETECT && window.LL_DETECT.cashModes && window.LL_DETECT.cashModes[caMode]) || "")}</div>
+              <select id="sel-m-sd-cashmode" class="m-input" style="width:100%">
+                <option value="off" ${caMode === "off" ? "selected" : ""}>Off — don't look</option>
+                <option value="review" ${caMode === "review" ? "selected" : ""}>List them, I'll approve</option>
+                <option value="auto" ${caMode === "auto" ? "selected" : ""}>Mark the clear-cut card ones</option>
+              </select>
+              ${caMode !== "off" ? `<div style="display:flex;gap:6px;margin-top:6px"><input id="inp-m-sd-cashkw" class="m-input" style="flex:1" placeholder="Your bank's wording (optional)" value="${esc(getMobileSetting("cash_advance_keywords", "") || "")}" /><button type="button" class="m-btn sm" id="btn-m-sd-cashkw">Save</button></div>` : ""}
             </div>
             <div style="border-top:1px solid var(--m-border);margin-top:8px;padding-top:8px">
               <label class="m-toggle-row"><input type="checkbox" id="chk-m-sd-auto-bills" ${_sdFlag("exp_auto_track_bills") ? "checked" : ""} /><span>🔄 Track recurring bills automatically</span></label>
@@ -21026,7 +21047,7 @@
               <label class="m-toggle-row"><input type="checkbox" id="chk-m-sd-auto-alerts" ${_sdFlag("exp_auto_alert_reminders") ? "checked" : ""} /><span>🔔 Make reminders for serious alerts</span></label>
               <div class="m-row-sub">Big fees, a card near its limit, a medication almost out. Never repeated. <a href="#" data-m-sd-preview-kind="alerts">Preview</a></div>
             </div>
-            ${sdRuns.length ? `<div style="margin-top:8px"><div class="m-row-sub" style="font-weight:700">Automation history</div>${sdRuns.map((x) => { let sm = {}; try { sm = JSON.parse(x.summary_json || "{}"); } catch {} return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0"><span class="m-row-sub">${esc(String(x.started_at || "").replace("T", " ").slice(0, 16))} • ${x.kind === "bills" ? `tracked ${Number(sm.count || 0)} bill${Number(sm.count) === 1 ? "" : "s"}` : x.kind === "alerts" ? `made ${Number(sm.count || 0)} reminder${Number(sm.count) === 1 ? "" : "s"}` : `merged ${Number(sm.merged || sm.count || 0)}`}${sm.undone_at ? " • undone" : ""}</span>${sm.undone_at ? "" : `<button type="button" class="m-btn sm" data-m-sd-undo-run="${esc(x.run_id)}">Undo this run</button>`}</div>`; }).join("")}</div>` : ""}
+            ${sdRuns.length ? `<div style="margin-top:8px"><div class="m-row-sub" style="font-weight:700">Automation history</div>${sdRuns.map((x) => { let sm = {}; try { sm = JSON.parse(x.summary_json || "{}"); } catch {} return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0"><span class="m-row-sub">${esc(String(x.started_at || "").replace("T", " ").slice(0, 16))} • ${x.kind === "bills" ? `tracked ${Number(sm.count || 0)} bill${Number(sm.count) === 1 ? "" : "s"}` : x.kind === "alerts" ? `made ${Number(sm.count || 0)} reminder${Number(sm.count) === 1 ? "" : "s"}` : x.kind === "cash_advance" ? (x.trigger === "repair" ? `fixed ${Number(sm.count || 0)} cash advance${Number(sm.count) === 1 ? "" : "s"} labelled as card payments` : `marked ${Number(sm.count || 0)} cash advance${Number(sm.count) === 1 ? "" : "s"}`) : `merged ${Number(sm.merged || sm.count || 0)}`}${sm.undone_at ? " • undone" : ""}</span>${sm.undone_at ? "" : `<button type="button" class="m-btn sm" data-m-sd-undo-run="${esc(x.run_id)}">Undo this run</button>`}</div>`; }).join("")}</div>` : ""}
           </div>
         </div>
         <div class="m-card">
@@ -21056,6 +21077,19 @@
             <button type="button" class="m-btn sm" data-m-sd-dis="fee:${f.id}">Dismiss</button>
           </div>`).join("") || `<div class="m-row-sub">No bank/penalty fees detected recently.</div>`}
         </div>
+        ${caMode !== "off" ? `<div class="m-card">
+          <div class="m-card-title"><span>💳 Cash Advances (${caList.length})</span></div>
+          <div class="m-row-sub" style="margin-bottom:4px">${esc((window.LL_DETECT && window.LL_DETECT.KINDS.cash && window.LL_DETECT.KINDS.cash.what) || "")}</div>
+          ${caHigh > 1 ? `<button type="button" class="m-btn primary sm" id="btn-m-ca-all" style="margin-bottom:6px">Mark all ${caHigh} high-confidence</button>` : ""}
+          ${caList.slice(0, 30).map((f) => `<div style="border-top:1px solid var(--m-border);padding:8px 0">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><strong>${esc(f.title)}</strong><span class="m-pill ${f.confidence === "high" ? "green" : "amber"}">${f.confidence === "high" ? "Confident" : "Worth a look"}</span></div>
+            <div class="m-row-sub">${esc(f.date)}${f.account_name ? " • " + esc(f.account_name) : ""} • $${Number(f.amount).toFixed(2)} • ${esc(caKinds[f.subtype] || f.subtype)}${(f.fee_ids || []).length && !/^fee/.test(f.subtype) ? ` • ${f.fee_ids.length} linked fee${f.fee_ids.length === 1 ? "" : "s"}` : ""}${f.repayment_id ? " • paid back" : ""}</div>
+            <div class="m-row-sub">${esc(f.reason)}</div>
+            <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+              <button type="button" class="m-btn primary sm" data-m-ca-apply="${esc(f.fingerprint)}">Mark as cash advance</button>
+              <button type="button" class="m-btn sm" data-m-ca-no="${esc(f.fingerprint)}">Not a cash advance</button>
+            </div></div>`).join("") || `<div class="m-row-sub">No cash advances found. If you take one (a card advance to your bank, or an app like EarnIn), it will show up here.</div>`}
+        </div>` : ""}
         <div class="m-card">
           <div class="m-card-title"><span>🧠 Life &amp; Account Watchers (${life.length})</span></div>
           ${life.map((l) => `<div style="border-top:1px solid var(--m-border);padding:8px 0">
@@ -24759,7 +24793,7 @@
     const out = [];
     const dis = _sdLoadDismissed();
     const today = todayISO();
-    const feeRe = /\b(overdraft|nsf\s*fee|late\s*fee|atm\s*fee|maintenance\s*fee|annual\s*fee|wire\s*fee|foreign\s*transaction\s*fee)\b/i;
+    const feeRe = /\b(overdraft|nsf\s*fee|late\s*fee|atm\s*fee|maintenance\s*fee|annual\s*fee|wire\s*fee|foreign\s*transaction\s*fee|cash\s*adv(?:ance)?\s*(?:fee|interest|chg|charge))\b/i;
     const cut = Date.now() - 65 * 86400000;
     tbl("transactions").forEach((t) => {
       const amt = Math.abs(Number(t.amount || 0));
@@ -24782,7 +24816,7 @@
   }
   function _sdLogRun(kind, trigger, summary) {
     const runs = ensureTable("detector_runs");
-    const runId = `${kind === "bills" ? "br" : "ar"}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const runId = `${kind === "bills" ? "br" : kind === "cash_advance" ? "cr" : "ar"}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     runs.push({ id: nextId(runs), run_id: runId, kind, trigger: String(trigger || "sync"), started_at: new Date().toISOString(), summary_json: JSON.stringify(summary) });
     return runId;
   }
@@ -24827,9 +24861,150 @@
       return items.length;
     } catch (_) { return 0; }
   }
-  // Everything Smart Detectors may do on its own after new data arrives. Returns { merged, bills, reminders }.
+  // ---- Cash advances. Rules: static/cash_advance_rules.js (a port of backend/cash_advance.py); this is the on-device apply / undo / UI glue. ----
+  const _CA_CASH = "Cash Advance", _CA_FEE = "Cash Advance Fees & Interest";
+  const _CA_CASH_ACCS = new Set(["checking", "savings", "cash", "deposit"]);
+  function _caMode() {
+    const m = String(getMobileSetting("exp_cash_advance_mode", "review") || "review").toLowerCase();
+    return m === "off" || m === "auto" ? m : "review";
+  }
+  function _caFindings() {
+    const R = window.LL_CASHADV;
+    if (!R) return [];
+    try {
+      const dis = [..._sdLoadDismissed()].filter((x) => String(x).startsWith("ca:"));
+      return R.detect(tbl("transactions"), tbl("accounts"), { keywords: R.parseKeywords(getMobileSetting("cash_advance_keywords", "")), dismissed: dis });
+    } catch (_) { return []; }
+  }
+  function _caEnsureCats() {
+    const cats = ensureTable("categories");
+    [[_CA_CASH, "💳", "#a855f7", "transfer"], [_CA_FEE, "🏦", "#64748b", "bills"]].forEach(([name, icon, color, grp]) => {
+      if (!cats.some((c) => String(c.name || "").toLowerCase() === name.toLowerCase())) cats.push({ id: nextId(cats), name, icon, color_hex: color, cat_group: grp, is_fixed: 0, is_system: 1 });
+    });
+  }
+  // Returns how many findings were applied. Rows you edited by hand (manual_override) are skipped; the run can be undone.
+  function _caApply(findings, trigger) {
+    const R = window.LL_CASHADV;
+    if (!R || !findings.length) return 0;
+    const txs = ensureTable("transactions");
+    const byId = new Map(txs.map((t) => [Number(t.id), t]));
+    const before = [], created = [], items = [];
+    findings.forEach((f) => {
+      const res = R.applyToRows(f, byId, (c) => {
+        const id = nextId(txs);
+        const row = { id, date: c.date, account_id: null, description: c.description, merchant: c.description, category: c.category, type: "expense", amount: c.amount,
+          source: "cash_advance", status: "cleared", is_transfer: 0, linked_transaction_id: null, notes: "Added by cash advance detector", manual_override: 0, is_demo: 0, created_at: new Date().toISOString() };
+        txs.push(row); byId.set(id, row);
+        return id;
+      });
+      if (res.before.length || res.created.length) {
+        before.push(...res.before); created.push(...res.created);
+        items.push({ fingerprint: f.fingerprint, subtype: f.subtype, ids: f.transaction_ids, date: f.date, amount: f.amount });
+      }
+    });
+    if (!before.length && !created.length) return 0;
+    _caEnsureCats();
+    _sdLogRun("cash_advance", trigger, { count: items.length, items: items.slice(0, 50), before, created });
+    return items.length;
+  }
+  function _caAutoClassify(trigger) {
+    try {
+      if (readPref("exp_smart_detectors_enabled", "0") !== "1" || _caMode() !== "auto") return 0;
+      return _caApply(_caFindings().filter((f) => f.auto_ok).slice(0, 25), trigger);
+    } catch (_) { return 0; }
+  }
+  // Put back what a cash-advance run changed; a row you re-categorised since is left alone.
+  function _caUndo(sm) {
+    let restored = 0;
+    const dis = _sdLoadDismissed();
+    (sm.before || []).forEach((b) => {
+      const row = tbl("transactions").find((t) => Number(t.id) === Number(b.id));
+      if (!row) return;
+      if (b.after && "category" in b.after && String(row.category || "") !== String(b.after.category)) return;
+      Object.keys(b.before || {}).forEach((c) => { row[c] = b.before[c]; });
+      restored += 1;
+      if (sm.trigger_repair) dis.add(`carepair:${b.id}`);
+    });
+    const made = new Set((sm.created || []).map(Number));
+    if (made.size) {
+      const keep = tbl("transactions").filter((t) => !(made.has(Number(t.id)) && String(t.source) === "cash_advance"));
+      restored += tbl("transactions").length - keep.length;
+      state.snapshot.tables.transactions = keep;
+    }
+    if (sm.trigger_repair) _sdSaveDismissed(dis);
+    return restored;
+  }
+  // The "Cash advance" checkbox in the transaction sheet: marks (or unmarks) the row and, for a matched transfer, its other leg.
+  function _caMarkMobile(tx, on) {
+    const txs = tbl("transactions");
+    const accT = {};
+    tbl("accounts").forEach((a) => { accT[Number(a.id)] = String(a.type || "").toLowerCase(); });
+    const other = tx.linked_transaction_id != null && tx.linked_transaction_id !== "" ? txs.find((t) => String(t.id) === String(tx.linked_transaction_id)) : null;
+    const legs = [[tx, other]].concat(other ? [[other, tx]] : []);
+    const before = [];
+    legs.forEach(([r, o]) => {
+      const at = accT[Number(r.account_id || 0)] || "";
+      const ch = {};
+      if (on) {
+        ch.category = _CA_CASH;
+        if (at !== "credit_card" && _CA_CASH_ACCS.has(at) && (r.linked_transaction_id == null || r.linked_transaction_id === "")) ch.is_transfer = 1;
+        if (String(r.type || "").toLowerCase() === "payment" && r.to_account_id != null && r.to_account_id !== "" && o && String(o.type || "").toLowerCase() === "expense") { ch.type = "income"; ch.to_account_id = null; }
+      } else {
+        if ([_CA_CASH.toLowerCase(), _CA_FEE.toLowerCase()].includes(String(r.category || "").toLowerCase())) ch.category = "Other";
+        if ((r.linked_transaction_id == null || r.linked_transaction_id === "") && Number(r.is_transfer || 0) === 1 && _CA_CASH_ACCS.has(at)) ch.is_transfer = 0;
+      }
+      if (!Object.keys(ch).length) return;
+      const b = {}; Object.keys(ch).forEach((c) => { b[c] = r[c] === undefined ? null : r[c]; });
+      before.push({ id: Number(r.id), before: b, after: ch });
+      Object.assign(r, ch);
+    });
+    if (on) _caEnsureCats();
+    if (before.length) _sdLogRun("cash_advance", "editor", { count: 1, items: [{ ids: [Number(tx.id)], subtype: "manual" }], before, created: [] });
+  }
+  function _caIsAdvanceLeg(t, txById, accTypeById) {
+    if (/^cash advance$/i.test(String(t.category || "").trim())) return true;
+    const ot = t.linked_transaction_id != null && t.linked_transaction_id !== "" ? txById.get(String(t.linked_transaction_id)) : null;
+    if (!ot) return false;
+    const isLiab = (x) => LIABILITY_TYPES.has(String(accTypeById[Number(x.account_id || 0)] || "").toLowerCase());
+    const [liab, fund] = isLiab(t) ? [t, ot] : [ot, t];
+    return isLiab(liab) && !isLiab(fund) && String(liab.type || "").toLowerCase() === "expense";
+  }
+  // Mirror of repair_misclassified_advances() in backend/cash_advance.py.
+  function _caRepairMobileAdvances(txs, txById, accTypeById) {
+    const dis = _sdLoadDismissed();
+    const before = [];
+    txs.forEach((t) => {
+      if (String(t.type || "").toLowerCase() !== "payment" || Number(t.is_transfer || 0) !== 1 || t.linked_transaction_id == null || t.linked_transaction_id === "") return;
+      if (t.to_account_id == null || t.to_account_id === "" || Number(t.manual_override || 0) === 1 || dis.has(`carepair:${t.id}`)) return;
+      const p = txById.get(String(t.linked_transaction_id));
+      if (!p) return;
+      const at = String(accTypeById[Number(t.account_id || 0)] || "").toLowerCase(), pt = String(accTypeById[Number(p.account_id || 0)] || "").toLowerCase();
+      if (LIABILITY_TYPES.has(at) || !LIABILITY_TYPES.has(pt)) return;
+      if (Number(p.account_id) !== Number(t.to_account_id) || String(p.type || "").toLowerCase() !== "expense") return;
+      const oldCat = String(t.category || "");
+      const newCat = oldCat === "Credit Card Payment" || oldCat === "Debt & Loan Payment" ? "Other" : (oldCat || "Other");
+      before.push({ id: Number(t.id), before: { type: "payment", to_account_id: Number(t.to_account_id), category: oldCat }, after: { type: "income", to_account_id: null, category: newCat } });
+      t.type = "income"; t.to_account_id = null; t.category = newCat;
+    });
+    if (before.length) _sdLogRun("cash_advance", "repair", { count: before.length, items: before.slice(0, 50).map((b) => ({ ids: [b.id], subtype: "repair" })), before, created: [], trigger_repair: true });
+    return before.length;
+  }
+  // A card's last-90-day cash advances and what they cost, shown under the account name.
+  function _caCardNote(a) {
+    if (String(a.type || "") !== "credit_card") return "";
+    const since = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+    let adv = 0, fees = 0;
+    tbl("transactions").forEach((t) => {
+      if (String(t.account_id) !== String(a.id) || String(t.date || "").slice(0, 10) < since) return;
+      const c = String(t.category || "").toLowerCase();
+      if (c === _CA_CASH.toLowerCase() && String(t.type || "") === "expense") adv += Math.abs(Number(t.amount || 0));
+      else if (c === _CA_FEE.toLowerCase()) fees += (String(t.type || "") === "refund" ? -1 : 1) * Math.abs(Number(t.amount || 0));
+    });
+    return adv > 0 || fees > 0 ? ` • 💳 cash advances (90d) ${money(adv)} • fees &amp; interest ${money(fees)}` : "";
+  }
+  // Everything Smart Detectors may do on its own after new data arrives. Returns { merged, bills, reminders, cash }.
   function _sdRunAutomations(trigger) {
-    return { merged: _sdAutoResolveDuplicates(trigger), bills: _sdAutoTrackBills(trigger), reminders: _sdAutoAlertReminders(trigger) };
+    return { merged: _sdAutoResolveDuplicates(trigger), bills: _sdAutoTrackBills(trigger), reminders: _sdAutoAlertReminders(trigger), cash: _caAutoClassify(trigger) };
   }
   function _sdUndoOtherRun(run, sm) {
     let restored = 0;
@@ -24890,6 +25065,13 @@
     const runs = ensureTable("detector_runs");
     const run = runs.find((r) => r.run_id === runId);
     if (!run) return -1;
+    if (run.kind === "cash_advance") {
+      let sm0 = {}; try { sm0 = JSON.parse(run.summary_json || "{}"); } catch {}
+      const n = _caUndo(sm0);
+      sm0.undone_at = new Date().toISOString(); sm0.restored = n;
+      run.summary_json = JSON.stringify(sm0);
+      return n;
+    }
     if (run.kind === "bills" || run.kind === "alerts") {
       let sm0 = {}; try { sm0 = JSON.parse(run.summary_json || "{}"); } catch {}
       const n = _sdUndoOtherRun(run, sm0);
@@ -28396,8 +28578,33 @@
       }
       if (target.closest("#btn-m-sd-run")) {
         const res = _sdRunAutomations("manual");
-        const bits = [res.merged ? `merged ${res.merged} duplicate${res.merged === 1 ? "" : "s"}` : "", res.bills ? `tracked ${res.bills} bill${res.bills === 1 ? "" : "s"}` : "", res.reminders ? `made ${res.reminders} reminder${res.reminders === 1 ? "" : "s"}` : ""].filter(Boolean);
+        const bits = [res.cash ? `marked ${res.cash} cash advance${res.cash === 1 ? "" : "s"}` : "", res.merged ? `merged ${res.merged} duplicate${res.merged === 1 ? "" : "s"}` : "", res.bills ? `tracked ${res.bills} bill${res.bills === 1 ? "" : "s"}` : "", res.reminders ? `made ${res.reminders} reminder${res.reminders === 1 ? "" : "s"}` : ""].filter(Boolean);
         if (bits.length) commitLocalEdit(`Done: ${bits.join(", ")}. You can undo each run below.`); else toast("Nothing certain to do right now.");
+        return;
+      }
+      const caApply = target.closest("[data-m-ca-apply]");
+      if (caApply) {
+        const n = _caApply(_caFindings().filter((f) => f.fingerprint === caApply.dataset.mCaApply), "manual");
+        if (n) commitLocalEdit("Marked as a cash advance. You can undo it under Automation history."); else toast("Nothing changed (that row is protected or already marked).", true);
+        return;
+      }
+      if (target.closest("#btn-m-ca-all")) {
+        const n = _caApply(_caFindings().filter((f) => f.confidence === "high"), "manual");
+        if (n) commitLocalEdit(`Marked ${n} cash advance${n === 1 ? "" : "s"}. You can undo it under Automation history.`); else toast("Nothing changed.", true);
+        return;
+      }
+      const caNo = target.closest("[data-m-ca-no]");
+      if (caNo) {
+        const dset = _sdLoadDismissed();
+        dset.add(caNo.dataset.mCaNo);
+        _sdSaveDismissed(dset);
+        commitLocalEdit("Got it, this one is not a cash advance.");
+        return;
+      }
+      if (target.closest("#btn-m-sd-cashkw")) {
+        const el = document.getElementById("inp-m-sd-cashkw");
+        setMobileSetting("cash_advance_keywords", String((el && el.value) || "").trim());
+        commitLocalEdit("Saved your bank's wording.");
         return;
       }
       const sdUndoRun = target.closest("[data-m-sd-undo-run]");
@@ -28968,6 +29175,11 @@
         if (t.checked) { openSheet(_sdKindPreviewHtml(bills ? "bills" : "alerts", key)); safeBgRender(); return; }
         setMobileSetting(key, "false");
         commitLocalEdit("Automation turned off.");
+        return;
+      }
+      if (t && t.id === "sel-m-sd-cashmode") {
+        setMobileSetting("exp_cash_advance_mode", t.value);
+        commitLocalEdit(t.value === "auto" ? "Clear-cut card cash advances will be marked after each sync." : t.value === "review" ? "Cash advances will be listed for you to approve." : "Cash advance detection is off.");
         return;
       }
       if (t && t.id === "sel-m-sd-dupmode") {
@@ -30338,6 +30550,8 @@
         const isSyncedTx = _isSyncedTxObj(tx);
         const devAll = isDevShowAllFormFields();
         const adv = isAdv();
+        const wasCA = /^cash advance$/i.test(String(tx.category || "").trim());
+        const txAccType = String((tbl("accounts").find((a) => String(a.id) === String(tx.account_id)) || {}).type || "");
         openSheet(`
           <h3>${esc(tx.merchant || tx.description || "Transaction")}</h3>
           <div class="m-muted" style="font-size:12px">${esc(tx.date || "")} • ${esc(tx.type || "expense")} • <strong class="${["income","deposit","refund"].includes(String(tx.type||"").toLowerCase()) ? "m-pos" : "m-neg"}">${money(tx.amount)}</strong></div>
@@ -30355,6 +30569,7 @@
             <div class="m-field" id="mtx-ed-cat-wrap"><label>Category</label><select class="m-select" name="category">${cats.map((c) => `<option ${tx.category === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
             <div class="m-field" id="mtx-ed-notes-wrap"><label>Notes</label><input class="m-input" name="notes" value="${esc(tx.notes || "")}" placeholder="Optional" /></div>
             <label class="m-toggle-row" id="mtx-ed-ded-wrap" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="is_tax_deductible" ${tx.is_tax_deductible ? "checked" : ""} /><span>Tax deductible (1099 / business)</span></label>
+            <label class="m-toggle-row" id="mtx-ed-ca-wrap" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="cash_advance" ${wasCA ? "checked" : ""} /><span>💳 Cash advance (borrowed money)<br/><span class="m-muted" style="font-size:11px">Not income when it arrives, not spending when paid back. Its fee still counts.</span></span></label>
             ${isSyncedTx ? `<label class="m-toggle-row" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="manual_override" checked /><span>🔒 Protect from auto-sync overwrite</span></label>` : ""}
             <div class="m-btn-row">
               ${Number(tx.is_transfer) === 1
@@ -30371,6 +30586,7 @@
           document.getElementById("mtx-ed-cat-wrap").classList.toggle("hidden", !(ty !== "transfer" || devAll));
           document.getElementById("mtx-ed-notes-wrap").classList.toggle("hidden", !(adv || devAll || Boolean(tx.notes)));
           document.getElementById("mtx-ed-ded-wrap").classList.toggle("hidden", !(devAll || ((adv || Boolean(tx.is_tax_deductible)) && ["expense", "refund"].includes(ty))));
+          document.getElementById("mtx-ed-ca-wrap").classList.toggle("hidden", ty === "transfer" || !(devAll || adv || wasCA || txAccType === "credit_card"));
         };
         edSel.onchange = applyEdVis;
         applyEdVis();
@@ -30397,6 +30613,8 @@
           if (f.notes && !document.getElementById("mtx-ed-notes-wrap").classList.contains("hidden")) tx.notes = f.notes.value.trim();
           if (f.is_tax_deductible && !document.getElementById("mtx-ed-ded-wrap").classList.contains("hidden")) tx.is_tax_deductible = f.is_tax_deductible.checked ? 1 : 0;
           if (isSyncedTx && f.manual_override) tx.manual_override = f.manual_override.checked ? 1 : 0;
+          const caWrap = document.getElementById("mtx-ed-ca-wrap");
+          if (f.cash_advance && caWrap && !caWrap.classList.contains("hidden") && f.cash_advance.checked !== wasCA) _caMarkMobile(tx, f.cash_advance.checked);
           closeSheet();
           await commitLocalEdit(isSyncedTx && tx.manual_override === 1 ? "Transaction updated & protected 🔒" : "Transaction updated ✓");
         };
@@ -30900,7 +31118,7 @@
     } catch {}
   }
 
-  // ---- v10.21.9: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.21.10: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

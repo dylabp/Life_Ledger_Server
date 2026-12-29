@@ -1,6 +1,6 @@
 {
-  "pwa_version": "12.21.9",
-  "bundled_at": "2026-12-29T21:55:34+00:00",
+  "pwa_version": "12.21.10",
+  "bundled_at": "2026-12-29T22:41:09+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "about_catalog.js",
@@ -8,6 +8,7 @@
     "app.js",
     "apple-touch-icon.png",
     "bug_reporter.js",
+    "cash_advance_rules.js",
     "community.js",
     "cycle_tracker_mobile.js",
     "detector_text.js",
