@@ -54,7 +54,7 @@
       items: [
         ["Medications (Twice-Daily & Due Today)", "Morning/Evening/custom dose slots, exact dose-time reminders, and automatic Check-In integration showing only meds due today."],
         ["Sleep & Vitals", "Sleep hours/quality, weight, resting heart rate, steps, and Apple Health-style wellness breakdown."],
-        ["Workouts & Running Log", "Track strength/gym workouts, running log, or both together in miles or kilometers with CSV import (Garmin/Stride)."],
+        ["Workouts & Running Log", "Track strength/gym workouts (in Health & Wellness) and runs (its own Running app under Sports & Activities) in miles or kilometers, with CSV import (Garmin/Stride)."],
         ["Disc Golf Suite", "Disc bag & flight numbers, courses & rotating holes, player stats, UDisc CSV import, Mobile Live Round Scorecard, and optional GPS distance-to-basket (Dev)."],
         ["Personal Hub & World Maps", "Optional embedded access to your custom domain (e.g. hub.pizzahouse.games, map.pizzahouse.games) directly from Desktop."],
         ["Anger / Hunter Tracker (Dev)", "Optional specialized behavior/mood tracker tab when enabled."],

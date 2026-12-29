@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.21.2";
+  const PWA_VERSION = "12.21.3";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -987,6 +987,8 @@
     moreSub: "",
     investSeg: "overview",
     moneySeg: "money",
+    wellSeg: readPref("well_seg", "overview"),
+    wellMoodSeries: "mood",
     txFilter: "all",
     txSearch: "",
     runTypeFilter: "",
@@ -1159,10 +1161,12 @@
   }
 
   function getFitnessMode() {
+    // Legacy "combined" is read as "separate": Workouts live in Health & Wellness, Running is its own app.
+    const norm = (v) => (v === "workouts_only" || v === "running_only") ? v : "separate";
     const local = localStorage.getItem("ll_m_fitness_nav_mode");
-    if (local) return local;
+    if (local) return norm(local);
     const hit = tbl("settings").find((r) => r.key === "fitness_nav_mode");
-    return (hit && hit.value) ? String(hit.value) : "combined";
+    return norm((hit && hit.value) ? String(hit.value) : "separate");
   }
 
   function getAllMobileWorkouts() {
@@ -13197,14 +13201,15 @@
   function renderWorkoutsTab() {
     const fitMode = getFitnessMode();
     const wks = [...tbl("wellness_workouts")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 20);
-    const pillBar = fitMode === "combined" ? `
+    // Workouts live in Health & Wellness; Running is its own app (Sports & Activities).
+    const pillBar = `
       <div class="m-card" style="padding:10px 12px;gap:8px">
         <div class="m-chip-bar" style="padding:0">
           <button type="button" class="m-chip active" data-m-tab="workouts">💪 Workouts</button>
-          <button type="button" class="m-chip" data-m-tab="run_log">🏃 Running</button>
-          <button type="button" class="m-chip" data-m-tab="wellness">♥ Vitals</button>
+          ${!isTabDisabled("wellness") ? `<button type="button" class="m-chip" data-m-tab="wellness">♥ Health &amp; Wellness</button>` : ""}
+          ${fitMode !== "workouts_only" && !isTabDisabled("run_log") ? `<button type="button" class="m-chip" data-m-tab="run_log">🏃 Running ›</button>` : ""}
         </div>
-      </div>` : "";
+      </div>`;
     return `${pillBar}
       <div class="m-card m-card-hero">
         <div class="m-card-title"><span>💪 Workouts</span><button type="button" class="m-btn primary sm" style="min-height:30px;padding:2px 11px;font-size:12px" id="btn-w-add">+ Log Workout</button></div>
@@ -13495,7 +13500,86 @@
     });
   }
 
-  function renderWellnessTab() {
+  /* Health & Wellness segments: Overview (the old single page) plus one page each for Sleep, Activity, Body, Hydration, Mood.
+   * Segments follow the same on/off toggles as the Overview cards (isWellnessMetricOn); data is never touched. */
+  const WELL_SEGS = [
+    ["overview", "♥ Overview", null],
+    ["sleep", "😴 Sleep", "sleep"],
+    ["activity", "👣 Activity", "steps"],
+    ["body", "⚖️ Body", "weight"],
+    ["hydration", "💧 Hydration", "hydration"],
+    ["mood", "🙂 Mood", "mood"],
+  ];
+  function availableWellSegs() {
+    return WELL_SEGS.filter(([, , m]) => !m || isWellnessMetricOn(m));
+  }
+  function renderWellnessMetricSeg(kind) {
+    const td = todayISO();
+    const wu = readPref("weight_unit", "lb") === "kg" ? "kg" : "lb";
+    const moodKey = state.wellMoodSeries === "energy" ? "energy" : "mood";
+    const CFG = {
+      sleep: { icon: "😴", title: "Sleep", field: "sleep_hours", color: "#a78bfa", fmt: (v) => `${Math.round(v * 10) / 10}h` },
+      activity: { icon: "👣", title: "Activity & Steps", field: "steps", color: "#3b82f6", fmt: (v) => Math.round(v).toLocaleString() },
+      body: { icon: "⚖️", title: "Body & Weight", field: "weight_lbs", color: "#f59e0b", fmt: (v) => wu === "kg" ? `${Math.round(v * 0.45359237 * 10) / 10} kg` : `${Math.round(v * 10) / 10} lb` },
+      hydration: { icon: "💧", title: "Hydration", field: "water_oz", color: "#06b6d4", fmt: (v) => fmtWaterOz(v) },
+      mood: { icon: "🙂", title: "Mood & Energy", field: moodKey, color: moodKey === "energy" ? "#f59e0b" : "#22c55e", fmt: (v) => `${Math.round(v * 10) / 10}/5` },
+    };
+    const c = CFG[kind];
+    if (!c) return "";
+    const isoAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    const val = (r) => { const v = r[c.field] != null ? r[c.field] : (kind === "body" ? r.weight : null); return v == null || v === "" ? 0 : Number(v); };
+    const rows = [...tbl("wellness_daily")].filter((r) => val(r) > 0).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const inWin = (n) => rows.filter((r) => String(r.date || "") >= isoAgo(n)).map(val);
+    const avg = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+    const v7 = inWin(6), v30 = inWin(29);
+    const a7 = avg(v7), a30 = avg(v30);
+    const latest = rows[0];
+    const best = v30.length ? (kind === "body" ? Math.min(...v30) : Math.max(...v30)) : null;
+    const goalOz = getHydrationGoalOz();
+    const goalDays = kind === "hydration" ? v30.filter((v) => v >= goalOz).length : 0;
+    const series = rows.slice(0, 30).reverse().map(val);
+    let spark = `<div class="m-row-sub">Nothing logged yet. Tap Update to add your first entry.</div>`;
+    if (series.length >= 2) {
+      const W = 300, H = 96, mn = Math.min(...series), mx = Math.max(...series), span = (mx - mn) || 1;
+      const pts = series.map((v, i) => `${(i / (series.length - 1) * W).toFixed(1)},${(H - 6 - ((v - mn) / span) * (H - 12)).toFixed(1)}`).join(" ");
+      spark = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:96px;display:block"><polyline fill="none" stroke="${c.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/></svg><div style="display:flex;justify-content:space-between;font-size:10.5px" class="m-muted"><span>${esc(rows[Math.min(rows.length, 30) - 1].date)} (${c.fmt(series[0])})</span><span>${esc(rows[0].date)} (${c.fmt(series[series.length - 1])})</span></div>`;
+    } else if (series.length === 1) {
+      spark = `<div class="m-row-sub">One entry so far (${c.fmt(series[0])}). A trend line appears after two.</div>`;
+    }
+    const moodToggle = kind === "mood" ? `<div class="m-chip-bar" style="padding:0"><button type="button" class="m-chip ${moodKey === "mood" ? "active" : ""}" data-m-well-mood="mood">Mood</button><button type="button" class="m-chip ${moodKey === "energy" ? "active" : ""}" data-m-well-mood="energy">Energy</button></div>` : "";
+    return `
+      <div class="m-card m-card-hero">
+        <div class="m-card-title"><span>${c.icon} ${esc(c.title)}</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-w-vitals">Update</button></div>
+        <div class="m-kpi-val" style="font-size:26px">${latest ? c.fmt(val(latest)) : "—"}</div>
+        <div class="m-row-sub">${latest ? `Latest: ${esc(latest.date)}${latest.date === td ? " (today)" : ""}` : "No entries yet"}</div>
+      </div>
+      <div class="m-grid-2">
+        <div class="m-card" style="border-left:3px solid ${c.color};padding:12px"><div class="m-kpi-lbl">7-day avg</div><div class="m-kpi-val" style="font-size:20px">${a7 != null ? c.fmt(a7) : "—"}</div><div class="m-row-sub">${v7.length} day(s) logged</div></div>
+        <div class="m-card" style="border-left:3px solid ${c.color};padding:12px"><div class="m-kpi-lbl">30-day avg</div><div class="m-kpi-val" style="font-size:20px">${a30 != null ? c.fmt(a30) : "—"}</div><div class="m-row-sub">${best != null ? `${kind === "body" ? "Lowest" : "Best"}: ${c.fmt(best)}` : `${v30.length} day(s) logged`}</div></div>
+      </div>
+      ${kind === "hydration" ? `<div class="m-card" style="padding:12px"><div class="m-row-sub">Goal ${fmtWaterOz(goalOz)} · met on <strong>${goalDays}</strong> of the last ${v30.length} logged day(s). Use the quick-log buttons on the Overview to add drinks.</div></div>` : ""}
+      <div class="m-card"><div class="m-card-title"><span>Last 30 days</span></div>${moodToggle}${spark}</div>
+      <div class="m-card">
+        <div class="m-card-title"><span>Recent entries</span></div>
+        ${rows.slice(0, 14).map((r) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.date)}</div>${r.notes ? `<div class="m-row-sub">${esc(String(r.notes).slice(0, 80))}</div>` : ""}</div><div class="m-row-amt">${c.fmt(val(r))}</div></div>`).join("") || `<div class="m-muted" style="font-size:12.5px">No entries yet.</div>`}
+      </div>`;
+  }
+  function renderWellnessTab(opts) {
+    const segs = availableWellSegs();
+    let seg = state.wellSeg || "overview";
+    if (!segs.some(([k]) => k === seg)) seg = "overview";
+    const showWorkouts = getFitnessMode() !== "running_only" && state.focus !== "no_workout";
+    const bar = (opts && opts.noSeg) ? "" : `
+      <div class="m-chip-bar" style="padding:0 0 8px">
+        ${segs.map(([k, lbl]) => `<button type="button" class="m-chip ${seg === k ? "active" : ""}" data-m-well-seg="${k}">${lbl}</button>`).join("")}
+        ${showWorkouts ? `<button type="button" class="m-chip" data-m-tab="workouts">💪 Workouts</button>` : ""}
+        ${!isTabDisabled("meds") ? `<button type="button" class="m-chip" data-m-tab="meds">💊 Meds</button>` : ""}
+      </div>`;
+    if ((opts && opts.noSeg) || seg === "overview") return bar + renderWellnessOverviewBody();
+    return bar + renderWellnessMetricSeg(seg);
+  }
+
+  function renderWellnessOverviewBody() {
     const td = todayISO();
     const daily = tbl("wellness_daily").find((w) => w.date === td) || {};
     const fitMode = getFitnessMode();
@@ -17925,7 +18009,6 @@
       <div class="m-card" style="padding:10px 12px;gap:8px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
           <div class="m-chip-bar" style="padding:0">
-            ${fitMode === "combined" ? `<button type="button" class="m-chip" data-m-tab="workouts">💪 Workouts</button>` : ""}
             ${!isTabDisabled("run_log") ? `<button type="button" class="m-chip ${sub === "run_log" ? "active" : ""}" data-m-tab="run_log">Runs</button>` : ""}
             ${!isTabDisabled("run_shoes") ? `<button type="button" class="m-chip ${sub === "run_shoes" ? "active" : ""}" data-m-tab="run_shoes">Shoes (${shoes.length})</button>` : ""}
             ${!isTabDisabled("run_pbs") ? `<button type="button" class="m-chip ${sub === "run_pbs" ? "active" : ""}" data-m-tab="run_pbs">PBs</button>` : ""}
@@ -19869,10 +19952,10 @@
           ${renderFocusPresetGroups(state.focus, "data-more-focus", true)}
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>💪 Workouts &amp; Running Split</span></div>
-          <div class="m-row-sub">Combine them in one hub, keep them separate, or show just one.</div>
+          <div class="m-card-title"><span>💪 Workouts &amp; 🏃 Running</span></div>
+          <div class="m-row-sub">Workouts live in Health &amp; Wellness and Running is its own app. Show both or just one.</div>
           <div class="m-seg-row">
-            ${[["combined", "Combined"], ["separate", "Separate"], ["workouts_only", "Workouts"], ["running_only", "Running"]].map(([v, lbl]) => `<button type="button" class="${getFitnessMode() === v ? "active" : ""}" data-fit-mode="${v}">${lbl}</button>`).join("")}
+            ${[["separate", "Both"], ["workouts_only", "Workouts only"], ["running_only", "Running only"]].map(([v, lbl]) => `<button type="button" class="${getFitnessMode() === v ? "active" : ""}" data-fit-mode="${v}">${lbl}</button>`).join("")}
           </div>
         </div>
         <div class="m-card">
@@ -21579,12 +21662,17 @@
         ].filter(Boolean),
       },
       {
-        id: "health", ico: "♥", label: "Health & Hobbies",
+        id: "health", ico: "♥", label: "Health & Wellness",
         items: [
-          !isTabDisabled("wellness") && { ico: "♥", title: "Health & Wellness", sub: "Sleep, vitals, water, steps & mood", attr: 'data-m-tab="wellness"', kws: "health wellness sleep water steps weight mood" },
+          !isTabDisabled("wellness") && { ico: "♥", title: "Health & Wellness", sub: "Sleep, activity, body, hydration & mood", attr: 'data-m-tab="wellness"', kws: "health wellness sleep water steps weight mood hydration activity body" },
           !isTabDisabled("meds") && { ico: "💊", title: "Medications", sub: "Due today, AM/PM & refill logs", attr: 'data-m-tab="meds"', kws: "meds medications pills prescriptions refill" },
-          !noWork && fm !== "running_only" && { ico: "💪", title: fm === "combined" ? "Workouts & Running" : "Workouts", sub: fm === "combined" ? "Strength, cardio, runs, shoes & PBs" : "Strength & cardio logs", attr: 'data-m-tab="workouts"', kws: "workouts gym lifting cardio exercise" },
-          !noWork && !isTabDisabled("run_log") && fm !== "workouts_only" && fm !== "combined" && { ico: "🏃", title: "Running Log", sub: "Runs, shoes, buddies & PBs", attr: 'data-m-tab="run_log"', kws: "running run log pace miles strava garmin shoes" },
+          !noWork && fm !== "running_only" && { ico: "💪", title: "Workouts", sub: "Strength, cardio & plans", attr: 'data-m-tab="workouts"', kws: "workouts gym lifting cardio exercise plans" },
+        ].filter(Boolean),
+      },
+      {
+        id: "sports", ico: "🏃", label: "Sports & Activities",
+        items: [
+          !noWork && !isTabDisabled("run_log") && fm !== "workouts_only" && { ico: "🏃", title: "Running", sub: "Runs, shoes, buddies, PBs & Garmin", attr: 'data-m-tab="run_log"', kws: "running run log pace miles strava garmin shoes" },
           !noWork && !isTabDisabled("dg_rounds") && { ico: "🥏", title: "Disc Golf", sub: "Rounds, courses, bag & stats", attr: 'data-m-tab="dg_rounds"', kws: "disc golf rounds udisc courses bag scorecards" },
           angerOn && { ico: "🧘", title: "Anger Management", sub: "🥚 Easter Egg • Pause timer & logs", attr: 'data-more-open-anger="1"', kws: "anger management breathing calm log easter egg" },
           hunterOn && { ico: "🕵️", title: "Hunter Tracker", sub: "🥚 Easter Egg • Crash outs, late & mood", attr: 'data-more-open-hunter="1"', kws: "hunter tracker crash outs late tarin disc golf bed wars mood easter egg" },
@@ -25477,7 +25565,7 @@
         : t === "goals" ? renderGoalsTab()
         : t === "plans" ? (window.MobileFinancialPlans ? window.MobileFinancialPlans.renderTab({ ensureTable, tbl }) : `<div class="m-card"><div class="m-row-sub">Financial Plans unavailable.</div></div>`)
         : t === "tasks" ? renderTasksTab()
-        : t === "health" ? `${renderRoutinesTab()}${renderMedsTab()}${renderWellnessTab()}`
+        : t === "health" ? `${renderRoutinesTab()}${renderMedsTab()}${renderWellnessTab({ noSeg: true })}`
         : t === "routines" ? renderRoutinesTab()
         : t === "meds" ? renderMedsTab()
         : t === "workouts" ? renderWorkoutsTab()
@@ -27266,6 +27354,10 @@
       if (moneyDet) { state.tab = "more"; state.moreSub = "features"; render(); return; }
       const moneyBillsOn = inRoot("[data-m-money-bills-on]");
       if (moneyBillsOn) { e.preventDefault(); openDisableTabsSheet(); return; }
+      const wellSegBtn = inRoot("[data-m-well-seg]");
+      if (wellSegBtn) { state.wellSeg = wellSegBtn.dataset.mWellSeg || "overview"; savePref("well_seg", state.wellSeg); render(); return; }
+      const wellMoodBtn = inRoot("[data-m-well-mood]");
+      if (wellMoodBtn) { state.wellMoodSeries = wellMoodBtn.dataset.mWellMood === "energy" ? "energy" : "mood"; render(); return; }
       const investSeg = inRoot("[data-m-inv-seg]");
       if (investSeg) { state.investSeg = investSeg.dataset.mInvSeg || "overview"; render(); return; }
       const moreSub = inRoot("[data-more-sub]");
@@ -30590,7 +30682,7 @@
     } catch {}
   }
 
-  // ---- v10.21.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.21.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
