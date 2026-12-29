@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.21.12",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v10.21.12 — Vehicle history fix + maintenance records overhaul + Mobile PWA v12.21.12",
+        "highlights": [
+            "Bundles Mobile PWA v12.21.12.",
+            "Fixed: adding a car no longer marks every maintenance item as done on the day it was added. Unknown items now say Not logged yet and count down from when tracking started (shown as an estimate).",
+            "Fixed: logging a past service now really updates its repeating item with the true date and odometer, on desktop and phone.",
+            "Items wrongly stamped on the day a car was added are repaired once automatically (backed up, with a Put them back button).",
+            "Maintenance items and service records are clickable on desktop and phone: see odometer, date and history, then edit or delete. Deleting or editing a record recalculates the item it counted for.",
+        ],
+    },
+    {
         "version": "10.21.11",
         "date": "2026-12-29",
         "channel": "release",

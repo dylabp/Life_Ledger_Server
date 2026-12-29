@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.21.11";
+  const PWA_VERSION = "12.21.12";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -25864,6 +25864,7 @@
     if (state.screen === "app") {
       _migrateLegacyHealthImportTables();
       if (!state._carUpkeepChecked && state.snapshot) { state._carUpkeepChecked = true; try { if (migrateCarUpkeepOnce()) markDirty(); } catch (e) { console.warn("car upkeep migration", e); } }
+      if (!state._vehSeedFixChecked && state.snapshot) { state._vehSeedFixChecked = true; try { if (repairVehicleSeedStampsOnce()) markDirty(); } catch (e) { console.warn("vehicle seed-stamp repair", e); } }
       if (!state._workShiftsChecked && state.snapshot) { state._workShiftsChecked = true; try { if (migrateLegacyWorkShifts()) markDirty(); } catch (e) { console.warn("work shift migration", e); } }
       ensureValidTab();
       document.documentElement.setAttribute("data-depth", state.mode || "basic");
@@ -26998,6 +26999,57 @@
   }
 
   /* ---- Vehicle service history: log past work and keep repeating items accurate ---- */
+  // Honest "last done": a real service if there is one, else the tracking-start baseline (an estimate). See static/vehicle_history_rules.js.
+  const VS_REC_TO_MAINT = { oil_change: "oil", tires: "tires", brakes: "brakes", battery: "battery", fluids: "fluids", filters: "filters", inspection: "inspection", registration: "registration" };
+  function vsEff(m) {
+    const R = window.LL_VEHRULES;
+    return R ? R.effectiveLast(m) : { date: String(m.last_done_date || "").slice(0, 10), miles: m.last_done_miles != null && m.last_done_miles !== "" ? Number(m.last_done_miles) : null, estimated: false };
+  }
+  function vsNextMi(m) { const e = vsEff(m); return (e.miles != null && m.interval_miles) ? e.miles + Number(m.interval_miles) : null; }
+  function vsNextDate(m) { const e = vsEff(m); return (e.date && m.interval_months) ? vsMonthsBefore(e.date, -Number(m.interval_months)) : null; }
+  function vsOverdue(m, odo) { const n = vsNextMi(m), d = vsNextDate(m); return (n !== null && odo > 0 && odo >= n) || (d !== null && d <= todayISO()); }
+  function vsMatchItem(items, rec) { // unambiguous item for an unlinked record: same name, else the only item of that category
+    const R = window.LL_VEHRULES; if (!R) return null;
+    const mine = items.filter((m) => String(m.vehicle_id) === String(rec.vehicle_id));
+    const t = R.norm(rec.title);
+    if (t) { const same = mine.filter((m) => R.norm(m.name) === t); if (same.length === 1) return same[0].id; }
+    const cat = VS_REC_TO_MAINT[String(rec.category || "").toLowerCase()];
+    if (cat) { const c = mine.filter((m) => String(m.category || "").toLowerCase() === cat); if (c.length === 1) return c[0].id; }
+    return null;
+  }
+  // One-time (synced flag, so a repair done on desktop is not redone): "done on the day the car was added" stamps -> baseline.
+  function repairVehicleSeedStampsOnce() {
+    const R = window.LL_VEHRULES; if (!R) return false;
+    const st = ensureTable("settings");
+    const flag = st.find((r) => r.key === "vehicle_seed_stamp_fix_v1");
+    if (flag && String(flag.value) === "true") return false;
+    if (!tbl("vehicles").length) return false;
+    const items = tbl("vehicle_maintenance"), recs = tbl("vehicle_records");
+    recs.forEach((r) => { if (r.maintenance_id == null || r.maintenance_id === "") { const id = vsMatchItem(items, r); if (id) r.maintenance_id = id; } });
+    const backup = [];
+    R.findSeedStamps(items, recs).forEach((id) => {
+      const m = items.find((x) => Number(x.id) === id); if (!m) return;
+      backup.push({ id, last_done_date: m.last_done_date ?? null, last_done_miles: m.last_done_miles ?? null, baseline_date: m.baseline_date ?? null, baseline_miles: m.baseline_miles ?? null });
+      m.baseline_date = m.last_done_date; m.baseline_miles = m.last_done_miles;
+      R.recomputeItem(m, recs);
+    });
+    if (backup.length) { const bak = st.find((r) => r.key === "vehicle_seed_stamp_fix_v1_backup"); if (bak) bak.value = JSON.stringify(backup); else st.push({ key: "vehicle_seed_stamp_fix_v1_backup", value: JSON.stringify(backup) }); }
+    if (flag) flag.value = "true"; else st.push({ key: "vehicle_seed_stamp_fix_v1", value: "true" });
+    return true;
+  }
+  function vehSeedFixCount() {
+    const bak = tbl("settings").find((r) => r.key === "vehicle_seed_stamp_fix_v1_backup");
+    try { return bak && bak.value ? JSON.parse(bak.value).length : 0; } catch { return 0; }
+  }
+  function restoreVehicleSeedStamps() {
+    const st = ensureTable("settings");
+    const bak = st.find((r) => r.key === "vehicle_seed_stamp_fix_v1_backup"); if (!bak) return 0;
+    let arr = []; try { arr = JSON.parse(bak.value) || []; } catch {}
+    const items = tbl("vehicle_maintenance"); let n = 0;
+    arr.forEach((b) => { const m = items.find((x) => Number(x.id) === Number(b.id)); if (m) { m.last_done_date = b.last_done_date; m.last_done_miles = b.last_done_miles; m.baseline_date = b.baseline_date; m.baseline_miles = b.baseline_miles; n++; } });
+    st.splice(st.indexOf(bak), 1);
+    return n;
+  }
   function vsFmt(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
   function vsMonthsBefore(iso, n) {
     const d = new Date(`${iso}T12:00:00`); const day = d.getDate();
@@ -27028,9 +27080,9 @@
         <div class="m-field" id="mveh-title-wrap" style="display:none"><label>Title</label><input class="m-input" name="title" placeholder="e.g. Changed CVT fluid" /></div>
         <div class="m-grid-2">
           <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" max="${todayISO()}" value="${preset ? todayISO() : ""}" /></div>
-          <div class="m-field"><label>…or months ago</label><input class="m-input" type="number" min="0" inputmode="numeric" name="months_ago" placeholder="e.g. 14" /></div>
+          <div class="m-field"><label>…or months ago (overrides date)</label><input class="m-input" type="number" min="0" inputmode="numeric" name="months_ago" placeholder="e.g. 14" /></div>
           <div class="m-field"><label>Odometer (mi)</label><input class="m-input" type="number" min="0" inputmode="numeric" name="odometer" value="${preset && odoNow ? odoNow : ""}" /></div>
-          <div class="m-field"><label>…or miles ago</label><input class="m-input" type="number" min="0" inputmode="numeric" name="miles_ago" placeholder="e.g. 15000" /></div>
+          <div class="m-field"><label>…or miles ago (overrides odometer)</label><input class="m-input" type="number" min="0" inputmode="numeric" name="miles_ago" placeholder="e.g. 15000" /></div>
         </div>
         <div class="m-grid-2">
           <div class="m-field"><label>Cost ($)</label><input class="m-input" type="number" step="0.01" min="0" name="cost" value="${preset ? Number(preset.est_cost || 0) : 0}" /></div>
@@ -27047,13 +27099,15 @@
       const it = f.item.value ? items.find((m) => String(m.id) === String(f.item.value)) : null;
       const title = it ? it.name : String(f.title.value || "").trim();
       if (!title) return toast("Give it a title.", true);
-      let date = f.date.value;
-      if (!date) { const mo = Number(f.months_ago.value || 0); date = mo > 0 ? vsMonthsBefore(todayISO(), mo) : todayISO(); }
+      // "…months ago" / "…miles ago" override the date / odometer boxes (same as desktop), so a prefilled "today" never hides them
+      const mo = Number(f.months_ago.value || 0);
+      let date = mo > 0 ? vsMonthsBefore(todayISO(), mo) : (f.date.value || todayISO());
       let miles = f.odometer.value !== "" ? Number(f.odometer.value) : null;
-      if (miles == null) { const ago = Number(f.miles_ago.value || 0); if (ago > 0 && odoNow) miles = Math.max(0, odoNow - ago); }
+      const ago = Number(f.miles_ago.value || 0);
+      if (ago > 0 && odoNow) miles = Math.max(0, odoNow - ago);
       const cost = Math.max(0, Number(f.cost.value || 0));
       const recs = ensureTable("vehicle_records");
-      recs.push({ id: nextId(recs), vehicle_id: v.id, date, odometer: miles, category: it ? (it.category || "other") : "other", title, shop_or_store: f.shop.value.trim(), part_numbers: "", warranty_info: "", cost, notes: "" });
+      recs.push({ id: nextId(recs), vehicle_id: v.id, date, odometer: miles, category: it ? (it.category || "other") : "other", title, shop_or_store: f.shop.value.trim(), part_numbers: "", warranty_info: "", cost, notes: "", maintenance_id: it ? it.id : 0 });
       let msg = "Saved to service history ✓";
       if (it) {
         if (vsIsNewer(it, date, miles)) { it.last_done_date = date; if (miles != null) it.last_done_miles = miles; msg = `${title} updated. Next due counts from this service ✓`; }
@@ -27065,6 +27119,130 @@
       }
       closeSheet();
       await commitLocalEdit(msg);
+    };
+  }
+
+  const vsMi = (n) => (n == null || n === "" ? "—" : `${Number(n).toLocaleString()} mi`);
+  function openMobileItemSheet(itemId) {
+    const R = window.LL_VEHRULES;
+    const m = tbl("vehicle_maintenance").find((x) => String(x.id) === String(itemId));
+    if (!m || !R) return;
+    const v = tbl("vehicles").find((x) => String(x.id) === String(m.vehicle_id)) || {};
+    const odo = Number(v.odometer || v.mileage || 0);
+    const hist = tbl("vehicle_records").filter((r) => String(r.vehicle_id) === String(m.vehicle_id) && R.recordMatchesItem(r, m)).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const e = vsEff(m), nMi = vsNextMi(m), nDt = vsNextDate(m);
+    const every = [m.interval_miles ? `every ${Number(m.interval_miles).toLocaleString()} mi` : "", m.interval_months ? `every ${m.interval_months} mo` : ""].filter(Boolean).join(" or ") || "no repeat interval";
+    const last = m.last_done_date ? `${esc(String(m.last_done_date).slice(0, 10))} · ${vsMi(m.last_done_miles)}` : `Not logged yet${e.date ? ` <span class="m-muted">(counting from ${esc(e.date)}${e.miles != null ? ` · ${vsMi(e.miles)}` : ""}, an estimate)</span>` : ""}`;
+    openSheet(`<h3>🔧 ${esc(m.name)}</h3>
+      <div class="m-muted" style="font-size:12px;margin-bottom:6px">${esc(v.name || "Vehicle")} · ${esc(every)}${vsOverdue(m, odo) ? ` · <span class="m-pill red" style="font-size:9px">Overdue</span>` : ""}</div>
+      <div style="display:flex;flex-direction:column;gap:5px;font-size:12.5px;margin-bottom:8px">
+        <div><span class="m-muted">Last done:</span> <strong>${last}</strong></div>
+        <div><span class="m-muted">Next due${e.estimated ? " (est.)" : ""}:</span> <strong>${[nMi ? vsMi(nMi) : "", nDt || ""].filter(Boolean).join(" · ") || "—"}</strong></div>
+        ${Number(m.est_cost) ? `<div><span class="m-muted">Est. cost:</span> ${money(m.est_cost)}</div>` : ""}
+        ${m.notes ? `<div><span class="m-muted">Notes:</span> ${esc(m.notes)}</div>` : ""}
+      </div>
+      <div style="font-weight:700;font-size:12px;margin-bottom:4px">Service history (${hist.length})</div>
+      ${hist.length ? `<div style="display:flex;flex-direction:column;gap:4px;max-height:30dvh;overflow-y:auto">${hist.map((r) => `<div data-mveh-rec="${r.id}" style="display:flex;justify-content:space-between;gap:6px;font-size:11.5px;padding:6px 8px;border-radius:8px;background:var(--surface-2);cursor:pointer"><span><strong>${esc(String(r.date || "").slice(0, 10))}</strong> · <strong>${vsMi(r.odometer)}</strong>${r.shop_or_store ? ` · ${esc(r.shop_or_store)}` : ""}</span>${Number(r.cost) ? `<span class="m-num">${money(r.cost)}</span>` : ""}</div>`).join("")}</div>` : `<div class="m-muted" style="font-size:12px">No services logged for this item yet. Tap <strong>Log service</strong> to record when it was done.</div>`}
+      <div class="m-btn-row" style="margin-top:10px;flex-wrap:wrap">
+        <button type="button" class="m-btn sm" data-mveh-idel="${m.id}">Delete</button>
+        <button type="button" class="m-btn sm" data-mveh-iedit="${m.id}">✎ Edit</button>
+        <button type="button" class="m-btn primary sm" data-mveh-done="${m.id}">✓ Log service</button>
+      </div>`, { skipAutoMode: true });
+  }
+  function openMobileItemEdit(itemId) {
+    const m = tbl("vehicle_maintenance").find((x) => String(x.id) === String(itemId));
+    if (!m) return;
+    openSheet(`<h3>✎ Edit ${esc(m.name)}</h3>
+      <form id="mveh-ie-f" style="display:flex;flex-direction:column;gap:8px">
+        <div class="m-field"><label>Name</label><input class="m-input" name="name" required value="${esc(m.name)}" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Every X miles</label><input class="m-input" type="number" min="0" inputmode="numeric" name="interval_miles" value="${m.interval_miles ?? ""}" /></div>
+          <div class="m-field"><label>Every X months</label><input class="m-input" type="number" min="0" inputmode="numeric" name="interval_months" value="${m.interval_months ?? ""}" /></div>
+          <div class="m-field"><label>Last done date</label><input class="m-input" type="date" name="last_done_date" max="${todayISO()}" value="${esc(String(m.last_done_date || "").slice(0, 10))}" /></div>
+          <div class="m-field"><label>Last done odometer</label><input class="m-input" type="number" min="0" inputmode="numeric" name="last_done_miles" value="${m.last_done_miles ?? ""}" /></div>
+        </div>
+        <div class="m-muted" style="font-size:11.5px">Leave both "last done" fields blank to mark it as <strong>Not logged yet</strong>.</div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Est. cost ($)</label><input class="m-input" type="number" step="0.01" min="0" name="est_cost" value="${Number(m.est_cost || 0)}" /></div>
+          <div class="m-field"><label>Notes / part #</label><input class="m-input" name="notes" value="${esc(m.notes || "")}" /></div>
+        </div>
+        <div class="m-btn-row"><button type="button" class="m-btn sm" id="mveh-ie-cancel">Cancel</button><button type="submit" class="m-btn primary sm">Save</button></div>
+      </form>`, { skipAutoMode: true });
+    const f = document.getElementById("mveh-ie-f");
+    document.getElementById("mveh-ie-cancel").onclick = () => openMobileItemSheet(m.id);
+    f.onsubmit = async (ev) => {
+      ev.preventDefault();
+      m.name = f.name.value.trim() || m.name;
+      m.interval_miles = f.interval_miles.value !== "" ? Number(f.interval_miles.value) : null;
+      m.interval_months = f.interval_months.value !== "" ? Number(f.interval_months.value) : null;
+      m.last_done_date = f.last_done_date.value || null;
+      m.last_done_miles = f.last_done_miles.value !== "" ? Number(f.last_done_miles.value) : null;
+      m.est_cost = Math.max(0, Number(f.est_cost.value || 0));
+      m.notes = f.notes.value.trim();
+      closeSheet();
+      await commitLocalEdit("Maintenance item saved ✓");
+    };
+  }
+  function openMobileRecSheet(recId) {
+    const R = window.LL_VEHRULES;
+    const r = tbl("vehicle_records").find((x) => String(x.id) === String(recId));
+    if (!r || !R) return;
+    const v = tbl("vehicles").find((x) => String(x.id) === String(r.vehicle_id)) || {};
+    const item = tbl("vehicle_maintenance").find((m) => String(m.vehicle_id) === String(r.vehicle_id) && R.recordMatchesItem(r, m));
+    const row = (k, val) => `<div><span class="m-muted">${k}:</span> <strong>${val}</strong></div>`;
+    openSheet(`<h3>🧾 ${esc(r.title)}</h3>
+      <div style="display:flex;flex-direction:column;gap:5px;font-size:12.5px;margin:4px 0 10px">
+        ${row("Vehicle", esc(v.name || "Vehicle"))}
+        ${row("Date", esc(String(r.date || "").slice(0, 10)))}
+        ${row("Odometer", vsMi(r.odometer))}
+        ${row("Cost", Number(r.cost) ? money(r.cost) : "—")}
+        ${r.shop_or_store ? row("Shop", esc(r.shop_or_store)) : ""}
+        ${r.part_numbers ? row("Part #", esc(r.part_numbers)) : ""}
+        ${r.warranty_info ? row("Warranty", esc(r.warranty_info)) : ""}
+        ${row("Counts as service for", item ? esc(item.name) : `<span class="m-muted">History only</span>`)}
+        ${r.notes ? `<div><span class="m-muted">Notes:</span> ${esc(r.notes)}</div>` : ""}
+      </div>
+      <div class="m-btn-row"><button type="button" class="m-btn sm" data-mveh-rdel="${r.id}">Delete</button><button type="button" class="m-btn primary sm" data-mveh-redit="${r.id}">✎ Edit</button></div>`, { skipAutoMode: true });
+  }
+  function openMobileRecEdit(recId) {
+    const R = window.LL_VEHRULES;
+    const r = tbl("vehicle_records").find((x) => String(x.id) === String(recId));
+    if (!r || !R) return;
+    const items = tbl("vehicle_maintenance").filter((m) => String(m.vehicle_id) === String(r.vehicle_id));
+    const cur = items.find((m) => R.recordMatchesItem(r, m));
+    openSheet(`<h3>✎ Edit record</h3>
+      <form id="mveh-re-f" style="display:flex;flex-direction:column;gap:8px">
+        <div class="m-field"><label>Title</label><input class="m-input" name="title" required value="${esc(r.title)}" /></div>
+        <div class="m-grid-2">
+          <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" required max="${todayISO()}" value="${esc(String(r.date || "").slice(0, 10))}" /></div>
+          <div class="m-field"><label>Odometer (mi)</label><input class="m-input" type="number" min="0" inputmode="numeric" name="odometer" value="${r.odometer ?? ""}" /></div>
+          <div class="m-field"><label>Cost ($)</label><input class="m-input" type="number" step="0.01" min="0" name="cost" value="${Number(r.cost || 0)}" /></div>
+          <div class="m-field"><label>Shop / DIY</label><input class="m-input" name="shop" value="${esc(r.shop_or_store || "")}" /></div>
+        </div>
+        <div class="m-field"><label>Counts as service for</label><select class="m-select" name="mid"><option value="0">History only</option>${items.map((m) => `<option value="${m.id}" ${cur && cur.id === m.id ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select></div>
+        <div class="m-field"><label>Notes</label><input class="m-input" name="notes" value="${esc(r.notes || "")}" /></div>
+        <div class="m-btn-row"><button type="button" class="m-btn sm" id="mveh-re-cancel">Cancel</button><button type="submit" class="m-btn primary sm">Save</button></div>
+      </form>`, { skipAutoMode: true });
+    const f = document.getElementById("mveh-re-f");
+    document.getElementById("mveh-re-cancel").onclick = () => openMobileRecSheet(r.id);
+    f.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const all = tbl("vehicle_maintenance"), recs = tbl("vehicle_records");
+      const stamped = R.itemsStampedBy(all, r); // items whose last-done came from this record: re-derive them after the change
+      r.title = f.title.value.trim() || r.title;
+      r.date = f.date.value || r.date;
+      r.odometer = f.odometer.value !== "" ? Number(f.odometer.value) : null;
+      r.cost = Math.max(0, Number(f.cost.value || 0));
+      r.shop_or_store = f.shop.value.trim();
+      r.notes = f.notes.value.trim();
+      r.maintenance_id = Number(f.mid.value) || 0;
+      stamped.forEach((id) => { const it = all.find((x) => Number(x.id) === id); if (it) R.recomputeItem(it, recs); });
+      const target = r.maintenance_id ? all.find((x) => Number(x.id) === r.maintenance_id) : null;
+      if (target && vsIsNewer(target, String(r.date).slice(0, 10), r.odometer)) { target.last_done_date = String(r.date).slice(0, 10); if (r.odometer != null) target.last_done_miles = r.odometer; }
+      const veh = tbl("vehicles").find((x) => String(x.id) === String(r.vehicle_id));
+      if (veh && r.odometer != null && r.odometer > Number(veh.odometer || veh.mileage || 0)) { veh.odometer = r.odometer; veh.mileage = r.odometer; }
+      closeSheet();
+      await commitLocalEdit("Service record saved ✓");
     };
   }
 
@@ -27081,8 +27259,7 @@
     const odoOf = (v) => Number(v.odometer || v.mileage || 0);
     const vName = (v) => esc(v.name || `${v.year || ""} ${v.make || ""} ${v.model || ""}`.trim() || "Vehicle");
     const vmOf = (v) => maints.filter((m) => String(m.vehicle_id) === String(v.id));
-    const nextMiOf = (m) => (m.last_done_miles != null && m.interval_miles) ? Number(m.last_done_miles) + Number(m.interval_miles) : null;
-    const isOverdue = (m, odo) => { const n = nextMiOf(m); return n !== null && odo > 0 && odo >= n; };
+    const isOverdue = vsOverdue;
     const overOf = (v) => vmOf(v).filter((m) => isOverdue(m, odoOf(v))).length;
     const totalOver = vs.reduce((t, v) => t + overOf(v), 0);
     const histOf = (v) => recs.filter((r) => String(r.vehicle_id) === String(v.id)).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
@@ -27094,17 +27271,26 @@
     const addBtn = `<button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-mveh-add">+ Vehicle</button>`;
     const noVeh = `<div class="m-muted" style="font-size:12px">No vehicles added yet. Tap <strong>+ Vehicle</strong> to pick from the built-in database or add manually!</div>`;
     const maintRow = (m, odo) => {
-      const nextMi = nextMiOf(m);
-      return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;padding:5px 8px;border-radius:8px;background:var(--surface-2)">
-        <span><strong>${esc(m.name)}</strong>${isOverdue(m, odo) ? ` <span class="m-pill red" style="font-size:8.5px">Overdue</span>` : ""}<div class="m-muted" style="font-size:10px">${m.interval_miles ? `Every ${Number(m.interval_miles).toLocaleString()} mi` : ""}${m.interval_months ? ` • ${m.interval_months} mo` : ""}${nextMi ? ` • Next: ${nextMi.toLocaleString()} mi` : ""}</div></span>
+      const e = vsEff(m), nextMi = vsNextMi(m), nextDt = vsNextDate(m);
+      const lastTxt = m.last_done_date
+        ? `Last: ${esc(String(m.last_done_date).slice(0, 10))}${m.last_done_miles != null && m.last_done_miles !== "" ? ` · <strong>${Number(m.last_done_miles).toLocaleString()} mi</strong>` : ""}`
+        : `Not logged yet${e.date ? ` · est. from ${esc(e.date)}${e.miles != null ? ` · ${e.miles.toLocaleString()} mi` : ""}` : ""}`;
+      const nextTxt = [nextMi ? `${nextMi.toLocaleString()} mi` : "", nextDt || ""].filter(Boolean).join(" · ");
+      return `<div data-mveh-item="${m.id}" style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;padding:6px 8px;border-radius:8px;background:var(--surface-2);cursor:pointer">
+        <span style="min-width:0"><strong>${esc(m.name)}</strong>${isOverdue(m, odo) ? ` <span class="m-pill red" style="font-size:8.5px">Overdue</span>` : ""}
+          <div class="m-muted" style="font-size:10px">${m.interval_miles ? `Every ${Number(m.interval_miles).toLocaleString()} mi` : ""}${m.interval_months ? `${m.interval_miles ? " • " : "Every "}${m.interval_months} mo` : ""}</div>
+          <div class="m-muted" style="font-size:10.5px">${lastTxt}</div>
+          ${nextTxt ? `<div class="m-muted" style="font-size:10.5px">Next due: ${nextTxt}${e.estimated ? " (est.)" : ""}</div>` : ""}</span>
         <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 8px;font-size:10px" data-mveh-done="${m.id}" data-mveh-odo="${odo}">Done ✓</button>
       </div>`;
     };
-    const recRow = (r) => `<div style="display:flex;justify-content:space-between;gap:6px;font-size:11.5px;padding:4px 8px;border-radius:8px;background:var(--surface-2)"><span><strong>${esc(r.title)}</strong><div class="m-muted" style="font-size:10px">${esc(r.date || "")}${r.odometer != null && r.odometer !== "" ? ` • ${Number(r.odometer).toLocaleString()} mi` : ""}${r.shop_or_store ? ` • ${esc(r.shop_or_store)}` : ""}</div></span>${Number(r.cost) ? `<span class="m-num">$${Number(r.cost).toFixed(2)}</span>` : ""}</div>`;
+    const recRow = (r) => `<div data-mveh-rec="${r.id}" style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;padding:6px 8px;border-radius:8px;background:var(--surface-2);cursor:pointer"><span style="min-width:0"><strong>${esc(r.title)}</strong><div class="m-muted" style="font-size:10.5px">${esc(String(r.date || "").slice(0, 10))}${r.odometer != null && r.odometer !== "" ? ` · <strong>${Number(r.odometer).toLocaleString()} mi</strong>` : ""}${r.shop_or_store ? ` · ${esc(r.shop_or_store)}` : ""}</div></span>${Number(r.cost) ? `<span class="m-num">$${Number(r.cost).toFixed(2)}</span>` : ""}</div>`;
     const btn = (attr, id, label) => `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" ${attr}="${id}">${label}</button>`;
 
     if (seg === "maintenance") {
-      return `${chipBar}${vs.length ? vs.map((v) => {
+      const fixN = vehSeedFixCount();
+      const fixBanner = fixN ? `<div class="m-card" style="font-size:12px"><div>🔧 ${fixN} item${fixN === 1 ? " was" : "s were"} marked "done" on the day the car was added. That wasn't a real service, so ${fixN === 1 ? "it now says" : "they now say"} <strong>Not logged yet</strong> (or use your newest real service).</div><div class="m-btn-row" style="margin-top:6px"><button type="button" class="m-btn sm" id="btn-mveh-restore-fix">↺ Put them back</button></div></div>` : "";
+      return `${chipBar}${fixBanner}${vs.length ? vs.map((v) => {
         const vm = vmOf(v), odo = odoOf(v), over = overOf(v);
         return `<div class="m-card">
           <div class="m-card-title"><span>🔧 ${vName(v)}</span><strong class="m-num">${odo ? `${odo.toLocaleString()} mi` : "—"}</strong></div>
@@ -27121,7 +27307,7 @@
         const hist = histOf(v);
         return `<div class="m-card">
           <div class="m-card-title"><span>🧾 ${vName(v)}</span><span class="m-muted" style="font-size:12px">${hist.length} record${hist.length === 1 ? "" : "s"}</span></div>
-          ${hist.length ? `<div style="display:flex;flex-direction:column;gap:3px">${hist.slice(0, 30).map(recRow).join("")}${hist.length > 30 ? `<div class="m-muted" style="font-size:10.5px">Showing the latest 30 of ${hist.length}. See all on desktop.</div>` : ""}</div>` : `<div class="m-muted" style="font-size:12px">No service records yet. Use <strong>⏪ Past service</strong> in Maintenance, or add parts and receipts on desktop.</div>`}
+          ${hist.length ? `<div style="display:flex;flex-direction:column;gap:3px">${hist.slice(0, state.vehRecAll ? hist.length : 30).map(recRow).join("")}${hist.length > 30 && !state.vehRecAll ? `<button type="button" class="m-btn sm" data-mveh-recall="1" style="align-self:flex-start">Show all ${hist.length}</button>` : ""}</div>` : `<div class="m-muted" style="font-size:12px">No service records yet. Use <strong>⏪ Past service</strong> in Maintenance. Tap any record to see its odometer, edit or delete it.</div>`}
         </div>`;
       }).join("") : `<div class="m-card">${noVeh}</div>`}`;
     }
@@ -28003,7 +28189,7 @@
             const mArr = ensureTable("vehicle_maintenance");
             const sched = VCat.getSchedule(rec);
             sched.items.forEach((it) => {
-              mArr.push({ id: nextId(mArr), vehicle_id: vid, name: it.name, category: it.category || "oil", interval_miles: it.interval_miles || null, interval_months: it.interval_months || null, last_done_date: todayISO(), last_done_miles: rec.odometer || 0, est_cost: Number(it.est_cost || 0), notes: it.notes || "", is_demo: 0 });
+              mArr.push({ id: nextId(mArr), vehicle_id: vid, name: it.name, category: it.category || "oil", interval_miles: it.interval_miles || null, interval_months: it.interval_months || null, last_done_date: null, last_done_miles: null, baseline_date: todayISO(), baseline_miles: rec.odometer || 0, est_cost: Number(it.est_cost || 0), notes: it.notes || "", is_demo: 0 });
               added++;
             });
           }
@@ -28044,7 +28230,7 @@
             document.querySelectorAll("[data-mvcat-chk]:checked").forEach((cb) => {
               const it = cat.items[Number(cb.dataset.mvcatChk)];
               if (!it) return;
-              mArr.push({ id: nextId(mArr), vehicle_id: v.id, name: it.name, category: it.category || "oil", interval_miles: it.interval_miles || null, interval_months: it.interval_months || null, last_done_date: todayISO(), last_done_miles: Number(v.odometer || v.mileage || 0), est_cost: Number(it.est_cost || 0), notes: it.notes || "", is_demo: 0 });
+              mArr.push({ id: nextId(mArr), vehicle_id: v.id, name: it.name, category: it.category || "oil", interval_miles: it.interval_miles || null, interval_months: it.interval_months || null, last_done_date: null, last_done_miles: null, baseline_date: todayISO(), baseline_miles: Number(v.odometer || v.mileage || 0), est_cost: Number(it.est_cost || 0), notes: it.notes || "", is_demo: 0 });
               added++;
             });
             closeSheet();
@@ -28062,7 +28248,7 @@
           ev.preventDefault();
           const f = ev.target;
           const mArr = ensureTable("vehicle_maintenance");
-          mArr.push({ id: nextId(mArr), vehicle_id: v ? v.id : Number(vid), name: f.name.value.trim(), category: "general", interval_miles: f.interval_miles.value ? Number(f.interval_miles.value) : null, interval_months: f.interval_months.value ? Number(f.interval_months.value) : null, last_done_date: todayISO(), last_done_miles: v ? Number(v.odometer || v.mileage || 0) : 0, est_cost: Number(f.est_cost.value || 0), notes: f.notes.value.trim(), is_demo: 0 });
+          mArr.push({ id: nextId(mArr), vehicle_id: v ? v.id : Number(vid), name: f.name.value.trim(), category: "general", interval_miles: f.interval_miles.value ? Number(f.interval_miles.value) : null, interval_months: f.interval_months.value ? Number(f.interval_months.value) : null, last_done_date: null, last_done_miles: null, baseline_date: todayISO(), baseline_miles: v ? Number(v.odometer || v.mileage || 0) : 0, est_cost: Number(f.est_cost.value || 0), notes: f.notes.value.trim(), is_demo: 0 });
           closeSheet();
           await commitLocalEdit("Maintenance item added 🚗");
         };
@@ -28083,6 +28269,33 @@
       }
       const mvehPast = inRoot("[data-mveh-past]");
       if (mvehPast) { openMobileServiceSheet(mvehPast.dataset.mvehPast, null); return; }
+      if (inRoot("#btn-mveh-restore-fix")) { const n = restoreVehicleSeedStamps(); commitLocalEdit(`Put back ${n} item${n === 1 ? "" : "s"} as they were`); return; }
+      if (inRoot("[data-mveh-recall]")) { state.vehRecAll = true; render(); return; }
+      const mvehIEdit = inRoot("[data-mveh-iedit]");
+      if (mvehIEdit) { openMobileItemEdit(mvehIEdit.dataset.mvehIedit); return; }
+      const mvehIDel = inRoot("[data-mveh-idel]");
+      if (mvehIDel) {
+        const arr = tbl("vehicle_maintenance"), ix = arr.findIndex((x) => String(x.id) === String(mvehIDel.dataset.mvehIdel));
+        if (ix >= 0 && confirm(`Delete "${arr[ix].name}"? Your service records stay in the history.`)) { arr.splice(ix, 1); closeSheet(); commitLocalEdit("Maintenance item deleted"); }
+        return;
+      }
+      const mvehREdit = inRoot("[data-mveh-redit]");
+      if (mvehREdit) { openMobileRecEdit(mvehREdit.dataset.mvehRedit); return; }
+      const mvehRDel = inRoot("[data-mveh-rdel]");
+      if (mvehRDel) {
+        const R = window.LL_VEHRULES, recs = tbl("vehicle_records"), ix = recs.findIndex((x) => String(x.id) === String(mvehRDel.dataset.mvehRdel));
+        if (ix >= 0 && R && confirm(`Delete "${recs[ix].title}" (${String(recs[ix].date || "").slice(0, 10)})? A repeating item that counted it goes back to its previous service.`)) {
+          const rec = recs[ix], all = tbl("vehicle_maintenance"), stamped = R.itemsStampedBy(all, rec);
+          recs.splice(ix, 1);
+          stamped.forEach((id) => { const it = all.find((x) => Number(x.id) === id); if (it) R.recomputeItem(it, recs); });
+          closeSheet(); commitLocalEdit("Service record deleted");
+        }
+        return;
+      }
+      const mvehRec = inRoot("[data-mveh-rec]");
+      if (mvehRec && !target.closest("button")) { openMobileRecSheet(mvehRec.dataset.mvehRec); return; }
+      const mvehItem = inRoot("[data-mveh-item]");
+      if (mvehItem && !target.closest("button")) { openMobileItemSheet(mvehItem.dataset.mvehItem); return; }
       const thModeBtn = inRoot("button[data-more-theme-mode]");
       if (thModeBtn) {
         try { localStorage.removeItem("ll_m_colors"); } catch {}
@@ -31118,7 +31331,7 @@
     } catch {}
   }
 
-  // ---- v10.21.11: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.21.12: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
