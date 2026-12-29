@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.19.5"
+SERVER_VERSION = "10.19.6"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -5005,6 +5005,91 @@ class SyncStore:
         if new_status == "approved" and updated:
             self._merge_approved_round_into_profile_summary(conn, updated)
         return self._hydrate_round_tag(updated)
+
+    def list_retracted_round_tags(self, conn: sqlite3.Connection, to_user_id: int) -> list[dict[str, Any]]:
+        """Tags the sender took back (delete for everyone) that this recipient's device hasn't processed yet."""
+        rows = conn.execute(
+            """SELECT id, from_user_id, from_username, to_user_id, course_name, layout, date
+               FROM shared_round_tags
+               WHERE to_user_id = ? AND status = 'retracted' AND COALESCE(client_synced_at, '') = ''
+               ORDER BY responded_at DESC LIMIT 50""",
+            (int(to_user_id),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def retract_shared_round_tags(self, conn: sqlite3.Connection, from_user_id: int, tag_ids: list[Any], rounds: list[Any] | None = None) -> dict[str, Any]:
+        """The sender deletes a shared round for everyone: only their own tags can be retracted.
+
+        Each tag becomes 'retracted' (the recipient's app then removes its copy and marks it synced), the round
+        is dropped from the recipient's published Social summary right away, and any queued placeholder-player
+        tags for the same round are deleted. Nothing else of the recipient's data is touched.
+        """
+        ids: list[int] = []
+        for x in (tag_ids or [])[:60]:
+            try:
+                ids.append(int(x))
+            except (TypeError, ValueError):
+                continue
+        retracted: list[int] = []
+        ts = now_iso()
+        for tid in ids:
+            row = conn.execute("SELECT * FROM shared_round_tags WHERE id = ? AND from_user_id = ?", (tid, int(from_user_id))).fetchone()
+            if not row or str(row["status"] or "") == "retracted":
+                continue
+            was_approved = str(row["status"] or "") == "approved"
+            conn.execute(
+                "UPDATE shared_round_tags SET status = 'retracted', responded_at = ?, client_synced_at = NULL WHERE id = ?",
+                (ts, tid),
+            )
+            retracted.append(tid)
+            if was_approved:
+                self._remove_round_from_profile_summary(conn, int(row["to_user_id"]), tid, str(row["course_name"] or ""), str(row["layout"] or "Main 18"), str(row["date"] or ""))
+        dummies = 0
+        for rd in (rounds or [])[:60]:
+            if not isinstance(rd, dict):
+                continue
+            course = str(rd.get("course_name") or "").strip()
+            date_s = str(rd.get("date") or "").strip()[:20]
+            if not course or not date_s:
+                continue
+            try:
+                dummies += conn.execute(
+                    "DELETE FROM dummy_round_tags WHERE from_user_id = ? AND lower(course_name) = lower(?) AND date = ?",
+                    (int(from_user_id), course, date_s),
+                ).rowcount or 0
+            except Exception:
+                pass
+        return {"retracted": retracted, "dummy_removed": dummies}
+
+    def _remove_round_from_profile_summary(self, conn: sqlite3.Connection, user_id: int, tag_id: int, course: str, layout: str, date_s: str) -> bool:
+        """Drop one round (matched by its shared-tag id, or by date + course + layout) from a published summary."""
+        try:
+            cp = conn.execute("SELECT summary_json FROM community_profiles WHERE user_id = ?", (int(user_id),)).fetchone()
+            if not cp:
+                return False
+            summ = json.loads(cp["summary_json"] or "{}")
+            dg = summ.get("disc_golf") if isinstance(summ, dict) else None
+            if not isinstance(dg, dict):
+                return False
+            recent = [r for r in (dg.get("recent_rounds") or []) if isinstance(r, dict)]
+            key = (date_s.strip(), course.strip().lower(), layout.strip().lower())
+
+            def _hit(r: dict[str, Any]) -> bool:
+                if int(r.get("from_shared_tag_id") or 0) == int(tag_id):
+                    return True
+                return (str(r.get("date") or "").strip(), str(r.get("course_name") or "").strip().lower(), str(r.get("layout") or "Main 18").strip().lower()) == key
+
+            kept = [r for r in recent if not _hit(r)]
+            removed = len(recent) - len(kept)
+            if not removed:
+                return False
+            dg["recent_rounds"] = kept
+            dg["rounds_count"] = max(0, int(dg.get("rounds_count") or 0) - removed)
+            summ["disc_golf"] = dg
+            conn.execute("UPDATE community_profiles SET summary_json = ?, updated_at = ? WHERE user_id = ?", (json.dumps(summ), now_iso(), int(user_id)))
+            return True
+        except Exception:
+            return False
 
     # ------------------------------------------------------------------
     # Multiplayer Disc Golf Collaboration Rooms

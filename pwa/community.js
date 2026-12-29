@@ -944,6 +944,23 @@
     if (on) o[kind].push(sid);
     return JSON.stringify(o);
   }
+  // Tags I sent for this round that are still live (so "delete for everyone" has someone to remove it from).
+  // Matches on date + course name, the same key the server uses to spot a repeat share.
+  function sharedTagsForRound(round, sentTags) {
+    if (!round || !Array.isArray(sentTags)) return [];
+    const d = String(round.date || "").slice(0, 10);
+    const c = String(round.course_name || round.course || "").trim().toLowerCase();
+    if (!d || !c) return [];
+    return sentTags.filter((t) => t && (t.status === "approved" || t.status === "pending")
+      && String(t.date || "").slice(0, 10) === d
+      && String(t.course_name || "").trim().toLowerCase() === c);
+  }
+  // True when a round came from a friend's share ("Added from @name"), so deleting it only removes my copy.
+  function roundAddedFrom(round) {
+    const m = /Added from @([\w.\-]+)/i.exec(String((round && round.notes) || ""));
+    return m ? m[1] : "";
+  }
+
   function hiddenFilter(records, h) {
     const hid = hiddenParse(h);
     const out = { ...records };
@@ -2148,6 +2165,7 @@
     getLinks,
     autoShareRound,
     hiddenParse, isHidden, setHidden,
+    sharedTagsForRound, roundAddedFrom,
     autoShareSummary,
     shareRoundToMember,
     kudosText,

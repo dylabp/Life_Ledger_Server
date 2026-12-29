@@ -108,6 +108,10 @@
     getPreMergeBackup: () => kvGet("pre_merge_backup"),
     setPreMergeBackup: (v) => kvSet("pre_merge_backup", v),
     clearPreMergeBackup: () => kvDel("pre_merge_backup"),
+    // Row id -> fingerprint from the last revision agreed with the server (ids + hashes only).
+    getSyncBase: () => kvGet("sync_base"),
+    setSyncBase: (v) => kvSet("sync_base", v),
+    clearSyncBase: () => kvDel("sync_base"),
     getOfflineBackups: async () => (await kvGet("offline_backups")) || [],
     setOfflineBackups: (arr) => kvSet("offline_backups", Array.isArray(arr) ? arr : []),
     clearOfflineBackups: () => kvDel("offline_backups"),

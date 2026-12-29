@@ -2413,8 +2413,8 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "10.19.5",
-      pwaVersion: h.pwa_version || "10.19.5",
+      serverVersion: h.version || "10.19.6",
+      pwaVersion: h.pwa_version || "10.19.6",
       search: state.aboutSearch || "",
     });
     const inp = el("srv-about-search");
@@ -2747,7 +2747,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v10.19.5</strong>
+      <strong>Welcome to LifeLedger Sync Server v10.19.6</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>

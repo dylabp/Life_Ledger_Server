@@ -1629,6 +1629,7 @@ def make_handler(
                         "enabled": True,
                         "tags": store.list_pending_round_tags(conn, int(sess["user_id"])),
                         "auto_approved": store.list_approved_unsynced_round_tags(conn, int(sess["user_id"])),
+                        "retracted": store.list_retracted_round_tags(conn, int(sess["user_id"])),
                     })
                     return
 
@@ -4147,6 +4148,20 @@ def make_handler(
                         f"{tag.get('course_name')} ({tag.get('date')}) -> @{tag.get('to_username')}",
                     )
                     self._send_json({"ok": True, "tag": tag})
+                    return
+
+                if path == "/sync/v1/community/rounds/retract":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    b_rt = body if isinstance(body, dict) else {}
+                    res_rt = store.retract_shared_round_tags(conn, int(sess["user_id"]), b_rt.get("tag_ids") or [], b_rt.get("rounds") or [])
+                    if res_rt["retracted"] or res_rt["dummy_removed"]:
+                        store.log_event(conn, "community_round_retracted", int(sess["user_id"]), None, f"{len(res_rt['retracted'])} tag(s) removed for everyone")
+                    self._send_json({"ok": True, **res_rt})
                     return
 
                 if path == "/sync/v1/community/dummy-players/ensure":
