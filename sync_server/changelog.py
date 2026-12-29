@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.20.2",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.20.2 — Releases no longer wait for macOS + Mobile PWA v12.20.2",
+        "highlights": [
+            "Bundles Mobile PWA v12.20.2.",
+            "The GitHub Release is published as soon as the Windows, Linux and zip builds pass; the macOS files are added to it afterwards, whenever those builds finish, so a slow macOS runner can no longer hold up a release.",
+        ],
+    },
+    {
         "version": "10.20.1",
         "date": "2026-12-28",
         "channel": "release",

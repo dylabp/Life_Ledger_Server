@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.20.1`)
+# LifeLedger Sync Server (`v10.20.2`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.20.1` *(bundles Mobile PWA `v12.20.1` at `/m/`)*  
+**Current Version:** `v10.20.2` *(bundles Mobile PWA `v12.20.2` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.20.1` (Current)** — macOS Apple-silicon builds now use the macos-15 runner (the old macos-14 label is not available, which is why those jobs were always cancelled).; The release job now collects every file, checks that all the Windows, Linux and zip files exist, and writes the release notes on every branch; only main publishes. Bundles Mobile PWA `v12.20.1`.
+- **`v10.20.2` (Current)** — The GitHub Release is published as soon as the Windows, Linux and zip builds pass; the macOS files are added to it afterwards, whenever those builds finish, so a slow macOS runner can no longer hold up a release. Bundles Mobile PWA `v12.20.2`.
+- **`v10.20.1`** — macOS Apple-silicon builds now use the macos-15 runner (the old macos-14 label is not available, which is why those jobs were always cancelled).; The release job now collects every file, checks that all the Windows, Linux and zip files exist, and writes the release notes on every branch; only main publishes. Bundles Mobile PWA `v12.20.1`.
 - **`v10.20.0`** — Cleaner folders: helper scripts, shortcut makers, widget installers and the systemd unit now live in scripts/ (and widgets/ for KDE and Rainmeter); only run.sh / run.bat (server: run-server.sh / run-server.bat) stay at the top. Everything the scripts do is also a button in the app, and the scripts remain as backups.; Automatic releases: every push to main builds and publishes the Windows Setup.exe, a Windows portable zip, the portable zip, an AppImage for Ubuntu and Arch/CachyOS, plus .deb, Arch package and macOS builds. Beta and ALPHA pushes build test files without publishing. The old tag-only workflow had silently stopped building.; Windows taskbar fix: LifeLedger now ships as its own LifeLedger.exe, with Desktop, Start Menu and taskbar shortcuts that always open LifeLedger instead of plain Electron or a Chrome app window. Old pinned shortcuts are repaired automatically.; Setup.exe is now also the repairer: run it again on a machine that already has LifeLedger to Repair or Uninstall (your data is never touched); silent repair with /S /REPAIR.; New Settings, Updates, Desktop setup card: add or repair Desktop and app-menu icons, and on Windows install the real LifeLedger window with one click (checksum-verified download), even for zip or git installs. Bundles Mobile PWA `v12.20.0`.
 - **`v10.19.6`** — Fixed deleted items (a car, a round, anything) coming back after syncing another device: each device now remembers what it last agreed on with the server and treats a missing row as a delete. An edit on one device still beats a delete on another; Deleting a round you shared asks whether to delete it just for you or for everyone it was sent to; friends' copies that were auto-added are removed too (Disc Golf settings: Remove rounds friends delete for everyone); Phone no longer overwrites another device's push after a merge Bundles Mobile PWA `v12.19.6`.
 - **`v10.19.5`** — New check on the round, run and workout forms: 'Hide this ... from Social'. It stays on your device only: it never shows in the feed or on your profile and is not sent to friends.; Hidden rounds show a 'Hidden from Social' tag. Unticking brings it back. Nothing is ever deleted.; Stored in the synced setting social_hidden_json, so desktop and phone agree. Bundles Mobile PWA `v12.19.5`.
