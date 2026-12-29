@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.21.3";
+  const PWA_VERSION = "12.21.4";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -4787,7 +4787,7 @@
         else if (k === "goal") { state.tab = "goals"; closeSheet(); render(); }
         else if (k === "bill") { state.tab = "bills"; closeSheet(); render(); }
         else if (k === "work") { state.tab = "work"; closeSheet(); render(); }
-        else if (k === "school") { state.tab = "school"; closeSheet(); render(); }
+        else if (k === "school") { openSchoolSub("assignments"); state.tab = "school"; closeSheet(); render(); }
         else if (k === "vehicle") { state.tab = "vehicles"; closeSheet(); render(); }
         else if (k === "import") openImportHubSheet();
       };
@@ -13088,7 +13088,7 @@
 
       ${asgTd.length ? `
         <div class="m-card m-ci-sec" id="ci-sec-asg" style="border-left:4px solid #a78bfa">
-          <div class="m-card-title"><span>🎓 Assignments Due (${asgDone}/${asgTd.length})</span><button type="button" class="m-pill neutral m-pill-link" data-m-tab="school">School ›</button></div>
+          <div class="m-card-title"><span>🎓 Assignments Due (${asgDone}/${asgTd.length})</span><button type="button" class="m-pill neutral m-pill-link" data-m-tab="school" data-m-school-sub="assignments">Homework ›</button></div>
           ${asgTd.map((a) => {
             const ck = a.status === "completed";
             return `<label class="m-row" style="cursor:pointer">
@@ -18144,7 +18144,8 @@
       { key: "Running", icon: "🏃", grad: "linear-gradient(135deg,#fc4c02,#c23b00)", stat: `${runs.reduce((a, r) => a + Number(r.distance_mi || 0), 0).toFixed(1)} mi`, meta: "Runs, shoes, pace, buddies & PBs", links: [["run_log", "Runs Log"], ["run_shoes", "Shoes"], ["run_pbs", "PBs & Charts"], ["__run_people", "👥 Buddies"]] },
       { key: "Health & Routines", icon: "♥", grad: "linear-gradient(135deg,#f43f5e,#be123c)", stat: `${medsAct} active meds`, meta: "Routines, timers, meds & wellness", links: [["routines", "Routines"], ["meds", "Medications"], ["wellness", "Wellness & Workouts"], ["__checkin", "✓ Daily Check-In"]] },
       { key: "Tasks & Life", icon: "☑", grad: "linear-gradient(135deg,#0a84ff,#0051c7)", stat: `${remsOpen} due • ${shopOpen} shop`, meta: "Reminders, shopping, notes & calendar", links: [["tasks", "Reminders & Notes"], ["shopping", "Shopping List"], ["today", "Today Hub"]] },
-      { key: "Work & School", icon: "🎓", grad: "linear-gradient(135deg,#6366f1,#4338ca)", stat: `${assignsOpen} homework`, meta: "Paystubs, Spark, shifts & school", links: [["data", "Browse Work & School"], ["__tbl:assignments", "📝 Assignments"], ["__tbl:paystubs", "🧾 Paystubs"], ["__tbl:spark_entries", "⚡ Spark Earnings"]] },
+      { key: "Work", icon: "💼", grad: "linear-gradient(135deg,#6366f1,#4338ca)", stat: "Jobs & gigs", meta: "Paystubs, Spark & shifts", links: [["work", "💼 Jobs, Shifts & Spark"], ["__tbl:paystubs", "🧾 Paystubs"], ["__tbl:spark_entries", "⚡ Spark Earnings"], ["data", "Browse Work data"]] },
+      { key: "School", icon: "🎓", grad: "linear-gradient(135deg,#8b5cf6,#6d28d9)", stat: `${assignsOpen} homework`, meta: "Classes, homework, grades & costs", links: [["school", "🎓 School Overview"], ["__school:assignments", "📝 Homework"], ["__school:classes", "📚 Classes"], ["__school:grades", "📈 Grades"]] },
       { key: "Vehicles & Home", icon: "🚗", grad: "linear-gradient(135deg,#ef4444,#b91c1c)", stat: `${vehs} vehicle${vehs === 1 ? "" : "s"}`, meta: "Maintenance, odometer & upkeep", links: [["__tbl:vehicles", "🚙 Vehicles"], ["__tbl:vehicle_maintenance", "🔧 Maintenance"], ["__tbl:upkeep_items", "🏠 Home Upkeep"]] },
       { key: "Everything & Tools", icon: "∞", grad: "linear-gradient(135deg,#a855f7,#7e22ce)", stat: `${totalAll} total rows`, meta: "Full data scroll, analytics & vault", links: [isDevEverythingTabEnabled() ? ["everything", "∞ Everything Page"] : null, ["data", "🗂 All Categories"], ["analytics", "📊 Analytics"], ["__vault", "🔐 Safe & Vault"], ["__import", "⇪ Import Files"]].filter(Boolean) },
     ];
@@ -18152,7 +18153,7 @@
     if (state.activeDivision) {
       const div = DIVISIONS.find((d) => d.key === state.activeDivision);
       const dis = getDisabledTabs();
-      const visLinks = div.links.filter(([target]) => target.startsWith("__") || !dis.has(target));
+      const visLinks = div.links.filter(([target]) => target.startsWith("__school:") ? !dis.has("school") : (target.startsWith("__") || !dis.has(target)));
       if (div) {
         const branchMap = { Finance: "finance", "Disc Golf": "disc_golf", Running: "running", "Health & Routines": "health", "Tasks & Life": "all" };
         const branchKey = branchMap[div.key];
@@ -24134,7 +24135,7 @@
         ${activeOv.map(([id, lbl, tab, ico, _cat, accent]) => {
           const [v, cls, sub, pct] = ovVals[id] || ["—", "", "", null];
           const barHtml = (ovCfg.show_bars && typeof pct === "number") ? `<span class="m-hub-kpi-bar"><span style="width:${pct}%"></span></span>` : "";
-          return `<button type="button" class="m-hub-kpi" style="--ov-accent:${esc(accent || "#00c805")}" data-m-tab="${tab}">
+          return `<button type="button" class="m-hub-kpi" style="--ov-accent:${esc(accent || "#00c805")}" data-m-tab="${tab}"${id === "school_due" ? ' data-m-school-sub="assignments"' : ""}>
             <span class="m-hub-kpi-top">${ovCfg.show_icons ? `<span class="m-hub-kpi-ico">${esc(ico || "•")}</span>` : ""}<span class="m-hub-kpi-lbl">${esc(lbl)}</span></span>
             <strong class="m-hub-kpi-val m-num ${cls}">${esc(v)}</strong>
             ${ovCfg.show_subs && sub ? `<span class="m-hub-kpi-sub">${esc(sub)}</span>` : ""}
@@ -26385,8 +26386,13 @@
     draw();
   }
 
+  // School is one app: Overview · Homework · Schedule · Classes · Grades · Degree · Study · Terms (remembered between visits)
+  function openSchoolSub(sub) {
+    state.schoolSub = sub || "overview";
+    try { savePref("school_sub", state.schoolSub); } catch {}
+  }
   function renderSchoolTab() {
-    const sub = state.schoolSub || "overview";
+    const sub = state.schoolSub || readPref("school_sub", "overview") || "overview";
     const sems = tbl("school_semesters");
     const classes = tbl("school_courses");
     const assigns = tbl("assignments").slice().sort((a, b) => String(a.due_date || "9999").localeCompare(String(b.due_date || "9999")));
@@ -26397,14 +26403,14 @@
     const fmtSched = (c) => Number(c.is_online || 0) === 1 ? "Online" : getDays(c).length ? `${getDays(c).join("/")}${c.start_time ? ` ${c.start_time}${c.end_time ? `–${c.end_time}` : ""}` : ""}` : "";
     const todayCls = classes.filter((c) => getDays(c).includes(todayKey)).sort((a, b) => String(a.start_time || "99:99").localeCompare(String(b.start_time || "99:99")));
     const onlineCls = classes.filter((c) => Number(c.is_online || 0) === 1);
-    const chipBar = `<div class="m-chip-bar" style="margin-bottom:8px">
-      <button type="button" class="m-chip ${sub === "overview" ? "active" : ""}" data-msch-sub="overview">Overview</button>
+    const chipBar = `<div class="m-chip-bar m-app-tabs" style="margin-bottom:8px">
+      <button type="button" class="m-chip ${sub === "overview" ? "active" : ""}" data-msch-sub="overview">🎓 Overview</button>
+      <button type="button" class="m-chip ${sub === "assignments" ? "active" : ""}" data-msch-sub="assignments">📝 Homework${assigns.filter((a) => a.status !== "completed").length ? ` (${assigns.filter((a) => a.status !== "completed").length})` : ""}</button>
       <button type="button" class="m-chip ${sub === "schedule" ? "active" : ""}" data-msch-sub="schedule">🗓 Schedule</button>
       <button type="button" class="m-chip ${sub === "classes" ? "active" : ""}" data-msch-sub="classes">📚 Classes (${classes.length})</button>
       <button type="button" class="m-chip ${sub === "grades" ? "active" : ""}" data-msch-sub="grades">📈 Grades</button>
-      <button type="button" class="m-chip ${sub === "study" ? "active" : ""}" data-msch-sub="study">⏱ Study</button>
       <button type="button" class="m-chip ${sub === "degree" ? "active" : ""}" data-msch-sub="degree">🎯 Degree</button>
-      <button type="button" class="m-chip ${sub === "assignments" ? "active" : ""}" data-msch-sub="assignments">📝 Homework</button>
+      <button type="button" class="m-chip ${sub === "study" ? "active" : ""}" data-msch-sub="study">⏱ Study</button>
       <button type="button" class="m-chip ${sub === "terms" ? "active" : ""}" data-msch-sub="terms">🎓 Terms (${sems.length})</button>
     </div>`;
     const classRow = (c) => {
@@ -26518,13 +26524,10 @@
         <div class="m-btn-row"><button type="button" class="m-btn primary sm" id="btn-msch-wizard">🚀 Setup Wizard</button><button type="button" class="m-btn sm" id="btn-msch-alerts">⚙ Alerts</button></div>
       </div>` : ""}
       <div class="m-card">
-        <div class="m-card-title"><span>🎓 Semester Tools</span></div>
-        <div class="m-btn-row" style="flex-wrap:wrap">
-          <button type="button" class="m-btn primary sm" id="btn-msch-wizard-top">🎓 Setup Wizard</button>
-          <button type="button" class="m-btn sm" id="btn-msch-syllabus">📄 Import Syllabus</button>
-          <button type="button" class="m-btn sm" id="btn-msch-alerts-top">🔔 Alerts</button>
-        </div>
+        <div class="m-card-title"><span>📝 Up Next</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" data-msch-sub="assignments">All →</button><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-msch-add-asg">+ Add</button></div>
+        ${assigns.filter((a) => a.status !== "completed").slice(0, 6).map((a) => `<label class="m-row" style="cursor:pointer"><input type="checkbox" class="m-row-check" data-asg-tog="${esc(a.id)}" /><div class="m-row-main"><div class="m-row-title">${esc(a.title || "Assignment")}</div><div class="m-row-sub">${esc(a.course || a.course_label || "")} • Due ${esc(a.due_date || "—")}</div></div></label>`).join("") || `<div class="m-muted" style="font-size:12px">All caught up!</div>`}
       </div>
+      ${todayCls.length ? `<div class="m-card"><div class="m-card-title"><span>📅 Today's Classes (${todayKey})</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" data-msch-sub="schedule">Schedule →</button></div>${todayCls.map(classRow).join("")}</div>` : ""}
       <div class="m-kpi-grid-3" style="margin-bottom:10px">
         <div class="m-kpi-mini"><span>Classes</span><strong>${classes.length}</strong></div>
         <div class="m-kpi-mini"><span>Open HW</span><strong>${assigns.filter((a) => a.status !== "completed").length}</strong></div>
@@ -26548,11 +26551,15 @@
         if (!ex.length) return "";
         return `<div class="m-card"><div class="m-card-title"><span>⏳ Upcoming Exams</span></div>${ex.map((x) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(x.title)}</div><div class="m-row-sub">${esc(x.course)} • ${esc(x.date)}${x.time ? " " + esc(x.time) : ""}</div></div><strong>${x.days === 0 ? "Today" : x.days === 1 ? "Tomorrow" : "in " + x.days + "d"}</strong></div>`).join("")}</div>`;
       })()}
-      ${todayCls.length ? `<div class="m-card"><div class="m-card-title"><span>📅 Today's Classes (${todayKey})</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" data-msch-sub="schedule">Schedule →</button></div>${todayCls.map(classRow).join("")}</div>` : ""}
       <div class="m-card">
-        <div class="m-card-title"><span>📝 Upcoming Homework</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-msch-add-asg">+ Add</button></div>
-        ${assigns.filter((a) => a.status !== "completed").slice(0, 6).map((a) => `<label class="m-row" style="cursor:pointer"><input type="checkbox" class="m-row-check" data-asg-tog="${esc(a.id)}" /><div class="m-row-main"><div class="m-row-title">${esc(a.title || "Assignment")}</div><div class="m-row-sub">${esc(a.course || a.course_label || "")} • Due ${esc(a.due_date || "—")}</div></div></label>`).join("") || `<div class="m-muted" style="font-size:12px">All caught up!</div>`}
-      </div>`;
+        <div class="m-card-title"><span>🎓 Semester Tools</span></div>
+        <div class="m-btn-row" style="flex-wrap:wrap">
+          <button type="button" class="m-btn primary sm" id="btn-msch-wizard-top">🎓 Setup Wizard</button>
+          <button type="button" class="m-btn sm" id="btn-msch-syllabus">📄 Import Syllabus</button>
+          <button type="button" class="m-btn sm" id="btn-msch-alerts-top">🔔 Alerts</button>
+        </div>
+      </div>
+    `;
   }
 
   /* ---- Home upkeep (long-interval home jobs) lives inside Routines; car maintenance lives in Vehicles ---- */
@@ -28009,7 +28016,7 @@
       if (target.closest("#btn-msch-wizard") || target.closest("#btn-msch-wizard-top")) { openMobileSemesterWizardSheet(); return; }
       if (target.closest("#btn-msch-add-crs")) { openMobileEditCourseSheet(null); return; }
       const schSubBtn = target.closest("[data-msch-sub]");
-      if (schSubBtn) { state.schoolSub = schSubBtn.dataset.mschSub || "overview"; render(); return; }
+      if (schSubBtn) { openSchoolSub(schSubBtn.dataset.mschSub || "overview"); render(); return; }
       if (target.closest("[data-mst-start]")) { const cs = document.getElementById("mst-course"), kd = document.getElementById("mst-kind"); window.LL_STUDY.timer.start(cs && cs.value ? Number(cs.value) : null, kd ? kd.value : "study"); render(); return; }
       if (target.closest("[data-mst-stop]")) { const r = window.LL_STUDY.timer.stop(); render(); if (r) openMobileStudySheet(null, r); return; }
       if (target.closest("[data-mst-add]")) { openMobileStudySheet(); return; }
@@ -29462,6 +29469,7 @@
     document.querySelectorAll("[data-m-tab]").forEach((b) => {
       b.onclick = () => {
         const nextTab = b.dataset.mTab;
+        if (b.dataset.mSchoolSub) openSchoolSub(b.dataset.mSchoolSub); // e.g. Homework shortcuts open School > Homework
         const go = () => {
           const isSame = state.tab === nextTab;
           if (!isSame && !["data", "analytics", "everything"].includes(state.tab)) {
@@ -30228,6 +30236,7 @@
         else if (tgt === "__vault") requireBioScope("vault", "Safe & Vault", () => openVaultSheet("password"));
         else if (tgt === "__import") openImportHubSheet();
         else if (tgt.startsWith("__tbl:")) { const t = tgt.slice(6); openTableInspectorSheet(t, t.replace(/_/g, " ")); }
+        else if (tgt.startsWith("__school:")) { openSchoolSub(tgt.slice(9)); state.activeDivision = ""; state.tab = "school"; render(); }
         else { state.activeDivision = ""; state.tab = tgt; render(); }
       };
     });
@@ -30682,7 +30691,7 @@
     } catch {}
   }
 
-  // ---- v10.21.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.21.4: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

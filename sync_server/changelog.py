@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.21.4",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.21.4 — School app + Homework fix (retire School & Life) + Mobile PWA v12.21.4",
+        "highlights": [
+            "Bundles Mobile PWA v12.21.4.",
+            "School is now one app with a sidebar tree: Overview, Homework, Schedule, Classes, Grades, Degree, Study & Labs, Costs & Aid",
+            "Fixed the Homework button sending you to the home screen when the Homework toggle was off: Homework is now a tab inside School and falls back to School Overview",
+            "New School Overview: Up Next deadlines with check-off, today's classes, grade snapshot, then costs; mobile School and the Divisions hub follow the same layout",
+            "Vehicles has its own sidebar group",
+        ],
+    },
+    {
         "version": "10.21.3",
         "date": "2026-12-28",
         "channel": "release",
