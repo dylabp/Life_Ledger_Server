@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.21.2",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.21.2 — One Transactions & Bills app + Mobile PWA v12.21.2",
+        "highlights": [
+            "Bundles Mobile PWA v12.21.2.",
+            "Transactions, Subscriptions & Bills and Smart Detectors are now one app: Transactions & Bills, with Transactions, Bills & Subscriptions, Import and Smart Detectors tabs under a shared cash-flow header",
+            "Old Subscriptions and Smart Detectors links, search results and saved start views redirect to the right tab; every import, auto-pay, detector and automation flow is unchanged",
+            "Mobile: the Money tab gets an Overview & Transactions / Bills & Subs switch; the Bills tab key still works as a shortcut",
+        ],
+    },
+    {
         "version": "10.21.1",
         "date": "2026-12-28",
         "channel": "release",

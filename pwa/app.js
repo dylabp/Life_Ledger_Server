@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.21.1";
+  const PWA_VERSION = "12.21.2";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -738,7 +738,7 @@
                 const [, ico, lbl] = lookup[k];
                 return `<label class="m-toggle-row">
                   <input type="checkbox" class="m-row-check" data-dis-tab-toggle="${esc(k)}" ${!dis.has(k) ? "checked" : ""} />
-                  <span>${ico} ${esc(lbl)}</span>
+                  <span>${ico} ${esc(lbl)}${k === "bills" ? " &amp; Subs (a segment of Money)" : ""}</span>
                 </label>`;
               }).join("")}
             </div>
@@ -986,6 +986,7 @@
     prevTab: "",
     moreSub: "",
     investSeg: "overview",
+    moneySeg: "money",
     txFilter: "all",
     txSearch: "",
     runTypeFilter: "",
@@ -11419,7 +11420,7 @@
       return mMap[state.moreSub] || "More";
     }
     const map = {
-      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Retirement", mail: "Mail", money: "Money", bills: "Bills", goals: "Goals",
+      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Retirement", mail: "Mail", money: "Money", bills: "Money & Bills", goals: "Goals",
       shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
       wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf", dg_courses: "DG Courses", dg_people: "DG People", dg_analytics: "DG Analytics", dg_settings: "DG Settings", dg_live: "Live Round",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
@@ -11911,7 +11912,27 @@
     `;
   }
 
+  // Money = Overview & Transactions plus, when the Bills tab is on, a "Bills & Subs" segment (the old Bills tab).
+  // The `bills` tab key stays as an alias so saved nav bars, presets, quick-add and search keep working.
   function renderMoneyTab() {
+    const billsOn = !isTabDisabled("bills");
+    const inBillsTab = state.tab === "bills";
+    const showSeg = billsOn || inBillsTab;
+    const seg = inBillsTab ? "bills" : (showSeg && state.moneySeg === "bills" ? "bills" : "money");
+    const segHtml = showSeg ? `<div class="m-seg" style="grid-template-columns:repeat(2,1fr);margin-bottom:10px">
+        <button type="button" class="${seg === "money" ? "active" : ""}" data-m-money-seg="money">Overview &amp; Transactions</button>
+        <button type="button" class="${seg === "bills" ? "active" : ""}" data-m-money-seg="bills">↻ Bills &amp; Subs</button>
+      </div>` : "";
+    if (seg === "bills") {
+      const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
+      const sdLink = sdOn ? `<div class="m-card"><div class="m-card-title"><span>🛰️ Smart Detectors</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" data-m-money-detectors="1">Open ›</button></div><div class="m-row-sub">Find recurring bills, duplicates and fee spikes in your transactions.</div></div>` : "";
+      return segHtml + renderBillsTab() + sdLink;
+    }
+    const hint = showSeg ? "" : `<div class="m-card"><div class="m-row-sub">↻ Want to track recurring bills &amp; subscriptions here too? <a href="#" data-m-money-bills-on="1">Turn on Bills &amp; Subs</a>. Your data is never touched.</div></div>`;
+    return segHtml + renderMoneyLedgerBody() + hint;
+  }
+
+  function renderMoneyLedgerBody() {
     const net = computeNetSummary();
     const fin = computeFinanceStats30d();
     const fCfg = getPresetCfg("finance");
@@ -25452,7 +25473,7 @@
         : t === "mydata" ? renderMyDataTab()
         : t === "analytics" ? renderAnalyticsTab()
         : t === "shopping" ? renderShoppingTab()
-        : t === "bills" ? renderBillsTab()
+        : t === "bills" ? renderMoneyTab()
         : t === "goals" ? renderGoalsTab()
         : t === "plans" ? (window.MobileFinancialPlans ? window.MobileFinancialPlans.renderTab({ ensureTable, tbl }) : `<div class="m-card"><div class="m-row-sub">Financial Plans unavailable.</div></div>`)
         : t === "tasks" ? renderTasksTab()
@@ -25497,7 +25518,7 @@
       enhanceChipBars();
       if (t === "hub") bindMobileHubEditEvents();
       if (t === "social") mountSocialPage(state.socialUid || null, state.socialTab || "feed", state.socialSub || "overview");
-      try { applyMobileListFilters(t); } catch (e) { console.warn("MobileFilter error:", e); }
+      try { applyMobileListFilters(t === "money" && state.moneySeg === "bills" && !isTabDisabled("bills") ? "bills" : t); } catch (e) { console.warn("MobileFilter error:", e); }
       if (fwPromptsOn && fwId && FW && !FW.isDone(fwId, getMobileSetting) && t !== "more" && t !== "today" && t !== "divisions" && t !== "everything" && t !== "data" && !_mFwAutoSeenThisSession.has(fwId)) {
         const sheetEl = document.querySelector("#m-modal-host .m-sheet");
         const sheetOpen = Boolean(sheetEl);
@@ -27233,6 +27254,18 @@
         openFocusLevelSheet();
         return;
       }
+      const moneySeg = inRoot("[data-m-money-seg]");
+      if (moneySeg) {
+        const sg = moneySeg.dataset.mMoneySeg === "bills" ? "bills" : "money";
+        state.moneySeg = sg;
+        if (state.tab === "bills" && sg !== "bills") state.tab = "money";
+        render();
+        return;
+      }
+      const moneyDet = inRoot("[data-m-money-detectors]");
+      if (moneyDet) { state.tab = "more"; state.moreSub = "features"; render(); return; }
+      const moneyBillsOn = inRoot("[data-m-money-bills-on]");
+      if (moneyBillsOn) { e.preventDefault(); openDisableTabsSheet(); return; }
       const investSeg = inRoot("[data-m-inv-seg]");
       if (investSeg) { state.investSeg = investSeg.dataset.mInvSeg || "overview"; render(); return; }
       const moreSub = inRoot("[data-more-sub]");
@@ -30557,7 +30590,7 @@
     } catch {}
   }
 
-  // ---- v10.21.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.21.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
