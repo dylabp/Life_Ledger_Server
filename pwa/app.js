@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.19.4";
+  const PWA_VERSION = "12.19.5";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -2442,7 +2442,7 @@
           disc_golf_discs: tbl("disc_golf_discs"),
           runs: tbl("runs"),
           running_shoes: tbl("running_shoes"),
-          workouts: getAllMobileWorkouts(),
+          workouts: getAllMobileWorkouts(), hidden_social: getMobileSetting("social_hidden_json", "{}"),
         }, mp);
         const prevRounds = Number((((mp.summary || {}).disc_golf) || {}).rounds_count || 0);
         const newRounds = Number((((summary || {}).disc_golf) || {}).rounds_count || 0);
@@ -5321,7 +5321,7 @@
       disc_golf_discs: tbl("disc_golf_discs"),
       runs: tbl("runs"),
       running_shoes: tbl("running_shoes"),
-      workouts: getAllMobileWorkouts(),
+      workouts: getAllMobileWorkouts(), hidden_social: getMobileSetting("social_hidden_json", "{}"),
     }, { share_disc_golf: true, share_dg_bag: true, share_dg_extras: true, share_dg_rounds: true, share_dg_courses: true, share_running: true, share_runs_detail: true, share_running_shoes: true, share_prs: true, share_wellness: true });
     // Auto-refresh stale server profile if partial rounds were previously uploaded or best/avg shifted
     if (enabled && myProf.is_public && myProf.share_disc_golf && myProf.share_auto_publish !== false && tbl("disc_golf_rounds").length > 0) {
@@ -5734,7 +5734,7 @@
           disc_golf_discs: tbl("disc_golf_discs"),
           runs: tbl("runs"),
           running_shoes: tbl("running_shoes"),
-          workouts: getAllMobileWorkouts(),
+          workouts: getAllMobileWorkouts(), hidden_social: getMobileSetting("social_hidden_json", "{}"),
         }, opts) : {};
         try {
           await api("/sync/v1/community/profile", { method: "PUT", body: JSON.stringify({ ...opts, summary }) });
@@ -8099,6 +8099,7 @@
         </div>
         <div class="m-field"><label>Effort (how hard it felt)</label>${window.LL_EFFORT ? window.LL_EFFORT.sliderHtml({ value: 5, id: "mwk-effort" }) : `<select class="m-select" name="intensity"><option>light</option><option selected>moderate</option><option>high</option></select>`}</div>
         <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" placeholder="Sets, reps, how it felt"></textarea></div>
+        ${_mHideSocialRow(false, "workout", "mwk-hide-social")}
         <div class="m-btn-row">
           <button type="button" class="m-btn" id="mwk-cancel">Cancel</button>
           <button type="submit" class="m-btn primary">Save Workout</button>
@@ -8111,7 +8112,9 @@
       e.preventDefault();
       const f = e.target;
       const arr = ensureTable("wellness_workouts");
-      arr.push({ id: nextId(arr), date: f.date.value || todayISO(), title: f.title.value.trim(), workout_type: f.workout_type.value, duration_mins: Number(f.duration_mins.value) || 0, intensity: f.intensity.value, effort: f.effort ? Number(f.effort.value) || null : null, notes: f.notes.value.trim() });
+      const wkId = nextId(arr);
+      _mSetSocHidden("wo", wkId, Boolean(f.hide_social && f.hide_social.checked));
+      arr.push({ id: wkId, date: f.date.value || todayISO(), title: f.title.value.trim(), workout_type: f.workout_type.value, duration_mins: Number(f.duration_mins.value) || 0, intensity: f.intensity.value, effort: f.effort ? Number(f.effort.value) || null : null, notes: f.notes.value.trim() });
       closeSheet();
       await commitLocalEdit("Workout logged 💪");
     };
@@ -8219,7 +8222,7 @@
       } catch { selectedMates = []; }
     }
     const initDurStr = existing ? fmtDur(fmtRunSecs(existing)) : "";
-    const draft = existing ? { ...existing, duration_input: initDurStr } : { title: "Easy Run", date: todayISO(), run_type: "easy", surface: "road", distance_mi: "", duration_input: "" };
+    const draft = existing ? { ...existing, duration_input: initDurStr, hide_social: _mSocHidden("run", existing.id) } : { title: "Easy Run", date: todayISO(), run_type: "easy", surface: "road", distance_mi: "", duration_input: "" };
 
     const renderRunForm = () => {
       openSheet(`
@@ -8278,6 +8281,7 @@
             </div>
           ` : ""}
           <div class="m-field"><label>Notes</label><textarea class="m-textarea" name="notes" placeholder="How legs felt, splits…">${esc(draft.notes || "")}</textarea></div>
+          ${_mHideSocialRow(draft.hide_social, "run", "mrun-hide-social")}
           <div class="m-btn-row">
             ${existing ? `<button type="button" class="m-btn danger" id="mrun-del">Delete</button>` : `<button type="button" class="m-btn" id="mrun-cancel">Cancel</button>`}
             <button type="submit" class="m-btn primary">${existing ? "Save Changes" : "Save Run"}</button>
@@ -8288,6 +8292,7 @@
       const saveDraft = () => {
         draft.title = form.title.value; draft.distance_mi = form.distance_mi.value; draft.duration_input = form.duration_input.value;
         draft.date = form.date.value; draft.run_type = form.run_type.value; draft.notes = form.notes.value;
+        if (form.hide_social) draft.hide_social = form.hide_social.checked;
         if (form.shoe_id) draft.shoe_id = form.shoe_id.value;
         if (form.surface) draft.surface = form.surface.value;
         if (form.start_time) draft.start_time = form.start_time.value;
@@ -8358,12 +8363,16 @@
           notes: (draft.notes || "").trim(),
         };
         const arr = ensureTable("runs");
+        let savedRunId;
         if (existing) {
+          savedRunId = existing.id;
           const hit = arr.find((x) => String(x.id) === String(existing.id));
           if (hit) Object.assign(hit, rec);
         } else {
-          arr.push({ id: nextId(arr), ...rec });
+          savedRunId = nextId(arr);
+          arr.push({ id: savedRunId, ...rec });
         }
+        _mSetSocHidden("run", savedRunId, Boolean(draft.hide_social));
         closeSheet();
         await commitLocalEdit(`${existing ? "Run updated" : "Run saved"} (${dist.toFixed(2)} mi • ${fmtPace(secs, dist)}) 🏃`);
       };
@@ -8853,6 +8862,7 @@
       weather: existing ? (existing.weather || "") : "",
       wind: existing ? (existing.wind || "") : "",
       notes: existing ? (existing.notes || "") : "",
+      hide_social: Boolean(existing && _mSocHidden("dg", existing.id)),
     };
 
     const resizeAllHoles = (nextCount) => {
@@ -8969,6 +8979,7 @@
             <input type="checkbox" id="mdg-exclude" ${existing && Number(existing.exclude_from_stats || 0) ? "checked" : ""} />
             <span>🚫 Don't count in stats (bad or skewed import)</span>
           </label>
+          ${_mHideSocialRow(meta.hide_social, "round", "mdg-hide-social")}
           ${existing ? (() => {
             const Comm = window.LifeLedgerCommunity;
             const others = players.filter((p) => !p.is_me);
@@ -9039,6 +9050,7 @@
         const li = document.getElementById("mdg-layout"); if (li) meta.layout = li.value;
         const wi = document.getElementById("mdg-weather"); if (wi) meta.weather = wi.value;
         const ni = document.getElementById("mdg-notes"); if (ni) meta.notes = ni.value;
+        const hi = document.getElementById("mdg-hide-social"); if (hi) meta.hide_social = hi.checked;
       };
       document.getElementById("mdg-m-basic").onclick = () => { syncMeta(); formMode = "basic"; renderDgForm(); };
       document.getElementById("mdg-m-adv").onclick = () => { syncMeta(); formMode = "advanced"; renderDgForm(); };
@@ -9253,6 +9265,7 @@
           });
         });
         const diff = byHole ? meSt.diff : (meTot - parTot);
+        _mSetSocHidden("dg", rid, Boolean((document.getElementById("mdg-hide-social") || {}).checked));
         closeSheet();
         await commitLocalEdit(`Round saved: ${meTot} (${diff === 0 ? "E" : diff > 0 ? "+" + diff : diff}${isPartialRound ? ` • Partial ${meSt.played}/${holeCount}H` : ""}) • ${players.length} player(s) 🥏`);
         mobileAutoShareRound(rid);
@@ -16395,10 +16408,28 @@
     };
   }
 
+  // ── "Hide from Social" (per round / run / workout): synced setting social_hidden_json. The public summary drops hidden
+  // records and a hidden round is not sent to friends. The record itself is never deleted. ──
+  function _mSocHidden(kind, id) {
+    const C = window.LifeLedgerCommunity;
+    return Boolean(C && C.isHidden && C.isHidden(getMobileSetting("social_hidden_json", "{}"), kind, id));
+  }
+  function _mSetSocHidden(kind, id, on) {
+    const C = window.LifeLedgerCommunity;
+    if (!C || !C.setHidden || id == null || id === "") return;
+    if (_mSocHidden(kind, id) === Boolean(on)) return;
+    setMobileSetting("social_hidden_json", C.setHidden(getMobileSetting("social_hidden_json", "{}"), kind, id, on));
+  }
+  const _mHideSocialRow = (checked, what, id) => `<label class="m-toggle-row">
+            <input type="checkbox" id="${id}" name="hide_social" ${checked ? "checked" : ""} />
+            <span>🙈 Hide this ${what} from Social <small style="opacity:.7">(stays on your device only)</small></span>
+          </label>`;
+
   // ── Auto-share a saved round with the friends on it (opt-out via social_auto_send_rounds) ──
   async function mobileAutoShareRound(rid) {
     try {
       if (!isDgOptOn("social_auto_send_rounds")) return;
+      if (_mSocHidden("dg", rid)) return;
       const Comm = window.LifeLedgerCommunity;
       if (!Comm || !Comm.autoShareRound || !(state.auth && state.auth.token) || !state.snapshot) return;
       const r = tbl("disc_golf_rounds").find((x) => String(x.id) === String(rid));
@@ -17430,7 +17461,7 @@
           return `${mHdr}<div class="m-row" style="flex-direction:column;align-items:stretch;gap:4px${Number(r.exclude_from_stats || 0) ? ";opacity:0.62" : ""}">
             <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" data-dg-edit-round="${r.id}">
               <div class="m-row-main">
-                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}${_dgIsRoundScramble(r, scs) ? ` <span class="m-pill blue" style="font-size:9px">${_dgFmtLabel(r.round_format)}</span>` : ""}${isPartR ? ` <span class="m-pill amber" style="font-size:9px">⚠ Partial${playedHoles ? ` ${playedHoles}/${totalHolesR}H` : ""}</span>` : ""}${Number(r.exclude_from_stats || 0) ? ` <span class="m-pill amber" style="font-size:9px">🚫 Excluded</span>` : ""}${_dgCountMissingTeeShots(r) ? ` <span class="m-pill amber" style="font-size:9px">⚠ ${_dgCountMissingTeeShots(r)} no tee dist</span>` : ""}</div>
+                <div class="m-row-title">${esc(r.course_name || r.course || "Course")}${_dgIsRoundScramble(r, scs) ? ` <span class="m-pill blue" style="font-size:9px">${_dgFmtLabel(r.round_format)}</span>` : ""}${isPartR ? ` <span class="m-pill amber" style="font-size:9px">⚠ Partial${playedHoles ? ` ${playedHoles}/${totalHolesR}H` : ""}</span>` : ""}${Number(r.exclude_from_stats || 0) ? ` <span class="m-pill amber" style="font-size:9px">🚫 Excluded</span>` : ""}${_mSocHidden("dg", r.id) ? ` <span class="m-pill" style="font-size:9px">🙈 Hidden from Social</span>` : ""}${_dgCountMissingTeeShots(r) ? ` <span class="m-pill amber" style="font-size:9px">⚠ ${_dgCountMissingTeeShots(r)} no tee dist</span>` : ""}</div>
                 <div class="m-row-sub">${esc(r.date || "")} • ${totalHolesR}h${r.layout ? ` • ${esc(r.layout)}` : ""}${!meHit && shown ? ` • ${esc(shown.player_name)}` : ""}${scs.length > 1 ? ` • ${scs.length} ${_dgIsRoundScramble(r, scs) ? "teams" : "players"}` : ""}</div>
               </div>
               <strong class="m-num ${isPartR ? "" : (d <= 0 ? "m-pos" : "m-neg")}">${isPartR ? `${sc} (${playedHoles ? `${playedHoles}/${totalHolesR}H` : "Partial"})` : `${sc} (${fmtPar(d)})`}</strong>
@@ -29754,7 +29785,7 @@
     } catch {}
   }
 
-  // ---- v10.19.4: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.19.5: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

@@ -922,8 +922,42 @@
     };
   }
 
+  // ── "Hide from Social": per-record opt-out, stored in the synced setting social_hidden_json ──────────
+  // Shape: {"dg":[roundIds],"run":[runIds],"wo":[workoutIds]}. Hidden records are removed before the public
+  // summary is built, so they never reach the feed, the profile counts or the stats friends see.
+  function hiddenParse(v) {
+    let o = v;
+    if (typeof v === "string") { try { o = JSON.parse(v || "{}"); } catch (_) { o = {}; } }
+    if (!o || typeof o !== "object") o = {};
+    const arr = (k) => (Array.isArray(o[k]) ? o[k].map((x) => String(x)) : []);
+    return { dg: arr("dg"), run: arr("run"), wo: arr("wo") };
+  }
+  function isHidden(h, kind, id) {
+    if (id == null || id === "") return false;
+    return hiddenParse(h)[kind].indexOf(String(id)) >= 0;
+  }
+  /** Returns the JSON string with `id` added to / removed from `kind`. */
+  function setHidden(h, kind, id, on) {
+    const o = hiddenParse(h);
+    const sid = String(id);
+    o[kind] = o[kind].filter((x) => x !== sid);
+    if (on) o[kind].push(sid);
+    return JSON.stringify(o);
+  }
+  function hiddenFilter(records, h) {
+    const hid = hiddenParse(h);
+    const out = { ...records };
+    const gone = new Set(hid.dg);
+    const keep = (kind, list) => (Array.isArray(list) && hid[kind].length ? list.filter((x) => !(x && hid[kind].indexOf(String(x.id)) >= 0)) : list);
+    out.disc_golf_rounds = keep("dg", records.disc_golf_rounds);
+    if (gone.size && Array.isArray(records.disc_golf_scores)) out.disc_golf_scores = records.disc_golf_scores.filter((sc) => !(sc && gone.has(String(sc.round_id))));
+    out.runs = keep("run", records.runs);
+    out.workouts = keep("wo", records.workouts);
+    return out;
+  }
+
   function buildPublicSummary(records, opts) {
-    const r = records || {};
+    const r = records && records.hidden_social ? hiddenFilter(records, records.hidden_social) : (records || {});
     const o = opts || {};
     const out = {};
     if (o.share_disc_golf || o.share_dg_bag) {
@@ -2113,6 +2147,7 @@
     courseSync,
     getLinks,
     autoShareRound,
+    hiddenParse, isHidden, setHidden,
     autoShareSummary,
     shareRoundToMember,
     kudosText,
