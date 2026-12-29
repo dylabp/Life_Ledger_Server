@@ -7,7 +7,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="LifeLedger Server"
 BIN_NAME="LifeLedgerServer"
 BUNDLE_ID="com.lifeledger.server"
-ELECTRON_VER="${ELECTRON_VER:-v34.3.0}"
+ELECTRON_VER="${ELECTRON_VER:-v44.13.3}"
 MAC_ARCH="${MAC_ARCH:-$(uname -m)}"
 if [[ "$MAC_ARCH" == "x86_64" ]]; then MAC_ARCH="x64"; fi
 VER="$(python3 -c 'import re, pathlib; m = re.search(r"^SERVER_VERSION\s*=\s*\"([^\"]+)\"", pathlib.Path("'"$ROOT_DIR"'/sync_server/db.py").read_text(), re.M); print(m.group(1) if m else "6.0.0")')"

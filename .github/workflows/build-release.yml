@@ -1,163 +1,267 @@
-name: Build Sync Server Releases
+name: Build & Release
+
+# Every push to master builds everything and publishes a GitHub Release (v<SERVER_VERSION>), once per version.
+# Pushes to Beta / ALPHA build the same files as downloadable workflow artifacts (no release, no Docker push).
+#
+# Release files: portable zip, Linux tar.gz, Windows Setup.exe (also repairs an existing install), Windows zip,
+# AppImage (Ubuntu / Arch / CachyOS), .deb, Arch .pkg.tar.zst, macOS .dmg + .zip, Docker image on GHCR.
+# Re-run a failed publish: Actions -> Build & Release -> Run workflow on master, tick "republish".
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: [master, Beta, ALPHA]
   workflow_dispatch:
+    inputs:
+      republish:
+        description: "Publish even if release v<version> already exists (replaces its files)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
   packages: write
 
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FORCE_COLOR: "0"
+  # Keep in step with the desktop app repo (backend/desktop_shell.py ELECTRON_VERSION).
+  ELECTRON_VERSION: "44.13.3"
+
 jobs:
-  build-packages:
+  meta:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.ver.outputs.version }}
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - name: Work out version and whether to publish
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPUBLISH: ${{ inputs.republish }}
+        run: |
+          VER=$(python3 -c 'import re,pathlib; print(re.search(r"^SERVER_VERSION\s*=\s*\"([^\"]+)\"", pathlib.Path("sync_server/db.py").read_text(), re.M).group(1))')
+          PUBLISH=false
+          if [ "${GITHUB_REF_NAME}" = "master" ]; then
+            if [ "${REPUBLISH:-false}" = "true" ] || ! gh release view "v${VER}" >/dev/null 2>&1; then PUBLISH=true; fi
+          fi
+          {
+            echo "version=$VER"
+            echo "publish=$PUBLISH"
+          } >> "$GITHUB_OUTPUT"
+          echo "### LifeLedger Sync Server v$VER on \`$GITHUB_REF_NAME\` (Electron $ELECTRON_VERSION): publish = $PUBLISH" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+  # ------------------------------------------------------------------ portable zip + Linux tarball
+  packages:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-
-      - name: Determine version
-        id: ver
-        shell: bash
+      - name: Syntax checks
         run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            VER="${GITHUB_REF_NAME#v}"
-          else
-            VER=$(python3 -c 'import re, pathlib; m = re.search(r"SERVER_VERSION\s*=\s*\"([^\"]+)\"", pathlib.Path("sync_server/db.py").read_text()); print(m.group(1) if m else "5.7.0")')
-          fi
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "Building LifeLedger Sync Server packages for v$VER"
-
-      - name: Build Portable, Linux & Windows bundles
-        shell: bash
+          python3 -m py_compile sync_server/*.py
+          node --check electron/main.js
+      - name: Build portable zip and Linux tarball
         run: |
           mkdir -p dist
           python3 package_clean.py
           cp lifeledger-server-portable.zip dist/lifeledger-server-portable.zip
-          cp lifeledger-server-portable.zip dist/lifeledger-server-windows.zip
           STAGE=$(mktemp -d)
-          python3 -c 'import zipfile, sys; zipfile.ZipFile("lifeledger-server-portable.zip").extractall(sys.argv[1])' "$STAGE"
-          chmod +x "$STAGE/lifeledger-sync-server/run-server.sh" "$STAGE/lifeledger-sync-server/setup-admin.sh" "$STAGE/lifeledger-sync-server/package_clean.py"
+          python3 -I -c 'import zipfile, sys; zipfile.ZipFile("lifeledger-server-portable.zip").extractall(sys.argv[1])' "$STAGE"
+          chmod +x "$STAGE"/lifeledger-sync-server/*.sh "$STAGE"/lifeledger-sync-server/scripts/*.sh "$STAGE"/lifeledger-sync-server/package_clean.py
           tar -czf dist/lifeledger-server-linux.tar.gz -C "$STAGE" lifeledger-sync-server
-          rm -rf "$STAGE"
-          ls -lh dist/
-
-      - name: Upload package artifacts
-        uses: actions/upload-artifact@v4
+          ls -lh dist
+      - name: Smoke test (unzip, start the server on a scratch data folder, ask /health)
+        run: |
+          set -e
+          WORK=$(mktemp -d)
+          python3 -I -c 'import zipfile,sys; zipfile.ZipFile("lifeledger-server-portable.zip").extractall(sys.argv[1])' "$WORK"
+          cd "$WORK/lifeledger-sync-server"
+          test -f run-server.sh && test -f run-server.bat && test -f scripts/setup-admin.sh && test -f pwa/index.html || { echo "expected files missing"; exit 1; }
+          SYNC_SERVER_DATA_DIR="$WORK/data" python3 -m sync_server.app --port 8798 > "$WORK/server.log" 2>&1 &
+          SRV=$!
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8798/sync/v1/health >/dev/null; then echo "server is up"; kill $SRV; exit 0; fi
+            sleep 1
+          done
+          cat "$WORK/server.log"; kill $SRV || true; exit 1
+      - uses: actions/upload-artifact@v7
         with:
           name: server-packages
           path: dist/*
+          if-no-files-found: error
 
-  build-linux-installers:
+  # ------------------------------------------------------------------ Linux: AppImage (Ubuntu + Arch/CachyOS), .deb, .pkg.tar.zst
+  linux:
+    needs: meta
     runs-on: ubuntu-22.04
-    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Install Linux packaging deps & download Electron runtime
+      - name: Install packaging tools and the Electron runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y fuse libfuse2 squashfs-tools curl unzip zstd dpkg-dev
-          ELECTRON_VER="v34.3.0"
-          curl -fSL -o /tmp/electron.zip "https://github.com/electron/electron/releases/download/${ELECTRON_VER}/electron-${ELECTRON_VER}-linux-x64.zip"
-          mkdir -p /tmp/electron-dist
-          unzip -q /tmp/electron.zip -d /tmp/electron-dist
-          curl -fSL -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          sudo apt-get install -y libfuse2 squashfs-tools zstd dpkg-dev
+          cd /tmp
+          Z="electron-v${ELECTRON_VERSION}-linux-x64.zip"
+          curl -fSL -o "$Z" "https://github.com/electron/electron/releases/download/v${ELECTRON_VERSION}/${Z}"
+          curl -fSL -o SHASUMS256.txt "https://github.com/electron/electron/releases/download/v${ELECTRON_VERSION}/SHASUMS256.txt"
+          grep -F "$Z" SHASUMS256.txt | sha256sum -c -
+          mkdir -p /tmp/electron-dist && unzip -q "$Z" -d /tmp/electron-dist
+          curl -fSL -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
           chmod +x /tmp/appimagetool
-      - name: Build AppImage, .deb & Arch/CachyOS package
+      - name: Build AppImage, .deb and Arch package
         run: |
-          chmod +x installers/build_appimage.sh installers/build_deb.sh installers/build_arch_pkg.sh
-          ELECTRON_DIST_DIR=/tmp/electron-dist APPIMAGETOOL=/tmp/appimagetool APPIMAGE_EXTRACT_AND_RUN=1 OUT_APPIMAGE="$PWD/dist/LifeLedger-Server-Ubuntu-x86_64.AppImage" ./installers/build_appimage.sh
-          cp dist/LifeLedger-Server-Ubuntu-x86_64.AppImage dist/LifeLedger-Server-CachyOS-Arch-x86_64.AppImage
+          chmod +x installers/*.sh
+          mkdir -p dist
+          ELECTRON_DIST_DIR=/tmp/electron-dist APPIMAGETOOL=/tmp/appimagetool APPIMAGE_EXTRACT_AND_RUN=1 \
+            OUT_APPIMAGE="$PWD/dist/LifeLedger-Server-x86_64.AppImage" ./installers/build_appimage.sh
           ./installers/build_deb.sh
           ./installers/build_arch_pkg.sh
-      - uses: actions/upload-artifact@v4
+          ls -lh dist
+      - uses: actions/upload-artifact@v7
         with:
           name: server-linux-installers
           path: |
-            dist/LifeLedger-Server-Ubuntu-x86_64.AppImage
+            dist/LifeLedger-Server-x86_64.AppImage
             dist/LifeLedger-Server-Ubuntu-amd64.deb
-            dist/LifeLedger-Server-CachyOS-Arch-x86_64.AppImage
             dist/LifeLedger-Server-CachyOS-Arch-x86_64.pkg.tar.zst
+          if-no-files-found: error
 
-  build-windows-installer:
+  # ------------------------------------------------------------------ Windows: Setup.exe (install + repair) and zip
+  windows:
+    needs: meta
     runs-on: windows-latest
-    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - name: Install NSIS
-        run: choco install nsis -y
-      - name: Download Electron Windows runtime
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Download and verify the Electron runtime
         shell: pwsh
         run: |
-          $ver = "v34.3.0"
-          $zip = "$env:TEMP\electron-win.zip"
-          Invoke-WebRequest -Uri "https://github.com/electron/electron/releases/download/$ver/electron-$ver-win32-x64.zip" -OutFile $zip
-          New-Item -ItemType Directory -Force -Path electron-runtime | Out-Null
-          Expand-Archive -Path $zip -DestinationPath electron-runtime -Force
+          $z = "electron-v$env:ELECTRON_VERSION-win32-x64.zip"
+          $base = "https://github.com/electron/electron/releases/download/v$env:ELECTRON_VERSION"
+          Invoke-WebRequest -Uri "$base/$z" -OutFile $z
+          Invoke-WebRequest -Uri "$base/SHASUMS256.txt" -OutFile SHASUMS256.txt
+          $want = ((Get-Content SHASUMS256.txt | Where-Object { $_ -match [regex]::Escape($z) + '$' }) -split '\s+')[0].ToLower()
+          $got = (Get-FileHash $z -Algorithm SHA256).Hash.ToLower()
+          if ($want -ne $got) { throw "Electron checksum mismatch ($got vs $want)" }
+          Expand-Archive -Path $z -DestinationPath electron-runtime -Force
+      - name: Make it LifeLedger-Server.exe (the program Windows pins)
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          python installers/prepare_electron_runtime.py electron-runtime --version $env:VERSION
+          Invoke-WebRequest -Uri "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe" -OutFile rcedit.exe
+          .\rcedit.exe electron-runtime\LifeLedger-Server.exe `
+            --set-icon electron\icon.ico `
+            --set-version-string ProductName "LifeLedger Server" `
+            --set-version-string FileDescription "LifeLedger Server" `
+            --set-version-string InternalName "LifeLedger-Server" `
+            --set-version-string OriginalFilename "LifeLedger-Server.exe" `
+            --set-version-string CompanyName "LifeLedger" `
+            --set-file-version $env:VERSION --set-product-version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { throw "rcedit failed" }
       - name: Build LifeLedger-Server-Setup.exe
         shell: pwsh
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
         run: |
+          choco install nsis -y --no-progress
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $ref = "${{ github.ref_name }}"
-          if ($ref -match "^v(.+)$") {
-            $ver = $Matches[1]
-          } else {
-            $line = Select-String -Path "sync_server\db.py" -Pattern '^SERVER_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
-            $ver = if ($line) { $line.Matches[0].Groups[1].Value } else { "5.7.0" }
-          }
           $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
           if (-not $makensis) { $makensis = "C:\Program Files (x86)\NSIS\makensis.exe" }
-          & $makensis "/DAPP_VERSION=$ver" "/DHAS_ELECTRON_RUNTIME=1" "installers\LifeLedger-Server.nsi"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
+          & $makensis "/DAPP_VERSION=$env:VERSION" "/DHAS_ELECTRON_RUNTIME=1" "installers\LifeLedger-Server.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+      - name: Test the installer (install, repair, uninstall; data must survive)
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP "lls_install"
+          $p = Start-Process -FilePath dist\LifeLedger-Server-Setup.exe -ArgumentList "/S", "/D=$d" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "install exit code $($p.ExitCode)" }
+          Start-Sleep -Seconds 5
+          foreach ($f in "electron-runtime\LifeLedger-Server.exe", "electron-runtime\resources\app\index.js", "electron\main.js", "scripts\setup-admin.bat", "run-server.bat", "sync_server\app.py", "pwa\index.html") {
+            if (-not (Test-Path (Join-Path $d $f))) { throw "missing after install: $f" }
+          }
+          if (Test-Path (Join-Path $d "electron-runtime\electron.exe")) { throw "electron.exe should have been renamed" }
+          $lnk = Join-Path ([Environment]::GetFolderPath("Programs")) "LifeLedger Server\LifeLedger Server.lnk"
+          if (-not (Test-Path $lnk)) { throw "Start Menu shortcut missing" }
+          $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+          if (-not $sc.TargetPath.ToLower().EndsWith("lifeledger-server.exe")) { throw "shortcut targets $($sc.TargetPath)" }
+          if ($sc.Arguments -ne "") { throw "shortcut has arguments: $($sc.Arguments)" }
+          # The loader inside LifeLedger-Server.exe must actually start electron/main.js (it logs when it repairs shortcuts).
+          $logdir = Join-Path $env:RUNNER_TEMP "lls_shimtest"
+          New-Item -ItemType Directory -Force -Path $logdir | Out-Null
+          $env:SYNC_SERVER_DATA_DIR = $logdir
+          $p = Start-Process -FilePath (Join-Path $d "electron-runtime\LifeLedger-Server.exe") -ArgumentList "--repair-shortcuts" -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "LifeLedger-Server.exe --repair-shortcuts did not finish within 90 seconds" }
+          Remove-Item Env:SYNC_SERVER_DATA_DIR
+          $log = Join-Path $logdir "server-desktop.log"
+          if (-not (Test-Path $log) -or -not (Select-String -Path $log -Pattern "repair-shortcuts" -Quiet)) { throw "LifeLedger-Server.exe did not run electron/main.js (no repair-shortcuts line in the log)" }
+          New-Item -ItemType Directory -Force -Path (Join-Path $d "data") | Out-Null
+          Set-Content -Path (Join-Path $d "data\keep-me.txt") -Value "my data"
+          Set-Content -Path (Join-Path $d ".env") -Value "SYNC_PORT=8750"
+          $p = Start-Process -FilePath dist\LifeLedger-Server-Setup.exe -ArgumentList "/S", "/REPAIR" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "repair exit code $($p.ExitCode)" }
+          Start-Sleep -Seconds 3
+          if (-not (Test-Path (Join-Path $d "data\keep-me.txt"))) { throw "repair removed user data" }
+          if (-not (Test-Path (Join-Path $d ".env"))) { throw "repair removed .env" }
+          $p = Start-Process -FilePath (Join-Path $d "Uninstall.exe") -ArgumentList "/S", "_?=$d" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstall exit code $($p.ExitCode)" }
+          if (-not (Test-Path (Join-Path $d "data\keep-me.txt"))) { throw "uninstall removed user data" }
+          Write-Host "Installer OK: install, repair and uninstall all worked and data survived."
+      - name: Build Windows zip (with the runtime inside)
+        shell: pwsh
+        run: python package_clean.py --runtime electron-runtime --out lifeledger-server-windows.zip
+      - uses: actions/upload-artifact@v7
         with:
           name: server-windows-installer
-          path: dist/LifeLedger-Server-Setup.exe
+          path: |
+            dist/LifeLedger-Server-Setup.exe
+            lifeledger-server-windows.zip
+          if-no-files-found: error
 
-  build-docker:
+  # ------------------------------------------------------------------ Docker image (pushed only when publishing)
+  docker:
+    needs: meta
     runs-on: ubuntu-latest
     continue-on-error: true
-    needs: build-packages
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        if: ${{ needs.meta.outputs.publish == 'true' }}
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Lowercase image name
+      - name: Image name
         id: img
-        shell: bash
-        run: |
-          REPO_LC=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          echo "image=ghcr.io/$REPO_LC" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6
+        run: echo "image=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+      - name: Build (and push when publishing)
+        uses: docker/build-push-action@v7
         with:
           context: .
-          push: true
+          push: ${{ needs.meta.outputs.publish == 'true' }}
           tags: |
             ${{ steps.img.outputs.image }}:latest
-            ${{ steps.img.outputs.image }}:v${{ needs.build-packages.outputs.version }}
+            ${{ steps.img.outputs.image }}:v${{ needs.meta.outputs.version }}
 
-  # Optional native macOS installers (Apple Silicon arm64 & Intel x64)
-  build-macos-installers:
+  # ------------------------------------------------------------------ macOS (best effort, never blocks a release)
+  macos:
+    needs: meta
     strategy:
       fail-fast: false
       matrix:
@@ -169,49 +273,63 @@ jobs:
     runs-on: ${{ matrix.os }}
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Build macOS .dmg & .zip (${{ matrix.arch }})
+      - name: Build macOS .dmg and .zip (${{ matrix.arch }})
         run: |
           chmod +x installers/build_macos_dmg.sh
-          MAC_ARCH="${{ matrix.arch }}" ./installers/build_macos_dmg.sh
-      - uses: actions/upload-artifact@v4
+          ELECTRON_VER="v${ELECTRON_VERSION}" MAC_ARCH="${{ matrix.arch }}" ./installers/build_macos_dmg.sh
+      - uses: actions/upload-artifact@v7
         with:
           name: server-macos-installers-${{ matrix.arch }}
           path: |
             dist/LifeLedger-Server-macOS-${{ matrix.arch }}.dmg
             dist/LifeLedger-Server-macOS-${{ matrix.arch }}.zip
+          if-no-files-found: warn
 
-  publish-release:
+  # ------------------------------------------------------------------ publish (master only, once per version)
+  publish:
+    needs: [meta, packages, linux, windows, macos]
+    if: ${{ always() && needs.meta.outputs.publish == 'true' && needs.packages.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
-    needs: [build-packages, build-linux-installers, build-windows-installer, build-macos-installers]
-    if: always() && needs.build-packages.result == 'success'
     steps:
-      - name: Download package artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
-          pattern: server-*
           path: release-assets
           merge-multiple: true
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Prepare files and release notes
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          cd release-assets
+          # Same AppImage under the older per-distro names so existing links keep working.
+          cp LifeLedger-Server-x86_64.AppImage LifeLedger-Server-Ubuntu-x86_64.AppImage
+          cp LifeLedger-Server-x86_64.AppImage LifeLedger-Server-CachyOS-Arch-x86_64.AppImage
+          ls -lh
+          cd ..
+          OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          python3 -I installers/release_notes.py sync_server/changelog.py SERVER_CHANGELOG "$VERSION" server | sed "s#<owner>#${OWNER}#g" > release-notes.md
+      - uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ needs.build-packages.outputs.version }}
-          name: LifeLedger Sync Server v${{ needs.build-packages.outputs.version }}
-          generate_release_notes: true
+          tag_name: v${{ needs.meta.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: LifeLedger Sync Server v${{ needs.meta.outputs.version }}
+          body_path: release-notes.md
+          make_latest: true
           fail_on_unmatched_files: false
           files: |
+            release-assets/LifeLedger-Server-Setup.exe
+            release-assets/lifeledger-server-windows.zip
             release-assets/lifeledger-server-portable.zip
             release-assets/lifeledger-server-linux.tar.gz
-            release-assets/lifeledger-server-windows.zip
+            release-assets/LifeLedger-Server-x86_64.AppImage
             release-assets/LifeLedger-Server-Ubuntu-x86_64.AppImage
-            release-assets/LifeLedger-Server-Ubuntu-amd64.deb
             release-assets/LifeLedger-Server-CachyOS-Arch-x86_64.AppImage
+            release-assets/LifeLedger-Server-Ubuntu-amd64.deb
             release-assets/LifeLedger-Server-CachyOS-Arch-x86_64.pkg.tar.zst
-            release-assets/LifeLedger-Server-Setup.exe
             release-assets/LifeLedger-Server-macOS-arm64.dmg
             release-assets/LifeLedger-Server-macOS-arm64.zip
             release-assets/LifeLedger-Server-macOS-x64.dmg

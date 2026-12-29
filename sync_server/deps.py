@@ -204,7 +204,7 @@ def _install_pip() -> dict[str, Any]:
             ok2, ver2 = _check_pip()
             if ok2:
                 return {"ok": True, "target": "pip", "message": f"pip {ver2} installed!"}
-        return {"ok": False, "target": "pip", "message": _short_err(res, "Could not install pip automatically. Run './install-server.sh' or install python3-pip.")}
+        return {"ok": False, "target": "pip", "message": _short_err(res, "Could not install pip automatically. Run 'scripts/install-server.sh' or install python3-pip.")}
     except Exception as exc:
         return {"ok": False, "target": "pip", "message": f"pip install failed: {exc}"}
 
@@ -216,7 +216,7 @@ def _install_git() -> dict[str, Any]:
     pm = _detect_pkg_manager()
     if os.name == "nt":
         if pm != "winget":
-            return {"ok": False, "target": "git", "message": "winget not found. Download Git from https://git-scm.com/download/win or run install-server.bat."}
+            return {"ok": False, "target": "git", "message": "winget not found. Download Git from https://git-scm.com/download/win or run scripts\\install-server.bat."}
         try:
             res = _run([pm, "install", "--id", "Git.Git", "-e", "--source", "winget", "--accept-package-agreements", "--accept-source-agreements", "--silent"], timeout=240)
             found = _find_git_bin()
@@ -288,8 +288,8 @@ def _install_pywebpush() -> dict[str, Any]:
             return {
                 "ok": False,
                 "target": "pywebpush",
-                "manual_cmd": "./install-server.sh",
-                "message": "System Python is externally managed (PEP 668). Run ./install-server.sh once to create .venv and install pywebpush, then restart.",
+                "manual_cmd": "scripts/install-server.sh",
+                "message": "System Python is externally managed (PEP 668). Run scripts/install-server.sh once to create .venv and install pywebpush, then restart.",
             }
         if res.returncode != 0:
             return {"ok": False, "target": "pywebpush", "message": _short_err(res, "pip install pywebpush failed.")}

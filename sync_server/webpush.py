@@ -264,7 +264,7 @@ def get_status(conn, data_dir: Path | str, user_id: int | None = None) -> dict[s
             "subscription_count": total_subs,
             "user_subscription_count": user_subs,
             "reason": "Optional package 'pywebpush' is not installed on this server yet.",
-            "install_hint": "Run ./install-server.sh (or install-server.bat / pip install -r requirements.txt) and restart.",
+            "install_hint": "Run scripts/install-server.sh (or scripts\\install-server.bat / pip install -r requirements.txt) and restart.",
             "import_error": _IMPORT_ERROR[:180],
         }
     pub = get_public_vapid_key(data_dir)

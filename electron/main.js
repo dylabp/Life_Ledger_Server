@@ -59,6 +59,70 @@ function saveDesktopCfg(patch) {
   }
 }
 
+// ---- Windows shortcuts -------------------------------------------------------------------------
+// Taskbar pin / Start Menu / Desktop shortcuts only open "LifeLedger Server" (not plain Electron) when they
+// launch THIS exe with no arguments and carry the window's AppUserModelID. We keep them that way.
+// `LifeLedger-Server.exe --repair-shortcuts` rewrites them and exits (used by the installer).
+const WIN_AUMID = "com.lifeledger.server";
+const REPAIR_SHORTCUTS_ONLY = process.argv.includes("--repair-shortcuts");
+
+function isRealWinExe() {
+  return process.platform === "win32" && path.basename(process.execPath).toLowerCase() === "lifeledger-server.exe";
+}
+
+function sameFile(a, b) {
+  try { return path.resolve(String(a || "")).toLowerCase() === path.resolve(String(b || "")).toLowerCase(); } catch { return false; }
+}
+
+function syncWindowsShortcuts(create) {
+  if (!isRealWinExe()) return [];
+  const icon = path.join(__dirname, "icon.ico");
+  const opts = {
+    target: process.execPath,
+    cwd: ROOT_DIR,
+    description: "LifeLedger Sync Server & Admin Console",
+    icon: fs.existsSync(icon) ? icon : process.execPath,
+    iconIndex: 0,
+    appUserModelId: WIN_AUMID,
+  };
+  const programs = path.join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs");
+  const wanted = [
+    { lnk: path.join(app.getPath("desktop"), "LifeLedger Server.lnk"), make: create },
+    { lnk: path.join(programs, "LifeLedger Server", "LifeLedger Server.lnk"), make: create },
+  ];
+  const pinDir = path.join(app.getPath("appData"), "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar");
+  try {
+    for (const f of fs.readdirSync(pinDir)) {
+      if (!/\.lnk$/i.test(f) || !/lifeledger|electron/i.test(f)) continue;
+      const lnk = path.join(pinDir, f);
+      try {
+        const cur = shell.readShortcutLink(lnk);
+        if (String(cur.target || "").toLowerCase().includes(path.join(ROOT_DIR, "electron-runtime").toLowerCase())) wanted.push({ lnk, make: false });
+      } catch {}
+    }
+  } catch {}
+  const touched = [];
+  for (const w of wanted) {
+    try {
+      const exists = fs.existsSync(w.lnk);
+      if (!exists && !w.make) continue;
+      if (exists) {
+        let ok = false;
+        try {
+          const cur = shell.readShortcutLink(w.lnk);
+          ok = sameFile(cur.target, opts.target) && String(cur.args || "").trim() === "" && cur.appUserModelId === opts.appUserModelId;
+        } catch {}
+        if (ok) continue;
+      }
+      fs.mkdirSync(path.dirname(w.lnk), { recursive: true });
+      if (shell.writeShortcutLink(w.lnk, exists ? "replace" : "create", opts)) touched.push(w.lnk);
+    } catch (err) {
+      try { writeServerLog(`shortcut ${w.lnk}: ${err && err.message ? err.message : err}`); } catch {}
+    }
+  }
+  return touched;
+}
+
 function parseArgUrl() {
   const idx = process.argv.indexOf("--url");
   if (idx >= 0 && process.argv[idx + 1]) return process.argv[idx + 1].trim();
@@ -372,6 +436,13 @@ app.on("child-process-gone", (_ev, details) => {
 });
 
 app.whenReady().then(() => {
+  if (REPAIR_SHORTCUTS_ONLY) {
+    const made = syncWindowsShortcuts(true);
+    try { writeServerLog(`repair-shortcuts: ${made.length ? made.join(", ") : "nothing to change"}`); } catch {}
+    app.quit();
+    return;
+  }
+  try { syncWindowsShortcuts(false); } catch {}
   if (process.platform === "darwin" && app.dock) {
     try {
       const ico = path.join(__dirname, "icon.png");

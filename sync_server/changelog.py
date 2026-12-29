@@ -4,6 +4,20 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.20.0",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.20.0 — Tidy folders, automatic releases, real Windows app + Mobile PWA v12.20.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.20.0.",
+            "Cleaner folders: helper scripts, shortcut makers, widget installers and the systemd unit now live in scripts/ (and widgets/ for KDE and Rainmeter); only run.sh / run.bat (server: run-server.sh / run-server.bat) stay at the top. Everything the scripts do is also a button in the app, and the scripts remain as backups.",
+            "Automatic releases: every push to main builds and publishes the Windows Setup.exe, a Windows portable zip, the portable zip, an AppImage for Ubuntu and Arch/CachyOS, plus .deb, Arch package and macOS builds. Beta and ALPHA pushes build test files without publishing. The old tag-only workflow had silently stopped building.",
+            "Windows taskbar fix: LifeLedger now ships as its own LifeLedger.exe, with Desktop, Start Menu and taskbar shortcuts that always open LifeLedger instead of plain Electron or a Chrome app window. Old pinned shortcuts are repaired automatically.",
+            "Setup.exe is now also the repairer: run it again on a machine that already has LifeLedger to Repair or Uninstall (your data is never touched); silent repair with /S /REPAIR.",
+            "New Settings, Updates, Desktop setup card: add or repair Desktop and app-menu icons, and on Windows install the real LifeLedger window with one click (checksum-verified download), even for zip or git installs.",
+        ],
+    },
+    {
         "version": "10.19.6",
         "date": "2026-12-28",
         "channel": "release",

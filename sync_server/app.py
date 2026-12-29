@@ -1924,7 +1924,8 @@ def make_handler(
                     if not adm:
                         return
                     fname = m_dscr.group(1)
-                    fpath = Path(__file__).resolve().parent.parent / fname
+                    root_dir = Path(__file__).resolve().parent.parent
+                    fpath = (root_dir / fname) if fname == "requirements.txt" else (root_dir / "scripts" / fname)
                     if not fpath.is_file():
                         self._send_error("Installer script not found.", 404)
                         return
@@ -3781,7 +3782,7 @@ def make_handler(
                                 "ok": False,
                                 "sent": 0,
                                 "error": "Optional package 'pywebpush' is not installed on this server yet.",
-                                "install_hint": "Run ./install-server.sh (or install-server.bat / pip install -r requirements.txt) and restart.",
+                                "install_hint": "Run scripts/install-server.sh (or scripts\\install-server.bat / pip install -r requirements.txt) and restart.",
                             },
                             503,
                         )

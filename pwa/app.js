@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.19.6";
+  const PWA_VERSION = "12.20.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -19937,7 +19937,7 @@
               : (state.webPushStatus && state.webPushStatus.ready)
               ? "Your server has <code>pywebpush</code> ready! Tap <strong>Enable Closed-App Push</strong> below to receive real alerts even when closed (iPhone requires <em>Share → Add to Home Screen</em>, iOS 16.4+)."
               : (state.webPushStatus && !state.webPushStatus.installed)
-              ? "Optional library <code>pywebpush</code> is not installed on your sync server yet. Run <code>./install-server.sh</code> or <code>install-server.bat</code> on the server and restart — or use <strong>iPhone Alarms (.ics)</strong> right now."
+              ? "Optional library <code>pywebpush</code> is not installed on your sync server yet. Run <code>scripts/install-server.sh</code> or <code>scripts\install-server.bat</code> on the server and restart — or use <strong>iPhone Alarms (.ics)</strong> right now."
               : "Tap <strong>Enable Closed-App Push</strong> to link this Home Screen PWA to your sync server's zero-knowledge Web Push (powered by <code>pywebpush</code>)."
           }</div>
           <div class="m-btn-row" style="flex-wrap:wrap">
@@ -21180,7 +21180,7 @@
             <p style="margin:0 0 6px"><strong>How closed-app iPhone alerts work:</strong> Normal JavaScript timers stop when iOS closes a PWA, so LifeLedger now supports real <strong>W3C Web Push (VAPID via Apple APNs / Google FCM)</strong> using optional <code>pywebpush</code> on your Sync Server.</p>
             <ul style="margin:0;padding-left:18px">
               <li><strong>iPhone requirement:</strong> Add LifeLedger via <strong>Safari → Share → Add to Home Screen</strong> (iOS 16.4+), open it from the icon, then tap <strong>Enable Closed-App Push</strong> in <em>Settings → Check-In &amp; Notifications</em>.</li>
-              <li><strong>Server setup:</strong> Run <code>./install-server.sh</code> (Linux/macOS) or <code>install-server.bat</code> (Windows) to auto-install Python, Git CLI, and <code>pywebpush</code>. VAPID keys auto-generate locally with <code>0600</code> permissions.</li>
+              <li><strong>Server setup:</strong> Run <code>scripts/install-server.sh</code> (Linux/macOS) or <code>scripts\install-server.bat</code> (Windows) to auto-install Python, Git CLI, and <code>pywebpush</code>. VAPID keys auto-generate locally with <code>0600</code> permissions.</li>
               <li><strong>Zero-knowledge guarantee:</strong> Only generic wake-up text and server/admin alerts are sent through APNs/FCM — never your balances, transactions, notes, or decryption keys.</li>
               <li><strong>Offline backup option:</strong> Tap <strong>Export iPhone Alarms (.ics)</strong> anytime for recurring local Lock Screen &amp; Apple Watch reminders without any server.</li>
             </ul>
@@ -29901,7 +29901,7 @@
     } catch {}
   }
 
-  // ---- v10.19.6: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.20.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

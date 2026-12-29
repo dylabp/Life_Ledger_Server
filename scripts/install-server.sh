@@ -4,7 +4,7 @@ set -euo pipefail
 # LifeLedger Sync Server — One-Click Auto-Installer (Linux / macOS)
 # Auto-installs Python 3, pip/venv, Git CLI, and optional dependencies (pywebpush for closed-app iOS push).
 
-APP_DIR="$(cd "$(dirname "$0")" && pwd)"
+APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APP_DIR"
 
 echo "=================================================="
@@ -89,7 +89,7 @@ if command -v python3 >/dev/null 2>&1 && ! python3 -m venv --help >/dev/null 2>&
 fi
 
 if ! command -v python3 >/dev/null 2>&1; then
-  echo "ERROR: Python 3 is still not available. Install Python 3.10+ and re-run ./install-server.sh." >&2
+  echo "ERROR: Python 3 is still not available. Install Python 3.10+ and re-run scripts/install-server.sh." >&2
   exit 1
 fi
 
@@ -123,5 +123,5 @@ fi
 
 echo ""
 echo "Setup complete! Next steps:"
-echo "  1. Create your admin account (first time): ./setup-admin.sh"
+echo "  1. Create your admin account (first time): scripts/setup-admin.sh"
 echo "  2. Start the server:                       ./run-server.sh"

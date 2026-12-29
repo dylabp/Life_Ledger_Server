@@ -11,11 +11,11 @@ LifeLedger Sync Server: a self-hosted, zero-knowledge E2EE sync relay for the Li
 There is no test suite, linter, or build step for the server itself.
 
 - Run: `./run-server.sh` (loads `.env`, uses `.venv/bin/python` if present, runs `python -m sync_server.app`). Defaults to `127.0.0.1:8750`, data in `./data`.
-- First-time setup: `./install-server.sh`, then `./setup-admin.sh`. This wraps `python -m sync_server.app --create-admin USERNAME`.
+- First-time setup: `scripts/install-server.sh`, then `scripts/setup-admin.sh`. This wraps `python -m sync_server.app --create-admin USERNAME`.
 - Toggle mobile access without a restart: `python -m sync_server.app --set-mobile-access block|allow`.
 - Syntax check after edits: `python3 -m py_compile sync_server/*.py`, then delete `sync_server/__pycache__`.
 - Config is via CLI flags or `SYNC_*` env vars. See `config.example.env` and the argparse block at the bottom of `sync_server/app.py`.
-- Package a release zip: `python3 package_clean.py`. It excludes `data/`, `.env`, `.git`, and caches. Tag pushes `v*` trigger `.github/workflows/build-release.yml`, which builds the portable, Linux, Windows, and installer bundles and the Docker image.
+- Package a release zip: `python3 package_clean.py`. It excludes `data/`, `.env`, `.git`, and caches. Every push to `master` triggers `.github/workflows/build-release.yml`, which builds the portable, Linux, Windows (Setup.exe + zip), AppImage/deb/pkg, macOS, and Docker image and publishes release `v<SERVER_VERSION>` once. `Beta`/`ALPHA` pushes build artifacts only. Helper scripts live in `scripts/`; only `run-server.sh` / `run-server.bat` stay in the root.
 
 ## Architecture (big picture)
 

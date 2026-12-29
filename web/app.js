@@ -160,7 +160,7 @@
       } else {
         pBadge.className = "badge badge-amber";
         pBadge.textContent = wp.installed ? "Needs Key Init" : "Optional Package Missing";
-        pDesc.textContent = (wp.reason || "pywebpush not installed.") + " " + (wp.install_hint || "Run ./install-server.sh or install-server.bat and restart.");
+        pDesc.textContent = (wp.reason || "pywebpush not installed.") + " " + (wp.install_hint || "Run scripts/install-server.sh or scripts\\install-server.bat and restart.");
       }
     }
     const pu = res.data.push_usage || null;
@@ -2413,8 +2413,8 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "10.19.6",
-      pwaVersion: h.pwa_version || "10.19.6",
+      serverVersion: h.version || "10.20.0",
+      pwaVersion: h.pwa_version || "10.20.0",
       search: state.aboutSearch || "",
     });
     const inp = el("srv-about-search");
@@ -2747,7 +2747,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v10.19.6</strong>
+      <strong>Welcome to LifeLedger Sync Server v10.20.0</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>

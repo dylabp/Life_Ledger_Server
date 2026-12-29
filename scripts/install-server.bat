@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-cd /d "%~dp0"
+cd /d "%~dp0.."
 
 echo ==================================================
 echo   LifeLedger Sync Server Installer (Windows)
@@ -42,7 +42,7 @@ if not defined PY_CMD (
     where python >nul 2>nul && set "PY_CMD=python"
 )
 if not defined PY_CMD (
-    echo Python was installed — please close and reopen this window, then run install-server.bat again.
+    echo Python was installed — please close and reopen this window, then run scripts\install-server.bat again.
     pause
     exit /b 1
 )
@@ -69,6 +69,6 @@ if exist "requirements.txt" (
 
 echo.
 echo Setup complete!
-echo   1. First time: run setup-admin.bat
+echo   1. First time: run scripts\setup-admin.bat
 echo   2. Start server: run run-server.bat
 pause

@@ -52,7 +52,7 @@ def normalize_branch(raw: str) -> str:
 SKIP_DIRS = {"data", ".git", "__pycache__"}
 SKIP_FILES = {".env"}
 SKIP_SUFFIXES = (".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".log", ".pyc", ".pyo")
-EXEC_FILES = {"run-server.sh", "setup-admin.sh"}
+EXEC_FILES = {"run-server.sh", "run-server-desktop.sh", "install-server.sh", "install-server-desktop.sh", "setup-admin.sh"}
 
 
 def _find_git_bin() -> str | None:

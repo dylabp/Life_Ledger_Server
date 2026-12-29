@@ -10,11 +10,11 @@ if [ -f ".env" ]; then
 fi
 
 if [ ! -x ".venv/bin/python" ] && ! command -v python3 >/dev/null 2>&1; then
-  if [ -x "./install-server.sh" ]; then
-    echo "Python 3 missing — running install-server.sh..."
-    ./install-server.sh
+  if [ -x "./scripts/install-server.sh" ]; then
+    echo "Python 3 missing — running scripts/install-server.sh..."
+    ./scripts/install-server.sh
   else
-    echo "ERROR: python3 not found. Run ./install-server.sh first." >&2
+    echo "ERROR: python3 not found. Run scripts/install-server.sh first." >&2
     exit 1
   fi
 fi

@@ -33,9 +33,9 @@ cat >"$STAGE/usr/bin/lifeledger-server" <<'EOF'
 #!/usr/bin/env bash
 export SYNC_SERVER_DATA_DIR="${SYNC_SERVER_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/lifeledger-server/data}"
 mkdir -p "$SYNC_SERVER_DATA_DIR"
-exec /opt/lifeledger-server/run-server-desktop.sh "$@"
+exec /opt/lifeledger-server/scripts/run-server-desktop.sh "$@"
 EOF
-chmod +x "$STAGE/usr/bin/lifeledger-server" "$STAGE/opt/lifeledger-server/run-server-desktop.sh" "$STAGE/opt/lifeledger-server/run-server.sh"
+chmod +x "$STAGE/usr/bin/lifeledger-server" "$STAGE/opt/lifeledger-server/scripts/run-server-desktop.sh" "$STAGE/opt/lifeledger-server/run-server.sh"
 
 cat >"$STAGE/usr/share/applications/lifeledger-server.desktop" <<'EOF'
 [Desktop Entry]

@@ -20,5 +20,5 @@ if %errorlevel%==0 (
     pause
     exit /b %errorlevel%
 )
-echo Python 3 not found. Running install-server.bat...
-call install-server.bat
+echo Python 3 not found. Running scripts\install-server.bat...
+call scripts\install-server.bat

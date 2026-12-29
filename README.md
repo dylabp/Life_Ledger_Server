@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.19.6`)
+# LifeLedger Sync Server (`v10.20.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.19.6` *(bundles Mobile PWA `v12.19.6` at `/m/`)*  
+**Current Version:** `v10.20.0` *(bundles Mobile PWA `v12.20.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -11,7 +11,7 @@
 
 **LifeLedger Sync Server** is the optional, self-hosted, **zero-knowledge encrypted relay** that keeps **LifeLedger Desktop** and the **LifeLedger iPhone / Mobile PWA (`/m/`)** in sync across your devices.
 
-- **Closed-App iOS Push (Optional `pywebpush`):** Core server still runs cleanly on pure Python 3 stdlib + SQLite with **zero required external deps**. Install optional `pywebpush>=2.0.0` via `./install-server.sh` / `install-server.bat` (auto-installs Python 3, pip/venv, Git CLI, and `requirements.txt` into `.venv`) to unlock real **W3C Web Push (VAPID/APNs/FCM)** notifications on closed iPhone Home Screen PWAs.
+- **Closed-App iOS Push (Optional `pywebpush`):** Core server still runs cleanly on pure Python 3 stdlib + SQLite with **zero required external deps**. Install optional `pywebpush>=2.0.0` via `scripts/install-server.sh` / `scripts\install-server.bat` (auto-installs Python 3, pip/venv, Git CLI, and `requirements.txt` into `.venv`) to unlock real **W3C Web Push (VAPID/APNs/FCM)** notifications on closed iPhone Home Screen PWAs.
 - **Zero-knowledge privacy:** Passwords (in Mode A), Master Passkeys, and encryption keys **never leave your phone or computer**. The server stores only opaque ciphertext, wrapped key envelopes, and account metadata.
 - **Approval-gated access:** New sign-ups stay `Pending` until approved by an admin (or opt in to Public Sign-Up with a customizable Max Users cap).
 - **Built-in Admin Console (`/`):** Manage users, permissions (`can_shared_plaid`, admin, bans), IP bans, database charts & quotas (up to **100 GB** per user), auto-backups, live **Mobile Mail Relay** / **Plaid Relay** / **Mobile Access** switches, **Security & Traffic Monitor**, **Changelog**, and 1-click **Multi-Branch Auto-Updater** (with Windows Git auto-install!).
@@ -25,13 +25,13 @@
 1. **Download** `lifeledger-server-portable.zip`, `lifeledger-server-linux.tar.gz`, or `lifeledger-server-windows.zip` from **[Releases](https://github.com/dylabp/Life_Ledger_Server/releases)** *(or run Docker: `docker run -p 8750:8750 -v ./data:/data ghcr.io/dylabp/life_ledger_server:latest`)*.
 2. **Unzip** into a permanent folder (e.g., `C:\lifeledger-server` or `~/lifeledger-server`).
 3. **Auto-install dependencies & start the server:**
-   - **Windows (PowerShell):** Run `.\install-server.bat` *(auto-installs Python 3.12, Git CLI, `.venv`, and `pywebpush` for closed-app iOS push)*, then `.\setup-admin.bat` (first time), then `.\run-server.bat`.
-   - **Linux / macOS:** Run `chmod +x install-server.sh run-server.sh setup-admin.sh && ./install-server.sh && ./setup-admin.sh && ./run-server.sh`.
+   - **Windows (PowerShell):** Run `.\scripts\install-server.bat` *(auto-installs Python 3.12, Git CLI, `.venv`, and `pywebpush` for closed-app iOS push)*, then `.\scripts\setup-admin.bat` (first time), then `.\run-server.bat`. Or just run `LifeLedger-Server-Setup.exe` from Releases (run it again any time to repair).
+   - **Linux / macOS:** Run `chmod +x run-server.sh scripts/*.sh && scripts/install-server.sh && scripts/setup-admin.sh && ./run-server.sh`.
    - Open `http://127.0.0.1:8750` in your browser! *(The server gracefully works even if `pywebpush` is not installed.)*
 4. **Optional Native Desktop App (Electron Window):**
-   - Run `./run-server-desktop.sh` (Linux/macOS) or `.\run-server-desktop.bat` (Windows) — opens the Admin Console in a native standalone window with the LifeLedger icon!
+   - Run `scripts/run-server-desktop.sh` (Linux/macOS) or `.\scripts\run-server-desktop.bat` (Windows) — opens the Admin Console in a native standalone window with the LifeLedger icon!
    - Use the **Server** menu bar inside the window to switch between your **Local Server** (`http://127.0.0.1:8750`) and your **Live Website URL** (e.g., `https://sync.yourdomain.com`), or open **Mobile PWA (`/m/`)**.
-   - On Linux, run `./install-server-desktop.sh` to add **LifeLedger Server** to your application launcher menu.
+   - On Linux, run `scripts/install-server-desktop.sh` to add **LifeLedger Server** to your application launcher menu.
 
 ### Expose Safely via Cloudflare Tunnel (HTTPS — Recommended)
 1. Never port-forward HTTP port `8750` directly to the internet.
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.19.6` (Current)** — Fixed deleted items (a car, a round, anything) coming back after syncing another device: each device now remembers what it last agreed on with the server and treats a missing row as a delete. An edit on one device still beats a delete on another; Deleting a round you shared asks whether to delete it just for you or for everyone it was sent to; friends' copies that were auto-added are removed too (Disc Golf settings: Remove rounds friends delete for everyone); Phone no longer overwrites another device's push after a merge Bundles Mobile PWA `v12.19.6`.
+- **`v10.20.0` (Current)** — Cleaner folders: helper scripts, shortcut makers, widget installers and the systemd unit now live in scripts/ (and widgets/ for KDE and Rainmeter); only run.sh / run.bat (server: run-server.sh / run-server.bat) stay at the top. Everything the scripts do is also a button in the app, and the scripts remain as backups.; Automatic releases: every push to main builds and publishes the Windows Setup.exe, a Windows portable zip, the portable zip, an AppImage for Ubuntu and Arch/CachyOS, plus .deb, Arch package and macOS builds. Beta and ALPHA pushes build test files without publishing. The old tag-only workflow had silently stopped building.; Windows taskbar fix: LifeLedger now ships as its own LifeLedger.exe, with Desktop, Start Menu and taskbar shortcuts that always open LifeLedger instead of plain Electron or a Chrome app window. Old pinned shortcuts are repaired automatically.; Setup.exe is now also the repairer: run it again on a machine that already has LifeLedger to Repair or Uninstall (your data is never touched); silent repair with /S /REPAIR.; New Settings, Updates, Desktop setup card: add or repair Desktop and app-menu icons, and on Windows install the real LifeLedger window with one click (checksum-verified download), even for zip or git installs. Bundles Mobile PWA `v12.20.0`.
+- **`v10.19.6`** — Fixed deleted items (a car, a round, anything) coming back after syncing another device: each device now remembers what it last agreed on with the server and treats a missing row as a delete. An edit on one device still beats a delete on another; Deleting a round you shared asks whether to delete it just for you or for everyone it was sent to; friends' copies that were auto-added are removed too (Disc Golf settings: Remove rounds friends delete for everyone); Phone no longer overwrites another device's push after a merge Bundles Mobile PWA `v12.19.6`.
 - **`v10.19.5`** — New check on the round, run and workout forms: 'Hide this ... from Social'. It stays on your device only: it never shows in the feed or on your profile and is not sent to friends.; Hidden rounds show a 'Hidden from Social' tag. Unticking brings it back. Nothing is ever deleted.; Stored in the synced setting social_hidden_json, so desktop and phone agree. Bundles Mobile PWA `v12.19.5`.
 - **`v10.19.4`** — Live round: tapping In Basket away from the marked pin now asks whether it is a different, new or moved pin (skips when GPS is poor, or you're not at the hole). Switch in Disc Golf settings, on by default; Loans and cards: new 'Next payment due (one time)' date on desktop and phone fixes a wrongly skipped month; once you pay it, your normal due day takes over again; Bills: moving a due date earlier now sticks (the old payment that skipped it no longer re-matches) Bundles Mobile PWA `v12.19.4`.
 - **`v10.19.3`** — Live round no longer drops the course's saved tee and pin when a round starts, so the pin distance and shot #1 tee distance are right; The 'Shot #1 missing Tee GPS distance' warning only appears for the first shot, and clears (filling the distance) once the tee is marked; When your GPS is miles from the hole the live card says how far away you are instead of a fake distance, shots keep their score but save no distance, and Mark Tee/Pin asks before changing the course Bundles Mobile PWA `v12.19.3`.

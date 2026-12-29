@@ -1,6 +1,11 @@
 @echo off
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0.."
+
+if exist "electron-runtime\LifeLedger-Server.exe" (
+    start "" "electron-runtime\LifeLedger-Server.exe" %*
+    exit /b 0
+)
 
 if exist "electron-runtime\electron.exe" (
     start "" "electron-runtime\electron.exe" "electron" %*
