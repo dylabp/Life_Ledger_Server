@@ -10,8 +10,8 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.21.13";
-  const LOCAL_SCHEMA_VERSION = 35;
+  const PWA_VERSION = "12.22.0";
+  const LOCAL_SCHEMA_VERSION = 36;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -28920,6 +28920,7 @@
         saveLocal: () => saveEncryptedLocalSnapshot(),
         toast,
         rerender: safeBgRender,
+        isTabOff: (t) => isTabDisabled(t),
       })) return;
       if (window.MobileServerAdmin && window.MobileServerAdmin.handleClick(target, { state, api, toast, rerender: safeBgRender })) return;
       if (target.closest("#btn-m-exp-loan-toggle")) {
@@ -31331,7 +31332,7 @@
     } catch {}
   }
 
-  // ---- v10.21.13: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.22.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

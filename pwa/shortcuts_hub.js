@@ -35,6 +35,7 @@ window.MobileShortcutsHub = (function () {
         step: 0,
         testMsg: "",
         testOk: false,
+        metrics: ["steps"], // daily-health Shortcut: which metrics the person ticked (steps is the beginner default)
       };
     }
     return state.shortcutsHub;
@@ -98,6 +99,25 @@ window.MobileShortcutsHub = (function () {
     const kind = String(item.kind || "generic").toLowerCase();
     const p = item.payload || {};
     const dt = String(p.date || (p.timestamp ? String(p.timestamp).slice(0, 10) : "") || _localDateFromIso(item.created_at) || _todayStr()).slice(0, 10);
+
+    // Health, workouts and runs share one set of rules (aliases, units, de-dup) with the desktop importer.
+    const nz = window.LL_SCINGEST ? window.LL_SCINGEST.normalize(item, { today: _todayStr(), localDay: _localDateFromIso }) : null;
+    if (nz && nz.table === "wellness_daily") {
+      const existing = tblFn("wellness_daily").find((r) => String(r.date || "").slice(0, 10) === nz.row.date) || {};
+      upsertFn("wellness_daily", { ...existing, ...nz.row });
+      return "health";
+    }
+    if (nz && nz.table === "wellness_workouts") {
+      const key = (x) => `${String(x.date || "").slice(0, 10)}|${String(x.title || "").toLowerCase()}|${Number(x.duration_mins || 0)}`;
+      if (tblFn("wellness_workouts").some((x) => key(x) === nz.dedupKey)) return "duplicate";
+      upsertFn("wellness_workouts", nz.row);
+      return "workout";
+    }
+    if (nz && nz.table === "runs") {
+      if (tblFn("runs").some((x) => x.import_hash === nz.row.import_hash)) return "duplicate";
+      upsertFn("runs", { ...nz.row, is_demo: 0, created_at: new Date().toISOString() });
+      return "run";
+    }
 
     if (kind === "transaction") {
       const rawAmt = Number(String(p.amount ?? 0).replace(/[^0-9.-]/g, ""));
@@ -251,7 +271,7 @@ window.MobileShortcutsHub = (function () {
     return "generic";
   }
 
-  async function pullAndImport(state, api, upsertFn, tblFn, saveLocalFn, toast, rerender) {
+  async function pullAndImport(state, api, upsertFn, tblFn, saveLocalFn, toast, rerender, isTabOff) {
     const sh = ensureStore(state);
     if (!state.auth || !state.auth.token) return;
     try {
@@ -274,8 +294,10 @@ window.MobileShortcutsHub = (function () {
       if (saveLocalFn) await saveLocalFn();
       await api("/sync/v1/shortcuts/inbox/ack", { method: "POST", body: JSON.stringify({ ids }) });
       sh.inboxCount = 0;
-      const summary = Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ");
-      sh.lastPullMsg = `Imported & purged from server: ${summary}`;
+      const summary = Object.entries(counts).map(([k, v]) => (k === "duplicate" ? `${v} already imported` : `${v} ${k}`)).join(", ");
+      // Runs are saved even when the Running app is switched off (turning a module off never deletes data); say where they went.
+      const hidden = counts.run && typeof isTabOff === "function" && isTabOff("run_log") ? " • Runs saved. Turn on Running in Settings to see them." : "";
+      sh.lastPullMsg = `Imported & purged from server: ${summary}${hidden}`;
       toast(`Imported ${items.length} Shortcut item(s) ✓`);
       rerender();
     } catch (e) {
@@ -727,7 +749,7 @@ window.MobileShortcutsHub = (function () {
   const _GOALS = _S.goals;
   const _MORE_GOALS = _S.moreGoals;
   const _guides = (tok) => _S.guides(tok, _origin());
-  const _wizard = (goal) => _S.wizard(goal, _origin());
+  const _wizard = (goal, state) => _S.wizard(goal, _origin(), { metrics: ((state && state.shortcutsHub) || {}).metrics });
   const _describe = _S.describe;
   const _isTest = _S.isTest;
   const _localDateFromIso = _S.localDay;
@@ -759,6 +781,10 @@ window.MobileShortcutsHub = (function () {
         <div class="m-btn-row"><button type="button" class="m-btn sm" id="btn-m-wiz-check">↻ Check now</button>${w.kind ? `<button type="button" class="m-btn sm" id="btn-m-wiz-sample">Send a sample instead</button>` : ""}</div>
         <div class="m-muted" style="font-size:11px;margin-top:6px">No Shortcut yet? “Send a sample” only checks that your private link works.</div>`;
     }
+    if (st.type === "pick") {
+      return `${paras}<div class="m-wiz-pick">${(st.metrics || []).map((m) => `<label class="m-wiz-pick-row"><input type="checkbox" data-m-sc-metric="${esc(m.key)}" ${(st.selected || []).includes(m.key) ? "checked" : ""} /><span class="m-wiz-pick-txt"><strong>${m.ico} ${esc(m.label)}</strong><small>${esc(m.sub)}</small></span></label>`).join("")}</div>
+        <div class="m-muted" style="font-size:11px;margin-top:6px">Each one you tick adds a short step to the Shortcut. Nothing is sent that you leave unticked.</div>`;
+    }
     if (st.type === "file") return `${paras}${W_FILE_PLACEHOLDER}`;
     return `${paras}${_chips(st.chips)}`;
   }
@@ -779,11 +805,14 @@ window.MobileShortcutsHub = (function () {
       const r = await api("/sync/v1/shortcuts/inbox");
       const all = (r && r.items) || [];
       sh.inboxCount = all.length;
-      const mine = all.filter((i) => String(i.kind || "").toLowerCase() === w.kind);
+      // An older sync server files kinds it doesn't know (like "run") as "generic" but keeps payload.kind; match both.
+      const eff = (i) => (window.LL_SCINGEST ? window.LL_SCINGEST.effectiveKind(i) : String(i.kind || "").toLowerCase());
+      const mine = all.filter((i) => eff(i) === w.kind);
       const real = mine.filter((i) => !_isTest(i));
+      const oldSrv = mine.some((i) => String(i.kind || "").toLowerCase() === "generic") ? " (Tip: your sync server is older. Update it so this kind is recognised directly.)" : "";
       if (real.length) {
-        sh.testOk = true; sh.testMsg = `✓ We got it: ${_describe(real[real.length - 1])}`; _stopPoll(sh);
-        await pullAndImport(state, api, ctx.upsert, ctx.tbl, ctx.saveLocal, ctx.toast, rerender);
+        sh.testOk = true; sh.testMsg = `✓ We got it: ${_describe(real[real.length - 1])}${oldSrv}`; _stopPoll(sh);
+        await pullAndImport(state, api, ctx.upsert, ctx.tbl, ctx.saveLocal, ctx.toast, rerender, ctx.isTabOff);
       } else if (mine.length) {
         sh.testOk = true; sh.testMsg = "✓ Your link works! The sample arrived. Tap Pull now above to import it."; _stopPoll(sh); rerender();
       } else if (manual) {
@@ -964,6 +993,16 @@ window.MobileShortcutsHub = (function () {
       window._llSetShortcutLinks(JSON.stringify(out));
       return true;
     }
+    const metricBox = target.closest("[data-m-sc-metric]");
+    if (metricBox) {
+      const key = metricBox.dataset.mScMetric;
+      const cur = _S.pickMetrics(sh.metrics);
+      const next = cur.includes(key) ? cur.filter((k) => k !== key) : cur.concat(key);
+      if (!next.length) { toast("Pick at least one thing to send.", true); rerender(); return true; }
+      sh.metrics = next;
+      rerender();
+      return true;
+    }
     const goalBtn = target.closest("[data-m-wiz-goal]");
     if (goalBtn) { sh.goal = goalBtn.dataset.mWizGoal; sh.step = 0; sh.testMsg = ""; sh.testOk = false; rerender(); _syncPoll(ctx); return true; }
     const wizBtn = target.closest("[data-m-wiz]");
@@ -987,15 +1026,14 @@ window.MobileShortcutsHub = (function () {
       const w = sh.goal ? _wizard(sh.goal, state) : null;
       if (!w || !w.kind) return true;
       if (!sh.lastCreatedToken) { toast("Create your private link first (step 1).", true); return true; }
-      const note = "LifeLedger test — safe to delete";
-      const sample = { health: { steps: 100, notes: note }, transaction: { merchant: "LifeLedger test", amount: 0.01, type: "expense", notes: note }, medication: { name: "Test", notes: note }, workout: { type: "Walking", duration_min: 1, notes: note } }[w.kind] || { notes: note };
+      const sample = _S.sample(w.kind, sh.metrics);
       fetch(`${_origin()}/sync/v1/ingest/${w.kind}?token=${encodeURIComponent(sh.lastCreatedToken)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sample) })
         .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return _checkInbox(ctx, true); })
         .catch((e) => toast(`Test failed: ${(e && e.message) || "check your connection"}`, true));
       return true;
     }
     if (target.closest("#btn-m-sc-refresh")) { refresh(state, api, rerender); return true; }
-    if (target.closest("#btn-m-sc-pull")) { pullAndImport(state, api, upsert, tbl, saveLocal, toast, rerender); return true; }
+    if (target.closest("#btn-m-sc-pull")) { pullAndImport(state, api, upsert, tbl, saveLocal, toast, rerender, ctx.isTabOff); return true; }
     if (target.closest("#btn-m-sc-clear")) {
       if (!confirm("Delete all queued Shortcut items on the server without importing?")) return true;
       api("/sync/v1/shortcuts/inbox", { method: "DELETE" })

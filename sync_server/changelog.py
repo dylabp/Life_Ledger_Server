@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.22.0",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v10.22.0 — Shortcuts: send sleep, weight & more, plus runs + Mobile PWA v12.22.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.22.0.",
+            "iPhone Shortcut wizard can now send daily sleep, weight, resting heart rate, active calories and water, not just steps: tick what you want and the guide builds the steps",
+            "New 'Log my runs' Shortcut goal saves runs to the Running app with pace and heart rate; re-sent runs and workouts are skipped",
+            "Metric units (kg, mL, km, seconds) are converted automatically; steps-only Shortcuts keep working unchanged",
+            "Fixed desktop Shortcut workout import failing, and resting heart rate / active calories being dropped on desktop sync",
+        ],
+    },
+    {
         "version": "10.21.13",
         "date": "2026-12-29",
         "channel": "release",

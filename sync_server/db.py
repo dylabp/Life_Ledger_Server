@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.21.13"
+SERVER_VERSION = "10.22.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -283,7 +283,7 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_status ON course_changes(status, id)")
-            # v10.21.13: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
+            # v10.22.0: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
             if "notification_id" not in {r[1] for r in conn.execute("PRAGMA table_info(course_changes)").fetchall()}:
                 conn.execute("ALTER TABLE course_changes ADD COLUMN notification_id INTEGER")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_item ON course_changes(course_id, hole, kind, item_key, status)")
@@ -1372,7 +1372,7 @@ class SyncStore:
         return int(row["user_id"])
 
     def enqueue_shortcut_items(self, conn: sqlite3.Connection, user_id: int, kind: str, items: list[dict[str, Any]], source: str = "ios_shortcut") -> list[int]:
-        allowed_kinds = {"health", "transaction", "balance", "medication", "reminder", "note", "shift", "gig", "workout", "generic"}
+        allowed_kinds = {"health", "transaction", "balance", "medication", "reminder", "note", "shift", "gig", "workout", "run", "generic"}
         k = str(kind or "generic").strip().lower()
         if k not in allowed_kinds:
             k = "generic"

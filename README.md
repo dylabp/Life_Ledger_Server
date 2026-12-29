@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.21.13`)
+# LifeLedger Sync Server (`v10.22.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.21.13` *(bundles Mobile PWA `v12.21.13` at `/m/`)*  
+**Current Version:** `v10.22.0` *(bundles Mobile PWA `v12.22.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.21.13` (Current)** — Release builds no longer include macOS app files: this repo's releases are immutable, so macOS files finishing after publish could never be attached and every run ended red. macOS runs from source (run.sh).; Includes the vehicle history fix and maintenance records overhaul from the previous version, which did not get a GitHub release of its own. Bundles Mobile PWA `v12.21.13`.
+- **`v10.22.0` (Current)** — iPhone Shortcut wizard can now send daily sleep, weight, resting heart rate, active calories and water, not just steps: tick what you want and the guide builds the steps; New 'Log my runs' Shortcut goal saves runs to the Running app with pace and heart rate; re-sent runs and workouts are skipped; Metric units (kg, mL, km, seconds) are converted automatically; steps-only Shortcuts keep working unchanged; Fixed desktop Shortcut workout import failing, and resting heart rate / active calories being dropped on desktop sync Bundles Mobile PWA `v12.22.0`.
+- **`v10.21.13`** — Release builds no longer include macOS app files: this repo's releases are immutable, so macOS files finishing after publish could never be attached and every run ended red. macOS runs from source (run.sh).; Includes the vehicle history fix and maintenance records overhaul from the previous version, which did not get a GitHub release of its own. Bundles Mobile PWA `v12.21.13`.
 - **`v10.21.12`** — Fixed: adding a car no longer marks every maintenance item as done on the day it was added. Unknown items now say Not logged yet and count down from when tracking started (shown as an estimate).; Fixed: logging a past service now really updates its repeating item with the true date and odometer, on desktop and phone.; Items wrongly stamped on the day a car was added are repaired once automatically (backed up, with a Put them back button).; Maintenance items and service records are clickable on desktop and phone: see odometer, date and history, then edit or delete. Deleting or editing a record recalculates the item it counted for. Bundles Mobile PWA `v12.21.12`.
 - **`v10.21.11`** — Click an app's name in the sidebar (Health, School, Vehicles, Disc Golf, Taxes) to open it; the small chevron next to it only shows or hides its shortcuts; Shortcuts jump straight to that app's tab, and both the app and the tab are highlighted; Sidebar trees start collapsed, and opening an app expands only its own tree so they no longer pile up; Category menu and the compact icon rail follow the same open/peek split Bundles Mobile PWA `v12.21.11`.
 - **`v10.21.10`** — Cash advances are detected from card transfers to checking, ATM cash, convenience checks and advance apps, and kept out of income and spending totals; Cash-advance fees and interest get their own category and link to the advance; apps like EarnIn are review-only; New Cash Advances card in Smart Detectors (off / review / auto, default review) with undo, plus a checkbox in the transaction editor and a cash-advance line on card accounts, on desktop and mobile; Fixed the transfer matcher relabelling a cash advance deposit as a credit card payment; existing mislabelled pairs are repaired Bundles Mobile PWA `v12.21.10`.
