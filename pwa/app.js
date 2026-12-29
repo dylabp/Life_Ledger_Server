@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.21.4";
+  const PWA_VERSION = "12.21.5";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -715,9 +715,11 @@
   function openDisableTabsSheet() {
     const dis = getDisabledTabs();
     const groups = [
-      ["Core & Daily", ["today", "checkin", "calendar", "planner", "divisions", "tasks", "routines", "shopping"]],
+      ["Core & Daily", ["today", "checkin", "calendar", "planner", "divisions", "tasks", "routines", "shopping", "mail"]],
       ["Money & Planning", ["money", "bills", "goals", "plans", "invest"]],
-      ["Work, School & Life", ["work", "school", "vehicles", "mail"]],
+      ["Work", ["work"]],
+      ["School", ["school"]],
+      ["Vehicles", ["vehicles"]],
       ["Health & Wellness", ["wellness", "meds"]],
       ["Disc Golf", ["dg_rounds", "dg_courses", "dg_people", "dg_analytics", "dg_bag", "dg_pbs", "dg_settings"]],
       ["Running", ["run_log", "run_shoes", "run_pbs"]],
@@ -18146,14 +18148,14 @@
       { key: "Tasks & Life", icon: "☑", grad: "linear-gradient(135deg,#0a84ff,#0051c7)", stat: `${remsOpen} due • ${shopOpen} shop`, meta: "Reminders, shopping, notes & calendar", links: [["tasks", "Reminders & Notes"], ["shopping", "Shopping List"], ["today", "Today Hub"]] },
       { key: "Work", icon: "💼", grad: "linear-gradient(135deg,#6366f1,#4338ca)", stat: "Jobs & gigs", meta: "Paystubs, Spark & shifts", links: [["work", "💼 Jobs, Shifts & Spark"], ["__tbl:paystubs", "🧾 Paystubs"], ["__tbl:spark_entries", "⚡ Spark Earnings"], ["data", "Browse Work data"]] },
       { key: "School", icon: "🎓", grad: "linear-gradient(135deg,#8b5cf6,#6d28d9)", stat: `${assignsOpen} homework`, meta: "Classes, homework, grades & costs", links: [["school", "🎓 School Overview"], ["__school:assignments", "📝 Homework"], ["__school:classes", "📚 Classes"], ["__school:grades", "📈 Grades"]] },
-      { key: "Vehicles & Home", icon: "🚗", grad: "linear-gradient(135deg,#ef4444,#b91c1c)", stat: `${vehs} vehicle${vehs === 1 ? "" : "s"}`, meta: "Maintenance, odometer & upkeep", links: [["__tbl:vehicles", "🚙 Vehicles"], ["__tbl:vehicle_maintenance", "🔧 Maintenance"], ["__tbl:upkeep_items", "🏠 Home Upkeep"]] },
+      { key: "Vehicles", icon: "🚗", grad: "linear-gradient(135deg,#ef4444,#b91c1c)", stat: `${vehs} vehicle${vehs === 1 ? "" : "s"}`, meta: "Garage, maintenance & service records", links: [["vehicles", "🚗 Vehicles app"], ["__veh:maintenance", "🔧 Maintenance"], ["__veh:records", "🧾 Service Records"], ["__tbl:upkeep_items", "🏠 Home Upkeep (table)"]] },
       { key: "Everything & Tools", icon: "∞", grad: "linear-gradient(135deg,#a855f7,#7e22ce)", stat: `${totalAll} total rows`, meta: "Full data scroll, analytics & vault", links: [isDevEverythingTabEnabled() ? ["everything", "∞ Everything Page"] : null, ["data", "🗂 All Categories"], ["analytics", "📊 Analytics"], ["__vault", "🔐 Safe & Vault"], ["__import", "⇪ Import Files"]].filter(Boolean) },
     ];
 
     if (state.activeDivision) {
       const div = DIVISIONS.find((d) => d.key === state.activeDivision);
       const dis = getDisabledTabs();
-      const visLinks = div.links.filter(([target]) => target.startsWith("__school:") ? !dis.has("school") : (target.startsWith("__") || !dis.has(target)));
+      const visLinks = div.links.filter(([target]) => target.startsWith("__school:") ? !dis.has("school") : target.startsWith("__veh:") ? !dis.has("vehicles") : (target.startsWith("__") || !dis.has(target)));
       if (div) {
         const branchMap = { Finance: "finance", "Disc Golf": "disc_golf", Running: "running", "Health & Routines": "health", "Tasks & Life": "all" };
         const branchKey = branchMap[div.key];
@@ -21627,6 +21629,7 @@
           !isTabDisabled("checkin") && { ico: "✓", title: "Daily Check-In", sub: "Meds, shifts, bills, vitals & mood", attr: 'data-m-tab="checkin"', kws: "daily check in checkin sleep meds mood" },
           !isTabDisabled("calendar") && { ico: "📅", title: "Calendar", sub: "Monthly bills, shifts & reminders", attr: 'data-m-tab="calendar"', kws: "calendar month schedule events dates" },
           !isTabDisabled("planner") && { ico: "🗓", title: "7-Day Planner", sub: "Rolling agenda across life", attr: 'data-m-tab="planner"', kws: "planner week agenda upcoming" },
+          { ico: "📅", title: "Appointments (in Calendar)", sub: `${tbl("appointments").length} scheduled item(s)`, attr: 'data-m-tab="calendar"', kws: "appointments dentist doctor calendar schedule" },
           !isTabDisabled("tasks") && { ico: "☑", title: "Reminders & Tasks", sub: "To-dos, due dates & quick checks", attr: 'data-m-tab="tasks"', kws: "tasks reminders todo checklist" },
           !isTabDisabled("routines") && { ico: "🔁", title: "Routines", sub: "Chores, habits & timers", attr: 'data-m-tab="routines"', kws: "routines habits chores timers" },
           !isTabDisabled("shopping") && { ico: "🛒", title: "Shopping List", sub: "Aisles, checklist & checkout", attr: 'data-m-tab="shopping"', kws: "shopping grocery list buy" },
@@ -21653,13 +21656,18 @@
         ].filter(Boolean),
       },
       {
-        id: "life", ico: "🎓", label: "Life & School",
+        id: "school", ico: "🎓", label: "School",
         items: [
-          !isTabDisabled("school") && { ico: "🎓", title: "School & Assignments", sub: "Semesters, classes & due dates", attr: 'data-m-tab="school"', kws: "school college classes semesters assignments homework" },
-          !isTabDisabled("vehicles") && { ico: "🚗", title: "Vehicles & Upkeep", sub: "Odometer, gas & maintenance", attr: 'data-m-tab="vehicles"', kws: "vehicles cars odometer maintenance oil gas" },
-          { ico: "📅", title: "Appointments (in Calendar)", sub: `${tbl("appointments").length} scheduled item(s)`, attr: 'data-m-tab="calendar"', kws: "appointments dentist doctor calendar schedule" },
-              showJoint && { ico: "👥", title: "Household & Shared", sub: `${tbl("household_members").length} member(s) • Local or linked online`, attr: 'id="btn-more-joint"', kws: "household joint family shared linked accounts" },
-          showJoint && { ico: "🔗", title: "Linked Online Accounts", sub: "Connect separate logins on this sync server", attr: 'id="btn-more-links"', kws: "linked online accounts partner server household" },
+          !isTabDisabled("school") && { ico: "🎓", title: "School", sub: "Overview, classes, grades & degree plan", attr: 'data-m-tab="school"', kws: "school college classes semesters grades gpa degree" },
+          !isTabDisabled("school") && { ico: "📝", title: "Homework", sub: `${tbl("assignments").filter((a) => a.status !== "completed").length} open • due dates & exams`, attr: 'data-m-tab="school" data-m-school-sub="assignments"', kws: "homework assignments due exam quiz project deadline" },
+        ].filter(Boolean),
+      },
+      {
+        id: "vehicles", ico: "🚗", label: "Vehicles",
+        items: [
+          !isTabDisabled("vehicles") && { ico: "🚗", title: "Vehicles", sub: "Garage, odometer & specs", attr: 'data-m-tab="vehicles" data-m-veh-sub="garage"', kws: "vehicles cars garage odometer" },
+          !isTabDisabled("vehicles") && { ico: "🔧", title: "Maintenance", sub: "Oil, tires & repeating service", attr: 'data-m-tab="vehicles" data-m-veh-sub="maintenance"', kws: "maintenance oil change tires service schedule" },
+          !isTabDisabled("vehicles") && { ico: "🧾", title: "Service Records", sub: "Parts, repairs & receipts", attr: 'data-m-tab="vehicles" data-m-veh-sub="records"', kws: "service records parts repairs receipts warranty" },
         ].filter(Boolean),
       },
       {
@@ -21682,6 +21690,8 @@
       {
         id: "tools", ico: "🔐", label: "Tools & Security",
         items: [
+          showJoint && { ico: "👥", title: "Household & Shared", sub: `${tbl("household_members").length} member(s) • Local or linked online`, attr: 'id="btn-more-joint"', kws: "household joint family shared linked accounts" },
+          showJoint && { ico: "🔗", title: "Linked Online Accounts", sub: "Connect separate logins on this sync server", attr: 'id="btn-more-links"', kws: "linked online accounts partner server household" },
           { ico: "🗄", title: "File Cabinet", sub: "Drawers, scans, PDFs, themes & optional 2× encryption", attr: 'data-more-sub="file_cabinet"', kws: "file cabinet scans pdf documents receipts warranties ids drawers" },
           { ico: "🔑", title: "Passwords", sub: "Encrypted login manager", attr: 'data-more-open-vault="password"', kws: "passwords logins vault keychain" },
           isDevLegacyVaultEnabled() && { ico: "🔐", title: "Legacy Vault (Dev)", sub: "Legacy encrypted safe items", attr: 'data-more-open-vault="safe"', kws: "legacy safe vault encrypted documents" },
@@ -26741,43 +26751,83 @@
     };
   }
 
+  // Vehicles is its own app: Garage · Maintenance · Records chips (remembered; desktop mirrors them as the Vehicles sidebar tree).
+  function openVehSeg(seg) {
+    state.vehSeg = ["garage", "maintenance", "records"].includes(seg) ? seg : "garage";
+    try { savePref("veh_seg", state.vehSeg); } catch {}
+  }
   function renderVehiclesTab() {
     const vs = tbl("vehicles");
     const maints = tbl("vehicle_maintenance");
-    return `<div class="m-card">
-      <div class="m-card-title"><span>🚗 Vehicles (${vs.length})</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-mveh-add">+ Vehicle</button></div>
+    const recs = tbl("vehicle_records");
+    const seg = ["garage", "maintenance", "records"].includes(state.vehSeg) ? state.vehSeg : (["garage", "maintenance", "records"].includes(readPref("veh_seg", "garage")) ? readPref("veh_seg", "garage") : "garage");
+    const odoOf = (v) => Number(v.odometer || v.mileage || 0);
+    const vName = (v) => esc(v.name || `${v.year || ""} ${v.make || ""} ${v.model || ""}`.trim() || "Vehicle");
+    const vmOf = (v) => maints.filter((m) => String(m.vehicle_id) === String(v.id));
+    const nextMiOf = (m) => (m.last_done_miles != null && m.interval_miles) ? Number(m.last_done_miles) + Number(m.interval_miles) : null;
+    const isOverdue = (m, odo) => { const n = nextMiOf(m); return n !== null && odo > 0 && odo >= n; };
+    const overOf = (v) => vmOf(v).filter((m) => isOverdue(m, odoOf(v))).length;
+    const totalOver = vs.reduce((t, v) => t + overOf(v), 0);
+    const histOf = (v) => recs.filter((r) => String(r.vehicle_id) === String(v.id)).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const chipBar = `<div class="m-chip-bar m-app-tabs" style="margin-bottom:8px">
+      <button type="button" class="m-chip ${seg === "garage" ? "active" : ""}" data-m-veh-seg="garage">🚗 Garage (${vs.length})</button>
+      <button type="button" class="m-chip ${seg === "maintenance" ? "active" : ""}" data-m-veh-seg="maintenance">🔧 Maintenance${totalOver ? ` (${totalOver} overdue)` : ""}</button>
+      <button type="button" class="m-chip ${seg === "records" ? "active" : ""}" data-m-veh-seg="records">🧾 Records (${recs.length})</button>
+    </div>`;
+    const addBtn = `<button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-mveh-add">+ Vehicle</button>`;
+    const noVeh = `<div class="m-muted" style="font-size:12px">No vehicles added yet. Tap <strong>+ Vehicle</strong> to pick from the built-in database or add manually!</div>`;
+    const maintRow = (m, odo) => {
+      const nextMi = nextMiOf(m);
+      return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;padding:5px 8px;border-radius:8px;background:var(--surface-2)">
+        <span><strong>${esc(m.name)}</strong>${isOverdue(m, odo) ? ` <span class="m-pill red" style="font-size:8.5px">Overdue</span>` : ""}<div class="m-muted" style="font-size:10px">${m.interval_miles ? `Every ${Number(m.interval_miles).toLocaleString()} mi` : ""}${m.interval_months ? ` • ${m.interval_months} mo` : ""}${nextMi ? ` • Next: ${nextMi.toLocaleString()} mi` : ""}</div></span>
+        <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 8px;font-size:10px" data-mveh-done="${m.id}" data-mveh-odo="${odo}">Done ✓</button>
+      </div>`;
+    };
+    const recRow = (r) => `<div style="display:flex;justify-content:space-between;gap:6px;font-size:11.5px;padding:4px 8px;border-radius:8px;background:var(--surface-2)"><span><strong>${esc(r.title)}</strong><div class="m-muted" style="font-size:10px">${esc(r.date || "")}${r.odometer != null && r.odometer !== "" ? ` • ${Number(r.odometer).toLocaleString()} mi` : ""}${r.shop_or_store ? ` • ${esc(r.shop_or_store)}` : ""}</div></span>${Number(r.cost) ? `<span class="m-num">$${Number(r.cost).toFixed(2)}</span>` : ""}</div>`;
+    const btn = (attr, id, label) => `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" ${attr}="${id}">${label}</button>`;
+
+    if (seg === "maintenance") {
+      return `${chipBar}${vs.length ? vs.map((v) => {
+        const vm = vmOf(v), odo = odoOf(v), over = overOf(v);
+        return `<div class="m-card">
+          <div class="m-card-title"><span>🔧 ${vName(v)}</span><strong class="m-num">${odo ? `${odo.toLocaleString()} mi` : "—"}</strong></div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:6px">
+            <span class="m-pill ${over > 0 ? "red" : "neutral"}" style="font-size:10px">${vm.length} item${vm.length === 1 ? "" : "s"}${over ? ` • ${over} overdue` : ""}</span>
+            ${btn("data-mveh-cat", v.id, "📚 Schedule")}${btn("data-mveh-addm", v.id, "+ Maint")}${btn("data-mveh-past", v.id, "⏪ Past service")}
+          </div>
+          ${vm.length ? `<div style="display:flex;flex-direction:column;gap:4px">${vm.map((m) => maintRow(m, odo)).join("")}</div>` : `<div class="m-muted" style="font-size:12px">No maintenance items yet. Tap <strong>📚 Schedule</strong> to load the recommended schedule for this vehicle.</div>`}
+        </div>`;
+      }).join("") : `<div class="m-card">${noVeh}</div>`}`;
+    }
+    if (seg === "records") {
+      return `${chipBar}${vs.length ? vs.map((v) => {
+        const hist = histOf(v);
+        return `<div class="m-card">
+          <div class="m-card-title"><span>🧾 ${vName(v)}</span><span class="m-muted" style="font-size:12px">${hist.length} record${hist.length === 1 ? "" : "s"}</span></div>
+          ${hist.length ? `<div style="display:flex;flex-direction:column;gap:3px">${hist.slice(0, 30).map(recRow).join("")}${hist.length > 30 ? `<div class="m-muted" style="font-size:10.5px">Showing the latest 30 of ${hist.length}. See all on desktop.</div>` : ""}</div>` : `<div class="m-muted" style="font-size:12px">No service records yet. Use <strong>⏪ Past service</strong> in Maintenance, or add parts and receipts on desktop.</div>`}
+        </div>`;
+      }).join("") : `<div class="m-card">${noVeh}</div>`}`;
+    }
+    return `${chipBar}<div class="m-card">
+      <div class="m-card-title"><span>🚗 Your Garage (${vs.length})</span>${addBtn}</div>
       ${vs.length ? vs.map((v) => {
-        const odo = Number(v.odometer || v.mileage || 0);
-        const vm = maints.filter((m) => String(m.vehicle_id) === String(v.id));
-        const overdue = vm.filter((m) => (m.interval_miles && odo && m.last_done_miles != null && (odo - Number(m.last_done_miles)) >= Number(m.interval_miles))).length;
+        const vm = vmOf(v), odo = odoOf(v), over = overOf(v);
         return `<div class="m-row" style="flex-direction:column;align-items:stretch;gap:6px">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
             <div class="m-row-main">
-              <div class="m-row-title">${esc(v.name || `${v.year || ""} ${v.make || ""} ${v.model || ""}`.trim() || "Vehicle")}</div>
+              <div class="m-row-title">${vName(v)}</div>
               <div class="m-row-sub">${esc([v.year, v.make, v.model].filter(Boolean).join(" ") || "Vehicle")}${v.oil_spec ? ` • Oil: ${esc(v.oil_spec)}` : ""}${v.tire_size ? ` • Tires: ${esc(v.tire_size)}` : ""}</div>
             </div>
             <strong class="m-num">${odo ? `${odo.toLocaleString()} mi` : "—"}</strong>
           </div>
           <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
-            <span class="m-pill ${overdue > 0 ? "red" : "neutral"}" style="font-size:10px">${vm.length} maint${overdue ? ` • ${overdue} overdue` : ""}</span>
-            <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-mveh-cat="${v.id}">📚 Schedule</button>
-            <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-mveh-addm="${v.id}">+ Maint</button>
-            <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-mveh-past="${v.id}">⏪ Past service</button>
+            <span class="m-pill ${over > 0 ? "red" : "neutral"}" style="font-size:10px">${vm.length} maint${over ? ` • ${over} overdue` : ""}</span>
+            <span class="m-pill neutral" style="font-size:10px">${histOf(v).length} record${histOf(v).length === 1 ? "" : "s"}</span>
+            ${btn("data-mveh-cat", v.id, "📚 Schedule")}
+            <button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-veh-seg="maintenance">🔧 Open maintenance</button>
           </div>
-          ${vm.length ? `<div style="display:flex;flex-direction:column;gap:4px;margin-top:2px">${vm.slice(0, 6).map((m) => {
-            const nextMi = (m.last_done_miles != null && m.interval_miles) ? Number(m.last_done_miles) + Number(m.interval_miles) : null;
-            const isOver = nextMi !== null && odo > 0 && odo >= nextMi;
-            return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;padding:5px 8px;border-radius:8px;background:var(--surface-2)">
-              <span><strong>${esc(m.name)}</strong>${isOver ? ` <span class="m-pill red" style="font-size:8.5px">Overdue</span>` : ""}<div class="m-muted" style="font-size:10px">${m.interval_miles ? `Every ${Number(m.interval_miles).toLocaleString()} mi` : ""}${m.interval_months ? ` • ${m.interval_months} mo` : ""}${nextMi ? ` • Next: ${nextMi.toLocaleString()} mi` : ""}</div></span>
-              <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 8px;font-size:10px" data-mveh-done="${m.id}" data-mveh-odo="${odo}">Done ✓</button>
-            </div>`;
-          }).join("")}${vm.length > 6 ? `<button type="button" class="m-btn sm" data-mveh-cat="${v.id}" style="font-size:11px">View all ${vm.length} / Load more…</button>` : ""}</div>` : ""}
-          ${(() => {
-            const hist = tbl("vehicle_records").filter((r) => String(r.vehicle_id) === String(v.id)).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
-            return hist.length ? `<details style="margin-top:4px"><summary class="m-muted" style="font-size:11.5px;cursor:pointer">Service history (${hist.length})</summary><div style="display:flex;flex-direction:column;gap:3px;margin-top:4px">${hist.slice(0, 12).map((r) => `<div style="display:flex;justify-content:space-between;gap:6px;font-size:11.5px;padding:4px 8px;border-radius:8px;background:var(--surface-2)"><span><strong>${esc(r.title)}</strong><div class="m-muted" style="font-size:10px">${esc(r.date || "")}${r.odometer != null && r.odometer !== "" ? ` • ${Number(r.odometer).toLocaleString()} mi` : ""}${r.shop_or_store ? ` • ${esc(r.shop_or_store)}` : ""}</div></span>${Number(r.cost) ? `<span class="m-num">$${Number(r.cost).toFixed(2)}</span>` : ""}</div>`).join("")}${hist.length > 12 ? `<div class="m-muted" style="font-size:10.5px">Showing the latest 12 of ${hist.length}. See all on desktop.</div>` : ""}</div></details>` : "";
-          })()}
         </div>`;
-      }).join("") : `<div class="m-muted" style="font-size:12px">No vehicles added yet — tap <strong>+ Vehicle</strong> to pick from the built-in database or add manually!</div>`}
+      }).join("") : noVeh}
     </div>`;
   }
 
@@ -27365,6 +27415,8 @@
       if (wellSegBtn) { state.wellSeg = wellSegBtn.dataset.mWellSeg || "overview"; savePref("well_seg", state.wellSeg); render(); return; }
       const wellMoodBtn = inRoot("[data-m-well-mood]");
       if (wellMoodBtn) { state.wellMoodSeries = wellMoodBtn.dataset.mWellMood === "energy" ? "energy" : "mood"; render(); return; }
+      const vehSegBtn = inRoot("[data-m-veh-seg]");
+      if (vehSegBtn) { openVehSeg(vehSegBtn.dataset.mVehSeg); render(); return; }
       const investSeg = inRoot("[data-m-inv-seg]");
       if (investSeg) { state.investSeg = investSeg.dataset.mInvSeg || "overview"; render(); return; }
       const moreSub = inRoot("[data-more-sub]");
@@ -29470,6 +29522,7 @@
       b.onclick = () => {
         const nextTab = b.dataset.mTab;
         if (b.dataset.mSchoolSub) openSchoolSub(b.dataset.mSchoolSub); // e.g. Homework shortcuts open School > Homework
+        if (b.dataset.mVehSub) openVehSeg(b.dataset.mVehSub); // e.g. Maintenance shortcuts open Vehicles > Maintenance
         const go = () => {
           const isSame = state.tab === nextTab;
           if (!isSame && !["data", "analytics", "everything"].includes(state.tab)) {
@@ -30236,6 +30289,7 @@
         else if (tgt === "__vault") requireBioScope("vault", "Safe & Vault", () => openVaultSheet("password"));
         else if (tgt === "__import") openImportHubSheet();
         else if (tgt.startsWith("__tbl:")) { const t = tgt.slice(6); openTableInspectorSheet(t, t.replace(/_/g, " ")); }
+        else if (tgt.startsWith("__veh:")) { openVehSeg(tgt.slice(6)); state.activeDivision = ""; state.tab = "vehicles"; render(); }
         else if (tgt.startsWith("__school:")) { openSchoolSub(tgt.slice(9)); state.activeDivision = ""; state.tab = "school"; render(); }
         else { state.activeDivision = ""; state.tab = tgt; render(); }
       };
@@ -30691,7 +30745,7 @@
     } catch {}
   }
 
-  // ---- v10.21.4: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.21.5: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
