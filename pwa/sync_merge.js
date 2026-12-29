@@ -149,11 +149,45 @@
     return dropCount <= Math.max(3, Math.floor(tableSize * 0.5));
   }
 
+  // Push safety: is every record the server copy has and this device lacks one this device deleted on purpose?
+  // Used to let a delete through the "blank / much smaller snapshot" guards (deleting the only round on a small
+  // account looks exactly like a wipe). `tables` = the user-data tables to look at. Demo rows are ignored.
+  //   With a usable base: ok only when every missing row is an unedited row from the base (a real delete).
+  //   Without one: ok only when opts.countFallback is set and at most 3 rows are missing (never for a blank device).
+  function explainedDeletes(localSnap, remoteSnap, base, tables, opts) {
+    var lt = (localSnap && localSnap.tables) || {};
+    var rt = (remoteSnap && remoteSnap.tables) || {};
+    var names = tables || Object.keys(rt);
+    var missing = 0, dropped = 0, unexplained = 0;
+    names.forEach(function (tn) {
+      if (NO_DELETE_TABLES[tn]) return;
+      var rArr = Array.isArray(rt[tn]) ? rt[tn] : [];
+      var lArr = Array.isArray(lt[tn]) ? lt[tn] : [];
+      var have = {}, tblDrops = 0;
+      lArr.forEach(function (r) { var k = idKey(r); if (k !== null) have[k] = 1; });
+      rArr.forEach(function (r) {
+        if (!r || Number(r.is_demo || 0) === 1) return;
+        var k = idKey(r);
+        if (k === null || have[k] === 1) return;
+        missing++;
+        if (base && classifyOneSided(tn, r, base) === "drop") { dropped++; tblDrops++; } else unexplained++;
+      });
+      // A bogus base must not be able to explain away most of a table.
+      if (tblDrops && !dropLooksSafe(tblDrops, Math.max(lArr.length, rArr.length))) { unexplained += tblDrops; dropped -= tblDrops; }
+    });
+    var ok;
+    if (missing === 0) ok = true;
+    else if (base) ok = unexplained === 0;
+    else ok = !!(opts && opts.countFallback) && missing <= 3;
+    return { ok: ok, missing: missing, dropped: dropped, unexplained: unexplained, usedBase: !!base };
+  }
+
   root.LL_SYNCMERGE = {
     canonHash: canonHash,
     buildBase: buildBase,
     baseUsable: baseUsable,
     classifyOneSided: classifyOneSided,
+    explainedDeletes: explainedDeletes,
     dropLooksSafe: dropLooksSafe,
     NO_DELETE_TABLES: NO_DELETE_TABLES,
   };

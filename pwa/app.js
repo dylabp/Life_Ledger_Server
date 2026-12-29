@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.20.2";
+  const PWA_VERSION = "12.20.3";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -2199,15 +2199,38 @@
     return total;
   }
 
-  async function _mobileRemoteLossIsSampleOnly() {
+  // Every record the server has and this phone lacks is one this phone deleted on purpose (judged against the sync base).
+  // countFallback: with no base, a handful of missing rows (<= 3) still counts.
+  async function _mobileDeletesAreExplained(localSnap, remoteSnap, countFallback) {
+    const SM = window.LL_SYNCMERGE;
+    if (!SM || !SM.explainedDeletes) return false;
+    return SM.explainedDeletes(localSnap, remoteSnap, await loadSyncBase(), _M_SYNC_USER_TABLES, { countFallback }).ok;
+  }
+
+  // True when what a smaller push would replace on the server is explained: only sample data on top of what this
+  // phone already has, or records this phone deleted on purpose.
+  async function _mobileRemoteLossIsExplained() {
     try {
       const chk = await api("/sync/v1/blobs/latest");
       if (!chk || !chk.exists || !chk.blob) return false;
       const dec = await Crypto.decryptBlob(chk.blob, { user_id: state.auth.user_id, blob_type: "snapshot", key_epoch: chk.blob.key_epoch });
-      return Boolean(Starter && Starter.hasSampleData(dec)) && _countMobileUserRows(state.snapshot) >= _countMobileUserRows(dec);
+      if (Boolean(Starter && Starter.hasSampleData(dec)) && _countMobileUserRows(state.snapshot) >= _countMobileUserRows(dec)) return true;
+      return await _mobileDeletesAreExplained(state.snapshot, dec, true);
     } catch {
-      return false; // can't prove it's sample-only: keep the protection
+      return false; // can't prove it: keep the protection
     }
+  }
+
+  // More -> Force Push This Phone: make the server copy exactly this phone's data (guards skipped, replaces whatever is
+  // latest). The old copy stays restorable under Restore Older Sync Revision.
+  async function forcePushPhone() {
+    if (!state.auth || !state.auth.token || !Crypto.isUnlocked()) { toast("Unlock your sync account first.", true); return; }
+    const rows = _countMobileUserRows(state.snapshot);
+    const msg = `Force push: replace the server copy with this phone's data (${rows} record${rows === 1 ? "" : "s"})?\n\n`
+      + "Other devices will receive this version, and anything missing here is removed from them too. The current server copy stays saved under Restore Older Sync Revision."
+      + (rows === 0 ? "\n\n⚠ This phone has NO records, so this will empty your cloud copy." : "");
+    if (!confirm(msg)) return;
+    await pushLocalToServer({ force: true });
   }
 
   async function openMobileRevisionRestoreSheet() {
@@ -2291,9 +2314,13 @@
     }
   }
 
-  async function pushLocalToServer({ overwrite = false, silent = false, allowBlankOverwrite = false, sampleShrinkOk = false } = {}) {
+  // shrinkOk: the smaller snapshot was already shown to be deliberate (sample data gone, or records this phone deleted).
+  // force: a true override ("Force push this phone"): ignores the guards and, if another device pushed meanwhile,
+  // re-reads the latest revision and retries once instead of merging.
+  async function pushLocalToServer({ overwrite = false, silent = false, allowBlankOverwrite = false, shrinkOk = false, force = false, _forceRetried = false } = {}) {
     if (state.simMode) { if (!silent) toast("Fresh Sim active — real cloud push paused."); return false; }
     if (!state.auth || !state.auth.token || !Crypto.isUnlocked() || !state.snapshot) return false;
+    if (force) { allowBlankOverwrite = true; overwrite = true; }
     // Sample data is a local preview only: syncing removes it so only the user's own records ever reach the cloud.
     if (Starter && Starter.hasSampleData(state.snapshot)) {
       const nSample = Starter.clearSampleData(state.snapshot);
@@ -2308,23 +2335,27 @@
       return false;
     }
     // SAFETY GUARD 2: Never overwrite a populated server snapshot with a blank or drastically shrunken snapshot!
-    if (!allowBlankOverwrite) {
+    let deleteExplained = false;
+    if (!allowBlankOverwrite && !shrinkOk) {
       const localRows = _countMobileUserRows(state.snapshot);
       if (localRows === 0 || state.localRev === 0 || !state.hasPulledFromServer) {
         try {
           const chk = await api("/sync/v1/blobs/latest");
           if (chk && chk.exists && chk.blob && Number(chk.latest_rev || 0) > 0) {
-            let rRows = 0;
+            let rRows = 0, dec = null;
             try {
-              const dec = await Crypto.decryptBlob(chk.blob, { user_id: state.auth.user_id, blob_type: "snapshot", key_epoch: chk.blob.key_epoch });
+              dec = await Crypto.decryptBlob(chk.blob, { user_id: state.auth.user_id, blob_type: "snapshot", key_epoch: chk.blob.key_epoch });
               rRows = _countMobileUserRows(dec);
             } catch {
               rRows = Number(chk.blob.size_bytes || 0) > 2048 ? 10 : 0;
             }
+            const isBlank = localRows === 0 && rRows > 0;
             const isShrink = rRows >= 10 && localRows < Math.max(3, Math.floor(rRows * 0.25));
-            if ((localRows === 0 && rRows > 0) || isShrink) {
+            if ((isBlank || isShrink) && dec && await _mobileDeletesAreExplained(state.snapshot, dec, !isBlank)) {
+              deleteExplained = true; // records this phone deleted on purpose: a delete, not a wipe
+            } else if (isBlank || isShrink) {
               state.syncState = "err";
-              state.initialPullError = `Blocked overwriting server r${chk.latest_rev} (${rRows}+ records) with ${localRows} local record(s).`;
+              state.initialPullError = `Blocked overwriting server r${chk.latest_rev} (${rRows}+ records) with ${localRows} local record(s). If you deleted them on purpose, use More → Force Push This Phone.`;
               state.syncMsg = state.initialPullError;
               if (!silent) toast("⛔ Blocked shrinking/blank overwrite — tap Retry Pull or Restore Revision!", true);
               return false;
@@ -2360,7 +2391,7 @@
         }
       }
       const enc = await Crypto.encryptBlob(state.snapshot, { user_id: state.auth.user_id, blob_type: "snapshot", rev: nextRev });
-      const blobHeaders = (allowBlankOverwrite || sampleShrinkOk) ? { "X-LifeLedger-Allow-Shrink": "1" } : {};
+      const blobHeaders = (allowBlankOverwrite || shrinkOk || deleteExplained) ? { "X-LifeLedger-Allow-Shrink": "1" } : {};
       const res = await api("/sync/v1/blobs", {
         method: "POST",
         headers: blobHeaders,
@@ -2413,10 +2444,11 @@
       if (err.status === 409) {
         const d409 = (err.data && typeof err.data === "object") ? err.data : {};
         if (d409.code === "shrink_blocked") {
-          // The cloud copy is only bigger because it holds sample data (older builds uploaded it): safe to replace.
-          if (!sampleShrinkOk && await _mobileRemoteLossIsSampleOnly()) {
+          // The cloud copy is only bigger because it holds sample data (older builds uploaded it) or records this
+          // phone deleted on purpose: safe to replace.
+          if (!shrinkOk && await _mobileRemoteLossIsExplained()) {
             state.syncBusy = false;
-            return pushLocalToServer({ overwrite, silent, sampleShrinkOk: true });
+            return await pushLocalToServer({ overwrite, silent, shrinkOk: true });
           }
           state.syncState = "err";
           state.initialPullError = `Server blocked overwriting r${d409.latest_rev} with a much smaller snapshot. Your cloud data is safe.`;
@@ -2425,6 +2457,11 @@
           return false;
         }
         const remoteRev = Number(d409.latest_rev || 0);
+        if (force && !_forceRetried) {
+          // Another device pushed in between: a force push still wins. Retry once on top of the latest revision.
+          state.syncBusy = false;
+          return await pushLocalToServer({ silent, force: true, _forceRetried: true });
+        }
         // Attempt smart auto-merge before bothering the user!
         state.syncBusy = false;
         const mergedOk = await pullLatestFromServer({ force: false, silent });
@@ -2650,7 +2687,7 @@
       };
     }
     document.getElementById("cf-use-srv").onclick = async () => { closeSheet(); state.lastMergePreview = null; await pullLatestFromServer({ force: true }); };
-    document.getElementById("cf-keep-mine").onclick = async () => { closeSheet(); state.lastMergePreview = null; await pushLocalToServer({ overwrite: true }); };
+    document.getElementById("cf-keep-mine").onclick = async () => { closeSheet(); state.lastMergePreview = null; await pushLocalToServer({ force: true }); };
     document.getElementById("cf-inspect").onclick = async () => {
       const area = document.getElementById("cf-diff-area");
       area.classList.remove("hidden");
@@ -20355,6 +20392,8 @@
                 <button type="button" class="m-btn sm" id="btn-more-heartbeat">↻ Test Server</button>
                 <button type="button" class="m-btn sm" id="btn-more-pull">⬇ Force Pull</button>
               </div>
+              <button type="button" class="m-btn sm" id="btn-more-force-push" style="width:100%">⬆ Force Push This Phone</button>
+              <div class="m-row-sub">Force Push makes the server match this phone exactly (use it if a delete won't sync). The replaced copy stays under Restore Older Sync Revision.</div>
               <button type="button" class="m-btn primary sm" id="btn-more-retry-q" style="width:100%">${state.dirty ? "↑ Push Pending Queue" : "↻ Sync Now"}</button>
               <button type="button" class="m-btn sm" id="btn-more-restore-rev" style="width:100%">⏮ Restore Older Sync Revision</button>
               <div style="font-size:11px;border-top:1px solid var(--border-subtle);padding-top:8px;word-break:break-all" class="m-muted">Health URL: <code>${esc(srvUrl)}</code></div>
@@ -27393,6 +27432,7 @@
       if (target.closest("#btn-more-joint")) { openJointSheet(); return; }
       if (target.closest("#btn-more-links")) { openLinkedAccountsSheet(); return; }
       if (target.closest("#btn-more-pull")) { requireBioScope("security", "Force Pull", () => { if (state.dirty && !confirm("Discard unsynced phone changes?")) return; pullLatestFromServer({ force: true }); }); return; }
+      if (target.closest("#btn-more-force-push")) { requireBioScope("security", "Force Push", forcePushPhone); return; }
       if (target.closest("#btn-more-restore-rev")) { requireBioScope("security", "Restore Revision", openMobileRevisionRestoreSheet); return; }
       if (target.closest("#btn-more-export")) { requireBioScope("exports", "JSON Export", exportDecryptedBackup); return; }
       if (target.closest("#btn-more-auto-offline")) { openMobileOfflineBackupsSheet(); return; }
@@ -29901,7 +29941,7 @@
     } catch {}
   }
 
-  // ---- v10.20.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.20.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

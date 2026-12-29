@@ -2788,7 +2788,7 @@ def make_handler(
                             )
                             conn.execute("COMMIT")
                             self._send_error(
-                                f"Blocked overwriting server r{cur_rev} ({cur_size}B) with a drastically smaller snapshot ({size_bytes}B). Pull the latest revision first.",
+                                f"This would replace server r{cur_rev} ({cur_size}B) with a much smaller copy ({size_bytes}B). If you deleted something on purpose, use Force Push in Sync settings; otherwise pull the latest revision first.",
                                 409,
                                 {
                                     "code": "shrink_blocked",
