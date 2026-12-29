@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.21.8";
+  const PWA_VERSION = "12.21.9";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -312,7 +312,6 @@
         ["money", "⇄", "Accounts"],
         ["bills", "↻", "Bills"],
         ["goals", "◎", "Goals"],
-        ["plans", "🗺️", "Plans"],
         ["more", "⋯", "More"],
       ],
     },
@@ -407,7 +406,6 @@
     ["money", "◈", "Money"],
     ["bills", "↻", "Bills"],
     ["goals", "◎", "Goals"],
-    ["plans", "🗺️", "Plans"],
     ["shopping", "🛒", "Shop"],
     ["tasks", "☑", "Tasks"],
     ["routines", "🔁", "Routines"],
@@ -506,6 +504,7 @@
   }
   function isTabDisabled(k) {
     if (!k || k === "more") return false; // Always keep More/Settings reachable
+    if (k === "plans") return false; // Financial Plans is a segment of Money now (follows the synced financial_plans section toggle), not a tab you disable
     return getDisabledTabs().has(k);
   }
   function saveDisabledTabs(setOrArr) {
@@ -716,7 +715,7 @@
     const dis = getDisabledTabs();
     const groups = [
       ["Core & Daily", ["today", "checkin", "calendar", "planner", "divisions", "tasks", "routines", "shopping", "mail"]],
-      ["Money & Planning", ["money", "bills", "goals", "plans", "invest"]],
+      ["Money & Planning", ["money", "bills", "goals", "invest"]],
       ["Work", ["work"]],
       ["School", ["school"]],
       ["Vehicles", ["vehicles"]],
@@ -11394,7 +11393,7 @@
   function headerTitleForState() {
     const t = state.tab;
     if (t === "hub") return "LifeLedger Hub";
-    if (t === "plans") return "Financial Plans";
+    if (t === "plans" || (t === "money" && state.moneySeg === "plans" && plansSegOn())) return "Financial Plans";
     if (t === "divisions") return state.activeDivision ? state.activeDivision : "Home";
     if (t === "more") {
       const mMap = {
@@ -12039,21 +12038,39 @@
 
   // Money = Overview & Transactions plus, when the Bills tab is on, a "Bills & Subs" segment (the old Bills tab).
   // The `bills` tab key stays as an alias so saved nav bars, presets, quick-add and search keep working.
+  // Financial Plans is a segment of Money (not its own app). Follows the synced `financial_plans` section toggle (desktop Master Control Center).
+  function plansSegOn() {
+    const dis = (tbl("settings").find((r) => r.key === "disabled_sections") || {}).value || "";
+    return !String(dis).split(",").map((x) => x.trim()).includes("financial_plans");
+  }
+  function plansSegShowing() {
+    return plansSegOn() && (state.tab === "plans" || (state.tab === "money" && state.moneySeg === "plans"));
+  }
   function renderMoneyTab() {
     const billsOn = !isTabDisabled("bills");
+    const plansOn = plansSegOn();
     const inBillsTab = state.tab === "bills";
-    const showSeg = billsOn || inBillsTab;
-    const seg = inBillsTab ? "bills" : (showSeg && state.moneySeg === "bills" ? "bills" : "money");
-    const segHtml = showSeg ? `<div class="m-seg" style="grid-template-columns:repeat(2,1fr);margin-bottom:10px">
-        <button type="button" class="${seg === "money" ? "active" : ""}" data-m-money-seg="money">Overview &amp; Transactions</button>
-        <button type="button" class="${seg === "bills" ? "active" : ""}" data-m-money-seg="bills">↻ Bills &amp; Subs</button>
+    const inPlansTab = state.tab === "plans";
+    const showSeg = billsOn || inBillsTab || plansOn;
+    let seg = inBillsTab ? "bills" : inPlansTab ? "plans" : state.moneySeg;
+    if (seg === "bills" && !(billsOn || inBillsTab)) seg = "money";
+    if (seg === "plans" && !plansOn) seg = "money";
+    if (seg !== "bills" && seg !== "plans") seg = "money";
+    const segs = [["money", "Overview &amp; Transactions"]];
+    if (billsOn || inBillsTab) segs.push(["bills", "↻ Bills &amp; Subs"]);
+    if (plansOn) segs.push(["plans", "🗺️ Plans"]);
+    const segHtml = showSeg && segs.length > 1 ? `<div class="m-seg" style="grid-template-columns:repeat(${segs.length},1fr);margin-bottom:10px">
+        ${segs.map(([k, lbl]) => `<button type="button" class="${seg === k ? "active" : ""}" data-m-money-seg="${k}">${lbl}</button>`).join("")}
       </div>` : "";
+    if (seg === "plans") {
+      return segHtml + (window.MobileFinancialPlans ? window.MobileFinancialPlans.renderTab({ ensureTable, tbl }) : `<div class="m-card"><div class="m-row-sub">Financial Plans unavailable.</div></div>`);
+    }
     if (seg === "bills") {
       const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
       const sdLink = sdOn ? `<div class="m-card"><div class="m-card-title"><span>🛰️ Smart Detectors</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" data-m-money-detectors="1">Open ›</button></div><div class="m-row-sub">Find recurring bills, duplicates and fee spikes in your transactions.</div></div>` : "";
       return segHtml + renderBillsTab() + sdLink;
     }
-    const hint = showSeg ? "" : `<div class="m-card"><div class="m-row-sub">↻ Want to track recurring bills &amp; subscriptions here too? <a href="#" data-m-money-bills-on="1">Turn on Bills &amp; Subs</a>. Your data is never touched.</div></div>`;
+    const hint = (billsOn || inBillsTab) ? "" : `<div class="m-card"><div class="m-row-sub">↻ Want to track recurring bills &amp; subscriptions here too? <a href="#" data-m-money-bills-on="1">Turn on Bills &amp; Subs</a>. Your data is never touched.</div></div>`;
     return segHtml + renderMoneyLedgerBody() + hint;
   }
 
@@ -18260,7 +18277,7 @@
     const totalAll = DESKTOP_SECTIONS.reduce((sum, g) => sum + g.items.reduce((s, [t]) => s + tbl(t).length, 0), 0);
 
     const DIVISIONS = [
-      { key: "Finance", icon: "◈", grad: "linear-gradient(135deg,#22c55e,#15803d)", stat: money(net.netWorth), meta: "Accounts, spending, bills, goals & plans", links: [["money", "Accounts & Tx"], ["bills", "Bills & Subs"], ["goals", "Savings Goals"], ["plans", "🗺️ Financial Plans"]] },
+      { key: "Finance", icon: "◈", grad: "linear-gradient(135deg,#22c55e,#15803d)", stat: money(net.netWorth), meta: "Accounts, spending, bills, goals & plans", links: [["money", "Accounts & Tx"], ["bills", "Bills & Subs"], ["goals", "Savings Goals"]] },
       { key: "Disc Golf", icon: "🥏", grad: "linear-gradient(135deg,#84cc16,#4d7c0f)", stat: `${dgRounds.length} rounds`, meta: "Scoring, courses, teammates & bag", links: [["dg_rounds", "Rounds & Score"], ["dg_bag", "My Bag"], ["dg_pbs", "Stats & PBs"], ["__courses", "📍 Course Presets"], ["__dg_people", "👥 Teammates"]] },
       { key: "Running", icon: "🏃", grad: "linear-gradient(135deg,#fc4c02,#c23b00)", stat: `${runs.reduce((a, r) => a + Number(r.distance_mi || 0), 0).toFixed(1)} mi`, meta: "Runs, shoes, pace, buddies & PBs", links: [["run_log", "Runs Log"], ["run_shoes", "Shoes"], ["run_pbs", "PBs & Charts"], ["__run_people", "👥 Buddies"]] },
       { key: "Health & Routines", icon: "♥", grad: "linear-gradient(135deg,#f43f5e,#be123c)", stat: `${medsAct} active meds`, meta: "Routines, timers, meds & wellness", links: [["routines", "Routines"], ["meds", "Medications"], ["wellness", "Wellness & Workouts"], ["__checkin", "✓ Daily Check-In"]] },
@@ -23466,7 +23483,6 @@
     ["money", "🏦", "Accounts", "#10b981"],
     ["bills", "↻", "Bills & Subs", "#ec4899"],
     ["goals", "🎯", "Goals", "#06b6d4"],
-    ["plans", "🗺️", "Plans", "#10b981"],
     ["invest", "📈", "Investments", "#3b82f6"],
     ["tasks", "📝", "Reminders", "#a855f7"],
     ["calendar", "📅", "Calendar", "#f97316"],
@@ -25693,7 +25709,7 @@
         : t === "shopping" ? renderShoppingTab()
         : t === "bills" ? renderMoneyTab()
         : t === "goals" ? renderGoalsTab()
-        : t === "plans" ? (window.MobileFinancialPlans ? window.MobileFinancialPlans.renderTab({ ensureTable, tbl }) : `<div class="m-card"><div class="m-row-sub">Financial Plans unavailable.</div></div>`)
+        : t === "plans" ? renderMoneyTab()
         : t === "tasks" ? renderTasksTab()
         : t === "health" ? `${renderRoutinesTab()}${renderMedsTab()}${renderWellnessTab({ noSeg: true })}`
         : t === "routines" ? renderRoutinesTab()
@@ -25736,7 +25752,7 @@
       enhanceChipBars();
       if (t === "hub") bindMobileHubEditEvents();
       if (t === "social") mountSocialPage(state.socialUid || null, state.socialTab || "feed", state.socialSub || "overview");
-      try { applyMobileListFilters(t === "money" && state.moneySeg === "bills" && !isTabDisabled("bills") ? "bills" : t); } catch (e) { console.warn("MobileFilter error:", e); }
+      try { applyMobileListFilters(t === "money" && state.moneySeg === "plans" && plansSegOn() ? "plans" : t === "money" && state.moneySeg === "bills" && !isTabDisabled("bills") ? "bills" : t); } catch (e) { console.warn("MobileFilter error:", e); }
       if (fwPromptsOn && fwId && FW && !FW.isDone(fwId, getMobileSetting) && t !== "more" && t !== "today" && t !== "divisions" && t !== "everything" && t !== "data" && !_mFwAutoSeenThisSession.has(fwId)) {
         const sheetEl = document.querySelector("#m-modal-host .m-sheet");
         const sheetOpen = Boolean(sheetEl);
@@ -27520,9 +27536,9 @@
       }
       const moneySeg = inRoot("[data-m-money-seg]");
       if (moneySeg) {
-        const sg = moneySeg.dataset.mMoneySeg === "bills" ? "bills" : "money";
+        const sg = ["bills", "plans"].includes(moneySeg.dataset.mMoneySeg) ? moneySeg.dataset.mMoneySeg : "money";
         state.moneySeg = sg;
-        if (state.tab === "bills" && sg !== "bills") state.tab = "money";
+        if ((state.tab === "bills" || state.tab === "plans") && sg !== state.tab) state.tab = "money";
         render();
         return;
       }
@@ -28293,7 +28309,7 @@
         return;
       }
       if (window.MobileWork && state.tab === "work" && window.MobileWork.handleClick(target, mobileWorkCtx())) return;
-      if (window.MobileFinancialPlans && state.tab === "plans" && window.MobileFinancialPlans.handleClick(target, { ensureTable, tbl, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast })) return;
+      if (window.MobileFinancialPlans && plansSegShowing() && window.MobileFinancialPlans.handleClick(target, { ensureTable, tbl, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast })) return;
       if (target.closest("#btn-m-sim-blank")) { enterMobileFreshSim("blank"); return; }
       if (target.closest("#btn-m-sim-auth")) { enterMobileFreshSim("auth"); return; }
       if (target.closest("#btn-m-dev-sheet")) { openDevModeSheet(); return; }
@@ -28938,7 +28954,7 @@
       const t = e.target;
       if (window.MobileServerAdmin && t && window.MobileServerAdmin.handleChange(t, { state, api, toast, rerender: safeBgRender })) return;
       if (window.MobileWork && state.tab === "work" && window.MobileWork.handleChange(t, mobileWorkCtx())) return;
-      if (window.MobileFinancialPlans && state.tab === "plans" && window.MobileFinancialPlans.handleChange(t, { ensureTable, tbl, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast })) return;
+      if (window.MobileFinancialPlans && plansSegShowing() && window.MobileFinancialPlans.handleChange(t, { ensureTable, tbl, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast })) return;
       if (t && t.id === "sel-m-mail-folder") { state.mailFolder = t.value; refreshMobileMail(); return; }
       if (t && t.id === "chk-m-quick-links") {
         savePref("exp_quick_links_enabled", t.checked ? "1" : "0");
@@ -30884,7 +30900,7 @@
     } catch {}
   }
 
-  // ---- v10.21.8: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.21.9: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
