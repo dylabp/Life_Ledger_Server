@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.20.8",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.20.8 — My Data: correct table Share % + Mobile PWA v12.20.8",
+        "highlights": [
+            "Bundles Mobile PWA v12.20.8.",
+            "My Data & Storage > SQLite Table Usage: Share is now each table's part of ALL tables combined, so the largest table no longer shows 100% and the shares add up to about 100%",
+            "A table's size now includes its indexes (they were counted separately before, so tables looked smaller than they are); hover the size to see the data / index split",
+            "Filtering the table list no longer changes any share, and rows and bytes are never mixed on one scale",
+        ],
+    },
+    {
         "version": "10.20.7",
         "date": "2026-12-28",
         "channel": "release",

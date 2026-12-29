@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.20.7`)
+# LifeLedger Sync Server (`v10.20.8`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.20.7` *(bundles Mobile PWA `v12.20.7` at `/m/`)*  
+**Current Version:** `v10.20.8` *(bundles Mobile PWA `v12.20.8` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.20.7` (Current)** — Partial rounds (skipped / not-played holes) now appear on the Social feed, member round lists and round popups with a Partial badge, scored against the holes actually played; They still never count in your stats, records, averages, aces or any leaderboard; the server recomputes tagged-round totals from complete rounds only; New setting: Show partial rounds on the feed (on by default; Social > Privacy) - turning it off hides them from friends without deleting anything; Skip / not played: mobile live rounds get a per-hole Skip button, the mobile round editor and desktop scorecard explain it (desktop: leave blank or press S) Bundles Mobile PWA `v12.20.7`.
+- **`v10.20.8` (Current)** — My Data & Storage > SQLite Table Usage: Share is now each table's part of ALL tables combined, so the largest table no longer shows 100% and the shares add up to about 100%; A table's size now includes its indexes (they were counted separately before, so tables looked smaller than they are); hover the size to see the data / index split; Filtering the table list no longer changes any share, and rows and bytes are never mixed on one scale Bundles Mobile PWA `v12.20.8`.
+- **`v10.20.7`** — Partial rounds (skipped / not-played holes) now appear on the Social feed, member round lists and round popups with a Partial badge, scored against the holes actually played; They still never count in your stats, records, averages, aces or any leaderboard; the server recomputes tagged-round totals from complete rounds only; New setting: Show partial rounds on the feed (on by default; Social > Privacy) - turning it off hides them from friends without deleting anything; Skip / not played: mobile live rounds get a per-hole Skip button, the mobile round editor and desktop scorecard explain it (desktop: leave blank or press S) Bundles Mobile PWA `v12.20.7`.
 - **`v10.20.6`** — New Remove my copy button on a friend's round that you shared, so you can take yourself off it even after deleting your own copy; Sent list is now Rounds you shared, with a Take back button on desktop and mobile (it leaves their Social profile right away and their app on its next sync); Added server tests for round grouping and take-back Bundles Mobile PWA `v12.20.6`.
 - **`v10.20.5`** — New Social friends group in Log Round (desktop and mobile) and Live Round setup (mobile): pick a friend with a LifeLedger account, and the round is sent to them automatically when you save or finish (not in collab rooms); Players you simply type in are local players and stay on your device; auto-send no longer guesses friends from typed names; New setting: Also guess friends from typed names (off by default) for anyone who wants the old matching back Bundles Mobile PWA `v12.20.5`.
 - **`v10.20.4`** — Rounds from different accounts no longer merge in the Social feed unless both players were in the same Collab Room (people keeping their own scores on the same course and day stay separate); A solo round that lists friends by name still shows them from your own scorecard, as scorecard only; Rounds played in a Collab Room now publish their room code so room rounds still merge, each player keeping their own GPS shots Bundles Mobile PWA `v12.20.4`.
