@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.19.4",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.19.4 — Live round asks if it's a different pin; one-time due date fix for loans and bills + Mobile PWA v12.19.4",
+        "highlights": [
+            "Bundles Mobile PWA v12.19.4.",
+            "Live round: tapping In Basket away from the marked pin now asks whether it is a different, new or moved pin (skips when GPS is poor, or you're not at the hole). Switch in Disc Golf settings, on by default",
+            "Loans and cards: new 'Next payment due (one time)' date on desktop and phone fixes a wrongly skipped month; once you pay it, your normal due day takes over again",
+            "Bills: moving a due date earlier now sticks (the old payment that skipped it no longer re-matches)",
+        ],
+    },
+    {
         "version": "10.19.3",
         "date": "2026-12-28",
         "channel": "release",

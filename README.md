@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.19.3`)
+# LifeLedger Sync Server (`v10.19.4`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.19.3` *(bundles Mobile PWA `v12.19.3` at `/m/`)*  
+**Current Version:** `v10.19.4` *(bundles Mobile PWA `v12.19.4` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.19.3` (Current)** — Live round no longer drops the course's saved tee and pin when a round starts, so the pin distance and shot #1 tee distance are right; The 'Shot #1 missing Tee GPS distance' warning only appears for the first shot, and clears (filling the distance) once the tee is marked; When your GPS is miles from the hole the live card says how far away you are instead of a fake distance, shots keep their score but save no distance, and Mark Tee/Pin asks before changing the course Bundles Mobile PWA `v12.19.3`.
+- **`v10.19.4` (Current)** — Live round: tapping In Basket away from the marked pin now asks whether it is a different, new or moved pin (skips when GPS is poor, or you're not at the hole). Switch in Disc Golf settings, on by default; Loans and cards: new 'Next payment due (one time)' date on desktop and phone fixes a wrongly skipped month; once you pay it, your normal due day takes over again; Bills: moving a due date earlier now sticks (the old payment that skipped it no longer re-matches) Bundles Mobile PWA `v12.19.4`.
+- **`v10.19.3`** — Live round no longer drops the course's saved tee and pin when a round starts, so the pin distance and shot #1 tee distance are right; The 'Shot #1 missing Tee GPS distance' warning only appears for the first shot, and clears (filling the distance) once the tee is marked; When your GPS is miles from the hole the live card says how far away you are instead of a fake distance, shots keep their score but save no distance, and Mark Tee/Pin asks before changing the course Bundles Mobile PWA `v12.19.3`.
 - **`v10.19.2`** — Collab live round: the Card tab always shows every player's scores and the leaderboard, not just yours; Only the room owner can override hole pars in a collab round; the owner's changes reach everyone live, and the finished round uses them; Server: additive par_overrides_json on collab rooms; non-owner par changes are ignored Bundles Mobile PWA `v12.19.2`.
 - **`v10.19.1`** — Pins and tees you map (or move) on any course sync to the server automatically; every member's copy stays current, including tee-only changes and brand-new courses; Server copy is the latest: moved pins/tees are applied, logged and shown in Admin Console > Social Admin > Course changes with Keep / Revert; New 'Share my course pins & tees with the group' switch (on by default; off pauses sharing, deletes nothing) and admin alert toggle Bundles Mobile PWA `v12.19.1`.
 - **`v10.19.0`** — Every feed post (rounds, runs, workouts) now has a Kudos button and comments; kudos replace the old emoji row, and comments open in the post viewer on desktop and mobile; New lifetime kudos stat on My Profile, on each member profile and as a new Boards ranking; Privacy switches: let people give kudos, let people comment, and get notified; turning them off hides the buttons and your lifetime kudos from others and deletes nothing; Kudos notices are batched into one (for example Hunter and 2 others gave kudos to your round); comments notify the post owner; Server adds allow_kudos, allow_comments and notify_social profile columns (additive migration) and a kudos list endpoint Bundles Mobile PWA `v12.19.0`.

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.19.3";
+  const PWA_VERSION = "12.19.4";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -3161,6 +3161,8 @@
         const sDue = String(sb.next_due_date || "").slice(0, 10);
         if (!sDue || sDue > futureIso || sDue < cutIso) continue;
         if (String(sb.early_paid_for_due || "").slice(0, 10) === sDue) continue;
+        const sOv = _mDueOverrides()["sub:" + sb.id];
+        if (sOv && String(sOv.date || "").slice(0, 10) === sDue && String(sOv.set_at || "").slice(0, 10) > pDate) continue; // payment predates the date you set
         const sName = String(sb.name || "").toLowerCase();
         const sLinked = sb.account_id != null && Number(sb.account_id) === aid;
         const sHit = sLinked || (nmLow.length >= 4 && sName.includes(nmLow)) || codes.some((c) => sName.includes(c));
@@ -11812,7 +11814,9 @@
             const psd = String(a.payment_start_date || "").trim();
             const isDef = Number(a.is_deferred || 0) === 1 || (psd && psd > todayISO());
             const defTag = isDef ? ` <span class="m-pill blue" style="font-size:9px;padding:1px 5px">${psd ? `Starts ${esc(psd)}` : "Deferred"}</span>` : "";
-            return `<div class="m-row" data-m-edit-acc="${a.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}${subTag}${defTag}${Number(a.balance_locked) === 1 ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">🔒 Locked</span>` : ""}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))} • Tap to edit</div></div><strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`;
+            const _dueOv = _mAccDueOverride(a);
+            const dueOvTag = _dueOv ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px" title="You set this payment date. Tap the account to change it.">Next due ${esc(_dueOv)} (set by you)</span>` : "";
+            return `<div class="m-row" data-m-edit-acc="${a.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}${subTag}${defTag}${dueOvTag}${Number(a.balance_locked) === 1 ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">🔒 Locked</span>` : ""}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))} • Tap to edit</div></div><strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`;
           }).join("")}
         </div>
       `).join("")}
@@ -14180,6 +14184,8 @@
   // ---- Live-round GPS helpers: keep the course's own tees/pins, and never trust a GPS fix that is nowhere near the hole ----
   const DG_FAR_FT = 3000;        // farther than this from every known point of the hole = "not at the hole" (≈3x the longest hole)
   const DG_FAR_COURSE_FT = 6000; // same idea when the hole has no points yet and we compare with the rest of the course
+  const DG_BASKET_MAX_ACC_FT = 100; // worse GPS than this: don't second-guess the pin
+  const DG_BASKET_MIN_GAP_FT = 40; // closer than this to the marked pin is always "the same pin"
   // Course/room pins are stored canonically ({tee_lat, tee_lng, tees, active_tee, active, pins:{A:{lat,lng,par,dist,note}}}); the live round works on `positions`.
   function _dgToLiveEntry(e, par, dist) {
     if (!e || typeof e !== "object") return e;
@@ -14282,6 +14288,30 @@
     if (!f.far) return true;
     const rel = what === "tee" ? "this hole's pin" : "this hole's tee";
     return confirm(`You're about ${_dgFmtFar(rd, f.feet)} from ${f.scope === "hole" ? rel : `the rest of this course (Hole ${hIdx + 1} has no GPS yet)`}.\n\nMark the ${what} here anyway? It is saved to the course and synced if you share course pins.`);
+  }
+  // In Basket pin check: when you hole out clearly away from the marked pin, ask whether it is a different pin.
+  function _dgBasketCheckOn() {
+    const g = getMobileSetting("dg_basket_pin_check", "true");
+    const v = String(g == null ? "true" : g).toLowerCase();
+    return !(v === "0" || v === "false" || v === "off");
+  }
+  // Returns null (nothing to ask) or {kind:"none"|"off", active, feet, gap, accFt, near:[{letter,feet}]}.
+  function _dgBasketAssess(rd, hIdx, pos) {
+    if (!_dgBasketCheckOn() || !pos || pos.lat == null || pos.lng == null) return null;
+    if (pos.ts && Date.now() - pos.ts > 60000) return null; // stale fix: don't judge by an old spot
+    const acc = Number(pos.accFt) || 0;
+    if (acc > DG_BASKET_MAX_ACC_FT) return null; // too inaccurate to tell
+    if (_dgFarFromHole(rd, hIdx, pos).far) return null; // the "not at the hole" guard already covers this
+    const pe = _dgGetHolePinEntry(rd, hIdx);
+    const gap = Math.max(DG_BASKET_MIN_GAP_FT, 20 + 2 * acc);
+    const marked = Object.keys(pe.positions || {}).filter((l) => pe.positions[l] && pe.positions[l].lat != null && pe.positions[l].lng != null);
+    const ft = (l) => _haversineFeet(pe.positions[l].lat, pe.positions[l].lng, pos.lat, pos.lng).feet;
+    if (!marked.length) return { kind: "none", active: pe.active, feet: null, gap, accFt: acc, near: [] };
+    const activeMarked = marked.includes(pe.active);
+    const activeFt = activeMarked ? ft(pe.active) : null;
+    if (activeMarked && activeFt <= gap) return null; // basket is where the pin is: all good
+    const near = marked.filter((l) => l !== pe.active).map((l) => ({ letter: l, feet: ft(l) })).filter((x) => x.feet <= gap).sort((a, b) => a.feet - b.feet);
+    return { kind: "off", active: pe.active, feet: activeFt, gap, accFt: acc, near };
   }
   // Shot #1's distance is measured from the tee; if the tee was marked after the shot, fill it in now.
   function _dgFillTeeDist(rd, hNum) {
@@ -14427,6 +14457,7 @@
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
         accFt: Math.round((pos.coords.accuracy || 0) * 3.28084),
+        ts: Date.now(),
       };
       if (state.tab === "dg_live") _updateDgGpsCardDom();
       if (onPos) onPos(_dgLastPos);
@@ -14470,6 +14501,7 @@
             lat: pos.coords.latitude,
             lng: pos.coords.longitude,
             accFt: Math.round((pos.coords.accuracy || 0) * 3.28084),
+            ts: Date.now(),
           };
           if (state.tab === "dg_live") _updateDgGpsCardDom();
         },
@@ -15752,6 +15784,23 @@
       }
       return 0;
     };
+    // One path for writing a pin: Mark Pin and the In Basket check both use it (par kept, distance, course record + sync).
+    const placePin = (pos, hIdx, letter) => {
+      const pe = _dgGetHolePinEntry(rd, hIdx);
+      pe.active = letter;
+      const existingPos = pe.positions[pe.active] || {};
+      const baseP = (Array.isArray(rd.course_base_pars) && Number(rd.course_base_pars[hIdx]) > 0) ? Number(rd.course_base_pars[hIdx]) : Number(rd.hole_pars[hIdx] || 3);
+      const pinParToKeep = existingPos.par_set ? Number(existingPos.par || 3) : (rd.par_overrides && rd.par_overrides[String(hIdx + 1)] ? baseP : Number(rd.hole_pars[hIdx] || 3));
+      pe.positions[pe.active] = { ...existingPos, par: pinParToKeep, lat: pos.lat, lng: pos.lng };
+      const autoD = _dgAutoHoleDist(pe, hIdx);
+      saveDgHolePin(rd.course_name, rd.layout, hIdx + 1, pos.lat, pos.lng);
+      saveDgLiveRound(rd);
+      let savedPreset = false;
+      try { savedPreset = _dgSavePinToPreset(rd); } catch (err) { console.warn("Preset pin save warning:", err); }
+      if (rd.collab_room_id) scheduleDgCollabScorePush(rd);
+      toast(`H${hIdx + 1} Pin ${pe.active} placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & synced ✓" : " (local) ✓"}`);
+      render();
+    };
     const doSavePin = (pos, targetIdx) => {
       const hIdx = Math.max(0, Math.min(rd.holes_count - 1, Number(targetIdx ?? rd.hole_idx)));
       const pe = _dgGetHolePinEntry(rd, hIdx);
@@ -15768,18 +15817,44 @@
           return;
         }
       }
-      const existingPos = pe.positions[pe.active] || {};
-      const baseP = (Array.isArray(rd.course_base_pars) && Number(rd.course_base_pars[hIdx]) > 0) ? Number(rd.course_base_pars[hIdx]) : Number(rd.hole_pars[hIdx] || 3);
-      const pinParToKeep = existingPos.par_set ? Number(existingPos.par || 3) : (rd.par_overrides && rd.par_overrides[String(hIdx + 1)] ? baseP : Number(rd.hole_pars[hIdx] || 3));
-      pe.positions[pe.active] = { ...existingPos, par: pinParToKeep, lat: pos.lat, lng: pos.lng };
-      const autoD = _dgAutoHoleDist(pe, hIdx);
-      saveDgHolePin(rd.course_name, rd.layout, hIdx + 1, pos.lat, pos.lng);
-      saveDgLiveRound(rd);
-      let savedPreset = false;
-      try { savedPreset = _dgSavePinToPreset(rd); } catch (err) { console.warn("Preset pin save warning:", err); }
-      if (rd.collab_room_id) scheduleDgCollabScorePush(rd);
-      toast(`H${hIdx + 1} Pin ${pe.active} placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & synced ✓" : " (local) ✓"}`);
-      render();
+      placePin(pos, hIdx, pe.active);
+    };
+    // After In Basket: if the basket is clearly not where the pin is marked, ask whether it is a different / moved pin.
+    const openBasketPinSheet = (a, pos, hIdx) => {
+      const hn = hIdx + 1;
+      const pe = _dgGetHolePinEntry(rd, hIdx);
+      const letters = ["A", "B", "C", "D", "E", "F", "G", "H"];
+      const newLetter = letters.find((l) => !pe.positions[l]) || letters.find((l) => l !== a.active && pe.positions[l] && pe.positions[l].lat == null);
+      const accTxt = a.accFt ? ` (GPS ±${a.accFt} ft)` : "";
+      const btn = (id, label, cls = "") => `<button type="button" class="m-btn ${cls}" id="${id}" style="width:100%;margin-top:6px">${label}</button>`;
+      let html;
+      if (a.kind === "none") {
+        html = `<h3>📍 Mark Hole ${hn}'s pin here?</h3>
+          <div class="m-muted" style="font-size:12.5px">Hole ${hn} has no pin on the map yet${accTxt}. Your basket spot can become Pin ${esc(a.active)} for this course.</div>
+          ${btn("dgl-bk-move", `📍 Mark Pin ${esc(a.active)} here`, "primary")}${btn("dgl-bk-same", "Not now")}`;
+      } else {
+        const here = a.feet == null ? `Pin ${esc(a.active)} isn't marked on Hole ${hn} yet` : `You holed out about ${esc(_dgFmtFar(rd, Math.round(a.feet)))} from Pin ${esc(a.active)}`;
+        html = `<h3>⛳ Different pin on Hole ${hn}?</h3>
+          <div class="m-muted" style="font-size:12.5px">${here}${accTxt}. Is this a different or moved pin?</div>
+          ${a.near.map((n) => btn(`dgl-bk-use-${esc(n.letter)}`, `It's Pin ${esc(n.letter)} (${esc(_dgFmtFar(rd, Math.round(n.feet)))} away)`, "primary")).join("")}
+          ${newLetter && newLetter !== a.active ? btn("dgl-bk-new", `➕ New pin here (Pin ${esc(newLetter)})`, a.near.length ? "" : "primary") : ""}
+          ${btn("dgl-bk-move", a.feet == null ? `📍 Mark Pin ${esc(a.active)} here` : `📍 Pin ${esc(a.active)} moved here`)}
+          ${a.feet == null ? "" : btn("dgl-bk-same", "Same pin (my GPS was off)")}
+          <div class="m-muted" style="font-size:11px;margin-top:8px">Pin changes go to the course${_mShareCoursePinsOn() ? " and sync to everyone" : ""}. You can turn this question off in Disc Golf settings.</div>`;
+      }
+      openSheet(html);
+      const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = () => { closeSheet(); fn(); }; };
+      a.near.forEach((n) => on(`dgl-bk-use-${n.letter}`, () => {
+        pe.active = n.letter;
+        _dgSyncHoleFromActivePin(rd, hIdx);
+        rd.modified_from_preset = true;
+        saveDgLiveRound(rd);
+        toast(`Hole ${hn} switched to Pin ${n.letter}`);
+        render();
+      }));
+      on("dgl-bk-new", () => placePin(pos, hIdx, newLetter));
+      on("dgl-bk-move", () => placePin(pos, hIdx, a.active));
+      on("dgl-bk-same", () => {});
     };
     const spBtn = document.getElementById("dgl-save-pin");
     if (spBtn) spBtn.onclick = () => {
@@ -16073,7 +16148,13 @@
       };
     });
     const holeOutBtn = document.getElementById("dgl-hole-out");
-    if (holeOutBtn) holeOutBtn.onclick = () => recordShot({ lie: "In Basket ✓", toastMsg: `⛳ Holed out Hole ${rd.hole_idx + 1}!` });
+    if (holeOutBtn) holeOutBtn.onclick = () => {
+      const hIdx = rd.hole_idx, pos = _dgLastPos;
+      recordShot({ lie: "In Basket ✓", toastMsg: `⛳ Holed out Hole ${hIdx + 1}!` }); // the stroke always counts first
+      let a = null;
+      try { a = _dgBasketAssess(rd, hIdx, pos); } catch (err) { console.warn("Basket pin check skipped:", err); }
+      if (a) openBasketPinSheet(a, pos, hIdx);
+    };
     const watBtn = document.getElementById("dgl-shot-water");
     if (watBtn) watBtn.onclick = () => recordShot({ lie: "Water Hazard", tag: "Water +1", penalty: 1, toastMsg: "🌊 Water hazard (+1 penalty)" });
     const penBtn = document.getElementById("dgl-shot-pen");
@@ -17054,6 +17135,7 @@
           ${mRow("dg_flight_helper_enabled", "🧭 Flight Path &amp; Range Helper", "Shows Turn → Fade directions, mini flight arc &amp; est. distance range in My Bag and live rounds (respects Stability Override).", isDgOptOn("dg_flight_helper_enabled"))}
           <div class="m-field" style="padding:4px 0 8px"><label style="font-size:12.5px">🤚 Throw Style (Flight Helper)</label><select class="m-select" id="mdg-throw-style-sel" style="min-height:38px">${[["rhbh", "RHBH (Right Backhand)"], ["lhbh", "LHBH (Left Backhand)"], ["rhfh", "RHFH (Right Forehand)"], ["lhfh", "LHFH (Left Forehand)"]].map(([v, l]) => `<option value="${v}" ${readPref("dg_throw_style", "rhbh") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
           ${mRow("dg_opt_practice_multi", "🎯 Practice / Multi-Disc Throws", "OFF by default. Record extra discs off the tee or lie (0 strokes) and tap Play or Pick Up.", isDgOptOn("dg_opt_practice_multi"))}
+          ${mRow("dg_basket_pin_check", "⛳ Ask if it's a different pin when I hole out", "ON by default. If you tap In Basket and your GPS spot is clearly not at the marked pin, it asks whether this is a new, moved or other pin. Stays quiet when GPS is poor.", _dgBasketCheckOn())}
         </div>
         <div class="m-card" data-fold="dgset-pen">
           <div class="m-card-title"><span>⚠ Penalties &amp; Shortcuts</span></div>
@@ -22263,6 +22345,29 @@
     });
   }
 
+  // One-time due date overrides (same synced setting the desktop uses): {"acc:<id>"|"sub:<id>": {date, set_at}}.
+  // While active, payments dated before set_at can't push the date forward; the first payment on/after it uses it up.
+  function _mDueOverrides() {
+    try { const o = JSON.parse(getMobileSetting("due_date_overrides_json", "{}") || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch { return {}; }
+  }
+  function _mSetDueOverride(key, iso) {
+    const o = _mDueOverrides();
+    if (iso) o[key] = { date: String(iso).slice(0, 10), set_at: todayISO() }; else delete o[key];
+    setMobileSetting("due_date_overrides_json", JSON.stringify(o));
+  }
+  function _mAccDueOverride(acc) {
+    if (!acc || acc.id == null) return "";
+    const ov = _mDueOverrides()["acc:" + acc.id];
+    if (!ov || !/^\d{4}-\d{2}-\d{2}/.test(String(ov.date || ""))) return "";
+    const setAt = String(ov.set_at || "").slice(0, 10), aid = Number(acc.id);
+    const used = tbl("transactions").some((t) => {
+      const d = String(t.date || "").slice(0, 10);
+      if (!d || (setAt && d < setAt)) return false;
+      const typ = String(t.type || "").toLowerCase();
+      return Number(t.to_account_id || 0) === aid || (Number(t.account_id || 0) === aid && (typ === "payment" || typ === "refund" || Number(t.is_transfer || 0) === 1));
+    });
+    return used ? "" : String(ov.date).slice(0, 10);
+  }
   function openAddAccountSheet(existing = null) {
     const devAll = isDevShowAllFormFields();
     const adv = isAdv();
@@ -22294,6 +22399,7 @@
         <label class="m-toggle-row" id="m-acc-def-wrap" style="padding:2px 0;min-height:auto;gap:8px"><input type="checkbox" class="m-row-check" name="is_deferred" id="m-acc-deferred" ${Number(a.is_deferred || 0) === 1 || (a.payment_start_date && a.payment_start_date > todayISO()) ? "checked" : ""} /><span>⏸ Deferred / In Grace Period</span></label>
         ${existing ? `<div class="m-field" id="m-acc-asof-wrap"><label>Balance As-Of Date (for graph)</label><input class="m-input" type="date" name="balance_as_of_date" value="${todayISO()}" /></div>` : ""}
         <div class="m-field" id="m-acc-due-wrap"><label>Due Day (1–31)</label><input class="m-input" type="number" min="1" max="31" name="due_day" value="${esc(a.due_day ?? "")}" /></div>
+        ${existing ? `<div class="m-field" id="m-acc-dueov-wrap"><label>Next payment due (one time, optional)</label><input class="m-input" type="date" name="due_override" value="${esc(_mAccDueOverride(a))}" /><div class="m-muted" style="font-size:11px;margin-top:3px">Use this if the app picked the wrong month. It changes just this one payment; after you pay it, the app goes back to your Due Day. Clear the date to undo.</div></div>` : ""}
         <div class="m-field" id="m-acc-pmc-wrap"><label>Auto-Pay / Loan # Match Code(s) (optional)</label><input class="m-input" name="payment_match_code" value="${esc(a.payment_match_code || "")}" maxlength="160" placeholder="e.g. 0220, Loan 0220" /></div>
         <div class="m-field" id="m-acc-ndue-wrap"><label>Next Due Date (Pay in 4)</label><input class="m-input" type="date" name="next_due_date" value="${esc(a.next_due_date || "")}" /></div>
         <div class="m-grid-2" id="m-acc-instm-wrap">
@@ -22334,6 +22440,7 @@
       tog("m-acc-def-wrap", devAll || isLoan);
       tog("m-acc-asof-wrap", devAll || Boolean(existing && (isLoan || adv)));
       tog("m-acc-due-wrap", devAll || isCC || isLoan);
+      tog("m-acc-dueov-wrap", devAll || isCC || isLoan);
       tog("m-acc-pmc-wrap", devAll || isCC || isLoan || isP4);
       tog("m-acc-ndue-wrap", devAll || isP4);
       tog("m-acc-instm-wrap", devAll || isP4);
@@ -22380,6 +22487,10 @@
       if (devAll || vis("m-acc-def-wrap")) obj.is_deferred = f.is_deferred && f.is_deferred.checked ? 1 : 0;
       else if (obj.payment_start_date && obj.payment_start_date > todayISO()) obj.is_deferred = 1;
       if (devAll || vis("m-acc-due-wrap")) obj.due_day = intOrNull(f.due_day);
+      if (existing && f.due_override && (devAll || vis("m-acc-dueov-wrap"))) {
+        const ovWanted = f.due_override.value || "";
+        if (ovWanted !== _mAccDueOverride(existing)) _mSetDueOverride("acc:" + obj.id, ovWanted || null);
+      }
       if (devAll || vis("m-acc-pmc-wrap")) obj.payment_match_code = (f.payment_match_code && f.payment_match_code.value || "").trim().slice(0, 160);
       if (devAll || vis("m-acc-ndue-wrap")) obj.next_due_date = f.next_due_date.value || null;
       if (devAll || vis("m-acc-instm-wrap")) {
@@ -22543,7 +22654,7 @@
           </div>
         </div>
         <div class="m-grid-2">
-          <div class="m-field"><label>Next Due Date</label><input class="m-input" type="date" name="next_due_date" id="m-sub-due-date" value="${esc(s.next_due_date || todayISO())}" /></div>
+          <div class="m-field"><label>Next Due Date</label><input class="m-input" type="date" name="next_due_date" id="m-sub-due-date" value="${esc(s.next_due_date || todayISO())}" /><div class="m-muted" style="font-size:11px;margin-top:3px">Moving this earlier fixes just this one payment (for example if it skipped a month); your due day stays the same.</div></div>
           <div class="m-field"><label>Due Day (1–31)</label><input class="m-input" type="number" min="1" max="31" inputmode="numeric" name="due_day" id="m-sub-due-day" value="${esc(s.due_day ?? (s.next_due_date ? Number(String(s.next_due_date).slice(8, 10)) || "" : ""))}" placeholder="25" /></div>
         </div>
         <div class="m-muted" style="font-size:11px;margin-top:-4px">Paying early marks it <strong>Paid early</strong> and keeps this due date anchored.</div>
@@ -22571,6 +22682,13 @@
       const ndVal = f.next_due_date.value || (existing ? existing.next_due_date : todayISO());
       const ddRaw = f.due_day && f.due_day.value !== "" ? Math.max(1, Math.min(31, Number(f.due_day.value))) : (ndVal && ndVal.length >= 10 ? Number(ndVal.slice(8, 10)) || null : null);
       if (existing) {
+        if (existing.next_due_date && ndVal && ndVal < String(existing.next_due_date).slice(0, 10)) {
+          // moved earlier by hand (e.g. a payment was matched to the wrong cycle): that old payment must not skip this cycle again
+          _mSetDueOverride("sub:" + existing.id, ndVal);
+          if (String(existing.early_paid_for_due || "").slice(0, 10) >= ndVal) { existing.early_paid_for_due = null; existing.early_paid_date = null; }
+        } else if (existing.next_due_date && ndVal !== String(existing.next_due_date).slice(0, 10)) {
+          _mSetDueOverride("sub:" + existing.id, null);
+        }
         existing.name = f.name.value.trim();
         existing.amount = amt;
         existing.frequency = freq;
@@ -26105,6 +26223,8 @@
       if (a.is_active === 0 || Number(a.balance || 0) <= 0) return;
       if (a.type === "pay_in_4" && a.next_due_date) {
         pushEv(a.next_due_date, "bill", `💳 Pay in 4: ${a.name}`, a.monthly_payment ? money(a.monthly_payment) : "");
+      } else if (["credit_card", "car_loan", "student_loan", "loan"].includes(a.type) && _mAccDueOverride(a) && _mAccDueOverride(a).slice(0, 7) === `${yr}-${String(mo + 1).padStart(2, "0")}`) {
+        pushEv(_mAccDueOverride(a), "bill", `💳 Bill: ${a.name}`, a.monthly_payment ? `~${money(a.monthly_payment)}/mo (date set by you)` : "date set by you");
       } else if (["credit_card", "car_loan", "student_loan", "loan"].includes(a.type) && Number(a.due_day || 0) > 0) {
         const dn = Math.min(Number(a.due_day), daysInMonth);
         pushEv(`${yr}-${String(mo + 1).padStart(2, "0")}-${String(dn).padStart(2, "0")}`, "bill", `💳 Bill: ${a.name}`, a.monthly_payment ? `~${money(a.monthly_payment)}/mo` : "");
@@ -28931,7 +29051,14 @@
     };
     document.querySelectorAll("[data-mdg-set-pref]").forEach((cb) => {
       cb.onchange = () => {
-        savePref(cb.dataset.mdgSetPref, cb.checked ? "1" : "0");
+        const pk = cb.dataset.mdgSetPref;
+        savePref(pk, cb.checked ? "1" : "0");
+        // settings that also live in the synced settings table (so the other device sees the change)
+        if (pk === "dg_basket_pin_check" || pk === "share_course_pins" || tbl("settings").some((r) => r && r.key === pk)) {
+          setMobileSetting(pk, cb.checked ? "true" : "false");
+          savePref(pk, cb.checked ? "1" : "0"); // keep the plain 1/0 flag older readers look at
+          markDirty();
+        }
         toast("Disc Golf setting saved!");
       };
     });
@@ -29627,7 +29754,7 @@
     } catch {}
   }
 
-  // ---- v10.19.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.19.4: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
