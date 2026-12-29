@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.20.10"
+SERVER_VERSION = "10.20.11"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -283,6 +283,10 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_status ON course_changes(status, id)")
+            # v10.20.11: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
+            if "notification_id" not in {r[1] for r in conn.execute("PRAGMA table_info(course_changes)").fetchall()}:
+                conn.execute("ALTER TABLE course_changes ADD COLUMN notification_id INTEGER")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_item ON course_changes(course_id, hole, kind, item_key, status)")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS shared_courses (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4612,10 +4616,19 @@ class SyncStore:
     def _has_ll(d: Any) -> bool:
         return isinstance(d, dict) and d.get("lat") is not None and d.get("lng") is not None
 
-    def _apply_pin_deltas(self, existing: dict[str, Any], incoming: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        """Apply a client's *changed* tees/pins on top of the server copy. Returns (merged, change records)."""
+    def _apply_pin_deltas(self, existing: dict[str, Any], incoming: dict[str, Any], ignore: Any = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Apply a client's *changed* tees/pins on top of the server copy. Returns (merged, change records).
+
+        `ignore(hole, kind, key, new_spot)` (optional) returns True for a move that must not be applied: a device that has not
+        caught up is echoing a move an admin already kept or reverted."""
         out: dict[str, Any] = json.loads(json.dumps(existing if isinstance(existing, dict) else {}))
         changes: list[dict[str, Any]] = []
+
+        def _skip(hole: str, kind: str, key: str, lat: Any, lng: Any) -> bool:
+            try:
+                return bool(ignore and ignore(hole, kind, key, {"lat": lat, "lng": lng}))
+            except Exception:
+                return False
 
         def _rec(hole: str, kind: str, key: str, old: Any, new: Any) -> None:
             if old is None:
@@ -4653,7 +4666,7 @@ class SyncStore:
                     if prev is None or not self._has_ll(prev):
                         new_item["lat"], new_item["lng"] = pv["lat"], pv["lng"]
                         _rec(hk, "pin", pk, None, {"lat": pv["lat"], "lng": pv["lng"]})
-                    elif self._meters_between(prev["lat"], prev["lng"], pv["lat"], pv["lng"]) > self.MOVE_THRESHOLD_M:
+                    elif self._meters_between(prev["lat"], prev["lng"], pv["lat"], pv["lng"]) > self.MOVE_THRESHOLD_M and not _skip(hk, "pin", pk, pv["lat"], pv["lng"]):
                         _rec(hk, "pin", pk, {k: prev.get(k) for k in ("lat", "lng", "par", "dist", "note", "par_set") if prev.get(k) is not None},
                              {"lat": pv["lat"], "lng": pv["lng"]})
                         new_item["lat"], new_item["lng"] = pv["lat"], pv["lng"]
@@ -4668,7 +4681,7 @@ class SyncStore:
                 if old_t is None:
                     cur["tee_lat"], cur["tee_lng"] = hval["tee_lat"], hval["tee_lng"]
                     _rec(hk, "tee", "", None, {"lat": hval["tee_lat"], "lng": hval["tee_lng"]})
-                elif self._meters_between(old_t["lat"], old_t["lng"], hval["tee_lat"], hval["tee_lng"]) > self.MOVE_THRESHOLD_M:
+                elif self._meters_between(old_t["lat"], old_t["lng"], hval["tee_lat"], hval["tee_lng"]) > self.MOVE_THRESHOLD_M and not _skip(hk, "tee", "", hval["tee_lat"], hval["tee_lng"]):
                     _rec(hk, "tee", "", old_t, {"lat": hval["tee_lat"], "lng": hval["tee_lng"]})
                     cur["tee_lat"], cur["tee_lng"] = hval["tee_lat"], hval["tee_lng"]
             # named tees (Main / Challenge / ...)
@@ -4688,7 +4701,7 @@ class SyncStore:
                         if prev_t is None or not self._has_ll(prev_t):
                             entry["lat"], entry["lng"] = tv["lat"], tv["lng"]
                             _rec(hk, "tee", tname, None, {"lat": tv["lat"], "lng": tv["lng"]})
-                        elif self._meters_between(prev_t["lat"], prev_t["lng"], tv["lat"], tv["lng"]) > self.MOVE_THRESHOLD_M:
+                        elif self._meters_between(prev_t["lat"], prev_t["lng"], tv["lat"], tv["lng"]) > self.MOVE_THRESHOLD_M and not _skip(hk, "tee", tname, tv["lat"], tv["lng"]):
                             _rec(hk, "tee", tname, {"lat": prev_t.get("lat"), "lng": prev_t.get("lng")}, {"lat": tv["lat"], "lng": tv["lng"]})
                             entry["lat"], entry["lng"] = tv["lat"], tv["lng"]
                     if entry:
@@ -4705,36 +4718,109 @@ class SyncStore:
                 out[hk] = cur
         return out, changes
 
+    ECHO_WINDOW_DAYS = 7  # a device that has not caught up may re-send a move an admin already decided for about this long
+
+    def _clear_course_alerts(self, conn: sqlite3.Connection, notification_ids: Any) -> None:
+        """Delete admin alerts that no longer point at any open move (after Keep / Revert / Undo / moved back)."""
+        for nid in {int(n) for n in (notification_ids or []) if n}:
+            still = conn.execute("SELECT 1 FROM course_changes WHERE status = 'open' AND notification_id = ? LIMIT 1", (nid,)).fetchone()
+            if not still:
+                conn.execute("DELETE FROM admin_notifications WHERE id = ? AND category = 'course_move'", (nid,))
+
+    def _course_echo_checker(self, conn: sqlite3.Connection, course_id: int):
+        """Returns ignore(hole, kind, key, spot) for _apply_pin_deltas: True when `spot` is a stale device re-sending a decided move
+        (reverted -> the spot that was reverted away; kept -> the spot before the kept move), so an admin's decision sticks."""
+        cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=self.ECHO_WINDOW_DAYS)).isoformat(timespec="seconds")
+
+        def ignore(hole: str, kind: str, key: str, spot: dict[str, Any]) -> bool:
+            rows = conn.execute(
+                """SELECT status, old_json, new_json FROM course_changes
+                   WHERE course_id = ? AND hole = ? AND kind = ? AND item_key = ? AND action = 'moved'
+                     AND status IN ('kept', 'reverted') AND resolved_at >= ? ORDER BY id DESC LIMIT 5""",
+                (int(course_id), str(hole), str(kind), str(key or ""), cutoff),
+            ).fetchall()
+            for r in rows:
+                try:
+                    ref = json.loads(r["new_json"] if r["status"] == "reverted" else r["old_json"])
+                except Exception:
+                    continue
+                if self._has_ll(ref) and self._meters_between(ref["lat"], ref["lng"], spot["lat"], spot["lng"]) <= self.MOVE_THRESHOLD_M:
+                    return True
+            return False
+
+        return ignore
+
     def _record_course_changes(self, conn: sqlite3.Connection, course_id: int, name: str, layout: str, user_id: int, username: str, changes: list[dict[str, Any]]) -> int:
-        """Log tee/pin adds (history) and moves (open, with an admin alert). Returns the number of moves."""
-        moves = 0
+        """Log tee/pin adds (history) and moves (open, with ONE admin alert per real move). Returns the number of new moves.
+
+        Moving the same item again updates its open move (no new alert); moving it back to where it was closes the move."""
+        new_moves: list[int] = []
+        touched_alerts: list[int] = []
         ts = now_iso()
         for c in changes:
-            is_move = c["action"] == "moved"
-            moves += 1 if is_move else 0
-            conn.execute(
+            if c["action"] != "moved":
+                conn.execute(
+                    """INSERT INTO course_changes (course_id, course_name, layout, hole, kind, item_key, action, old_json, new_json,
+                           meters, by_user_id, by_name, created_at, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (int(course_id), name, layout, str(c["hole"]), c["kind"], str(c["key"]), c["action"],
+                     json.dumps(c["old"]), json.dumps(c["new"]), float(c["meters"]), int(user_id), str(username or "")[:64], ts, "auto"),
+                )
+                continue
+            open_row = conn.execute(
+                """SELECT * FROM course_changes WHERE course_id = ? AND hole = ? AND kind = ? AND item_key = ? AND action = 'moved' AND status = 'open'
+                   ORDER BY id DESC LIMIT 1""",
+                (int(course_id), str(c["hole"]), c["kind"], str(c["key"])),
+            ).fetchone()
+            if open_row:
+                try:
+                    orig = json.loads(open_row["old_json"] or "null")
+                except Exception:
+                    orig = None
+                if self._has_ll(orig) and self._meters_between(orig["lat"], orig["lng"], c["new"]["lat"], c["new"]["lng"]) <= self.MOVE_THRESHOLD_M:
+                    # moved back to where it started: nothing to review any more
+                    conn.execute("UPDATE course_changes SET status='undone', resolved_by=?, resolved_at=? WHERE id=?", (str(username or "")[:64], ts, int(open_row["id"])))
+                else:
+                    m = self._meters_between(orig["lat"], orig["lng"], c["new"]["lat"], c["new"]["lng"]) if self._has_ll(orig) else float(c["meters"])
+                    conn.execute(
+                        "UPDATE course_changes SET new_json=?, meters=?, by_user_id=?, by_name=?, created_at=? WHERE id=?",
+                        (json.dumps(c["new"]), round(float(m), 1), int(user_id), str(username or "")[:64], ts, int(open_row["id"])),
+                    )
+                if open_row["notification_id"]:
+                    touched_alerts.append(int(open_row["notification_id"]))
+                continue
+            cur = conn.execute(
                 """INSERT INTO course_changes (course_id, course_name, layout, hole, kind, item_key, action, old_json, new_json,
                        meters, by_user_id, by_name, created_at, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (int(course_id), name, layout, str(c["hole"]), c["kind"], str(c["key"]), c["action"],
-                 json.dumps(c["old"]), json.dumps(c["new"]), float(c["meters"]), int(user_id), str(username or "")[:64], ts,
-                 "open" if is_move else "auto"),
+                 json.dumps(c["old"]), json.dumps(c["new"]), float(c["meters"]), int(user_id), str(username or "")[:64], ts, "open"),
             )
+            new_moves.append(int(cur.lastrowid))
         # keep history bounded
         conn.execute("DELETE FROM course_changes WHERE id NOT IN (SELECT id FROM course_changes ORDER BY id DESC LIMIT 2000)")
-        if moves and self.get_settings(conn).get("course_move_alerts", True):
+        if new_moves and self.get_settings(conn).get("course_move_alerts", True):
             try:
                 mv = [c for c in changes if c["action"] == "moved"]
+                fresh = [c for c in mv if conn.execute(
+                    "SELECT 1 FROM course_changes WHERE id IN (%s) AND hole = ? AND kind = ? AND item_key = ?" % ",".join("?" * len(new_moves)),
+                    (*new_moves, str(c["hole"]), c["kind"], str(c["key"])),
+                ).fetchone()]
                 def _lbl(c):
                     what = ("Tee" if not c["key"] else f"Tee {c['key']}") if c["kind"] == "tee" else f"Pin {c['key']}"
                     return f"{what} on Hole {c['hole']} moved {int(round(c['meters'] * 3.281))} ft"
-                msg = f"{_lbl(mv[0])} at {name}" if len(mv) == 1 else f"{len(mv)} tees/pins moved at {name}"
-                self.create_notification(
-                    conn, title="📍 Course pin/tee moved", message=f"{msg} by @{username or 'someone'}. Open Admin Console → Social Admin → Course changes to keep or revert.",
-                    severity="warn", category="course_move", audience="admins", created_by=int(user_id), expires_hours=336,
-                )
+                if fresh:
+                    msg = f"{_lbl(fresh[0])} at {name}" if len(fresh) == 1 else f"{len(fresh)} tees/pins moved at {name}"
+                    note = self.create_notification(
+                        conn, title="📍 Course pin/tee moved", message=f"{msg} by @{username or 'someone'}. Open Admin Console → Social Admin → Course changes to keep or revert.",
+                        severity="warn", category="course_move", audience="admins", created_by=int(user_id), expires_hours=336,
+                    )
+                    nid = int((note or {}).get("id") or 0)
+                    if nid:
+                        conn.execute("UPDATE course_changes SET notification_id = ? WHERE id IN (%s)" % ",".join("?" * len(new_moves)), (nid, *new_moves))
             except Exception:
                 pass
-        return moves
+        if touched_alerts:
+            self._clear_course_alerts(conn, touched_alerts)
+        return len(new_moves)
 
     def list_course_changes(self, conn: sqlite3.Connection, status: str = "open", limit: int = 200) -> list[dict[str, Any]]:
         st = str(status or "open").lower()
@@ -4757,19 +4843,11 @@ class SyncStore:
     def count_open_course_changes(self, conn: sqlite3.Connection) -> int:
         return int(conn.execute("SELECT COUNT(*) FROM course_changes WHERE status = 'open'").fetchone()[0])
 
-    def resolve_course_change(self, conn: sqlite3.Connection, change_id: int, action: str, admin_name: str) -> dict[str, Any] | None:
-        row = conn.execute("SELECT * FROM course_changes WHERE id = ?", (int(change_id),)).fetchone()
-        if not row:
-            return None
-        ts = now_iso()
-        if action == "keep":
-            conn.execute("UPDATE course_changes SET status='kept', resolved_by=?, resolved_at=? WHERE id=?", (str(admin_name)[:64], ts, int(change_id)))
-            return {"ok": True, "status": "kept"}
-        # revert: put the old tee/pin back on the shared course (or remove it if it was an addition)
+    def _restore_course_item(self, conn: sqlite3.Connection, row: sqlite3.Row, by_label: str) -> bool:
+        """Put the old tee/pin back on the shared course (or remove it if it was an addition). False if the course is gone."""
         crow = conn.execute("SELECT * FROM shared_courses WHERE id = ?", (int(row["course_id"]),)).fetchone()
         if not crow:
-            conn.execute("UPDATE course_changes SET status='kept', resolved_by=?, resolved_at=? WHERE id=?", (str(admin_name)[:64], ts, int(change_id)))
-            return {"ok": True, "status": "kept", "note": "Course no longer exists."}
+            return False
         try:
             pins = json.loads(crow["hole_pins_json"] or "{}")
         except Exception:
@@ -4799,14 +4877,66 @@ class SyncStore:
         pins[str(row["hole"])] = hole
         conn.execute(
             "UPDATE shared_courses SET hole_pins_json = ?, version = version + 1, updated_at = ?, updated_by_name = ? WHERE id = ?",
-            (json.dumps(pins)[:64000], ts, f"{str(admin_name)[:40]} (revert)", int(row["course_id"])),
+            (json.dumps(pins)[:64000], now_iso(), f"{str(by_label)[:40]} (revert)", int(row["course_id"])),
         )
+        return True
+
+    def resolve_course_change(self, conn: sqlite3.Connection, change_id: int, action: str, admin_name: str) -> dict[str, Any] | None:
+        row = conn.execute("SELECT * FROM course_changes WHERE id = ?", (int(change_id),)).fetchone()
+        if not row:
+            return None
+        ts = now_iso()
+        nid = row["notification_id"]
+        if action == "keep":
+            conn.execute("UPDATE course_changes SET status='kept', resolved_by=?, resolved_at=? WHERE id=?", (str(admin_name)[:64], ts, int(change_id)))
+            self._clear_course_alerts(conn, [nid])
+            return {"ok": True, "status": "kept"}
+        # revert: put the old tee/pin back on the shared course (or remove it if it was an addition)
+        if not self._restore_course_item(conn, row, admin_name):
+            conn.execute("UPDATE course_changes SET status='kept', resolved_by=?, resolved_at=? WHERE id=?", (str(admin_name)[:64], ts, int(change_id)))
+            self._clear_course_alerts(conn, [nid])
+            return {"ok": True, "status": "kept", "note": "Course no longer exists."}
         conn.execute("UPDATE course_changes SET status='reverted', resolved_by=?, resolved_at=? WHERE id=?", (str(admin_name)[:64], ts, int(change_id)))
+        self._clear_course_alerts(conn, [nid])
         return {"ok": True, "status": "reverted"}
 
     def keep_all_course_changes(self, conn: sqlite3.Connection, admin_name: str) -> int:
+        nids = [r[0] for r in conn.execute("SELECT DISTINCT notification_id FROM course_changes WHERE status = 'open' AND notification_id IS NOT NULL").fetchall()]
         cur = conn.execute("UPDATE course_changes SET status='kept', resolved_by=?, resolved_at=? WHERE status='open'", (str(admin_name)[:64], now_iso()))
+        self._clear_course_alerts(conn, nids)
         return int(cur.rowcount or 0)
+
+    def list_my_course_changes(self, conn: sqlite3.Connection, user_id: int, days: int = 14) -> list[dict[str, Any]]:
+        """The caller's own still-open moves, so a member can undo an accidental tap."""
+        cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=int(days))).isoformat(timespec="seconds")
+        rows = conn.execute(
+            "SELECT * FROM course_changes WHERE status = 'open' AND action = 'moved' AND by_user_id = ? AND created_at >= ? ORDER BY id DESC LIMIT 100",
+            (int(user_id), cutoff),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            for k in ("old_json", "new_json"):
+                try:
+                    d[k.replace("_json", "")] = json.loads(d.pop(k) or "null")
+                except Exception:
+                    d[k.replace("_json", "")] = None
+            d["feet"] = int(round(float(d.get("meters") or 0) * 3.281))
+            d.pop("notification_id", None)
+            out.append(d)
+        return out
+
+    def undo_course_change(self, conn: sqlite3.Connection, change_id: int, user_id: int, username: str) -> dict[str, Any] | None:
+        """The member who made a still-open move puts it back. None = not found / not theirs / already decided."""
+        row = conn.execute(
+            "SELECT * FROM course_changes WHERE id = ? AND status = 'open' AND action = 'moved' AND by_user_id = ?", (int(change_id), int(user_id)),
+        ).fetchone()
+        if not row:
+            return None
+        self._restore_course_item(conn, row, f"@{username or 'member'}")
+        conn.execute("UPDATE course_changes SET status='undone', resolved_by=?, resolved_at=? WHERE id=?", (str(username or "")[:64], now_iso(), int(change_id)))
+        self._clear_course_alerts(conn, [row["notification_id"]])
+        return {"ok": True, "status": "undone"}
 
     def upsert_shared_course(self, conn: sqlite3.Connection, user_id: int, username: str, payload: dict[str, Any]) -> dict[str, Any]:
         name = str(payload.get("name") or "").strip()[:120]
@@ -4841,7 +4971,10 @@ class SyncStore:
         delta_mode = bool(payload.get("delta", False))
         pin_changes: list[dict[str, Any]] = []
         if delta_mode:
-            merged_pins, pin_changes = self._apply_pin_deltas(ex_pins, inc_pins)
+            merged_pins, pin_changes = self._apply_pin_deltas(
+                ex_pins, inc_pins,
+                ignore=self._course_echo_checker(conn, int(existing_row["id"])) if existing_row else None,
+            )
         else:
             merged_pins = self._merge_hole_pins(ex_pins, inc_pins, replace_all=replace_all)
         hp_str = str(payload.get("hole_pars") or "").strip()

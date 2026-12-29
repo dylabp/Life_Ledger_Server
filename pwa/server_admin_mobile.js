@@ -91,6 +91,7 @@ window.MobileServerAdmin = (function () {
     if (hasPerm(state, ["manage_ip_bans", "manage_proxies"])) t.push({ id: "access", label: "🚧 Access & Bans" });
     if (hasPerm(state, ["view_database", "manage_backups"])) t.push({ id: "database", label: "🗄 DB & Backups" });
     if (hasPerm(state, "manage_notifications")) t.push({ id: "notifications", label: "🔔 Alerts & Push" });
+    if (hasPerm(state, ["manage_users", "manage_roles"])) t.push({ id: "social", label: "🌐 Social" });
     if (hasPerm(state, ["view_security", "view_audit"])) t.push({ id: "security", label: "🛡 Security" });
     if (hasPerm(state, "manage_updates")) t.push({ id: "updates", label: "⟳ Updates" });
     return t;
@@ -116,6 +117,10 @@ window.MobileServerAdmin = (function () {
         backups: [],
         backupCfg: null,
         hunterLogCount: 0,
+        social: null,
+        cc: [],
+        ccOpen: 0,
+        ccFilter: "open",
         notifs: [],
         pushUsage: null,
         webpush: null,
@@ -168,6 +173,12 @@ window.MobileServerAdmin = (function () {
         if (hasPerm(state, ["manage_backups", "view_database"])) jobs.push(api("/sync/v1/admin/backups").then((r) => { if (r) { x.backups = r.backups || []; x.backupCfg = r.settings || null; } }).catch((e) => { if (!x.err) x.err = (e && e.message) || "Could not load backups."; }));
       } else if (active === "notifications") {
         jobs.push(api("/sync/v1/admin/notifications").then((r) => { if (r) { x.notifs = r.notifications || []; x.pushUsage = r.push_usage || null; x.webpush = r.webpush || null; } }).catch(() => {}));
+      } else if (active === "social") {
+        jobs.push(api("/sync/v1/admin/social?tag_status=pending").then((r) => { x.social = r || null; }).catch((e) => { x.err = (e && e.message) || "Could not load Social."; }));
+        jobs.push(api("/sync/v1/admin/course-changes?status=" + encodeURIComponent(x.ccFilter || "open")).then((r) => {
+          x.cc = (r && r.changes) || [];
+          x.ccOpen = Number((r && r.open_count) || 0);
+        }).catch(() => {}));
       } else if (active === "security") {
         if (hasPerm(state, "view_security")) jobs.push(api("/sync/v1/admin/security?filter=all").then((r) => { x.security = r; }).catch(() => {}));
         if (hasPerm(state, "view_audit")) jobs.push(api("/sync/v1/admin/audit").then((r) => {
@@ -455,6 +466,47 @@ window.MobileServerAdmin = (function () {
       `;
     }
 
+    if (active === "social") {
+      const cfg = (x.social && x.social.settings) || {};
+      const st = (x.social && x.social.stats) || {};
+      const sw = (key, title, sub, on) => `<label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-msa-soc-set="${key}" ${on ? "checked" : ""} /><span><strong>${title}</strong><span class="m-row-sub" style="display:block">${sub}</span></span></label>`;
+      const filters = [["open", "To review"], ["kept", "Kept"], ["reverted", "Reverted"], ["undone", "Undone"], ["all", "All"]];
+      const what = (c) => {
+        const item = c.kind === "tee" ? (c.item_key ? "Tee " + c.item_key : "Tee") : "Pin " + c.item_key;
+        return c.action === "moved" ? `${item} moved ${Number(c.feet || 0)} ft` : `${item} added`;
+      };
+      const stPill = (c) => c.status === "open" ? "amber" : (c.status === "kept" ? "green" : "neutral");
+      return `
+        <div class="m-card">
+          <div class="m-card-title"><span>🌐 Social</span><button type="button" class="m-btn sm" data-msa-refresh="social">↻</button></div>
+          <div class="m-row-sub" style="margin-bottom:6px">${esc(st.total_users || 0)} members • ${esc(st.public_users || 0)} public • ${esc(st.pending_tags || 0)} round tags waiting</div>
+          ${sw("community_enabled", "Social / Community on", "Members can see each other's rounds and runs.", cfg.community_enabled)}
+          ${sw("auto_sync_courses", "Share courses automatically", "Tees and pins sync between everyone's phones.", cfg.auto_sync_courses)}
+          ${sw("course_move_alerts", "Alert me when a pin or tee moves", "One alert per real move. Keep or Revert clears it.", cfg.course_move_alerts !== false)}
+          ${sw("community_auto_approve_tags", "Auto-approve round tags", "Skip the approval step for tagged rounds.", cfg.community_auto_approve_tags)}
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>📍 Course changes ${x.ccOpen ? `<span class="m-pill amber">${esc(x.ccOpen)} to review</span>` : ""}</span>${x.ccOpen ? `<button type="button" class="m-btn sm" id="btn-msa-cc-keepall">Keep all</button>` : ""}</div>
+          <div class="m-row-sub" style="margin-bottom:6px">When a member moves a tee or pin, it shows up here. <strong>Keep</strong> accepts it. <strong>Revert</strong> puts the old spot back for everyone.</div>
+          <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:6px">
+            ${filters.map(([k, l]) => `<button type="button" class="m-chip ${x.ccFilter === k ? "active" : ""}" data-msa-cc-filter="${k}" style="white-space:nowrap">${l}</button>`).join("")}
+          </div>
+          ${x.cc.length ? x.cc.slice(0, 60).map((c) => `
+            <div style="border-top:1px solid var(--m-border);padding:8px 0">
+              <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
+                <div style="min-width:0"><strong>${esc(c.course_name)}</strong> <span class="m-row-sub">${esc(c.layout)} • Hole ${esc(c.hole)}</span>
+                  <div class="m-row-sub">${esc(what(c))} • @${esc(c.by_name || "?")} • ${esc(String(c.created_at || "").slice(0, 16).replace("T", " "))}</div></div>
+                <span class="m-pill ${stPill(c)}">${esc(c.status === "auto" ? "added" : c.status)}</span>
+              </div>
+              ${(c.status === "open" || c.status === "kept" || c.status === "auto") ? `<div class="m-btn-row" style="margin-top:6px">
+                ${c.status === "open" ? `<button type="button" class="m-btn sm primary" data-msa-cc-act="keep" data-msa-cc-id="${esc(c.id)}">Keep</button>` : ""}
+                <button type="button" class="m-btn sm danger" data-msa-cc-act="revert" data-msa-cc-id="${esc(c.id)}">Revert</button>
+              </div>` : ""}
+            </div>`).join("") : `<div class="m-row-sub" style="padding:8px 0">${x.ccFilter === "open" ? "Nothing to review. When someone moves a tee or pin, it shows up here." : "No changes in this view yet."}</div>`}
+        </div>
+      `;
+    }
+
     if (active === "security") {
       const sec = x.security;
       const sc = (sec && sec.status_counts) || {};
@@ -495,6 +547,24 @@ window.MobileServerAdmin = (function () {
     if (tabBtn) { loadTab(state, api, rerender, tabBtn.dataset.msaTab); return true; }
     const refBtn = target.closest("[data-msa-refresh]");
     if (refBtn) { loadTab(state, api, rerender, refBtn.dataset.msaRefresh); return true; }
+    const ccFil = target.closest("[data-msa-cc-filter]");
+    if (ccFil) { x.ccFilter = ccFil.dataset.msaCcFilter; loadTab(state, api, rerender, "social"); return true; }
+    const ccAct = target.closest("[data-msa-cc-act]");
+    if (ccAct) {
+      const act = ccAct.dataset.msaCcAct;
+      if (act === "revert" && !confirm("Put the previous position back on the shared course for everyone?")) return true;
+      ccAct.disabled = true;
+      api(`/sync/v1/admin/course-changes/${encodeURIComponent(ccAct.dataset.msaCcId)}/${act}`, { method: "POST", body: "{}" })
+        .then(() => { toast(act === "revert" ? "Reverted. Members get the old spot on their next sync." : "Kept ✓"); loadTab(state, api, rerender, "social"); })
+        .catch((e) => { ccAct.disabled = false; toast(e.message || "Failed", true); });
+      return true;
+    }
+    if (target.closest("#btn-msa-cc-keepall")) {
+      api("/sync/v1/admin/course-changes/keep-all", { method: "POST", body: "{}" })
+        .then((r) => { toast(`Kept ${(r && r.kept) || 0} move(s) ✓`); loadTab(state, api, rerender, "social"); })
+        .catch((e) => toast(e.message || "Failed", true));
+      return true;
+    }
     const uact = target.closest("[data-msa-uact]");
     if (uact) {
       api(`/sync/v1/admin/users/${uact.dataset.msaUid}/${uact.dataset.msaUact}`, { method: "POST", body: "{}" })
@@ -626,6 +696,13 @@ window.MobileServerAdmin = (function () {
       api("/sync/v1/admin/audit/toggle", { method: "POST", body: JSON.stringify({ enabled: en }) })
         .then(() => { toast(en ? "Audit logging resumed ✓" : "Audit logging paused"); loadTab(state, api, rerender, "security"); })
         .catch((e) => { target.checked = !en; toast(e.message || "Failed", true); });
+      return true;
+    }
+    if (target.matches && target.matches("input[data-msa-soc-set]")) {
+      const key = target.dataset.msaSocSet, val = Boolean(target.checked);
+      api("/sync/v1/admin/social/settings", { method: "POST", body: JSON.stringify({ [key]: val }) })
+        .then(() => { toast("Saved ✓"); loadTab(state, api, rerender, "social"); })
+        .catch((e) => { target.checked = !val; toast(e.message || "Failed", true); });
       return true;
     }
     if (target.matches && target.matches("input[data-msa-wl-uid]")) {

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.20.10";
+  const PWA_VERSION = "12.20.11";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -5274,10 +5274,38 @@
       createCourse: (f) => { const arr = ensureTable("disc_golf_courses"); arr.push({ id: nextId(arr), ...f, is_active: 1 }); },
       onChanged: () => {
         markDirty();
+        try { _dgRefreshLiveFromCourse(); } catch (err) { console.warn("Live round pin refresh:", err); }
         if (state.tab === "dg_courses" || state.tab === "dg_rounds" || state.tab === "dg_live") safeBgRender();
       },
     });
     return _mCourseSync;
+  }
+  // "↩ Undo Pin X move": shown for a while after a player moves an already-marked pin, for the accidental tap.
+  function _dgUndoPinRowHtml(rd) {
+    const u = rd && rd.pin_undo;
+    if (!u || Number(u.hole) !== Number(rd.hole_idx) || Date.now() - Number(u.at || 0) > 30 * 60 * 1000) return "";
+    return `<button type="button" class="m-btn sm" id="dgl-undo-pin" style="width:100%">↩ Undo Pin ${esc(u.letter)} move (put it back)</button>`;
+  }
+  // A live round copied the course's pins when it started. When the course changes (a friend moved a pin, an admin reverted one),
+  // the pins this round has not touched follow it, so the map shows the right spot and the round never pushes the old one back.
+  function _dgRefreshLiveFromCourse() {
+    const rd = getDgLiveRound();
+    const CS = window.LifeLedgerCommunity && window.LifeLedgerCommunity.courseSync;
+    if (!rd || !rd.hole_pins || !CS || !CS.applyServerCourse) return false;
+    const c = _dgCourseForRound(rd);
+    if (!c || !c.hole_pins_json) return false;
+    const ap = CS.applyServerCourse(rd.hole_pins, c.hole_pins_json, rd.pins_seen);
+    if (!ap.changed) return false;
+    const next = {};
+    Object.keys(ap.pins).forEach((hk) => {
+      const i = Number(hk) - 1;
+      next[hk] = _dgToLiveEntry(ap.pins[hk], rd.hole_pars && rd.hole_pars[i], rd.hole_distances && rd.hole_distances[i]);
+    });
+    if (JSON.stringify(next) === JSON.stringify(rd.hole_pins)) return false;
+    rd.hole_pins = next;
+    rd.pins_seen = CS.canon(next);
+    saveDgLiveRound(rd);
+    return true;
   }
   async function runMobileCourseSync(opts) {
     const cs = mobileCourseSync();
@@ -7188,6 +7216,7 @@
             <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 7px;font-size:11px;flex-shrink:0" data-nc-del-srv="${esc(String(n.id))}" aria-label="Clear alert">×</button>
           </div>
           <div class="m-row-sub">${esc(n.message)}</div>
+          ${(n.category === "course_move" && isServerAdmin()) ? `<button type="button" class="m-btn sm primary" style="min-height:28px" data-nc-cc-review="1">Review: Keep or Revert →</button>` : ""}
         </div>`).join("")}` : ""}
       <div class="m-an-subhdr">Recent Phone Alerts (${inbox.length})</div>
       <div style="max-height:46dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
@@ -7246,6 +7275,12 @@
       }
       openMobileNotifCenter();
       render();
+    });
+    document.querySelectorAll("[data-nc-cc-review]").forEach((b) => b.onclick = () => {
+      closeSheet();
+      state.tab = "more"; state.moreSub = "server_admin";
+      render();
+      if (window.MobileServerAdmin) window.MobileServerAdmin.loadTab(state, api, safeBgRender, "social");
     });
     document.querySelectorAll("[data-nc-del-local]").forEach((b) => b.onclick = () => {
       const targetId = String(b.dataset.ncDelLocal || "");
@@ -13672,7 +13707,14 @@
   function getDgLiveRound() {
     try {
       const o = JSON.parse(localStorage.getItem(DG_LIVE_KEY) || "null");
-      return (o && Array.isArray(o.players) && o.holes_count > 0) ? o : null;
+      if (!(o && Array.isArray(o.players) && o.holes_count > 0)) return null;
+      // pins_seen = the pins this round has already shared with / pulled from the course. Only what differs from it is ever written
+      // back, so an old copy can't overwrite newer pins (the cause of repeated "pin moved" alerts). Rounds saved before this existed start here.
+      if (!o.pins_seen && o.hole_pins) {
+        const CS = window.LifeLedgerCommunity && window.LifeLedgerCommunity.courseSync;
+        if (CS && CS.canon) o.pins_seen = CS.canon(o.hole_pins);
+      }
+      return o;
     } catch { return null; }
   }
   function saveDgLiveRound(rd) {
@@ -14562,7 +14604,15 @@
     if (rd.hole_distances && rd.hole_distances.some((x) => Number(x || 0) > 0)) c.hole_distances = rd.hole_distances.join(",");
     if (rd.hole_labels && rd.hole_labels.some((l, i) => l && l !== String(i + 1))) c.hole_labels = rd.hole_labels.join(",");
     if (rd.hole_notes) c.hole_notes_json = JSON.stringify(rd.hole_notes);
-    if (rd.hole_pins) c.hole_pins_json = _normCoursePinsCanonical(rd.hole_pins);
+    if (rd.hole_pins) {
+      const CS = window.LifeLedgerCommunity && window.LifeLedgerCommunity.courseSync;
+      if (CS && CS.applyDelta && CS.diffCourse) {
+        // write only what this round changed, never its whole (possibly older) copy of every pin
+        const delta = CS.diffCourse(rd.hole_pins, rd.pins_seen || c.hole_pins_json, null);
+        c.hole_pins_json = JSON.stringify(CS.applyDelta(c.hole_pins_json, delta));
+        rd.pins_seen = CS.canon(rd.hole_pins);
+      } else c.hole_pins_json = _normCoursePinsCanonical(rd.hole_pins);
+    }
     if (!c.distance_unit) c.distance_unit = rd.distance_unit || "ft";
     const bf = rd.hole_pins ? _dgBackfillTeeDistances(rd.course_name, rd.hole_pins) : 0;
     if (bf > 0) toast(`✨ Backfilled ${bf} past tee shot distance(s)!`);
@@ -15369,6 +15419,7 @@
           <button type="button" class="m-btn ${hasTee ? "" : "primary"} sm" id="dgl-save-tee">🏁 ${hasTee ? "Re-Mark Tee" : "Mark Tee"}</button>
           <button type="button" class="m-btn ${hasPin ? "" : "primary"} sm" id="dgl-save-pin">🎯 ${hasPin ? `Re-Mark Pin ${esc(curPinEntry.active)}` : `Mark Pin ${esc(curPinEntry.active)}`}</button>
         </div>` : ""}
+        ${gpsOn ? _dgUndoPinRowHtml(rd) : ""}
         ${firstMissingTee ? `<div style="padding:8px 10px;border-radius:9px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);font-size:11.5px;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
           <span>⚠️ <strong>Shot #1 missing Tee GPS distance</strong></span>
           <span style="display:flex;gap:5px">
@@ -15513,6 +15564,7 @@
             <button type="button" class="m-chip" style="min-height:26px;font-size:11px;padding:1px 9px" id="dgl-add-pin">+ Pin</button>
             <button type="button" class="m-chip" style="min-height:26px;font-size:10.5px;padding:1px 8px;margin-left:auto" id="dgl-manual-pin">Manual</button>
           </div>
+          ${_dgUndoPinRowHtml(rd)}
           ${(curPinEntry.tees && Object.keys(curPinEntry.tees).filter((k) => k !== "Main").length) ? `<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
             <span class="m-muted" style="font-size:10.5px">Tee:</span>
             ${["Main", ...Object.keys(curPinEntry.tees).filter((k) => k !== "Main")].map((tk) => `<button type="button" class="m-chip ${(curPinEntry.active_tee || "Main") === tk ? "active" : ""}" style="min-height:24px;font-size:10.5px;padding:1px 8px" data-dgl-tee="${esc(tk)}">🏁 ${esc(tk)}</button>`).join("")}
@@ -16027,6 +16079,9 @@
       const pe = _dgGetHolePinEntry(rd, hIdx);
       pe.active = letter;
       const existingPos = pe.positions[pe.active] || {};
+      const hadSpot = existingPos.lat != null && existingPos.lng != null;
+      rd.pin_undo = (hadSpot && _haversineFeet(existingPos.lat, existingPos.lng, pos.lat, pos.lng).feet > 10)
+        ? { hole: hIdx, letter: pe.active, old: { lat: Number(existingPos.lat), lng: Number(existingPos.lng) }, at: Date.now() } : null;
       const baseP = (Array.isArray(rd.course_base_pars) && Number(rd.course_base_pars[hIdx]) > 0) ? Number(rd.course_base_pars[hIdx]) : Number(rd.hole_pars[hIdx] || 3);
       const pinParToKeep = existingPos.par_set ? Number(existingPos.par || 3) : (rd.par_overrides && rd.par_overrides[String(hIdx + 1)] ? baseP : Number(rd.hole_pars[hIdx] || 3));
       pe.positions[pe.active] = { ...existingPos, par: pinParToKeep, lat: pos.lat, lng: pos.lng };
@@ -16093,6 +16148,33 @@
       on("dgl-bk-new", () => placePin(pos, hIdx, newLetter));
       on("dgl-bk-move", () => placePin(pos, hIdx, a.active));
       on("dgl-bk-same", () => {});
+    };
+    const undoPinBtn = document.getElementById("dgl-undo-pin");
+    if (undoPinBtn) undoPinBtn.onclick = async () => {
+      const u = rd.pin_undo;
+      if (!u) return;
+      undoPinBtn.disabled = true;
+      const pe = _dgGetHolePinEntry(rd, u.hole);
+      pe.positions[u.letter] = { ...(pe.positions[u.letter] || {}), lat: u.old.lat, lng: u.old.lng };
+      pe.active = u.letter;
+      _dgAutoHoleDist(pe, u.hole);
+      saveDgHolePin(rd.course_name, rd.layout, u.hole + 1, u.old.lat, u.old.lng);
+      rd.pin_undo = null;
+      saveDgLiveRound(rd);
+      try { _dgSavePinToPreset(rd); } catch (err) { console.warn("Preset pin save warning:", err); }
+      // if the move already reached the server, close it there too so the admin's alert goes away (offline: the next sync does it)
+      let closed = false;
+      if (state.auth && state.auth.token && navigator.onLine) {
+        try {
+          const crs = _dgCourseForRound(rd);
+          const nm = normDgCourseName((crs && crs.name) || rd.course_name);
+          const mine = await api("/sync/v1/community/course-changes/mine");
+          const hit = ((mine && mine.changes) || []).find((ch) => ch.kind === "pin" && String(ch.hole) === String(u.hole + 1) && String(ch.item_key) === String(u.letter) && normDgCourseName(ch.course_name) === nm);
+          if (hit) { await api(`/sync/v1/community/course-changes/${hit.id}/undo`, { method: "POST", body: "{}" }); closed = true; }
+        } catch (_) {}
+      }
+      toast(closed ? `Pin ${u.letter} moved back. The admin alert was cleared.` : `Pin ${u.letter} moved back.`);
+      render();
     };
     const spBtn = document.getElementById("dgl-save-pin");
     if (spBtn) spBtn.onclick = () => {
@@ -30136,7 +30218,7 @@
     } catch {}
   }
 
-  // ---- v10.20.10: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.20.11: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

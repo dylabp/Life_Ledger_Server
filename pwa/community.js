@@ -2171,6 +2171,21 @@
     return { pins: local, changed };
   }
 
+  /** Put only the `delta` items (from diffCourse) onto a course. Everything else on the course stays as it is, so a stale copy can never
+   *  write old pins back over newer ones. Returns the pins object (canonical form). */
+  function applyDelta(courseRaw, deltaRaw) {
+    const course = csCanon(courseRaw), delta = csCanon(deltaRaw);
+    Object.keys(delta).forEach((hk) => {
+      const d = delta[hk], h = course[hk] || (course[hk] = {});
+      if (d.tee_lat != null && d.tee_lng != null) { h.tee_lat = d.tee_lat; h.tee_lng = d.tee_lng; }
+      Object.keys(d.tees || {}).forEach((tk) => { h.tees = h.tees || {}; h.tees[tk] = { ...(h.tees[tk] || {}), ...d.tees[tk] }; });
+      Object.keys(d.pins || {}).forEach((pk) => { h.pins = h.pins || {}; h.pins[pk] = { ...(h.pins[pk] || {}), ...d.pins[pk] }; });
+      if (d.active_tee) h.active_tee = d.active_tee;
+      if (d.active) h.active = d.active;
+    });
+    return course;
+  }
+
   function csKey(name, layout) { return `${String(name || "").trim().toLowerCase()}|${String(layout || "Main 18").trim().toLowerCase()}`; }
   function readBase(key) {
     try { const v = global.localStorage.getItem(CS_BASE_PREFIX + key); return v ? JSON.parse(v) : null; } catch { return null; }
@@ -2284,7 +2299,7 @@
     return { run, schedule, get lastResult() { return lastResult; } };
   }
 
-  const courseSync = { diffCourse, applyServerCourse, readBase, writeBase, csKey, csCount, canon: csCanon, items: csItems, create: createCourseSync };
+  const courseSync = { diffCourse, applyServerCourse, applyDelta, readBase, writeBase, csKey, csCount, canon: csCanon, items: csItems, create: createCourseSync };
 
   global.LifeLedgerCommunity = {
     courseSync,

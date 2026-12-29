@@ -1618,6 +1618,16 @@ def make_handler(
                     })
                     return
 
+                if path == "/sync/v1/community/course-changes/mine":
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    self._send_json({"changes": store.list_my_course_changes(conn, int(sess["user_id"]))})
+                    return
+
                 if path == "/sync/v1/community/rounds/pending":
                     sess = self._require_user(conn)
                     if not sess:
@@ -1710,7 +1720,7 @@ def make_handler(
                         return
                     qs_cc = parse_qs(parsed.query)
                     st_cc = (qs_cc.get("status", ["open"])[0] or "open").strip().lower()
-                    if st_cc not in ("open", "auto", "kept", "reverted", "all"):
+                    if st_cc not in ("open", "auto", "kept", "reverted", "undone", "all"):
                         st_cc = "open"
                     self._send_json({"changes": store.list_course_changes(conn, st_cc), "open_count": store.count_open_course_changes(conn)})
                     return
@@ -4031,6 +4041,22 @@ def make_handler(
                         return
                     store.log_event(conn, "community_course_shared", int(sess["user_id"]), None, f"{course.get('name')} ({course.get('layout')}) v{course.get('version')}")
                     self._send_json({"ok": True, "course": course, "auto_sync_courses": bool(srv_cfg.get("auto_sync_courses", True))})
+                    return
+
+                m_ccu = re.fullmatch(r"/sync/v1/community/course-changes/(\d+)/undo", path)
+                if m_ccu:
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    if not store.get_settings(conn).get("community_enabled", False):
+                        self._send_error("Social / Community sharing is disabled by your server admin.", 403)
+                        return
+                    res_u = store.undo_course_change(conn, int(m_ccu.group(1)), int(sess["user_id"]), str(sess.get("username") or ""))
+                    if not res_u:
+                        self._send_error("That move can't be undone (not yours, or already decided by an admin).", 404)
+                        return
+                    store.log_event(conn, "community_course_change_undo", int(sess["user_id"]), None, m_ccu.group(1))
+                    self._send_json(res_u)
                     return
 
                 if path == "/sync/v1/community/profile":

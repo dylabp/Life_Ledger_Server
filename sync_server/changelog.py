@@ -4,6 +4,20 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.20.11",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.20.11 — Disc golf: one alert per pin move, Social admin on phone, undo pin move + Mobile PWA v12.20.11",
+        "highlights": [
+            "Bundles Mobile PWA v12.20.11.",
+            "Pin moves no longer repeat: a live round only writes back the pins it changed, and the server keeps one alert per real move (moving it again updates it, moving it back closes it)",
+            "Keep / Revert now stick: a phone that hasn't caught up can't re-send a move an admin already decided, and deciding clears the alert",
+            "Phone admin panel: new Social section with the Social switches and a Course changes list (Keep, Revert, Keep all); tapping a pin-moved alert opens it",
+            "Undo pin move: right after moving a marked pin in a live round, an Undo button puts it back (and clears the admin alert if it already synced)",
+            "Live rounds now follow pins changed on the course (friend moves, admin reverts) for pins the round hasn't touched",
+        ],
+    },
+    {
         "version": "10.20.10",
         "date": "2026-12-28",
         "channel": "release",

@@ -891,7 +891,7 @@
     });
     tb.innerHTML = rows.length ? rows.map((c) => {
       const isOpen = c.status === "open";
-      const stCls = isOpen ? "badge-amber" : (c.status === "reverted" ? "badge-neutral" : "badge-green");
+      const stCls = isOpen ? "badge-amber" : ((c.status === "reverted" || c.status === "undone") ? "badge-neutral" : "badge-green");
       const stTxt = c.status === "auto" ? "added" : c.status;
       return "<tr><td>" + esc(_socShortDate(c.created_at)) + "</td><td>" + esc(c.course_name) + ' <span class="muted small">' + esc(c.layout) + "</span></td><td>" + esc(c.hole) +
         "</td><td>" + esc(_ccWhat(c)) + "</td><td>@" + esc(c.by_name || "?") + '</td><td><span class="badge ' + stCls + '">' + esc(stTxt) + "</span></td><td>" +
@@ -2413,8 +2413,8 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "10.20.10",
-      pwaVersion: h.pwa_version || "10.20.10",
+      serverVersion: h.version || "10.20.11",
+      pwaVersion: h.pwa_version || "10.20.11",
       search: state.aboutSearch || "",
     });
     const inp = el("srv-about-search");
@@ -2747,7 +2747,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v10.20.10</strong>
+      <strong>Welcome to LifeLedger Sync Server v10.20.11</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>
