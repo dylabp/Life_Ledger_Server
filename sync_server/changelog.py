@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.21.11",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v10.21.11 — Sidebar: apps open from their name, chevron shows shortcuts + Mobile PWA v12.21.11",
+        "highlights": [
+            "Bundles Mobile PWA v12.21.11.",
+            "Click an app's name in the sidebar (Health, School, Vehicles, Disc Golf, Taxes) to open it; the small chevron next to it only shows or hides its shortcuts",
+            "Shortcuts jump straight to that app's tab, and both the app and the tab are highlighted",
+            "Sidebar trees start collapsed, and opening an app expands only its own tree so they no longer pile up",
+            "Category menu and the compact icon rail follow the same open/peek split",
+        ],
+    },
+    {
         "version": "10.21.10",
         "date": "2026-12-29",
         "channel": "release",
