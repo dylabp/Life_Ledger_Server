@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.21.0",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.21.0 — Smart Detector automations: duplicates, bills & alert reminders + Mobile PWA v12.21.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.21.0.",
+            "Duplicate transactions are now grouped and judged: charges your bank listed separately (like several Google One purchases in one day) are recognised as real repeat purchases instead of being flagged as duplicates",
+            "New Automations card in Smart Detectors: optional auto-merge of certain duplicates, auto-tracking of steady recurring bills, and reminders for serious alerts. Each is off by default, previews first, and every run can be undone",
+            "CSV/OFX import now keeps repeated identical lines from one file (five identical charges import as five); re-importing the same file still skips them",
+        ],
+    },
+    {
         "version": "10.20.11",
         "date": "2026-12-28",
         "channel": "release",

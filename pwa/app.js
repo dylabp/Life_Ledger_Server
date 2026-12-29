@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.20.11";
+  const PWA_VERSION = "12.21.0";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -4397,6 +4397,7 @@
                 category: _matchMobilePlaidCategory(`${desc} ${rawDesc}`, merchant, ty, rules),
                 type: ty, amount: amt, source: "plaid", status: st, external_id: extId,
                 is_transfer: 0, linked_transaction_id: null, notes: rawNote, manual_override: 0, is_demo: 0,
+                created_at: new Date().toISOString(),
               });
               if (isBalLocked) balLockedSeen.add(localId);
               else adjustAccountBal(localId, ty, amt);
@@ -4463,8 +4464,10 @@
     const matched = touched.length ? matchMobileTransfers(touched) : 0;
     const matchedLoans = matchMobileLoanPayments(true);
     const clearedRems = reconcileMobilePaymentReminders();
-    const protNote = [gigLogged ? `${gigLogged} gig deposit(s) logged` : "", balancesUpdated ? `${balancesUpdated} live bal` : "", matchedLoans ? `${matchedLoans} loan pmt` : "", clearedRems ? `${clearedRems} reminder/bill cleared` : "", skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
-    if (imported || updated || removed || matched || matchedLoans || clearedRems || balancesUpdated || gigLogged) {
+    const auto = imported ? _sdRunAutomations("plaid_sync") : { merged: 0, bills: 0, reminders: 0 };
+    const dupMerged = auto.merged + auto.bills + auto.reminders;
+    const protNote = [auto.merged ? `${auto.merged} duplicate(s) merged` : "", auto.bills ? `${auto.bills} bill(s) tracked` : "", auto.reminders ? `${auto.reminders} reminder(s) made` : "", gigLogged ? `${gigLogged} gig deposit(s) logged` : "", balancesUpdated ? `${balancesUpdated} live bal` : "", matchedLoans ? `${matchedLoans} loan pmt` : "", clearedRems ? `${clearedRems} reminder/bill cleared` : "", skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
+    if (imported || updated || removed || matched || matchedLoans || clearedRems || balancesUpdated || gigLogged || dupMerged) {
       await commitLocalEdit(`Plaid Sync: +${imported} new, ${updated} updated, ${removed} removed, ${matched} transfer pair(s)${protNote ? ` • ${protNote}` : ""}`);
     } else if (errs.length) {
       toast(errs[0], true);
@@ -20718,78 +20721,16 @@
       const disSet = _sdLoadDismissed();
 
       // 1. Recurring bills detector (on-device)
-      const groups = new Map();
-      txns.forEach((t) => {
-        if (String(t.type || "").toLowerCase() !== "expense") return;
-        const amt = Math.abs(Number(t.amount || 0));
-        const dMs = Date.parse(String(t.date || "").slice(0, 10));
-        const k = normM(t);
-        if (!amt || !dMs || k.length < 3) return;
-        if (!groups.has(k)) groups.set(k, []);
-        groups.get(k).push({ dMs, date: String(t.date || "").slice(0, 10), amt, disp: String(t.merchant || t.description || k).slice(0, 42), cat: t.category || "Phone & Subscriptions", accId: t.account_id || null });
-      });
-      const recBills = [];
-      groups.forEach((arr, k) => {
-        arr.sort((a, b) => a.dMs - b.dMs);
-        const dedup = [];
-        arr.forEach((it) => { if (!dedup.length || (it.dMs - dedup[dedup.length - 1].dMs) / dayMs > 2) dedup.push(it); });
-        if (dedup.length < 2) return;
-        const gaps = [];
-        for (let i = 1; i < dedup.length; i++) gaps.push((dedup[i].dMs - dedup[i - 1].dMs) / dayMs);
-        gaps.sort((a, b) => a - b);
-        const medGap = gaps[Math.floor(gaps.length / 2)];
-        let freq = ""; let step = 30;
-        if (medGap >= 5 && medGap <= 9 && dedup.length >= 3) { freq = "weekly"; step = 7; }
-        else if (medGap >= 12 && medGap <= 17) { freq = "biweekly"; step = 14; }
-        else if (medGap >= 25 && medGap <= 36) { freq = "monthly"; step = 30; }
-        else if (medGap >= 80 && medGap <= 102) { freq = "quarterly"; step = 91; }
-        else if (medGap >= 345 && medGap <= 385) { freq = "annual"; step = 365; }
-        if (!freq) return;
-        const last = dedup[dedup.length - 1];
-        if ((todayMs - last.dMs) / dayMs > Math.max(45, step * 2.2)) return;
-        const already = subs.some((s) => {
-          const sn = String(s.name || s.vendor || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-          const kn = k.replace(/[^a-z0-9]/g, "");
-          return sn && kn && (sn === kn || (sn.length >= 4 && kn.length >= 4 && (sn.includes(kn) || kn.includes(sn))));
-        });
-        if (already) return;
-        const fp = `rec:${k}:${freq}`;
-        if (disSet.has(fp)) return;
-        const avg = dedup.reduce((s, x) => s + x.amt, 0) / dedup.length;
-        const minA = Math.min(...dedup.map((x) => x.amt));
-        const maxA = Math.max(...dedup.map((x) => x.amt));
-        const nextDue = new Date(last.dMs + step * dayMs).toISOString().slice(0, 10);
-        recBills.push({ fp, name: last.disp, freq, amount: Number(avg.toFixed(2)), isVar: (maxA - minA) / Math.max(avg, 0.01) > 0.15, count: dedup.length, cat: last.cat, accId: last.accId, nextDue });
-      });
+      const recBills = _sdRecurringBills(txns, subs, disSet);
 
-      // 2. Duplicate detector (within 2 days, exact amount & same account)
-      const dups = [];
+      // 2. Duplicate detector: clusters with a verdict each (same rules as the desktop, see dup_rules.js)
+      const _scan = _sdScan();
+      const dups = _scan.clusters.filter((c) => c.status !== "separate");
+      const sepClusters = _scan.clusters.filter((c) => c.status === "separate");
+      const dupMode = _sdDupMode();
+      const sdRuns = [...tbl("detector_runs")].reverse().slice(0, 5);
+
       const recentTx = txns.filter((t) => { const ms = Date.parse(String(t.date || "").slice(0, 10)); return ms && (todayMs - ms) / dayMs <= 120; });
-      const bk = new Map();
-      recentTx.forEach((t) => {
-        const key = `${t.account_id || ""}|${t.type || "expense"}|${Math.round(Math.abs(Number(t.amount || 0)) * 100)}`;
-        if (!bk.has(key)) bk.set(key, []);
-        bk.get(key).push(t);
-      });
-      bk.forEach((arr) => {
-        if (arr.length < 2) return;
-        for (let i = 0; i < arr.length; i++) {
-          for (let j = i + 1; j < arr.length; j++) {
-            const a = arr[i], b = arr[j];
-            const da = Date.parse(String(a.date || "").slice(0, 10)), db = Date.parse(String(b.date || "").slice(0, 10));
-            if (Math.abs(da - db) / dayMs > 2) continue;
-            const ka = normM(a), kb = normM(b);
-            if (ka && kb && ka !== kb && !ka.includes(kb) && !kb.includes(ka)) continue;
-            // Same rules as the desktop detector: pending-then-posted is one purchase settling; same source only counts on the same or next day.
-            const stA = String(a.status || "").toLowerCase(), stB = String(b.status || "").toLowerCase();
-            if ((stA === "pending" || stB === "pending") && !(stA === "pending" && stB === "pending")) continue;
-            if (String(a.source || "manual") === String(b.source || "manual") && Math.abs(da - db) / dayMs > 1) continue;
-            const fp = `dup:${Math.min(Number(a.id || 0), Number(b.id || 0))}:${Math.max(Number(a.id || 0), Number(b.id || 0))}`;
-            if (disSet.has(fp)) continue;
-            dups.push({ fp, a, b, amt: Math.abs(Number(a.amount || 0)) });
-          }
-        }
-      });
 
       // 3. Fee alerts (last 60 days)
       const feeRe = /\b(overdraft|nsf\s*fee|late\s*fee|atm\s*fee|maintenance\s*fee|annual\s*fee|wire\s*fee|foreign\s*transaction\s*fee)\b/i;
@@ -20819,6 +20760,32 @@
           ${disSet.size ? `<button type="button" class="m-btn sm" id="btn-m-sd-restore" style="margin-top:8px">↺ Restore Dismissed (${disSet.size})</button>` : ""}
         </div>
         <div class="m-card">
+          <div class="m-card-title"><span>⚙️ Automations</span></div>
+          <div class="m-row-sub">Let Smart Detectors do routine clean-up after each bank sync. Off until you turn it on, previewed first, and every change can be undone.</div>
+          <div style="border-top:1px solid var(--m-border);margin-top:8px;padding-top:8px">
+            <strong>👯 Duplicate transactions</strong>
+            <div class="m-row-sub" style="margin:2px 0 6px">${esc((window.LL_DETECT && window.LL_DETECT.dupModes && window.LL_DETECT.dupModes[dupMode]) || "")}</div>
+            <select id="sel-m-sd-dupmode" class="m-input" style="width:100%">
+              <option value="off" ${dupMode === "off" ? "selected" : ""}>Off — just show me</option>
+              <option value="review" ${dupMode === "review" ? "selected" : ""}>Sort them, I'll approve</option>
+              <option value="auto" ${dupMode === "auto" ? "selected" : ""}>Auto-merge the certain ones</option>
+            </select>
+            <div style="display:flex;gap:6px;margin-top:6px">
+              <button type="button" class="m-btn sm" id="btn-m-sd-preview">Preview</button>
+              ${dupMode === "auto" || _sdFlag("exp_auto_track_bills") || _sdFlag("exp_auto_alert_reminders") ? `<button type="button" class="m-btn sm" id="btn-m-sd-run" title="Run every automation that is on, right now">Run now</button>` : ""}
+            </div>
+            <div style="border-top:1px solid var(--m-border);margin-top:8px;padding-top:8px">
+              <label class="m-toggle-row"><input type="checkbox" id="chk-m-sd-auto-bills" ${_sdFlag("exp_auto_track_bills") ? "checked" : ""} /><span>🔄 Track recurring bills automatically</span></label>
+              <div class="m-row-sub">Only charges that repeat on a steady schedule at the same amount (3+ times). <a href="#" data-m-sd-preview-kind="bills">Preview</a></div>
+            </div>
+            <div style="border-top:1px solid var(--m-border);margin-top:8px;padding-top:8px">
+              <label class="m-toggle-row"><input type="checkbox" id="chk-m-sd-auto-alerts" ${_sdFlag("exp_auto_alert_reminders") ? "checked" : ""} /><span>🔔 Make reminders for serious alerts</span></label>
+              <div class="m-row-sub">Big fees, a card near its limit, a medication almost out. Never repeated. <a href="#" data-m-sd-preview-kind="alerts">Preview</a></div>
+            </div>
+            ${sdRuns.length ? `<div style="margin-top:8px"><div class="m-row-sub" style="font-weight:700">Automation history</div>${sdRuns.map((x) => { let sm = {}; try { sm = JSON.parse(x.summary_json || "{}"); } catch {} return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0"><span class="m-row-sub">${esc(String(x.started_at || "").replace("T", " ").slice(0, 16))} • ${x.kind === "bills" ? `tracked ${Number(sm.count || 0)} bill${Number(sm.count) === 1 ? "" : "s"}` : x.kind === "alerts" ? `made ${Number(sm.count || 0)} reminder${Number(sm.count) === 1 ? "" : "s"}` : `merged ${Number(sm.merged || sm.count || 0)}`}${sm.undone_at ? " • undone" : ""}</span>${sm.undone_at ? "" : `<button type="button" class="m-btn sm" data-m-sd-undo-run="${esc(x.run_id)}">Undo this run</button>`}</div>`; }).join("")}</div>` : ""}
+          </div>
+        </div>
+        <div class="m-card">
           <div class="m-card-title"><span>${esc((window.LL_DETECT ? window.LL_DETECT.KINDS.recurring.icon + " " + window.LL_DETECT.KINDS.recurring.name : "🔄 Recurring Bills / Subs"))} (${recBills.length})</span></div>
           ${window.LL_DETECT ? `<div class="m-row-sub" style="margin-bottom:4px">${esc(window.LL_DETECT.KINDS.recurring.what)}</div>` : ""}
           ${recBills.map((b, i) => `<div style="border-top:1px solid var(--m-border);padding:8px 0">
@@ -20833,17 +20800,9 @@
         <div class="m-card">
           <div class="m-card-title"><span>${esc(window.LL_DETECT ? window.LL_DETECT.KINDS.duplicates.icon + " " + window.LL_DETECT.KINDS.duplicates.name : "👯 Possible Duplicates")} (${dups.length})</span></div>
           ${window.LL_DETECT ? `<div class="m-row-sub" style="margin-bottom:4px">${esc(window.LL_DETECT.KINDS.duplicates.what)}</div>` : ""}
-          ${dups.slice(0, 20).map((d) => { const dd = Math.round(Math.abs(Date.parse(String(d.a.date).slice(0, 10)) - Date.parse(String(d.b.date).slice(0, 10))) / 86400000); const v = window.LL_DETECT ? window.LL_DETECT.dupVerdict(d.a, d.b, dd) : null; const SL = (t) => (window.LL_DETECT ? window.LL_DETECT.sourceLabel(t.source) : (t.source || "")); return `<div style="border-top:1px solid var(--m-border);padding:8px 0">
-            <strong>$${d.amt.toFixed(2)}</strong> ${v ? `<span class="m-pill ${v.tone === "likely" ? "amber" : "neutral"}">${esc(v.title)}</span>` : ""}
-            ${v ? `<div class="m-row-sub" style="margin:3px 0">${esc(v.text)}</div>` : ""}
-            <div class="m-row-sub">First: ${esc(d.a.date)} • ${esc(d.a.merchant || d.a.description)} • ${esc(SL(d.a))}</div>
-            <div class="m-row-sub">Second: ${esc(d.b.date)} • ${esc(d.b.merchant || d.b.description)} • ${esc(SL(d.b))}</div>
-            <div style="display:flex;gap:6px;margin-top:6px">
-              <button type="button" class="m-btn sm primary" data-m-sd-merge="${esc(d.a.id)}:${esc(d.b.id)}">Merge into one</button>
-              <button type="button" class="m-btn sm" data-m-sd-dis="${esc(d.fp)}">They're different</button>
-            </div>
-          </div>`; }).join("") || `<div class="m-row-sub">No duplicate pairs detected.</div>`}
-          ${tbl("transaction_merge_log").length ? `<div style="border-top:1px solid var(--m-border);margin-top:8px;padding-top:8px"><div class="m-row-sub" style="font-weight:700">Recently merged</div>${[...tbl("transaction_merge_log")].reverse().slice(0, 8).map((m) => { let r = {}; try { r = JSON.parse(m.removed_json || "{}"); } catch {} return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0"><span class="m-row-sub">${esc(String(r.date || "").slice(0, 10))} • ${esc(r.merchant || r.description || "Transaction")} • $${Math.abs(Number(r.amount || 0)).toFixed(2)}</span><button type="button" class="m-btn sm" data-m-sd-undo="${esc(m.id)}">Undo</button></div>`; }).join("")}</div>` : ""}
+          ${dups.slice(0, 20).map((c) => _sdClusterCardHtml(c)).join("") || `<div class="m-row-sub">Nothing needs a look right now.</div>`}
+          ${sepClusters.length ? `<details style="border-top:1px solid var(--m-border);margin-top:8px;padding-top:8px"><summary class="m-row-sub" style="font-weight:700;cursor:pointer">Looks like separate purchases (${sepClusters.length}) — no action needed</summary>${sepClusters.slice(0, 30).map((c) => `<div style="padding:6px 0"><strong>${c.count} × $${c.amount.toFixed(2)}</strong> ${esc(c.merchant)} <span class="m-row-sub">• ${esc(c.first_date)}${c.last_date !== c.first_date ? ` → ${esc(c.last_date)}` : ""}</span><div class="m-row-sub">${esc(c.reason)}</div></div>`).join("")}</details>` : ""}
+          ${tbl("transaction_merge_log").length ? `<div style="border-top:1px solid var(--m-border);margin-top:8px;padding-top:8px"><div class="m-row-sub" style="font-weight:700">Recently merged</div>${[...tbl("transaction_merge_log")].reverse().slice(0, 8).map((m) => { let r = {}; try { r = JSON.parse(m.removed_json || "{}"); } catch {} return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0"><span class="m-row-sub">${esc(String(r.date || "").slice(0, 10))} • ${esc(r.merchant || r.description || "Transaction")} • $${Math.abs(Number(r.amount || 0)).toFixed(2)}${Number(m.auto) ? " • auto" : ""}</span><button type="button" class="m-btn sm" data-m-sd-undo="${esc(m.id)}">Undo</button></div>`; }).join("")}</div>` : ""}
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>${esc(window.LL_DETECT ? window.LL_DETECT.KINDS.anomalies.icon + " " + window.LL_DETECT.KINDS.anomalies.name : "🚨 Fee Alerts")} (${fees.length})</span></div>
@@ -24441,9 +24400,271 @@
     try { localStorage.setItem("ll_m_sd_dismissed", JSON.stringify(arr)); } catch {}
     setMobileSetting("detector_dismissed_json", JSON.stringify(arr));
   }
+  // Recurring charges not yet tracked as bills (on-device, same cadence bands as the desktop detector).
+  function _sdRecurringBills(txns, subs, disSet) {
+    const normM = (t) => String(t.merchant || t.description || "").toLowerCase().replace(/#\d+|\b\d{4,}\b|[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 48);
+    const todayMs = Date.now();
+    const dayMs = 86400000;
+    const groups = new Map();
+    txns.forEach((t) => {
+      if (String(t.type || "").toLowerCase() !== "expense") return;
+      const amt = Math.abs(Number(t.amount || 0));
+      const dMs = Date.parse(String(t.date || "").slice(0, 10));
+      const k = normM(t);
+      if (!amt || !dMs || k.length < 3) return;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push({ dMs, date: String(t.date || "").slice(0, 10), amt, disp: String(t.merchant || t.description || k).slice(0, 42), cat: t.category || "Phone & Subscriptions", accId: t.account_id || null });
+    });
+    const recBills = [];
+    groups.forEach((arr, k) => {
+      arr.sort((a, b) => a.dMs - b.dMs);
+      const dedup = [];
+      arr.forEach((it) => { if (!dedup.length || (it.dMs - dedup[dedup.length - 1].dMs) / dayMs > 2) dedup.push(it); });
+      if (dedup.length < 2) return;
+      const gaps = [];
+      for (let i = 1; i < dedup.length; i++) gaps.push((dedup[i].dMs - dedup[i - 1].dMs) / dayMs);
+      gaps.sort((a, b) => a - b);
+      const medGap = gaps[Math.floor(gaps.length / 2)];
+      let freq = ""; let step = 30;
+      if (medGap >= 5 && medGap <= 9 && dedup.length >= 3) { freq = "weekly"; step = 7; }
+      else if (medGap >= 12 && medGap <= 17) { freq = "biweekly"; step = 14; }
+      else if (medGap >= 25 && medGap <= 36) { freq = "monthly"; step = 30; }
+      else if (medGap >= 80 && medGap <= 102) { freq = "quarterly"; step = 91; }
+      else if (medGap >= 345 && medGap <= 385) { freq = "annual"; step = 365; }
+      if (!freq) return;
+      const last = dedup[dedup.length - 1];
+      if ((todayMs - last.dMs) / dayMs > Math.max(45, step * 2.2)) return;
+      const already = subs.some((s) => {
+        const sn = String(s.name || s.vendor || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const kn = k.replace(/[^a-z0-9]/g, "");
+        return sn && kn && (sn === kn || (sn.length >= 4 && kn.length >= 4 && (sn.includes(kn) || kn.includes(sn))));
+      });
+      if (already) return;
+      const fp = `rec:${k}:${freq}`;
+      if (disSet.has(fp)) return;
+      const avg = dedup.reduce((s, x) => s + x.amt, 0) / dedup.length;
+      const minA = Math.min(...dedup.map((x) => x.amt));
+      const maxA = Math.max(...dedup.map((x) => x.amt));
+      const nextDue = new Date(last.dMs + step * dayMs).toISOString().slice(0, 10);
+      recBills.push({ fp, name: last.disp, freq, amount: Number(avg.toFixed(2)), isVar: (maxA - minA) / Math.max(avg, 0.01) > 0.15, count: dedup.length, cat: last.cat, accId: last.accId, nextDue });
+    });
+    return recBills;
+  }
   const _SD_GENERIC_CATS = new Set(["", "other", "uncategorized"]);
+  function _sdDupMode() {
+    const m = String(getMobileSetting("exp_dup_auto_mode", "off") || "off").toLowerCase();
+    return m === "review" || m === "auto" ? m : "off";
+  }
+  // Rows that must never be merged automatically (linked transfers, rows a bill payment / gig entry / paystub points at).
+  function _sdProtectedFn() {
+    const refs = new Map();
+    [["subscription_charges", "transaction_id", "a bill payment"], ["spark_entries", "synced_transaction_id", "a gig entry"], ["paystubs", "synced_transaction_id", "a paystub"]]
+      .forEach(([t, col, label]) => tbl(t).forEach((r) => { if (r && r[col] != null && r[col] !== "") refs.set(String(r[col]), label); }));
+    const linked = new Set();
+    tbl("transactions").forEach((t) => { if (t.linked_transaction_id != null && t.linked_transaction_id !== "") { linked.add(String(t.id)); linked.add(String(t.linked_transaction_id)); } });
+    return (tx) => (linked.has(String(tx.id)) ? "it is linked to a transfer" : refs.has(String(tx.id)) ? `it is attached to ${refs.get(String(tx.id))}` : "");
+  }
+  function _sdScan(txns) {
+    const R = window.LL_DUPRULES;
+    if (!R) return { clusters: [], plan: null };
+    const dis = _sdLoadDismissed();
+    const clusters = R.classify(txns || tbl("transactions"), { today: todayISO(), isDismissed: (lo, hi) => dis.has(`dup:${lo}:${hi}`), protectedReason: _sdProtectedFn() });
+    return { clusters, plan: R.plan(clusters, { today: todayISO() }) };
+  }
+  function _sdClusterCardHtml(c) {
+    const L = window.LL_DETECT;
+    const v = L && L.clusterVerdict ? L.clusterVerdict(c) : { tone: "maybe", title: "Possible duplicate", text: c.reason || "" };
+    const chip = { keep: ["Keep", "green"], remove: ["Extra copy", "red"], real: ["Real purchase", ""], check: ["Check", "amber"] };
+    const first = c.rows[0];
+    const rows = c.rows.map((t, i) => `<div class="m-row-sub" style="display:flex;justify-content:space-between;gap:6px;align-items:center"><span><span class="m-pill ${(chip[t.role] || ["", ""])[1]}">${esc((chip[t.role] || [t.role])[0])}</span> ${esc(t.date)} • ${esc(t.merchant || t.description)} • ${esc(L ? L.sourceLabel(t.source) : t.source)}</span>${c.status === "unsure" && i > 0 && t.role === "check" ? `<button type="button" class="m-btn sm" data-m-sd-merge="${esc(first.id)}:${esc(t.id)}">Merge into first</button>` : ""}</div>`).join("");
+    const pairs = encodeURIComponent(JSON.stringify(c.merges.map((m) => [m.keep_id, m.remove_id])));
+    const ids = encodeURIComponent(JSON.stringify(c.rows.map((t) => t.id)));
+    return `<div style="border-top:1px solid var(--m-border);padding:8px 0">
+      <strong>${c.count} × $${c.amount.toFixed(2)}</strong> <span class="m-pill ${v.tone === "likely" ? "amber" : v.tone === "fine" ? "green" : "neutral"}">${esc(v.title)}</span>
+      <div class="m-row-sub" style="margin:3px 0">${esc(v.text)}</div>${rows}
+      <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+        ${c.merges.length ? `<button type="button" class="m-btn sm primary" data-m-sd-merge-all="${pairs}">Merge the extra cop${c.merges.length === 1 ? "y" : "ies"}</button>` : ""}
+        <button type="button" class="m-btn sm" data-m-sd-dis-cluster="${ids}">They're different</button>
+      </div></div>`;
+  }
+
+  // ---- Bills & alert-reminder automations (mirror backend/bill_alert_automation.py) ----
+  const _SD_AUTO_BILL_NOTE = "Added automatically by Smart Detector";
+  const _SD_GENERIC_NAMES = new Set(["withdrawal", "deposit", "consumer debit", "bill payment", "debit", "credit", "payment", "ach debit", "ach credit", "pos debit", "pos purchase", "pos", "electronic withdrawal", "electronic deposit", "check card", "debit card", "debit card purchase", "card purchase", "recurring debit", "recurring payment", "transfer", "external withdrawal", "ach", "atm withdrawal", "atm deposit"]);
+  const _sdFlag = (key) => String(getMobileSetting(key, "") || "").toLowerCase() === "true";
+  const _sdGate = (key) => readPref("exp_smart_detectors_enabled", "0") === "1" && _sdFlag(key);
+  function _sdBillCandidates() {
+    const txns = tbl("transactions").filter((t) => !t.is_transfer);
+    return _sdRecurringBills(txns, tbl("subscriptions"), _sdLoadDismissed())
+      .filter((b) => b.count >= 3 && !b.isVar && b.amount >= 1 && !_SD_GENERIC_NAMES.has(String(b.name || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim()));
+  }
+  // Serious alerts only: fees of $15+, a card at 70%+ utilization, a medication down to 2 or fewer.
+  function _sdHighAlerts() {
+    const out = [];
+    const dis = _sdLoadDismissed();
+    const today = todayISO();
+    const feeRe = /\b(overdraft|nsf\s*fee|late\s*fee|atm\s*fee|maintenance\s*fee|annual\s*fee|wire\s*fee|foreign\s*transaction\s*fee)\b/i;
+    const cut = Date.now() - 65 * 86400000;
+    tbl("transactions").forEach((t) => {
+      const amt = Math.abs(Number(t.amount || 0));
+      const ms = Date.parse(String(t.date || "").slice(0, 10));
+      if (!t.is_transfer && String(t.type || "") === "expense" && amt >= 15 && ms && ms >= cut && feeRe.test(`${t.merchant || ""} ${t.description || ""}`) && !dis.has(`fee:${t.id}`)) {
+        out.push({ fp: `autofee:${t.id}`, title: `Bank / penalty fee: ${String(t.merchant || t.description || "").slice(0, 48)}`, due: String(t.date).slice(0, 10), detail: `$${amt.toFixed(2)} charged on ${String(t.date).slice(0, 10)}.` });
+      }
+    });
+    tbl("accounts").filter((a) => Number(a.is_active) !== 0).forEach((a) => {
+      if (a.type === "credit_card" && Number(a.credit_limit) > 0 && Number(a.balance) > 0) {
+        const util = (Number(a.balance) / Number(a.credit_limit)) * 100;
+        if (util >= 70) out.push({ fp: `autocu:${a.id}:${Math.floor(util / 10)}`, title: `${a.name} credit utilization is ${Math.round(util)}%`, due: today, detail: `Balance $${Number(a.balance).toFixed(2)} of $${Number(a.credit_limit).toFixed(2)} limit.` });
+      }
+    });
+    tbl("medications").filter((m) => Number(m.is_active) !== 0 && m.pills_remaining != null).forEach((m) => {
+      if (Number(m.pills_remaining) <= 2) out.push({ fp: `automed:${m.id}:${Math.floor(Number(m.pills_remaining))}`, title: `Medication running low: ${m.name}`, due: today, detail: `${m.pills_remaining} remaining.` });
+    });
+    const done = new Set(tbl("detector_auto_reminded").map((r) => String(r.fp)));
+    return out.filter((x) => !done.has(x.fp));
+  }
+  function _sdLogRun(kind, trigger, summary) {
+    const runs = ensureTable("detector_runs");
+    const runId = `${kind === "bills" ? "br" : "ar"}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    runs.push({ id: nextId(runs), run_id: runId, kind, trigger: String(trigger || "sync"), started_at: new Date().toISOString(), summary_json: JSON.stringify(summary) });
+    return runId;
+  }
+  function _sdAutoTrackBills(trigger) {
+    try {
+      if (!_sdGate("exp_auto_track_bills")) return 0;
+      const cands = _sdBillCandidates().slice(0, 10);
+      if (!cands.length) return 0;
+      const subs = ensureTable("subscriptions");
+      const dset = _sdLoadDismissed();
+      const items = [];
+      cands.forEach((b) => {
+        const id = nextId(subs);
+        subs.push({ id, name: b.name, vendor: b.name, category: b.cat || "Phone & Subscriptions", sub_type: "subscription", amount: Number(b.amount || 0), is_variable: 0, frequency: b.freq || "monthly",
+          next_due_date: b.nextDue || todayISO(), account_id: b.accId || null, tx_type: "expense", auto_deduct: 0, status: "active", notes: _SD_AUTO_BILL_NOTE, due_date_confirmed: 0, is_demo: 0 });
+        dset.add(b.fp);
+        items.push({ sub_id: id, name: b.name, amount: Number(b.amount || 0), frequency: b.freq || "monthly", fingerprint: b.fp });
+      });
+      _sdSaveDismissed(dset);
+      _sdLogRun("bills", trigger, { count: items.length, created: items.length, items });
+      return items.length;
+    } catch (_) { return 0; }
+  }
+  function _sdAutoAlertReminders(trigger) {
+    try {
+      if (!_sdGate("exp_auto_alert_reminders")) return 0;
+      const cands = _sdHighAlerts().slice(0, 10);
+      if (!cands.length) return 0;
+      const rems = ensureTable("reminders");
+      const marks = ensureTable("detector_auto_reminded");
+      const items = [];
+      cands.forEach((a) => {
+        marks.push({ id: nextId(marks), fp: a.fp, note: "auto" });
+        const dup = rems.find((r) => r.title === a.title && String(r.due_date || "") === a.due && !Number(r.is_completed));
+        if (dup) return;
+        const id = nextId(rems);
+        rems.push({ id, title: a.title.slice(0, 160), notes: a.detail.slice(0, 500), due_date: a.due, due_time: "", priority: 1, list_id: null, repeat_rule: "", is_flagged: 0, is_completed: 0, completed_at: "", subtasks_json: "[]", tags: "", url: "", location: "", is_demo: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+        items.push({ reminder_id: id, title: a.title.slice(0, 160) });
+      });
+      if (!items.length) return 0;
+      _sdLogRun("alerts", trigger, { count: items.length, created: items.length, items });
+      return items.length;
+    } catch (_) { return 0; }
+  }
+  // Everything Smart Detectors may do on its own after new data arrives. Returns { merged, bills, reminders }.
+  function _sdRunAutomations(trigger) {
+    return { merged: _sdAutoResolveDuplicates(trigger), bills: _sdAutoTrackBills(trigger), reminders: _sdAutoAlertReminders(trigger) };
+  }
+  function _sdUndoOtherRun(run, sm) {
+    let restored = 0;
+    if (run.kind === "bills") {
+      const subs = ensureTable("subscriptions");
+      const charges = tbl("subscription_charges");
+      (sm.items || []).forEach((it) => {
+        const sub = subs.find((x) => Number(x.id) === Number(it.sub_id));
+        if (!sub) return;
+        const edited = String(sub.notes || "") !== _SD_AUTO_BILL_NOTE || sub.name !== it.name || Math.abs(Number(sub.amount || 0) - Number(it.amount)) > 0.001 || sub.frequency !== it.frequency || String(sub.status || "active") !== "active";
+        if (edited || charges.some((c) => Number(c.subscription_id) === Number(sub.id))) return;
+        subs.splice(subs.indexOf(sub), 1);
+        restored += 1;
+      });
+    } else {
+      const rems = ensureTable("reminders");
+      (sm.items || []).forEach((it) => {
+        const r = rems.find((x) => Number(x.id) === Number(it.reminder_id));
+        if (!r || Number(r.is_completed || 0) || r.title !== it.title) return;
+        rems.splice(rems.indexOf(r), 1);
+        restored += 1;
+      });
+    }
+    return restored;
+  }
+  function _sdKindPreviewHtml(kind, enableKey) {
+    const bills = kind === "bills";
+    const items = bills ? _sdBillCandidates().slice(0, 10) : _sdHighAlerts().slice(0, 10);
+    const list = items.map((x) => bills
+      ? `<div class="m-row-sub">${esc(x.name)} • ${esc(x.freq)} • $${x.amount.toFixed(2)} • ${x.count} charges, next ~${esc(x.nextDue)}</div>`
+      : `<div class="m-row-sub">${esc(x.title)} • due ${esc(x.due)}</div>`).join("");
+    return `<div class="m-card-title"><span>${enableKey ? (bills ? "Track recurring bills automatically?" : "Make reminders for serious alerts?") : (bills ? "Bills the automation would add" : "Reminders the automation would create")}</span></div>
+      <div class="m-row-sub"><strong>${items.length}</strong> ${bills ? "recurring charge" : "serious alert"}${items.length === 1 ? "" : "s"} ${bills ? "would be added to Bills &amp; Subscriptions" : "would become Reminders"}.</div>
+      ${list || `<div class="m-row-sub">Nothing right now.</div>`}
+      <div class="m-row-sub" style="margin-top:6px">Each run is listed under Automation history with an Undo button. ${bills ? "Undo only removes bills you haven't edited and that have no payments logged." : "Undo only removes reminders you haven't completed or renamed."}</div>
+      ${enableKey ? `<button type="button" class="m-btn primary" data-m-sd-enable-flag="${esc(enableKey)}" style="margin-top:8px;width:100%">Turn on</button>` : ""}`;
+  }
+  // Merge the certain duplicates after a sync. No-op unless Smart Detectors are on and the mode is "auto". Returns how many were merged.
+  function _sdAutoResolveDuplicates(trigger) {
+    try {
+      if (readPref("exp_smart_detectors_enabled", "0") !== "1" || _sdDupMode() !== "auto") return 0;
+      const { plan } = _sdScan();
+      if (!plan || !plan.would_merge.length) return 0;
+      const cap = window.LL_DUPRULES.C.AUTO_MAX_MERGES;
+      const runId = `dr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const items = [];
+      for (const m of plan.would_merge.slice(0, cap)) {
+        if (_sdMerge(m.keep_id, m.remove_id, { run_id: runId, reason: m.reason })) items.push({ keep_id: m.keep_id, remove_id: m.remove_id, date: m.remove.date, merchant: m.merchant, amount: m.amount });
+      }
+      if (!items.length) return 0;
+      const runs = ensureTable("detector_runs");
+      runs.push({ id: nextId(runs), run_id: runId, kind: "duplicates", trigger: String(trigger || "sync"), started_at: new Date().toISOString(), summary_json: JSON.stringify({ merged: items.length, deferred: Math.max(0, plan.would_merge.length - cap), items }) });
+      return items.length;
+    } catch (_) { return 0; }
+  }
+  // Restore every row a run merged; remember those pairs as "different" so the automation doesn't redo them.
+  function _sdUndoRun(runId) {
+    const runs = ensureTable("detector_runs");
+    const run = runs.find((r) => r.run_id === runId);
+    if (!run) return -1;
+    if (run.kind === "bills" || run.kind === "alerts") {
+      let sm0 = {}; try { sm0 = JSON.parse(run.summary_json || "{}"); } catch {}
+      const n = _sdUndoOtherRun(run, sm0);
+      sm0.undone_at = new Date().toISOString(); sm0.restored = n;
+      run.summary_json = JSON.stringify(sm0);
+      return n;
+    }
+    const dis = _sdLoadDismissed();
+    let restored = 0;
+    ensureTable("transaction_merge_log").filter((l) => l.run_id === runId).reverse().forEach((l) => {
+      const lo = Math.min(Number(l.kept_id), Number(l.removed_id)), hi = Math.max(Number(l.kept_id), Number(l.removed_id));
+      if (_sdUndoMerge(l.id)) { restored += 1; dis.add(`dup:${lo}:${hi}`); }
+    });
+    _sdSaveDismissed(dis);
+    let sm = {}; try { sm = JSON.parse(run.summary_json || "{}"); } catch {}
+    sm.undone_at = new Date().toISOString(); sm.restored = restored;
+    run.summary_json = JSON.stringify(sm);
+    return restored;
+  }
+  function _sdPreviewHtml(enable) {
+    const { plan } = _sdScan();
+    if (!plan) return `<div class="m-row-sub">Duplicate rules are still loading. Try again in a moment.</div>`;
+    const c = plan.counts;
+    const list = plan.would_merge.slice(0, 12).map((m) => `<div class="m-row-sub">${esc(m.remove.date)} • ${esc(m.merchant)} • $${m.amount.toFixed(2)} — typed/imported copy removed, bank row kept</div>`).join("");
+    return `<div class="m-card-title"><span>${enable ? "Turn on automatic duplicate merging?" : "What the duplicate automation would do"}</span></div>
+      <div class="m-row-sub"><strong>${c.would_merge}</strong> certain duplicate${c.would_merge === 1 ? "" : "s"} would be merged (last ${window.LL_DUPRULES.C.AUTO_WINDOW_DAYS} days, at most ${window.LL_DUPRULES.C.AUTO_MAX_MERGES} per run).<br/><strong>${c.looks_separate}</strong> group${c.looks_separate === 1 ? " looks" : "s look"} like real separate purchases and stay as they are.<br/><strong>${c.needs_review}</strong> ${c.needs_review === 1 ? "needs" : "need"} your eye because it can't tell.</div>
+      ${list}<div class="m-row-sub" style="margin-top:6px">Nothing is deleted for good: each merge keeps a copy you can restore, and “Undo this run” brings a whole run back.</div>
+      ${enable ? `<button type="button" class="m-btn primary" id="btn-m-sd-enable-auto" style="margin-top:8px;width:100%">Turn on auto-merge</button>` : ""}`;
+  }
   // Merge a duplicate into the transaction to keep. The removed row is stored whole in transaction_merge_log so Undo can bring it back.
-  function _sdMerge(keptId, removedId) {
+  function _sdMerge(keptId, removedId, meta) {
     const arr = ensureTable("transactions");
     const kept = arr.find((t) => String(t.id) === String(keptId));
     const gone = arr.find((t) => String(t.id) === String(removedId));
@@ -24452,7 +24673,7 @@
     if (_SD_GENERIC_CATS.has(String(kept.category || "").trim().toLowerCase()) && !_SD_GENERIC_CATS.has(String(gone.category || "").trim().toLowerCase())) { before.category = kept.category; kept.category = gone.category; }
     ["notes", "tags"].forEach((c) => { if (!String(kept[c] || "").trim() && String(gone[c] || "").trim()) { before[c] = kept[c]; kept[c] = gone[c]; } });
     const log = ensureTable("transaction_merge_log");
-    log.push({ id: nextId(log), kept_id: kept.id, removed_id: gone.id, removed_json: JSON.stringify(gone), kept_before_json: JSON.stringify(before), merged_at: new Date().toISOString() });
+    log.push({ id: nextId(log), kept_id: kept.id, removed_id: gone.id, removed_json: JSON.stringify(gone), kept_before_json: JSON.stringify(before), merged_at: new Date().toISOString(), auto: meta ? 1 : 0, run_id: (meta && meta.run_id) || "", reason: (meta && meta.reason) || "" });
     arr.splice(arr.indexOf(gone), 1);
     return true;
   }
@@ -27762,6 +27983,50 @@
         else toast("Couldn't merge those two.", true);
         return;
       }
+      const sdMergeAll = target.closest("[data-m-sd-merge-all]");
+      if (sdMergeAll) {
+        let pairs = []; try { pairs = JSON.parse(decodeURIComponent(sdMergeAll.dataset.mSdMergeAll || "[]")); } catch {}
+        let done = 0; pairs.forEach(([k, r]) => { if (_sdMerge(k, r)) done += 1; });
+        if (done) commitLocalEdit(`Merged ${done}. You can undo it under Recently merged.`); else toast("Couldn't merge those.", true);
+        return;
+      }
+      const sdDisCluster = target.closest("[data-m-sd-dis-cluster]");
+      if (sdDisCluster) {
+        let ids = []; try { ids = JSON.parse(decodeURIComponent(sdDisCluster.dataset.mSdDisCluster || "[]")).map(Number).sort((a, b) => a - b); } catch {}
+        const dset = _sdLoadDismissed();
+        for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) dset.add(`dup:${ids[i]}:${ids[j]}`);
+        _sdSaveDismissed(dset);
+        commitLocalEdit("Got it, keeping all of them.");
+        return;
+      }
+      if (target.closest("#btn-m-sd-preview")) { openSheet(_sdPreviewHtml(false)); return; }
+      const sdPvKind = target.closest("[data-m-sd-preview-kind]");
+      if (sdPvKind) { e.preventDefault(); openSheet(_sdKindPreviewHtml(sdPvKind.dataset.mSdPreviewKind, "")); return; }
+      const sdEnFlag = target.closest("[data-m-sd-enable-flag]");
+      if (sdEnFlag) {
+        setMobileSetting(sdEnFlag.dataset.mSdEnableFlag, "true");
+        closeSheet();
+        commitLocalEdit("Automation turned on.");
+        return;
+      }
+      if (target.closest("#btn-m-sd-enable-auto")) {
+        setMobileSetting("exp_dup_auto_mode", "auto");
+        closeSheet();
+        commitLocalEdit("Automatic duplicate merging is on.");
+        return;
+      }
+      if (target.closest("#btn-m-sd-run")) {
+        const res = _sdRunAutomations("manual");
+        const bits = [res.merged ? `merged ${res.merged} duplicate${res.merged === 1 ? "" : "s"}` : "", res.bills ? `tracked ${res.bills} bill${res.bills === 1 ? "" : "s"}` : "", res.reminders ? `made ${res.reminders} reminder${res.reminders === 1 ? "" : "s"}` : ""].filter(Boolean);
+        if (bits.length) commitLocalEdit(`Done: ${bits.join(", ")}. You can undo each run below.`); else toast("Nothing certain to do right now.");
+        return;
+      }
+      const sdUndoRun = target.closest("[data-m-sd-undo-run]");
+      if (sdUndoRun) {
+        const n = _sdUndoRun(sdUndoRun.dataset.mSdUndoRun);
+        if (n >= 0) commitLocalEdit(`Restored ${n} transaction${n === 1 ? "" : "s"}. They won't be merged again.`); else toast("Couldn't find that run.", true);
+        return;
+      }
       const sdUndo = target.closest("[data-m-sd-undo]");
       if (sdUndo) {
         if (_sdUndoMerge(sdUndo.dataset.mSdUndo)) commitLocalEdit("Merge undone. Both transactions are back.");
@@ -28316,6 +28581,20 @@
         savePref("exp_quick_links_enabled", t.checked ? "1" : "0");
         toast(t.checked ? "🔗 Quick-Pay / App Links enabled!" : "Quick-Pay Links hidden.");
         safeBgRender();
+        return;
+      }
+      if (t && (t.id === "chk-m-sd-auto-bills" || t.id === "chk-m-sd-auto-alerts")) {
+        const bills = t.id === "chk-m-sd-auto-bills";
+        const key = bills ? "exp_auto_track_bills" : "exp_auto_alert_reminders";
+        if (t.checked) { openSheet(_sdKindPreviewHtml(bills ? "bills" : "alerts", key)); safeBgRender(); return; }
+        setMobileSetting(key, "false");
+        commitLocalEdit("Automation turned off.");
+        return;
+      }
+      if (t && t.id === "sel-m-sd-dupmode") {
+        if (t.value === "auto") { openSheet(_sdPreviewHtml(true)); safeBgRender(); return; }
+        setMobileSetting("exp_dup_auto_mode", t.value);
+        commitLocalEdit(t.value === "review" ? "Duplicates will be sorted for you to approve." : "Duplicate automation is off.");
         return;
       }
       if (t && t.id === "chk-m-smart-detectors") {
@@ -30218,7 +30497,7 @@
     } catch {}
   }
 
-  // ---- v10.20.11: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.21.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
