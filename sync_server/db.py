@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.20.3"
+SERVER_VERSION = "10.20.4"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -3006,6 +3006,7 @@ class SyncStore:
                             if ph > 0 and ph < hc:
                                 continue
                             rc = dict(rd)
+                            self._clean_collab_code(rc)
                             if not splayers:
                                 rc.pop("players", None)
                             if sdetail:
@@ -3097,8 +3098,9 @@ class SyncStore:
 
     # ── Cardmate detail ────────────────────────────────────────────────────────────────────────────
     # A round that reached someone's profile through a friend's tag (or from an old app) has no scorecard/GPS of
-    # its own, but the cardmate who recorded it usually shares the full detail. When we can prove it is the same
-    # round (same date + course, and the same hole scores / name / total), the viewer sees that copy.
+    # its own, but the cardmate who recorded it usually shares the full detail. When the round came from that cardmate's
+    # tag, or both were in the same Collab Room, and it provably is the same round (same date + course, and the same
+    # hole scores / name / total), the viewer sees that copy. Never for separate rounds outside a room.
     @staticmethod
     def _cm_norm(v: Any) -> str:
         return re.sub(r"[^a-z0-9]", "", str(v or "").lower())
@@ -3117,6 +3119,54 @@ class SyncStore:
             out.pop()
         return out
 
+    # ── Collab Room gate ─────────────────────────────────────────────────────────────────────────
+    # Two accounts' copies of a round are only ever combined (shared scorecard, each player's own GPS shots, one tab per
+    # player) when BOTH were in the same Collab Room. The app stamps a room round with its code (`collab_code`); the code
+    # alone proves nothing, so the server also checks that both accounts are joined members of that room. Separate rounds
+    # on the same day and course (people keeping their own scores) never merge, whatever names are on the cards.
+    @staticmethod
+    def _cm_code(v: Any) -> str:
+        c = str(v or "").strip().upper()
+        return c if re.fullmatch(r"[A-Z0-9]{4,12}", c) else ""
+
+    def _clean_collab_code(self, rc: dict[str, Any]) -> None:
+        """Keep `collab_code` on a published round only if it is a well-formed room code (uppercased); otherwise drop it."""
+        c = self._cm_code(rc.get("collab_code"))
+        if c:
+            rc["collab_code"] = c
+        else:
+            rc.pop("collab_code", None)
+
+    def _collab_rooms_for(self, conn: sqlite3.Connection, sers: list[dict[str, Any]]) -> dict[str, set[int]]:
+        """room code -> user ids that are joined/ready members, for every room code found on these profiles' rounds."""
+        codes: set[str] = set()
+        for ser in sers:
+            for rd in ((((ser.get("summary") or {}).get("disc_golf")) or {}).get("recent_rounds") or []):
+                if isinstance(rd, dict):
+                    c = self._cm_code(rd.get("collab_code"))
+                    if c:
+                        codes.add(c)
+        out: dict[str, set[int]] = {}
+        todo = sorted(codes)
+        for i in range(0, len(todo), 400):
+            chunk = todo[i:i + 400]
+            marks = ",".join("?" for _ in chunk)
+            for r in conn.execute(
+                f"""SELECT UPPER(r.room_code) AS code, m.user_id
+                    FROM dg_collab_rooms r JOIN dg_collab_room_members m ON m.room_id = r.id
+                    WHERE UPPER(r.room_code) IN ({marks}) AND m.invite_status IN ('joined', 'ready')""",
+                chunk,
+            ).fetchall():
+                out.setdefault(str(r["code"]), set()).add(int(r["user_id"]))
+        return out
+
+    def _same_room(self, rooms: dict[str, set[int]] | None, code_a: Any, uid_a: int, code_b: Any, uid_b: int) -> bool:
+        a, b = self._cm_code(code_a), self._cm_code(code_b)
+        if not a or a != b or not rooms or int(uid_a) == int(uid_b):
+            return False
+        members = rooms.get(a) or set()
+        return int(uid_a) in members and int(uid_b) in members
+
     def _cardmate_index(self, sers: list[dict[str, Any]]) -> dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]]:
         """Index every visible, already-serialized round that carries real detail by (date, course)."""
         idx: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]] = {}
@@ -3132,8 +3182,9 @@ class SyncStore:
                 idx.setdefault((str(rd.get("date") or "").strip(), self._cm_norm(rd.get("course_name"))), []).append((uid, ser, rd))
         return idx
 
-    def _attach_cardmate_detail(self, conn: sqlite3.Connection, ser: dict[str, Any], index: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]]) -> int:
-        """Fill rounds with no detail of their own from a cardmate's copy. Only when it provably is the same round."""
+    def _attach_cardmate_detail(self, conn: sqlite3.Connection, ser: dict[str, Any], index: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]], rooms: dict[str, set[int]] | None = None) -> int:
+        """Fill rounds with no detail of their own from a cardmate's copy. Only from the account that tagged this round to me
+        (the explicit "send my round" share) or from someone in the same Collab Room, and only when the evidence matches."""
         if not index:
             return 0
         sub_uid = int(ser.get("user_id") or 0)
@@ -3157,12 +3208,15 @@ class SyncStore:
         my_names.discard("")
         attached = 0
         for rnd in pending:
-            cands = [c for c in index.get((str(rnd.get("date") or "").strip(), self._cm_norm(rnd.get("course_name"))), []) if c[0] != sub_uid]
+            pref_owner = tagger.get(int(rnd.get("from_shared_tag_id") or 0), 0)
+            cands = [
+                c for c in index.get((str(rnd.get("date") or "").strip(), self._cm_norm(rnd.get("course_name"))), [])
+                if c[0] != sub_uid and ((pref_owner and c[0] == pref_owner) or self._same_room(rooms, rnd.get("collab_code"), sub_uid, c[2].get("collab_code"), c[0]))
+            ]
             if not cands:
                 continue
             my_hs = self._cm_ints(rnd.get("hole_scores"))
             my_total = int(rnd.get("total_score") or 0)
-            pref_owner = tagger.get(int(rnd.get("from_shared_tag_id") or 0), 0)
             # (score, owner id, owner serialized, owner round, row index in that round's card)
             best: list[tuple[int, int, dict[str, Any], dict[str, Any], int]] = []
             for (ouid, oser, orn) in cands:
@@ -3227,12 +3281,12 @@ class SyncStore:
             if uid2 != int(viewer_id) and not self._can_view_community_profile(conn, rd2, viewer_id):
                 continue
             sers.append(self._serialize_community_row(rd2, include_detail=True, is_owner=(uid2 == int(viewer_id))))
-        self._attach_cardmate_detail(conn, ser, self._cardmate_index(sers))
+        self._attach_cardmate_detail(conn, ser, self._cardmate_index(sers), self._collab_rooms_for(conn, sers + [ser]))
 
     # ── Round groups (one tab per player in the app) ─────────────────────────────────────────────
     # A round's detail is author-centred: every player's hole scores, but GPS shots only from the author. When several
-    # people recorded the same round (group lobby, or each their own copy, linked automatically or by hand), build one
-    # participant list from every copy the viewer may see. Each participant carries their OWN shots when their app
+    # people recorded the same round in the SAME COLLAB ROOM (each their own copy), build one participant list from
+    # every copy the viewer may see. Outside a room nothing merges: a card's named players come only from that card. Each participant carries their OWN shots when their app
     # shared them, otherwise just the scorecard. Runtime only, never stored.
     def _cm_user_names(self, ser: dict[str, Any]) -> set[str]:
         dn = str(ser.get("display_name") or "").strip()
@@ -3258,7 +3312,7 @@ class SyncStore:
                 idx.setdefault((str(rd.get("date") or "").strip(), self._cm_norm(rd.get("course_name"))), []).append((uid, ser, rd))
         return idx
 
-    def _round_group_for(self, ser: dict[str, Any], rnd: dict[str, Any], index: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]], light: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]] | None = None) -> dict[str, Any] | None:
+    def _round_group_for(self, ser: dict[str, Any], rnd: dict[str, Any], index: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]], light: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]] | None = None, rooms: dict[str, set[int]] | None = None) -> dict[str, Any] | None:
         det = rnd.get("detail")
         if not isinstance(det, dict):
             return None
@@ -3269,7 +3323,8 @@ class SyncStore:
         sub_uid = int(ser.get("user_id") or 0)
         own = rnd.get("detail_state") != "cardmate"
         key = (str(rnd.get("date") or "").strip(), self._cm_norm(rnd.get("course_name")))
-        all_cands = index.get(key, [])
+        # Only copies recorded in the SAME Collab Room may be combined with this round (see the Collab Room gate above).
+        all_cands = [c for c in index.get(key, []) if self._same_room(rooms, rnd.get("collab_code"), sub_uid, c[2].get("collab_code"), c[0])]
         sub_hs = [h for h in (self._cm_ints(r.get("hole_scores")) for r in rows) if h]
         sub_other_names = {self._cm_norm(r.get("name")) for r in rows if not r.get("is_me")}
         sub_names = self._cm_user_names(ser)
@@ -3375,6 +3430,17 @@ class SyncStore:
                     if hrow is not None:
                         parts.append(_user_part(mid, hinted[1], hrow, (hinted[2].get("detail") or {}).get("shots") or [], True))
                         continue
+                # Not in the same room: the author's own link still says WHO this row is (identity only), but that account's
+                # separate round is never pulled in. The row keeps the scores typed on THIS card and carries no shots.
+                if mid and mid != sub_uid and not any(q["user_id"] == mid for q in parts):
+                    ident = next((us for (u, us, _r) in index.get(key, []) if u == mid), None) or next((us for (u, us, _r) in (light or {}).get(key, []) if u == mid), None)
+                    if ident is not None:
+                        parts.append({"user_id": mid, "username": str(ident.get("username") or ""),
+                                      "name": str(ident.get("display_name") or ident.get("username") or nm or "Player")[:40],
+                                      "avatar": str(ident.get("avatar_emoji") or "\U0001F464")[:8], "is_author": False,
+                                      "hole_scores": _hs(row), "total": int(row.get("total") or 0), "ob": int(row.get("ob") or 0), "shots": [],
+                                      "_names": self._cm_user_names(ident) | ({self._cm_norm(nm)} - {""})})
+                        continue
                 parts.append({"user_id": None, "username": "", "name": nm or f"Player {len(parts) + 1}", "avatar": "", "is_author": False,
                               "hole_scores": _hs(row), "total": int(row.get("total") or 0), "ob": int(row.get("ob") or 0), "shots": [],
                               "_names": {self._cm_norm(nm)} - {""}})
@@ -3424,7 +3490,7 @@ class SyncStore:
         parts.sort(key=lambda p: (not p["is_author"], not p["has_gps"], p["user_id"] is None))
         return {"players": parts, "any_gps": any(p["has_gps"] for p in parts)}
 
-    def _attach_round_groups(self, ser: dict[str, Any], index: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]], limit: int = 25, light: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]] | None = None) -> int:
+    def _attach_round_groups(self, ser: dict[str, Any], index: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]], limit: int = 25, light: dict[tuple[str, str], list[tuple[int, dict[str, Any], dict[str, Any]]]] | None = None, rooms: dict[str, set[int]] | None = None) -> int:
         dg = ((ser.get("summary") or {}).get("disc_golf"))
         if not isinstance(dg, dict) or not index:
             return 0
@@ -3433,7 +3499,7 @@ class SyncStore:
             if not isinstance(rnd, dict) or not isinstance(rnd.get("detail"), dict):
                 continue
             try:
-                grp = self._round_group_for(ser, rnd, index, light)
+                grp = self._round_group_for(ser, rnd, index, light, rooms)
             except Exception:
                 grp = None
             if grp:
@@ -3460,7 +3526,7 @@ class SyncStore:
             if uid2 != int(viewer_id) and not self._can_view_community_profile(conn, rd2, viewer_id):
                 continue
             sers.append(self._serialize_community_row(rd2, include_detail=True, is_owner=(uid2 == int(viewer_id))))
-        self._attach_round_groups(ser, self._cardmate_index(sers), light=self._light_index(sers))
+        self._attach_round_groups(ser, self._cardmate_index(sers), light=self._light_index(sers), rooms=self._collab_rooms_for(conn, sers))
 
     def get_community_profile(self, conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         row = conn.execute(
@@ -3586,6 +3652,7 @@ class SyncStore:
                             if ph > 0 and ph < hc:
                                 continue
                             rc = dict(rd)
+                            self._clean_collab_code(rc)
                             if not flags["share_dg_round_players"]:
                                 rc.pop("players", None)
                             cd = self._clean_round_detail(rc.get("detail"), flags["share_dg_round_players"]) if flags["share_dg_round_detail"] else None
@@ -4079,15 +4146,16 @@ class SyncStore:
                 continue
             vis_sers[uid0] = self._serialize_community_row(rd0, include_detail=True, is_owner=(uid0 == int(viewer_id)))
         cm_index = self._cardmate_index(list(vis_sers.values()))
+        rooms = self._collab_rooms_for(conn, list(vis_sers.values()))
         for ser0 in vis_sers.values():
             try:
-                self._attach_cardmate_detail(conn, ser0, cm_index)
+                self._attach_cardmate_detail(conn, ser0, cm_index, rooms)
             except Exception:
                 pass
         light_index = self._light_index(list(vis_sers.values()))
         for ser0 in vis_sers.values():
             try:
-                self._attach_round_groups(ser0, cm_index, light=light_index)
+                self._attach_round_groups(ser0, cm_index, light=light_index, rooms=rooms)
             except Exception:
                 pass
 

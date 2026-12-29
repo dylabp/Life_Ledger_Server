@@ -731,6 +731,10 @@
         aces: rAces,
         birdies: rBirdies,
       };
+      // Collab Room rounds carry their room code (only the code, never the notes text). The server merges two accounts'
+      // copies of a round ONLY when both were in this same room; separate rounds on the same day never merge.
+      const _cc = /\[Collab #([A-Za-z0-9]{4,12})\]/.exec(String(rd.notes || ""));
+      if (_cc) entry.collab_code = _cc[1].toUpperCase();
       if (o.share_dg_round_players) {
         entry.players = scList.map((s) => String((s && s.player_name) || "").trim()).filter(Boolean).slice(0, 8);
       }
