@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.21.13",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v10.21.13 — Release CI: drop macOS app builds + Mobile PWA v12.21.13",
+        "highlights": [
+            "Bundles Mobile PWA v12.21.13.",
+            "Release builds no longer include macOS app files: this repo's releases are immutable, so macOS files finishing after publish could never be attached and every run ended red. macOS runs from source (run.sh).",
+            "Includes the vehicle history fix and maintenance records overhaul from the previous version, which did not get a GitHub release of its own.",
+        ],
+    },
+    {
         "version": "10.21.12",
         "date": "2026-12-29",
         "channel": "release",
