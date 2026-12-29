@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.20.9",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.20.9 — Spark: transfers and withdrawals no longer count as earnings + Mobile PWA v12.20.9",
+        "highlights": [
+            "Bundles Mobile PWA v12.20.9.",
+            "Money you move out of OnePay (the matching deposit in your bank) is no longer logged as Spark pay: transfer legs are skipped on desktop and mobile",
+            "'Fix double-counted deposits' now also finds earlier rows that were really transfers (not just repeats of hand-logged weeks) and explains each kind before removing anything",
+            "CSV import: when a file lists every amount as positive and has a Type/Direction column, withdrawals/debits are imported as expenses instead of income (signed files unchanged)",
+            "Added unit tests for Spark deposit detection, transfer clean-up and unsigned CSV imports",
+        ],
+    },
+    {
         "version": "10.20.8",
         "date": "2026-12-28",
         "channel": "release",

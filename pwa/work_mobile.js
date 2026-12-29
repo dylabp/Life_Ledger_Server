@@ -703,7 +703,7 @@
 
     const txs = ctx.tbl("transactions").filter((t) => {
       const ty = String(t.type || "").toLowerCase();
-      return (ty === "income" || ty === "deposit") && Number(t.amount) > 0 && (t.to_account_id == null || t.to_account_id === "") && !["spark", "paystub"].includes(String(t.source || "").toLowerCase());
+      return (ty === "income" || ty === "deposit") && Number(t.amount) > 0 && (t.to_account_id == null || t.to_account_id === "") && !num(t.is_transfer) && !["spark", "paystub"].includes(String(t.source || "").toLowerCase());
     }).sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || num(a.id) - num(b.id));
 
     const items = []; let total = 0, skippedManual = 0;
@@ -752,20 +752,40 @@
     return { ok: true, skipped: false, mode: set.mode, count: items.length, total: r2(total), skippedAlreadyLogged: skippedManual, items };
   }
 
-  /** Auto-logged rows that sit inside a week you also entered by hand (double counted). Only those are ever removed. */
+  /** Auto-logged rows that are counted as pay but are not: your own transfers (e.g. a OnePay withdrawal into your bank) or
+   *  repeats of a week you entered by hand. Only auto-logged rows are ever changed; bank transactions are untouched. */
   function findDuplicates(ctx, remove) {
     const rows = ctx.tbl("spark_entries").filter((r) => num(r.is_demo) === 0);
     const isAuto = (r) => String(r.notes || "").toLowerCase().includes("auto-recognized");
     const man = rows.filter((r) => !isAuto(r));
-    const dups = rows.filter(isAuto).filter((r) => {
+    const txById = new Map(ctx.tbl("transactions").map((t) => [Number(t.id), t]));
+    const notPay = (id) => { const t = txById.get(id); if (!t) return false; const ty = String(t.type || "").toLowerCase(); return !!num(t.is_transfer) || (ty !== "income" && ty !== "deposit"); };
+    const items = [], plans = [];
+    rows.filter(isAuto).forEach((r) => {
       const ws = String(r.week_start).slice(0, 10), we = String(r.week_end).slice(0, 10);
-      return man.some((m) => m.platform === r.platform && String(m.week_start).slice(0, 10) <= ws && we <= String(m.week_end).slice(0, 10));
-    }).map((r) => ({ id: r.id, amount: r2(num(r.base_pay) + num(r.tips) + num(r.incentives)) }));
-    if (remove && dups.length) {
-      const ids = new Set(dups.map((d) => String(d.id)));
-      ctx.state.snapshot.tables.spark_entries = ctx.tbl("spark_entries").filter((r) => !ids.has(String(r.id)));
+      let tags = [...String(r.notes || "").matchAll(/tx#(\d+)/g)].map((m) => Number(m[1]));
+      if (!tags.length && r.synced_transaction_id != null && r.synced_transaction_id !== "") tags = [Number(r.synced_transaction_id)];
+      const uniq = [...new Set(tags)], bad = uniq.filter(notPay);
+      if (bad.length) {
+        const badAmt = r2(bad.reduce((a, id) => a + num((txById.get(id) || {}).amount), 0));
+        if (bad.length >= uniq.length || badAmt >= num(r.base_pay) - 0.005) { items.push({ id: r.id, reason: "transfer", amount: r2(num(r.base_pay) + num(r.tips) + num(r.incentives)) }); plans.push({ act: "delete", r }); }
+        else { items.push({ id: r.id, reason: "transfer", amount: badAmt }); plans.push({ act: "reduce", r, base: r2(num(r.base_pay) - badAmt), bad }); }
+        return;
+      }
+      if (man.some((m) => m.platform === r.platform && String(m.week_start).slice(0, 10) <= ws && we <= String(m.week_end).slice(0, 10))) {
+        items.push({ id: r.id, reason: "overlap", amount: r2(num(r.base_pay) + num(r.tips) + num(r.incentives)) }); plans.push({ act: "delete", r });
+      }
+    });
+    if (remove && plans.length) {
+      const del = new Set(plans.filter((p) => p.act === "delete").map((p) => String(p.r.id)));
+      plans.filter((p) => p.act === "reduce").forEach((p) => {
+        p.r.base_pay = p.base;
+        p.r.notes = String(p.r.notes || "").split("\n").filter((ln) => !p.bad.some((id) => ln.includes(`tx#${id}`))).join("\n");
+      });
+      ctx.state.snapshot.tables.spark_entries = ctx.tbl("spark_entries").filter((r) => !del.has(String(r.id)));
     }
-    return { count: dups.length, total: r2(dups.reduce((a, d) => a + d.amount, 0)) };
+    const tr = items.filter((i) => i.reason === "transfer");
+    return { count: items.length, total: r2(items.reduce((a, d) => a + d.amount, 0)), transferCount: tr.length, transferTotal: r2(tr.reduce((a, d) => a + d.amount, 0)), overlapCount: items.length - tr.length, items };
   }
 
   async function runScan(ctx) {
@@ -777,7 +797,7 @@
   async function runDedupe(ctx) {
     const pre = findDuplicates(ctx, false);
     if (!pre.count) { ctx.toast("No double-counted earnings found."); return; }
-    if (!confirm(`Found ${pre.count} auto-logged deposit row(s) totalling ${ctx.money(pre.total)} that overlap weeks you entered by hand.\n\nRemove these duplicate rows? Your bank transactions and your own entries are not touched.`)) return;
+    if (!confirm(`Found ${pre.count} auto-logged deposit row(s) totalling ${ctx.money(pre.total)} that are not new pay:\n${pre.transferCount ? `\n• ${pre.transferCount} (${ctx.money(pre.transferTotal)}) are money you moved between your own accounts (e.g. a OnePay withdrawal into your bank), not earnings.` : ""}${pre.overlapCount ? `\n• ${pre.overlapCount} repeat weeks you entered by hand.` : ""}\n\nRemove these rows from your Spark earnings? Your bank transactions and your own entries are not touched.`)) return;
     findDuplicates(ctx, true);
     await ctx.commitLocalEdit(`✓ Removed ${pre.count} duplicate row(s) — ${ctx.money(pre.total)} no longer double-counted.`);
   }
@@ -796,7 +816,7 @@
           <option value="daily" ${set.mode === "daily" ? "selected" : ""}>Every day (1 row per deposit)</option>
           <option value="weekly" ${set.mode === "weekly" ? "selected" : ""}>Weekly (Mon–Sun)</option></select></div>
         <div class="m-field"><label>Pay account</label><select class="m-select" id="mw-dep-acc"><option value="">Any cash / checking account</option>${accts.map((a) => `<option value="${esc(a.id)}" ${String(set.acc) === String(a.id) ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="m-btn sm primary" id="btn-mw-scan-spark">↻ Scan deposits now</button><button type="button" class="m-btn sm" id="btn-mw-dedupe" title="Finds bank deposits that were logged on top of weeks you entered by hand">🧹 Fix double-counted earnings</button></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="m-btn sm primary" id="btn-mw-scan-spark">↻ Scan deposits now</button><button type="button" class="m-btn sm" id="btn-mw-dedupe" title="Finds deposits that were counted as pay but are not: your own transfers (like a OnePay withdrawal) or weeks you also entered by hand">🧹 Fix double-counted earnings</button></div>
       </div></details>`;
   }
 
