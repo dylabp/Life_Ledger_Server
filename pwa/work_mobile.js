@@ -341,7 +341,7 @@
         <div class="m-btn-row">${ex ? `<button type="button" class="m-btn" id="mw-sh-del" style="color:var(--red)">Delete</button>` : `<button type="button" class="m-btn" id="mw-sh-cancel">Cancel</button>`}<button type="submit" class="m-btn primary">${ex ? "Save changes" : "Save shift"}</button></div>
       </form>`, { skipAutoMode: true });
     const f = document.getElementById("mw-sh-f");
-    const g = (n) => f.elements[n].value;
+    const g = (n) => (f.elements[n] ? f.elements[n].value : ""); // job_id select only exists once a job is set up
     const upd = () => {
       const h = calcHours(g("start_time"), g("end_time"), g("unpaid_break_mins"), g("hours_override"), null);
       const pay = h * num(g("hourly_rate"));
@@ -828,9 +828,54 @@
     return false;
   }
 
+  /* ===================== OVERVIEW (Work & Gigs landing) ===================== */
+  function renderOverview(ctx) {
+    const { money } = ctx;
+    const today = ctx.todayISO();
+    const cur = taxYear(ctx);
+    const on = { shifts: !secOff(ctx, "work_schedule"), gig: !secOff(ctx, "spark"), pay: !secOff(ctx, "paystubs") };
+    const kpis = [];
+    let shiftCard = "", gigCard = "";
+    if (on.shifts) {
+      const all = ctx.tbl("work_shifts");
+      const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const d0 = new Date(); const dow = (d0.getDay() + 6) % 7;
+      const wkA = isoOf(new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() - dow)), wkB = isoOf(new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() - dow + 6));
+      const live = (x) => { const k = String(x.status || "").toLowerCase(); return k !== "missed" && k !== "cancelled"; };
+      const wk = all.filter((x) => live(x) && shiftDate(x) >= wkA && shiftDate(x) <= wkB).reduce((a, x) => { const i = shiftInfo(ctx, x); return { h: a.h + i.hrs, p: a.p + i.pay, n: a.n + 1 }; }, { h: 0, p: 0, n: 0 });
+      kpis.push(`<div class="m-work-kpi" data-mw-seg="shifts"><span>This week's shifts</span><strong class="m-pos">${money(wk.p)}</strong><em>${wk.h.toFixed(1)} h • ${wk.n} shift${wk.n === 1 ? "" : "s"}</em></div>`);
+      const up = all.filter((x) => live(x) && shiftDate(x) >= today).sort((a, b) => shiftDate(a).localeCompare(shiftDate(b)) || String(a.start_time || "").localeCompare(String(b.start_time || ""))).slice(0, 4);
+      shiftCard = `<div class="m-card"><div class="m-card-title"><span>💼 Next shifts</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" data-mw-new="shift">+ Shift</button></div>
+        ${up.map((x) => `<div class="m-row m-work-row" data-mw-shift="${esc(x.id)}"><div class="m-row-main"><div class="m-row-title">${esc(x.job_name || x.role || x.title || "Shift")}</div><div class="m-row-sub">${esc(sd(shiftDate(x)))}${x.start_time ? ` • ${t12(x.start_time)}–${t12(x.end_time)}` : ""}</div></div></div>`).join("") || `<div class="m-muted" style="font-size:12.5px">No upcoming shifts. Tap <strong>+ Shift</strong> to schedule one and see your estimated pay.</div>`}
+      </div>`;
+    }
+    if (on.gig) {
+      const c = gigCfg(ctx);
+      const all = ctx.tbl("spark_entries").slice().sort((a, b) => String(b.week_start || "").localeCompare(String(a.week_start || "")) || num(b.id) - num(a.id));
+      const rows = all.filter((e) => yr(e.week_end || e.week_start) === cur).map((e) => gigCalc(e, c));
+      const S = gigSummary(rows);
+      kpis.push(`<div class="m-work-kpi" data-mw-seg="gig"><span>${esc(cur)} gig earnings</span><strong class="m-pos">${money(S.gross)}</strong><em>${S.miles.toLocaleString("en-US", { maximumFractionDigits: 0 })} mi • deduction ${money(S.ded)}</em></div>`);
+      const recent = all.slice(0, 3);
+      gigCard = `<div class="m-card"><div class="m-card-title"><span>🚗 Latest gig entries</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-mw-add-spark">+ Log</button></div>
+        ${recent.map((e) => { const p = platInfo(ctx, String(e.platform || "spark")); const r = gigCalc(e, c); return `<div class="m-row m-work-row" data-mw-gig="${esc(e.id)}"><div class="m-row-main"><div class="m-row-title">${esc(p.emoji || "🚗")} ${esc(p.name)}</div><div class="m-row-sub">${esc(sd(e.week_start))}${e.week_end && e.week_end !== e.week_start ? ` – ${esc(sd(e.week_end))}` : ""}</div></div><strong class="m-num m-pos">${money(r.gross)}</strong></div>`; }).join("") || `<div class="m-muted" style="font-size:12.5px">No gig earnings yet. Tap <strong>+ Log</strong> to record a day or week from Spark, DoorDash, Instacart or any other gig app.</div>`}
+      </div>`;
+    }
+    if (on.pay) {
+      const stubs = ctx.tbl("paystubs").filter((p) => yr(p.pay_date) === cur);
+      const net = stubs.reduce((a, p) => a + num(p.net_pay), 0), gross = stubs.reduce((a, p) => a + num(p.gross_pay), 0);
+      kpis.push(`<div class="m-work-kpi" data-mw-seg="pay"><span>Paystubs net (${esc(cur)})</span><strong>${money(net)}</strong><em>${stubs.length} paystub${stubs.length === 1 ? "" : "s"} • gross ${money(gross)}</em></div>`);
+    }
+    return `<div class="m-card"><div class="m-card-title"><span>💼 Work &amp; Gigs</span></div>
+      <div class="m-work-kpis">${kpis.join("")}</div>
+      <div class="m-row-sub" style="margin-top:6px">Shift work and gig driving or deliveries in one place. Tap a number to open its tab.</div></div>
+      ${shiftCard}${gigCard}`;
+  }
+
   /* ===================== TAB SHELL ===================== */
   function segments(ctx) {
     const out = [];
+    const nOn = [!secOff(ctx, "spark"), !secOff(ctx, "work_schedule"), !secOff(ctx, "paystubs")].filter(Boolean).length;
+    if (nOn >= 2) out.push(["overview", "📊 Overview"]);
     if (!secOff(ctx, "spark")) out.push(["gig", "🚗 Gig"]);
     if (!secOff(ctx, "work_schedule")) out.push(["shifts", "💼 Shifts"]);
     if (!secOff(ctx, "paystubs")) out.push(["pay", "🧾 Jobs & Pay"]);
@@ -840,10 +885,10 @@
   function renderTab(ctx) {
     const segs = segments(ctx);
     if (!segs.length) return `<div class="m-card"><div class="m-row-sub">Work, Gig and Paystubs are turned off. Turn them back on in More → Features &amp; Modules. Your data is kept.</div></div>`;
-    let cur = ctx.readPref("work_sub", "gig");
+    let cur = ctx.readPref("work_sub", "overview");
     if (!segs.some((s) => s[0] === cur)) cur = segs[0][0];
     const bar = segs.length > 1 ? `<div class="m-chip-row m-work-seg">${segs.map(([k, l]) => `<button type="button" class="m-chip ${cur === k ? "active" : ""}" data-mw-seg="${k}">${l}</button>`).join("")}</div>` : "";
-    const body = cur === "gig" ? renderGig(ctx) : cur === "shifts" ? renderShifts(ctx) : cur === "pay" ? renderPay(ctx) : renderOff(ctx);
+    const body = cur === "overview" ? renderOverview(ctx) : cur === "gig" ? renderGig(ctx) : cur === "shifts" ? renderShifts(ctx) : cur === "pay" ? renderPay(ctx) : renderOff(ctx);
     return bar + body;
   }
 

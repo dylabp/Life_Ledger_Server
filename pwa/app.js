@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.21.7";
+  const PWA_VERSION = "12.21.8";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -424,7 +424,7 @@
     ["run_shoes", "👟", "Shoes"],
     ["run_pbs", "🏆", "Run PBs"],
     ["social", "🌐", "Social"],
-    ["work", "💼", "Work"],
+    ["work", "💼", "Work & Gigs"],
     ["school", "🎓", "School"],
     ["vehicles", "🚗", "Vehicles"],
     ["invest", "📈", "Invest"],
@@ -11432,7 +11432,7 @@
       return mMap[state.moreSub] || "More";
     }
     const map = {
-      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Retirement", mail: "Mail", money: "Money", bills: "Money & Bills", goals: "Goals",
+      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Gigs", school: "School", vehicles: "Vehicles", invest: "Investments & Retirement", mail: "Mail", money: "Money", bills: "Money & Bills", goals: "Goals",
       shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
       wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf", dg_courses: "DG Courses", dg_people: "DG People", dg_analytics: "DG Analytics", dg_settings: "DG Settings", dg_live: "Live Round",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
@@ -11468,7 +11468,7 @@
         on("invest") && A("📈", "Investments & Retirement", "invest", [K("Overview", 'data-m-tab="invest" data-m-inv-sub="overview"'), K("Stocks & IRAs", 'data-m-tab="invest" data-m-inv-sub="stocks"'), K("401(k)", 'data-m-tab="invest" data-m-inv-sub="k401"')]),
       ] },
       { id: "work", ico: "💼", label: "Work", apps: [
-        on("work") && A("💼", "Jobs, Shifts & Spark", "work"),
+        on("work") && A("💼", "Work & Gigs", "work"),
       ] },
       { id: "health", ico: "♥", label: "Health", apps: [
         on("wellness") && A("♥", "Health & Wellness", "wellness", availableWellSegs().map(([k, lbl]) => K(lbl, `data-m-tab="wellness" data-m-well-sub="${k}"`))),
@@ -13177,7 +13177,7 @@
 
       ${shiftsTd.length ? `
         <div class="m-card m-ci-sec" id="ci-sec-shifts" style="border-left:4px solid var(--blue)">
-          <div class="m-card-title"><span>💼 Work Shifts Today (${shiftsDone}/${shiftsTd.length})</span><button type="button" class="m-pill neutral m-pill-link" data-m-tab="work">Work ›</button></div>
+          <div class="m-card-title"><span>💼 Work Shifts Today (${shiftsDone}/${shiftsTd.length})</span><button type="button" class="m-pill neutral m-pill-link" data-m-tab="work">Work &amp; Gigs ›</button></div>
           ${shiftsTd.map((s) => {
             const done = Boolean(s.status === "completed" || s.confirmed);
             return `<div class="m-row">
@@ -18265,7 +18265,7 @@
       { key: "Running", icon: "🏃", grad: "linear-gradient(135deg,#fc4c02,#c23b00)", stat: `${runs.reduce((a, r) => a + Number(r.distance_mi || 0), 0).toFixed(1)} mi`, meta: "Runs, shoes, pace, buddies & PBs", links: [["run_log", "Runs Log"], ["run_shoes", "Shoes"], ["run_pbs", "PBs & Charts"], ["__run_people", "👥 Buddies"]] },
       { key: "Health & Routines", icon: "♥", grad: "linear-gradient(135deg,#f43f5e,#be123c)", stat: `${medsAct} active meds`, meta: "Routines, timers, meds & wellness", links: [["routines", "Routines"], ["meds", "Medications"], ["wellness", "Wellness & Workouts"], ["__checkin", "✓ Daily Check-In"]] },
       { key: "Tasks & Life", icon: "☑", grad: "linear-gradient(135deg,#0a84ff,#0051c7)", stat: `${remsOpen} due • ${shopOpen} shop`, meta: "Reminders, shopping, notes & calendar", links: [["tasks", "Reminders & Notes"], ["shopping", "Shopping List"], ["today", "Today Hub"]] },
-      { key: "Work", icon: "💼", grad: "linear-gradient(135deg,#6366f1,#4338ca)", stat: "Jobs & gigs", meta: "Paystubs, Spark & shifts", links: [["work", "💼 Jobs, Shifts & Spark"], ["__tbl:paystubs", "🧾 Paystubs"], ["__tbl:spark_entries", "⚡ Spark Earnings"], ["data", "Browse Work data"]] },
+      { key: "Work", icon: "💼", grad: "linear-gradient(135deg,#6366f1,#4338ca)", stat: "Jobs & gigs", meta: "Paystubs, Spark & shifts", links: [["work", "💼 Work & Gigs"], ["__tbl:paystubs", "🧾 Paystubs"], ["__tbl:spark_entries", "⚡ Spark Earnings"], ["data", "Browse Work data"]] },
       { key: "School", icon: "🎓", grad: "linear-gradient(135deg,#8b5cf6,#6d28d9)", stat: `${assignsOpen} homework`, meta: "Classes, homework, grades & costs", links: [["school", "🎓 School Overview"], ["__school:assignments", "📝 Homework"], ["__school:classes", "📚 Classes"], ["__school:grades", "📈 Grades"]] },
       { key: "Vehicles", icon: "🚗", grad: "linear-gradient(135deg,#ef4444,#b91c1c)", stat: `${vehs} vehicle${vehs === 1 ? "" : "s"}`, meta: "Garage, maintenance & service records", links: [["vehicles", "🚗 Vehicles app"], ["__veh:maintenance", "🔧 Maintenance"], ["__veh:records", "🧾 Service Records"], ["__tbl:upkeep_items", "🏠 Home Upkeep (table)"]] },
       { key: "Everything & Tools", icon: "∞", grad: "linear-gradient(135deg,#a855f7,#7e22ce)", stat: `${totalAll} total rows`, meta: "Full data scroll, analytics & vault", links: [isDevEverythingTabEnabled() ? ["everything", "∞ Everything Page"] : null, ["data", "🗂 All Categories"], ["analytics", "📊 Analytics"], ["__vault", "🔐 Safe & Vault"], ["__import", "⇪ Import Files"]].filter(Boolean) },
@@ -18435,9 +18435,9 @@
       ["holdings", "💹", "Holdings"], ["holding_price_history", "📉", "Price History"], ["ira_contributions", "🏛", "IRA Contributions"],
       ["four01k_contributions", "🪴", "401(k) Contributions"], ["four01k_holdings", "📦", "401(k) Holdings"],
     ]},
-    { group: "Work & Gig", items: [
+    { group: "Work & Gigs", items: [
       ["jobs", "💼", "Jobs"], ["work_shifts", "🕒", "Work Shifts"], ["work_time_off", "🏖", "Time Off / PTO"],
-      ["paystubs", "🧾", "Paystubs"], ["spark_entries", "⚡", "Spark Earnings"],
+      ["paystubs", "🧾", "Paystubs"], ["spark_entries", "⚡", "Gig Earnings"],
     ]},
     { group: "School", items: [
       ["school_semesters", "🎓", "Semesters"], ["school_courses", "📚", "Courses"], ["assignments", "📝", "Assignments"],
@@ -21770,7 +21770,7 @@
       {
         id: "work", ico: "💼", label: "Work & Taxes",
         items: [
-          !isTabDisabled("work") && { ico: "💼", title: "Jobs, Shifts & Spark", sub: "Paystubs, schedule, PTO & gig pay", attr: 'data-m-tab="work"', kws: "work jobs paystubs shifts pto time off spark walmart gig" },
+          !isTabDisabled("work") && { ico: "💼", title: "Work & Gigs", sub: "Shifts, gigs, paystubs & PTO", attr: 'data-m-tab="work"', kws: "work gigs jobs paystubs shifts pto time off spark walmart gig doordash instacart uber" },
           { ico: "§", title: "Tax Center & Summary", sub: "Live YTD gross, withheld & rate", attr: 'data-more-open-tax="1"', kws: "taxes tax center estimator withheld w2 1099 spark" },
         ].filter(Boolean),
       },
@@ -23473,7 +23473,7 @@
     ["planner", "🗓️", "Planner", "#14b8a6"],
     ["mail", "✉️", "Mail", "#0ea5e9"],
     ["shopping", "🛒", "Shopping", "#eab308"],
-    ["work", "💼", "Work & Gig", "#6366f1"],
+    ["work", "💼", "Work & Gigs", "#6366f1"],
     ["school", "🎓", "School", "#8b5cf6"],
     ["vehicles", "🚗", "Vehicles", "#64748b"],
     ["meds", "💊", "Meds", "#ef4444"],
@@ -30884,7 +30884,7 @@
     } catch {}
   }
 
-  // ---- v10.21.7: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.21.8: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.21.7`)
+# LifeLedger Sync Server (`v10.21.8`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.21.7` *(bundles Mobile PWA `v12.21.7` at `/m/`)*  
+**Current Version:** `v10.21.8` *(bundles Mobile PWA `v12.21.8` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.21.7` (Current)** — Feed rounds only show 'w/' when you played with someone, never list the round's own player, and mark you as 'You' when you were in the round; Mobile feed cards now show who played too Bundles Mobile PWA `v12.21.7`.
+- **`v10.21.8` (Current)** — Desktop: Work Schedule, Walmart Spark and Jobs & Paystubs are now one sidebar app, Work & Gigs, with tabs Overview, Shifts, Gigs, Jobs & Pay and Time off (matches mobile); New Overview tab on desktop and mobile: this week's shifts, next 14 days, gig earnings, paystubs net, next shifts and latest gig entries; Gigs tab shows every platform (Spark, DoorDash, Instacart...) with a platform filter and a link to Platforms & presets; Each part still has its own on/off toggle and turning one off never deletes data; old links, saved sidebar layouts, colors and labels keep working; Sidebar groups (Health, School, Vehicles) now start collapsed instead of auto-opening on launch; Mobile: fixed saving a shift failing when no job was set up yet Bundles Mobile PWA `v12.21.8`.
+- **`v10.21.7`** — Feed rounds only show 'w/' when you played with someone, never list the round's own player, and mark you as 'You' when you were in the round; Mobile feed cards now show who played too Bundles Mobile PWA `v12.21.7`.
 - **`v10.21.6`** — Desktop: a category bar (Today, Money, Work, Health, Sports, School, Vehicles, Tools) under the header; each category opens a tree of its apps and their tabs, built from the sidebar so every toggle and custom layout applies; Top Bar layouts use the category bar instead of the long app ribbon; Dock and Simple Home keep their own navigation; Slimmer top bar: breadcrumb next to the page title, and the mode switch, themes and settings tuck into a ⋯ menu on narrower windows; New toggle: Settings → Themes & Layouts → Show Category Bar; Mobile: swipeable category strip under the header opens a bottom-sheet tree of apps and tabs; per-app tab chips stay pinned while scrolling; username and version moved into the ⋯ sheet Bundles Mobile PWA `v12.21.6`.
 - **`v10.21.5`** — Vehicles has its own sidebar group and tree: Garage, Maintenance, Service Records; Garage tab holds your cars, specs, linked loan and odometer log; Maintenance and Records are their own tabs; Mobile: Vehicles tab gets Garage / Maintenance / Records chips; More splits into separate School and Vehicles zones; Settings, launcher and sidebar customizer no longer say School & Life Bundles Mobile PWA `v12.21.5`.
 - **`v10.21.4`** — School is now one app with a sidebar tree: Overview, Homework, Schedule, Classes, Grades, Degree, Study & Labs, Costs & Aid; Fixed the Homework button sending you to the home screen when the Homework toggle was off: Homework is now a tab inside School and falls back to School Overview; New School Overview: Up Next deadlines with check-off, today's classes, grade snapshot, then costs; mobile School and the Divisions hub follow the same layout; Vehicles has its own sidebar group Bundles Mobile PWA `v12.21.4`.

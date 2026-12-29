@@ -4,6 +4,21 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.21.8",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v10.21.8 — Work & Gigs: one app for shifts, gigs & paystubs + Mobile PWA v12.21.8",
+        "highlights": [
+            "Bundles Mobile PWA v12.21.8.",
+            "Desktop: Work Schedule, Walmart Spark and Jobs & Paystubs are now one sidebar app, Work & Gigs, with tabs Overview, Shifts, Gigs, Jobs & Pay and Time off (matches mobile)",
+            "New Overview tab on desktop and mobile: this week's shifts, next 14 days, gig earnings, paystubs net, next shifts and latest gig entries",
+            "Gigs tab shows every platform (Spark, DoorDash, Instacart...) with a platform filter and a link to Platforms & presets",
+            "Each part still has its own on/off toggle and turning one off never deletes data; old links, saved sidebar layouts, colors and labels keep working",
+            "Sidebar groups (Health, School, Vehicles) now start collapsed instead of auto-opening on launch",
+            "Mobile: fixed saving a shift failing when no job was set up yet",
+        ],
+    },
+    {
         "version": "10.21.7",
         "date": "2026-12-29",
         "channel": "release",
