@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.20.9`)
+# LifeLedger Sync Server (`v10.20.10`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.20.9` *(bundles Mobile PWA `v12.20.9` at `/m/`)*  
+**Current Version:** `v10.20.10` *(bundles Mobile PWA `v12.20.10` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.20.9` (Current)** — Money you move out of OnePay (the matching deposit in your bank) is no longer logged as Spark pay: transfer legs are skipped on desktop and mobile; 'Fix double-counted deposits' now also finds earlier rows that were really transfers (not just repeats of hand-logged weeks) and explains each kind before removing anything; CSV import: when a file lists every amount as positive and has a Type/Direction column, withdrawals/debits are imported as expenses instead of income (signed files unchanged); Added unit tests for Spark deposit detection, transfer clean-up and unsigned CSV imports Bundles Mobile PWA `v12.20.9`.
+- **`v10.20.10` (Current)** — Fixed Trends line charts breaking into disconnected pieces when some days or weeks had no data; Totals like spending, income and miles now count quiet days as zero instead of leaving a gap Bundles Mobile PWA `v12.20.10`.
+- **`v10.20.9`** — Money you move out of OnePay (the matching deposit in your bank) is no longer logged as Spark pay: transfer legs are skipped on desktop and mobile; 'Fix double-counted deposits' now also finds earlier rows that were really transfers (not just repeats of hand-logged weeks) and explains each kind before removing anything; CSV import: when a file lists every amount as positive and has a Type/Direction column, withdrawals/debits are imported as expenses instead of income (signed files unchanged); Added unit tests for Spark deposit detection, transfer clean-up and unsigned CSV imports Bundles Mobile PWA `v12.20.9`.
 - **`v10.20.8`** — My Data & Storage > SQLite Table Usage: Share is now each table's part of ALL tables combined, so the largest table no longer shows 100% and the shares add up to about 100%; A table's size now includes its indexes (they were counted separately before, so tables looked smaller than they are); hover the size to see the data / index split; Filtering the table list no longer changes any share, and rows and bytes are never mixed on one scale Bundles Mobile PWA `v12.20.8`.
 - **`v10.20.7`** — Partial rounds (skipped / not-played holes) now appear on the Social feed, member round lists and round popups with a Partial badge, scored against the holes actually played; They still never count in your stats, records, averages, aces or any leaderboard; the server recomputes tagged-round totals from complete rounds only; New setting: Show partial rounds on the feed (on by default; Social > Privacy) - turning it off hides them from friends without deleting anything; Skip / not played: mobile live rounds get a per-hole Skip button, the mobile round editor and desktop scorecard explain it (desktop: leave blank or press S) Bundles Mobile PWA `v12.20.7`.
 - **`v10.20.6`** — New Remove my copy button on a friend's round that you shared, so you can take yourself off it even after deleting your own copy; Sent list is now Rounds you shared, with a Take back button on desktop and mobile (it leaves their Social profile right away and their app on its next sync); Added server tests for round grouping and take-back Bundles Mobile PWA `v12.20.6`.

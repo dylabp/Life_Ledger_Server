@@ -51,16 +51,26 @@
     return m.agg === "sum" ? s : s / n;
   }
   // Chart points: daily for <=30 days, weekly buckets up to a year, monthly for all time.
-  function bucketPoints(m, dm, fromIso, toIso, win) {
+  // Totals ("sum" metrics): a bucket with no rows after the first record really is 0 (a day with no spending), so it is
+  // a zero, not a gap. Averages stay null when empty and the line bridges them (see linePath).
+  function bucketPoints(m, dm, fromIso, toIso, win, firstIso) {
     const size = win && win <= 30 ? 1 : win === 0 ? 30 : 7;
     const pts = [];
     for (let s = fromIso; s <= toIso; s = addDays(s, size)) {
       const e = addDays(s, size - 1) > toIso ? toIso : addDays(s, size - 1);
       let sum = 0, n = 0;
       dm.forEach((v, d) => { if (d >= s && d <= e) { sum += v; n += 1; } });
-      pts.push({ date: s, value: n ? (m.agg === "sum" ? sum : sum / n) : null });
+      const quiet = m.agg === "sum" && firstIso && e >= firstIso ? 0 : null;
+      pts.push({ date: s, value: n ? (m.agg === "sum" ? sum : sum / n) : quiet });
     }
     return pts;
+  }
+  // One continuous path through the buckets that have a value. Empty buckets are skipped, not treated as breaks,
+  // so the line runs from one known value to the next instead of splitting into disconnected (often invisible) pieces.
+  function linePath(points, x, y) {
+    let d = "", started = false;
+    points.forEach((p, i) => { if (p.value === null) return; d += `${started ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(1)} `; started = true; });
+    return d;
   }
   function slopeDir(pts) {
     const p = pts.map((x, i) => ({ i, v: x.value })).filter((x) => x.v !== null);
@@ -84,8 +94,9 @@
     if (win) prev = aggregate(m, dm, addDays(fromIso, -win), addDays(fromIso, -1));
     const delta = value !== null && prev !== null ? value - prev : null;
     const pct = delta !== null && prev ? (delta / Math.abs(prev)) * 100 : null;
-    const points = bucketPoints(m, dm, fromIso, todayIso, win);
-    const prevPoints = win ? bucketPoints(m, dm, addDays(fromIso, -win), addDays(fromIso, -1), win) : null;
+    const firstIso = dm.size ? [...dm.keys()].sort()[0] : null;
+    const points = bucketPoints(m, dm, fromIso, todayIso, win, firstIso);
+    const prevPoints = win ? bucketPoints(m, dm, addDays(fromIso, -win), addDays(fromIso, -1), win, firstIso) : null;
     return { metric: m, value, prev, delta, pct, dir: slopeDir(points), points, prevPoints, count: [...dm.keys()].filter((d) => d >= fromIso && d <= todayIso).length };
   }
 
@@ -107,12 +118,11 @@
     }
     let prevLine = "";
     if (pv.length >= 2 && prevPoints) {
-      const np = prevPoints.length; let pd = "", pp = false;
-      prevPoints.forEach((p, i) => { if (p.value === null) { pp = false; return; } const px = np === 1 ? 0 : (i / (np - 1)) * (w - 4) + 2; pd += `${pp ? "L" : "M"}${px.toFixed(1)},${y(p.value).toFixed(1)} `; pp = true; });
+      const np = prevPoints.length;
+      const pd = linePath(prevPoints, (i) => (np === 1 ? 0 : (i / (np - 1)) * (w - 4) + 2), y);
       prevLine = `<path d="${pd}" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>`;
     }
-    let d = "", pen = false;
-    points.forEach((p, i) => { if (p.value === null) { pen = false; return; } d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(1)} `; pen = true; });
+    const d = linePath(points, x, y);
     return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none"><path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>${prevLine}</svg>`;
   }
   function tone(r) {
