@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.20.6",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.20.6 — Social: remove my copy of a round I shared + Mobile PWA v12.20.6",
+        "highlights": [
+            "Bundles Mobile PWA v12.20.6.",
+            "New Remove my copy button on a friend's round that you shared, so you can take yourself off it even after deleting your own copy",
+            "Sent list is now Rounds you shared, with a Take back button on desktop and mobile (it leaves their Social profile right away and their app on its next sync)",
+            "Added server tests for round grouping and take-back",
+        ],
+    },
+    {
         "version": "10.20.5",
         "date": "2026-12-28",
         "channel": "release",

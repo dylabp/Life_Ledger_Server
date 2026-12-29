@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.20.5";
+  const PWA_VERSION = "12.20.6";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -5359,6 +5359,24 @@
     const back = document.getElementById("msi-back");
     if (back && backFn) back.onclick = () => backFn();
     try { Comm.mountSharedItemDetail(host, item); } catch (e) { console.warn("shared detail map", e); }
+    // A round on someone else's profile that is there because I shared it: offer "Remove my copy" (works after local delete too).
+    try {
+      Comm.mountTakeBack(host.querySelector(".ll-srd") || host, item, {
+        btnClass: "m-btn sm",
+        listSent: async () => {
+          if (!(state.auth && state.auth.token) || !navigator.onLine) return [];
+          const r = await api("/sync/v1/community/rounds/sent").catch(() => null);
+          return (r && r.tags) || [];
+        },
+        retract: async (ids) => { try { await api("/sync/v1/community/rounds/retract", { method: "POST", body: JSON.stringify({ tag_ids: ids }) }); return true; } catch (_) { return false; } },
+        confirm: (m) => confirm(m),
+        toast,
+        done: (ids) => {
+          try { const sr = state.mCommunity && state.mCommunity.sentRounds; if (Array.isArray(sr)) sr.forEach((t) => { if (ids.includes(t.id)) t.status = "retracted"; }); } catch (_) {}
+          closeSheet();
+        },
+      });
+    } catch (e) { console.warn("take back", e); }
     // Kudos + comments on every kind of post
     try {
       Comm.mountSocialActions(host.querySelector(".ll-srd") || host, item, {
@@ -17280,8 +17298,9 @@
           }).join("") : `<div class="m-muted" style="font-size:12.5px">No other players yet. Log a round with friends and they show up here automatically.</div>`}
         </div>
         ${sentTags.length ? `<div class="m-card" data-fold="dgp-sent">
-          <div class="m-card-title"><span>📤 Sent Approvals (${sentTags.length})</span></div>
-          ${sentTags.slice(0, 8).map((tg) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(tg.course_name)}</div><div class="m-row-sub">${esc(tg.date)} → @${esc(tg.to_username || "member")}</div></div><span class="m-pill ${tg.status === "approved" ? "green" : tg.status === "declined" ? "red" : "amber"}" style="font-size:10px;text-transform:capitalize">${esc(tg.status)}</span></div>`).join("")}
+          <div class="m-card-title"><span>📤 Rounds you shared (${sentTags.length})</span></div>
+          <div class="m-muted" style="font-size:11px;margin-bottom:4px">“Take back” removes a round from a friend's rounds. Your own copy stays.</div>
+          ${sentTags.slice(0, 8).map((tg) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(tg.course_name)}</div><div class="m-row-sub">${esc(tg.date)} → @${esc(tg.to_username || "member")}</div></div><span style="display:flex;align-items:center;gap:6px"><span class="m-pill ${tg.status === "approved" ? "green" : (tg.status === "declined" || tg.status === "retracted") ? "red" : "amber"}" style="font-size:10px;text-transform:capitalize">${esc(tg.status)}</span>${(tg.status === "approved" || tg.status === "pending") ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:1px 9px;font-size:11px" data-m-sent-retract="${Number(tg.id)}">Take back</button>` : ""}</span></div>`).join("")}
         </div>` : ""}`;
     }
 
@@ -29264,6 +29283,21 @@
         } catch (err) { toast(err.message || "Could not share course.", true); }
       };
     });
+    document.querySelectorAll("[data-m-sent-retract]").forEach((b) => {
+      b.onclick = async () => {
+        const tid = Number(b.dataset.mSentRetract);
+        const sr = (state.mCommunity && Array.isArray(state.mCommunity.sentRounds)) ? state.mCommunity.sentRounds : [];
+        const tg = sr.find((t) => Number(t.id) === tid);
+        if (!confirm(`Take back this round${tg ? ` from @${tg.to_username || "friend"}` : ""}?\n\nIt disappears from their Social profile right away and from their app the next time it syncs. Your own copy is not changed.`)) return;
+        b.disabled = true;
+        try {
+          await api("/sync/v1/community/rounds/retract", { method: "POST", body: JSON.stringify({ tag_ids: [tid] }) });
+          if (tg) tg.status = "retracted";
+          toast("Taken back. It's off their rounds.");
+          render();
+        } catch (_) { b.disabled = false; toast("Couldn't reach the server. Try again in a moment.", true); }
+      };
+    });
     const dgBulkTop = document.getElementById("btn-m-bulk-link-ppl");
     if (dgBulkTop) dgBulkTop.onclick = () => openBulkLinkPlayersSheet();
     document.querySelectorAll("[data-m-dg-blink]").forEach((b) => {
@@ -30078,7 +30112,7 @@
     } catch {}
   }
 
-  // ---- v10.20.5: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.20.6: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

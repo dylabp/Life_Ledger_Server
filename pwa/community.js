@@ -959,6 +959,49 @@
       && String(t.date || "").slice(0, 10) === d
       && String(t.course_name || "").trim().toLowerCase() === c);
   }
+  /** Shares I sent that produced this Social feed item: same recipient (the item's author), date and course. */
+  function sentTagsForFeedItem(item, sentTags) {
+    if (!item || !item.author || item.author.is_self || !Array.isArray(sentTags)) return [];
+    const uid = Number(item.author.user_id);
+    const d = String(item.date || "").slice(0, 10);
+    const c = String(item.title || "").trim().toLowerCase();
+    if (!uid || !d || !c) return [];
+    return sentTags.filter((t) => t && (t.status === "approved" || t.status === "pending")
+      && Number(t.to_user_id) === uid
+      && String(t.date || "").slice(0, 10) === d
+      && String(t.course_name || "").trim().toLowerCase() === c);
+  }
+  /**
+   * On someone else's round in the feed: if it is there because I shared it, offer "Remove my copy". Works even after I deleted
+   * the round locally. deps: { listSent() -> tags[], retract(tagIds) -> bool, confirm(msg), toast(msg, isErr), done(tagIds), btnClass }
+   */
+  function mountTakeBack(host, item, deps) {
+    try {
+      const d = deps || {};
+      if (!host || !item || item.kind === "run" || item.kind === "workout" || !item.author || item.author.is_self) return;
+      Promise.resolve(d.listSent ? d.listSent() : []).then((all) => {
+        const tags = sentTagsForFeedItem(item, all);
+        if (!tags.length || !host.isConnected) return;
+        const who = "@" + String((tags[0].to_username) || (item.author && item.author.username) || "friend");
+        const box = document.createElement("div");
+        box.className = "ll-srd-note";
+        box.setAttribute("data-srd-takeback", "1");
+        box.innerHTML = `🔗 <strong>You shared this round</strong> with ${_srdEsc(who)}, so it shows on their rounds. <button type="button" class="${_srdEsc(d.btnClass || "btn btn-sm")}" data-srd-takeback-btn style="margin-left:6px">Remove my copy</button>`;
+        host.insertBefore(box, host.firstChild);
+        const btn = box.querySelector("[data-srd-takeback-btn]");
+        btn.onclick = async () => {
+          const ok = d.confirm ? await d.confirm(`Remove this round from ${who}'s rounds?\n\nIt disappears from their Social profile right away and from their app the next time it syncs. Your own copy (if you still have it) is not changed.`) : true;
+          if (!ok) return;
+          btn.disabled = true;
+          const ids = tags.map((t) => t.id);
+          let done = false;
+          try { done = await d.retract(ids); } catch (_) { done = false; }
+          if (done) { if (d.toast) d.toast(`Removed from ${who}'s rounds.`); if (d.done) d.done(ids); }
+          else { btn.disabled = false; if (d.toast) d.toast("Couldn't reach the server. Try again in a moment.", true); }
+        };
+      }).catch(() => {});
+    } catch (_) {}
+  }
   // True when a round came from a friend's share ("Added from @name"), so deleting it only removes my copy.
   function roundAddedFrom(round) {
     const m = /Added from @([\w.\-]+)/i.exec(String((round && round.notes) || ""));
@@ -2219,6 +2262,8 @@
     getLinks,
     autoShareRound,
     matchLinkedOnly,
+    sentTagsForFeedItem,
+    mountTakeBack,
     addSocialPlayer,
     listSocialFriends,
     socialFriendFor,
