@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.20.5",
+        "date": "2026-12-28",
+        "channel": "release",
+        "title": "Release v10.20.5 — Social: add friends as Social players, rounds only auto-send to them + Mobile PWA v12.20.5",
+        "highlights": [
+            "Bundles Mobile PWA v12.20.5.",
+            "New Social friends group in Log Round (desktop and mobile) and Live Round setup (mobile): pick a friend with a LifeLedger account, and the round is sent to them automatically when you save or finish (not in collab rooms)",
+            "Players you simply type in are local players and stay on your device; auto-send no longer guesses friends from typed names",
+            "New setting: Also guess friends from typed names (off by default) for anyone who wants the old matching back",
+        ],
+    },
+    {
         "version": "10.20.4",
         "date": "2026-12-28",
         "channel": "release",

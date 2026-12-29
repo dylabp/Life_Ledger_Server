@@ -1830,10 +1830,57 @@
     return first;
   }
 
+  // ── Social friends vs local players ─────────────────────────────────────────────────────────────────────────────
+  // A "Social friend" is a person linked to a real LifeLedger account (link store above). Everyone else on a card is a
+  // local player and stays on this device. Auto-send only ever goes to friends who were picked/linked, never guessed
+  // from a typed name (unless the user turns on "Guess friends from typed names").
+  /** Names -> {member, how:"link", tier:0} for typed names that are ALREADY linked to a member in `members`. No guessing. */
+  function matchLinkedOnly(names, members, ctx) {
+    ctx = ctx || {};
+    const my = Number(ctx.myUserId || 0);
+    const pool = (members || []).filter((m) => m && Number(m.user_id) > 0 && !m.is_dummy && Number(m.user_id) !== my);
+    const out = new Map();
+    (names || []).forEach((nm) => {
+      const n = String(nm || "").trim();
+      if (!n || out.has(n)) return;
+      if (ctx.me && isMe(n, ctx.me)) return;
+      const lk = getLinkedMember(n, { fuzzy: false });
+      if (!lk) return;
+      const hit = pool.find((m) => Number(m.user_id) === Number(lk.user_id));
+      if (hit) out.set(n, { member: hit, how: "link", tier: 0 });
+    });
+    return out;
+  }
+  /** Picked a Social member as a round player: link them (once) and return the name to put on the card. "" if not a real account. */
+  function addSocialPlayer(member) {
+    const uid = Number(member && member.user_id);
+    if (!uid || uid <= 0 || member.is_dummy) return "";
+    const ex = Object.values(_loadLinks()).find((e) => e && Number(e.user_id) === uid);
+    const nm = String((ex && ex.player_name) || member.display_name || member.username || "").trim();
+    if (!nm) return "";
+    linkPlayer(nm, member);
+    return nm;
+  }
+  /** Friends already linked on this device (real accounts only), for the "Social friends" group in player pickers. */
+  function listSocialFriends() {
+    const seen = new Set();
+    return Object.values(_loadLinks())
+      .filter((e) => e && Number(e.user_id) > 0 && !e.is_dummy && !seen.has(Number(e.user_id)) && seen.add(Number(e.user_id)))
+      .map((e) => ({ user_id: Number(e.user_id), username: String(e.username || ""), display_name: String(e.display_name || e.username || ""), avatar_emoji: String(e.avatar_emoji || "👤"), name: String(e.player_name || e.display_name || e.username || "") }))
+      .filter((f) => f.name)
+      .sort((a, b) => a.display_name.localeCompare(b.display_name));
+  }
+  /** The friend a typed/known player name is linked to (real account), else null. */
+  function socialFriendFor(name) {
+    const lk = getLinkedMember(name, { fuzzy: false });
+    return lk && Number(lk.user_id) > 0 && !lk.is_dummy ? lk : null;
+  }
+
   // ── Auto-share a saved round with the friends on it ───────────────────────────────────────────────────────────────
   // rd: the saved round payload ({date, course_name, ..., scores:[{player_name,is_me,...}]}).
   // deps: { members, myUserId, me (meContext), send(payload) -> Promise<{ok, data?, error?}>,
-  //         onFuzzy(info) -> Promise<boolean>   // optional: called for loose matches; resolve false to cancel (Undo)
+  //         guess: true to ALSO guess members from typed names (default: only players already linked to an account),
+  //         onFuzzy(info) -> Promise<boolean>   // optional (guess mode): called for loose matches; resolve false to cancel (Undo)
   //       }
   // Each non-me player is matched to a member by name: a saved link, the same name, a minor misspelling, "Hunter M",
   // or just "hunter" when only ONE member fits. The match is remembered as a link. Names that fit two members are returned
@@ -1855,7 +1902,10 @@
           if (clean && !partOf.has(clean)) partOf.set(clean, sc);
         });
       });
-      const matches = matchPlayers(Array.from(partOf.keys()), members, { myUserId: d.myUserId, me });
+      const guess = d.guess === true;
+      const matches = guess
+        ? matchPlayers(Array.from(partOf.keys()), members, { myUserId: d.myUserId, me })
+        : matchLinkedOnly(Array.from(partOf.keys()), members, { myUserId: d.myUserId, me });
       const byUid = new Map(); // user_id -> {member, hitSc, name, how, tier}
       partOf.forEach((sc, part) => {
         if (me && isMe(part, me)) return;
@@ -1865,9 +1915,9 @@
           if (!byUid.has(uid)) byUid.set(uid, { member: r.member, hitSc: sc, name: part, how: r.how, tier: r.tier });
         } else if (r && r.ambiguous) {
           out.ambiguous.push({ name: part, candidates: r.ambiguous, score: sc });
-        } else {
+        } else if (guess) {
           out.unmatched.push(part);
-        }
+        } // not guessing: an unlinked name is a local player and is simply kept on this device
       });
       for (const [uid, hit] of byUid) {
         if (hit.tier >= 1) {
@@ -2168,6 +2218,10 @@
     courseSync,
     getLinks,
     autoShareRound,
+    matchLinkedOnly,
+    addSocialPlayer,
+    listSocialFriends,
+    socialFriendFor,
     hiddenParse, isHidden, setHidden,
     sharedTagsForRound, roundAddedFrom,
     autoShareSummary,
