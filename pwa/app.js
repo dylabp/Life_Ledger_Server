@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.20.6";
+  const PWA_VERSION = "12.20.7";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -5413,7 +5413,7 @@
       allow_kudos: true, allow_comments: true, notify_social: true,
       is_public: true, visibility_mode: "server", display_name: "", avatar_emoji: "👤", bio: "",
       share_disc_golf: true, share_running: true, share_wellness: true,
-      share_dg_bag: true, share_dg_extras: true, share_dg_rounds: true, share_dg_round_players: true, share_dg_round_detail: true, share_dg_courses: true,
+      share_dg_bag: true, share_dg_extras: true, share_dg_rounds: true, share_dg_round_players: true, share_dg_round_detail: true, share_dg_partial_rounds: true, share_dg_courses: true,
       share_runs_detail: true, share_running_shoes: true, share_prs: true, share_goals_habits: true,
       show_on_leaderboards: true, allow_follows: true, hide_from_directory: false, allow_round_tags: true, auto_accept_round_tags: true, share_auto_publish: true,
     };
@@ -5425,12 +5425,13 @@
       runs: tbl("runs"),
       running_shoes: tbl("running_shoes"),
       workouts: getAllMobileWorkouts(), hidden_social: getMobileSetting("social_hidden_json", "{}"),
-    }, { share_disc_golf: true, share_dg_bag: true, share_dg_extras: true, share_dg_rounds: true, share_dg_courses: true, share_running: true, share_runs_detail: true, share_running_shoes: true, share_prs: true, share_wellness: true });
+    }, { share_disc_golf: true, share_dg_bag: true, share_dg_extras: true, share_dg_rounds: true, share_dg_partial_rounds: myProf.share_dg_partial_rounds !== false, share_dg_courses: true, share_running: true, share_runs_detail: true, share_running_shoes: true, share_prs: true, share_wellness: true });
     // Auto-refresh stale server profile if partial rounds were previously uploaded or best/avg shifted
     if (enabled && myProf.is_public && myProf.share_disc_golf && myProf.share_auto_publish !== false && tbl("disc_golf_rounds").length > 0) {
       const srvDg = (myProf.summary && myProf.summary.disc_golf) || {};
       const liveDg = (myLiveSum && myLiveSum.disc_golf) || {};
-      const srvHasPart = Array.isArray(srvDg.recent_rounds) && srvDg.recent_rounds.some((x) => x && (x.is_partial || (Number(x.played_holes || 0) > 0 && Number(x.played_holes) < Number(x.holes_count || 18))));
+      // Partial rounds are shared on purpose now (flagged `is_partial`); only an old copy that lacks the flag needs a re-send.
+      const srvHasPart = Array.isArray(srvDg.recent_rounds) && srvDg.recent_rounds.some((x) => x && !x.is_partial && Number(x.played_holes || 0) > 0 && Number(x.played_holes) < Number(x.holes_count || 18));
       let needOptIn = false;
       try { needOptIn = localStorage.getItem("ll_m_social_autoopt_v5") !== "1"; if (needOptIn) localStorage.setItem("ll_m_social_autoopt_v5", "1"); } catch (_) {}
       // Friends open rounds with the full scorecard + GPS map by default: re-send once (and once per session when the server
@@ -5493,7 +5494,7 @@
       if (detail) {
         const dg = (detail.summary && detail.summary.disc_golf) || {};
         const bag = dg.bag || null;
-        const theirRounds = (Array.isArray(dg.recent_rounds) ? dg.recent_rounds : []).filter((rd) => rd && !rd.is_partial && !(Number(rd.played_holes || 0) > 0 && Number(rd.played_holes) < Number(rd.holes_count || 18)));
+        const theirRounds = (Array.isArray(dg.recent_rounds) ? dg.recent_rounds : []).filter((rd) => rd);
         const rn = (detail.summary && detail.summary.running) || {};
         const theirCourses = Array.isArray(dg.course_stats) ? dg.course_stats : [];
         const theirRuns = Array.isArray(rn.recent_runs) ? rn.recent_runs : [];
@@ -5531,7 +5532,7 @@
                 body = `${kpiGrid}${together.length ? `<div class="m-muted" style="font-size:12px">🤝 You've played <strong>${together.length}</strong> round${together.length === 1 ? "" : "s"} together. Open <strong>Compare</strong> to see them.</div>` : ""}`;
               } else if (sub === "rounds") {
                 body = `${Comm.memberRoundsNote ? Comm.memberRoundsNote(theirRounds, detail) : ""}
-            <div style="${scr(42)}">${(profRoundsRef = { rows: theirRounds, author: detail }, theirRounds).map((rd, ri) => `<div class="m-row" data-mcomm-prof-rd="${ri}" style="padding:6px 0;cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(rd.course_name)}${rd.is_scramble ? ` <span class="m-pill blue" style="font-size:9px">Scramble</span>` : ""}${rd.is_partial ? ` <span class="m-pill amber" style="font-size:9px">Partial</span>` : ""}</div><div class="m-row-sub">${esc(rd.date)}</div></div><strong>${rd.is_partial ? "—" : Comm.fmtDiff(rd.diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared rounds.</div>`}</div>`;
+            <div style="${scr(42)}">${(profRoundsRef = { rows: theirRounds, author: detail }, theirRounds).map((rd, ri) => `<div class="m-row" data-mcomm-prof-rd="${ri}" style="padding:6px 0;cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(rd.course_name)}${rd.is_scramble ? ` <span class="m-pill blue" style="font-size:9px">Scramble</span>` : ""}${Comm.isPartialRound(rd) ? ` <span class="m-pill amber" style="font-size:9px" title="Some holes were not played. Partial rounds show here but never count in stats, records or boards.">${esc(Comm.partialLabel(rd, rd.holes_count))}</span>` : ""}</div><div class="m-row-sub">${esc(rd.date)}</div></div><strong>${Comm.fmtDiff(rd.diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared rounds.</div>`}</div>`;
               } else if (sub === "courses") {
                 body = `<div style="${scr(42)}">${theirCourses.map((c) => `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(c.course_name)}</div><div class="m-row-sub">${c.rounds} round${c.rounds === 1 ? "" : "s"} • avg ${Comm.fmtDiff(c.avg_diff)}</div></div><strong>${Comm.fmtDiff(c.best_diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No course breakdown shared.</div>`}</div>`;
               } else if (sub === "bag") {
@@ -5658,7 +5659,7 @@
               const a = it.author || {}; const st = it.stats || {}; const isDG = it.kind === "disc_golf_round" || it.kind === "ace";
               return `<div class="m-card" data-mcomm-open="${fi}" style="padding:10px;cursor:pointer">
                 <div style="font-size:12px;font-weight:700;display:flex;justify-content:space-between;gap:6px"><span>${esc(a.avatar_emoji || "👤")} ${esc(a.display_name || a.username)} <span class="m-muted" style="font-weight:400">• ${esc(it.date)}</span></span><span class="m-muted" style="font-weight:700;font-size:11px">${it.detail ? "🗺 " : ""}Open ›</span></div>
-                <div style="font-weight:700;font-size:13.5px;margin-top:2px">${esc(it.title)}</div>
+                <div style="font-weight:700;font-size:13.5px;margin-top:2px">${esc(it.title)}${isDG && it.kind === "ace" ? ` <span class="m-pill amber" style="font-size:9px">★ ACE</span>` : ""}${isDG && Comm.isPartialRound(st) ? ` <span class="m-pill amber" style="font-size:9px" title="Some holes were not played. Partial rounds show here but never count in stats, records or boards.">${esc(Comm.partialLabel(st, st.holes))}</span>` : ""}</div>
                 <div class="m-row-sub">${isDG ? `${Comm.fmtDiff(st.diff)} (${st.score || "—"}/${st.par || "—"})` : (it.kind === "workout" ? `💪 ${esc(it.subtitle || "Workout")}${st.duration_min ? ` • ${st.duration_min} min` : ""}${st.effort ? ` • effort ${st.effort}/10` : ""}` : `${st.distance_mi} mi • ${esc(st.pace_str || "—")}`)}</div>
                 ${(() => {
                   const k = it.kudos || { count: 0, mine: false, names: [] };
@@ -5702,6 +5703,7 @@
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_rounds" ${myProf.share_dg_rounds ? "checked" : ""} /><span>Recent rounds (50)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_round_players" ${myProf.share_dg_round_players ? "checked" : ""} /><span>Cardmates&apos; names on rounds</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_round_detail" ${myProf.share_dg_round_detail ? "checked" : ""} /><span>Share round detail — scorecards, shot GPS &amp; pins so friends can open your rounds (location data)</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_partial_rounds" ${myProf.share_dg_partial_rounds !== false ? "checked" : ""} /><span>Show partial rounds on the feed — rounds with skipped / not-played holes get a <strong>Partial</strong> badge. They never count toward your stats, records or leaderboards.</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_dg_courses" ${myProf.share_dg_courses ? "checked" : ""} /><span>Course stats breakdown</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_running" ${myProf.share_running ? "checked" : ""} /><span>🏃 Running totals</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="share_runs_detail" ${myProf.share_runs_detail ? "checked" : ""} /><span>Recent runs (40, no GPS)</span></label>
@@ -5821,6 +5823,7 @@
           share_dg_rounds: f.share_dg_rounds.checked,
           share_dg_round_players: f.share_dg_round_players.checked,
           share_dg_round_detail: f.share_dg_round_detail.checked,
+          share_dg_partial_rounds: f.share_dg_partial_rounds ? f.share_dg_partial_rounds.checked : true,
           share_dg_courses: f.share_dg_courses.checked,
           share_running: f.share_running.checked,
           share_runs_detail: f.share_runs_detail.checked,
@@ -9052,7 +9055,7 @@
                    <div id="mdg-soc-list" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;max-height:150px;overflow:auto">${socPick.members.map((m) => `<button type="button" class="m-chip" data-mdg-soc="${Number(m.user_id)}" data-q="${esc(((m.display_name || "") + " " + (m.username || "")).toLowerCase())}">${esc(m.avatar_emoji || "👤")} ${esc(m.display_name || m.username)} <span class="m-muted" style="font-size:10px">@${esc(m.username)}</span></button>`).join("") || `<span class="m-muted" style="font-size:12px">No other members on your server yet.</span>`}</div>`) : ""}
             </div>
           </div>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="mdg-byhole" ${byHole ? "checked" : ""} /><span>Score hole-by-hole (live tap steppers)</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="mdg-byhole" ${byHole ? "checked" : ""} /><span>Score hole-by-hole (live tap steppers) — turn on to mark holes as Skipped / not played</span></label>
           ${byHole ? `
             ${players.length > 1 ? `<div class="m-chip-bar">${players.map((p, pi) => {
               const pst = _calcHoleStats(p.hole_scores);
@@ -9062,6 +9065,7 @@
               <strong>${esc(ap.name)} — ${apSt.played ? `${apTot} (${apDiff === 0 ? "E" : apDiff > 0 ? "+" + apDiff : apDiff})${apSt.isPartial ? ` • ${apSt.played}/${holeCount}H` : ""}` : "No holes scored"}</strong>
               <label style="display:flex;align-items:center;gap:6px;color:var(--text-muted);cursor:pointer"><input type="checkbox" class="m-row-check" id="mdg-cpar" ${customPar ? "checked" : ""} />Custom par</label>
             </div>
+            <div class="m-muted" style="font-size:11px;margin:4px 0 2px">Didn't play a hole? Tap <strong>Skip</strong> on it (tap <strong>Skipped</strong> to bring it back). The round is saved as <strong>Partial</strong>: it can show on the Social feed, but never counts in your stats, records or boards.</div>
             <div class="m-hole-stepper-list">
               ${Array.from({ length: holeCount }, (_, i) => {
                 const v = ap.hole_scores[i];
@@ -9070,7 +9074,7 @@
                 return `<div class="m-hole-stepper-row">
                   <div class="m-hole-badge">H${i + 1} <span class="m-muted" style="font-weight:600;font-size:10.5px">P${hp}</span></div>
                   ${customPar ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:10.5px" data-dg-par-tog="${i}">Par ${hp}</button>` : ""}
-                  <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 6px;font-size:10px;opacity:${isSkipped ? "0.45" : "0.8"}" data-dg-skip="${i}" title="Mark hole skipped">${isSkipped ? "Skipped" : "Skip"}</button>
+                  <button type="button" class="m-btn sm" style="min-height:24px;padding:1px 6px;font-size:10px;opacity:${isSkipped ? "0.45" : "0.8"}" data-dg-skip="${i}" title="Skipped / not played">${isSkipped ? "Skipped" : "Skip"}</button>
                   <div class="m-stepper">
                     <button type="button" data-dg-dec="${i}">−</button>
                     <span class="m-stepper-val ${isSkipped ? "m-muted" : dgScoreCls(v, hp)}">${isSkipped ? "—" : v}</span>
@@ -15440,8 +15444,9 @@
       </div>
       ${rd.players.map((p, pi) => {
         const sc = p.scores[hIdx];
-        const shown = sc === null || sc === undefined ? hPar : sc;
-        const lb = sc === null || sc === undefined ? { lbl: "TAP ±", pill: "neutral" } : _dgScoreLabel(sc, hPar);
+        const isSk = Boolean(p.skips && p.skips[hIdx]) && (sc === null || sc === undefined);
+        const shown = isSk ? "—" : (sc === null || sc === undefined ? hPar : sc);
+        const lb = isSk ? { lbl: "SKIPPED", pill: "neutral" } : (sc === null || sc === undefined ? { lbl: "TAP ±", pill: "neutral" } : _dgScoreLabel(sc, hPar));
         const st = statsForPlayer(p);
         const obVal = Number((p.obs && p.obs[hIdx]) || 0);
         return `<div class="dg-player-card">
@@ -15451,6 +15456,7 @@
               <div class="m-muted" style="font-size:11.5px">${st.played ? `${fmtR(st.rel)} • ${st.total} thru ${st.played}` : "Not started"}</div>
             </div>
             <div style="display:flex;gap:5px;align-items:center;flex-shrink:0">
+              ${p.readonly ? "" : `<button type="button" class="m-pill ${isSk ? "amber" : "neutral"}" style="border:none;cursor:pointer" data-dgl-skip="${pi}" title="Skipped / not played: the round is saved as Partial. It can show on the feed but never counts in stats.">${isSk ? "Skipped · undo" : "Skip hole"}</button>`}
               <button type="button" class="m-pill ${obVal ? "red" : "neutral"}" style="border:none;cursor:pointer" data-dgl-ob="${pi}">OB${obVal ? ` ×${obVal}` : ""}</button>
               <span class="m-pill ${lb.pill}" style="font-size:10px">${lb.lbl}</span>
             </div>
@@ -15963,6 +15969,7 @@
         const pr = Number(rd.hole_pars[rd.hole_idx] || 3);
         const cur = p.scores[rd.hole_idx];
         p.scores[rd.hole_idx] = cur === null || cur === undefined ? Math.max(1, pr - 1) : Math.max(1, cur - 1);
+        if (p.skips) p.skips[rd.hole_idx] = false;
         vib(); saveDgLiveRound(rd); render();
       };
     });
@@ -15972,6 +15979,23 @@
         const pr = Number(rd.hole_pars[rd.hole_idx] || 3);
         const cur = p.scores[rd.hole_idx];
         p.scores[rd.hole_idx] = cur === null || cur === undefined ? pr : Math.min(15, cur + 1);
+        if (p.skips) p.skips[rd.hole_idx] = false;
+        vib(); saveDgLiveRound(rd); render();
+      };
+    });
+    // Skip / not played: clears this hole's score and marks it Skipped (tap again to undo). Saved later as a Partial round.
+    document.querySelectorAll("[data-dgl-skip]").forEach((b) => {
+      b.onclick = () => {
+        const p = rd.players[Number(b.dataset.dglSkip)];
+        if (!p || p.readonly) return;
+        if (!Array.isArray(p.skips)) p.skips = [];
+        const hi = rd.hole_idx;
+        if (p.skips[hi] && (p.scores[hi] === null || p.scores[hi] === undefined)) {
+          p.skips[hi] = false;
+        } else {
+          p.skips[hi] = true;
+          p.scores[hi] = null;
+        }
         vib(); saveDgLiveRound(rd); render();
       };
     });
@@ -30112,7 +30136,7 @@
     } catch {}
   }
 
-  // ---- v10.20.6: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.20.7: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

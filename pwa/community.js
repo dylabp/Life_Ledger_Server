@@ -615,7 +615,7 @@
     const courses = Array.isArray(coursesRaw) ? coursesRaw : [];
     const _jsonOf = (v, dflt) => { try { return typeof v === "string" ? JSON.parse(v || "null") ?? dflt : (v ?? dflt); } catch (_) { return dflt; } };
     const _csvInts = (v) => String(v || "").split(",").map((x) => parseInt(x.trim(), 10) || 0);
-    const _buildRoundDetail = (rd, scList, me, parArr, holes, cName) => {
+    const _buildRoundDetail = (rd, scList, me, parArr, holes, cName, isPartialRound) => {
       const ord = [me, ...scList.filter((x) => x && x !== me)].filter(Boolean).slice(0, 8);
       const scoresOut = ord.map((sc, i) => {
         const row = {
@@ -663,7 +663,7 @@
         shots,
         pins,
         unit: String((course && course.distance_unit) || rd.distance_unit || "ft").toLowerCase() === "m" ? "m" : "ft",
-        info: { weather: String(rd.weather || "").slice(0, 40), wind: String(rd.wind || "").slice(0, 40), format: String(rd.round_format || "").slice(0, 24), partial: !!Number(rd.is_partial || 0) },
+        info: { weather: String(rd.weather || "").slice(0, 40), wind: String(rd.wind || "").slice(0, 40), format: String(rd.round_format || "").slice(0, 24), partial: !!isPartialRound || !!Number(rd.is_partial || 0) },
       };
     };
 
@@ -688,20 +688,35 @@
       if (!par) par = Number(rd.course_par || rd.total_par || rd.par || 0);
       if (!par) par = holes * 3;
       const isPart = _isPartial(rd, me, holes, parArr);
+      // Partial rounds (some holes not played) can show on the Social feed / profile round lists, clearly flagged, but they
+      // NEVER feed averages, bests, aces, birdies, course stats or boards. `share_dg_partial_rounds` (default on) is the author's switch.
       if (isPart) {
         partialOmitted += 1;
-        return; // Omit incomplete/partial rounds completely from Social Hub stats, bests & feed
+        if (!o._capture && o.share_dg_partial_rounds === false) return;
       }
-      const tScore = Number(me.total_score || 0);
+      let tScore = Number(me.total_score || 0);
+      let entryPar = par;
+      let playedCnt = 0;
+      if (isPart) {
+        let pSum = 0, pPar = 0, pCnt = 0;
+        String(me.hole_scores || "").split(",").forEach((x, i) => {
+          const v = parseInt(String(x).trim(), 10);
+          if (v > 0) { pSum += v; pPar += parArr[i] || 3; pCnt += 1; }
+        });
+        if (pCnt > 0) { tScore = pSum; entryPar = pPar; playedCnt = pCnt; }
+        else playedCnt = Number(me.played_holes || rd.played_holes || 0) || 0;
+      }
       if (tScore <= 0) return;
-      const diff = (me.to_par != null && me.to_par !== "" && Number.isFinite(Number(me.to_par)) && Math.abs(Number(me.to_par) - (tScore - par)) <= 1)
-        ? Number(me.to_par)
-        : (tScore - par);
+      const diff = isPart
+        ? (playedCnt > 0 ? tScore - entryPar : null)
+        : ((me.to_par != null && me.to_par !== "" && Number.isFinite(Number(me.to_par)) && Math.abs(Number(me.to_par) - (tScore - par)) <= 1)
+          ? Number(me.to_par)
+          : (tScore - par));
       const rAces = Number(me.aces || 0);
       const rBirdies = Number(me.birdies || 0);
       const cName = String(rd.course_name || rd.course || "Unknown Course").trim();
       const cKey = _norm(cName);
-      if (!isScr && tScore > 0 && holes === 18) {
+      if (!isPart && !isScr && tScore > 0 && holes === 18) {
         if (!courseMap.has(cKey)) courseMap.set(cKey, { course_name: cName.slice(0, 64), rounds: 0, diff_sum: 0, diff_cnt: 0, best_diff: null, aces: 0, birdies: 0 });
         const cm = courseMap.get(cKey);
         cm.rounds += 1;
@@ -723,7 +738,7 @@
         course_name: cName.slice(0, 64),
         layout: String(rd.layout || "").slice(0, 40),
         holes_count: holes,
-        par,
+        par: entryPar,
         total_score: tScore,
         diff,
         is_scramble: isScr,
@@ -731,6 +746,7 @@
         aces: rAces,
         birdies: rBirdies,
       };
+      if (isPart) entry.played_holes = playedCnt;
       // Collab Room rounds carry their room code (only the code, never the notes text). The server merges two accounts'
       // copies of a round ONLY when both were in this same room; separate rounds on the same day never merge.
       const _cc = /\[Collab #([A-Za-z0-9]{4,12})\]/.exec(String(rd.notes || ""));
@@ -739,7 +755,7 @@
         entry.players = scList.map((s) => String((s && s.player_name) || "").trim()).filter(Boolean).slice(0, 8);
       }
       if (o.share_dg_round_detail) {
-        try { const det = _buildRoundDetail(rd, scList, me, parArr, holes, cName); if (det) entry.detail = det; } catch (_) {}
+        try { const det = _buildRoundDetail(rd, scList, me, parArr, holes, cName, isPart); if (det) entry.detail = det; } catch (_) {}
       }
       if (o._capture) o._capture.push(entry);
       normalized.push(entry);
@@ -783,7 +799,7 @@
       }
     });
     const out = {
-      rounds_count: normalized.length,
+      rounds_count: normalized.filter((r) => !r.is_partial).length, // partial rounds are listed, never counted
       rounds_18_count: std18.length,
       non_18_count: non18.length,
       partial_omitted_count: partialOmitted,
@@ -1578,13 +1594,26 @@
     return "";
   }
 
+  /** Is this round (a shared `recent_rounds` entry or a feed item's `stats`) a partial round? */
+  function isPartialRound(r) {
+    if (!r) return false;
+    if (r.is_partial === true || Number(r.is_partial || 0) === 1) return true;
+    const ph = Number(r.played_holes || 0), hc = Number(r.holes_count || r.holes || 0);
+    return ph > 0 && hc > 0 && ph < hc;
+  }
+  /** Same "Partial" label everywhere: `html: true` returns a badge, otherwise plain text like "Partial 10/18H". */
+  function partialLabel(r, holes) {
+    const ph = Number((r && r.played_holes) || 0), hc = Number(holes || (r && (r.holes_count || r.holes)) || 0);
+    return ph > 0 && hc > 0 ? `Partial ${ph}/${hc}H` : "Partial";
+  }
+
   function sharedItemDetailHtml(item) {
     const it = item || {};
     const a = it.author || {};
     const st = it.stats || {};
     const d = it.detail || null;
     const who = `${_srdEsc(a.avatar_emoji || "👤")} <strong>${_srdEsc(a.display_name || a.username || "Player")}</strong>`;
-    const head = `<div class="ll-srd-head"><div class="ll-srd-who">${who}<span class="ll-srd-date">${_srdEsc(it.date || "")}</span></div><div class="ll-srd-title">${_srdEsc(it.title || "")}</div>${it.subtitle ? `<div class="ll-srd-sub">${_srdEsc(it.subtitle)}</div>` : ""}</div>`;
+    const head = `<div class="ll-srd-head"><div class="ll-srd-who">${who}<span class="ll-srd-date">${_srdEsc(it.date || "")}</span></div><div class="ll-srd-title">${_srdEsc(it.title || "")}${isPartialRound(st) ? ` <span class="ll-srd-chip" title="Some holes were not played. Partial rounds never count in stats, records or boards.">${_srdEsc(partialLabel(st, st.holes))}</span>` : ""}</div>${it.subtitle ? `<div class="ll-srd-sub">${_srdEsc(it.subtitle)}</div>` : ""}</div>`;
     if (it.kind === "run") {
       const kv = (k, v) => (v == null || v === "" ? "" : `<div class="ll-srd-kpi"><span>${k}</span><strong>${_srdEsc(v)}</strong></div>`);
       return `<div class="ll-srd">${head}
@@ -1641,7 +1670,7 @@
       inf.format && inf.format !== "singles" ? _srdEsc(_srdFmtLabel(inf.format)) : (st.is_scramble ? "🤝 Scramble" : ""),
       inf.weather ? `☁ ${_srdEsc(inf.weather)}` : "",
       inf.wind ? `🌬 Wind: ${_srdEsc(inf.wind)}` : "",
-      inf.partial ? "Partial round" : "",
+      inf.partial && !isPartialRound(st) ? "Partial round" : "",
     ].filter(Boolean);
     const info = `<div class="ll-srd-chips">${chips.map((c) => `<span class="ll-srd-chip">${c}</span>`).join("")}</div>`;
     if (d.group && Array.isArray(d.group.players) && d.group.players.length >= 2) {
@@ -1674,7 +1703,7 @@
       subtitle: e.layout,
       layout_name: e.layout,
       author: { display_name: "You", avatar_emoji: "🥏", is_self: true },
-      stats: { holes: e.holes_count, score: e.total_score, par: e.par, diff: e.diff, aces: e.aces, birdies: e.birdies, is_scramble: e.is_scramble },
+      stats: { holes: e.holes_count, score: e.total_score, par: e.par, diff: e.diff, aces: e.aces, birdies: e.birdies, is_scramble: e.is_scramble, is_partial: !!e.is_partial, played_holes: e.played_holes || 0 },
       players: e.players || [],
       detail: e.detail || null,
     };
@@ -1697,7 +1726,7 @@
       subtitle: e.layout,
       layout_name: e.layout,
       author: { display_name: a.display_name || a.username || "Player", username: a.username, avatar_emoji: a.avatar_emoji || "👤", user_id: a.user_id },
-      stats: { holes: e.holes_count, score: e.total_score, par: e.par, diff: e.diff, aces: e.aces, birdies: e.birdies, is_scramble: e.is_scramble },
+      stats: { holes: e.holes_count, score: e.total_score, par: e.par, diff: e.diff, aces: e.aces, birdies: e.birdies, is_scramble: e.is_scramble, is_partial: !!e.is_partial, played_holes: e.played_holes || 0 },
       players: e.players || [],
       detail: e.detail || null,
       detail_state: e.detail_state || (e.detail ? "shared" : ""),
@@ -2312,6 +2341,8 @@
     fmtDiff,
     fmtPace,
     sharedItemDetailHtml,
+    isPartialRound,
+    partialLabel,
     memberRoundsNote,
     sharedItemHasMap,
     mountSharedItemDetail,

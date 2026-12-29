@@ -195,7 +195,7 @@ window.LifeLedgerDevSims = (function () {
       id: "dg_partial_guard",
       ico: "🥏",
       name: "Disc Golf Scoring, Scramble & Partial Guard",
-      desc: "Verifies Triple Bogey (+3), Fly Bogey (+4), Scramble team separation (A + B), and confirms partial hole-10 rounds (fake -10 vs true +14) are omitted from Social bests.",
+      desc: "Verifies Triple Bogey (+3), Fly Bogey (+4), Scramble team separation (A + B), and confirms partial hole-10 rounds (fake -10 vs true +14) are listed with a Partial flag but never counted in Social bests / totals.",
       async run() {
         const Comm = window.LifeLedgerCommunity;
         _assert(Comm && typeof Comm.buildDiscGolfSummary === "function", "LifeLedgerCommunity module not loaded");
@@ -214,7 +214,16 @@ window.LifeLedgerDevSims = (function () {
         ];
         const dg = Comm.buildDiscGolfSummary(rounds, scores, { share_disc_golf: true, share_dg_rounds: true, share_dg_courses: true });
         _assert(dg.best_diff === 12, `Expected solo 18H best_diff=12, got ${dg.best_diff}`);
-        _assert(dg.partial_omitted_count === 1, `Expected 1 partial omitted, got ${dg.partial_omitted_count}`);
+        _assert(dg.partial_omitted_count === 1, `Expected 1 partial kept out of stats, got ${dg.partial_omitted_count}`);
+        // Partial rounds are LISTED (flagged, scored against the played par) but never counted.
+        const listed = (dg.recent_rounds || []).find((r) => r.is_partial);
+        _assert(listed, "Partial round should be listed on the feed with is_partial");
+        _assert(listed.played_holes === 10 && listed.diff === 14 && listed.par === 30, `Partial entry should be 10 holes, +14 vs played par 30, got ${listed.played_holes}H diff ${listed.diff} par ${listed.par}`);
+        _assert(dg.rounds_count === 3, `rounds_count must exclude the partial round (expected 3, got ${dg.rounds_count})`);
+        _assert(dg.avg_diff === 12, `avg_diff must ignore the partial round (expected 12, got ${dg.avg_diff})`);
+        const dgOff = Comm.buildDiscGolfSummary(rounds, scores, { share_disc_golf: true, share_dg_rounds: true, share_dg_courses: true, share_dg_partial_rounds: false });
+        _assert(!(dgOff.recent_rounds || []).some((r) => r.is_partial), "Partial round must be hidden when share_dg_partial_rounds is off");
+        _assert(dgOff.rounds_count === dg.rounds_count && dgOff.best_diff === dg.best_diff, "Toggle must not change any stat");
         _assert(dg.non_18_count === 1, `Expected 1 non-18H round separated, got ${dg.non_18_count}`);
         const flyDiff = 7 - 3, triDiff = 6 - 3;
         _assert(triDiff === 3 && flyDiff === 4, "Triple/Fly bogey math check failed");
@@ -222,7 +231,7 @@ window.LifeLedgerDevSims = (function () {
           status: "PASS",
           mode: "LIVE MODULE TEST",
           logs: [
-            `Partial hole-10 round omitted (fake -10 blocked) → partial_omitted_count=${dg.partial_omitted_count} ✓.`,
+            `Partial hole-10 round listed as +14 on 10H (fake -10 blocked), flagged, and kept out of stats → partial_omitted_count=${dg.partial_omitted_count} ✓.`,
             `Scramble (-6) isolated from solo best_diff (+${dg.best_diff}) ✓.`,
             `9H round separated from 18H stats (non_18_count=${dg.non_18_count}) ✓.`,
             "Triple Bogey (+3) & Fly Bogey (+4) classifications verified ✓.",

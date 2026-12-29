@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.20.6"
+SERVER_VERSION = "10.20.7"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -241,6 +241,7 @@ class SyncStore:
                     share_dg_rounds INTEGER NOT NULL DEFAULT 1,
                     share_dg_round_players INTEGER NOT NULL DEFAULT 1,
                     share_dg_round_detail INTEGER NOT NULL DEFAULT 1,
+                    share_dg_partial_rounds INTEGER NOT NULL DEFAULT 1,
                     share_dg_courses INTEGER NOT NULL DEFAULT 1,
                     share_runs_detail INTEGER NOT NULL DEFAULT 1,
                     share_running_shoes INTEGER NOT NULL DEFAULT 1,
@@ -699,6 +700,7 @@ class SyncStore:
                 ("share_dg_rounds", "INTEGER NOT NULL DEFAULT 1"),
                 ("share_dg_round_players", "INTEGER NOT NULL DEFAULT 1"),
                 ("share_dg_round_detail", "INTEGER NOT NULL DEFAULT 1"),
+                ("share_dg_partial_rounds", "INTEGER NOT NULL DEFAULT 1"),
                 ("share_dg_courses", "INTEGER NOT NULL DEFAULT 1"),
                 ("share_runs_detail", "INTEGER NOT NULL DEFAULT 1"),
                 ("share_running_shoes", "INTEGER NOT NULL DEFAULT 1"),
@@ -2697,6 +2699,7 @@ class SyncStore:
         "share_dg_rounds",
         "share_dg_round_players",
         "share_dg_round_detail",
+        "share_dg_partial_rounds",
         "share_dg_courses",
         "share_runs_detail",
         "share_running_shoes",
@@ -2949,6 +2952,18 @@ class SyncStore:
             return None
         return out
 
+    @staticmethod
+    def _round_is_partial(rd: dict[str, Any]) -> bool:
+        """A shared round entry that was only partly played (holes skipped / not played)."""
+        if rd.get("is_partial"):
+            return True
+        try:
+            ph = int(rd.get("played_holes") or 0)
+            hc = int(rd.get("holes_count") or 18)
+        except (TypeError, ValueError):
+            return False
+        return 0 < ph < hc
+
     def _serialize_community_row(self, row: sqlite3.Row | dict[str, Any], include_detail: bool = True, is_owner: bool = False) -> dict[str, Any]:
         d = dict(row)
         is_pub = bool(d.get("is_public"))
@@ -2963,6 +2978,8 @@ class SyncStore:
         srounds = bool(d.get("share_dg_rounds"))
         splayers = bool(d.get("share_dg_round_players"))
         sdetail = bool(d.get("share_dg_round_detail"))
+        # Partial rounds on the feed: on unless the author switched it off (a missing column / old row counts as on).
+        spartial = True if d.get("share_dg_partial_rounds") is None else bool(d.get("share_dg_partial_rounds"))
         scourses = bool(d.get("share_dg_courses"))
         srdet = bool(d.get("share_runs_detail"))
         sshoes = bool(d.get("share_running_shoes"))
@@ -2999,13 +3016,15 @@ class SyncStore:
                         for rd in dg_in["recent_rounds"][:50]:
                             if not isinstance(rd, dict):
                                 continue
-                            if rd.get("is_partial") or rd.get("exclude_from_stats"):
+                            if rd.get("exclude_from_stats"):
                                 continue
-                            ph = int(rd.get("played_holes") or 0)
-                            hc = int(rd.get("holes_count") or 18)
-                            if ph > 0 and ph < hc:
+                            # Partial rounds stay visible (flagged) unless the author switched them off. They are never part of the stats below.
+                            is_part = self._round_is_partial(rd)
+                            if is_part and not spartial:
                                 continue
                             rc = dict(rd)
+                            if is_part:
+                                rc["is_partial"] = True
                             self._clean_collab_code(rc)
                             if not splayers:
                                 rc.pop("players", None)
@@ -3078,6 +3097,7 @@ class SyncStore:
             "share_dg_rounds": srounds,
             "share_dg_round_players": splayers,
             "share_dg_round_detail": sdetail,
+            "share_dg_partial_rounds": spartial,
             "share_dg_courses": scourses,
             "share_runs_detail": srdet,
             "share_running_shoes": sshoes,
@@ -3533,7 +3553,7 @@ class SyncStore:
             """SELECT u.id AS user_id, u.username, cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio,
                       cp.share_disc_golf, cp.share_running, cp.share_wellness,
                       cp.visibility_mode, cp.share_dg_bag, cp.share_dg_extras, cp.share_dg_rounds,
-                      cp.share_dg_round_players, cp.share_dg_round_detail, cp.share_dg_courses, cp.share_runs_detail,
+                      cp.share_dg_round_players, cp.share_dg_round_detail, cp.share_dg_partial_rounds, cp.share_dg_courses, cp.share_runs_detail,
                       cp.share_running_shoes, cp.share_prs, cp.share_goals_habits,
                       cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
                       cp.allow_round_tags, cp.auto_accept_round_tags, cp.share_auto_publish,
@@ -3562,6 +3582,7 @@ class SyncStore:
                 "share_dg_rounds": True,
                 "share_dg_round_players": True,
                 "share_dg_round_detail": True,
+                "share_dg_partial_rounds": True,
                 "share_dg_courses": True,
                 "share_runs_detail": True,
                 "share_running_shoes": True,
@@ -3592,7 +3613,7 @@ class SyncStore:
                 """SELECT u.id AS user_id, u.username, cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio,
                           cp.share_disc_golf, cp.share_running, cp.share_wellness,
                           cp.visibility_mode, cp.share_dg_bag, cp.share_dg_extras, cp.share_dg_rounds,
-                          cp.share_dg_round_players, cp.share_dg_round_detail, cp.share_dg_courses, cp.share_runs_detail,
+                          cp.share_dg_round_players, cp.share_dg_round_detail, cp.share_dg_partial_rounds, cp.share_dg_courses, cp.share_runs_detail,
                           cp.share_running_shoes, cp.share_prs, cp.share_goals_habits,
                           cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
                           cp.allow_round_tags, cp.auto_accept_round_tags, cp.share_auto_publish,
@@ -3624,7 +3645,7 @@ class SyncStore:
         bio = str(payload.get("bio", cur["bio"]) or "").strip()[:140]
         flags: dict[str, bool] = {}
         for k in self._COMM_PRIV_COLS:
-            flags[k] = bool(payload[k]) if k in payload else bool(cur.get(k, k in ("allow_follows", "allow_round_tags", "auto_accept_round_tags", "share_auto_publish", "allow_kudos", "allow_comments", "notify_social")))
+            flags[k] = bool(payload[k]) if k in payload else bool(cur.get(k, k in ("allow_follows", "allow_round_tags", "auto_accept_round_tags", "share_auto_publish", "allow_kudos", "allow_comments", "notify_social", "share_dg_partial_rounds")))
 
         incoming_sum = payload.get("summary")
         if not isinstance(incoming_sum, dict):
@@ -3645,13 +3666,14 @@ class SyncStore:
                         for rd in dg_in["recent_rounds"][:50]:
                             if not isinstance(rd, dict):
                                 continue
-                            if rd.get("is_partial") or rd.get("exclude_from_stats"):
+                            if rd.get("exclude_from_stats"):
                                 continue
-                            ph = int(rd.get("played_holes") or 0)
-                            hc = int(rd.get("holes_count") or 18)
-                            if ph > 0 and ph < hc:
+                            is_part = self._round_is_partial(rd)
+                            if is_part and not flags["share_dg_partial_rounds"]:
                                 continue
                             rc = dict(rd)
+                            if is_part:
+                                rc["is_partial"] = True
                             self._clean_collab_code(rc)
                             if not flags["share_dg_round_players"]:
                                 rc.pop("players", None)
@@ -3714,12 +3736,12 @@ class SyncStore:
             """INSERT INTO community_profiles (
                    user_id, is_public, visibility_mode, display_name, avatar_emoji, bio,
                    share_disc_golf, share_running, share_wellness,
-                   share_dg_bag, share_dg_extras, share_dg_rounds, share_dg_round_players, share_dg_round_detail, share_dg_courses,
+                   share_dg_bag, share_dg_extras, share_dg_rounds, share_dg_round_players, share_dg_round_detail, share_dg_partial_rounds, share_dg_courses,
                    share_runs_detail, share_running_shoes, share_prs, share_goals_habits,
                    show_on_leaderboards, allow_follows, hide_from_directory, allow_round_tags, auto_accept_round_tags, share_auto_publish,
                    allow_kudos, allow_comments, notify_social,
                    summary_json, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET
                    is_public=excluded.is_public,
                    visibility_mode=excluded.visibility_mode,
@@ -3734,6 +3756,7 @@ class SyncStore:
                    share_dg_rounds=excluded.share_dg_rounds,
                    share_dg_round_players=excluded.share_dg_round_players,
                    share_dg_round_detail=excluded.share_dg_round_detail,
+                   share_dg_partial_rounds=excluded.share_dg_partial_rounds,
                    share_dg_courses=excluded.share_dg_courses,
                    share_runs_detail=excluded.share_runs_detail,
                    share_running_shoes=excluded.share_running_shoes,
@@ -3765,6 +3788,7 @@ class SyncStore:
                 1 if flags["share_dg_rounds"] else 0,
                 1 if flags["share_dg_round_players"] else 0,
                 1 if flags["share_dg_round_detail"] else 0,
+                1 if flags["share_dg_partial_rounds"] else 0,
                 1 if flags["share_dg_courses"] else 0,
                 1 if flags["share_runs_detail"] else 0,
                 1 if flags["share_running_shoes"] else 0,
@@ -4179,8 +4203,11 @@ class SyncStore:
             rn = (ser["summary"] or {}).get("running") or {}
             if f in ("all", "following", "disc_golf", "aces"):
                 for idx, rnd in enumerate((dg.get("recent_rounds") or [])[:15]):
-                    if rnd.get("is_partial") or rnd.get("exclude_from_stats"):
+                    if rnd.get("exclude_from_stats"):
                         continue
+                    # Partial rounds appear on the feed flagged (a partial round with an ace is still an ace card);
+                    # the serializer already dropped them if the author turned that off.
+                    rnd_partial = self._round_is_partial(rnd)
                     if f == "aces" and int(rnd.get("aces") or 0) <= 0:
                         continue
                     ikey = f"dg:{rnd.get('date','')}:{rnd.get('course_name','')[:24]}:{rnd.get('total_score',0)}"
@@ -4199,6 +4226,8 @@ class SyncStore:
                             "aces": int(rnd.get("aces") or 0),
                             "birdies": int(rnd.get("birdies") or 0),
                             "is_scramble": bool(rnd.get("is_scramble")),
+                            "is_partial": rnd_partial,
+                            **({"played_holes": int(rnd.get("played_holes") or 0)} if rnd_partial else {}),
                         },
                         "players": rnd.get("players") or [],
                         "layout_name": str(rnd.get("layout") or ""),
@@ -5151,8 +5180,9 @@ class SyncStore:
             removed = len(recent) - len(kept)
             if not removed:
                 return False
+            removed_complete = len([r for r in recent if _hit(r) and not self._round_is_partial(r)])  # partial rounds were never counted
             dg["recent_rounds"] = kept
-            dg["rounds_count"] = max(0, int(dg.get("rounds_count") or 0) - removed)
+            dg["rounds_count"] = max(0, int(dg.get("rounds_count") or 0) - removed_complete)
             summ["disc_golf"] = dg
             conn.execute("UPDATE community_profiles SET summary_json = ?, updated_at = ? WHERE user_id = ?", (json.dumps(summ), now_iso(), int(user_id)))
             return True
@@ -6306,7 +6336,7 @@ class SyncStore:
             """SELECT u.id AS user_id, u.username, u.role, u.status, u.created_at,
                       cp.is_public, cp.display_name, cp.avatar_emoji, cp.bio, cp.visibility_mode,
                       cp.share_disc_golf, cp.share_dg_rounds, cp.share_dg_bag, cp.share_dg_extras,
-                      cp.share_dg_round_players, cp.share_dg_round_detail, cp.share_dg_courses,
+                      cp.share_dg_round_players, cp.share_dg_round_detail, cp.share_dg_partial_rounds, cp.share_dg_courses,
                       cp.share_running, cp.share_runs_detail, cp.share_running_shoes,
                       cp.share_prs, cp.share_wellness, cp.share_goals_habits,
                       cp.show_on_leaderboards, cp.allow_follows, cp.hide_from_directory,
@@ -6366,6 +6396,7 @@ class SyncStore:
                 "share_dg_extras": bool(rd.get("share_dg_extras")),
                 "share_dg_round_players": bool(rd.get("share_dg_round_players")),
                 "share_dg_round_detail": bool(rd.get("share_dg_round_detail")),
+                "share_dg_partial_rounds": True if rd.get("share_dg_partial_rounds") is None else bool(rd.get("share_dg_partial_rounds")),
                 "share_dg_courses": bool(rd.get("share_dg_courses")),
                 "share_running": sh_rn,
                 "share_runs_detail": bool(rd.get("share_runs_detail")),
@@ -6454,7 +6485,7 @@ class SyncStore:
         merged = dict(cur)
         allowed_bools = (
             "is_public", "share_disc_golf", "share_dg_rounds", "share_dg_bag", "share_dg_extras",
-            "share_dg_round_players", "share_dg_round_detail", "share_dg_courses", "share_running", "share_runs_detail",
+            "share_dg_round_players", "share_dg_round_detail", "share_dg_partial_rounds", "share_dg_courses", "share_running", "share_runs_detail",
             "share_running_shoes", "share_prs", "share_wellness", "share_goals_habits",
             "show_on_leaderboards", "allow_follows", "hide_from_directory", "allow_round_tags",
             "share_auto_publish",
@@ -6538,7 +6569,7 @@ class SyncStore:
                 (to_uid, str(u_row["username"] or ""), now_iso()),
             )
             cp = conn.execute(
-                "SELECT display_name, summary_json FROM community_profiles WHERE user_id = ?",
+                "SELECT display_name, summary_json, share_dg_partial_rounds FROM community_profiles WHERE user_id = ?",
                 (to_uid,),
             ).fetchone()
             if not cp:
@@ -6562,11 +6593,22 @@ class SyncStore:
             if tot_sc <= 0:
                 return False
             hs_raw = str(rec_sc.get("hole_scores") or "").strip()
+            new_is_partial = False
+            played_n = 0
+            played_par = cpar
             if hs_raw:
-                played_vals = [int(x.strip()) for x in hs_raw.split(",") if x.strip().isdigit() and int(x.strip()) > 0]
-                if 0 < len(played_vals) < hc:
-                    # Keep partial rounds out of social stats and bests!
-                    return False
+                toks = hs_raw.split(",")
+                played_pairs = [(i, int(x.strip())) for i, x in enumerate(toks) if x.strip().isdigit() and int(x.strip()) > 0]
+                if 0 < len(played_pairs) < hc:
+                    # A partial round is listed on the profile / feed, flagged, but it never touches the stats, bests or boards below.
+                    # (If its owner switched partial rounds off, it is simply not added.)
+                    if cp["share_dg_partial_rounds"] is not None and not cp["share_dg_partial_rounds"]:
+                        return False
+                    par_toks = [int(x) for x in str(tr.get("hole_pars") or "").split(",") if x.strip().isdigit() and int(x.strip()) > 0]
+                    played_n = len(played_pairs)
+                    played_par = sum(par_toks[i] if i < len(par_toks) else 3 for i, _ in played_pairs)
+                    tot_sc = sum(v for _, v in played_pairs)
+                    new_is_partial = True
             date_s = str(tr.get("date") or "").strip()
             course = str(tr.get("course_name") or "").strip()
             layout = str(tr.get("layout") or "Main 18").strip()
@@ -6602,33 +6644,37 @@ class SyncStore:
                 "players": players,
                 "from_shared_tag_id": int(tr.get("id") or 0),
             }
+            if new_is_partial:
+                new_rd.update({"par": played_par, "diff": tot_sc - played_par, "is_partial": True, "played_holes": played_n})
             recent.append(new_rd)
             recent.sort(key=lambda r: (str(r.get("date") or ""), str(r.get("course_name") or "")), reverse=True)
             recent = recent[:50]
-            # Recompute aggregate stats cleanly only from complete rounds
-            full_18 = [r for r in recent if int(r.get("holes_count") or 18) == 18 and int(r.get("total_score") or 0) > 0]
-            stat_pool = full_18 if full_18 else [r for r in recent if int(r.get("total_score") or 0) > 0]
+            # Recompute aggregate stats cleanly only from COMPLETE rounds: partial rounds are listed but never counted.
+            complete = [r for r in recent if not self._round_is_partial(r)]
+            full_18 = [r for r in complete if int(r.get("holes_count") or 18) == 18 and int(r.get("total_score") or 0) > 0]
+            stat_pool = full_18 if full_18 else [r for r in complete if int(r.get("total_score") or 0) > 0]
             prev_cnt = int(dg.get("rounds_count") or 0)
             dg["recent_rounds"] = recent
-            dg["rounds_count"] = max(prev_cnt, len(recent))
-            dg["rounds_18_count"] = max(int(dg.get("rounds_18_count") or 0), len(full_18))
-            dg["non_18_count"] = max(int(dg.get("non_18_count") or 0), len(recent) - len(full_18))
-            if stat_pool:
+            if not new_is_partial:
+                dg["rounds_count"] = max(prev_cnt, len(complete))
+                dg["rounds_18_count"] = max(int(dg.get("rounds_18_count") or 0), len(full_18))
+                dg["non_18_count"] = max(int(dg.get("non_18_count") or 0), len(complete) - len(full_18))
+            if stat_pool and not new_is_partial:
                 tot_sc_sum = sum(int(r.get("total_score") or 0) for r in stat_pool)
                 tot_df_sum = sum(int(r.get("diff") or 0) for r in stat_pool)
                 best_rd = min(stat_pool, key=lambda r: int(r.get("diff") or 0))
-                if prev_cnt < len(recent):
+                if prev_cnt < len(complete):
                     dg["avg_score"] = round(tot_sc_sum / len(stat_pool), 1)
                     dg["avg_diff"] = round(tot_df_sum / len(stat_pool), 1)
                 if dg.get("best_diff") is None or int(best_rd.get("diff") or 0) < int(dg.get("best_diff")):
                     dg["best_diff"] = int(best_rd.get("diff") or 0)
                     dg["best_score"] = int(best_rd.get("total_score") or 0)
-                dg["aces"] = max(int(dg.get("aces") or 0), sum(int(r.get("aces") or 0) for r in recent))
-                dg["birdies"] = max(int(dg.get("birdies") or 0), sum(int(r.get("birdies") or 0) for r in recent))
-                dg["holes_played"] = max(int(dg.get("holes_played") or 0), sum(int(r.get("holes_count") or 18) for r in recent))
+                dg["aces"] = max(int(dg.get("aces") or 0), sum(int(r.get("aces") or 0) for r in complete))
+                dg["birdies"] = max(int(dg.get("birdies") or 0), sum(int(r.get("birdies") or 0) for r in complete))
+                dg["holes_played"] = max(int(dg.get("holes_played") or 0), sum(int(r.get("holes_count") or 18) for r in complete))
                 if not dg.get("favorite_course"):
                     c_counts: dict[str, int] = {}
-                    for r in recent:
+                    for r in complete:
                         cn = str(r.get("course_name") or "").strip()
                         if cn:
                             c_counts[cn] = c_counts.get(cn, 0) + 1
