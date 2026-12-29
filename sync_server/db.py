@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "10.21.6"
+SERVER_VERSION = "10.21.7"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -283,7 +283,7 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_status ON course_changes(status, id)")
-            # v10.21.6: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
+            # v10.21.7: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
             if "notification_id" not in {r[1] for r in conn.execute("PRAGMA table_info(course_changes)").fetchall()}:
                 conn.execute("ALTER TABLE course_changes ADD COLUMN notification_id INTEGER")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_item ON course_changes(course_id, hole, kind, item_key, status)")
@@ -3032,6 +3032,7 @@ class SyncStore:
                             self._clean_collab_code(rc)
                             if not splayers:
                                 rc.pop("players", None)
+                                rc.pop("self_player", None)
                             if sdetail:
                                 cd = self._clean_round_detail(rc.get("detail"), splayers)
                                 if cd:
@@ -3681,6 +3682,7 @@ class SyncStore:
                             self._clean_collab_code(rc)
                             if not flags["share_dg_round_players"]:
                                 rc.pop("players", None)
+                                rc.pop("self_player", None)
                             cd = self._clean_round_detail(rc.get("detail"), flags["share_dg_round_players"]) if flags["share_dg_round_detail"] else None
                             if cd:
                                 rc["detail"] = cd
@@ -4234,6 +4236,7 @@ class SyncStore:
                             **({"played_holes": int(rnd.get("played_holes") or 0)} if rnd_partial else {}),
                         },
                         "players": rnd.get("players") or [],
+                        **({"self_player": str(rnd["self_player"])[:64]} if rnd.get("self_player") else {}),
                         "layout_name": str(rnd.get("layout") or ""),
                         **({"detail": rnd["detail"]} if isinstance(rnd.get("detail"), dict) else {}),
                         "detail_state": str(rnd.get("detail_state") or ("shared" if isinstance(rnd.get("detail"), dict) else "")),
@@ -6762,7 +6765,20 @@ class SyncStore:
             }
             if dedup_key in existing_keys:
                 return False
-            players = [str(s.get("player_name") or "").strip() for s in scores if isinstance(s, dict) and str(s.get("player_name") or "").strip()]
+            # The tagger wrote this scorecard, so their own row may just say "You". Name it, so the recipient's feed card
+            # lists them as a real companion; the recipient's own row (rec_sc) is the round's author on this profile.
+            tagger_nm = str(tr.get("from_username") or "").strip()
+            players = []
+            for s in scores:
+                if not isinstance(s, dict):
+                    continue
+                nm = str(s.get("player_name") or "").strip()
+                if not nm:
+                    continue
+                if s.get("is_me") and tagger_nm and nm.lower() in ("you", "me", "myself"):
+                    nm = tagger_nm
+                players.append(nm)
+            self_nm = str((rec_sc or {}).get("player_name") or "").strip()[:64]
             new_rd = {
                 "date": date_s,
                 "course_name": course,
@@ -6777,6 +6793,8 @@ class SyncStore:
                 "players": players,
                 "from_shared_tag_id": int(tr.get("id") or 0),
             }
+            if self_nm:
+                new_rd["self_player"] = self_nm
             if new_is_partial:
                 new_rd.update({"par": played_par, "diff": tot_sc - played_par, "is_partial": True, "played_holes": played_n})
             recent.append(new_rd)

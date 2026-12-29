@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.21.7",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v10.21.7 — Social feed: clearer 'w/' players on rounds + Mobile PWA v12.21.7",
+        "highlights": [
+            "Bundles Mobile PWA v12.21.7.",
+            "Feed rounds only show 'w/' when you played with someone, never list the round's own player, and mark you as 'You' when you were in the round",
+            "Mobile feed cards now show who played too",
+        ],
+    },
+    {
         "version": "10.21.6",
         "date": "2026-12-28",
         "channel": "release",

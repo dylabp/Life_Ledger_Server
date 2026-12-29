@@ -158,6 +158,43 @@
     return nameTier(name, me.names) > 0;
   }
 
+  /**
+   * Who a feed round was played WITH, from the viewer's point of view. item = a feed item (players, self_player, author),
+   * viewerMe = meContext() of the person looking. Returns [{ name, is_viewer }]: the round's author is never listed (their
+   * own row is "You"/their name on their own scorecard), duplicates and blanks are dropped, and the viewer, when they were
+   * in the round, comes first so the UI can badge them as "You". Empty list = played alone, show no "w/".
+   */
+  function feedCompanions(item, viewerMe) {
+    const it = item || {};
+    const raw = Array.isArray(it.players) ? it.players : [];
+    const a = it.author || {};
+    const viewerId = Number((viewerMe && viewerMe.userId) || 0);
+    const authorIsViewer = Boolean(a.is_self) || (viewerId > 0 && Number(a.user_id) === viewerId);
+    const selfKey = canonicalName(it.self_player);
+    const authorCtx = meContext({ username: a.username, display_name: a.display_name, userId: a.user_id });
+    const seen = new Set();
+    const out = [];
+    raw.forEach((n) => {
+      const name = String(n || "").trim();
+      const ck = canonicalName(name);
+      if (!ck || seen.has(ck)) return;
+      seen.add(ck);
+      // The author's own row: the published self name, else (older payloads) "You"/"Me" or a name that fits the author.
+      if (selfKey ? ck === selfKey : isMe(name, authorCtx)) return;
+      let isViewer = false;
+      if (!authorIsViewer && viewerMe && ck !== "you" && ck !== "me" && ck !== "myself") {
+        if (viewerId) {
+          const lk = getLinkedMember(name, { fuzzy: false });
+          if (lk && Number(lk.user_id) === viewerId) isViewer = true;
+        }
+        if (!isViewer && nameTier(name, viewerMe.names) > 0) isViewer = true;
+      }
+      out.push({ name, is_viewer: isViewer });
+    });
+    // Viewer first, everyone else in scorecard order.
+    return out.filter((x) => x.is_viewer).concat(out.filter((x) => !x.is_viewer));
+  }
+
   /** Index of MY row in a tag's score list: the flagged recipient, else the recipient name, else any row that is me. -1 when none. */
   function findMyScoreIndex(scores, me, hintName) {
     const list = Array.isArray(scores) ? scores : [];
@@ -753,6 +790,9 @@
       if (_cc) entry.collab_code = _cc[1].toUpperCase();
       if (o.share_dg_round_players) {
         entry.players = scList.map((s) => String((s && s.player_name) || "").trim()).filter(Boolean).slice(0, 8);
+        // Which of those names is the author, so a feed viewer never sees the author listed as "playing with" themselves.
+        const _selfNm = String((me && me.player_name) || "").trim().slice(0, 64);
+        if (_selfNm) entry.self_player = _selfNm;
       }
       if (o.share_dg_round_detail) {
         try { const det = _buildRoundDetail(rd, scList, me, parArr, holes, cName, isPart); if (det) entry.detail = det; } catch (_) {}
@@ -2323,6 +2363,7 @@
     matchPlayers,
     meContext,
     isMe,
+    feedCompanions,
     findMyScoreIndex,
     getLinkedMember,
     getLinkedMembersInEntry,

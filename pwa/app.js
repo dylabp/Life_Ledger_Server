@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.21.6";
+  const PWA_VERSION = "12.21.7";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -5699,7 +5699,13 @@
               return `<div class="m-card" data-mcomm-open="${fi}" style="padding:10px;cursor:pointer">
                 <div style="font-size:12px;font-weight:700;display:flex;justify-content:space-between;gap:6px"><span>${esc(a.avatar_emoji || "👤")} ${esc(a.display_name || a.username)} <span class="m-muted" style="font-weight:400">• ${esc(it.date)}</span></span><span class="m-muted" style="font-weight:700;font-size:11px">${it.detail ? "🗺 " : ""}Open ›</span></div>
                 <div style="font-weight:700;font-size:13.5px;margin-top:2px">${esc(it.title)}${isDG && it.kind === "ace" ? ` <span class="m-pill amber" style="font-size:9px">★ ACE</span>` : ""}${isDG && Comm.isPartialRound(st) ? ` <span class="m-pill amber" style="font-size:9px" title="Some holes were not played. Partial rounds show here but never count in stats, records or boards.">${esc(Comm.partialLabel(st, st.holes))}</span>` : ""}</div>
-                <div class="m-row-sub">${isDG ? `${Comm.fmtDiff(st.diff)} (${st.score || "—"}/${st.par || "—"})` : (it.kind === "workout" ? `💪 ${esc(it.subtitle || "Workout")}${st.duration_min ? ` • ${st.duration_min} min` : ""}${st.effort ? ` • effort ${st.effort}/10` : ""}` : `${st.distance_mi} mi • ${esc(st.pace_str || "—")}`)}</div>
+                <div class="m-row-sub">${isDG ? `${Comm.fmtDiff(st.diff)} (${st.score || "—"}/${st.par || "—"})${(() => {
+                  // "w/" lists only OTHER players: never the author, and I show up first as a "You" pill.
+                  const comp = Comm.feedCompanions(it, mobileMeContext());
+                  if (!comp.length) return "";
+                  const shown = comp.slice(0, 4).map((c) => c.is_viewer ? `<span class="m-pill blue" style="font-size:9px">You</span>` : esc(c.name));
+                  return ` • w/ ${shown.join(", ")}${comp.length > 4 ? ` +${comp.length - 4}` : ""}`;
+                })()}` : (it.kind === "workout" ? `💪 ${esc(it.subtitle || "Workout")}${st.duration_min ? ` • ${st.duration_min} min` : ""}${st.effort ? ` • effort ${st.effort}/10` : ""}` : `${st.distance_mi} mi • ${esc(st.pace_str || "—")}`)}</div>
                 ${(() => {
                   const k = it.kudos || { count: 0, mine: false, names: [] };
                   const own = Boolean(a.is_self) || (Number(state.socialMyUserId || 0) > 0 && Number(a.user_id) === Number(state.socialMyUserId));
@@ -30878,7 +30884,7 @@
     } catch {}
   }
 
-  // ---- v10.21.6: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.21.7: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
