@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.21.0";
+  const PWA_VERSION = "12.21.1";
   const LOCAL_SCHEMA_VERSION = 35;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -462,7 +462,7 @@
     work: ["paystubs", "jobs", "work_shifts", "spark_entries"],
     school: ["school_semesters", "school_courses", "assignments"],
     vehicles: ["vehicles", "vehicle_maintenance", "vehicle_odometer_logs", "vehicle_records"],
-    invest: ["holdings", "ira_contributions", "four01k_contributions"],
+    invest: ["holdings", "ira_contributions", "four01k_contributions", "four01k_holdings"],
     mail: ["email_accounts"],
     data: [],
     analytics: [],
@@ -985,6 +985,7 @@
     activeDivision: "",
     prevTab: "",
     moreSub: "",
+    investSeg: "overview",
     txFilter: "all",
     txSearch: "",
     runTypeFilter: "",
@@ -2182,7 +2183,7 @@
   }
 
   const _M_SYNC_USER_TABLES = [
-    "accounts", "transactions", "subscriptions", "goals", "holdings", "k401_holdings",
+    "accounts", "transactions", "subscriptions", "goals", "holdings", "four01k_holdings",
     "paystubs", "work_shifts", "spark_entries", "notes", "reminders", "routines",
     "shopping_items", "assignments", "school_courses", "vehicles", "appointments",
     "medications", "wellness_daily", "wellness_workouts", "runs", "disc_golf_discs",
@@ -11418,7 +11419,7 @@
       return mMap[state.moreSub] || "More";
     }
     const map = {
-      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Credit", mail: "Mail", money: "Money", bills: "Bills", goals: "Goals",
+      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Spark", school: "School", vehicles: "Vehicles", invest: "Investments & Retirement", mail: "Mail", money: "Money", bills: "Bills", goals: "Goals",
       shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
       wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf", dg_courses: "DG Courses", dg_people: "DG People", dg_analytics: "DG Analytics", dg_settings: "DG Settings", dg_live: "Live Round",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
@@ -21534,7 +21535,7 @@
           !isTabDisabled("money") && { ico: "◈", title: "Money & Accounts", sub: "Balances, transactions & transfers", attr: 'data-m-tab="money"', kws: "money finance accounts transactions debts checking credit card" },
           !isTabDisabled("bills") && { ico: "↻", title: "Bills & Subscriptions", sub: "Upcoming recurring charges", attr: 'data-m-tab="bills"', kws: "bills subscriptions recurring autopay" },
           !isTabDisabled("goals") && { ico: "◎", title: "Savings Goals", sub: "Targets, progress & top-ups", attr: 'data-m-tab="goals"', kws: "goals savings emergency fund" },
-          !isTabDisabled("invest") && { ico: "📈", title: "IRAs, Stocks & 401(k)", sub: "Portfolio, retirement & credit", attr: 'data-m-tab="invest"', kws: "invest ira stocks 401k retirement portfolio" },
+          !isTabDisabled("invest") && { ico: "📈", title: "Investments & Retirement", sub: "Stocks, IRAs, 401(k) & credit", attr: 'data-m-tab="invest"', kws: "invest ira stocks 401k retirement portfolio" },
           { ico: "★", title: "Credit Monitoring", sub: `${tbl("credit_scores").length} score snapshot(s)`, attr: 'data-more-open-tbl="credit_scores" data-more-open-tbl-lbl="Credit Monitoring"', kws: "credit score monitoring fico utilization" },
           { ico: "🏦", title: "Bank Sync (Free • Plaid)", sub: `${getMobilePlaidEnrs().length + getMobileTellerEnrs().length} bank(s) connected`, attr: 'data-more-sub="bank_sync"', kws: "bank sync plaid free trial automatic connect chase amex teller legacy" },
         ].filter(Boolean),
@@ -26664,25 +26665,82 @@
     </div>`;
   }
 
+  // Investments & Retirement: Overview · Stocks & IRAs · 401(k). Read-only on the phone (edit on desktop); same
+  // table names as the desktop DB (holdings, ira_contributions, four01k_holdings, four01k_contributions).
   function renderInvestTab() {
     const accs = tbl("accounts").filter((a) => !CASH_TYPES.has(String(a.type || "").toLowerCase()) && !LIABILITY_TYPES.has(String(a.type || "").toLowerCase()));
-    const k401 = tbl("k401_contributions");
+    const holdings = tbl("holdings");
+    const iraRows = tbl("ira_contributions");
+    const k4Contribs = tbl("four01k_contributions");
+    const k4Funds = tbl("four01k_holdings");
     const cred = tbl("credit_scores").slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
-    const totalInv = accs.reduce((s, a) => s + Number(a.balance || 0), 0);
+    const num = (v) => Number(v) || 0;
+    const sum = (arr, f) => arr.reduce((t, x) => t + f(x), 0);
+    const totalAcc = sum(accs, (a) => num(a.balance));
+    // 401(k) balance: funds if tracked, else 401(k)-type accounts, else contributions. Only add it to the total when
+    // it is NOT already an account (never count a 401(k) twice).
+    const k4AccTotal = sum(accs.filter((a) => String(a.type || "").toLowerCase() === "401k"), (a) => num(a.balance));
+    const k4FundTotal = sum(k4Funds, (f) => num(f.balance));
+    const k4ContribTotal = sum(k4Contribs, (c) => num(c.employee_pretax) + num(c.employee_roth) + num(c.employer_match) + num(c.employer_profit_share));
+    const k4Balance = k4FundTotal > 0 ? k4FundTotal : (k4AccTotal > 0 ? k4AccTotal : k4ContribTotal);
+    const totalInv = totalAcc + (k4AccTotal > 0 ? 0 : k4Balance);
+    const year = String(new Date().getFullYear());
+    const iraYtd = sum(iraRows.filter((r) => String(r.date || "").startsWith(year)), (r) => num(r.amount));
+    const k4Ytd = sum(k4Contribs.filter((c) => String(c.date || "").startsWith(year)), (c) => num(c.employee_pretax) + num(c.employee_roth));
+    const mktValue = sum(holdings, (h) => num(h.shares) * num(h.current_price));
+    const seg = ["overview", "stocks", "k401"].includes(state.investSeg) ? state.investSeg : "overview";
+    const segBtn = (k, label) => `<button type="button" class="${seg === k ? "active" : ""}" data-m-inv-seg="${k}">${label}</button>`;
+    const row = (title, sub, val, cls) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(title)}</div><div class="m-row-sub">${esc(sub || "")}</div></div><strong class="${cls || ""}">${val}</strong></div>`;
+    const empty = (msg) => `<div class="m-muted" style="font-size:12px">${msg}</div>`;
+
+    let body = "";
+    if (seg === "stocks") {
+      body = `
+        <div class="m-card">
+          <div class="m-card-title"><span>📈 Positions (${holdings.length})</span><strong class="m-num">${money(mktValue)}</strong></div>
+          ${holdings.slice().sort((a, b) => num(b.shares) * num(b.current_price) - num(a.shares) * num(a.current_price)).map((h) => {
+            const val = num(h.shares) * num(h.current_price);
+            const gain = val - num(h.shares) * num(h.avg_cost);
+            return row(h.symbol || h.name || "—", `${num(h.shares).toLocaleString(undefined, { maximumFractionDigits: 4 })} sh • ${money(h.current_price)}`, `${money(val)}<div class="${gain >= 0 ? "m-pos" : "m-neg"}" style="font-size:11px;font-weight:600">${money(gain, true)}</div>`);
+          }).join("") || empty("No positions yet. Add them on desktop (Investments &amp; Retirement) or link a brokerage with Plaid.")}
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>🏛 IRA Contributions ${year}</span><strong class="m-num">${money(iraYtd)}</strong></div>
+          ${iraRows.slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 12).map((r) => row(`${String(r.contribution_type || "").toUpperCase()} IRA`, r.date, `+${money(r.amount)}`, "m-pos")).join("") || empty("No IRA deposits logged.")}
+        </div>`;
+    } else if (seg === "k401") {
+      body = `
+        <div class="m-card">
+          <div class="m-card-title"><span>🪴 401(k) Balance</span><strong class="m-num">${money(k4Balance)}</strong></div>
+          <div class="m-muted" style="font-size:12px">${year} employee contributions so far: <strong>${money(k4Ytd)}</strong></div>
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>📦 Funds (${k4Funds.length})</span></div>
+          ${k4Funds.slice().sort((a, b) => num(b.balance) - num(a.balance)).map((f) => row(f.ticker || f.name || "—", f.name && f.ticker ? f.name : (f.asset_class || ""), money(f.balance))).join("") || empty("No funds tracked. Add or import them on desktop → Investments &amp; Retirement → 401(k).")}
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>Contribution History (${k4Contribs.length})</span></div>
+          ${k4Contribs.slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 12).map((c) => row(c.date || "—", `You ${money(num(c.employee_pretax) + num(c.employee_roth))} • Employer ${money(num(c.employer_match) + num(c.employer_profit_share))}`, money(num(c.employee_pretax) + num(c.employee_roth) + num(c.employer_match) + num(c.employer_profit_share)), "m-pos")).join("") || empty("No 401(k) contributions logged yet.")}
+        </div>`;
+    } else {
+      body = `
+        <div class="m-card">
+          <div class="m-card-title"><span>📈 Investment &amp; Retirement Accounts</span></div>
+          ${accs.map((a) => row(a.name, a.type || "investment", money(a.balance), "m-pos")).join("") || empty("No investment/401(k) accounts yet.")}
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>💳 Credit Score</span></div>
+          ${cred.length ? row("Latest Score", `${cred[0].date || ""} • ${cred[0].source || cred[0].bureau || ""}`, esc(cred[0].score || "—"), "m-pos") : empty("No credit scores logged yet.")}
+        </div>`;
+    }
     return `
       <div class="m-card m-card-hero">
-        <div class="m-muted" style="font-size:11.5px;font-weight:700;text-transform:uppercase">Total Invested / Retirement</div>
+        <div class="m-muted" style="font-size:11.5px;font-weight:700;text-transform:uppercase">Total Invested &amp; Retirement</div>
         <div class="m-hero-val">${money(totalInv)}</div>
-        <div class="m-muted" style="font-size:12px">${accs.length} account(s) • ${k401.length} 401(k) contribution row(s)</div>
+        <div class="m-muted" style="font-size:12px">${accs.length} account(s) • ${holdings.length} position(s) • ${k4Contribs.length} 401(k) contribution row(s)</div>
       </div>
-      <div class="m-card">
-        <div class="m-card-title"><span>📈 Investment &amp; 401(k) Accounts</span></div>
-        ${accs.map((a) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}</div><div class="m-row-sub">${esc(a.type || "investment")}</div></div><strong class="m-pos">${money(a.balance)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No investment/401(k) accounts yet.</div>`}
-      </div>
-      <div class="m-card">
-        <div class="m-card-title"><span>💳 Credit Score</span></div>
-        ${cred.length ? `<div class="m-row"><div class="m-row-main"><div class="m-row-title">Latest Score</div><div class="m-row-sub">${esc(cred[0].date || "")} • ${esc(cred[0].source || cred[0].bureau || "")}</div></div><strong class="m-pos" style="font-size:20px">${esc(cred[0].score || "—")}</strong></div>` : `<div class="m-muted" style="font-size:12px">No credit scores logged yet.</div>`}
-      </div>`;
+      <div class="m-seg" style="margin-bottom:10px;grid-template-columns:repeat(3,1fr)">${segBtn("overview", "Overview")}${segBtn("stocks", "Stocks &amp; IRAs")}${segBtn("k401", "401(k)")}</div>
+      ${body}`;
   }
 
   function openMobileAppointmentSheet(existing = null, defaultDate = "") {
@@ -27175,6 +27233,8 @@
         openFocusLevelSheet();
         return;
       }
+      const investSeg = inRoot("[data-m-inv-seg]");
+      if (investSeg) { state.investSeg = investSeg.dataset.mInvSeg || "overview"; render(); return; }
       const moreSub = inRoot("[data-more-sub]");
       if (moreSub) {
         state.tab = "more";
@@ -30497,7 +30557,7 @@
     } catch {}
   }
 
-  // ---- v10.21.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.21.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
