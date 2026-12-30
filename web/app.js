@@ -1128,7 +1128,7 @@
         }
       }).catch(() => {});
     }
-    const [ovRes, uRes, aRes, sRes, mbRes, ipRes, mailAdmRes, tellerAdmRes, plaidAdmRes] = await Promise.all([
+    const [ovRes, uRes, aRes, sRes, mbRes, ipRes, mailAdmRes, tellerAdmRes, plaidAdmRes, priceAdmRes] = await Promise.all([
       api("GET", "/sync/v1/admin/overview"),
       api("GET", "/sync/v1/admin/users"),
       api("GET", "/sync/v1/admin/audit"),
@@ -1138,7 +1138,34 @@
       api("GET", "/sync/v1/admin/mail-proxy"),
       api("GET", "/sync/v1/admin/teller-proxy"),
       api("GET", "/sync/v1/admin/plaid-proxy"),
+      api("GET", "/sync/v1/admin/price-proxy"),
     ]);
+    if (priceAdmRes && priceAdmRes.ok) {
+      const pr = priceAdmRes.data || {};
+      const kr = pr.kroger || {};
+      const op = pr.openprices || {};
+      const prBadge = el("adm-price-badge");
+      if (prBadge) {
+        const on = kr.enabled || op.enabled;
+        prBadge.textContent = kr.enabled && op.enabled ? "KROGER + OPEN PRICES" : kr.enabled ? "KROGER ON" : op.enabled ? "OPEN PRICES ON" : (kr.wanted_on && !kr.configured ? "MISSING KEYS" : "OFF");
+        prBadge.className = "badge " + (on ? "badge-green" : kr.wanted_on && !kr.configured ? "badge-amber" : "badge-neutral");
+      }
+      const prStatus = el("adm-price-status");
+      if (prStatus) {
+        const st = pr.stats || {};
+        const cnt = Number(st.requests_total || 0) ? " • " + st.requests_total + " lookups relayed (" + (st.requests_ok || 0) + " ok)" : "";
+        prStatus.textContent = (kr.enabled || op.enabled)
+          ? "Kroger: " + (kr.enabled ? "ON (key masked)" : "off") + " • Open Prices: " + (op.enabled ? "ON" : "off") + " • " + (pr.source === "dashboard" ? "Dashboard override" : ".env default") + cnt + "."
+          : "Off. Paste a free Kroger developer key below and/or tick Open Prices to let users look up prices.";
+      }
+      if (el("adm-price-kroger-id")) el("adm-price-kroger-id").value = kr.client_id || "";
+      if (el("adm-price-kroger-secret")) {
+        el("adm-price-kroger-secret").value = "";
+        el("adm-price-kroger-secret").placeholder = kr.secret_set ? "•••••••• (saved — leave blank to keep)" : "Paste secret from the Kroger developer portal";
+      }
+      if (el("adm-price-kroger-on")) el("adm-price-kroger-on").checked = kr.wanted_on !== false;
+      if (el("adm-price-op-on")) el("adm-price-op-on").checked = Boolean(op.enabled);
+    }
     if (plaidAdmRes && plaidAdmRes.ok) {
       const p = plaidAdmRes.data || {};
       const pOn = Boolean(p.enabled);
@@ -1698,6 +1725,24 @@
       if (!r.ok) return showAlert(r.data.error || "Could not update Plaid proxy.", "danger");
       if (nextEnabled && !r.data.enabled) showAlert(r.data.reason || "Saved, but Plaid Client ID / Secret is incomplete.", "warn");
       else showAlert("Plaid Bank Sync proxy is now " + (r.data.enabled ? "ENABLED." : "DISABLED."), "secure");
+      loadAdmin();
+    });
+  }
+  if (el("adm-price-form")) {
+    el("adm-price-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payload = {
+        kroger_enabled: el("adm-price-kroger-on").checked,
+        openprices_enabled: el("adm-price-op-on").checked,
+        kroger_client_id: el("adm-price-kroger-id").value.trim(),
+      };
+      const secVal = el("adm-price-kroger-secret").value.trim();
+      if (secVal) payload.kroger_client_secret = secVal;
+      const r = await api("PUT", "/sync/v1/admin/price-proxy", payload);
+      if (!r.ok) return showAlert((r.data && r.data.error) || "Could not save price lookup settings.", "danger");
+      const k = r.data.kroger || {};
+      if (payload.kroger_enabled && !k.configured && !(r.data.openprices || {}).enabled) showAlert("Saved, but Kroger needs both a Client ID and a Secret.", "warn");
+      else showAlert("Shopping price lookups saved (no restart needed).", "secure");
       loadAdmin();
     });
   }
@@ -2413,8 +2458,8 @@
     const h = state.health || {};
     root.innerHTML = AC.renderAboutHtml({
       variant: "server",
-      serverVersion: h.version || "11.0.0",
-      pwaVersion: h.pwa_version || "11.0.0",
+      serverVersion: h.version || "11.0.1",
+      pwaVersion: h.pwa_version || "11.0.1",
       search: state.aboutSearch || "",
     });
     const inp = el("srv-about-search");
@@ -2747,7 +2792,7 @@
 
   const SRV_WIZ_STEPS = [
     { label: "1. Identity", render: () => `
-      <strong>Welcome to LifeLedger Sync Server v11.0.0</strong>
+      <strong>Welcome to LifeLedger Sync Server v11.0.1</strong>
       <p class="muted small">Your zero-knowledge E2EE relay powers Desktop, Mobile PWA (/m/), closed-app iOS push, per-user Plaid bank sync relay, and Shortcuts webhooks.</p>
       <div class="srv-wiz-check"><span>🌐</span><span>Current Server Origin: <strong>${esc(window.location.origin)}</strong></span></div>
       <div class="srv-wiz-check"><span>📱</span><span>Bundled Mobile PWA: <strong>${esc(window.location.origin)}/m/</strong></span></div>

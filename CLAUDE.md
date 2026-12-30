@@ -8,7 +8,7 @@ LifeLedger Sync Server: a self-hosted, zero-knowledge E2EE sync relay for the Li
 
 ## Commands
 
-There is no test suite, linter, or build step for the server itself.
+There is no linter or build step. Tests: `python3 -m unittest discover -s tests`.
 
 - Run: `./run-server.sh` (loads `.env`, uses `.venv/bin/python` if present, runs `python -m sync_server.app`). Defaults to `127.0.0.1:8750`, data in `./data`.
 - First-time setup: `scripts/install-server.sh`, then `scripts/setup-admin.sh`. This wraps `python -m sync_server.app --create-admin USERNAME`.
@@ -19,6 +19,7 @@ There is no test suite, linter, or build step for the server itself.
 
 ## Architecture (big picture)
 
+- `sync_server/price_proxy.py` is the optional Shopping List price relay (Kroger store prices, Open Prices hints): `GET /sync/v1/prices/*`, signed-in users only, per-user rate limit, stateless, fixed hosts, TLS 1.3, secret never returned. Keys come from `KROGER_CLIENT_ID` / `KROGER_CLIENT_SECRET` or the Admin Console card (`server_settings` key `price_proxy_config_json`). Tests: `tests/test_price_proxy.py` (fake local upstream via `_BASE_OVERRIDE`).
 - `sync_server/app.py` (~5.4k lines) holds everything HTTP: one `SyncHandler(BaseHTTPRequestHandler)` on a threaded server, with giant `do_GET` / `do_POST` dispatch. It also covers security headers/CSP, rate limiting and auto-block, static serving for `/` and `/m/`, the `/sync/v1/*` API, and the `/api/*-proxy/*` stateless relays (`plaid_proxy`, `mail_proxy`, legacy `teller_proxy`).
 - `sync_server/db.py` (~5.5k lines) owns the SQLite schema and all data access. It also defines `SERVER_VERSION`. The server only stores opaque ciphertext, wrapped key envelopes, and account metadata. It never stores plaintext passwords, keys, vault data, or proxy credentials.
 - Background and optional pieces:

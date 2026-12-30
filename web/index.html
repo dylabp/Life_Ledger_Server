@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LL Server" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=11.0.0" />
-  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=11.0.0" />
-  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=11.0.0" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=11.0.1" />
+  <link rel="icon" type="image/svg+xml" href="/server-icon.svg?v=11.0.1" />
+  <link rel="alternate icon" type="image/png" href="/apple-touch-icon.png?v=11.0.1" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>LifeLedger Sync Server (E2EE)</title>
   <link rel="stylesheet" href="/styles.css" />
@@ -30,7 +30,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v11.0.0</span></div>
+          <div class="brand-title">LifeLedger Sync Server <span class="badge badge-blue">v11.0.1</span></div>
           <div class="brand-sub">Zero-Knowledge End-to-End Encrypted Relay</div>
         </div>
       </div>
@@ -346,6 +346,37 @@
       <div class="card mt-16">
         <div class="card-hdr">
           <div>
+            <h3>Shopping List price lookups (optional) <span class="badge badge-neutral" id="adm-price-badge">OFF</span></h3>
+            <div class="muted small">Off by default. Lets signed-in users look up store prices for their Shopping List through this server, with nothing stored or logged. <strong>Kroger</strong> needs a free developer key from developer.kroger.com and covers Kroger, Ralphs, Fred Meyer, King Soopers, Smith's, Fry's, Harris Teeter and sister stores. <strong>Open Prices</strong> is free and keyless: crowdsourced prices by barcode, so coverage is thin. Walmart is not supported (no price API for individuals, and its site blocks scrapers). Each lookup sends only the search words, barcode, store id or ZIP code to that provider.</div>
+            <div class="muted small mt-8" id="adm-price-status">Checking price lookup configuration…</div>
+          </div>
+        </div>
+        <form id="adm-price-form" class="grid-2 mt-12">
+          <label class="field">
+            <span>Kroger Client ID (<code>KROGER_CLIENT_ID</code>)</span>
+            <input type="text" id="adm-price-kroger-id" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>Kroger Client Secret (<code>KROGER_CLIENT_SECRET</code> — leave blank to keep saved)</span>
+            <input type="password" id="adm-price-kroger-secret" placeholder="Paste secret from the Kroger developer portal" autocomplete="new-password" />
+          </label>
+          <label class="checkbox-line">
+            <input type="checkbox" id="adm-price-kroger-on" checked />
+            <span>Enable Kroger store-price lookups (needs both fields above)</span>
+          </label>
+          <label class="checkbox-line">
+            <input type="checkbox" id="adm-price-op-on" />
+            <span>Enable Open Prices barcode hints (no key needed)</span>
+          </label>
+          <div class="actions-cell">
+            <button type="submit" class="btn btn-primary btn-sm">Save price lookup settings</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-hdr">
+          <div>
             <h3>Bank Sync (Plaid Free Tier) — Per-User Keys &amp; Relay <span class="badge badge-green" id="adm-plaid-badge">PER-USER RELAY ON</span></h3>
             <div class="muted small"><strong>Per-User Relay is ON by default — zero server setup required!</strong> Plaid's Free Trial Plan caps each key at <strong>10 live bank logins</strong>, so each friend brings their own free Plaid keys (6 friends = 60 free banks!). Mobile PWA users route their own keys statelessly through server RAM (zero storage, zero host quota used). Optional host key fields below are only needed if you want to share your own 10-bank key with admins, users checked <em>Shared Plaid Key</em>, or everyone.</div>
             <div class="muted small mt-8" id="adm-plaid-status">Checking Plaid configuration…</div>
@@ -395,7 +426,7 @@
               <li><strong>Sign up free:</strong> Go to <strong><code>https://dashboard.plaid.com/signup</code></strong> (no credit card). Choosing <em>Personal use</em> drops you into <strong>Sandbox</strong> (fake test data) first — that's normal; Plaid doesn't ask about the Trial during signup.</li>
               <li><strong>Unlock real banks (Free Trial, 10 live banks):</strong> While signed in, visit <strong><code>https://dashboard.plaid.com/trial-plan</code></strong> (or click <em>Get Free Trial</em> / <em>Request Production Access</em> on the Dashboard home). Approval in the US/Canada is usually automated in under a minute.</li>
               <li><strong>Copy the right secret:</strong> Open <strong>Developers → Keys</strong> and copy your <strong><code>client_id</code></strong> and your <strong><code>production</code></strong> <strong><code>secret</code></strong> <em>(NOT the <code>sandbox</code> secret!)</em>. <strong>Warning:</strong> removing an Item (<code>/item/remove</code>) does <strong>not</strong> reset the 10-Item Trial cap — use <code>sandbox</code> if you're only testing.</li>
-              <li><strong>In the App:</strong> On Desktop (<code>v11.0.0+</code>), paste your keys in <strong>Settings → Bank Sync → Mode A</strong> (strictly local) or <strong>Mode B</strong> (relay). On Mobile (<code>/m/</code>), open <strong>Settings → Bank Sync</strong>, paste your keys locally, and tap <strong>＋ Add a Bank</strong>! <em>(Optional host key: paste above, pick <code>production</code>, click <strong>Save &amp; Enable Plaid</strong>, and check <code>/api/plaid-proxy/config</code>.)</em></li>
+              <li><strong>In the App:</strong> On Desktop (<code>v11.0.1+</code>), paste your keys in <strong>Settings → Bank Sync → Mode A</strong> (strictly local) or <strong>Mode B</strong> (relay). On Mobile (<code>/m/</code>), open <strong>Settings → Bank Sync</strong>, paste your keys locally, and tap <strong>＋ Add a Bank</strong>! <em>(Optional host key: paste above, pick <code>production</code>, click <strong>Save &amp; Enable Plaid</strong>, and check <code>/api/plaid-proxy/config</code>.)</em></li>
             </ol>
           </div>
         </details>
@@ -1401,7 +1432,7 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v11.0.0</span></h3>
+            <h3>Server Changelog <span class="badge badge-blue" id="cl-ver-badge">v11.0.1</span></h3>
             <div class="muted small">History of LifeLedger Sync Server releases &amp; bundled PWA updates</div>
           </div>
           <div class="cl-filters">
@@ -1544,7 +1575,7 @@
     </section>
 
     <footer class="footer">
-      LifeLedger Sync Server v11.0.0 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
+      LifeLedger Sync Server v11.0.1 • Python stdlib + SQLite (+ optional pywebpush for closed-app iOS push) • Session tokens stay in memory unless you opt in to Keep me signed in
     </footer>
   </div>
 

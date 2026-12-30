@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "11.0.0"
+SERVER_VERSION = "11.0.1"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -283,7 +283,7 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_status ON course_changes(status, id)")
-            # v11.0.0: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
+            # v11.0.1: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
             if "notification_id" not in {r[1] for r in conn.execute("PRAGMA table_info(course_changes)").fetchall()}:
                 conn.execute("ALTER TABLE course_changes ADD COLUMN notification_id INTEGER")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_item ON course_changes(course_id, hole, kind, item_key, status)")
@@ -2067,6 +2067,48 @@ class SyncStore:
                 (json.dumps(out),),
             )
             self.log_event(c, "admin_plaid_proxy_update", actor_id, None, f"enabled={int(enabled)} env={env}")
+            if own:
+                c.commit()
+            return out
+        finally:
+            if own:
+                c.close()
+
+    def get_price_proxy_override(self, conn: sqlite3.Connection | None = None) -> dict[str, Any] | None:
+        """Live Admin Console override for the Shopping price-lookup relay, or None to fall back to .env."""
+        own = conn is None
+        c = self.connect() if own else conn
+        try:
+            row = c.execute("SELECT value FROM server_settings WHERE key = 'price_proxy_config_json'").fetchone()
+            if not row or not row["value"]:
+                return None
+            data = json.loads(str(row["value"]))
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+        finally:
+            if own:
+                c.close()
+
+    def set_price_proxy_config(self, cfg: dict[str, Any], conn: sqlite3.Connection | None = None, actor_id: int | None = None) -> dict[str, Any]:
+        own = conn is None
+        c = self.connect() if own else conn
+        try:
+            cur = self.get_price_proxy_override(conn=c) or {}
+            new_secret = str(cfg.get("kroger_client_secret") or "").strip()
+            out = {
+                "kroger_enabled": bool(cfg["kroger_enabled"]) if "kroger_enabled" in cfg else bool(cur.get("kroger_enabled", True)),
+                "kroger_client_id": str(cfg.get("kroger_client_id", cur.get("kroger_client_id", "")) or "").strip()[:120],
+                # a blank secret keeps the stored one; it is never sent back to any client
+                "kroger_client_secret": (new_secret if new_secret else str(cur.get("kroger_client_secret") or "").strip())[:200],
+                "openprices_enabled": bool(cfg["openprices_enabled"]) if "openprices_enabled" in cfg else bool(cur.get("openprices_enabled", False)),
+            }
+            c.execute(
+                "INSERT INTO server_settings (key, value) VALUES ('price_proxy_config_json', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (json.dumps(out),),
+            )
+            self.log_event(c, "admin_price_proxy_update", actor_id, None, f"kroger={int(out['kroger_enabled'])} openprices={int(out['openprices_enabled'])}")
             if own:
                 c.commit()
             return out

@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.0.1",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v11.0.1 — Shopping List: optional Kroger & Open Prices lookups + Mobile PWA v13.0.1",
+        "highlights": [
+            "Bundles Mobile PWA v13.0.1.",
+            "Optional live store prices: look up an item at your Kroger-family store (Kroger, Ralphs, Fred Meyer, King Soopers, Smith's, Fry's, Harris Teeter) while adding it, or refresh saved barcodes. Off by default",
+            "Open Prices (free community prices by barcode) can be shown as hints. Looked-up prices are remembered in price history",
+            "Lookups go through your sync server, which stores nothing; the server admin adds a free Kroger developer key in the Admin Console. Walmart is not supported (no API for individuals)",
+        ],
+    },
+    {
         "version": "11.0.0",
         "date": "2026-12-29",
         "channel": "release",

@@ -345,6 +345,7 @@ from .changelog import SERVER_CHANGELOG
 from . import mailer
 from . import mail_proxy
 from . import plaid_proxy
+from . import price_proxy
 from . import totp as totp_mod
 from . import auto_updater as auto_updater_mod
 from . import deps as deps_mod
@@ -523,6 +524,7 @@ def make_handler(
     general_limiter = RateLimiter(max_attempts=360, window_seconds=60)
     limiter = RateLimiter(max_attempts=15, window_seconds=300)
     reg_limiter = RateLimiter(max_attempts=3, window_seconds=3600)
+    price_limiter = RateLimiter(max_attempts=60, window_seconds=60)  # Shopping price lookups, per signed-in user
     req_slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
     origins = allowed_origins or set()
     req_logs: deque[dict[str, Any]] = deque(maxlen=500)
@@ -1044,6 +1046,33 @@ def make_handler(
             self.end_headers()
             self.wfile.write(raw)
 
+        def _handle_price_proxy(self, conn, parsed) -> None:
+            """Optional Shopping price lookups (Kroger store prices, Open Prices hints). Signed-in users only, stateless, off by default."""
+            sess = self._require_user(conn)
+            if not sess:
+                return
+            cfg = price_proxy.get_price_config(db_override=store.get_price_proxy_override(conn))
+            path = parsed.path
+            qs = {k: v[0] for k, v in parse_qs(parsed.query).items() if v}
+            if path == "/sync/v1/prices/info":
+                self._send_json(price_proxy.get_public_price_info(db_override=store.get_price_proxy_override(conn)))
+                return
+            allowed, _ = price_limiter.allow(f"price:{sess['user_id']}")
+            if not allowed:
+                self._send_error("Too many price lookups. Wait a minute and try again.", 429)
+                return
+            if path == "/sync/v1/prices/kroger/locations":
+                status, payload = price_proxy.kroger_locations(cfg, qs.get("zip", ""), price_proxy.clean_limit(qs.get("limit"), 6))
+            elif path == "/sync/v1/prices/kroger/products":
+                status, payload = price_proxy.kroger_products(
+                    cfg, qs.get("term", ""), qs.get("locationId", ""), qs.get("productId", ""), price_proxy.clean_limit(qs.get("limit"), 6))
+            elif path == "/sync/v1/prices/openprices":
+                status, payload = price_proxy.open_prices(cfg, qs.get("code", ""), price_proxy.clean_limit(qs.get("limit"), 5, 10))
+            else:
+                self._send_error("Not found", 404)
+                return
+            self._send_json(payload, status)
+
         def _handle_teller_proxy(self, conn, parsed, method: str) -> None:
             path = parsed.path
             db_ov = store.get_teller_proxy_override(conn)
@@ -1146,6 +1175,9 @@ def make_handler(
                     return
                 if path.startswith("/api/mail-proxy/"):
                     self._handle_mail_proxy(conn, parsed, "GET")
+                    return
+                if path.startswith("/sync/v1/prices/"):
+                    self._handle_price_proxy(conn, parsed)
                     return
                 if path == "/sync/v1/auth/capabilities":
                     smtp_on = mailer.is_smtp_configured()
@@ -2013,6 +2045,13 @@ def make_handler(
                         return
                     p_ov = store.get_plaid_proxy_override(conn)
                     self._send_json(plaid_proxy.get_public_plaid_info(db_override=p_ov, include_admin_fields=True))
+                    return
+
+                if path == "/sync/v1/admin/price-proxy":
+                    adm = self._require_perm(conn, "manage_proxies")
+                    if not adm:
+                        return
+                    self._send_json(price_proxy.get_public_price_info(db_override=store.get_price_proxy_override(conn), include_admin_fields=True))
                     return
 
                 if path == "/sync/v1/admin/teller-proxy":
@@ -4824,6 +4863,22 @@ def make_handler(
                             patch[k] = str(body.get(k) or "")
                     saved = store.set_plaid_proxy_config(patch, conn=conn, actor_id=adm["user_id"])
                     self._send_json({"ok": True, **plaid_proxy.get_public_plaid_info(db_override=saved, include_admin_fields=True)})
+                    return
+
+                if path == "/sync/v1/admin/price-proxy":
+                    adm = self._require_perm(conn, "manage_proxies")
+                    if not adm:
+                        return
+                    patch: dict[str, Any] = {}
+                    for k in ("kroger_enabled", "openprices_enabled"):
+                        if k in body:
+                            patch[k] = body.get(k) in (True, 1, "1", "true", "on")
+                    for k in ("kroger_client_id", "kroger_client_secret"):
+                        if k in body:
+                            patch[k] = str(body.get(k) or "")
+                    saved = store.set_price_proxy_config(patch, conn=conn, actor_id=adm["user_id"])
+                    price_proxy.clear_token_cache()
+                    self._send_json({"ok": True, **price_proxy.get_public_price_info(db_override=saved, include_admin_fields=True)})
                     return
 
                 if path == "/sync/v1/admin/teller-proxy":

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.0.0";
+  const PWA_VERSION = "13.0.1";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -19225,6 +19225,32 @@
   function mShopCfg() {
     return { taxRate: Number(getMobileSetting("shopping_tax_rate", "0")) || 0, bufPct: Number(getMobileSetting("shopping_tax_buffer_pct", "0")) || 0 };
   }
+  function mShopLiveCfg() {
+    const on = (k) => ["true", "1", "yes", "on"].includes(String(getMobileSetting(k, "false")).trim().toLowerCase());
+    return { live: mShopSmartOn() && on("feature_shopping_live_prices_enabled"), openprices: on("shopping_openprices_enabled"),
+      locId: getMobileSetting("shopping_kroger_location_id", ""), locName: getMobileSetting("shopping_kroger_location_name", "") };
+  }
+  /* Optional live lookups go through the sync server's stateless relay (same origin). Only the search words / barcode / store id / ZIP are sent. */
+  const mShopEnc = (v) => encodeURIComponent(String(v || "").replace(/[^\w\s&'.,%/+-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60)).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  async function mShopLive(path) {
+    try { return { ok: true, data: await api(path), error: "" }; }
+    catch (err) { return { ok: false, data: {}, error: (err && err.message) || "Could not reach your sync server." }; }
+  }
+  let _mShopInfo = { t: 0, info: null };
+  async function mShopLiveInfo(force) {
+    if (!force && Date.now() - _mShopInfo.t < 60000) return _mShopInfo.info;
+    const r = await mShopLive("/sync/v1/prices/info");
+    _mShopInfo = { t: Date.now(), info: r.ok && r.data && r.data.any_enabled ? r.data : null };
+    return _mShopInfo.info;
+  }
+  const M_SHOP_LIVE_UNAVAILABLE = "Not available: sign in to your sync server and ask its admin to turn on Shopping price lookups.";
+  /* A price picked from a live lookup is also remembered in the price history (only with Smart pricing on). */
+  function mShopRecordPrice(it, price, source) {
+    const SP = window.LL_SHOPPRICE;
+    if (!SP || !mShopSmartOn() || !(price > 0)) return;
+    const prices = ensureTable("shopping_prices");
+    prices.push({ id: nextId(prices), item_key: SP.itemKey(it.name), name: String(it.name || "").slice(0, 140), store: String(it.store || "").slice(0, 80), unit_price: price, unit: it.unit || "", upc: it.upc || "", observed_date: todayISO(), source, trip_id: null, is_demo: 0, created_at: new Date().toISOString() });
+  }
   function mShopLine(it) {
     const p = Number(it.est_price) > 0 ? Number(it.est_price) : 0;
     const q = Number(it.quantity) > 0 ? Number(it.quantity) : 1;
@@ -19236,6 +19262,7 @@
     const smartOn = mShopSmartOn();
     const smart = smartOn && !simpleShop;
     const cfg = mShopCfg();
+    const liveCfg = mShopLiveCfg();
     const lists = tbl("shopping_lists").length ? tbl("shopping_lists") : [{ id: 1, name: "Groceries", icon: "🛒", store: "Walmart" }];
     const active = lists.find((l) => Number(l.id) === Number(state.shopListId)) || lists[0];
     const items = tbl("shopping_items").filter((it) => Number(it.list_id) === Number(active.id));
@@ -19314,7 +19341,7 @@
         </form>
         ${!isSimple() ? `<label class="m-toggle-row" style="font-size:12px"><input type="checkbox" class="m-row-check" id="chk-ms-simple" ${simpleShop ? "checked" : ""} /><span>Simple checklist only (hide prices)</span></label>` : ""}
         ${!simpleShop && !smartOn ? `<div class="m-muted" style="font-size:11.5px">💡 Optional: Smart pricing remembers what you pay, adds sales tax and shows your trip total before you shop. It never touches your accounts.</div>` : ""}
-        ${chkIts.length || !simpleShop ? `<div class="m-btn-row">${smart && chkIts.length ? `<button type="button" class="m-btn primary sm" id="btn-ms-finish">🏁 Finish trip</button>` : ""}${chkIts.length ? `<button type="button" class="m-btn sm" id="btn-ms-clear">Clear Checked</button>` : ""}${!simpleShop ? `<button type="button" class="m-btn sm" id="btn-ms-smart">💡 Smart pricing: ${smartOn ? "On" : "Off"}</button>` : ""}</div>` : ""}
+        ${chkIts.length || !simpleShop ? `<div class="m-btn-row">${smart && chkIts.length ? `<button type="button" class="m-btn primary sm" id="btn-ms-finish">🏁 Finish trip</button>` : ""}${smart && liveCfg.live && liveCfg.locId && openIts.some((x) => x.upc) ? `<button type="button" class="m-btn sm" id="btn-ms-refresh">🔄 Refresh prices</button>` : ""}${chkIts.length ? `<button type="button" class="m-btn sm" id="btn-ms-clear">Clear Checked</button>` : ""}${!simpleShop ? `<button type="button" class="m-btn sm" id="btn-ms-smart">💡 Smart pricing: ${smartOn ? "On" : "Off"}</button>` : ""}</div>` : ""}
       </div>
       ${tripCard}
       ${cmpCard}
@@ -19331,6 +19358,7 @@
 
   function openMobileShopSmartSheet() {
     const cfg = mShopCfg();
+    const live = mShopLiveCfg();
     openSheet(`
       <h3>💡 Smart pricing</h3>
       <div class="m-muted" style="font-size:12.5px;margin-bottom:8px">Off = a plain shopping list. On = remember what you pay, pre-fill prices next time, add sales tax and see your trip total before you shop. It never creates transactions or changes account balances. Turning it off keeps what was saved.</div>
@@ -19338,9 +19366,37 @@
         <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="on" ${mShopSmartOn() ? "checked" : ""} /><span><b>Use Smart pricing</b></span></label>
         <div class="m-field"><label>Sales tax rate (%) — 0 = no tax</label><input class="m-input" type="number" step="0.01" min="0" max="100" inputmode="decimal" name="tax" value="${esc(String(cfg.taxRate))}" /></div>
         ${isAdv() ? `<div class="m-field"><label>Safety buffer (%)</label><input class="m-input" type="number" step="0.5" min="0" max="100" inputmode="decimal" name="buf" value="${esc(String(cfg.bufPct))}" /></div>` : ""}
+        <div class="m-card" style="padding:10px">
+          <strong>🔎 Live price lookups (optional)</strong>
+          <div class="m-muted" style="font-size:12px;margin:2px 0 6px">Look up a store's price while you add an item. Goes through your LifeLedger sync server, which stores nothing; only the item name, barcode or ZIP is sent to Kroger or Open Prices, and only when you tap Look up. Off by default.</div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="live" ${live.live ? "checked" : ""} /><span>Use live lookups</span></label>
+          <div class="m-muted" id="ms-live-status" style="font-size:12px">Checking your sync server…</div>
+          <div class="m-muted" style="font-size:12px;margin-top:4px">Kroger-family store: <b>${esc(live.locName || "none picked")}</b></div>
+          <div style="display:flex;gap:6px;margin-top:4px"><input class="m-input" name="zip" inputmode="numeric" maxlength="5" placeholder="ZIP" style="width:90px" /><button type="button" class="m-btn sm" id="ms-find-stores">Find stores</button></div>
+          <select class="m-select" name="store_pick" style="display:none;margin-top:6px"></select>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="op" ${live.openprices ? "checked" : ""} /><span>Also show Open Prices hints (community prices by barcode)</span></label>
+        </div>
         <div class="m-btn-row"><button type="button" class="m-btn" id="ms-smart-cancel">Cancel</button><button type="submit" class="m-btn primary">Save</button></div>
       </form>
     `);
+    const lf = document.getElementById("ms-smart-form");
+    const syncLive = () => { lf.live.disabled = !lf.on.checked; };
+    lf.on.onchange = syncLive;
+    syncLive();
+    mShopLiveInfo(true).then((info) => {
+      const st = document.getElementById("ms-live-status");
+      if (st) st.textContent = info ? `Available on your server: ${[info.kroger && info.kroger.enabled ? "Kroger store prices" : "", info.openprices && info.openprices.enabled ? "Open Prices hints" : ""].filter(Boolean).join(" + ")}.` : M_SHOP_LIVE_UNAVAILABLE;
+    });
+    document.getElementById("ms-find-stores").onclick = async () => {
+      const zip = String(lf.zip.value || "").trim();
+      if (!/^\d{5}$/.test(zip)) { toast("Enter a 5-digit ZIP code."); return; }
+      const r = await mShopLive(`/sync/v1/prices/kroger/locations?zip=${zip}`);
+      if (!r.ok) { toast(r.error); return; }
+      const stores = r.data.stores || [];
+      lf.store_pick.innerHTML = stores.map((x) => `<option value="${esc(x.id)}" data-name="${esc(`${x.name}${x.city ? " (" + x.city + ")" : ""}`)}">${esc(x.name)} — ${esc(x.address)}, ${esc(x.city)}</option>`).join("");
+      lf.store_pick.style.display = stores.length ? "" : "none";
+      toast(stores.length ? "Pick your store, then Save." : "No Kroger-family stores near that ZIP.");
+    };
     document.getElementById("ms-smart-cancel").onclick = closeSheet;
     document.getElementById("ms-smart-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -19349,6 +19405,12 @@
       setMobileSetting("feature_shopping_price_history_enabled", f.on.checked ? "true" : "false");
       setMobileSetting("shopping_tax_rate", String(clamp(f.tax.value)));
       if (f.buf) setMobileSetting("shopping_tax_buffer_pct", String(clamp(f.buf.value)));
+      setMobileSetting("feature_shopping_live_prices_enabled", f.on.checked && f.live.checked ? "true" : "false");
+      setMobileSetting("shopping_openprices_enabled", f.op.checked ? "true" : "false");
+      if (f.store_pick.style.display !== "none" && f.store_pick.value) {
+        setMobileSetting("shopping_kroger_location_id", f.store_pick.value);
+        setMobileSetting("shopping_kroger_location_name", f.store_pick.selectedOptions[0].dataset.name || "");
+      }
       closeSheet();
       await commitLocalEdit(f.on.checked ? "Smart pricing on 💡" : "Smart pricing off (saved prices kept)");
     };
@@ -19357,23 +19419,66 @@
   function openMobileShopPriceSheet(id) {
     const it = tbl("shopping_items").find((x) => String(x.id) === String(id));
     if (!it) return;
+    const liveCfg = mShopLiveCfg();
     openSheet(`
       <h3>${esc(it.name)}</h3>
       <form id="ms-price-form" style="display:flex;flex-direction:column;gap:10px">
         <div class="m-field"><label>Price each ($)</label><input class="m-input" type="number" step="0.01" min="0" inputmode="decimal" name="price" value="${Number(it.est_price) > 0 ? Number(it.est_price).toFixed(2) : ""}" placeholder="0.00" /></div>
         <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="taxable" ${Number(it.taxable) === 0 ? "" : "checked"} /><span>Add sales tax to this item</span></label>
+        ${liveCfg.live ? `
+        <div class="m-field"><label>Barcode (UPC, optional)</label><input class="m-input" name="upc" inputmode="numeric" value="${esc(it.upc || "")}" placeholder="digits only" /></div>
+        <button type="button" class="m-btn sm" id="ms-lookup-btn">🔎 Look up price</button>
+        <div id="ms-lookup-res" class="m-muted" style="font-size:12px"></div>` : ""}
         <div class="m-btn-row"><button type="button" class="m-btn" id="ms-price-cancel">Cancel</button><button type="submit" class="m-btn primary">Save</button></div>
       </form>
     `);
+    let pickedSource = "", pickedStore = "";
+    const pf = document.getElementById("ms-price-form");
+    pf.price.addEventListener("input", () => { pickedSource = "manual"; });
+    const lb = document.getElementById("ms-lookup-btn");
+    if (lb) lb.onclick = async () => {
+      const box = document.getElementById("ms-lookup-res");
+      const upc = String(pf.upc.value || "").replace(/\D/g, "");
+      box.textContent = "Looking up…";
+      const info = await mShopLiveInfo(true);
+      if (!info) { box.textContent = M_SHOP_LIVE_UNAVAILABLE; return; }
+      box.textContent = "";
+      const note = (t) => { const n = document.createElement("div"); n.textContent = t; box.appendChild(n); };
+      const pick = (label, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "m-btn sm"; b.style.cssText = "display:block;margin:3px 0;text-align:left;white-space:normal"; b.textContent = label; b.onclick = () => { fn(); box.textContent = "Filled in. Tap Save."; }; box.appendChild(b); };
+      if (info.kroger && info.kroger.enabled) {
+        if (!liveCfg.locId) note("Pick your Kroger-family store first (💡 Smart pricing → Find stores).");
+        else {
+          const r = await mShopLive(`/sync/v1/prices/kroger/products?${upc ? "productId=" + upc : "term=" + mShopEnc(it.name)}&locationId=${encodeURIComponent(liveCfg.locId)}`);
+          if (!r.ok) note(r.error);
+          else if (!(r.data.results || []).length) note("Kroger found no priced match.");
+          (r.ok ? r.data.results || [] : []).forEach((x) => pick(`${x.brand ? x.brand + " " : ""}${x.name}${x.size ? " · " + x.size : ""} — $${Number(x.price).toFixed(2)}${x.promo > 0 && x.promo < x.regular ? " (sale)" : ""}`, () => {
+            pf.price.value = Number(x.price).toFixed(2); pf.upc.value = x.upc || pf.upc.value; pickedSource = "kroger"; pickedStore = liveCfg.locName || "Kroger";
+          }));
+        }
+      }
+      if (liveCfg.openprices && info.openprices && info.openprices.enabled) {
+        if (upc.length < 8) note("Open Prices needs the barcode.");
+        else {
+          const r = await mShopLive(`/sync/v1/prices/openprices?code=${upc}`);
+          if (!r.ok) note(r.error);
+          else if (!(r.data.prices || []).length) note("Open Prices has no US prices for that barcode yet.");
+          (r.ok ? r.data.prices || [] : []).forEach((x) => pick(`Community $${Number(x.price).toFixed(2)}${x.store ? " · " + x.store : ""} · ${x.date}`, () => { pf.price.value = Number(x.price).toFixed(2); pickedSource = "openprices"; }));
+        }
+      }
+      if (!box.childNodes.length) note("Nothing to look up with the current settings.");
+    };
     document.getElementById("ms-price-cancel").onclick = closeSheet;
     document.getElementById("ms-price-form").onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
       const price = Math.max(0, Math.round(Number(f.price.value || 0) * 100) / 100);
+      if (f.upc) it.upc = window.LL_SHOPPRICE.cleanUpc(f.upc.value);
+      if (pickedStore && !it.store) it.store = pickedStore;
       if (Math.abs(price - Number(it.est_price || 0)) > 1e-9) {
         it.est_price = price;
-        it.price_source = price > 0 ? "manual" : "";
+        it.price_source = price > 0 ? (pickedSource || "manual") : "";
         it.price_updated_at = price > 0 ? todayISO() : "";
+        if (price > 0 && (it.price_source === "kroger" || it.price_source === "openprices")) mShopRecordPrice(it, price, it.price_source);
       }
       it.taxable = f.taxable.checked ? 1 : 0;
       closeSheet();
@@ -30651,6 +30756,30 @@
     if (msFin) msFin.onclick = openMobileShopFinishSheet;
     const msSmart = document.getElementById("btn-ms-smart");
     if (msSmart) msSmart.onclick = openMobileShopSmartSheet;
+    const msRef = document.getElementById("btn-ms-refresh");
+    if (msRef) msRef.onclick = async () => {
+      const live = mShopLiveCfg();
+      const lists = ensureMobileShopList();
+      const active = lists.find((l) => Number(l.id) === Number(state.shopListId)) || lists[0];
+      const its = tbl("shopping_items").filter((x) => Number(x.list_id) === Number(active.id) && !x.is_checked && x.upc).slice(0, 30);
+      const info = await mShopLiveInfo(true);
+      if (!info || !(info.kroger && info.kroger.enabled)) { toast("Live Kroger prices aren't available right now."); return; }
+      msRef.disabled = true;
+      let changed = 0, same = 0, missed = 0;
+      const strip = (v) => String(v || "").replace(/^0+/, "");
+      for (const it of its) {
+        const r = await mShopLive(`/sync/v1/prices/kroger/products?productId=${encodeURIComponent(it.upc)}&locationId=${encodeURIComponent(live.locId)}`);
+        if (!r.ok) { missed++; if (/too many/i.test(r.error)) break; continue; }
+        const hit = (r.data.results || []).find((x) => strip(x.upc) === strip(it.upc));
+        if (!hit || !(hit.price > 0)) { missed++; continue; }
+        if (Math.abs(hit.price - Number(it.est_price || 0)) < 0.005) { same++; continue; }
+        it.est_price = hit.price; it.price_source = "kroger"; it.price_updated_at = todayISO();
+        if (!it.store) it.store = live.locName || "Kroger";
+        mShopRecordPrice(it, hit.price, "kroger");
+        changed++;
+      }
+      await commitLocalEdit(`Kroger prices: ${changed} updated, ${same} unchanged${missed ? `, ${missed} not found` : ""}.`);
+    };
     const dataSearch = document.getElementById("m-data-search");
     if (dataSearch) dataSearch.oninput = () => {
       state.dataSearch = dataSearch.value;
@@ -31702,7 +31831,7 @@
     } catch {}
   }
 
-  // ---- v11.0.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.0.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
