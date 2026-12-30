@@ -188,8 +188,8 @@ def _is_safe_push_endpoint(url: str) -> tuple[bool, str]:
     return True, ""
 
 
-def save_subscription(conn, user_id: int, sub: dict[str, Any], user_agent: str = "") -> dict[str, Any]:
-    """Upsert a browser PushSubscription JSON object for a user."""
+def save_subscription(conn, user_id: int, sub: dict[str, Any], user_agent: str = "", session_id: int | None = None) -> dict[str, Any]:
+    """Upsert a browser PushSubscription JSON object for a user, bound to the session that registered it."""
     if not isinstance(sub, dict):
         raise ValueError("Subscription payload must be a JSON object.")
     endpoint = str(sub.get("endpoint") or "").strip()
@@ -203,25 +203,58 @@ def save_subscription(conn, user_id: int, sub: dict[str, Any], user_agent: str =
         raise ValueError("Invalid push subscription keys (p256dh/auth required).")
     ua = str(user_agent or "").strip()[:240]
     ts = _now_iso()
-    existing = conn.execute("SELECT user_id FROM push_subscriptions WHERE endpoint = ?", (endpoint,)).fetchone()
+    existing = conn.execute("SELECT user_id, p256dh, auth FROM push_subscriptions WHERE endpoint = ?", (endpoint,)).fetchone()
     if existing and int(existing["user_id"]) != int(user_id):
-        raise ValueError("This push subscription endpoint is already registered to another account.")
+        # Same phone, different account (sign out / sign in as someone else): only the device that holds this
+        # subscription's private keys can present the same p256dh + auth, so that proves it is the same device and
+        # the subscription moves to the new account. A different key pair on a known endpoint is refused.
+        if str(existing["p256dh"]) != p256dh or str(existing["auth"]) != auth:
+            raise ValueError("This push subscription endpoint is already registered to another account.")
+        conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
+        existing = None
+    sid = int(session_id) if session_id is not None else None
     conn.execute(
-        """INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created_at, last_ok_at, last_error)
-           VALUES (?, ?, ?, ?, ?, ?, '', '')
+        """INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created_at, last_ok_at, last_error, session_id)
+           VALUES (?, ?, ?, ?, ?, ?, '', '', ?)
            ON CONFLICT(endpoint) DO UPDATE SET
                p256dh = excluded.p256dh,
                auth = excluded.auth,
                user_agent = excluded.user_agent,
-               last_error = ''
+               last_error = '',
+               session_id = excluded.session_id
            WHERE push_subscriptions.user_id = excluded.user_id""",
-        (int(user_id), endpoint, p256dh, auth, ua, ts),
+        (int(user_id), endpoint, p256dh, auth, ua, ts, sid),
     )
     row = conn.execute(
-        "SELECT id, user_id, endpoint, user_agent, created_at, last_ok_at, last_error FROM push_subscriptions WHERE endpoint = ?",
+        "SELECT id, user_id, endpoint, user_agent, created_at, last_ok_at, last_error, session_id FROM push_subscriptions WHERE endpoint = ?",
         (endpoint,),
     ).fetchone()
     return dict(row) if row else {}
+
+
+# A subscription is deliverable when it predates session binding (NULL) or its session is still signed in.
+_LIVE_SUB_SQL = (
+    "(ps.session_id IS NULL OR EXISTS (SELECT 1 FROM sessions s WHERE s.id = ps.session_id "
+    "AND COALESCE(s.revoked_at, '') = '' AND (s.expires_at = '' OR s.expires_at >= ?)))"
+)
+
+
+def delete_subscriptions_for_session(conn, session_id: int) -> int:
+    """Sign-out: stop pushing to the device that session belonged to."""
+    rc = conn.execute("DELETE FROM push_subscriptions WHERE session_id = ?", (int(session_id),))
+    return int(rc.rowcount or 0)
+
+
+def is_endpoint_bound_to_session(conn, user_id: int, endpoint: str, session_id: int | None) -> bool:
+    """True when this exact device (endpoint) is registered for this user AND bound to the live session asking."""
+    ep = str(endpoint or "").strip()
+    if not ep or session_id is None:
+        return False
+    row = conn.execute(
+        "SELECT 1 FROM push_subscriptions WHERE user_id = ? AND endpoint = ? AND session_id = ?",
+        (int(user_id), ep, int(session_id)),
+    ).fetchone()
+    return bool(row)
 
 
 def delete_subscription(conn, user_id: int, endpoint: str = "") -> int:
@@ -238,17 +271,21 @@ def delete_subscription(conn, user_id: int, endpoint: str = "") -> int:
 
 def list_subscriptions_for_user(conn, user_id: int) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT id, user_id, endpoint, p256dh, auth, user_agent, created_at, last_ok_at, last_error FROM push_subscriptions WHERE user_id = ? ORDER BY id DESC",
-        (int(user_id),),
+        f"""SELECT ps.id, ps.user_id, ps.endpoint, ps.p256dh, ps.auth, ps.user_agent, ps.created_at, ps.last_ok_at, ps.last_error
+            FROM push_subscriptions ps WHERE ps.user_id = ? AND {_LIVE_SUB_SQL} ORDER BY ps.id DESC""",
+        (int(user_id), _now_iso()),
     ).fetchall()
     return [dict(r) for r in rows]
 
 
 def count_subscriptions(conn, user_id: int | None = None) -> int:
     if user_id is None:
-        row = conn.execute("SELECT COUNT(*) FROM push_subscriptions").fetchone()
+        row = conn.execute(f"SELECT COUNT(*) FROM push_subscriptions ps WHERE {_LIVE_SUB_SQL}", (_now_iso(),)).fetchone()
     else:
-        row = conn.execute("SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?", (int(user_id),)).fetchone()
+        row = conn.execute(
+            f"SELECT COUNT(*) FROM push_subscriptions ps WHERE ps.user_id = ? AND {_LIVE_SUB_SQL}",
+            (int(user_id), _now_iso()),
+        ).fetchone()
     return int(row[0] or 0) if row else 0
 
 
@@ -297,6 +334,12 @@ def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payloa
         "tag": str(payload.get("tag") or "ll-push")[:48],
         "renotify": bool(payload.get("renotify", True)),
     }
+    try:
+        nid = int(payload.get("nid") or 0)
+    except (TypeError, ValueError):
+        nid = 0
+    if nid > 0:
+        safe_payload["nid"] = nid  # lets the app mark exactly this server alert read when the notification is tapped
     encoded = json.dumps(safe_payload)
     if len(encoded.encode("utf-8")) > max(128, int(max_payload_bytes or 512)):
         safe_payload["body"] = safe_payload["body"][:80]
@@ -406,7 +449,8 @@ def _admin_rows(conn) -> list[dict[str, Any]]:
             """SELECT ps.id, ps.user_id, ps.endpoint, ps.p256dh, ps.auth
                FROM push_subscriptions ps
                JOIN users u ON u.id = ps.user_id
-               WHERE u.role = 'admin' AND u.status = 'approved'"""
+               WHERE u.role = 'admin' AND u.status = 'approved' AND """ + _LIVE_SUB_SQL,
+            (_now_iso(),),
         ).fetchall()
     ]
 
@@ -418,7 +462,8 @@ def _all_rows(conn) -> list[dict[str, Any]]:
             """SELECT ps.id, ps.user_id, ps.endpoint, ps.p256dh, ps.auth
                FROM push_subscriptions ps
                JOIN users u ON u.id = ps.user_id
-               WHERE u.status = 'approved'"""
+               WHERE u.status = 'approved' AND """ + _LIVE_SUB_SQL,
+            (_now_iso(),),
         ).fetchall()
     ]
 

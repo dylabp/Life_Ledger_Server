@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "11.1.0"
+SERVER_VERSION = "11.1.1"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -283,7 +283,7 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_status ON course_changes(status, id)")
-            # v11.1.0: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
+            # v11.1.1: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
             if "notification_id" not in {r[1] for r in conn.execute("PRAGMA table_info(course_changes)").fetchall()}:
                 conn.execute("ALTER TABLE course_changes ADD COLUMN notification_id INTEGER")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_item ON course_changes(course_id, hole, kind, item_key, status)")
@@ -589,6 +589,21 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id)")
+            # Additive: bind each subscription to the session (device sign-in) that registered it, so a signed-out or
+            # revoked device stops receiving pushes and a re-login re-binds the same endpoint to the new session.
+            psub_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(push_subscriptions)").fetchall()}
+            if "session_id" not in psub_cols:
+                conn.execute("ALTER TABLE push_subscriptions ADD COLUMN session_id INTEGER")
+            # Per-user read / dismissed state for admin_notifications (one source of truth for every device).
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS notification_states (
+                    user_id INTEGER NOT NULL,
+                    notification_id INTEGER NOT NULL,
+                    read_at TEXT NOT NULL DEFAULT '',
+                    dismissed_at TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (user_id, notification_id)
+                )"""
+            )
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS push_schedules (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -613,6 +628,15 @@ class SyncStore:
                 conn.execute("ALTER TABLE push_schedules ADD COLUMN sched_key TEXT NOT NULL DEFAULT ''")
             if "on_date" not in ps_cols:
                 conn.execute("ALTER TABLE push_schedules ADD COLUMN on_date TEXT NOT NULL DEFAULT ''")
+            # Which client uploaded the row ('phone', 'desktop'; '' = an older client). Each source replaces only its own rows,
+            # so a phone and a desktop no longer wipe each other's list (which reset "already sent today" for both).
+            if "source" not in ps_cols:
+                conn.execute("ALTER TABLE push_schedules ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+            if "updated_at" not in ps_cols:
+                conn.execute("ALTER TABLE push_schedules ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
+            # Rows written before keys existed get the same fallback key an older client's re-upload resolves to
+            # (category|hhmm|label), so that first re-upload after a server upgrade still keeps "already sent today".
+            conn.execute("UPDATE push_schedules SET sched_key = substr(category || '|' || hhmm || '|' || label, 1, 96) WHERE sched_key = ''")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS push_usage_daily (
                     day TEXT NOT NULL,
@@ -1114,7 +1138,7 @@ class SyncStore:
 
     def list_push_schedules(self, conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
         rows = conn.execute(
-            "SELECT id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, sched_key, on_date FROM push_schedules WHERE user_id = ? ORDER BY hhmm ASC, id ASC",
+            "SELECT id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, sched_key, on_date, source, updated_at FROM push_schedules WHERE user_id = ? ORDER BY hhmm ASC, id ASC",
             (int(user_id),),
         ).fetchall()
         out = []
@@ -1138,8 +1162,21 @@ class SyncStore:
         except ValueError:
             return ""
 
-    def replace_push_schedules(self, conn: sqlite3.Connection, user_id: int, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Replace a user's schedule list atomically.
+    @staticmethod
+    def _clean_sched_source(raw: Any) -> str:
+        return re.sub(r"[^a-z0-9_-]", "", str(raw or "").strip().lower())[:16]
+
+    def clear_push_schedules(self, conn: sqlite3.Connection, user_id: int, source: str = "") -> int:
+        """Remove a user's schedules: one source (plus legacy rows) when ``source`` is given, otherwise all of them."""
+        src = self._clean_sched_source(source)
+        if src:
+            rc = conn.execute("DELETE FROM push_schedules WHERE user_id = ? AND source IN (?, '')", (int(user_id), src))
+        else:
+            rc = conn.execute("DELETE FROM push_schedules WHERE user_id = ?", (int(user_id),))
+        return int(rc.rowcount or 0)
+
+    def replace_push_schedules(self, conn: sqlite3.Connection, user_id: int, items: list[dict[str, Any]], source: str = "") -> list[dict[str, Any]]:
+        """Replace ONE source's schedule list atomically (a user can have a phone list and a desktop list).
 
         A re-upload must never make a ping fire twice: each item has a stable key (client ``key`` or
         ``category|hhmm|label``) and rows whose key + one-off date are unchanged keep ``last_sent_local_date``.
@@ -1179,20 +1216,26 @@ class SyncStore:
                 continue
             seen_ids.add(ident)
             prepared.append((label, body, cat, hhmm, json.dumps(clean_days), tz_off, en, skey, on_date))
+        src = self._clean_sched_source(source)
         conn.execute("BEGIN IMMEDIATE")
         try:
+            # A source-aware client also supersedes this user's legacy ('') rows: they were written by an older build
+            # of a client that now identifies itself, and would otherwise linger as ghost pings forever.
+            scope = (src, "") if src else ("",)
+            marks = ",".join("?" * len(scope))
             prev = {
                 (str(r["sched_key"] or ""), str(r["on_date"] or "")): str(r["last_sent_local_date"] or "")
                 for r in conn.execute(
-                    "SELECT sched_key, on_date, last_sent_local_date FROM push_schedules WHERE user_id = ?", (int(user_id),)
+                    f"SELECT sched_key, on_date, last_sent_local_date FROM push_schedules WHERE user_id = ? AND source IN ({marks})",
+                    (int(user_id), *scope),
                 ).fetchall()
             }
-            conn.execute("DELETE FROM push_schedules WHERE user_id = ?", (int(user_id),))
+            conn.execute(f"DELETE FROM push_schedules WHERE user_id = ? AND source IN ({marks})", (int(user_id), *scope))
             for label, body, cat, hhmm, days_json, tz_off, en, skey, on_date in prepared:
                 conn.execute(
-                    """INSERT INTO push_schedules (user_id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, created_at, sched_key, on_date)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (int(user_id), label, body, cat, hhmm, days_json, tz_off, en, prev.get((skey, on_date), ""), ts, skey, on_date),
+                    """INSERT INTO push_schedules (user_id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, created_at, sched_key, on_date, source, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (int(user_id), label, body, cat, hhmm, days_json, tz_off, en, prev.get((skey, on_date), ""), ts, skey, on_date, src, ts),
                 )
             conn.execute("COMMIT")
         except Exception:
@@ -1228,25 +1271,43 @@ class SyncStore:
             aud = "all"
         if aud == "user" and target_user_id is None:
             raise ValueError("target_user_id is required when audience is 'user'.")
-        if replace_existing_for_user and aud == "user" and target_user_id is not None:
-            conn.execute(
-                "DELETE FROM admin_notifications WHERE category = ? AND audience = 'user' AND target_user_id = ?",
-                (cat, int(target_user_id)),
-            )
         ts = now_iso()
         exp = ""
         if expires_hours and int(expires_hours) > 0:
             exp = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=min(8760, int(expires_hours)))).isoformat(timespec="seconds")
-        cur = conn.execute(
-            """INSERT INTO admin_notifications (severity, category, title, message, audience, target_user_id, created_by, created_at, expires_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (sev, cat, t, msg, aud, int(target_user_id) if target_user_id is not None else None, created_by, ts, exp),
-        )
+        reuse_id = 0
+        if replace_existing_for_user and aud == "user" and target_user_id is not None:
+            # Update the existing row in place instead of delete + insert: the notification keeps ONE id, so every
+            # device's read/dismiss state stays attached to it. A changed notice is unread again for the user.
+            same = conn.execute(
+                "SELECT id FROM admin_notifications WHERE category = ? AND audience = 'user' AND target_user_id = ? ORDER BY id DESC",
+                (cat, int(target_user_id)),
+            ).fetchall()
+            if same:
+                reuse_id = int(same[0]["id"])
+                for extra in same[1:]:
+                    conn.execute("DELETE FROM admin_notifications WHERE id = ?", (int(extra["id"]),))
+                conn.execute(
+                    """UPDATE admin_notifications SET severity = ?, title = ?, message = ?, created_by = ?, created_at = ?, expires_at = ?
+                       WHERE id = ?""",
+                    (sev, t, msg, created_by, ts, exp, reuse_id),
+                )
+                conn.execute("DELETE FROM notification_states WHERE notification_id = ?", (reuse_id,))
+        if reuse_id:
+            new_id = reuse_id
+        else:
+            cur = conn.execute(
+                """INSERT INTO admin_notifications (severity, category, title, message, audience, target_user_id, created_by, created_at, expires_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (sev, cat, t, msg, aud, int(target_user_id) if target_user_id is not None else None, created_by, ts, exp),
+            )
+            new_id = int(cur.lastrowid)
         # Keep table bounded so spam can never bloat SQLite
         conn.execute(
             "DELETE FROM admin_notifications WHERE id NOT IN (SELECT id FROM admin_notifications ORDER BY id DESC LIMIT 200)"
         )
-        row = conn.execute("SELECT * FROM admin_notifications WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+        conn.execute("DELETE FROM notification_states WHERE notification_id NOT IN (SELECT id FROM admin_notifications)")
+        row = conn.execute("SELECT * FROM admin_notifications WHERE id = ?", (new_id,)).fetchone()
         created = dict(row) if row else {}
         if not skip_push:
             cb = getattr(self, "on_notification_created", None)
@@ -1267,40 +1328,90 @@ class SyncStore:
         )
         return int(rc.rowcount or 0)
 
-    def list_notifications_for_user(self, conn: sqlite3.Connection, user_id: int, role: str, limit: int = 30) -> list[dict[str, Any]]:
+    def _visible_notifications(self, conn: sqlite3.Connection, user_id: int, role: str, limit: int = 100) -> list[dict[str, Any]]:
+        """Every non-expired notification this user may see, newest first, with their own read/dismissed state."""
         now_s = now_iso()
-        is_adm = (role == "admin")
-        fetch_lim = max(1, min(100, int(limit)))
-        if is_adm:
-            rows = conn.execute(
-                """SELECT id, severity, category, title, message, audience, created_at, expires_at
-                   FROM admin_notifications
-                   WHERE (expires_at = '' OR expires_at > ?)
-                     AND (audience IN ('all', 'admins') OR (audience = 'user' AND target_user_id = ?))
-                   ORDER BY id DESC LIMIT ?""",
-                (now_s, int(user_id), fetch_lim),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """SELECT id, severity, category, title, message, audience, created_at, expires_at
-                   FROM admin_notifications
-                   WHERE (expires_at = '' OR expires_at > ?)
-                     AND (audience = 'all' OR (audience = 'user' AND target_user_id = ?))
-                   ORDER BY id DESC LIMIT ?""",
-                (now_s, int(user_id), fetch_lim),
-            ).fetchall()
+        aud_sql = "audience IN ('all', 'admins')" if role == "admin" else "audience = 'all'"
+        rows = conn.execute(
+            f"""SELECT n.id, n.severity, n.category, n.title, n.message, n.audience, n.created_at, n.expires_at,
+                       COALESCE(st.read_at, '') AS read_at, COALESCE(st.dismissed_at, '') AS dismissed_at
+                FROM admin_notifications n
+                LEFT JOIN notification_states st ON st.notification_id = n.id AND st.user_id = ?
+                WHERE (n.expires_at = '' OR n.expires_at > ?)
+                  AND ({aud_sql.replace('audience', 'n.audience')} OR (n.audience = 'user' AND n.target_user_id = ?))
+                ORDER BY n.created_at DESC, n.id DESC LIMIT ?""",
+            (int(user_id), now_s, int(user_id), max(1, min(200, int(limit)))),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    @staticmethod
+    def _notif_key(d: dict[str, Any]) -> tuple[str, str, str]:
+        return (str(d.get("category") or ""), str(d.get("title") or ""), str(d.get("message") or ""))
+
+    def list_notifications_for_user(self, conn: sqlite3.Connection, user_id: int, role: str, limit: int = 30) -> list[dict[str, Any]]:
+        """Notifications the user has not dismissed, de-duplicated, each with ``read`` (this user's own state)."""
         out: list[dict[str, Any]] = []
         seen_keys: set[tuple[str, str, str]] = set()
-        for r in rows:
-            d = dict(r)
-            cat = str(d.get("category") or "")
-            key = (cat, str(d.get("title") or ""), str(d.get("message") or ""))
-            # Collapse duplicate easter_egg (and identical repeated) alerts so a burst can never spam the client backlog
+        for d in self._visible_notifications(conn, user_id, role):
+            if d.get("dismissed_at"):
+                continue
+            key = self._notif_key(d)
+            # Collapse identical repeated alerts so a burst can never spam the client backlog
             if key in seen_keys:
                 continue
             seen_keys.add(key)
+            d["read"] = bool(d.get("read_at"))
             out.append(d)
-        return out
+        return out[: max(1, min(100, int(limit)))]
+
+    def count_unread_notifications(self, conn: sqlite3.Connection, user_id: int, role: str) -> int:
+        return sum(1 for d in self.list_notifications_for_user(conn, user_id, role, limit=100) if not d.get("read"))
+
+    def mark_notifications(
+        self, conn: sqlite3.Connection, user_id: int, role: str, action: str, ids: list[Any] | None = None, all_: bool = False
+    ) -> int:
+        """Mark notifications read or dismissed for ONE user. ``ids`` also covers identical duplicates of those ids.
+
+        Returns how many notifications were changed. Never touches other users' state or the notification itself.
+        """
+        if action not in ("read", "dismiss"):
+            raise ValueError("action must be 'read' or 'dismiss'")
+        visible = self._visible_notifications(conn, user_id, role)
+        if all_:
+            targets = visible
+        else:
+            want: set[int] = set()
+            for x in ids or []:
+                try:
+                    want.add(int(x))
+                except (TypeError, ValueError):
+                    continue
+            keys = {self._notif_key(d) for d in visible if int(d["id"]) in want}
+            targets = [d for d in visible if int(d["id"]) in want or self._notif_key(d) in keys]
+        ts = now_iso()
+        n = 0
+        for d in targets:
+            nid = int(d["id"])
+            if action == "read":
+                if d.get("read_at") or d.get("dismissed_at"):
+                    continue
+                conn.execute(
+                    """INSERT INTO notification_states (user_id, notification_id, read_at) VALUES (?, ?, ?)
+                       ON CONFLICT(user_id, notification_id) DO UPDATE SET read_at = excluded.read_at WHERE read_at = ''""",
+                    (int(user_id), nid, ts),
+                )
+            else:
+                if d.get("dismissed_at"):
+                    continue
+                conn.execute(
+                    """INSERT INTO notification_states (user_id, notification_id, read_at, dismissed_at) VALUES (?, ?, ?, ?)
+                       ON CONFLICT(user_id, notification_id) DO UPDATE SET
+                           dismissed_at = excluded.dismissed_at,
+                           read_at = CASE WHEN read_at = '' THEN excluded.read_at ELSE read_at END""",
+                    (int(user_id), nid, ts, ts),
+                )
+            n += 1
+        return n
 
     def list_all_notifications_admin(self, conn: sqlite3.Connection, limit: int = 50) -> list[dict[str, Any]]:
         rows = conn.execute(
@@ -2721,6 +2832,7 @@ class SyncStore:
                 "link_blobs": int(conn.execute("DELETE FROM link_shared_blobs WHERE sender_user_id = ?", (uid,)).rowcount or 0),
                 "links": int(conn.execute("DELETE FROM account_links WHERE requester_user_id = ? OR target_user_id = ?", (uid, uid)).rowcount or 0),
                 "notifications": int(conn.execute("DELETE FROM admin_notifications WHERE target_user_id = ?", (uid,)).rowcount or 0),
+                "notification_states": int(conn.execute("DELETE FROM notification_states WHERE user_id = ?", (uid,)).rowcount or 0),
                 "backup_codes": int(conn.execute("DELETE FROM backup_codes WHERE user_id = ?", (uid,)).rowcount or 0),
                 "email_otps": int(conn.execute("DELETE FROM email_otp_codes WHERE user_id = ?", (uid,)).rowcount or 0),
                 "pending_auth": int(conn.execute("DELETE FROM pending_auth_tokens WHERE user_id = ?", (uid,)).rowcount or 0),

@@ -26,6 +26,8 @@ _LAST_SENT_COUNT = 0
 _LAST_FAILED_COUNT = 0
 _LAST_PUSH_ERROR = ""
 
+SOURCE_STALE_DAYS = 30
+
 _CATEGORY_TAB_MAP = {
     "checkin": "checkin",
     "meds": "meds",
@@ -93,12 +95,30 @@ def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
             stale_cut = (now_utc.date() - dt.timedelta(days=3)).isoformat()
             conn.execute("DELETE FROM push_schedules WHERE on_date <> '' AND on_date < ?", (stale_cut,))
 
+            # A source (phone/desktop) that has not re-uploaded for a month is treated as gone: its recurring pings
+            # would otherwise keep announcing things that changed long ago. Legacy rows (no timestamp) stay as before.
+            fresh_cut = (now_utc - dt.timedelta(days=SOURCE_STALE_DAYS)).isoformat(timespec="seconds")
             rows = conn.execute(
                 """SELECT ps.*
                    FROM push_schedules ps
                    JOIN users u ON u.id = ps.user_id
-                   WHERE ps.enabled = 1 AND u.status = 'approved'"""
+                   WHERE ps.enabled = 1 AND u.status = 'approved'
+                     AND (COALESCE(ps.updated_at, '') = '' OR ps.updated_at >= ?)""",
+                (fresh_cut,),
             ).fetchall()
+
+            # The same ping can exist in both a phone list and a desktop list. It is ONE ping: remember which
+            # (user, category, time, text, date, zone) groups already went out today and never send a group twice.
+            def _gkey(rw: Any) -> tuple[Any, ...]:
+                return (int(rw["user_id"]), str(rw["category"] or ""), str(rw["hhmm"] or ""), str(rw["label"] or ""),
+                        str(rw["on_date"] or ""), int(rw["tz_offset_min"] or 0))
+
+            sent_groups: set[tuple[Any, ...]] = set()
+            for rw in rows:
+                tz_m = int(rw["tz_offset_min"] or 0)
+                ld = (now_utc - dt.timedelta(minutes=tz_m)).date().isoformat()
+                if str(rw["last_sent_local_date"] or "") == ld:
+                    sent_groups.add(_gkey(rw))
             for r in rows:
                 if global_sent_today >= max_global:
                     break
@@ -149,6 +169,14 @@ def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
                     "tag": f"ll-sched-{cat}",
                     "renotify": True,
                 }
+                gk = _gkey(r)
+                if gk in sent_groups:
+                    # Same ping already delivered today from another list: just remember it here, send nothing.
+                    conn.execute(
+                        "UPDATE push_schedules SET last_sent_local_date = ? WHERE id = ? AND COALESCE(last_sent_local_date, '') <> ?",
+                        (local_date, int(row["id"]), local_date),
+                    )
+                    continue
                 # Claim today's slot BEFORE sending: a re-upload of the schedule list (or a second tick) that lands
                 # mid-send must never see this ping as unsent. If the row vanished or was already claimed, skip.
                 claimed = conn.execute(
@@ -171,6 +199,8 @@ def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
                         "UPDATE push_schedules SET last_sent_local_date = '' WHERE id = ? AND last_sent_local_date = ?",
                         (int(row["id"]), local_date),
                     )
+                if not (sent_n == 0 and fail_n > 0):
+                    sent_groups.add(gk)
                 if sent_n > 0:
                     sent_total += sent_n
                     global_sent_today += sent_n

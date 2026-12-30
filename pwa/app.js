@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.1.0";
+  const PWA_VERSION = "13.1.1";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -1706,6 +1706,7 @@
     await Store.clearAuth().catch(() => {});
     state.auth = null;
     state.snapshot = null;
+    resetPushStateOnSignOut();
     state.authErr = "This device session was revoked or expired. Please sign in again.";
     state.screen = "auth";
     render();
@@ -6995,11 +6996,114 @@
       try { localStorage.setItem("ll_m_cleared_srv_keys", JSON.stringify(keys)); } catch {}
     }
   }
+  // ---- Server-held read / dismissed state -------------------------------------------------------------------------
+  // New servers keep read/dismissed per account (`state_sync`), so clearing browser storage, reinstalling or using a
+  // second device no longer makes old alerts "new" again. Every change is queued in a small outbox and flushed, so
+  // marking something read while offline still reaches the server later. Old servers just keep using localStorage.
+  function _readSrvOutbox() {
+    try { const a = JSON.parse(localStorage.getItem("ll_m_srv_outbox") || "[]"); return Array.isArray(a) ? a : []; } catch { return []; }
+  }
+  function _writeSrvOutbox(a) {
+    try { localStorage.setItem("ll_m_srv_outbox", JSON.stringify((a || []).slice(-50))); } catch {}
+  }
+  async function flushSrvStateOutbox() {
+    if (state._srvFlushing || !navigator.onLine || !state.auth || !state.auth.token) return;
+    let q = _readSrvOutbox();
+    if (!q.length) return;
+    state._srvFlushing = true;
+    try {
+      while (q.length) {
+        const op = q[0];
+        try {
+          await api(`/sync/v1/notifications/${op.action === "dismiss" ? "dismiss" : "read"}`, { method: "POST", body: JSON.stringify({ ids: op.ids }) });
+        } catch (err) {
+          const st = err && err.status;
+          if (!(st === 400 || st === 404 || st === 405)) break; // network/server trouble: keep it for the next flush
+        }
+        q = q.slice(1);
+        _writeSrvOutbox(q);
+      }
+    } finally { state._srvFlushing = false; }
+  }
+  function _srvIdsOf(notifs) {
+    return (Array.isArray(notifs) ? notifs : []).map((n) => n && n.id).filter((x) => x !== undefined && x !== null && x !== "");
+  }
+  function srvMarkRead(notifs) {
+    const ids = _srvIdsOf(notifs);
+    if (!ids.length) return;
+    (state.srvNotifications || []).forEach((n) => { if (ids.includes(n.id)) n.read = true; });
+    if (state.srvStateSync === false) { updateAppBadge(); return; } // a server we know has no state API
+    _writeSrvOutbox(_readSrvOutbox().concat([{ action: "read", ids }]));
+    flushSrvStateOutbox().catch(() => {});
+    updateAppBadge();
+  }
+  function srvDismiss(notifs) {
+    const ids = _srvIdsOf(notifs);
+    if (!ids.length) return;
+    const keys = new Set((notifs || []).filter(Boolean).map(srvNotifDedupKey));
+    state.srvNotifications = (state.srvNotifications || []).filter((n) => !keys.has(srvNotifDedupKey(n)));
+    if (state.srvStateSync === false) { updateAppBadge(); return; }
+    _writeSrvOutbox(_readSrvOutbox().concat([{ action: "dismiss", ids }]));
+    flushSrvStateOutbox().catch(() => {});
+    updateAppBadge();
+  }
+  function updateAppBadge() {
+    try {
+      const want = readPref("notif_app_badge", "0") === "1";
+      if (!want) {
+        if (state._badgeOn && navigator.clearAppBadge) { navigator.clearAppBadge().catch(() => {}); state._badgeOn = false; }
+        return;
+      }
+      if (!navigator.setAppBadge) return;
+      const n = getUnreadNotifCount();
+      if (n > 0) { navigator.setAppBadge(n).catch(() => {}); state._badgeOn = true; }
+      else if (navigator.clearAppBadge) { navigator.clearAppBadge().catch(() => {}); state._badgeOn = false; }
+    } catch {}
+  }
+  // The "I already popped this on this device" memory used to be one localStorage key per alert, forever.
+  function readSrvAlerted() {
+    try { const o = JSON.parse(localStorage.getItem("ll_m_srv_alerted_v2") || "{}"); return (o && typeof o === "object" && !Array.isArray(o)) ? o : {}; } catch { return {}; }
+  }
+  function srvAlertKey(n) { return `${n.id}|${String(n.message || "").slice(0, 80)}`; }
+  function markSrvAlerted(n) {
+    const o = readSrvAlerted();
+    o[srvAlertKey(n)] = Date.now();
+    const keep = Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 100);
+    try { localStorage.setItem("ll_m_srv_alerted_v2", JSON.stringify(Object.fromEntries(keep))); } catch {}
+  }
+  // Housekeeping, once per day: per-slot reminder marks, old snooze flags, legacy per-alert keys and unbounded
+  // seen/cleared maps. A full localStorage made setItem throw, which silently dropped reminders and seen-state.
+  function pruneNotifLocalState() {
+    try {
+      const td = todayISO();
+      if (localStorage.getItem("ll_m_nf_pruned") === td) return;
+      const cut = new Date(); cut.setDate(cut.getDate() - 2);
+      const cutIso = `${cut.getFullYear()}-${String(cut.getMonth() + 1).padStart(2, "0")}-${String(cut.getDate()).padStart(2, "0")}`;
+      const drop = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || "";
+        const m = /^ll_m_nf_(?:snz_)?(\d{4}-\d{2}-\d{2})_/.exec(k);
+        if (m && m[1] < cutIso) drop.push(k);
+        else if (k.startsWith("ll_m_srv_alerted_") && k !== "ll_m_srv_alerted_v2") drop.push(k);
+      }
+      drop.forEach((k) => { try { localStorage.removeItem(k); } catch {} });
+      ["ll_m_seen_srv_keys", "ll_m_cleared_srv_keys"].forEach((k) => {
+        try {
+          const o = JSON.parse(localStorage.getItem(k) || "{}");
+          const ent = Object.entries(o || {});
+          if (ent.length > 200) localStorage.setItem(k, JSON.stringify(Object.fromEntries(ent.sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 200))));
+        } catch {}
+      });
+      localStorage.setItem("ll_m_nf_pruned", td);
+    } catch {}
+  }
+
   function dismissSrvNotif(notif) {
     if (!notif) return;
     const key = srvNotifDedupKey(notif);
     const matching = (state.srvNotifications || []).filter((n) => n && srvNotifDedupKey(n) === key);
     markSrvNotifsSeenBatch(matching.length ? matching : [notif]);
+    srvMarkRead(matching.length ? matching : [notif]);
     if (state.srvNotifBanner && srvNotifDedupKey(state.srvNotifBanner) === key) state.srvNotifBanner = null;
     if (String(notif.category || "") === "easter_egg" && state.auth && state.auth.token && navigator.onLine) {
       api("/sync/v1/notifications/clear-easter-egg", { method: "POST", body: "{}" }).catch(() => {});
@@ -7009,24 +7113,28 @@
   async function pollServerNotifications(forceShow = false) {
     if (!state.auth || !state.auth.token || !navigator.onLine) return [];
     try {
+      await flushSrvStateOutbox().catch(() => {}); // our own pending read/dismiss first, so the server list reflects it
       const res = await api("/sync/v1/notifications");
       const rawList = Array.isArray(res && res.notifications) ? res.notifications : [];
+      const sync = Boolean(res && res.state_sync === true);
+      state.srvStateSync = sync;
       const clearedKeys = readClearedSrvKeys();
-      const list = dedupeSrvNotifications(rawList).filter((n) => !isSrvNotifCleared(n, clearedKeys));
+      // With server state the list already excludes what this account dismissed; local "cleared" memory is only for old servers.
+      const list = dedupeSrvNotifications(rawList).filter((n) => sync || !isSrvNotifCleared(n, clearedKeys));
       state.srvNotifications = list;
       const delivery = readPref("notif_delivery", "both");
       const minRank = notifSevRank(readPref("notif_min_sev", "info"));
       const allowAdmin = readPref("notif_admin", "1") === "1";
       const allowSec = readPref("notif_security", "1") === "1";
-      const seenIds = readSeenSrvNotifs();
-      const seenKeys = readSeenSrvKeys();
+      const seenIds = sync ? [] : readSeenSrvNotifs();
+      const seenKeys = sync ? {} : readSeenSrvKeys();
       const eligible = list.filter((n) => {
         const isSec = n.severity === "security" || n.category === "security";
         if (isSec && !allowSec) return false;
         if (!isSec && !allowAdmin) return false;
         return notifSevRank(n.severity) >= minRank;
       });
-      const unseen = eligible.filter((n) => !isSrvNotifSeen(n, seenIds, seenKeys));
+      const unseen = eligible.filter((n) => (sync ? !n.read : !isSrvNotifSeen(n, seenIds, seenKeys)));
       if (unseen.length && (delivery === "both" || delivery === "banner" || forceShow)) {
         state.srvNotifBanner = unseen[0];
         if (state.screen === "app") render();
@@ -7038,14 +7146,14 @@
       // Notification Center, so they are never copied into the phone inbox either (that double-counted the badge).
       if (unseen.length && (delivery === "both" || delivery === "push") && !webPushActiveHere()) {
         const newest = unseen[0];
-        const alertedKey = "ll_m_srv_alerted_" + srvNotifDedupKey(newest) + "_" + newest.id;
         try {
-          if (!localStorage.getItem(alertedKey)) {
-            localStorage.setItem(alertedKey, "1");
+          if (!readSrvAlerted()[srvAlertKey(newest)]) {
+            markSrvAlerted(newest);
             await sendMobileNotification(newest.title || "LifeLedger Alert", newest.message || "", { severity: newest.severity, category: newest.category, skipInbox: true });
           }
         } catch {}
       }
+      updateAppBadge();
       return list;
     } catch {
       return state.srvNotifications || [];
@@ -7193,8 +7301,10 @@
     const seenSrv = readSeenSrvNotifs();
     const seenKeys = readSeenSrvKeys();
     const clearedKeys = readClearedSrvKeys();
-    const srvUnread = dedupeSrvNotifications(state.srvNotifications || [])
-      .filter((n) => !isSrvNotifCleared(n, clearedKeys) && !isSrvNotifSeen(n, seenSrv, seenKeys)).length;
+    const srvUnread = state.srvStateSync === true
+      ? dedupeSrvNotifications(state.srvNotifications || []).filter((n) => !n.read).length
+      : dedupeSrvNotifications(state.srvNotifications || [])
+        .filter((n) => !isSrvNotifCleared(n, clearedKeys) && !isSrvNotifSeen(n, seenSrv, seenKeys)).length;
     return localUnread + srvUnread;
   }
   function isNotifSnoozed(slot) {
@@ -7263,6 +7373,7 @@
     document.getElementById("btn-nc-read-all").onclick = () => {
       saveNotifInbox(readNotifInbox().map((x) => ({ ...x, read: true })));
       markSrvNotifsSeenBatch(state.srvNotifications || []);
+      srvMarkRead(state.srvNotifications || []);
       if ((state.srvNotifications || []).some((n) => n && n.category === "easter_egg") && state.auth && state.auth.token && navigator.onLine) {
         api("/sync/v1/notifications/clear-easter-egg", { method: "POST", body: "{}" }).catch(() => {});
       }
@@ -7275,6 +7386,7 @@
     if (clearBtn) clearBtn.onclick = () => {
       saveNotifInbox([]);
       markSrvNotifsClearedBatch(state.srvNotifications || []);
+      srvDismiss(state.srvNotifications || []);
       if (state.auth && state.auth.token && navigator.onLine) {
         api("/sync/v1/notifications/clear-easter-egg", { method: "POST", body: "{}" }).catch(() => {});
       }
@@ -7289,6 +7401,7 @@
       const hit = (state.srvNotifications || []).find((n) => String(n.id) === targetId);
       if (hit) {
         markSrvNotifsClearedBatch([hit]);
+        srvDismiss([hit]);
         if (String(hit.category || "") === "easter_egg" && state.auth && state.auth.token && navigator.onLine) {
           api("/sync/v1/notifications/clear-easter-egg", { method: "POST", body: "{}" }).catch(() => {});
         }
@@ -7351,17 +7464,22 @@
   async function fetchWebPushStatus({ autoSync = false } = {}) {
     if (!navigator.onLine) return state.webPushStatus;
     try {
-      const st = await api("/sync/v1/push/status");
-      state.webPushStatus = st;
+      // This device's own subscription first, so the server can answer for THIS device (a second phone being
+      // subscribed must not make this one look subscribed, and a re-login must re-bind the endpoint).
       let localSub = null;
       const reg = await _getActiveSwReg();
       if (reg && reg.pushManager && typeof reg.pushManager.getSubscription === "function") {
         try { localSub = await reg.pushManager.getSubscription(); } catch {}
       }
-      setWebPushSubscribed(Boolean(localSub && st.subscribed));
+      const epQ = localSub && localSub.endpoint ? `?endpoint=${encodeURIComponent(localSub.endpoint)}` : "";
+      const st = await api("/sync/v1/push/status" + epQ);
+      state.webPushStatus = st;
+      // Older servers only know "this account has some device": keep the previous behaviour for them.
+      const thisDevice = typeof st.this_device_subscribed === "boolean" ? st.this_device_subscribed : Boolean(st.subscribed);
+      setWebPushSubscribed(Boolean(localSub && thisDevice));
       if (autoSync && st.ready && state.auth && state.auth.token && ("Notification" in window) && Notification.permission === "granted" && readPref("notif_enabled", "1") === "1") {
         if (localSub) {
-          if (!st.subscribed) {
+          if (!thisDevice) {
             try {
               await api("/sync/v1/push/subscribe", { method: "POST", body: JSON.stringify({ subscription: localSub.toJSON ? localSub.toJSON() : localSub }) });
               setWebPushSubscribed(true);
@@ -7474,6 +7592,21 @@
   function setWebPushSubscribed(v) {
     state.webPushSubscribed = Boolean(v);
     try { localStorage.setItem("ll_m_wp_sub", v ? "1" : "0"); } catch {}
+  }
+  // Signed out / session revoked: the server stops pushing to this device, so forget "the server covers me" and the
+  // account-specific notification caches (they belong to the account that just left).
+  function resetPushStateOnSignOut() {
+    setWebPushSubscribed(false);
+    setPushCoveredCats([]);
+    state.webPushStatus = null;
+    state.srvNotifications = [];
+    state.srvNotifBanner = null;
+    state.srvStateSync = undefined;
+    state._wpHealAt = 0;
+    try {
+      ["ll_m_push_sched_sig", "ll_m_srv_outbox", "ll_m_seen_srv_notifs", "ll_m_seen_srv_keys", "ll_m_cleared_srv_keys", "ll_m_srv_alerted_v2"].forEach((k) => localStorage.removeItem(k));
+    } catch {}
+    try { if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {}); } catch {}
   }
   function webPushActiveHere() {
     // Before the first status fetch of a session, fall back to the last known answer so a cold start never double-alerts.
@@ -7689,11 +7822,12 @@
     try {
       const res = await api("/sync/v1/push/schedules", {
         method: "PUT",
-        body: JSON.stringify({ schedules }),
+        body: JSON.stringify({ source: "phone", schedules }),
       });
       try { localStorage.setItem("ll_m_push_sched_sig", JSON.stringify({ sig, ts: Date.now() })); } catch {}
       setPushCoveredCats(schedules.map((x) => x.category));
-      state.lastPushScheduleCount = (res.schedules || []).length;
+      // The server also holds the desktop's list; "synced N" is this phone's own share (older servers have no source).
+      state.lastPushScheduleCount = (res.schedules || []).filter((x) => !x.source || x.source === "phone").length;
       if (!silent) {
         toast(`Synced ${state.lastPushScheduleCount}/${lim} locked-screen ping(s) to server ✓`);
         render();
@@ -7706,7 +7840,7 @@
   async function clearMobilePushSchedulesFromServer() {
     if (!state.auth || !state.auth.token) return;
     try {
-      await api("/sync/v1/push/schedules", { method: "DELETE" });
+      await api("/sync/v1/push/schedules?source=phone", { method: "DELETE" });
       setPushCoveredCats([]);
       try { localStorage.removeItem("ll_m_push_sched_sig"); } catch {}
       toast("Cleared unencrypted push schedule from server ✓");
@@ -20992,6 +21126,7 @@
               </select>
             </div>
           </div>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="notif_app_badge" ${readPref("notif_app_badge", "0") === "1" ? "checked" : ""} /><span>Show unread count on the app icon (where your phone supports it)</span></label>
           <label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-pref-tog="notif_digest_mode" ${readPref("notif_digest_mode", "0") === "1" ? "checked" : ""} /><span>Daily Digest Mode (bundle non-urgent alerts into 1 summary)</span></label>
           <div class="m-field"><label>Alert Categories</label>
             <div class="m-check-grid">
@@ -29609,6 +29744,7 @@
         requireBioScope("security", "Forget Device", async () => {
           if (!confirm("Sign out and wipe local keys & cached snapshots from this iPhone?")) return;
           try { await api("/sync/v1/auth/logout", { method: "POST", body: "{}" }); } catch {}
+          resetPushStateOnSignOut();
           Crypto.lock(); lockMailSession(); clearLocalMailCache(); await Store.wipeAll(); state.auth = null; state.snapshot = null; state.dirty = false; state.localRev = 0; state.screen = "auth"; render();
         });
         return;
@@ -30315,6 +30451,7 @@
       const on = Boolean(cb.checked);
       savePref(k, on ? "1" : "0");
       applyAppearancePrefs();
+      if (k === "notif_app_badge") updateAppBadge();
       if (k === "hide_update_popup" && on) toast("Risk: you may miss security updates until re-enabled.", true);
       else if (k === "auto_push_edits" && !on) toast("Risk: edits stay only on this phone until manual sync.", true);
       else if (k === "notif_quiet_bypass_crit" && !on) toast("Risk: security alerts silenced during quiet hours.", true);
@@ -30581,6 +30718,7 @@
     if (tr) tr.onclick = () => { state.unlockMode = "recover"; state.unlockErr = ""; render(); };
     document.getElementById("m-unlock-signout").onclick = async () => {
       try { await api("/sync/v1/auth/logout", { method: "POST", body: "{}" }); } catch {}
+      resetPushStateOnSignOut();
       Crypto.lock(); await Store.wipeAll(); state.auth = null; state.snapshot = null; state.screen = "auth"; render();
     };
     document.getElementById("m-unlock-form").onsubmit = async (e) => {
@@ -31797,6 +31935,11 @@
           await fetchHealth();
           if (navigator.onLine && state.auth && state.auth.token) {
             pollServerNotifications().catch(() => {});
+            // Re-bind this device's push subscription after a sign-in / session change (cheap; at most every 15 min).
+            if (Date.now() - Number(state._wpHealAt || 0) > 15 * 60000) {
+              state._wpHealAt = Date.now();
+              fetchWebPushStatus({ autoSync: true }).then(() => syncMobilePushSchedulesToServer({ silent: true })).catch(() => {});
+            }
           }
           if (state.connState !== prev) safeBgRender();
         }
@@ -31828,6 +31971,12 @@
           } catch {}
           state.screen = "app"; render();
           _applyMobilePhonePingsDefaultOn();
+          pruneNotifLocalState();
+          try {
+            // Opened by tapping a push for server alert #N: mark exactly that one read (queued until the server answers).
+            const nm = String(window.location.hash || "").match(/[#&]nid=(\d+)/);
+            if (nm) srvMarkRead([{ id: Number(nm[1]) }]);
+          } catch {}
           setTimeout(() => maybeShowMobileFreshStartPopup(), 350);
           setTimeout(() => checkScheduledMobileReminders(), 1200);
           if (navigator.onLine) {
@@ -31870,6 +32019,7 @@
   if (navigator.serviceWorker && typeof navigator.serviceWorker.addEventListener === "function") {
     navigator.serviceWorker.addEventListener("message", (ev) => {
       const msg = ev && ev.data;
+      if (msg && msg.type === "ll-open-tab" && msg.nid) srvMarkRead([{ id: Number(msg.nid) }]);
       if (msg && msg.type === "ll-open-tab" && msg.tab && !isTabDisabled(msg.tab)) {
         state.tab = String(msg.tab);
         state.moreSub = "";
@@ -31946,7 +32096,7 @@
     } catch {}
   }
 
-  // ---- v11.1.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.1.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

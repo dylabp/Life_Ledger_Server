@@ -555,6 +555,7 @@ def make_handler(
             summary["title"] = f"LifeLedger: {n_more} more alert{'s' if n_more != 1 else ''}"
             summary["body"] = "Open LifeLedger and check the Notification Center."
             summary["renotify"] = False
+            summary.pop("nid", None)  # a summary stands for several alerts, so it marks none of them
             webpush_mod.dispatch_push_async(store, aud_k, summary, user_id=uid_k)
 
     def _on_notif_created(created: dict[str, Any]) -> None:
@@ -570,6 +571,7 @@ def make_handler(
             "url": "/m/",
             "tag": "ll-sec" if sev in ("security", "critical") else ("ll-bug" if cat == "bug_report" else f"ll-{cat}"),
             "renotify": True,
+            "nid": created.get("id"),
         }
         # easter_egg and social kudos already have their own throttles at the call site.
         if cat not in ("easter_egg", "social_kudos"):
@@ -2110,7 +2112,12 @@ def make_handler(
                     sess = self._require_user(conn)
                     if not sess:
                         return
-                    self._send_json({"notifications": store.list_notifications_for_user(conn, sess["user_id"], sess["role"])})
+                    notes = store.list_notifications_for_user(conn, sess["user_id"], sess["role"])
+                    self._send_json({
+                        "notifications": notes,
+                        "unread_count": sum(1 for n in notes if not n.get("read")),
+                        "state_sync": True,
+                    })
                     return
 
                 if path == "/sync/v1/push/status":
@@ -2120,7 +2127,7 @@ def make_handler(
                         raw_tok = auth_hdr[7:].strip()
                         if raw_tok:
                             trow = conn.execute(
-                                """SELECT s.user_id, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+                                """SELECT s.id AS session_id, s.user_id, u.role FROM sessions s JOIN users u ON u.id = s.user_id
                                    WHERE s.token_hash = ? AND s.revoked_at = '' AND s.expires_at >= ? AND u.status = 'approved'""",
                                 (hash_token(raw_tok), now_iso()),
                             ).fetchone()
@@ -2131,6 +2138,11 @@ def make_handler(
                     st["scheduler_enabled"] = bool(lims.get("push_scheduler_enabled", True))
                     st["limits"] = lims
                     st["subscribed"] = bool(st.get("user_subscription_count", 0) > 0) if sess else False
+                    # Per-DEVICE answer: is the endpoint the caller asks about registered for this account and bound to
+                    # this sign-in? (`subscribed` only says the account has some device.) Absent when no endpoint sent.
+                    ep_q = str((parse_qs(urlparse(self.path).query).get("endpoint") or [""])[0]).strip()
+                    if ep_q:
+                        st["this_device_subscribed"] = bool(sess) and webpush_mod.is_endpoint_bound_to_session(conn, sess["user_id"], ep_q, sess.get("session_id"))
                     # Capability flag: this server understands per-schedule `key` + one-off `on_date` pings.
                     st["dated_schedules"] = True
                     self._send_json(st)
@@ -2787,6 +2799,8 @@ def make_handler(
                     if not sess:
                         return
                     conn.execute("UPDATE sessions SET revoked_at = ? WHERE id = ? AND user_id = ?", (now_iso(), sess["session_id"], sess["user_id"]))
+                    # A signed-out device must stop receiving this account's lock-screen pings (they can name meds).
+                    webpush_mod.delete_subscriptions_for_session(conn, sess["session_id"])
                     store.log_event(conn, "logout", sess["user_id"], sess["user_id"], sess["device_name"])
                     self._send_json({"ok": True})
                     return
@@ -3763,13 +3777,15 @@ def make_handler(
                     sub = body.get("subscription") if isinstance(body.get("subscription"), dict) else body
                     ua = str(self.headers.get("User-Agent") or body.get("user_agent") or "")
                     try:
-                        saved = webpush_mod.save_subscription(conn, sess["user_id"], sub, ua)
+                        saved = webpush_mod.save_subscription(conn, sess["user_id"], sub, ua, session_id=sess.get("session_id"))
                     except (ValueError, TypeError) as exc:
                         self._send_error(str(exc), 400)
                         return
                     store.log_event(conn, "push_subscribed", sess["user_id"], sess["user_id"], f"subs={webpush_mod.count_subscriptions(conn, sess['user_id'])}")
                     st = webpush_mod.get_status(conn, store.data_dir, user_id=sess["user_id"])
                     st["subscribed"] = bool(st.get("user_subscription_count", 0) > 0)
+                    st["this_device_subscribed"] = True
+                    st["dated_schedules"] = True
                     self._send_json({"ok": True, "subscription_id": saved.get("id"), "status": st})
                     return
 
@@ -3942,6 +3958,20 @@ def make_handler(
                         "push_subscriptions": sub_cnt,
                         "push_throttled": not send_push,
                     })
+                    return
+
+                if path in ("/sync/v1/notifications/read", "/sync/v1/notifications/dismiss"):
+                    sess = self._require_user(conn)
+                    if not sess:
+                        return
+                    ids_in = body.get("ids") if isinstance(body.get("ids"), list) else []
+                    all_in = body.get("all") in (True, 1, "1", "true")
+                    if not ids_in and not all_in:
+                        self._send_error("Send {\"ids\": [...]} or {\"all\": true}.", 400)
+                        return
+                    action_n = "read" if path.endswith("/read") else "dismiss"
+                    changed = store.mark_notifications(conn, sess["user_id"], sess["role"], action_n, ids=ids_in[:200], all_=all_in)
+                    self._send_json({"ok": True, "changed": changed, "unread_count": store.count_unread_notifications(conn, sess["user_id"], sess["role"])})
                     return
 
                 if path == "/sync/v1/notifications/clear-easter-egg":
@@ -5069,7 +5099,7 @@ def make_handler(
                         return
                     items = body.get("schedules") if isinstance(body.get("schedules"), list) else []
                     try:
-                        saved = store.replace_push_schedules(conn, sess["user_id"], items)
+                        saved = store.replace_push_schedules(conn, sess["user_id"], items, source=str(body.get("source") or ""))
                     except (ValueError, TypeError) as exc:
                         self._send_error(str(exc), 400)
                         return
@@ -5248,7 +5278,9 @@ def make_handler(
                     sess = self._require_user(conn)
                     if not sess:
                         return
-                    rc = conn.execute("DELETE FROM push_schedules WHERE user_id = ?", (int(sess["user_id"]),)).rowcount
+                    # `?source=phone|desktop` clears just that device's list (plus legacy rows); no source clears everything.
+                    src_q = str((parse_qs(urlparse(self.path).query).get("source") or [""])[0])
+                    rc = store.clear_push_schedules(conn, sess["user_id"], src_q)
                     self._send_json({"ok": True, "removed": int(rc or 0)})
                     return
                 m_brdel = re.fullmatch(r"/sync/v1/bug-reports/(\d+)", path)

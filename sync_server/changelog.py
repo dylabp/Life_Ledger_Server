@@ -4,6 +4,21 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.1.1",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v11.1.1 — Notifications: one read state, device-aware pushes, desktop alert bell (phase 2) + Mobile PWA v13.1.1",
+        "highlights": [
+            "Bundles Mobile PWA v13.1.1.",
+            "Read, dismissed and cleared alerts are now remembered per account on the server, so phone and desktop agree and nothing comes back after clearing browser storage",
+            "Push subscriptions are tied to the signed-in session: logging out stops pushes to that phone, and a phone that re-registers is recognised as itself",
+            "Tapping a push marks that alert read; optional app-icon badge (off by default)",
+            "Kudos updates the existing alert instead of re-alerting; capped, de-duplicated alert history on the phone",
+            "Phone and desktop now keep separate server ping lists so they no longer overwrite each other or re-send the same ping",
+            "Desktop: opt-in Sync Server Alerts bell in the top bar (Settings > Privacy), default off; desktop pings now send one-off dated reminders instead of stale daily repeats",
+        ],
+    },
+    {
         "version": "11.1.0",
         "date": "2026-12-29",
         "channel": "release",

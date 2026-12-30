@@ -170,6 +170,81 @@ class PushSchedulerTests(unittest.TestCase):
             self._put([self._item(key=f"k{i}") for i in range(500)])
         self.assertEqual(len(self.store.list_push_schedules(self.conn, self.uid)), 1)
 
+    def _put_src(self, items, source):
+        return self.store.replace_push_schedules(self.conn, self.uid, items, source=source)
+
+    def test_phone_and_desktop_lists_do_not_wipe_each_other(self) -> None:
+        self._put_src([self._item(key="meds:1:09:00")], "phone")
+        self._put_src([self._item(key="daily-checkin", category="checkin", label="Check-In", hhmm="20:00")], "desktop")
+        rows = self.store.list_push_schedules(self.conn, self.uid)
+        self.assertEqual(sorted(r["source"] for r in rows), ["desktop", "phone"])
+        # the phone uploads again: the desktop's row is untouched
+        self._put_src([self._item(key="meds:1:09:00", label="Take Aspirin 2")], "phone")
+        self.assertEqual(sorted(r["source"] for r in self.store.list_push_schedules(self.conn, self.uid)), ["desktop", "phone"])
+
+    def test_same_ping_in_both_lists_is_sent_once(self) -> None:
+        self._put_src([self._item(key="meds:1:09:00")], "phone")
+        self._put_src([self._item(key="meds|09:00")], "desktop")  # same category, time and text, different key
+        sched.run_scheduler_tick(self.store, TUE_0901)
+        sched.run_scheduler_tick(self.store, TUE_0901 + dt.timedelta(seconds=30))
+        self.assertEqual(len(self.sent), 1)
+        self.assertTrue(all(r["last_sent_local_date"] == "2026-12-29" for r in self.store.list_push_schedules(self.conn, self.uid)))
+
+    def test_other_source_reupload_does_not_resend(self) -> None:
+        self._put_src([self._item(key="meds:1:09:00")], "phone")
+        sched.run_scheduler_tick(self.store, TUE_0901)
+        # the desktop now uploads the same ping with a brand-new key (last_sent starts empty there)
+        self._put_src([self._item(key="meds|09:00")], "desktop")
+        sched.run_scheduler_tick(self.store, TUE_0901 + dt.timedelta(seconds=30))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_different_text_in_the_other_list_is_a_different_ping(self) -> None:
+        self._put_src([self._item(key="a")], "phone")
+        self._put_src([self._item(key="b", label="Something else")], "desktop")
+        sched.run_scheduler_tick(self.store, TUE_0901)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_source_aware_upload_replaces_legacy_rows_but_legacy_clients_still_work(self) -> None:
+        self._put_src([self._item(key="old")], "")  # an older client with no source
+        self._put_src([self._item(key="new")], "phone")
+        self.assertEqual([r["sched_key"] for r in self.store.list_push_schedules(self.conn, self.uid)], ["new"])
+        self._put_src([self._item(key="x")], "")
+        self._put_src([self._item(key="y")], "")
+        self.assertEqual(sorted(r["sched_key"] for r in self.store.list_push_schedules(self.conn, self.uid)), ["new", "y"])
+
+    def test_source_that_stopped_uploading_goes_quiet_after_a_month(self) -> None:
+        self._put_src([self._item(key="meds:1:09:00")], "desktop")
+        self.conn.execute("UPDATE push_schedules SET updated_at = '2026-10-01T00:00:00+00:00'")
+        sched.run_scheduler_tick(self.store, TUE_0901)
+        self.assertEqual(self.sent, [])
+        self._put_src([self._item(key="meds:1:09:00")], "desktop")  # the app is opened again
+        sched.run_scheduler_tick(self.store, TUE_0901 + dt.timedelta(seconds=30))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_clear_one_source_leaves_the_other(self) -> None:
+        self._put_src([self._item(key="a")], "phone")
+        self._put_src([self._item(key="b", label="B")], "desktop")
+        self.assertEqual(self.store.clear_push_schedules(self.conn, self.uid, "phone"), 1)
+        self.assertEqual([r["source"] for r in self.store.list_push_schedules(self.conn, self.uid)], ["desktop"])
+        self.assertEqual(self.store.clear_push_schedules(self.conn, self.uid), 1)
+
+    def test_source_name_is_sanitized(self) -> None:
+        saved = self._put_src([self._item()], "Phone; DROP TABLE users")
+        self.assertEqual(saved[0]["source"], "phonedroptableusers"[:16])
+
+    def test_server_upgrade_keeps_sent_mark_for_a_legacy_reupload(self) -> None:
+        # A row as an older server stored it: no key yet. The migration backfills the key an old client re-upload resolves to.
+        self.conn.execute(
+            "INSERT INTO push_schedules (user_id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, created_at, sched_key)"
+            " VALUES (?, 'Old ping', 'b', 'meds', '09:00', '[0,1,2,3,4,5,6]', 0, 1, '2026-12-29', ?, '')", (self.uid, TS))
+        reopened = SyncStore(self._tmp.name)  # re-runs the migrations, like a server restart after the upgrade
+        c2 = reopened.connect()
+        try:
+            out = reopened.replace_push_schedules(c2, self.uid, [{"label": "Old ping", "body": "b", "category": "meds", "hhmm": "09:00", "days": [0, 1, 2, 3, 4, 5, 6]}])
+        finally:
+            c2.close()
+        self.assertEqual(out[0]["last_sent_local_date"], "2026-12-29")
+
     def test_per_user_daily_cap_blocks_scheduler(self) -> None:
         self.store.update_push_limits(self.conn, {"push_max_per_user_day": 1})
         self.store.record_push_usage(self.conn, self.uid, 1, 0, 100, day_utc="2026-12-29")
@@ -266,6 +341,9 @@ class ScheduleApiTests(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
 
+    def setUp(self) -> None:
+        self.call("DELETE", "/sync/v1/push/schedules", None, self.token)  # tests share one DB: start from nothing
+
     def test_status_advertises_dated_schedules(self) -> None:
         code, res = self.call("GET", "/sync/v1/push/status", None, self.token)
         self.assertEqual(code, 200)
@@ -290,6 +368,18 @@ class ScheduleApiTests(unittest.TestCase):
         self.assertEqual(res["schedules"][0]["label"], "1 Reminder Due")
         code, res = self.call("GET", "/sync/v1/push/schedules", None, self.token)
         self.assertEqual(len(res["schedules"]), 1)
+
+    def test_http_source_scoping_and_scoped_delete(self) -> None:
+        self.call("DELETE", "/sync/v1/push/schedules", None, self.token)
+        a = {"key": "a", "label": "A", "body": "b", "category": "meds", "hhmm": "09:00", "days": [1], "tz_offset_min": 0, "enabled": True}
+        b = dict(a, key="b", label="B", category="bills")
+        self.assertEqual(self.call("PUT", "/sync/v1/push/schedules", {"source": "phone", "schedules": [a]}, self.token)[0], 200)
+        code, res = self.call("PUT", "/sync/v1/push/schedules", {"source": "desktop", "schedules": [b]}, self.token)
+        self.assertEqual(sorted(r["source"] for r in res["schedules"]), ["desktop", "phone"])
+        code, res = self.call("DELETE", "/sync/v1/push/schedules?source=desktop", None, self.token)
+        self.assertEqual((code, res["removed"]), (200, 1))
+        code, res = self.call("GET", "/sync/v1/push/schedules", None, self.token)
+        self.assertEqual([r["source"] for r in res["schedules"]], ["phone"])
 
     def test_old_client_payload_without_key_or_date_still_works(self) -> None:
         legacy = {"label": "Daily Routines", "body": "b", "category": "routines", "hhmm": "18:30", "days": [1], "tz_offset_min": 420, "enabled": True}

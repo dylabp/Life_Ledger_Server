@@ -1,4 +1,4 @@
-const PWA_VERSION = "13.1.0";
+const PWA_VERSION = "13.1.1";
 const CACHE_NAME = "lifeledger-mobile-" + PWA_VERSION;
 const SHELL_ASSETS = [
   "/m/",
@@ -123,6 +123,7 @@ self.addEventListener("push", (event) => {
     url: "",
     tag: "ll-push",
     renotify: true,
+    nid: 0,
   };
   try {
     const data = event.data ? event.data.json() : null;
@@ -136,6 +137,8 @@ self.addEventListener("push", (event) => {
       }
       if (data.tag) payload.tag = String(data.tag).slice(0, 48);
       if (typeof data.renotify === "boolean") payload.renotify = data.renotify;
+      const nid = Number(data.nid);
+      if (Number.isInteger(nid) && nid > 0) payload.nid = nid; // server alert id: lets the app mark it read on tap
     }
   } catch {
     try {
@@ -151,7 +154,7 @@ self.addEventListener("push", (event) => {
       badge: "/m/apple-touch-icon.png",
       tag: payload.tag || "ll-push",
       renotify: Boolean(payload.renotify),
-      data: { tab: payload.tab, url: targetUrl },
+      data: { tab: payload.tab, url: targetUrl, nid: payload.nid },
     })
   );
 });
@@ -160,13 +163,16 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = (event.notification && event.notification.data) || {};
   const tab = data.tab || "";
-  const targetUrl = data.url || (tab ? `/m/#tab=${encodeURIComponent(tab)}` : "/m/");
+  const nid = Number(data.nid) > 0 ? Number(data.nid) : 0;
+  let targetUrl = data.url || (tab ? `/m/#tab=${encodeURIComponent(tab)}` : "/m/");
+  // A cold start has no page to message, so the alert id rides in the URL hash and the app marks it read on boot.
+  if (nid) targetUrl += (targetUrl.includes("#") ? "&" : "#") + "nid=" + nid;
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((winList) => {
       for (const client of winList) {
         if (client.url.includes("/m/") && "focus" in client) {
-          if (tab && typeof client.postMessage === "function") {
-            try { client.postMessage({ type: "ll-open-tab", tab }); } catch {}
+          if ((tab || nid) && typeof client.postMessage === "function") {
+            try { client.postMessage({ type: "ll-open-tab", tab, nid }); } catch {}
           }
           return client.focus();
         }
