@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.2.1";
+  const PWA_VERSION = "13.2.2";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -3486,6 +3486,61 @@
     const s = String(slot || "").trim().toLowerCase();
     return (s === "secondary" || s === "2" || s === "slot2" || s === "app2" || s === "b") ? "secondary" : "primary";
   }
+  // Shared decisions (static/plaid_rules.js, kept in step with backend/plaid_rules.py).
+  const PLR = () => window.LL_PLAIDRULES;
+  function _mobileEnrAllows(enr, product) {
+    return PLR().hasProduct(product, enr && enr.products, enr && enr.consented_products, enr ? enr.tx_supported : null);
+  }
+  // Remember an Item's product lists (from the `item` in /accounts/get) so we only call endpoints it has consent for.
+  function _storeMobileItemInfo(enr, item) {
+    if (!enr || !item || typeof item !== "object") return;
+    const low = (arr) => (Array.isArray(arr) ? arr : []).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+    if (item.products || item.billed_products) enr.products = [...new Set([...low(item.products), ...low(item.billed_products)])].sort();
+    if (item.consented_products) enr.consented_products = [...new Set(low(item.consented_products))].sort();
+    if (item.available_products) enr.available_products = [...new Set(low(item.available_products))].sort();
+    if (item.institution_id && !enr.institution_id) enr.institution_id = String(item.institution_id);
+    if (enr.tx_supported === 0 && [...(enr.products || []), ...(enr.consented_products || [])].includes("transactions")) enr.tx_supported = null;
+  }
+  // Put Plaid accounts on `enr`: take over the row each one really is (re-link) instead of adding a second copy.
+  function _mobilePlaceAccounts(enrs, enr, plaidAccs) {
+    const flat = [];
+    enrs.forEach((e) => (e.accounts || []).forEach((a) => flat.push({ e, a })));
+    let rows = flat.map((f, i) => ({ key: i, account_id: f.a.account_id, persistent_account_id: f.a.persistent_account_id || "", name: f.a.name, type: f.a.type, subtype: f.a.subtype, mask: f.a.last_four, inst_name: f.e.institution_name, inst_id: f.e.institution_id || "" }));
+    enr.accounts = enr.accounts || [];
+    const touched = new Set();
+    let relinked = 0;
+    for (const ra of plaidAccs || []) {
+      const aid = String(ra.account_id || ra.id || ra.plaid_account_id || "").trim();
+      if (!aid) continue;
+      const fields = {
+        account_id: aid,
+        persistent_account_id: String(ra.persistent_account_id || ""),
+        name: String(ra.name || ra.official_name || "Account"),
+        type: String(ra.type || ""),
+        subtype: String(ra.subtype || ""),
+        last_four: String(ra.mask || ra.last_four || ""),
+      };
+      const key = PLR().matchPlaidRow({ ...fields, mask: fields.last_four }, enr.institution_name, enr.institution_id || "", rows);
+      if (key !== null) {
+        const f = flat[key];
+        Object.assign(f.a, fields);
+        if (!f.a.local_account_id && ra.local_account_id) f.a.local_account_id = String(ra.local_account_id);
+        if (f.e !== enr) {
+          f.e.accounts = (f.e.accounts || []).filter((x) => x !== f.a);
+          enr.accounts.push(f.a);
+          touched.add(f.e);
+          relinked += 1;
+        }
+        rows = rows.filter((r) => r.key !== key);
+      } else {
+        enr.accounts.push({ ...fields, sync_enabled: ra.sync_enabled !== false, local_account_id: ra.local_account_id ? String(ra.local_account_id) : "", last_synced_at: String(ra.last_synced_at || "") });
+      }
+    }
+    for (const old of touched) {
+      if (!(old.accounts || []).length) { old.status = "replaced"; old.last_error = "Replaced by a newer connection to the same bank. Remove it to free the Plaid slot."; }
+    }
+    return relinked;
+  }
   function getMobilePlaidCfg() {
     try {
       const o = JSON.parse(localStorage.getItem("ll_m_plaid_cfg") || "{}");
@@ -3551,7 +3606,11 @@
       secondary_client_id: cfg.secondary_client_id || "",
       secondary_secret: cfg.secondary_secret || "",
       secondary_env: cfg.secondary_env || "production",
-      enrollments: getMobilePlaidEnrs().map((e) => ({ ...e, app_slot: _normMobilePlaidSlot(e && e.app_slot) })),
+      enrollments: getMobilePlaidEnrs().map((e) => ({
+        ...e,
+        app_slot: _normMobilePlaidSlot(e && e.app_slot),
+        accounts: (e.accounts || []).map((a) => ({ ...a, id: a.account_id || a.id || "" })), // desktop reads `id`, the phone `account_id`: write both
+      })),
     };
   }
   function mergeMobilePlaidSyncBundle(bundle) {
@@ -3570,19 +3629,23 @@
       changed = true;
     }
     const curEnrs = getMobilePlaidEnrs();
+    const beforeJson = JSON.stringify(curEnrs);
     const remEnrs = Array.isArray(bundle.enrollments) ? bundle.enrollments : [];
     for (const re of remEnrs) {
       if (!re || !re.access_token) continue;
       const reSlot = _normMobilePlaidSlot(re.app_slot);
-      const ex = curEnrs.find((x) => x.access_token === re.access_token || (re.item_id && x.item_id === re.item_id));
+      let ex = curEnrs.find((x) => x.access_token === re.access_token || (re.item_id && x.item_id === re.item_id));
+      if (ex && ex.status === "replaced") continue; // a stale bundle must not drag accounts back onto an Item we already replaced
       if (!ex) {
-        curEnrs.push({ ...re, app_slot: reSlot });
-        changed = true;
+        ex = { ...re, accounts: [], app_slot: reSlot, institution_id: re.institution_id || "", products: re.products || [], consented_products: re.consented_products || [] };
+        curEnrs.push(ex);
       } else if (reSlot === "secondary" && _normMobilePlaidSlot(ex.app_slot) !== "secondary") {
         ex.app_slot = "secondary";
-        changed = true;
       }
+      // accept both spellings: the desktop bundle says `id`, the phone says `account_id`
+      _mobilePlaceAccounts(curEnrs, ex, (re.accounts || []).filter((a) => a && typeof a === "object"));
     }
+    if (JSON.stringify(curEnrs) !== beforeJson) changed = true;
     if (changed) saveMobilePlaidEnrs(curEnrs);
     return changed;
   }
@@ -3690,9 +3753,18 @@
     const enr = list[ei];
     if (!enr) return;
     const accs = ensureTable("accounts");
-    let created = 0;
+    let created = 0, linked = 0;
     for (const a of (enr.accounts || [])) {
       if (a.local_account_id) continue;
+      // A re-link or second Link of the same bank: attach to the account we already have, create only as a last resort.
+      const taken = list.flatMap((e) => (e.accounts || []).filter((x) => x !== a && x.local_account_id).map((x) => x.local_account_id));
+      const hit = PLR().matchLocalAccount({ name: a.name, type: a.type, subtype: a.subtype, mask: a.last_four }, enr.institution_name, accs, taken);
+      if (hit !== null && hit !== undefined) {
+        a.local_account_id = String(hit);
+        a.sync_enabled = true;
+        linked += 1;
+        continue;
+      }
       const nid = nextId(accs);
       const ltype = _mapMobilePlaidType(a.type, a.subtype);
       const name = a.last_four ? `${a.name} (••${a.last_four})` : a.name;
@@ -3701,9 +3773,9 @@
       a.sync_enabled = true;
       created += 1;
     }
-    if (created) {
+    if (created || linked) {
       saveMobilePlaidEnrs(list);
-      await commitLocalEdit(`Added ${created} Plaid account(s) from ${enr.institution_name} ✓`);
+      await commitLocalEdit(`${created ? `Added ${created} Plaid account(s)` : ""}${created && linked ? " and " : ""}${linked ? `linked ${linked} to your existing account(s)` : ""} from ${enr.institution_name} ✓`);
     } else {
       toast("All accounts are already linked!");
     }
@@ -3751,32 +3823,34 @@
             const rawAccs = Array.isArray(accResp.accounts) ? accResp.accounts : [];
             const inst = (metadata && metadata.institution && metadata.institution.name) || (isInv ? "Connected Brokerage" : "Connected Bank");
             const enrs = getMobilePlaidEnrs();
-            enrs.push({
-              id: `pl_${Date.now()}`,
-              institution_name: inst,
-              access_token: tok,
-              app_slot: slot,
-              item_id: String(ex.item_id || (accResp.item && accResp.item.item_id) || ""),
-              sync_cursor: "",
-              status: "active",
-              last_error: "",
-              accounts: rawAccs.map((a) => ({
-                account_id: String(a.account_id || ""),
-                name: String(a.name || a.official_name || "Account"),
-                type: String(a.type || ""),
-                subtype: String(a.subtype || ""),
-                last_four: String(a.mask || ""),
-                sync_enabled: true,
-                local_account_id: "",
-                last_synced_at: "",
-              })).filter((a) => a.account_id),
-            });
+            const itemId = String(ex.item_id || (accResp.item && accResp.item.item_id) || "");
+            let target = itemId ? enrs.find((x) => x.item_id === itemId) : null; // same Item again: update it, never add a second copy
+            if (!target) {
+              target = {
+                id: `pl_${Date.now()}`,
+                institution_name: inst,
+                access_token: tok,
+                app_slot: slot,
+                item_id: itemId,
+                institution_id: String((metadata && metadata.institution && metadata.institution.institution_id) || (accResp.item && accResp.item.institution_id) || ""),
+                sync_cursor: "",
+                status: "active",
+                last_error: "",
+                accounts: [],
+              };
+              enrs.push(target);
+            } else {
+              target.access_token = tok; target.status = "active"; target.last_error = "";
+            }
+            _storeMobileItemInfo(target, accResp.item);
+            const relinked = _mobilePlaceAccounts(enrs, target, rawAccs);
+            const enrIdx = enrs.indexOf(target);
             saveMobilePlaidEnrs(enrs);
             if (isInv && state.snapshot) {
-              await createMissingMobilePlaidAccounts(enrs.length - 1);
-              await syncMobilePlaidInvestments(enrs.length - 1);
+              await createMissingMobilePlaidAccounts(enrIdx);
+              await syncMobilePlaidInvestments(enrIdx);
             } else {
-              toast(`Connected ${inst} via ${slotLbl} (${rawAccs.length} account(s))! Tap + Add Missing below.`);
+              toast(relinked ? `Reconnected ${inst}: ${relinked} account(s) kept their history.` : `Connected ${inst} via ${slotLbl} (${rawAccs.length} account(s))! Tap + Add Missing below.`);
             }
             render();
           } catch (err) { toast(err.message, true); }
@@ -3784,6 +3858,55 @@
         onExit: (err) => { if (err && err.error_message) toast(err.error_message, true); },
       }).open();
     } catch (err) { toast(err.message, true); }
+  }
+  // Update Mode: reconnect an existing Item (expired login, or add bank-transactions consent) without creating a second copy.
+  async function refreshMobilePlaidEnrollment(ei) {
+    const enrs = getMobilePlaidEnrs();
+    const enr = enrs[ei];
+    if (!enr) return;
+    const resp = await mobilePlaidReq("/accounts/get", {}, enr.access_token, _normMobilePlaidSlot(enr.app_slot));
+    _storeMobileItemInfo(enr, resp && resp.item);
+    enr.status = "active"; enr.last_error = ""; enr.tx_supported = null;
+    _mobilePlaceAccounts(enrs, enr, (resp && resp.accounts) || []);
+    saveMobilePlaidEnrs(enrs);
+    toast(`${enr.institution_name || "Bank"} reconnected ✓`);
+    render();
+  }
+  async function reconnectMobilePlaidEnrollment(ei, addTransactions = false) {
+    const enr = getMobilePlaidEnrs()[ei];
+    if (!enr) return;
+    const slot = _normMobilePlaidSlot(enr.app_slot);
+    try {
+      toast("Opening Plaid…");
+      const body = {
+        client_name: "LifeLedger Mobile", language: "en", country_codes: ["US"],
+        user: { client_user_id: slot === "secondary" ? "ll_mobile_local_2" : "ll_mobile_local" },
+        access_token: enr.access_token,
+      };
+      if (addTransactions) body.additional_consented_products = ["transactions"];
+      const lt = await mobilePlaidReq("/link/token/create", body, "", slot);
+      if (!lt || !lt.link_token) { toast("Plaid did not return a link_token.", true); return; }
+      const Plaid = await loadPlaidLinkWidget();
+      Plaid.create({
+        token: lt.link_token,
+        onSuccess: async () => { try { await refreshMobilePlaidEnrollment(ei); } catch (err) { toast(err.message, true); } },
+        onExit: (err) => { if (err && err.error_message) toast(err.error_message, true); },
+      }).open();
+    } catch (err) { toast(err.message, true); }
+  }
+  function mobilePlaidStatusLabel(e) {
+    if (e.status === "replaced") return "Replaced";
+    if (e.status !== "active") return "Needs Reconnect";
+    return (e.products || []).length && !_mobileEnrAllows(e, "transactions") ? "Holdings only ✓" : "Connected ✓";
+  }
+  function mobilePlaidExtraBtns(e, ei) {
+    const out = [];
+    if (e.status === "needs_relink" || e.status === "error") out.push(`<button type="button" class="m-btn primary sm" data-m-plaid-reconnect="${ei}">↻ Reconnect</button>`);
+    if (e.status === "replaced") out.push(`<button type="button" class="m-btn sm" data-m-plaid-del="${ei}">Remove old connection</button>`);
+    if ((e.products || []).length && !_mobileEnrAllows(e, "transactions") && (e.available_products || []).includes("transactions")) {
+      out.push(`<button type="button" class="m-btn sm" data-m-plaid-reconnect="${ei}|tx">＋ Bank transactions</button>`);
+    }
+    return out.join("");
   }
   async function syncMobilePlaidInvestments(onlyIdx = null) {
     if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
@@ -3798,6 +3921,7 @@
     for (let i = 0; i < enrs.length; i++) {
       if (onlyIdx !== null && i !== onlyIdx) continue;
       const enr = enrs[i];
+      if (enr.status === "replaced" || !_mobileEnrAllows(enr, "investments")) continue; // no investments consent: never ask Plaid for holdings
       const invMap = {};
       (enr.accounts || []).forEach((a) => {
         if (!a.sync_enabled || !a.local_account_id) return;
@@ -3867,7 +3991,7 @@
           });
         } catch {}
       } catch (err) {
-        if (!/PRODUCTS_NOT_SUPPORTED|NO_INVESTMENT_ACCOUNTS/i.test(err.message || "")) toast(`Holdings sync error: ${err.message}`, true);
+        if (!PLR().isProductUnavailable(err.code, err.message)) toast(`Holdings sync error: ${err.message}`, true);
       }
     }
     if (hCount || balUpd || iraCnt) {
@@ -4536,20 +4660,35 @@
     const touched = [];
     const errs = [];
     for (const enr of enrs) {
+      if (enr.status === "replaced") continue; // superseded by a newer link to the same bank
       const mapped = {};
       for (const a of (enr.accounts || [])) {
         if (a.sync_enabled && a.local_account_id && a.account_id) mapped[a.account_id] = a;
       }
       if (!Object.keys(mapped).length) continue;
       let cursor = String(enr.sync_cursor || "");
-      let hasMore = true;
       let pages = 0;
       try {
+        // Linked before products were tracked: learn them once so an investments-only Item (e.g. Robinhood) never gets /transactions/sync.
+        if (!(enr.products || []).length && !(enr.consented_products || []).length) {
+          try {
+            const ar = await mobilePlaidReq("/accounts/get", {}, enr.access_token, _normMobilePlaidSlot(enr.app_slot));
+            _storeMobileItemInfo(enr, ar && ar.item);
+          } catch (ie) { if (ie.needs_relink) throw ie; }
+        }
+        let txOk = _mobileEnrAllows(enr, "transactions");
+        let hasMore = txOk;
         while (hasMore && pages < 10) {
           pages += 1;
           const payload = { count: 250 };
           if (cursor) payload.cursor = cursor;
-          const res = await mobilePlaidReq("/transactions/sync", payload, enr.access_token, _normMobilePlaidSlot(enr.app_slot));
+          let res;
+          try {
+            res = await mobilePlaidReq("/transactions/sync", payload, enr.access_token, _normMobilePlaidSlot(enr.app_slot));
+          } catch (te) {
+            if (PLR().isProductUnavailable(te.code, te.message)) { enr.tx_supported = 0; txOk = false; break; } // no transactions consent: not a broken connection
+            throw te;
+          }
           const upserts = [...(res.added || []), ...(res.modified || [])];
           for (const rt of upserts) {
             const ma = mapped[String(rt.account_id || "")];
@@ -4637,6 +4776,7 @@
           const bSlot = _normMobilePlaidSlot(enr.app_slot);
           try { bRes = await mobilePlaidReq("/accounts/balance/get", {}, enr.access_token, bSlot); }
           catch { bRes = await mobilePlaidReq("/accounts/get", {}, enr.access_token, bSlot); }
+          _storeMobileItemInfo(enr, bRes && bRes.item);
           for (const pa of (bRes && bRes.accounts) || []) {
             const ma = mapped[String(pa.account_id || "")];
             if (!ma) continue;
@@ -21656,7 +21796,7 @@
               <span>🏛 ${esc(e.institution_name || "Connected Bank")}</span>
               <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
                 ${secOn || _normMobilePlaidSlot(e.app_slot) === "secondary" ? `<span class="m-pill ${_normMobilePlaidSlot(e.app_slot) === "secondary" ? "blue" : "neutral"}" style="font-size:9.5px">${_normMobilePlaidSlot(e.app_slot) === "secondary" ? esc(secLabel) : "App 1"}</span>` : ""}
-                <span class="m-pill ${e.status === "active" ? "green" : "amber"}">${e.status === "active" ? "Connected ✓" : "Needs Reconnect"}</span>
+                <span class="m-pill ${e.status === "active" ? "green" : "amber"}">${mobilePlaidStatusLabel(e)}</span>
                 ${bsAdv ? `<button type="button" class="m-pill red" style="border:none;cursor:pointer" data-m-plaid-del="${ei}">Remove</button>` : ""}
               </span>
             </div>
@@ -21667,6 +21807,7 @@
                 ${accs.map((a) => `<span class="m-pill ${a.local_account_id && a.sync_enabled ? "neutral" : "amber"}" style="font-size:10px">${esc(a.name)}${a.last_four ? ` ••${esc(a.last_four)}` : ""}</span>`).join("")}
               </div>
               <div class="m-btn-row">
+                ${mobilePlaidExtraBtns(e, ei)}
                 ${unmap ? `<button type="button" class="m-btn primary sm" data-m-plaid-addmiss="${ei}">+ Add ${unmap} Missing</button>` : ""}
                 <button type="button" class="m-btn sm" data-m-plaid-edit="${ei}">✎ Edit</button>
               </div>
@@ -21683,6 +21824,7 @@
                   </select>
                 </div>`).join("")}
               <div class="m-btn-row">
+                ${mobilePlaidExtraBtns(e, ei)}
                 ${unmap ? `<button type="button" class="m-btn primary sm" data-m-plaid-addmiss="${ei}">+ Add ${unmap} Missing</button>` : ""}
                 <button type="button" class="m-btn sm" data-m-plaid-edit="${ei}">✎ Edit</button>
               </div>
@@ -30160,6 +30302,8 @@
           .catch((err) => toast(err.message, true));
         return;
       }
+      const mPlRc = inRoot("button[data-m-plaid-reconnect]");
+      if (mPlRc) { const [ri, rmode] = String(mPlRc.dataset.mPlaidReconnect).split("|"); reconnectMobilePlaidEnrollment(Number(ri), rmode === "tx"); return; }
       const mPlEdit = inRoot("button[data-m-plaid-edit]");
       if (mPlEdit) { openMobilePlaidEditSheet(Number(mPlEdit.dataset.mPlaidEdit)); return; }
       const mPlAddMiss = inRoot("button[data-m-plaid-addmiss]");
@@ -30171,7 +30315,7 @@
         const list = getMobilePlaidEnrs();
         const gone = list[idx];
         saveMobilePlaidEnrs(list.filter((_, i) => i !== idx));
-        if (gone && gone.access_token) { mobilePlaidReq("/item/remove", {}, gone.access_token).catch(() => {}); }
+        if (gone && gone.access_token) { mobilePlaidReq("/item/remove", {}, gone.access_token, _normMobilePlaidSlot(gone.app_slot)).catch(() => {}); }
         toast("Bank disconnected."); render(); return;
       }
       if (inRoot("#btn-m-teller-connect")) {
@@ -32424,7 +32568,7 @@
     } catch {}
   }
 
-  // ---- v11.2.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.2.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

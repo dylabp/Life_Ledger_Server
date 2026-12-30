@@ -41,6 +41,7 @@ _ALLOWED_PATHS = frozenset({
     "/investments/transactions/get",
     "/item/remove",
 })
+_LINK_PRODUCTS = ("transactions", "auth", "investments", "liabilities")
 _SAFE_TOKEN_RE = re.compile(r"^[a-zA-Z0-9._:-]{8,256}$")
 
 _STATS_LOCK = threading.Lock()
@@ -208,10 +209,20 @@ def forward_plaid_request(
             "user": {"client_user_id": f"ll_u_{re.sub(r'[^a-zA-Z0-9_-]', '', str(user_id))[:40] or 'local'}"},
             "products": clean_prods,
         })
+        # Extra consent (e.g. bank transactions on an Item that was linked for investments only). Whitelisted,
+        # never overlapping `products` (Plaid rejects overlap).
+        extra_raw = in_body.get("additional_consented_products") if isinstance(in_body.get("additional_consented_products"), list) else []
+        extra = [p for p in dict.fromkeys(str(x).strip().lower() for x in extra_raw) if p in _LINK_PRODUCTS][:4]
         if in_body.get("access_token") and _SAFE_TOKEN_RE.fullmatch(str(in_body["access_token"]).strip()):
-            # Update/relink mode for an existing bank item
+            # Update/relink mode for an existing bank item: no `products`, consent goes in additional_consented_products
             out_body["access_token"] = str(in_body["access_token"]).strip()
             out_body.pop("products", None)
+            if extra:
+                out_body["additional_consented_products"] = extra
+        else:
+            extra = [p for p in extra if p not in clean_prods]
+            if extra:
+                out_body["additional_consented_products"] = extra
     elif sub_path == "/item/public_token/exchange":
         pt = str(in_body.get("public_token") or "").strip()
         if not pt or not _SAFE_TOKEN_RE.fullmatch(pt):

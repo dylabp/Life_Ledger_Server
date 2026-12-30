@@ -4,6 +4,20 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.2.2",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v11.2.2 — Plaid: re-linking no longer duplicates accounts, investment-only banks sync cleanly, one-click repair + Mobile PWA v13.2.2",
+        "highlights": [
+            "Bundles Mobile PWA v13.2.2.",
+            "Fixed the PRODUCT_TRANSACTIONS consent error: banks linked for investments only (Robinhood) are no longer asked for transactions. LifeLedger learns each connection's products and shows 'Holdings only' instead of an error.",
+            "Re-linking a bank now updates your existing accounts and history instead of creating duplicates, on desktop and phone. Lost links heal themselves on the next sync.",
+            "New Reconnect button (Plaid Update Mode) for expired logins, plus an optional '+ Bank transactions' consent for banks that offer it.",
+            "New Settings > Bank Sync > Repair duplicates & unlinked: previews, then merges duplicate accounts and restores orphaned history without losing anything.",
+            "Phone and desktop now understand each other's Plaid bundle (account ids were spelled differently), and the sync server relay accepts additional_consented_products.",
+        ],
+    },
+    {
         "version": "11.2.1",
         "date": "2026-12-29",
         "channel": "release",
