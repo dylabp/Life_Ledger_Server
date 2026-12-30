@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.1.1";
+  const PWA_VERSION = "13.1.2";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -1241,9 +1241,16 @@
     return `${sym}${s}`;
   }
 
-  function todayISO() {
-    const d = new Date();
+  // Which device should remind me: "all" (default), "phone" or "desktop". Each device reads its own copy of this choice.
+  function remindHere() {
+    return readPref("notif_reminder_devices", "all") !== "desktop";
+  }
+  function localISO(d) {
+    // The calendar date on the person's own clock. toISOString() is UTC: in the evening in the Americas it is already "tomorrow".
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+  function todayISO() {
+    return localISO(new Date());
   }
 
   function nextId(arr) {
@@ -7221,7 +7228,7 @@
     if (String(disSec).split(",").map((x) => x.trim()).includes("spark")) return [];
     const now = new Date();
     const td = todayISO();
-    const wkStart = (() => { const d = new Date(); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return d.toISOString().slice(0, 10); })();
+    const wkStart = (() => { const d = new Date(); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return localISO(d); })();
     const entries = tbl("spark_entries");
     return getMobileGigPlatforms().filter((p) => p.enabled && isMobileGigDueOnDate(p, now)).filter((p) => {
       const match = (e) => String(e.platform || "spark") === p.id;
@@ -7623,6 +7630,8 @@
 
   function buildMobilePushSchedules(includeTitles, opts = {}) {
     const tzOff = new Date().getTimezoneOffset();
+    let tzName = "";
+    try { tzName = String(Intl.DateTimeFormat().resolvedOptions().timeZone || ""); } catch {}
     // `dated` = the server understands one-off pings (`on_date`). Data-dependent pings (bills, reminders, school,
     // shifts, shopping) are ONLY sent that way, so an old server never repeats stale text every day.
     const dated = opts.dated === true;
@@ -7648,6 +7657,7 @@
         hhmm: t,
         days: Array.isArray(days) && days.length ? days : [0, 1, 2, 3, 4, 5, 6],
         tz_offset_min: tzOff,
+        tz_name: tzName,
         enabled: true,
       };
       if (onDate) row.on_date = onDate;
@@ -7802,6 +7812,17 @@
     }
     if (readPref("push_locked_broadcast_enabled", "1") !== "1") {
       if (!silent) await clearMobilePushSchedulesFromServer();
+      return;
+    }
+    if (!remindHere()) {
+      // Reminders are set to the computer only: this phone must not leave pings on the server (clear once, not on every heartbeat).
+      if (_readPushSchedSig().sig !== "[]") {
+        try {
+          await api("/sync/v1/push/schedules?source=phone", { method: "DELETE" });
+          setPushCoveredCats([]);
+          localStorage.setItem("ll_m_push_sched_sig", JSON.stringify({ sig: "[]", ts: Date.now() }));
+        } catch {}
+      }
       return;
     }
     // The server's capabilities decide what we may send. Never upload a partial list while they are unknown:
@@ -8006,6 +8027,7 @@
 
   function checkScheduledMobileReminders() {
     if (readPref("notif_enabled", "1") !== "1") return;
+    if (!remindHere()) return; // "Remind me on my computer only"
     const fCfg = getFocusLevelCfg();
     if (fCfg.level === 1) return; // Silent / Minimal — never fire proactive notifications
     const hasOsPerm = ("Notification" in window) && Notification.permission === "granted";
@@ -8113,13 +8135,13 @@
     }
     if (!fCfg.essentialsOnly && readPref("notif_bills", "1") === "1") {
       const lead = Number(readPref("notif_bills_lead_days", "1"));
-      const cut = new Date(); cut.setDate(cut.getDate() + lead); const cutIso = cut.toISOString().slice(0, 10);
+      const cut = new Date(); cut.setDate(cut.getDate() + lead); const cutIso = localISO(cut);
       const dueB = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.active !== 0 && s.next_due_date && s.next_due_date <= cutIso);
       if (dueB.length) dispatch("bills_lead", "09:30", `💳 ${dueB.length} Bill${dueB.length === 1 ? "" : "s"} Due Soon`, dueB.slice(0, 2).map((b) => b.name || b.title).join(", "), false, "bills", "bills");
     }
     if (!fCfg.essentialsOnly && readPref("notif_school", "1") === "1") {
       const sLead = Number(readPref("notif_school_lead_days", "1"));
-      const sCut = new Date(); sCut.setDate(sCut.getDate() + sLead); const sCutIso = sCut.toISOString().slice(0, 10);
+      const sCut = new Date(); sCut.setDate(sCut.getDate() + sLead); const sCutIso = localISO(sCut);
       const dueA = tbl("assignments").filter((a) => !["completed", "done", "submitted", "graded"].includes(String(a.status || "").toLowerCase()) && a.due_date && String(a.due_date).slice(0, 10) <= sCutIso);
       if (dueA.length) dispatch("school_lead", "10:00", `🎓 ${dueA.length} Assignment${dueA.length === 1 ? "" : "s"} Due`, dueA.slice(0, 2).map((a) => a.title).join(", "), false, "school", "school");
     }
@@ -12101,7 +12123,7 @@
     const sparkRemSetting = (tbl("settings").find((r) => r.key === "my_day_remind_spark") || {}).value;
     const sparkHiddenByFocus = ["disc_golf", "running", "sports", "health"].includes(state.focus);
     const sparkRemOn = !sparkDisabled && !sparkHiddenByFocus && String(sparkRemSetting ?? "true").toLowerCase() !== "false";
-    const wkStartIso = (() => { const d = new Date(); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return d.toISOString().slice(0, 10); })();
+    const wkStartIso = (() => { const d = new Date(); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return localISO(d); })();
     const sparkLoggedWk = tbl("spark_entries").some((e) => (e.week_end && e.week_end >= wkStartIso) || (e.week_start && e.week_start >= wkStartIso));
 
     const fCfg = getFocusLevelCfg();
@@ -21120,6 +21142,12 @@
                 <option value="critical" ${readPref("notif_min_sev", "info") === "critical" ? "selected" : ""}>Critical Only</option>
               </select>
             </div>
+            <div class="m-field"><label>Remind me on</label>
+              <select class="m-select" id="sel-notif-devices">
+                ${[["all", "All my devices"], ["phone", "This phone first (computer stays quiet)"], ["desktop", "My computer only (phone stays quiet)"]].map(([v, l]) => `<option value="${v}" ${readPref("notif_reminder_devices", "all") === v ? "selected" : ""}>${l}</option>`).join("")}
+              </select>
+              <div class="m-hint" style="font-size:11px;opacity:.75;margin-top:4px">Set the same choice on your computer. Security and admin alerts always come through.</div>
+            </div>
             <div class="m-field"><label>Bills Lead Notice</label>
               <select class="m-select" id="sel-notif-bills-lead">
                 ${[["0", "Same Day"], ["1", "1 Day Before"], ["3", "3 Days Before"], ["7", "7 Days Before"]].map(([v, l]) => `<option value="${v}" ${readPref("notif_bills_lead_days", "1") === v ? "selected" : ""}>${l}</option>`).join("")}
@@ -29256,7 +29284,7 @@
       if (mSrvDepBtn) { installMobileServerDep(mSrvDepBtn.dataset.mSrvDepInstall); return; }
       if (target.closest("#btn-m-notif-test")) { sendMobileNotification("LifeLedger Test Alert", "Notifications are working on this device! 🎉", { force: true, category: "test", nav: "checkin" }); return; }
       if (target.closest("#btn-m-notif-reset")) {
-        const defs = { focus_level: "3", notif_delivery: "both", notif_min_sev: "info", notif_admin: "1", notif_security: "1", notif_checkin: "1", notif_meds: "1", notif_reminders: "1", notif_bills: "1", notif_sync: "0", notif_updates: "1", notif_quiet_enabled: "0", notif_quiet_start: "22:00", notif_quiet_end: "07:30", notif_quiet_bypass_crit: "1", notif_vibrate: "1" };
+        const defs = { focus_level: "3", notif_delivery: "both", notif_min_sev: "info", notif_admin: "1", notif_security: "1", notif_checkin: "1", notif_meds: "1", notif_reminders: "1", notif_bills: "1", notif_sync: "0", notif_updates: "1", notif_quiet_enabled: "0", notif_quiet_start: "22:00", notif_quiet_end: "07:30", notif_quiet_bypass_crit: "1", notif_vibrate: "1", notif_reminder_devices: "all" };
         Object.entries(defs).forEach(([k, v]) => savePref(k, v));
         toast("Notification defaults restored ✓"); render(); return;
       }
@@ -30382,6 +30410,7 @@
       }
       if (t.id === "sel-notif-delivery") { savePref("notif_delivery", t.value); toast("Delivery style saved ✓"); return; }
       if (t.id === "sel-notif-vibrate") { savePref("notif_vibrate_pattern", t.value); toast("Haptic pattern saved ✓"); return; }
+      if (t.id === "sel-notif-devices") { savePref("notif_reminder_devices", t.value); toast("Reminder device saved ✓"); syncMobilePushSchedulesToServer({ silent: true }).catch(() => {}); render(); return; }
       if (t.id === "sel-notif-bills-lead") { savePref("notif_bills_lead_days", t.value); toast("Bills notice saved ✓"); return; }
       if (t.dataset && t.dataset.mGigTog) {
         const i = Number(t.dataset.mGigIdx);
@@ -32096,7 +32125,7 @@
     } catch {}
   }
 
-  // ---- v11.1.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.1.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

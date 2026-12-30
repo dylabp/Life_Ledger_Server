@@ -54,6 +54,30 @@ def get_scheduler_meta() -> dict[str, Any]:
     }
 
 
+_ZONE_CACHE: dict[str, Any] = {}
+
+
+def _local_now(now_utc: dt.datetime, tz_name: str, tz_offset_min: int) -> dt.datetime:
+    """The user's wall-clock time for a schedule row.
+
+    With a valid IANA ``tz_name`` it follows daylight-saving changes by itself; otherwise it falls back to the uploaded
+    fixed offset (JS ``getTimezoneOffset`` convention: UTC minus local, so Denver winter = +420). The result is naive.
+    """
+    name = str(tz_name or "").strip()
+    if name:
+        zone = _ZONE_CACHE.get(name)
+        if zone is None and name not in _ZONE_CACHE:
+            try:
+                from zoneinfo import ZoneInfo
+                zone = ZoneInfo(name)
+            except Exception:
+                zone = None
+            _ZONE_CACHE[name] = zone
+        if zone is not None:
+            return now_utc.astimezone(zone).replace(tzinfo=None)
+    return (now_utc - dt.timedelta(minutes=int(tz_offset_min or 0))).replace(tzinfo=None)
+
+
 def _js_weekday_to_iso_mon0(py_weekday: int) -> int:
     # Python weekday(): Mon=0..Sun=6; JS getDay(): Sun=0..Sat=6
     return (py_weekday + 1) % 7
@@ -111,12 +135,11 @@ def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
             # (user, category, time, text, date, zone) groups already went out today and never send a group twice.
             def _gkey(rw: Any) -> tuple[Any, ...]:
                 return (int(rw["user_id"]), str(rw["category"] or ""), str(rw["hhmm"] or ""), str(rw["label"] or ""),
-                        str(rw["on_date"] or ""), int(rw["tz_offset_min"] or 0))
+                        str(rw["on_date"] or ""), str(rw["tz_name"] or "") or int(rw["tz_offset_min"] or 0))
 
             sent_groups: set[tuple[Any, ...]] = set()
             for rw in rows:
-                tz_m = int(rw["tz_offset_min"] or 0)
-                ld = (now_utc - dt.timedelta(minutes=tz_m)).date().isoformat()
+                ld = _local_now(now_utc, str(rw["tz_name"] or ""), int(rw["tz_offset_min"] or 0)).date().isoformat()
                 if str(rw["last_sent_local_date"] or "") == ld:
                     sent_groups.add(_gkey(rw))
             for r in rows:
@@ -126,9 +149,7 @@ def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
                 uid = int(row["user_id"])
                 if usage_today.get(uid, 0) >= max_per_user:
                     continue
-                tz_off_min = int(row.get("tz_offset_min") or 0)
-                # tz_offset_min follows JS Date.getTimezoneOffset() (UTC - local, e.g. Denver MST = +420)
-                local_dt = now_utc - dt.timedelta(minutes=tz_off_min)
+                local_dt = _local_now(now_utc, str(row.get("tz_name") or ""), int(row.get("tz_offset_min") or 0))
                 local_date = local_dt.date().isoformat()
                 if str(row.get("last_sent_local_date") or "") == local_date:
                     continue

@@ -245,6 +245,28 @@ class PushSchedulerTests(unittest.TestCase):
             c2.close()
         self.assertEqual(out[0]["last_sent_local_date"], "2026-12-29")
 
+    def test_zone_name_follows_daylight_saving(self) -> None:
+        # Uploaded in winter (Denver = UTC-7, offset 420); in July Denver is UTC-6, so 09:00 local = 15:00 UTC.
+        self._put_src([self._item(key="meds:1:09:00", tz_offset_min=420, tz_name="America/Denver")], "phone")
+        summer_wrong = dt.datetime(2026, 7, 14, 16, 1, tzinfo=dt.timezone.utc)  # what the old fixed offset would have used
+        summer_right = dt.datetime(2026, 7, 14, 15, 1, tzinfo=dt.timezone.utc)
+        sched.run_scheduler_tick(self.store, summer_wrong)
+        self.assertEqual(self.sent, [])
+        sched.run_scheduler_tick(self.store, summer_right)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_without_zone_name_the_offset_is_used(self) -> None:
+        self._put_src([self._item(key="meds:1:09:00", tz_offset_min=420)], "phone")
+        sched.run_scheduler_tick(self.store, dt.datetime(2026, 7, 14, 16, 1, tzinfo=dt.timezone.utc))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_bad_zone_names_are_dropped_and_fall_back_to_offset(self) -> None:
+        for bad in ("Not/AZone", "../../etc/passwd", "x" * 200, "America/Denver; DROP", 12):
+            saved = self._put_src([self._item(key="k", tz_offset_min=420, tz_name=bad)], "phone")
+            self.assertEqual(saved[0]["tz_name"], "", bad)
+        good = self._put_src([self._item(key="k", tz_offset_min=420, tz_name="Europe/London")], "phone")
+        self.assertEqual(good[0]["tz_name"], "Europe/London")
+
     def test_per_user_daily_cap_blocks_scheduler(self) -> None:
         self.store.update_push_limits(self.conn, {"push_max_per_user_day": 1})
         self.store.record_push_usage(self.conn, self.uid, 1, 0, 100, day_utc="2026-12-29")

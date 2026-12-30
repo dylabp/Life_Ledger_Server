@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "11.1.1"
+SERVER_VERSION = "11.1.2"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -283,7 +283,7 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_status ON course_changes(status, id)")
-            # v11.1.1: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
+            # v11.1.2: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
             if "notification_id" not in {r[1] for r in conn.execute("PRAGMA table_info(course_changes)").fetchall()}:
                 conn.execute("ALTER TABLE course_changes ADD COLUMN notification_id INTEGER")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_item ON course_changes(course_id, hole, kind, item_key, status)")
@@ -632,6 +632,10 @@ class SyncStore:
             # so a phone and a desktop no longer wipe each other's list (which reset "already sent today" for both).
             if "source" not in ps_cols:
                 conn.execute("ALTER TABLE push_schedules ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+            # IANA zone name (e.g. "America/Denver"). The fixed tz_offset_min goes wrong for half the year after a daylight-saving
+            # change until the phone re-uploads; with a zone name the server follows the clock changes itself.
+            if "tz_name" not in ps_cols:
+                conn.execute("ALTER TABLE push_schedules ADD COLUMN tz_name TEXT NOT NULL DEFAULT ''")
             if "updated_at" not in ps_cols:
                 conn.execute("ALTER TABLE push_schedules ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
             # Rows written before keys existed get the same fallback key an older client's re-upload resolves to
@@ -1138,7 +1142,7 @@ class SyncStore:
 
     def list_push_schedules(self, conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
         rows = conn.execute(
-            "SELECT id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, sched_key, on_date, source, updated_at FROM push_schedules WHERE user_id = ? ORDER BY hhmm ASC, id ASC",
+            "SELECT id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, sched_key, on_date, source, updated_at, tz_name FROM push_schedules WHERE user_id = ? ORDER BY hhmm ASC, id ASC",
             (int(user_id),),
         ).fetchall()
         out = []
@@ -1161,6 +1165,19 @@ class SyncStore:
             return dt.date.fromisoformat(s).isoformat()
         except ValueError:
             return ""
+
+    @staticmethod
+    def _clean_tz_name(raw: Any) -> str:
+        """A valid IANA zone name or '' (never trust the client: unknown names fall back to the numeric offset)."""
+        name = str(raw or "").strip()[:64]
+        if not name or not re.fullmatch(r"[A-Za-z0-9_+\-]+(?:/[A-Za-z0-9_+\-]+){0,2}", name):
+            return ""
+        try:
+            from zoneinfo import ZoneInfo
+            ZoneInfo(name)
+        except Exception:
+            return ""
+        return name
 
     @staticmethod
     def _clean_sched_source(raw: Any) -> str:
@@ -1209,13 +1226,14 @@ class SyncStore:
             except (TypeError, ValueError):
                 tz_off = 0
             en = 1 if raw.get("enabled", True) else 0
+            tz_name = self._clean_tz_name(raw.get("tz_name"))
             on_date = self._clean_sched_date(raw.get("on_date"))
             skey = str(raw.get("key") or "").strip()[:96] or f"{cat}|{hhmm}|{label}"[:96]
             ident = (skey, on_date)
             if ident in seen_ids:
                 continue
             seen_ids.add(ident)
-            prepared.append((label, body, cat, hhmm, json.dumps(clean_days), tz_off, en, skey, on_date))
+            prepared.append((label, body, cat, hhmm, json.dumps(clean_days), tz_off, en, skey, on_date, tz_name))
         src = self._clean_sched_source(source)
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -1231,11 +1249,11 @@ class SyncStore:
                 ).fetchall()
             }
             conn.execute(f"DELETE FROM push_schedules WHERE user_id = ? AND source IN ({marks})", (int(user_id), *scope))
-            for label, body, cat, hhmm, days_json, tz_off, en, skey, on_date in prepared:
+            for label, body, cat, hhmm, days_json, tz_off, en, skey, on_date, tz_name in prepared:
                 conn.execute(
-                    """INSERT INTO push_schedules (user_id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, created_at, sched_key, on_date, source, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (int(user_id), label, body, cat, hhmm, days_json, tz_off, en, prev.get((skey, on_date), ""), ts, skey, on_date, src, ts),
+                    """INSERT INTO push_schedules (user_id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, created_at, sched_key, on_date, source, updated_at, tz_name)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (int(user_id), label, body, cat, hhmm, days_json, tz_off, en, prev.get((skey, on_date), ""), ts, skey, on_date, src, ts, tz_name),
                 )
             conn.execute("COMMIT")
         except Exception:
