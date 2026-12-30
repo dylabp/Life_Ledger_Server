@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "11.0.5"
+SERVER_VERSION = "11.1.0"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -283,7 +283,7 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_status ON course_changes(status, id)")
-            # v11.0.5: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
+            # v11.1.0: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
             if "notification_id" not in {r[1] for r in conn.execute("PRAGMA table_info(course_changes)").fetchall()}:
                 conn.execute("ALTER TABLE course_changes ADD COLUMN notification_id INTEGER")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_item ON course_changes(course_id, hole, kind, item_key, status)")
@@ -606,6 +606,13 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_push_sched_user ON push_schedules(user_id)")
+            # Additive: stable per-schedule key (keeps "already sent today" across re-uploads) and an optional
+            # one-off date (data-dependent pings fire only on that local date instead of repeating daily).
+            ps_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(push_schedules)").fetchall()}
+            if "sched_key" not in ps_cols:
+                conn.execute("ALTER TABLE push_schedules ADD COLUMN sched_key TEXT NOT NULL DEFAULT ''")
+            if "on_date" not in ps_cols:
+                conn.execute("ALTER TABLE push_schedules ADD COLUMN on_date TEXT NOT NULL DEFAULT ''")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS push_usage_daily (
                     day TEXT NOT NULL,
@@ -1107,7 +1114,7 @@ class SyncStore:
 
     def list_push_schedules(self, conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
         rows = conn.execute(
-            "SELECT id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date FROM push_schedules WHERE user_id = ? ORDER BY hhmm ASC, id ASC",
+            "SELECT id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, sched_key, on_date FROM push_schedules WHERE user_id = ? ORDER BY hhmm ASC, id ASC",
             (int(user_id),),
         ).fetchall()
         out = []
@@ -1121,14 +1128,30 @@ class SyncStore:
             out.append(d)
         return out
 
+    @staticmethod
+    def _clean_sched_date(raw: Any) -> str:
+        s = str(raw or "").strip()[:10]
+        if len(s) != 10:
+            return ""
+        try:
+            return dt.date.fromisoformat(s).isoformat()
+        except ValueError:
+            return ""
+
     def replace_push_schedules(self, conn: sqlite3.Connection, user_id: int, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Replace a user's schedule list atomically.
+
+        A re-upload must never make a ping fire twice: each item has a stable key (client ``key`` or
+        ``category|hhmm|label``) and rows whose key + one-off date are unchanged keep ``last_sent_local_date``.
+        """
         limits = self.get_push_limits(conn)
         max_sc = int(limits.get("push_max_schedules_per_user") or 20)
         max_b = int(limits.get("push_max_payload_bytes") or 512)
         if len(items) > max_sc:
             raise ValueError(f"Too many reminder schedules ({len(items)}). Server limit is {max_sc} per user.")
         ts = now_iso()
-        conn.execute("DELETE FROM push_schedules WHERE user_id = ?", (int(user_id),))
+        prepared: list[tuple[Any, ...]] = []
+        seen_ids: set[tuple[str, str]] = set()
         for raw in items:
             if not isinstance(raw, dict):
                 continue
@@ -1144,13 +1167,40 @@ class SyncStore:
             cat = str(raw.get("category") or "checkin").strip()[:24]
             days = raw.get("days") if isinstance(raw.get("days"), list) else [0, 1, 2, 3, 4, 5, 6]
             clean_days = sorted({int(x) for x in days if str(x).isdigit() and 0 <= int(x) <= 6}) or [0, 1, 2, 3, 4, 5, 6]
-            tz_off = max(-840, min(840, int(raw.get("tz_offset_min") or 0)))
+            try:
+                tz_off = max(-840, min(840, int(raw.get("tz_offset_min") or 0)))
+            except (TypeError, ValueError):
+                tz_off = 0
             en = 1 if raw.get("enabled", True) else 0
-            conn.execute(
-                """INSERT INTO push_schedules (user_id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?)""",
-                (int(user_id), label, body, cat, hhmm, json.dumps(clean_days), tz_off, en, ts),
-            )
+            on_date = self._clean_sched_date(raw.get("on_date"))
+            skey = str(raw.get("key") or "").strip()[:96] or f"{cat}|{hhmm}|{label}"[:96]
+            ident = (skey, on_date)
+            if ident in seen_ids:
+                continue
+            seen_ids.add(ident)
+            prepared.append((label, body, cat, hhmm, json.dumps(clean_days), tz_off, en, skey, on_date))
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            prev = {
+                (str(r["sched_key"] or ""), str(r["on_date"] or "")): str(r["last_sent_local_date"] or "")
+                for r in conn.execute(
+                    "SELECT sched_key, on_date, last_sent_local_date FROM push_schedules WHERE user_id = ?", (int(user_id),)
+                ).fetchall()
+            }
+            conn.execute("DELETE FROM push_schedules WHERE user_id = ?", (int(user_id),))
+            for label, body, cat, hhmm, days_json, tz_off, en, skey, on_date in prepared:
+                conn.execute(
+                    """INSERT INTO push_schedules (user_id, label, body, category, hhmm, days_json, tz_offset_min, enabled, last_sent_local_date, created_at, sched_key, on_date)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (int(user_id), label, body, cat, hhmm, days_json, tz_off, en, prev.get((skey, on_date), ""), ts, skey, on_date),
+                )
+            conn.execute("COMMIT")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
         return self.list_push_schedules(conn, user_id)
 
     def create_notification(

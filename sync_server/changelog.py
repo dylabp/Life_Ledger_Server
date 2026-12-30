@@ -4,6 +4,22 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.1.0",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v11.1.0 — Notifications: stop repeats and spam (phase 1) + Mobile PWA v13.1.0",
+        "highlights": [
+            "Bundles Mobile PWA v13.1.0.",
+            "Phone reminders no longer replay every missed alert when you open the app: only fresh ones pop up, the rest become one 'Earlier today' line in the Notification Center",
+            "Closed-app push pings keep their 'already sent today' mark when the schedule is re-uploaded, so completing a task can no longer re-send the ping",
+            "Bills, reminders, school, shift and shopping pings are now one-off dated pings (today and tomorrow) instead of stale daily repeats; older servers simply skip them",
+            "Server alerts are no longer shown twice on a push-enabled phone, and the phone inbox no longer double-counts them",
+            "Admin and security alert pushes are limited to one per kind every 10 minutes (extras arrive as one summary) and now respect the daily push caps; a cap of 0 now really means 0",
+            "Desktop reminders remember what they already sent in a device-local file, so syncing with your phone can no longer make them fire again",
+            "The 'update available' notice shows once per version",
+        ],
+    },
+    {
         "version": "11.0.5",
         "date": "2026-12-29",
         "channel": "release",

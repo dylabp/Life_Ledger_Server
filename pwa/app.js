@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.0.5";
+  const PWA_VERSION = "13.1.0";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -7033,13 +7033,16 @@
       } else if (!unseen.length && state.srvNotifBanner && !list.some((n) => n.id === state.srvNotifBanner.id)) {
         state.srvNotifBanner = null;
       }
-      if (unseen.length && (delivery === "both" || delivery === "push")) {
+      // A push-subscribed device already got this alert as a Web Push the moment the server created it, so the
+      // poll must not pop it a second time. Server alerts are listed from `state.srvNotifications` in the
+      // Notification Center, so they are never copied into the phone inbox either (that double-counted the badge).
+      if (unseen.length && (delivery === "both" || delivery === "push") && !webPushActiveHere()) {
         const newest = unseen[0];
         const alertedKey = "ll_m_srv_alerted_" + srvNotifDedupKey(newest) + "_" + newest.id;
         try {
           if (!localStorage.getItem(alertedKey)) {
             localStorage.setItem(alertedKey, "1");
-            await sendMobileNotification(newest.title || "LifeLedger Alert", newest.message || "", { severity: newest.severity, category: newest.category });
+            await sendMobileNotification(newest.title || "LifeLedger Alert", newest.message || "", { severity: newest.severity, category: newest.category, skipInbox: true });
           }
         } catch {}
       }
@@ -7355,13 +7358,13 @@
       if (reg && reg.pushManager && typeof reg.pushManager.getSubscription === "function") {
         try { localSub = await reg.pushManager.getSubscription(); } catch {}
       }
-      state.webPushSubscribed = Boolean(localSub && st.subscribed);
+      setWebPushSubscribed(Boolean(localSub && st.subscribed));
       if (autoSync && st.ready && state.auth && state.auth.token && ("Notification" in window) && Notification.permission === "granted" && readPref("notif_enabled", "1") === "1") {
         if (localSub) {
           if (!st.subscribed) {
             try {
               await api("/sync/v1/push/subscribe", { method: "POST", body: JSON.stringify({ subscription: localSub.toJSON ? localSub.toJSON() : localSub }) });
-              state.webPushSubscribed = true;
+              setWebPushSubscribed(true);
             } catch {}
           }
         } else if (readPref("notif_webpush_optout", "0") !== "1") {
@@ -7415,7 +7418,7 @@
         body: JSON.stringify({ subscription: payload }),
       });
       state.webPushStatus = saved.status || st;
-      state.webPushSubscribed = true;
+      setWebPushSubscribed(true);
       savePref("notif_webpush_optout", "0");
       savePref("notif_bg_mode", "webpush");
       savePref("notif_prompt_dismissed", "1");
@@ -7445,7 +7448,7 @@
       if (state.auth && state.auth.token) {
         await api("/sync/v1/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint: ep }) }).catch(() => {});
       }
-      state.webPushSubscribed = false;
+      setWebPushSubscribed(false);
       savePref("notif_webpush_optout", "1");
       toast("Closed-app Web Push disabled on this device.");
       render();
@@ -7454,17 +7457,58 @@
     }
   }
 
-  function buildMobilePushSchedules(includeTitles) {
+  // ---- Server-push coverage -------------------------------------------------------------------------------------
+  // When this device is subscribed to closed-app push AND the server holds a ping for a category, the server
+  // delivers that reminder. The app must not ALSO pop a local notification for it (that was the double/repeat spam).
+  function getPushCoveredCats() {
+    if (state.pushCoveredCats instanceof Set) return state.pushCoveredCats;
+    let arr = [];
+    try { arr = JSON.parse(localStorage.getItem("ll_m_push_cov") || "[]"); } catch {}
+    state.pushCoveredCats = new Set(Array.isArray(arr) ? arr.map(String) : []);
+    return state.pushCoveredCats;
+  }
+  function setPushCoveredCats(cats) {
+    state.pushCoveredCats = new Set((cats || []).map(String));
+    try { localStorage.setItem("ll_m_push_cov", JSON.stringify([...state.pushCoveredCats])); } catch {}
+  }
+  function setWebPushSubscribed(v) {
+    state.webPushSubscribed = Boolean(v);
+    try { localStorage.setItem("ll_m_wp_sub", v ? "1" : "0"); } catch {}
+  }
+  function webPushActiveHere() {
+    // Before the first status fetch of a session, fall back to the last known answer so a cold start never double-alerts.
+    if (state.webPushStatus) return Boolean(state.webPushSubscribed);
+    try { return localStorage.getItem("ll_m_wp_sub") === "1"; } catch { return false; }
+  }
+  function serverCoversCategory(cat) {
+    if (readPref("push_locked_broadcast_enabled", "1") !== "1") return false;
+    if (!webPushActiveHere()) return false;
+    const st = state.webPushStatus;
+    if (st && (st.scheduler_enabled === false || st.installed === false)) return false;
+    return getPushCoveredCats().has(String(cat || ""));
+  }
+
+  function buildMobilePushSchedules(includeTitles, opts = {}) {
     const tzOff = new Date().getTimezoneOffset();
+    // `dated` = the server understands one-off pings (`on_date`). Data-dependent pings (bills, reminders, school,
+    // shifts, shopping) are ONLY sent that way, so an old server never repeats stale text every day.
+    const dated = opts.dated === true;
+    const maxN = Math.max(1, Math.min(200, Number(opts.max) || 20));
     const out = [];
     const seen = new Set();
-    const add = (label, body, category, hhmm, days) => {
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const isoOffset = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+    const nowD = new Date();
+    const nowHm = `${pad2(nowD.getHours())}:${pad2(nowD.getMinutes())}`;
+    const add = (key, label, body, category, hhmm, days, onDate) => {
       const t = String(hhmm || "").trim().slice(0, 5);
       if (!/^\d{2}:\d{2}$/.test(t)) return;
-      const key = `${category}|${t}|${label}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      out.push({
+      const dk = `${key}|${onDate || ""}`;
+      const dk2 = `${category}|${t}|${label}|${onDate || ""}`;
+      if (seen.has(dk) || seen.has(dk2)) return;
+      seen.add(dk); seen.add(dk2);
+      const row = {
+        key: String(key).slice(0, 96),
         label: String(label).slice(0, 80),
         body: String(body).slice(0, 180),
         category,
@@ -7472,22 +7516,32 @@
         days: Array.isArray(days) && days.length ? days : [0, 1, 2, 3, 4, 5, 6],
         tz_offset_min: tzOff,
         enabled: true,
+      };
+      if (onDate) row.on_date = onDate;
+      out.push(row);
+    };
+    // Dated pings for today (only if that time is still ahead) and tomorrow. `build(n, iso)` returns {label, body} or null.
+    const addDated = (key, category, hhmm, build) => {
+      if (!dated) return;
+      [0, 1].forEach((n) => {
+        if (n === 0 && String(hhmm) <= nowHm) return;
+        const iso = isoOffset(n);
+        const r = build(n, iso);
+        if (r) add(`${key}`, r.label, r.body, category, hhmm, [0, 1, 2, 3, 4, 5, 6], iso);
       });
     };
-    const td = todayISO();
     const leadDays = Math.max(0, Number(readPref("notif_bills_lead_days", "1")));
-    const billCut = new Date(); billCut.setDate(billCut.getDate() + leadDays);
-    const billCutIso = billCut.toISOString().slice(0, 10);
 
     // 1. Medications (highest priority)
     if (readPref("notif_meds", "1") === "1") {
       tbl("medications").filter((m) => Number(m.is_active ?? m.active ?? 1) !== 0).forEach((m) => {
         const slots = getMedSlots(m);
         slots.forEach((sl) => {
-          const pad = String(sl || "").trim();
-          const hhmm = pad.length === 4 ? "0" + pad : pad;
+          const padS = String(sl || "").trim();
+          const hhmm = padS.length === 4 ? "0" + padS : padS;
           if (/^\d{2}:\d{2}$/.test(hhmm)) {
             add(
+              `meds:${m.id ?? m.name}:${hhmm}`,
               includeTitles ? `Take ${m.name}` : "Medication Reminder",
               includeTitles ? `${getMedDosageText(m) || "Scheduled dose"}` : "Time for a scheduled medication.",
               "meds",
@@ -7501,6 +7555,7 @@
     // 2. Daily Check-In
     if (readPref("notif_checkin", "1") === "1") {
       add(
+        "checkin",
         includeTitles ? "Daily Check-In Reminder" : "LifeLedger Check-In",
         includeTitles ? "Review meds, bills, shifts & daily check-in." : "Open LifeLedger for your scheduled check-in.",
         "checkin",
@@ -7510,57 +7565,49 @@
     }
     // 3. Upcoming Bills & Subscriptions due soon
     if (readPref("notif_bills", "1") === "1") {
-      const dueB = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.active !== 0 && s.next_due_date && s.next_due_date <= billCutIso);
-      if (dueB.length) {
-        add(
-          includeTitles ? `${dueB.length} Bill${dueB.length === 1 ? "" : "s"} Due Soon` : "Bills Due Reminder",
-          includeTitles ? dueB.slice(0, 2).map((b) => b.name || b.title || "Bill").join(", ") : "Open LifeLedger to check upcoming bills.",
-          "bills",
-          "09:30",
-          [0, 1, 2, 3, 4, 5, 6]
-        );
-      }
+      addDated("bills", "bills", "09:30", (n) => {
+        const cutIso = isoOffset(n + leadDays);
+        const dueB = tbl("subscriptions").filter((s) => (s.status || "active") === "active" && s.active !== 0 && s.next_due_date && String(s.next_due_date).slice(0, 10) <= cutIso);
+        if (!dueB.length) return null;
+        return {
+          label: includeTitles ? `${dueB.length} Bill${dueB.length === 1 ? "" : "s"} Due Soon` : "Bills Due Reminder",
+          body: includeTitles ? dueB.slice(0, 2).map((b) => b.name || b.title || "Bill").join(", ") : "Open LifeLedger to check upcoming bills.",
+        };
+      });
     }
     // 4. Reminders & Tasks due today/overdue
     if (readPref("notif_reminders", "1") === "1") {
-      const dueR = tbl("reminders").filter((r) => !Number(r.is_completed) && !Number(r.is_demo || 0) && r.due_date && String(r.due_date).slice(0, 10) <= td);
-      if (dueR.length) {
-        add(
-          includeTitles ? `${dueR.length} Reminder${dueR.length === 1 ? "" : "s"} Due` : "Reminders Due",
-          includeTitles ? dueR.slice(0, 2).map((r) => r.title || "Task").join(", ") : "You have open reminders due today.",
-          "reminders",
-          "09:00",
-          [0, 1, 2, 3, 4, 5, 6]
-        );
-      }
+      addDated("reminders", "reminders", "09:00", (n, iso) => {
+        const dueR = tbl("reminders").filter((r) => !Number(r.is_completed) && !Number(r.is_demo || 0) && r.due_date && String(r.due_date).slice(0, 10) <= iso);
+        if (!dueR.length) return null;
+        return {
+          label: includeTitles ? `${dueR.length} Reminder${dueR.length === 1 ? "" : "s"} Due` : "Reminders Due",
+          body: includeTitles ? dueR.slice(0, 2).map((r) => r.title || "Task").join(", ") : "You have open reminders due today.",
+        };
+      });
     }
     // 5. School Assignments due soon
     if (readPref("notif_school", "1") === "1") {
       const sLead = Math.max(0, Number(readPref("notif_school_lead_days", "1")));
-      const sCut = new Date(); sCut.setDate(sCut.getDate() + sLead);
-      const sCutIso = sCut.toISOString().slice(0, 10);
-      const dueA = tbl("assignments").filter((a) => !["completed", "done", "submitted", "graded"].includes(String(a.status || "").toLowerCase()) && a.due_date && String(a.due_date).slice(0, 10) <= sCutIso);
-      if (dueA.length) {
-        add(
-          includeTitles ? `${dueA.length} Assignment${dueA.length === 1 ? "" : "s"} Due` : "School Reminder",
-          includeTitles ? dueA.slice(0, 2).map((a) => a.title || "Assignment").join(", ") : "Check upcoming school assignments.",
-          "school",
-          "10:00",
-          [0, 1, 2, 3, 4, 5, 6]
-        );
-      }
+      addDated("school", "school", "10:00", (n) => {
+        const sCutIso = isoOffset(n + sLead);
+        const dueA = tbl("assignments").filter((a) => !["completed", "done", "submitted", "graded"].includes(String(a.status || "").toLowerCase()) && a.due_date && String(a.due_date).slice(0, 10) <= sCutIso);
+        if (!dueA.length) return null;
+        return {
+          label: includeTitles ? `${dueA.length} Assignment${dueA.length === 1 ? "" : "s"} Due` : "School Reminder",
+          body: includeTitles ? dueA.slice(0, 2).map((a) => a.title || "Assignment").join(", ") : "Check upcoming school assignments.",
+        };
+      });
     }
-    // 6. Work Shifts
-    const shiftsToday = tbl("work_shifts").filter((s) => String(s.date || "").slice(0, 10) === td && s.start_time);
-    if (shiftsToday.length) {
-      add(
-        includeTitles ? `Shift Today: ${shiftsToday[0].job_name || "Work"}` : "Work Shift Reminder",
-        includeTitles ? `Starts at ${shiftsToday[0].start_time}` : "You have a scheduled shift today.",
-        "shifts",
-        "07:30",
-        [0, 1, 2, 3, 4, 5, 6]
-      );
-    }
+    // 6. Work Shifts (that day's shift only)
+    addDated("shifts", "shifts", "07:30", (n, iso) => {
+      const sh = tbl("work_shifts").filter((x) => String(x.date || "").slice(0, 10) === iso && x.start_time);
+      if (!sh.length) return null;
+      return {
+        label: includeTitles ? `Shift ${n === 0 ? "Today" : "Tomorrow"}: ${sh[0].job_name || "Work"}` : "Work Shift Reminder",
+        body: includeTitles ? `Starts at ${sh[0].start_time}` : `You have a scheduled shift ${n === 0 ? "today" : "tomorrow"}.`,
+      };
+    });
     // 7. Gig Work Platforms
     if (readPref("notif_gig", "1") === "1") {
       getMobileGigPlatforms().filter((g) => g.enabled).forEach((g) => {
@@ -7568,6 +7615,7 @@
           : g.schedule === "custom" ? ((g.custom_days || []).map(Number))
           : [Number(g.weekly_day ?? 0)];
         add(
+          `gig:${g.id}`,
           includeTitles ? `Log ${g.name} Earnings` : "Earnings Log Reminder",
           includeTitles ? `Record ${g.name} miles & pay.` : "Time to log your gig/job earnings.",
           "gig",
@@ -7578,19 +7626,25 @@
     }
     // 8. Daily Routines / Workouts / Shopping
     if (readPref("notif_routines", "1") === "1" && tbl("routines").some((r) => r.is_active !== 0)) {
-      add("Daily Routines", "Open LifeLedger to check off today's routines.", "routines", readPref("notif_routines_time", "18:30"), [0, 1, 2, 3, 4, 5, 6]);
+      add("routines", "Daily Routines", "Open LifeLedger to check off today's routines.", "routines", readPref("notif_routines_time", "18:30"), [0, 1, 2, 3, 4, 5, 6]);
     }
     if (readPref("notif_workouts", "0") === "1") {
-      add("Workout Reminder", "Ready to log today's workout or run?", "workouts", readPref("notif_workouts_time", "17:30"), [0, 1, 2, 3, 4, 5, 6]);
+      add("workouts", "Workout Reminder", "Ready to log today's workout or run?", "workouts", readPref("notif_workouts_time", "17:30"), [0, 1, 2, 3, 4, 5, 6]);
     }
-    if (readPref("notif_shopping", "0") === "1" && tbl("shopping_items").some((i) => !Number(i.is_checked || i.checked))) {
-      add("Shopping List", "You have unchecked items waiting on your list.", "shopping", "17:00", [0, 1, 2, 3, 4, 5, 6]);
+    if (readPref("notif_shopping", "0") === "1") {
+      addDated("shopping", "shopping", "17:00", () => {
+        if (!tbl("shopping_items").some((i) => !Number(i.is_checked || i.checked))) return null;
+        return { label: "Shopping List", body: "You have unchecked items waiting on your list." };
+      });
     }
-    return out.slice(0, 20);
+    return out.slice(0, maxN);
   }
 
-  let _lastPushSchedSig = "";
   let _mPushSchedTimer = null;
+  const PUSH_SCHED_RESYNC_MS = 6 * 3600 * 1000;
+  function _readPushSchedSig() {
+    try { const o = JSON.parse(localStorage.getItem("ll_m_push_sched_sig") || "{}"); return (o && typeof o === "object") ? o : {}; } catch { return {}; }
+  }
   function _applyMobilePhonePingsDefaultOn() {
     try {
       if (readPref("phone_pings_default_on_v1", "0") !== "1") {
@@ -7617,23 +7671,30 @@
       if (!silent) await clearMobilePushSchedulesFromServer();
       return;
     }
-    if (state.webPushStatus && state.webPushStatus.scheduler_enabled === false) {
+    // The server's capabilities decide what we may send. Never upload a partial list while they are unknown:
+    // the upload replaces the whole schedule on the server.
+    if (!state.webPushStatus && navigator.onLine) { try { await fetchWebPushStatus({ autoSync: false }); } catch {} }
+    const wpSt = state.webPushStatus;
+    if (!wpSt) return;
+    if (wpSt.scheduler_enabled === false) {
       if (!silent) toast("Phone pings are currently disabled by your Sync Server admin.", true);
       return;
     }
     const incTitles = readPref("push_locked_broadcast_titles", "0") === "1";
-    const schedules = buildMobilePushSchedules(incTitles);
+    const lim = Number(wpSt.limits && wpSt.limits.push_max_schedules_per_user) || 20;
+    const schedules = buildMobilePushSchedules(incTitles, { dated: wpSt.dated_schedules === true, max: lim });
     const sig = JSON.stringify(schedules);
-    if (silent && sig === _lastPushSchedSig) return;
+    const prev = _readPushSchedSig();
+    if (silent && prev.sig === sig && (Date.now() - Number(prev.ts || 0)) < PUSH_SCHED_RESYNC_MS) return;
     try {
       const res = await api("/sync/v1/push/schedules", {
         method: "PUT",
         body: JSON.stringify({ schedules }),
       });
-      _lastPushSchedSig = sig;
+      try { localStorage.setItem("ll_m_push_sched_sig", JSON.stringify({ sig, ts: Date.now() })); } catch {}
+      setPushCoveredCats(schedules.map((x) => x.category));
       state.lastPushScheduleCount = (res.schedules || []).length;
       if (!silent) {
-        const lim = (res && res.limits && res.limits.push_max_schedules_per_user) || 20;
         toast(`Synced ${state.lastPushScheduleCount}/${lim} locked-screen ping(s) to server ✓`);
         render();
       }
@@ -7646,6 +7707,8 @@
     if (!state.auth || !state.auth.token) return;
     try {
       await api("/sync/v1/push/schedules", { method: "DELETE" });
+      setPushCoveredCats([]);
+      try { localStorage.removeItem("ll_m_push_sched_sig"); } catch {}
       toast("Cleared unencrypted push schedule from server ✓");
       render();
     } catch (err) {
@@ -7712,6 +7775,7 @@
     const bypassQuiet = (isCrit && readPref("notif_quiet_bypass_crit", "1") === "1") || (isMed && readPref("notif_quiet_bypass_meds", "1") === "1");
     const quiet = isInNotifQuietHours() && !bypassQuiet;
     if (!opts.skipInbox) pushNotifInbox(title, body, { severity: sev, category: cat, nav: opts.nav || "" });
+    if (opts.inboxOnly) return false; // recorded in the Notification Center only: no pop-up, sound or vibration
     if (delivery === "silent" || (quiet && !opts.force) || (!isCrit && !opts.force && isNotifSnoozed("global"))) {
       if (opts.force) toast(title + ": " + body);
       return false;
@@ -7820,9 +7884,21 @@
     const sched = getCiSetting("checkin_schedule", "evening");
     const ciDone = tbl("daily_checkins").some((c) => c.date === td && c.completed_at);
     const repeatMs = Math.max(15, fCfg.repeatMins || 90) * 60000;
+    // A reminder only pops up if we notice it while it is still fresh. Anything older (the phone was asleep, the
+    // app was closed, iOS suspended the page) is recorded ONCE as a "missed" summary instead of a burst of
+    // notifications: the server already pushed it at its real time when closed-app push is on.
+    const FRESH_MINS = 15;
+    const MAX_POPUPS_PER_RUN = 3;
+    const nowMins = now.getHours() * 60 + now.getMinutes();
+    const toMinsOf = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || "")); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+    const missed = [];
+    let popups = 0;
     const maybeFire = (slot, targetTime, title, body, allowRepeat = false, meta = {}) => {
       if (targetTime && hhmm < targetTime) return;
       const key = `ll_m_nf_${td}_${slot}`;
+      const snzKey = `ll_m_nf_snz_${td}_${slot}`;
+      let isRepeat = false;
+      let wasSnoozed = false;
       try {
         const prevRaw = localStorage.getItem(key);
         if (prevRaw) {
@@ -7830,15 +7906,34 @@
           const prevTs = Number(prevRaw);
           if (Number.isFinite(prevTs) && prevTs > 1000 && (Date.now() - prevTs) < repeatMs) return;
           if (!Number.isFinite(prevTs) || prevTs <= 1000) return;
+          isRepeat = true;
         }
+        wasSnoozed = localStorage.getItem(snzKey) === "1";
         localStorage.setItem(key, String(Date.now()));
+        if (wasSnoozed) localStorage.removeItem(snzKey);
       } catch { return; }
-      sendMobileNotification(title, body, meta);
+      const cat = String((meta && meta.category) || "general");
+      const fresh = isRepeat || wasSnoozed || cat === "digest" || cat === "focus" || targetTime == null || targetTime === ""
+        || (toMinsOf(targetTime) != null && nowMins - toMinsOf(targetTime) <= FRESH_MINS);
+      if (!fresh) { missed.push(title); return; }
+      // The server already delivers this category as a closed-app push to this device: record it, don't pop it twice.
+      if (!isRepeat && serverCoversCategory(cat)) { sendMobileNotification(title, body, { ...meta, inboxOnly: true }); return; }
+      // Meds and security alerts are never held back and never use up the pop-up budget.
+      if (cat !== "meds" && cat !== "security") {
+        if (popups >= MAX_POPUPS_PER_RUN) { missed.push(title); return; }
+        popups += 1;
+      }
+      // Follow-up nudges (levels 4-5) are repeats of the same reminder: keep them out of the inbox history.
+      sendMobileNotification(title, body, isRepeat ? { ...meta, skipInbox: true } : meta);
     };
     const digestMode = readPref("notif_digest_mode", "0") === "1";
     const digestItems = [];
     const dispatch = (slot, targetTime, title, body, allowRepeat, cat, nav) => {
-      if (isNotifSnoozed(cat) || isNotifSnoozed("global")) return;
+      if (isNotifSnoozed(cat) || isNotifSnoozed("global")) {
+        // Remember that this one is waiting out a snooze, so it still pops up (as fresh) once the snooze ends.
+        if (!targetTime || hhmm >= targetTime) { try { localStorage.setItem(`ll_m_nf_snz_${td}_${slot}`, "1"); } catch {} }
+        return;
+      }
       if (digestMode && cat !== "meds" && cat !== "security") {
         if (targetTime && hhmm < targetTime) return;
         digestItems.push(`${title}: ${body}`);
@@ -7915,8 +8010,13 @@
       if (readPref("notif_bills", "1") === "1" && billCnt) parts.push(`${billCnt} bill${billCnt > 1 ? "s" : ""}`);
       if (asgCnt) parts.push(`${asgCnt} assignment${asgCnt > 1 ? "s" : ""}`);
       if (parts.length && (fCfg.level === 5 || hhmm >= "10:00")) {
-        maybeFire(`focus_unfinished_${fCfg.level}`, fCfg.level === 5 ? "08:00" : "10:00", `${fCfg.icon} Focus Check-In (${fCfg.label})`, `Still open today: ${parts.join(" • ")}. Tap Check-In to finish!`, true);
+        maybeFire(`focus_unfinished_${fCfg.level}`, fCfg.level === 5 ? "08:00" : "10:00", `${fCfg.icon} Focus Check-In (${fCfg.label})`, `Still open today: ${parts.join(" • ")}. Tap Check-In to finish!`, true, { category: "focus", nav: "checkin" });
       }
+    }
+    // One quiet line for everything that was already late when we noticed (no pop-ups, no sound).
+    if (missed.length) {
+      const shown = missed.slice(0, 3).join(" • ");
+      sendMobileNotification("Earlier today", `${missed.length} reminder${missed.length === 1 ? "" : "s"} already due earlier: ${shown}${missed.length > 3 ? " …" : ""}`, { category: "missed", nav: "checkin", inboxOnly: true });
     }
   }
 
@@ -31736,7 +31836,12 @@
             if (state.serverHealth && state.serverHealth.pwa_version && state.serverHealth.pwa_version !== PWA_VERSION) {
               state.updateAvailable = true;
               render();
-              if (readPref("notif_updates", "1") === "1") sendMobileNotification("LifeLedger Update Available", `Version v${state.serverHealth.pwa_version} is ready.`);
+              if (readPref("notif_updates", "1") === "1") {
+                // Once per version: this block runs on every cold launch while the versions differ.
+                let alreadyTold = false;
+                try { alreadyTold = localStorage.getItem("ll_m_upd_notified") === String(state.serverHealth.pwa_version); if (!alreadyTold) localStorage.setItem("ll_m_upd_notified", String(state.serverHealth.pwa_version)); } catch {}
+                if (!alreadyTold) sendMobileNotification("LifeLedger Update Available", `Version v${state.serverHealth.pwa_version} is ready.`);
+              }
               openUpdatePopup(state.serverHealth.pwa_version);
             }
           }
@@ -31841,7 +31946,7 @@
     } catch {}
   }
 
-  // ---- v11.0.5: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.1.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

@@ -81,13 +81,17 @@ def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
             day_utc = now_utc.date().isoformat()
             usage_today = store.get_push_usage_today_map(conn, day_utc)
             global_sent_today = sum(usage_today.values())
-            max_global = int(limits.get("push_max_global_day") or 500)
-            max_per_user = int(limits.get("push_max_per_user_day") or 40)
+            max_global = int(limits.get("push_max_global_day", 500))
+            max_per_user = int(limits.get("push_max_per_user_day", 40))
             max_bytes = int(limits.get("push_max_payload_bytes") or 512)
 
             if global_sent_today >= max_global:
                 _LAST_SENT_COUNT = 0
                 return 0
+
+            # Housekeeping: one-off pings for dates well in the past can never fire again.
+            stale_cut = (now_utc.date() - dt.timedelta(days=3)).isoformat()
+            conn.execute("DELETE FROM push_schedules WHERE on_date <> '' AND on_date < ?", (stale_cut,))
 
             rows = conn.execute(
                 """SELECT ps.*
@@ -107,6 +111,10 @@ def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
                 local_dt = now_utc - dt.timedelta(minutes=tz_off_min)
                 local_date = local_dt.date().isoformat()
                 if str(row.get("last_sent_local_date") or "") == local_date:
+                    continue
+                # One-off (data-dependent) pings fire only on their own local date; recurring ones use the weekday list.
+                on_date = str(row.get("on_date") or "").strip()
+                if on_date and on_date != local_date:
                     continue
                 target_hhmm = str(row.get("hhmm") or "").strip()
                 if len(target_hhmm) != 5 or target_hhmm[2] != ":":
@@ -128,7 +136,7 @@ def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
                 except Exception:
                     days = []
                 js_day = _js_weekday_to_iso_mon0(local_dt.weekday())
-                if days and js_day not in [int(x) for x in days if str(x).isdigit()]:
+                if not on_date and days and js_day not in [int(x) for x in days if str(x).isdigit()]:
                     continue
 
                 cat = str(row.get("category") or "rem").strip().lower()
@@ -141,6 +149,14 @@ def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
                     "tag": f"ll-sched-{cat}",
                     "renotify": True,
                 }
+                # Claim today's slot BEFORE sending: a re-upload of the schedule list (or a second tick) that lands
+                # mid-send must never see this ping as unsent. If the row vanished or was already claimed, skip.
+                claimed = conn.execute(
+                    "UPDATE push_schedules SET last_sent_local_date = ? WHERE id = ? AND COALESCE(last_sent_local_date, '') <> ?",
+                    (local_date, int(row["id"]), local_date),
+                ).rowcount
+                if not claimed:
+                    continue
                 res = webpush_mod.send_push_to_user(conn, store.data_dir, uid, payload, max_payload_bytes=max_bytes)
                 sent_n = int(res.get("sent") or 0)
                 fail_n = int(res.get("failed") or 0)
@@ -148,11 +164,12 @@ def run_scheduler_tick(store, now_utc: dt.datetime | None = None) -> int:
                 if res.get("last_error"):
                     last_err = str(res.get("last_error"))[:200]
                 store.record_push_usage(conn, uid, sent_n, fail_n, wire_b, day_utc=day_utc)
-                # Mark sent for today on success or if user has no active subscriptions (avoids retry storm)
-                if sent_n > 0 or fail_n == 0:
+                # Keep the claim on success or if the user has no active subscriptions (avoids retry storm);
+                # release it only when every delivery attempt failed so the next tick (inside the grace window) retries.
+                if sent_n == 0 and fail_n > 0:
                     conn.execute(
-                        "UPDATE push_schedules SET last_sent_local_date = ? WHERE id = ?",
-                        (local_date, int(row["id"])),
+                        "UPDATE push_schedules SET last_sent_local_date = '' WHERE id = ? AND last_sent_local_date = ?",
+                        (int(row["id"]), local_date),
                     )
                 if sent_n > 0:
                     sent_total += sent_n

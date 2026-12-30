@@ -533,11 +533,36 @@ def make_handler(
     gulp_push_lock = threading.Lock()
     PROBE_PATTERNS = ("/.env", "/wp-admin", "/wp-login", "/phpmyadmin", "/.git", "/etc/passwd", "/cgi-bin", "/actuator", "/config.json", "..", "\\", "%2e%2e", "%00", ".sqlite", ".db")
 
+    # Server-alert push limiter: one push per (audience, user, tag) per window. Extra alerts inside the window are
+    # counted and delivered as ONE "N more alerts" summary when the window ends, so a flood (probe spike, login
+    # abuse, many bug reports) can never become a stream of pushes to a phone.
+    ALERT_PUSH_WINDOW_S = 600.0
+    alert_push_state: dict[tuple[str, int, str], dict[str, Any]] = {}
+    alert_push_lock = threading.Lock()
+
+    def _alert_push_flush(key: tuple[str, int, str], base: dict[str, Any], aud_k: str, uid_k: int | None) -> None:
+        with alert_push_lock:
+            st = alert_push_state.get(key)
+            if not st:
+                return
+            n_more = int(st.get("suppressed") or 0)
+            st["suppressed"] = 0
+            st["timer"] = None
+            if n_more > 0:
+                st["last"] = time.monotonic()
+        if n_more > 0:
+            summary = dict(base)
+            summary["title"] = f"LifeLedger: {n_more} more alert{'s' if n_more != 1 else ''}"
+            summary["body"] = "Open LifeLedger and check the Notification Center."
+            summary["renotify"] = False
+            webpush_mod.dispatch_push_async(store, aud_k, summary, user_id=uid_k)
+
     def _on_notif_created(created: dict[str, Any]) -> None:
         aud = str(created.get("audience") or "admins").lower()
         target_uid = created.get("target_user_id")
         sev = str(created.get("severity") or "info").lower()
         cat = str(created.get("category") or "system").lower()
+        uid_k = int(target_uid) if target_uid is not None else None
         payload = {
             "title": str(created.get("title") or "LifeLedger Alert")[:80],
             "body": str(created.get("message") or "Open LifeLedger to view.")[:200],
@@ -546,7 +571,26 @@ def make_handler(
             "tag": "ll-sec" if sev in ("security", "critical") else ("ll-bug" if cat == "bug_report" else f"ll-{cat}"),
             "renotify": True,
         }
-        webpush_mod.dispatch_push_async(store, aud, payload, user_id=int(target_uid) if target_uid is not None else None)
+        # easter_egg and social kudos already have their own throttles at the call site.
+        if cat not in ("easter_egg", "social_kudos"):
+            key = (aud, uid_k if uid_k is not None else -1, payload["tag"])
+            now_m = time.monotonic()
+            with alert_push_lock:
+                if len(alert_push_state) > 500:
+                    for k_old in [k for k, v in alert_push_state.items() if not v.get("timer") and now_m - float(v.get("last") or 0) > 3600]:
+                        alert_push_state.pop(k_old, None)
+                st = alert_push_state.setdefault(key, {"last": -1e9, "suppressed": 0, "timer": None})
+                if now_m - float(st["last"]) < ALERT_PUSH_WINDOW_S:
+                    st["suppressed"] = int(st.get("suppressed") or 0) + 1
+                    if st.get("timer") is None:
+                        delay = max(1.0, ALERT_PUSH_WINDOW_S - (now_m - float(st["last"])) + 1.0)
+                        tm = threading.Timer(delay, _alert_push_flush, args=(key, dict(payload), aud, uid_k))
+                        tm.daemon = True
+                        st["timer"] = tm
+                        tm.start()
+                    return
+                st["last"] = now_m
+        webpush_mod.dispatch_push_async(store, aud, payload, user_id=uid_k, critical=(sev == "critical"))
 
     store.on_notification_created = _on_notif_created
 
@@ -2087,6 +2131,8 @@ def make_handler(
                     st["scheduler_enabled"] = bool(lims.get("push_scheduler_enabled", True))
                     st["limits"] = lims
                     st["subscribed"] = bool(st.get("user_subscription_count", 0) > 0) if sess else False
+                    # Capability flag: this server understands per-schedule `key` + one-off `on_date` pings.
+                    st["dated_schedules"] = True
                     self._send_json(st)
                     return
 

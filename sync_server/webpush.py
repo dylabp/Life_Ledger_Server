@@ -312,8 +312,14 @@ def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payloa
     failed = 0
     pruned = 0
     last_err = ""
+    per_user_sent: dict[int, int] = {}
+    per_user_failed: dict[int, int] = {}
     ts = _now_iso()
     for row in rows:
+        try:
+            row_uid = int(row.get("user_id") or 0)
+        except (TypeError, ValueError):
+            row_uid = 0
         sub_info = {
             "endpoint": row["endpoint"],
             "keys": {"p256dh": row["p256dh"], "auth": row["auth"]},
@@ -338,6 +344,7 @@ def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payloa
                 timeout=8,
             )
             sent += 1
+            per_user_sent[row_uid] = per_user_sent.get(row_uid, 0) + 1
             conn.execute(
                 "UPDATE push_subscriptions SET last_ok_at = ?, last_error = '' WHERE id = ?",
                 (ts, int(row["id"])),
@@ -357,11 +364,13 @@ def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payloa
                 last_err = f"Push subscription expired (HTTP {status}) — please re-enable Closed-App Push."
             else:
                 failed += 1
+                per_user_failed[row_uid] = per_user_failed.get(row_uid, 0) + 1
                 msg = f"Push rejected (HTTP {status or '?'})" + (f": {body_txt}" if body_txt else f": {str(exc)[:140]}")
                 last_err = msg[:220]
                 conn.execute("UPDATE push_subscriptions SET last_error = ? WHERE id = ?", (last_err, int(row["id"])))
         except Exception as exc:
             failed += 1
+            per_user_failed[row_uid] = per_user_failed.get(row_uid, 0) + 1
             msg = str(exc)[:220]
             last_err = msg
             conn.execute("UPDATE push_subscriptions SET last_error = ? WHERE id = ?", (msg, int(row["id"])))
@@ -376,6 +385,9 @@ def _send_to_rows(conn, data_dir: Path | str, rows: list[dict[str, Any]], payloa
         "payload_bytes": sent * payload_len,
         "wire_bytes": wire_bytes,
         "last_error": last_err,
+        "per_user_sent": per_user_sent,
+        "per_user_failed": per_user_failed,
+        "payload_len": payload_len,
     }
     if not ok:
         out["error"] = last_err or "Push delivery failed."
@@ -387,8 +399,8 @@ def send_push_to_user(conn, data_dir: Path | str, user_id: int, payload: dict[st
     return _send_to_rows(conn, data_dir, rows, payload, max_payload_bytes=max_payload_bytes)
 
 
-def send_push_to_admins(conn, data_dir: Path | str, payload: dict[str, Any]) -> dict[str, Any]:
-    rows = [
+def _admin_rows(conn) -> list[dict[str, Any]]:
+    return [
         dict(r)
         for r in conn.execute(
             """SELECT ps.id, ps.user_id, ps.endpoint, ps.p256dh, ps.auth
@@ -397,11 +409,10 @@ def send_push_to_admins(conn, data_dir: Path | str, payload: dict[str, Any]) -> 
                WHERE u.role = 'admin' AND u.status = 'approved'"""
         ).fetchall()
     ]
-    return _send_to_rows(conn, data_dir, rows, payload)
 
 
-def send_push_to_all(conn, data_dir: Path | str, payload: dict[str, Any]) -> dict[str, Any]:
-    rows = [
+def _all_rows(conn) -> list[dict[str, Any]]:
+    return [
         dict(r)
         for r in conn.execute(
             """SELECT ps.id, ps.user_id, ps.endpoint, ps.p256dh, ps.auth
@@ -410,11 +421,22 @@ def send_push_to_all(conn, data_dir: Path | str, payload: dict[str, Any]) -> dic
                WHERE u.status = 'approved'"""
         ).fetchall()
     ]
-    return _send_to_rows(conn, data_dir, rows, payload)
 
 
-def dispatch_push_async(store, audience: str, payload: dict[str, Any], user_id: int | None = None) -> None:
-    """Best-effort non-blocking push dispatch for server broadcasts & security alerts."""
+def send_push_to_admins(conn, data_dir: Path | str, payload: dict[str, Any]) -> dict[str, Any]:
+    return _send_to_rows(conn, data_dir, _admin_rows(conn), payload)
+
+
+def send_push_to_all(conn, data_dir: Path | str, payload: dict[str, Any]) -> dict[str, Any]:
+    return _send_to_rows(conn, data_dir, _all_rows(conn), payload)
+
+
+def dispatch_push_async(store, audience: str, payload: dict[str, Any], user_id: int | None = None, critical: bool = False) -> None:
+    """Best-effort non-blocking push dispatch for server broadcasts & security alerts.
+
+    Honors the same admin-set daily caps as scheduled pings and records usage, so an alert storm can never
+    become an unbounded stream of pushes. ``critical`` alerts bypass the caps (but are still counted).
+    """
     if not _WEBPUSH_AVAILABLE:
         return
     aud = str(audience or "admins").lower()
@@ -423,13 +445,28 @@ def dispatch_push_async(store, audience: str, payload: dict[str, Any], user_id: 
         try:
             conn = store.connect()
             try:
+                limits = store.get_push_limits(conn)
+                max_bytes = int(limits.get("push_max_payload_bytes") or 512)
                 if aud == "user" and user_id is not None:
-                    send_push_to_user(conn, store.data_dir, int(user_id), payload)
+                    rows = list_subscriptions_for_user(conn, int(user_id))
                 elif aud == "all":
-                    send_push_to_all(conn, store.data_dir, payload)
+                    rows = _all_rows(conn)
                 else:
-                    send_push_to_admins(conn, store.data_dir, payload)
-                conn.commit()
+                    rows = _admin_rows(conn)
+                if not critical:
+                    usage = store.get_push_usage_today_map(conn)
+                    if sum(usage.values()) >= int(limits.get("push_max_global_day", 500)):
+                        return
+                    cap = int(limits.get("push_max_per_user_day", 40))
+                    rows = [r for r in rows if usage.get(int(r.get("user_id") or 0), 0) < cap]
+                if not rows:
+                    return
+                res = _send_to_rows(conn, store.data_dir, rows, payload, max_payload_bytes=max_bytes)
+                per_len = int(res.get("payload_len") or 0) + 1200
+                for uid_k in set(res.get("per_user_sent", {})) | set(res.get("per_user_failed", {})):
+                    n_ok = int(res.get("per_user_sent", {}).get(uid_k, 0))
+                    n_bad = int(res.get("per_user_failed", {}).get(uid_k, 0))
+                    store.record_push_usage(conn, int(uid_k), n_ok, n_bad, n_ok * per_len)
             finally:
                 conn.close()
         except Exception:

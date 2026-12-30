@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v11.0.5`)
+# LifeLedger Sync Server (`v11.1.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v11.0.5` *(bundles Mobile PWA `v13.0.5` at `/m/`)*  
+**Current Version:** `v11.1.0` *(bundles Mobile PWA `v13.1.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v11.0.5` (Current)** — File Cabinet: 'Run Setup Wizard' and '+ Add First File / Scan' on the empty cabinet now work (two buttons shared one id, so only the toolbar copy was wired); Workout Plans: 'Import' and 'Create Blank Plan' on the empty state now work (same cause); Settings: the custom 'Border Style' dropdown no longer gets ignored on Save (duplicate id); Mobile: shared-id buttons bind every copy; new regression test for duplicate ids and dead buttons Bundles Mobile PWA `v13.0.5`.
+- **`v11.1.0` (Current)** — Phone reminders no longer replay every missed alert when you open the app: only fresh ones pop up, the rest become one 'Earlier today' line in the Notification Center; Closed-app push pings keep their 'already sent today' mark when the schedule is re-uploaded, so completing a task can no longer re-send the ping; Bills, reminders, school, shift and shopping pings are now one-off dated pings (today and tomorrow) instead of stale daily repeats; older servers simply skip them; Server alerts are no longer shown twice on a push-enabled phone, and the phone inbox no longer double-counts them; Admin and security alert pushes are limited to one per kind every 10 minutes (extras arrive as one summary) and now respect the daily push caps; a cap of 0 now really means 0; Desktop reminders remember what they already sent in a device-local file, so syncing with your phone can no longer make them fire again; The 'update available' notice shows once per version Bundles Mobile PWA `v13.1.0`.
+- **`v11.0.5`** — File Cabinet: 'Run Setup Wizard' and '+ Add First File / Scan' on the empty cabinet now work (two buttons shared one id, so only the toolbar copy was wired); Workout Plans: 'Import' and 'Create Blank Plan' on the empty state now work (same cause); Settings: the custom 'Border Style' dropdown no longer gets ignored on Save (duplicate id); Mobile: shared-id buttons bind every copy; new regression test for duplicate ids and dead buttons Bundles Mobile PWA `v13.0.5`.
 - **`v11.0.4`** — Fixed: the Dec 31 odometer reminder only pops up Dec 30 to Jan 2, once a day, instead of every day for 11 days; It now stops for the year once you mark it recorded, dismiss it, or log an odometer reading around Dec 31, and comes back next December; New Dismiss button on the Spark card and in Reminders, desktop and phone; Sample reminders no longer trigger alerts Bundles Mobile PWA `v13.0.4`.
 - **`v11.0.3`** — Routines moved into Reminders & Tasks: one sidebar entry with a Reminders / Routines tab bar on desktop and mobile. Nothing was removed: routines, steps, logs and streaks are untouched; Routines keeps all its tabs (Today, All, History & Trends, Home upkeep); its Home tile is now an optional shortcut, kept for anyone who already had it on Home; Turning Routines or Reminders off hides only that tab and never deletes data; Fixed a startup index on routine logs that named a column that does not exist Bundles Mobile PWA `v13.0.3`.
 - **`v11.0.2`** — Trip log and price chips now escape every value they show, including data restored from a backup or synced from another device Bundles Mobile PWA `v13.0.2`.
