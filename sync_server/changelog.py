@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.2.5",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.2.5 — Spending Breakdown: brokerage buys, sells and rebalances no longer count as spending + Mobile PWA v13.2.5",
+        "highlights": [
+            "Bundles Mobile PWA v13.2.5.",
+            "Plaid brokerage buys/sells/contribution legs are internal money moves, not spending or income",
+            "Bank-side deposits to a brokerage count as invested, not spending",
+            "Same rule on dashboard, budgets, daily series, AI digest, KDE widget and the phone",
+        ],
+    },
+    {
         "version": "11.2.4",
         "date": "2026-12-30",
         "channel": "release",

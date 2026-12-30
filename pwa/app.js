@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.2.4";
+  const PWA_VERSION = "13.2.5";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -3223,17 +3223,34 @@
     return { cash, invest, debt, netWorth: cash + invest - debt, accounts: accs };
   }
 
+  // Which cash-flow total a transaction belongs to: income | spending | invested | transfer | internal.
+  // Mirrors cashflow_bucket() in backend/analytics.py (tests/test_spending_breakdown.py runs both): matched
+  // transfers, money put into investments and Plaid brokerage-internal activity (buys, sells, rebalances) are
+  // never spending or income.
+  const INVESTMENT_CATEGORIES = ["Investment", "401(k) & Retirement", "Crypto"];
+  function cashflowBucket(t) {
+    if (Number(t.is_transfer) === 1) return "transfer";
+    const ty = String(t.type || "").toLowerCase();
+    const src = String(t.source || "").toLowerCase();
+    const cat = String(t.category || "");
+    if (src === "plaid_inv" && cat === "Investment") return "internal";
+    if (ty === "investment") return "invested";
+    if (ty === "expense" && src === "plaid" && !Number(t.manual_override || 0) && INVESTMENT_CATEGORIES.includes(cat)) return "invested";
+    if (["income", "deposit", "refund"].includes(ty)) return "income";
+    if (ty === "expense" || ty === "payment") return "spending";
+    return "transfer";
+  }
+
   function computeFinanceStats30d() {
     const cut = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
     let inc = 0, exp = 0;
     const byCat = {};
     tbl("transactions").forEach((t) => {
       if ((t.date || "") < cut) return;
-      if (Number(t.is_transfer) === 1) return; // Exclude matched transfers & CC payments
       const amt = Number(t.amount || 0);
-      const ty = String(t.type || "").toLowerCase();
-      if (["income", "deposit", "refund"].includes(ty)) inc += amt;
-      else if (ty === "expense") {
+      const kind = cashflowBucket(t);
+      if (kind === "income") inc += amt;
+      else if (kind === "spending" && String(t.type || "").toLowerCase() === "expense") {
         exp += amt;
         const c = t.category || "Other";
         byCat[c] = (byCat[c] || 0) + amt;
@@ -32570,7 +32587,7 @@
     } catch {}
   }
 
-  // ---- v11.2.4: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.2.5: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
