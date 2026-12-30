@@ -57,7 +57,7 @@
       school_semesters: [], school_items: [], school_aid: [], school_courses: [],
       note_folders: [], notes: [], email_accounts: [],
       routines: [], routine_steps: [], routine_logs: [],
-      shopping_lists: [], shopping_items: [],
+      shopping_lists: [], shopping_items: [], shopping_prices: [], shopping_trips: [],
       vehicles: [], vehicle_odometer_logs: [], vehicle_maintenance: [], vehicle_records: [],
       upkeep_items: [], appointments: [], assignments: [],
       work_shifts: [], work_time_off: [],

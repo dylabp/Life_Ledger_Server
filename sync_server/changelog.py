@@ -4,6 +4,20 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.0.0",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v11.0.0 — Shopping List: optional smart pricing & trip estimates + Mobile PWA v13.0.0",
+        "highlights": [
+            "Bundles Mobile PWA v13.0.0.",
+            "New optional Smart pricing for the Shopping List (off by default, so the list stays a plain checklist until you turn it on): remembers what you pay per item and store, pre-fills prices next time, and shows a trip estimate with sales tax before you shop",
+            "Finish trip replaces the old expense checkout: it saves the trip, your receipt total and the prices you paid. It never creates a transaction or changes an account balance",
+            "Store comparison, price history and estimate-vs-receipt accuracy for Advanced and Analyst modes; per-item tax, barcode and product link",
+            "Fixed totals rounding quantities below 1 up to 1 (half a pound now costs half the price)",
+            "Schema 37 (additive): shopping_prices and shopping_trips tables plus new shopping item columns, included in backups, sync and Lockdown; older apps ignore them",
+        ],
+    },
+    {
         "version": "10.23.2",
         "date": "2026-12-29",
         "channel": "release",

@@ -435,7 +435,7 @@
       id: "shopping",
       icon: "🛒",
       title: "Shopping List",
-      subtitle: "Simple checklist vs. budgeted prices, layout & colors.",
+      subtitle: "Simple checklist vs. budgeted prices, optional smart pricing & tax, layout & colors.",
       platforms: ["desktop", "mobile"],
       flag: "setup_done_shopping",
       defaultLayout: "compact_list",
@@ -457,6 +457,13 @@
           ],
         },
         makeReminderStep("shopping", false, "16:30"),
+        {
+          id: "prices", title: "Prices & Tax (optional)", desc: "Off keeps a plain list. Turn on to remember what you pay and see your trip total before you shop. It never touches your accounts.",
+          fields: [
+            { key: "feature_shopping_price_history_enabled", type: "toggle", label: "Smart pricing: remember prices, pre-fill them next time, estimate the trip total", defaultDesk: "false", defaultMob: "0" },
+            { key: "shopping_tax_rate", type: "text", label: "Sales tax rate % (0 = don't add tax)", placeholder: "0", defaultDesk: "0", defaultMob: "0" },
+          ],
+        },
       ],
     },
     {

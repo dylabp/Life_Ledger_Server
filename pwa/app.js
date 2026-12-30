@@ -10,8 +10,8 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.23.2";
-  const LOCAL_SCHEMA_VERSION = 36;
+  const PWA_VERSION = "13.0.0";
+  const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
   const Crypto = window.PulseSyncCrypto;
@@ -442,7 +442,7 @@
     bills: ["subscriptions", "subscription_charges"],
     goals: ["goals"],
     plans: ["financial_plans"],
-    shopping: ["shopping_items"],
+    shopping: ["shopping_items", "shopping_prices", "shopping_trips"],
     routines: ["routines", "routine_logs"],
     meds: ["medications", "medication_logs", "supplements", "supplement_logs"],
     wellness: ["wellness_daily", "wellness_workouts", "workout_plans"],
@@ -19218,35 +19218,87 @@
     lists.push({ id: 1, name: "Groceries", icon: "🛒", store: "Walmart", color_hex: "#00c805", is_active: 1, sort_order: 0 });
     return lists;
   }
+  // Smart pricing is opt-in (setting default off = a plain checklist). Rules shared with desktop: static/shopping_price_rules.js.
+  function mShopSmartOn() {
+    return !!window.LL_SHOPPRICE && ["true", "1", "yes", "on"].includes(String(getMobileSetting("feature_shopping_price_history_enabled", "false")).trim().toLowerCase());
+  }
+  function mShopCfg() {
+    return { taxRate: Number(getMobileSetting("shopping_tax_rate", "0")) || 0, bufPct: Number(getMobileSetting("shopping_tax_buffer_pct", "0")) || 0 };
+  }
+  function mShopLine(it) {
+    const p = Number(it.est_price) > 0 ? Number(it.est_price) : 0;
+    const q = Number(it.quantity) > 0 ? Number(it.quantity) : 1;
+    return p * q;
+  }
   function renderShoppingTab() {
     const simpleShop = isSimple() || readPref("shop_simple", "0") === "1";
+    const SP = window.LL_SHOPPRICE;
+    const smartOn = mShopSmartOn();
+    const smart = smartOn && !simpleShop;
+    const cfg = mShopCfg();
     const lists = tbl("shopping_lists").length ? tbl("shopping_lists") : [{ id: 1, name: "Groceries", icon: "🛒", store: "Walmart" }];
     const active = lists.find((l) => Number(l.id) === Number(state.shopListId)) || lists[0];
     const items = tbl("shopping_items").filter((it) => Number(it.list_id) === Number(active.id));
     const openIts = items.filter((x) => !x.is_checked);
     const chkIts = items.filter((x) => x.is_checked);
-    const estOpen = openIts.reduce((a, x) => a + Number(x.est_price || 0) * Math.max(1, Number(x.quantity || 1)), 0);
-    const estChk = chkIts.reduce((a, x) => a + Number(x.est_price || 0) * Math.max(1, Number(x.quantity || 1)), 0);
+    const estOpen = openIts.reduce((a, x) => a + mShopLine(x), 0);
+    const estChk = chkIts.reduce((a, x) => a + mShopLine(x), 0);
+    const hist = smart ? tbl("shopping_prices") : [];
+    const trip = smart ? SP.estimateTrip(items, cfg.taxRate, cfg.bufPct) : null;
     const byAisle = {};
     openIts.forEach((it) => { const a = it.aisle || "Other"; (byAisle[a] = byAisle[a] || []).push(it); });
     const rowHtml = (it) => {
       const qtyTxt = Number(it.quantity || 1) !== 1 || it.unit ? `${it.quantity}${it.unit ? " " + it.unit : "×"}` : "";
-      const val = Number(it.est_price || 0) * Math.max(1, Number(it.quantity || 1));
+      const val = mShopLine(it);
+      const sg = smart && !(Number(it.est_price) > 0) && !it.is_checked ? SP.suggestPrice(hist, it.name, it.store || active.store) : null;
+      const subBits = [qtyTxt, smart && Number(it.est_price) > 0 && Number(it.quantity || 1) !== 1 ? `${money(it.est_price)} ea` : "", it.store, smart && Number(it.taxable) === 0 ? "no tax" : ""].filter(Boolean).map(esc).join(" • ");
       return `
         <div class="m-row">
           <input type="checkbox" class="m-row-check" data-ms-tog="${esc(it.id)}" ${it.is_checked ? "checked" : ""} />
           <div class="m-row-main" style="${it.is_checked ? "text-decoration:line-through;opacity:0.55" : ""}">
-            <div class="m-row-title">${esc(it.name)}</div>
-            ${!simpleShop && (qtyTxt || it.store) ? `<div class="m-row-sub">${[qtyTxt, it.store].filter(Boolean).map(esc).join(" • ")}</div>` : (qtyTxt ? `<div class="m-row-sub">${esc(qtyTxt)}</div>` : "")}
+            <div class="m-row-title">${esc(it.name)}${smart && it.price_source === "history" && val > 0 ? ` <span class="m-pill neutral" style="font-size:10px">↺ last paid</span>` : ""}</div>
+            ${!simpleShop && subBits ? `<div class="m-row-sub">${subBits}</div>` : (qtyTxt ? `<div class="m-row-sub">${esc(qtyTxt)}</div>` : "")}
           </div>
-          ${!simpleShop && val > 0 ? `<strong class="m-num" style="font-size:12.5px">${money(val)}</strong>` : ""}
+          ${sg ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-ms-sugg="${esc(it.id)}" data-ms-sugg-price="${sg.price}">💡 ${money(sg.price)}</button>` : ""}
+          ${smart ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11.5px" data-ms-price="${esc(it.id)}">${val > 0 ? money(val) : "＋ $"}</button>` : (!simpleShop && val > 0 ? `<strong class="m-num" style="font-size:12.5px">${money(val)}</strong>` : "")}
           <button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-ms-del="${esc(it.id)}">✕</button>
         </div>`;
     };
+    const tripCard = smart ? (() => {
+      const bud = Number(active.budget_est || 0);
+      const diff = bud > 0 ? bud - trip.total : null;
+      return `
+      <div class="m-card">
+        <div class="m-card-title"><span>🧾 Trip estimate</span><span class="m-pill neutral">${trip.priced} of ${trip.count} priced</span></div>
+        <div class="m-kpi-row">
+          <div class="m-kpi"><div class="m-kpi-lbl">Subtotal</div><div class="m-kpi-val">${money(trip.subtotal)}</div></div>
+          ${trip.tax_rate > 0 ? `<div class="m-kpi"><div class="m-kpi-lbl">Tax ${esc(String(trip.tax_rate))}%</div><div class="m-kpi-val">${money(trip.tax)}</div></div>` : ""}
+          ${trip.buffer > 0 ? `<div class="m-kpi"><div class="m-kpi-lbl">Buffer</div><div class="m-kpi-val">${money(trip.buffer)}</div></div>` : ""}
+          <div class="m-kpi"><div class="m-kpi-lbl">Total</div><div class="m-kpi-val">${money(trip.total)}</div></div>
+        </div>
+        ${diff !== null ? `<div class="m-muted" style="font-size:12px;margin-top:6px">${money(Math.abs(diff))} ${diff >= 0 ? "under" : "over"} your ${money(bud)} budget</div>` : ""}
+        ${trip.unpriced ? `<div class="m-muted" style="font-size:12px;margin-top:4px">${trip.unpriced} item${trip.unpriced === 1 ? " has" : "s have"} no price yet and ${trip.unpriced === 1 ? "is" : "are"} left out. Tap ＋ $ or a 💡 suggestion.</div>` : ""}
+        ${trip.tax_rate === 0 ? `<div class="m-muted" style="font-size:12px;margin-top:4px">No sales tax set (💡 Smart pricing).</div>` : ""}
+      </div>`;
+    })() : "";
+    const cmp = smart && isAdv() ? SP.compareStores(items, hist) : [];
+    const cmpCard = cmp.length ? `
+      <div class="m-card">
+        <div class="m-card-title"><span>Where this list is cheapest</span></div>
+        ${cmp.map((c, i) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(c.store)}${i === 0 ? ` <span class="m-pill neutral" style="font-size:10px">most complete</span>` : ""}</div><div class="m-row-sub">${c.priced} of ${c.count} items priced</div></div><strong class="m-num">${money(c.total)}</strong></div>`).join("")}
+        <div class="m-muted" style="font-size:11.5px">Before tax, from prices you paid there. Missing prices are left out, never guessed.</div>
+      </div>` : "";
+    const trips = smart && isAdv() ? tbl("shopping_trips").slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.id) - Number(a.id))).slice(0, 6) : [];
+    const tstat = trips.length ? SP.tripStats(trips) : null;
+    const tripsCard = trips.length ? `
+      <div class="m-card">
+        <div class="m-card-title"><span>Past trips</span>${tstat && tstat.avg_error_pct != null ? `<span class="m-pill neutral">off by ${tstat.avg_error_pct}% avg</span>` : ""}</div>
+        ${trips.map((t) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(t.store || t.list_name || "Trip")}</div><div class="m-row-sub">${esc(t.date || "")} · ${esc(String(t.item_count || 0))} items</div></div><span class="m-num" style="font-size:12px">est ${money(t.est_total || 0)}${t.actual_total != null ? ` · paid ${money(t.actual_total)}` : ""}</span></div>`).join("")}
+      </div>` : "";
     return `
       <div class="m-card m-card-hero">
         <div class="m-card-title"><span>${esc(active.icon || "🛒")} ${esc(active.name)}</span><span class="m-pill green">${openIts.length} open</span></div>
-        ${!simpleShop ? `
+        ${!simpleShop && !smart ? `
         <div class="m-kpi-row">
           <div class="m-kpi"><div class="m-kpi-lbl">Est. Cart</div><div class="m-kpi-val">${money(estOpen)}</div></div>
           <div class="m-kpi"><div class="m-kpi-lbl">Checked</div><div class="m-kpi-val m-pos">${money(estChk)}</div></div>
@@ -19257,19 +19309,125 @@
         </div>
         <form id="m-shop-form" style="display:flex;gap:6px">
           <input class="m-input" id="m-shop-inp" placeholder='Add item (e.g. "2 gal Milk")…' required style="flex:1" />
+          ${smart ? `<input class="m-input" id="m-shop-price" type="number" step="0.01" min="0" inputmode="decimal" placeholder="$" style="width:68px" />` : ""}
           <button type="submit" class="m-btn primary sm">+</button>
         </form>
         ${!isSimple() ? `<label class="m-toggle-row" style="font-size:12px"><input type="checkbox" class="m-row-check" id="chk-ms-simple" ${simpleShop ? "checked" : ""} /><span>Simple checklist only (hide prices)</span></label>` : ""}
-        ${chkIts.length ? `<div class="m-btn-row"><button type="button" class="m-btn sm" id="btn-ms-clear">Clear Checked</button></div>` : ""}
+        ${!simpleShop && !smartOn ? `<div class="m-muted" style="font-size:11.5px">💡 Optional: Smart pricing remembers what you pay, adds sales tax and shows your trip total before you shop. It never touches your accounts.</div>` : ""}
+        ${chkIts.length || !simpleShop ? `<div class="m-btn-row">${smart && chkIts.length ? `<button type="button" class="m-btn primary sm" id="btn-ms-finish">🏁 Finish trip</button>` : ""}${chkIts.length ? `<button type="button" class="m-btn sm" id="btn-ms-clear">Clear Checked</button>` : ""}${!simpleShop ? `<button type="button" class="m-btn sm" id="btn-ms-smart">💡 Smart pricing: ${smartOn ? "On" : "Off"}</button>` : ""}</div>` : ""}
       </div>
+      ${tripCard}
+      ${cmpCard}
       ${Object.keys(byAisle).sort().map((aisle) => `
         <div class="m-card">
           <div class="m-card-title"><span>${esc(aisle)}</span><span class="m-pill neutral">${byAisle[aisle].length}</span></div>
           ${byAisle[aisle].map(rowHtml).join("")}
         </div>
-      `).join("") || `<div class="m-card" style="text-align:center"><div class="m-muted">List is empty — add items above!</div></div>`}
+      `).join("") || `<div class="m-card" style="text-align:center"><div class="m-muted">List is empty — add items above!${smart ? " Add prices once and LifeLedger remembers them for next time." : ""}</div></div>`}
       ${chkIts.length ? `<div class="m-card"><div class="m-card-title"><span>Checked Off (${chkIts.length})</span></div>${chkIts.map(rowHtml).join("")}</div>` : ""}
+      ${tripsCard}
     `;
+  }
+
+  function openMobileShopSmartSheet() {
+    const cfg = mShopCfg();
+    openSheet(`
+      <h3>💡 Smart pricing</h3>
+      <div class="m-muted" style="font-size:12.5px;margin-bottom:8px">Off = a plain shopping list. On = remember what you pay, pre-fill prices next time, add sales tax and see your trip total before you shop. It never creates transactions or changes account balances. Turning it off keeps what was saved.</div>
+      <form id="ms-smart-form" style="display:flex;flex-direction:column;gap:10px">
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="on" ${mShopSmartOn() ? "checked" : ""} /><span><b>Use Smart pricing</b></span></label>
+        <div class="m-field"><label>Sales tax rate (%) — 0 = no tax</label><input class="m-input" type="number" step="0.01" min="0" max="100" inputmode="decimal" name="tax" value="${esc(String(cfg.taxRate))}" /></div>
+        ${isAdv() ? `<div class="m-field"><label>Safety buffer (%)</label><input class="m-input" type="number" step="0.5" min="0" max="100" inputmode="decimal" name="buf" value="${esc(String(cfg.bufPct))}" /></div>` : ""}
+        <div class="m-btn-row"><button type="button" class="m-btn" id="ms-smart-cancel">Cancel</button><button type="submit" class="m-btn primary">Save</button></div>
+      </form>
+    `);
+    document.getElementById("ms-smart-cancel").onclick = closeSheet;
+    document.getElementById("ms-smart-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const clamp = (v) => Math.min(100, Math.max(0, Number(v) || 0));
+      setMobileSetting("feature_shopping_price_history_enabled", f.on.checked ? "true" : "false");
+      setMobileSetting("shopping_tax_rate", String(clamp(f.tax.value)));
+      if (f.buf) setMobileSetting("shopping_tax_buffer_pct", String(clamp(f.buf.value)));
+      closeSheet();
+      await commitLocalEdit(f.on.checked ? "Smart pricing on 💡" : "Smart pricing off (saved prices kept)");
+    };
+  }
+
+  function openMobileShopPriceSheet(id) {
+    const it = tbl("shopping_items").find((x) => String(x.id) === String(id));
+    if (!it) return;
+    openSheet(`
+      <h3>${esc(it.name)}</h3>
+      <form id="ms-price-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Price each ($)</label><input class="m-input" type="number" step="0.01" min="0" inputmode="decimal" name="price" value="${Number(it.est_price) > 0 ? Number(it.est_price).toFixed(2) : ""}" placeholder="0.00" /></div>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="taxable" ${Number(it.taxable) === 0 ? "" : "checked"} /><span>Add sales tax to this item</span></label>
+        <div class="m-btn-row"><button type="button" class="m-btn" id="ms-price-cancel">Cancel</button><button type="submit" class="m-btn primary">Save</button></div>
+      </form>
+    `);
+    document.getElementById("ms-price-cancel").onclick = closeSheet;
+    document.getElementById("ms-price-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const price = Math.max(0, Math.round(Number(f.price.value || 0) * 100) / 100);
+      if (Math.abs(price - Number(it.est_price || 0)) > 1e-9) {
+        it.est_price = price;
+        it.price_source = price > 0 ? "manual" : "";
+        it.price_updated_at = price > 0 ? todayISO() : "";
+      }
+      it.taxable = f.taxable.checked ? 1 : 0;
+      closeSheet();
+      await commitLocalEdit("Price saved");
+    };
+  }
+
+  function openMobileShopFinishSheet() {
+    const SP = window.LL_SHOPPRICE;
+    if (!SP) return;
+    const lists = ensureMobileShopList();
+    const active = lists.find((l) => Number(l.id) === Number(state.shopListId)) || lists[0];
+    const checked = tbl("shopping_items").filter((it) => Number(it.list_id) === Number(active.id) && it.is_checked);
+    if (!checked.length) return;
+    const cfg = mShopCfg();
+    const est = SP.estimateTrip(checked, cfg.taxRate, cfg.bufPct);
+    openSheet(`
+      <h3>🏁 Finish trip</h3>
+      <div class="m-muted" style="font-size:12.5px;margin-bottom:8px">Saves the trip and remembers the prices you paid. It does <b>not</b> add a transaction or change any account.</div>
+      <form id="ms-fin-form" style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-field"><label>Store</label><input class="m-input" name="store" value="${esc(active.store || "")}" placeholder="e.g. Aldi" /></div>
+        <div class="m-field"><label>What you paid per item (optional; blank keeps the estimate)</label>
+          ${checked.map((it) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(it.name)}${Number(it.quantity) !== 1 ? ` × ${esc(String(it.quantity))}` : ""}</div></div><input class="m-input" type="number" step="0.01" min="0" inputmode="decimal" data-fin-price="${esc(it.id)}" value="${Number(it.est_price) > 0 ? Number(it.est_price).toFixed(2) : ""}" placeholder="unit $" style="width:84px" /></div>`).join("")}
+        </div>
+        <div class="m-field"><label>Receipt total (optional)</label><input class="m-input" type="number" step="0.01" min="0" inputmode="decimal" name="actual" placeholder="${est.total > 0 ? "est. " + est.total.toFixed(2) : "0.00"}" /></div>
+        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="clear" checked /><span>Clear checked items</span></label>
+        <div class="m-btn-row"><button type="button" class="m-btn" id="ms-fin-cancel">Cancel</button><button type="submit" class="m-btn primary">Save trip</button></div>
+      </form>
+    `);
+    document.getElementById("ms-fin-cancel").onclick = closeSheet;
+    document.getElementById("ms-fin-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const store = f.store.value.trim().slice(0, 80);
+      const date = todayISO();
+      const paid = {};
+      f.querySelectorAll("[data-fin-price]").forEach((inp) => { const v = Number(inp.value); if (inp.value !== "" && v > 0) paid[inp.dataset.finPrice] = Math.round(v * 100) / 100; });
+      checked.forEach((it) => { if (paid[String(it.id)] != null) { it.est_price = paid[String(it.id)]; it.price_source = "trip"; it.price_updated_at = date; } });
+      const est2 = SP.estimateTrip(checked, cfg.taxRate, cfg.bufPct);
+      const rec = Number(f.actual.value);
+      const trips = ensureTable("shopping_trips");
+      const tripId = nextId(trips);
+      trips.push({ id: tripId, list_id: active.id, list_name: active.name || "", store, date, est_subtotal: est2.subtotal, est_tax: est2.tax, est_total: est2.total, actual_total: f.actual.value !== "" && rec > 0 ? Math.round(rec * 100) / 100 : null, item_count: checked.length, notes: "", is_demo: 0, created_at: new Date().toISOString() });
+      const prices = ensureTable("shopping_prices");
+      checked.forEach((it) => {
+        const p = Number(it.est_price) > 0 ? Number(it.est_price) : 0;
+        if (p > 0) prices.push({ id: nextId(prices), item_key: SP.itemKey(it.name), name: String(it.name || "").slice(0, 140), store: (String(it.store || "").trim() || store).slice(0, 80), unit_price: p, unit: it.unit || "", upc: it.upc || "", observed_date: date, source: "trip", trip_id: tripId, is_demo: 0, created_at: new Date().toISOString() });
+      });
+      if (f.clear.checked) {
+        state.snapshot.tables.shopping_items = tbl("shopping_items").filter((it) => !(Number(it.list_id) === Number(active.id) && it.is_checked));
+      }
+      closeSheet();
+      await commitLocalEdit(`Trip saved 🏁 (est. ${money(est2.total)})`);
+    };
   }
 
   function openAngerSheet() {
@@ -30452,8 +30610,16 @@
       state.shopListId = active.id;
       const p = mParseShopItem(raw);
       const arr = ensureTable("shopping_items");
-      arr.push({ id: nextId(arr), list_id: active.id, name: p.name, quantity: p.quantity, unit: p.unit, aisle: p.aisle, store: active.store || "", est_price: 0, priority: "normal", is_checked: 0, notes: "" });
+      let price = 0, pSrc = "", pWhen = "";
+      const priceInp = document.getElementById("m-shop-price");
+      if (priceInp && Number(priceInp.value) > 0) { price = Math.round(Number(priceInp.value) * 100) / 100; pSrc = "manual"; pWhen = todayISO(); }
+      else if (mShopSmartOn()) {
+        const sg = window.LL_SHOPPRICE.suggestPrice(tbl("shopping_prices"), p.name, active.store || "");
+        if (sg) { price = sg.price; pSrc = "history"; pWhen = sg.date; }
+      }
+      arr.push({ id: nextId(arr), list_id: active.id, name: p.name, quantity: p.quantity, unit: p.unit, aisle: p.aisle, store: active.store || "", est_price: price, priority: "normal", is_checked: 0, notes: "", taxable: 1, upc: "", product_url: "", price_source: pSrc, price_updated_at: pWhen });
       inp.value = "";
+      if (priceInp) priceInp.value = "";
       await commitLocalEdit(`Added ${p.name} 🛒`);
     };
     // [data-ms-tog] delegated permanently in initDelegatedEvents()
@@ -30470,6 +30636,21 @@
       state.snapshot.tables.shopping_items = tbl("shopping_items").filter((x) => !(Number(x.list_id) === Number(active.id) && x.is_checked));
       await commitLocalEdit("Cleared checked items");
     };
+    document.querySelectorAll("[data-ms-price]").forEach((b) => { b.onclick = () => openMobileShopPriceSheet(b.dataset.msPrice); });
+    document.querySelectorAll("[data-ms-sugg]").forEach((b) => {
+      b.onclick = async () => {
+        const it = tbl("shopping_items").find((x) => String(x.id) === b.dataset.msSugg);
+        if (!it) return;
+        it.est_price = Number(b.dataset.msSuggPrice) || 0;
+        it.price_source = "history";
+        it.price_updated_at = todayISO();
+        await commitLocalEdit("Price filled in 💡");
+      };
+    });
+    const msFin = document.getElementById("btn-ms-finish");
+    if (msFin) msFin.onclick = openMobileShopFinishSheet;
+    const msSmart = document.getElementById("btn-ms-smart");
+    if (msSmart) msSmart.onclick = openMobileShopSmartSheet;
     const dataSearch = document.getElementById("m-data-search");
     if (dataSearch) dataSearch.oninput = () => {
       state.dataSearch = dataSearch.value;
@@ -31521,7 +31702,7 @@
     } catch {}
   }
 
-  // ---- v10.23.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.0.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
