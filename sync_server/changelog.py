@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.2.4",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.2.4 — Stop Linux/macOS checking for the Windows-only desktop window + Mobile PWA v13.2.4",
+        "highlights": [
+            "Bundles Mobile PWA v13.2.4.",
+            "Settings no longer asks the backend about LifeLedger.exe on non-Windows",
+            "Desktop-shell status and Electron lookup skip all Windows file checks off Windows",
+        ],
+    },
+    {
         "version": "11.2.3",
         "date": "2026-12-30",
         "channel": "release",
