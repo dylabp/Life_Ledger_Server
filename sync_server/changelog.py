@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.0.5",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v11.0.5 — Fix dead empty-state buttons (File Cabinet wizard, Workout Plans) + Mobile PWA v13.0.5",
+        "highlights": [
+            "Bundles Mobile PWA v13.0.5.",
+            "File Cabinet: 'Run Setup Wizard' and '+ Add First File / Scan' on the empty cabinet now work (two buttons shared one id, so only the toolbar copy was wired)",
+            "Workout Plans: 'Import' and 'Create Blank Plan' on the empty state now work (same cause)",
+            "Settings: the custom 'Border Style' dropdown no longer gets ignored on Save (duplicate id)",
+            "Mobile: shared-id buttons bind every copy; new regression test for duplicate ids and dead buttons",
+        ],
+    },
+    {
         "version": "11.0.4",
         "date": "2026-12-29",
         "channel": "release",

@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v11.0.4`)
+# LifeLedger Sync Server (`v11.0.5`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v11.0.4` *(bundles Mobile PWA `v13.0.4` at `/m/`)*  
+**Current Version:** `v11.0.5` *(bundles Mobile PWA `v13.0.5` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v11.0.4` (Current)** — Fixed: the Dec 31 odometer reminder only pops up Dec 30 to Jan 2, once a day, instead of every day for 11 days; It now stops for the year once you mark it recorded, dismiss it, or log an odometer reading around Dec 31, and comes back next December; New Dismiss button on the Spark card and in Reminders, desktop and phone; Sample reminders no longer trigger alerts Bundles Mobile PWA `v13.0.4`.
+- **`v11.0.5` (Current)** — File Cabinet: 'Run Setup Wizard' and '+ Add First File / Scan' on the empty cabinet now work (two buttons shared one id, so only the toolbar copy was wired); Workout Plans: 'Import' and 'Create Blank Plan' on the empty state now work (same cause); Settings: the custom 'Border Style' dropdown no longer gets ignored on Save (duplicate id); Mobile: shared-id buttons bind every copy; new regression test for duplicate ids and dead buttons Bundles Mobile PWA `v13.0.5`.
+- **`v11.0.4`** — Fixed: the Dec 31 odometer reminder only pops up Dec 30 to Jan 2, once a day, instead of every day for 11 days; It now stops for the year once you mark it recorded, dismiss it, or log an odometer reading around Dec 31, and comes back next December; New Dismiss button on the Spark card and in Reminders, desktop and phone; Sample reminders no longer trigger alerts Bundles Mobile PWA `v13.0.4`.
 - **`v11.0.3`** — Routines moved into Reminders & Tasks: one sidebar entry with a Reminders / Routines tab bar on desktop and mobile. Nothing was removed: routines, steps, logs and streaks are untouched; Routines keeps all its tabs (Today, All, History & Trends, Home upkeep); its Home tile is now an optional shortcut, kept for anyone who already had it on Home; Turning Routines or Reminders off hides only that tab and never deletes data; Fixed a startup index on routine logs that named a column that does not exist Bundles Mobile PWA `v13.0.3`.
 - **`v11.0.2`** — Trip log and price chips now escape every value they show, including data restored from a backup or synced from another device Bundles Mobile PWA `v13.0.2`.
 - **`v11.0.1`** — Optional live store prices: look up an item at your Kroger-family store (Kroger, Ralphs, Fred Meyer, King Soopers, Smith's, Fry's, Harris Teeter) while adding it, or refresh saved barcodes. Off by default; Open Prices (free community prices by barcode) can be shown as hints. Looked-up prices are remembered in price history; Lookups go through your sync server, which stores nothing; the server admin adds a free Kroger developer key in the Admin Console. Walmart is not supported (no API for individuals) Bundles Mobile PWA `v13.0.1`.

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.0.4";
+  const PWA_VERSION = "13.0.5";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -24858,8 +24858,7 @@
     if (persAll) persAll.onclick = () => openMobilePersonalizeSheet(null);
     const hidBtn = document.getElementById("btn-m-hub-hidden");
     if (hidBtn) hidBtn.onclick = () => openMobileHiddenHubSheet();
-    const hubSc = document.getElementById("btn-m-hub-sc");
-    if (hubSc) hubSc.onclick = () => openHomeShortcutsSheet();
+    document.querySelectorAll("#btn-m-hub-sc").forEach((b) => { b.onclick = () => openHomeShortcutsSheet(); });
     const rstBtn = document.getElementById("btn-m-hub-reset");
     if (rstBtn) rstBtn.onclick = () => {
       if (!confirm("Reset Home icon order, hidden icons, folders, custom names, and colors?")) return;
@@ -30638,8 +30637,7 @@
     if (bannerRetryPull) bannerRetryPull.onclick = async () => { state.initialPullError = ""; await pullLatestFromServer({ force: true }); render(); };
     const srvNotifDis = document.getElementById("btn-srv-notif-dismiss");
     if (srvNotifDis) srvNotifDis.onclick = () => { if (state.srvNotifBanner) dismissSrvNotif(state.srvNotifBanner); render(); };
-    const openMyData = document.getElementById("btn-open-mydata");
-    if (openMyData) openMyData.onclick = () => { state.prevTab = state.tab; state.tab = "mydata"; state.moreSub = ""; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); };
+    document.querySelectorAll("#btn-open-mydata").forEach((b) => { b.onclick = () => { state.prevTab = state.tab; state.tab = "mydata"; state.moreSub = ""; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); }; });
     const mdRef = document.getElementById("btn-md-refresh");
     if (mdRef) mdRef.onclick = async () => { await fetchHealth(); await loadAnalyticsUsage(); toast("Storage stats refreshed ✓"); };
     const mdBak = document.getElementById("btn-md-backup");
@@ -30909,8 +30907,7 @@
 
     const addTxBtn = document.getElementById("btn-money-add-tx");
     if (addTxBtn) addTxBtn.onclick = openTxSheet;
-    const qRem = document.getElementById("btn-quick-rem");
-    if (qRem) qRem.onclick = () => openReminderSheet();
+    document.querySelectorAll("#btn-quick-rem").forEach((b) => { b.onclick = () => openReminderSheet(); });
     const rtNew = document.getElementById("btn-rt-new");
     if (rtNew) rtNew.onclick = openRoutineSheet;
     const wAdd = document.getElementById("btn-w-add");
@@ -30921,8 +30918,7 @@
     if (window.MobileFileCabinet && document.getElementById("btn-mcab-add")) {
       window.MobileFileCabinet.wireEvents({ state, readPref, savePref, tbl, ensureTable, saveLocal: saveEncryptedLocalSnapshot, openSheet, closeSheet, toast, rerender: render });
     }
-    const wVit = document.getElementById("btn-w-vitals");
-    if (wVit) wVit.onclick = openVitalsSheet;
+    document.querySelectorAll("#btn-w-vitals").forEach((b) => { b.onclick = openVitalsSheet; });
     const wUnitTog = document.getElementById("btn-w-unit-tog");
     if (wUnitTog) wUnitTog.onclick = () => {
       const nextU = readPref("weight_unit", "lb") === "kg" ? "lb" : "kg";
@@ -31360,8 +31356,7 @@
     document.querySelectorAll("[data-open-div]").forEach((b) => {
       b.onclick = () => { state.activeDivision = b.dataset.openDiv; render(); };
     });
-    const divSc = document.getElementById("btn-div-sc");
-    if (divSc) divSc.onclick = () => openHomeShortcutsSheet();
+    document.querySelectorAll("#btn-div-sc").forEach((b) => { b.onclick = () => openHomeShortcutsSheet(); });
     const divBack = document.getElementById("btn-div-back");
     if (divBack) divBack.onclick = () => { state.activeDivision = ""; render(); };
     const divCi = document.getElementById("btn-div-ci");
@@ -31846,7 +31841,7 @@
     } catch {}
   }
 
-  // ---- v11.0.4: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.0.5: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
