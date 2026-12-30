@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v11.2.5`)
+# LifeLedger Sync Server (`v11.2.6`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v11.2.5` *(bundles Mobile PWA `v13.2.5` at `/m/`)*  
+**Current Version:** `v11.2.6` *(bundles Mobile PWA `v13.2.6` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v11.2.5` (Current)** — Plaid brokerage buys/sells/contribution legs are internal money moves, not spending or income; Bank-side deposits to a brokerage count as invested, not spending; Same rule on dashboard, budgets, daily series, AI digest, KDE widget and the phone Bundles Mobile PWA `v13.2.5`.
+- **`v11.2.6` (Current)** — Trends and Metrics & Trends are now ONE app, Metrics & Trends, with two tabs: Trends (the cross-life board: money, health, running, disc golf, school) and Money (net worth, cash flow, spending and income donuts, merchants, takeaways). Nothing was removed; Metrics & Trends moved out of the Money sidebar group into the everyday group, since most of it is not about money; the separate Trends sidebar entry and Home tile are gone (old links still open the Trends tab); Phone: Analytics & Trends is now Metrics & Trends with 📈 Trends and 📊 Charts & Storage chips; the separate More → Trends row is gone; Each tab keeps its own on/off switch (Trends toggle, Metrics section); turning one off hides it and never deletes data Bundles Mobile PWA `v13.2.6`.
+- **`v11.2.5`** — Plaid brokerage buys/sells/contribution legs are internal money moves, not spending or income; Bank-side deposits to a brokerage count as invested, not spending; Same rule on dashboard, budgets, daily series, AI digest, KDE widget and the phone Bundles Mobile PWA `v13.2.5`.
 - **`v11.2.4`** — Settings no longer asks the backend about LifeLedger.exe on non-Windows; Desktop-shell status and Electron lookup skip all Windows file checks off Windows Bundles Mobile PWA `v13.2.4`.
 - **`v11.2.3`** — Desktop: View Profile now replaces the people list with the profile and a Back button, instead of rendering below the list; Phone: opening or leaving a profile scrolls to the top Bundles Mobile PWA `v13.2.3`.
 - **`v11.2.2`** — Fixed the PRODUCT_TRANSACTIONS consent error: banks linked for investments only (Robinhood) are no longer asked for transactions. LifeLedger learns each connection's products and shows 'Holdings only' instead of an error.; Re-linking a bank now updates your existing accounts and history instead of creating duplicates, on desktop and phone. Lost links heal themselves on the next sync.; New Reconnect button (Plaid Update Mode) for expired logins, plus an optional '+ Bank transactions' consent for banks that offer it.; New Settings > Bank Sync > Repair duplicates & unlinked: previews, then merges duplicate accounts and restores orphaned history without losing anything.; Phone and desktop now understand each other's Plaid bundle (account ids were spelled differently), and the sync server relay accepts additional_consented_products. Bundles Mobile PWA `v13.2.2`.

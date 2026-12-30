@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.2.5";
+  const PWA_VERSION = "13.2.6";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -428,7 +428,7 @@
     ["invest", "📈", "Invest"],
     ["mail", "✉", "Mail"],
     ["data", "🗂", "Data"],
-    ["analytics", "📊", "Analytics"],
+    ["analytics", "📊", "Metrics & Trends"],
     ["everything", "∞", "Everything"],
     ["more", "⋯", "More"],
   ];
@@ -504,6 +504,7 @@
   function isTabDisabled(k) {
     if (!k || k === "more") return false; // Always keep More/Settings reachable
     if (k === "plans") return false; // Financial Plans is a segment of Money now (follows the synced financial_plans section toggle), not a tab you disable
+    if (k === "analytics" && readPref("feature_trends_enabled", "0") === "1") return false; // Metrics & Trends = Trends chip (own switch) + Charts & Storage chip (this tab switch): reachable while either is on
     return getDisabledTabs().has(k);
   }
   function saveDisabledTabs(setOrArr) {
@@ -1208,6 +1209,8 @@
   }
 
   function ensureValidTab() {
+    // Trends is the first chip of Metrics & Trends (the analytics tab), not a Settings sub-page any more.
+    if (state.tab === "more" && state.moreSub === "trends") { state.tab = "analytics"; state.moreSub = ""; state.mtChip = "trends"; }
     // Old Social sub-tabs now live on the Social tab (pinned home icons and saved tabs keep working).
     if (state.tab === "dg_social" || state.tab === "run_social") state.tab = "social";
     if (["hub", "plans", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_courses", "dg_people", "dg_analytics", "dg_settings", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "social", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
@@ -11195,7 +11198,7 @@
     ["whole_app", "Entire App (on launch & reopen)"],
     ["vault", "Safe & Vault / Passwords"],
     ["money", "Money, Accounts & Bills tabs"],
-    ["analytics", "Analytics & Storage Usage tab"],
+    ["analytics", "Metrics & Trends tab (Trends is on its own switch; this one is Charts & Storage)"],
     ["exports", "Export JSON Backup"],
     ["security", "Force Pull / Forget Device"],
   ];
@@ -12024,7 +12027,6 @@
         quick_links: "Quick Links",
         bank_sync: "Bank Sync",
         smart_detectors: "Smart Detectors",
-        trends: "Trends",
         bug_reporter: "Bug Reporter",
       };
       return mMap[state.moreSub] || "More";
@@ -12035,7 +12037,7 @@
       wellness: "Health & Wellness", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf", dg_courses: "DG Courses", dg_people: "DG People", dg_analytics: "DG Analytics", dg_settings: "DG Settings", dg_live: "Live Round",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
       run_shoes: "Shoes", run_pbs: "Run PBs", social: "Social", data: "All Categories",
-      analytics: "Analytics", mydata: "My Data & Storage", everything: "Everything",
+      analytics: "Metrics & Trends", mydata: "My Data & Storage", everything: "Everything",
     };
     return map[t] || "LifeLedger";
   }
@@ -12094,7 +12096,7 @@
       ] },
       { id: "tools", ico: "🧰", label: "Tools", apps: [
         A("🗄", "File Cabinet", "more", null, { attrs: 'data-m-tab="more" data-more-sub-go="file_cabinet"' }),
-        on("analytics") && A("📊", "Analytics & Insights", "analytics"),
+        on("analytics") && A("📊", "Metrics & Trends", "analytics"),
         A("💽", "My Data & Storage", "mydata"),
         A("⚙", "More & Settings", "more"),
       ] },
@@ -12277,7 +12279,7 @@
         </div>
         <div class="m-field"><label>5. v7.0 Features &amp; Modules</label>
           <div style="display:flex;flex-direction:column;gap:6px">
-            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="trendsOn" ${readPref("feature_trends_enabled", "0") === "1" ? "checked" : ""} /><span>📈 Trends page (changes over time)</span></label>
+            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="trendsOn" ${readPref("feature_trends_enabled", "0") === "1" ? "checked" : ""} /><span>📈 Trends chip in Metrics &amp; Trends (changes over time)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="socialOn" ${socialFeatureOn() ? "checked" : ""} /><span>🌐 Social (friends&apos; rounds, runs &amp; workouts). Off hides it; nothing is deleted</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="smartDet" ${readPref("exp_smart_detectors_enabled", "0") === "1" ? "checked" : ""} /><span>🛰️ Smart Detectors (bills, dupes, fees, meds)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="quickLinks" ${readPref("exp_quick_links_enabled", "0") === "1" ? "checked" : ""} /><span>🔗 Quick-Pay / Bank App Deep Links</span></label>
@@ -20670,11 +20672,6 @@
             <span class="m-menu-main"><div class="m-menu-title">Smart Detectors &amp; Automations</div><div class="m-menu-sub">On-device recurring bills, duplicates, fees, credit, meds &amp; budget watchers</div></span>
             <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-smart-detectors" ${sdOn ? "checked" : ""} /></label>
           </div>
-          ${readPref("feature_trends_enabled", "0") === "1" ? `<button type="button" class="m-menu-row" data-more-sub="trends">
-            <span class="m-menu-ico">📈</span>
-            <span class="m-menu-main"><div class="m-menu-title">Trends</div><div class="m-menu-sub">See how spending, sleep, workouts and more are changing</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
           ${sdOn ? `<button type="button" class="m-menu-row" data-more-sub="smart_detectors">
             <span class="m-menu-ico">🔎</span>
             <span class="m-menu-main"><div class="m-menu-title">Open Smart Detectors</div><div class="m-menu-sub">Review detected bills, duplicates, fee alerts &amp; life watchers</div></span>
@@ -21188,7 +21185,7 @@
           </button>` : ""}
           ${!isTabDisabled("analytics") ? `<button type="button" class="m-menu-row" id="btn-open-analytics">
             <span class="m-menu-ico">📊</span>
-            <span class="m-menu-main"><div class="m-menu-title">Analytics &amp; Trends</div><div class="m-menu-sub">Cash flow, spending, running &amp; storage usage</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Metrics &amp; Trends</div><div class="m-menu-sub">How spending, sleep, workouts &amp; more are changing, plus charts &amp; storage</div></span>
             <span class="m-menu-chev">›</span>
           </button>` : ""}
           ${isDevEverythingTabEnabled() && !isTabDisabled("everything") ? `<button type="button" class="m-menu-row" data-m-tab="everything">
@@ -21997,22 +21994,6 @@
         </details>`;
     }
 
-    if (sub === "trends") {
-      setTimeout(() => {
-        const host = document.getElementById("m-trends-root");
-        if (!host || !window.LL_TRENDS) return;
-        const on = new Set(["wellness", "running", "school", "disc_golf"].filter((k) => !isTabDisabled(k)));
-        window.LL_TRENDS.mount(host, {
-          getTables: () => ({ net_worth: mobileNetWorthSeries(), dg_rounds: (() => { const rs = new Map(tbl("disc_golf_rounds").filter((r) => !Number(r.exclude_from_stats)).map((r) => [String(r.id), r])); return tbl("disc_golf_scores").filter((x) => Number(x.is_me) && rs.has(String(x.round_id))).map((x) => ({ date: rs.get(String(x.round_id)).date, vs_par: Number(x.total_score) - Number(rs.get(String(x.round_id)).course_par || 0) })); })(), grades: tbl("school_grades").filter((g) => g.score != null && Number(g.out_of) > 0 && g.date), transactions: tbl("transactions"), wellness_daily: tbl("wellness_daily"), wellness_workouts: tbl("wellness_workouts"), runs: tbl("runs"), school_study_sessions: tbl("school_study_sessions") }),
-          modulesOn: () => on,
-          mode: () => readPref("mode", "basic"),
-          todayIso: () => todayISO(),
-          loadConfig: () => readJsonPref("trends_config", null),
-          saveConfig: (cfg) => savePref("trends_config", JSON.stringify(cfg)),
-        });
-      }, 0);
-      return `${backToSettings}<div class="m-card"><div class="m-card-title"><span>📈 Trends</span></div><div id="m-trends-root"></div></div>`;
-    }
     if (sub === "smart_detectors") {
       const txns = tbl("transactions").filter((t) => !t.is_transfer);
       const subs = tbl("subscriptions");
@@ -22931,7 +22912,7 @@
           { ico: "🔑", title: "Passwords", sub: "Encrypted login manager", attr: 'data-more-open-vault="password"', kws: "passwords logins vault keychain" },
           isDevLegacyVaultEnabled() && { ico: "🔐", title: "Legacy Vault (Dev)", sub: "Legacy encrypted safe items", attr: 'data-more-open-vault="safe"', kws: "legacy safe vault encrypted documents" },
           { ico: "💽", title: "My Data & Storage", sub: "Exact breakdown, cache locations, backups & quota", attr: 'data-m-tab="mydata"', kws: "my data storage cache indexeddb localstorage backups quota space breakdown" },
-          !isTabDisabled("analytics") && { ico: "📊", title: "Analytics & Insights", sub: "Charts, trends & storage usage", attr: 'data-m-tab="analytics"', kws: "analytics charts reports trends storage" },
+          !isTabDisabled("analytics") && { ico: "📊", title: "Metrics & Trends", sub: "Trends across your life, charts & storage usage", attr: 'data-m-tab="analytics"', kws: "metrics trends analytics charts reports changes over time storage" },
           { ico: "🗂", title: "Data & CSV Imports", sub: "Browse tables & import files", attr: 'data-more-sub="data"', kws: "data import csv json backup udisc stride" },
           isDevEverythingTabEnabled() && !isTabDisabled("everything") && { ico: "∞", title: "Everything Archive", sub: "Search across all records", attr: 'data-m-tab="everything"', kws: "everything all records search archive" },
         ].filter(Boolean),
@@ -24554,7 +24535,40 @@
     });
   }
 
+  // Metrics & Trends (the "analytics" tab): chips 📈 Trends · 📊 Charts & Storage. Trends follows feature_trends_enabled,
+  // Charts & Storage follows the Analytics tab switch; one chip on = no bar. The last chip used is remembered, Trends first.
+  function metricsChips() {
+    const trends = readPref("feature_trends_enabled", "0") === "1";
+    const charts = !getDisabledTabs().has("analytics");
+    let chip = state.mtChip || readPref("mt_chip", "trends");
+    if (trends && !charts) chip = "trends"; else if (charts && !trends) chip = "charts"; else if (chip !== "charts") chip = "trends";
+    return { trends, charts, chip, both: trends && charts };
+  }
+  function mountMobileTrends() {
+    setTimeout(() => {
+      const host = document.getElementById("m-trends-root");
+      if (!host || !window.LL_TRENDS) return;
+      const on = new Set(["wellness", "running", "school", "disc_golf"].filter((k) => !isTabDisabled(k)));
+      window.LL_TRENDS.mount(host, {
+        getTables: () => ({ net_worth: mobileNetWorthSeries(), dg_rounds: (() => { const rs = new Map(tbl("disc_golf_rounds").filter((r) => !Number(r.exclude_from_stats)).map((r) => [String(r.id), r])); return tbl("disc_golf_scores").filter((x) => Number(x.is_me) && rs.has(String(x.round_id))).map((x) => ({ date: rs.get(String(x.round_id)).date, vs_par: Number(x.total_score) - Number(rs.get(String(x.round_id)).course_par || 0) })); })(), grades: tbl("school_grades").filter((g) => g.score != null && Number(g.out_of) > 0 && g.date), transactions: tbl("transactions"), wellness_daily: tbl("wellness_daily"), wellness_workouts: tbl("wellness_workouts"), runs: tbl("runs"), school_study_sessions: tbl("school_study_sessions") }),
+        modulesOn: () => on,
+        mode: () => readPref("mode", "basic"),
+        todayIso: () => todayISO(),
+        loadConfig: () => readJsonPref("trends_config", null),
+        saveConfig: (cfg) => savePref("trends_config", JSON.stringify(cfg)),
+      });
+    }, 0);
+  }
   function renderAnalyticsTab() {
+    const mc = metricsChips();
+    const bar = mc.both ? `<div class="m-chip-bar" style="padding:0 0 8px"><button type="button" class="m-chip ${mc.chip === "trends" ? "active" : ""}" data-m-mt-chip="trends">📈 Trends</button><button type="button" class="m-chip ${mc.chip === "charts" ? "active" : ""}" data-m-mt-chip="charts">📊 Charts &amp; Storage</button></div>` : "";
+    if (mc.trends && mc.chip === "trends") {
+      mountMobileTrends();
+      return `${bar}<div class="m-card"><div class="m-card-title"><span>📈 Trends</span></div><div id="m-trends-root"></div></div>`;
+    }
+    return bar + renderChartsStorageTab();
+  }
+  function renderChartsStorageTab() {
     if (!Analytics) return `<div class="m-card"><div class="m-muted">Analytics module missing — reload app.</div></div>`;
     return Analytics.render({
       snapshot: state.snapshot,
@@ -24597,7 +24611,7 @@
     ["run_log", "🏃", "Running", "#ff5000"],
     ["dg_rounds", "🥏", "Disc Golf", "#0ea5e9"],
     ["social", "🌐", "Social", "#38bdf8"],
-    ["analytics", "📊", "Analytics", "#3b82f6"],
+    ["analytics", "📊", "Metrics & Trends", "#3b82f6"],
     ["data", "🗄️", "Data", "#64748b"],
     ["more", "⚙️", "Settings", "#94a3b8"],
   ];
@@ -31368,7 +31382,7 @@
     const mdOpenData = document.getElementById("btn-md-open-data");
     if (mdOpenData) mdOpenData.onclick = () => { state.prevTab = "mydata"; state.tab = "data"; render(); window.scrollTo(0, 0); };
     const mdOpenAn = document.getElementById("btn-md-open-analytics");
-    if (mdOpenAn) mdOpenAn.onclick = () => { state.prevTab = "mydata"; state.tab = "analytics"; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); };
+    if (mdOpenAn) mdOpenAn.onclick = () => { state.prevTab = "mydata"; state.tab = "analytics"; state.mtChip = "charts"; render(); window.scrollTo(0, 0); loadAnalyticsUsage(); };
     const mdSyncLog = document.getElementById("btn-md-sync-log");
     if (mdSyncLog) mdSyncLog.onclick = openSyncChangeLogSheet;
     const mdClearDrafts = document.getElementById("btn-md-clear-drafts");
@@ -31388,6 +31402,9 @@
     ["btn-open-analytics", "btn-all-open-analytics", "btn-today-analytics"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.onclick = goAnalytics;
+    });
+    document.querySelectorAll("[data-m-mt-chip]").forEach((b) => {
+      b.onclick = () => { state.mtChip = b.dataset.mMtChip === "charts" ? "charts" : "trends"; savePref("mt_chip", state.mtChip); render(); if (state.mtChip === "charts") loadAnalyticsUsage(); };
     });
     const anRef = document.getElementById("btn-an-refresh");
     if (anRef) anRef.onclick = async () => { await fetchHealth(); await loadAnalyticsUsage(); toast("Stats refreshed ✓"); };
@@ -32260,7 +32277,7 @@
       extras.push(["__tbl:wellness_daily", "🗂 Inspect Vitals Table"]);
     } else if (t === "money" || t === "bills" || t === "goals") {
       extras.push(["__imp:bank", "⇪ Import Bank / Credit CSV"]);
-      extras.push(["__tab:analytics", "📊 Analytics & Trends"]);
+      extras.push(["__tab:analytics", "📈 Metrics & Trends"]);
       extras.push(["__export", "⬇ Export JSON Backup"]);
     } else if (t === "shopping") {
       extras.push(["__shop_simple", readPref("shop_simple", "0") === "1" ? "💲 Show Prices & Totals" : "☑ Simple Checklist Mode"]);
@@ -32587,7 +32604,7 @@
     } catch {}
   }
 
-  // ---- v11.2.5: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.2.6: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

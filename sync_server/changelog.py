@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.2.6",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.2.6 — Metrics & Trends: one app, Trends + Money tabs + Mobile PWA v13.2.6",
+        "highlights": [
+            "Bundles Mobile PWA v13.2.6.",
+            "Trends and Metrics & Trends are now ONE app, Metrics & Trends, with two tabs: Trends (the cross-life board: money, health, running, disc golf, school) and Money (net worth, cash flow, spending and income donuts, merchants, takeaways). Nothing was removed",
+            "Metrics & Trends moved out of the Money sidebar group into the everyday group, since most of it is not about money; the separate Trends sidebar entry and Home tile are gone (old links still open the Trends tab)",
+            "Phone: Analytics & Trends is now Metrics & Trends with 📈 Trends and 📊 Charts & Storage chips; the separate More → Trends row is gone",
+            "Each tab keeps its own on/off switch (Trends toggle, Metrics section); turning one off hides it and never deletes data",
+        ],
+    },
+    {
         "version": "11.2.5",
         "date": "2026-12-30",
         "channel": "release",
