@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.3.1";
+  const PWA_VERSION = "13.3.2";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -13056,7 +13056,7 @@
             const defTag = isDef ? ` <span class="m-pill blue" style="font-size:9px;padding:1px 5px">${psd ? `Starts ${esc(psd)}` : "Deferred"}</span>` : "";
             const _dueOv = _mAccDueOverride(a);
             const dueOvTag = _dueOv ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px" title="You set this payment date. Tap the account to change it.">Next due ${esc(_dueOv)} (set by you)</span>` : "";
-            return `<div class="m-row" data-m-edit-acc="${a.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}${subTag}${defTag}${dueOvTag}${Number(a.balance_locked) === 1 ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">🔒 Locked</span>` : ""}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))} • Tap to edit${_caCardNote(a)}</div></div><strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`;
+            return `<div class="m-row" data-m-edit-acc="${a.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(a.name)}${subTag}${defTag}${dueOvTag}${Number(a.balance_locked) === 1 ? ` <span class="m-pill amber" style="font-size:9px;padding:1px 5px">🔒 Locked</span>` : ""}</div><div class="m-row-sub">${esc(String(a.type || "").replace(/_/g, " "))} • Tap to edit${_caCardNote(a)}</div></div>${["credit_card", "car_loan", "student_loan", "loan", "mortgage"].includes(String(a.type || "").toLowerCase()) && Number(a.due_day || 0) > 0 && Number(a.balance || 0) > 0 ? `<button type="button" class="m-pill green" style="border:none;cursor:pointer;margin-right:8px;font-size:10.5px" data-m-mark-paid="${a.id}" title="Already paid it somewhere the app can't see? Records no payment, changes no balance.">✓ Mark paid</button>` : ""}<strong class="m-num ${LIABILITY_TYPES.has(String(a.type || "").toLowerCase()) ? "m-neg" : ""}">${money(a.balance)}</strong></div>`;
           }).join("")}
         </div>
       `).join("")}
@@ -24255,6 +24255,50 @@
     });
     return used ? "" : String(ov.date).slice(0, 10);
   }
+  // "Already paid" bypass (mirror of backend subscriptions.mark_account_paid): moves the card/loan's next due date one month
+  // forward and clears matching open reminders. Records NO transaction and changes no balance. Undo = clear "Next payment due".
+  function _mMarkAccPaid(acc) {
+    const td = todayISO();
+    const dd = Number(acc.due_day) || 0;
+    const addMonth = (iso, anchor) => {
+      const y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7));
+      const ny = m === 12 ? y + 1 : y, nm = m === 12 ? 1 : m + 1;
+      const last = new Date(ny, nm, 0).getDate();
+      return `${ny}-${String(nm).padStart(2, "0")}-${String(Math.min(anchor || Number(iso.slice(8, 10)), last)).padStart(2, "0")}`;
+    };
+    let cur = _mAccDueOverride(acc);
+    if (!cur) {
+      if (!dd) return { ok: false, error: "Set a Due Day on this account first, then mark it paid." };
+      const last = new Date(Number(td.slice(0, 4)), Number(td.slice(5, 7)), 0).getDate();
+      cur = `${td.slice(0, 7)}-${String(Math.min(dd, last)).padStart(2, "0")}`;
+    } else if ((Date.parse(cur + "T12:00:00") - Date.parse(td + "T12:00:00")) / 86400000 > 20) {
+      return { ok: true, changed: false, next_due: cur, cleared: 0 };
+    }
+    const next = addMonth(cur, dd);
+    _mSetDueOverride("acc:" + acc.id, next);
+    const payKw = ["pay", "payment", "due", "bill", "autopay", "auto-pay", "auto pay", "min ", "minimum", "statement"];
+    const nmLow = String(acc.name || "").trim().toLowerCase();
+    const codes = _parseMobilePaymentCodes(acc).map((c) => c.toLowerCase());
+    const mask = String(acc.mask || acc.last_four || "").trim().toLowerCase();
+    if (mask.length >= 4) codes.push(mask);
+    const futureIso = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    let cleared = 0;
+    for (const rem of tbl("reminders")) {
+      if (Number(rem.is_completed || 0) === 1) continue;
+      const rDue = String(rem.due_date || "").slice(0, 10);
+      if (rDue && rDue > futureIso) continue;
+      const curN = String(rem.notes || "");
+      const hay = `${rem.title || ""} ${curN}`.toLowerCase();
+      if (!payKw.some((pk) => hay.includes(pk))) continue;
+      if (!((nmLow.length >= 4 && hay.includes(nmLow)) || codes.some((c) => hay.includes(c)))) continue;
+      const noteLine = `Auto-cleared: marked paid by you on ${td} (${acc.name})`;
+      rem.notes = curN ? `${curN}\n${noteLine}` : noteLine;
+      if (String(rem.repeat_rule || "").toLowerCase() === "monthly" && rDue.length >= 10) rem.due_date = addMonth(rDue, dd);
+      else { rem.is_completed = 1; rem.completed_at = new Date().toISOString(); }
+      cleared++;
+    }
+    return { ok: true, changed: true, paid_for: cur, next_due: next, cleared };
+  }
   function openAddAccountSheet(existing = null) {
     const devAll = isDevShowAllFormFields();
     const adv = isAdv();
@@ -32175,6 +32219,17 @@
       const next = document.getElementById("m-tx-search");
       if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
     };
+    document.querySelectorAll("[data-m-mark-paid]").forEach((el) => {
+      el.onclick = async (ev) => {
+        ev.stopPropagation();
+        const acc = tbl("accounts").find((a) => String(a.id) === el.dataset.mMarkPaid);
+        if (!acc) return;
+        if (!window.confirm(`Mark ${acc.name} as paid for this cycle?\n\nNo payment is recorded and no balance changes. The bill just moves to next month. Undo: clear "Next payment due" when you edit the account.`)) return;
+        const res = _mMarkAccPaid(acc);
+        if (!res.ok) { toast(res.error, true); return; }
+        await commitLocalEdit(res.changed === false ? `${acc.name} is already marked paid (next due ${res.next_due})` : `✓ ${acc.name} marked paid. Next due ${res.next_due}${res.cleared ? ` • ${res.cleared} reminder(s) cleared` : ""}`);
+      };
+    });
     document.querySelectorAll("[data-m-edit-acc]").forEach((el) => {
       el.onclick = () => {
         const acc = tbl("accounts").find((a) => String(a.id) === el.dataset.mEditAcc);
@@ -32786,7 +32841,7 @@
     } catch {}
   }
 
-  // ---- v11.3.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.3.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
