@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.22.1",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v10.22.1 — Sync revision rollover test + Mobile PWA v12.22.1",
+        "highlights": [
+            "Bundles Mobile PWA v12.22.1.",
+            "Added a regression test confirming sync revisions keep correct ordering, next-revision and pruning behavior across r9999 to r10000",
+        ],
+    },
+    {
         "version": "10.22.0",
         "date": "2026-12-29",
         "channel": "release",
