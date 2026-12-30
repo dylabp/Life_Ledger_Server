@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.0.2",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v11.0.2 — Shopping List: harden trip-log rendering + Mobile PWA v13.0.2",
+        "highlights": [
+            "Bundles Mobile PWA v13.0.2.",
+            "Trip log and price chips now escape every value they show, including data restored from a backup or synced from another device",
+        ],
+    },
+    {
         "version": "11.0.1",
         "date": "2026-12-29",
         "channel": "release",

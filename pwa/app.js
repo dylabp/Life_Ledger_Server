@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.0.1";
+  const PWA_VERSION = "13.0.2";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -19286,7 +19286,7 @@
             <div class="m-row-title">${esc(it.name)}${smart && it.price_source === "history" && val > 0 ? ` <span class="m-pill neutral" style="font-size:10px">↺ last paid</span>` : ""}</div>
             ${!simpleShop && subBits ? `<div class="m-row-sub">${subBits}</div>` : (qtyTxt ? `<div class="m-row-sub">${esc(qtyTxt)}</div>` : "")}
           </div>
-          ${sg ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-ms-sugg="${esc(it.id)}" data-ms-sugg-price="${sg.price}">💡 ${money(sg.price)}</button>` : ""}
+          ${sg ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-ms-sugg="${esc(it.id)}" data-ms-sugg-price="${esc(String(Number(sg.price) || 0))}">💡 ${money(sg.price)}</button>` : ""}
           ${smart ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11.5px" data-ms-price="${esc(it.id)}">${val > 0 ? money(val) : "＋ $"}</button>` : (!simpleShop && val > 0 ? `<strong class="m-num" style="font-size:12.5px">${money(val)}</strong>` : "")}
           <button type="button" class="m-btn danger sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-ms-del="${esc(it.id)}">✕</button>
         </div>`;
@@ -31831,7 +31831,7 @@
     } catch {}
   }
 
-  // ---- v11.0.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.0.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
