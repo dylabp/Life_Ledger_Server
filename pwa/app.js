@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.2.2";
+  const PWA_VERSION = "13.2.3";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -5769,6 +5769,8 @@
         pageHost.innerHTML = html;
         try { state.socialTab = activeTab; state.socialSub = profileSub; state.socialSport = profileSport; state.socialUid = curDetailUid; } catch (_) {}
         try { enhanceChipBars(); } catch (_) {}
+        // Opening or leaving a profile starts at the top, so the change is obvious
+        try { if (state._socShownUid !== curDetailUid) { pageHost.scrollIntoView({ block: "start" }); window.scrollTo(0, 0); } state._socShownUid = curDetailUid; } catch (_) {}
       } else openSheet(html, o || { skipAutoMode: true });
     };
     const reopen = (uid, tab, sub) => { if (pageHost) { try { closeSheet(); } catch (_) {} return mountSocialPage(uid, tab, sub); } return openCommunitySheet(uid, tab, sub); };
@@ -32568,7 +32570,7 @@
     } catch {}
   }
 
-  // ---- v11.2.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.2.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
