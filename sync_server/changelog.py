@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.3.0",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.3.0 — Settings › Repair: every repair tool in one place, small problems fix themselves + Mobile PWA v13.3.0",
+        "highlights": [
+            "Bundles Mobile PWA v13.3.0.",
+            "New Settings › Repair page (desktop and phone) holds every manual repair and cleanup tool; the old buttons in Bank Sync, Disc Golf, Work, Vehicles, Storage, Sync and Smart Detectors are gone",
+            "Small safe problems now fix themselves after each bank sync and at startup (lost bank links, duplicate bank rows, missing last-four digits, old connection errors, leftover copies of history), with a backup first and a log on the Repair page; switch: Fix small problems automatically",
+            "Anything that merges or deletes records you can see still shows a preview first; resets stay in Advanced, Developer, Sync and Updates",
+        ],
+    },
+    {
         "version": "11.2.7",
         "date": "2026-12-30",
         "channel": "release",

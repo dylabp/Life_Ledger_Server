@@ -820,7 +820,7 @@
           <option value="daily" ${set.mode === "daily" ? "selected" : ""}>Every day (1 row per deposit)</option>
           <option value="weekly" ${set.mode === "weekly" ? "selected" : ""}>Weekly (Mon–Sun)</option></select></div>
         <div class="m-field"><label>Pay account</label><select class="m-select" id="mw-dep-acc"><option value="">Any cash / checking account</option>${accts.map((a) => `<option value="${esc(a.id)}" ${String(set.acc) === String(a.id) ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="m-btn sm primary" id="btn-mw-scan-spark">↻ Scan deposits now</button><button type="button" class="m-btn sm" id="btn-mw-dedupe" title="Finds deposits that were counted as pay but are not: your own transfers (like a OnePay withdrawal) or weeks you also entered by hand">🧹 Fix double-counted earnings</button></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="m-btn sm primary" id="btn-mw-scan-spark">↻ Scan deposits now</button></div>
       </div></details>`;
   }
 
@@ -901,7 +901,6 @@
     let el;
     if (q("[data-mw-depsum]")) { depOpen = !depOpen; return true; }
     if (q("#btn-mw-scan-spark")) { runScan(ctx); return true; }
-    if (q("#btn-mw-dedupe")) { runDedupe(ctx); return true; }
     if ((el = q("[data-mw-seg]"))) { ctx.savePref("work_sub", el.dataset.mwSeg); resetLimits(); ctx.render(); return true; }
     if ((el = q("[data-mw-gyear]"))) { gigYear = el.dataset.mwGyear; lim.gig = PAGE; ctx.render(); return true; }
     if ((el = q("[data-mw-gplat]"))) { gigPlat = el.dataset.mwGplat; lim.gig = PAGE; ctx.render(); return true; }
@@ -923,5 +922,5 @@
     return false;
   }
 
-  window.MobileWork = { renderTab, handleClick, handleChange, openGigSheet, scanDeposits, findDuplicates, _test: { gigCalc, gigSummary, mileRate, calcHours } };
+  window.MobileWork = { renderTab, handleClick, repairDedupe: runDedupe, handleChange, openGigSheet, scanDeposits, findDuplicates, _test: { gigCalc, gigSummary, mileRate, calcHours } };
 })();

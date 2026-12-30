@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.2.7";
+  const PWA_VERSION = "13.3.0";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -6694,16 +6694,12 @@
 
   function openPeopleManagerSheet(defaultSport = "disc_golf", onCloseRefresh = null) {
     const people = _dedupeSavedPeopleRows(tbl("saved_people").filter((p) => p && p.is_active !== 0));
-    const dupCount = _countDuplicateSavedPeople();
+    _autoTidySavedPeople();
     const Comm = window.LifeLedgerCommunity;
     const parseSports = _parsePersonSports;
     openSheet(`
       <h3>👥 People &amp; Teammate Presets</h3>
       <div class="m-muted" style="font-size:12px">Save friends once — tap to add them to Disc Golf rounds or Running logs.</div>
-      ${dupCount ? `<div style="background:rgba(245,185,66,0.12);border:1px solid rgba(245,185,66,0.45);border-radius:10px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;margin-bottom:6px">
-        <span>⚠ Found <strong>${dupCount}</strong> duplicate saved row${dupCount === 1 ? "" : "s"} (hidden automatically).</span>
-        <button type="button" class="m-btn sm" id="btn-mp-dedupe" style="min-height:26px;padding:2px 8px">🧹 Clean Up</button>
-      </div>` : ""}
       <div class="m-btn-row" style="margin-bottom:6px">
         <button type="button" class="m-btn primary sm" id="btn-mp-bulk-link">🔗 Link / Override</button>
         <button type="button" class="m-btn sm" id="btn-mp-open-comm">🌐 Members &amp; Compare</button>
@@ -6744,12 +6740,6 @@
       </form>
     `);
     document.getElementById("mp-close").onclick = () => { closeSheet(); if (onCloseRefresh) onCloseRefresh(); else render(); };
-    const mpDedupe = document.getElementById("btn-mp-dedupe");
-    if (mpDedupe) mpDedupe.onclick = async () => {
-      const n = _dedupeSavedPeopleInSnapshot();
-      await commitLocalEdit(n ? `Cleaned up ${n} duplicate person row(s) 🧹` : "No duplicates found");
-      openPeopleManagerSheet(defaultSport, onCloseRefresh);
-    };
     const mpBulk = document.getElementById("btn-mp-bulk-link");
     if (mpBulk) mpBulk.onclick = () => openBulkLinkPlayersSheet();
     const mpComm = document.getElementById("btn-mp-open-comm");
@@ -18440,7 +18430,7 @@
     if (sub === "dg_people") {
       const Comm = window.LifeLedgerCommunity;
       const norm = _canonPersonName;
-      const dupSavedCnt = _countDuplicateSavedPeople();
+      _autoTidySavedPeople();
       const savedMeCount = savedPeople.filter((p) => Number(p.is_me || 0) === 1).length;
       const scoreMatchesPerson = (sc, pObj) => {
         if (!sc) return false;
@@ -18499,12 +18489,6 @@
       const myProfMob = (commMob && commMob.my_profile) || {};
       return `${headerStrip}
         ${renderPendingTagsCard()}
-        ${dupSavedCnt ? `<div class="m-card" style="border:1px solid rgba(245,185,66,0.55);background:rgba(245,185,66,0.08)">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px">
-            <span>⚠ <strong>${dupSavedCnt}</strong> duplicate saved person row${dupSavedCnt === 1 ? "" : "s"} detected (auto-hidden).</span>
-            <button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-m-dg-dedupe-ppl">🧹 Clean Up</button>
-          </div>
-        </div>` : ""}
         <div class="m-card">
           <div class="m-card-title"><span>👥 People</span></div>
           <div class="m-muted" style="font-size:11.5px;line-height:1.45">Everyone you&apos;ve played with, and how you stack up. A name that matches someone on Social (spelling doesn&apos;t have to be perfect) links automatically, and their profile is one tap away.</div>
@@ -18751,10 +18735,6 @@
         </div>
         <div class="m-card" data-fold="dgset-fix">
           <div class="m-card-title"><span>🔧 Maintenance</span></div>
-          <div style="padding-top:8px;border-top:1px solid var(--border-subtle);margin-top:4px">
-            <button type="button" class="m-btn sm" id="btn-mdg-repair-rounds" style="width:100%">🔧 Repair Imported / Partial Rounds</button>
-            <div class="m-muted" style="font-size:10.5px;margin-top:4px">Fixes partial rounds, par mismatches, recalculates birdies/pars/bogeys, and auto-tags legacy "Player + Player" scramble/doubles rounds.</div>
-          </div>
         </div>`;
     }
 
@@ -20696,6 +20676,7 @@
       </div>`;
 
     const MOBILE_SETTINGS_SEARCH_ITEMS = [
+      { id: "repair", attr: 'data-more-sub="repair"', ico: "🩺", title: "Repair", sub: "Fix and clean up data in one place", kws: "repair fix cleanup clean up duplicates rounds earnings double counted people descriptions heal rebuild" },
       { id: "modes_depth", attr: 'data-more-sub="presets"', ico: "🎛", title: "Simple / Basic / Advanced / Analyst Modes", sub: `Current: ${state.mode[0].toUpperCase() + state.mode.slice(1)} • Switch detail & chart depth`, kws: "simple basic advanced analyst mode switcher mode toggle data depth detail depth complexity 4 modes show hide enable disable beginner expert power user" },
       { id: "setup_hub", attr: 'data-more-sub="regional"', ico: "🧭", title: "Setup Hub", sub: "See what is set up and open each wizard in one place, plus region & units", kws: "setup hub finish setup get started getting started checklist status configured not set up needs attention wizard onboarding region regional units locale currency metric imperial setup studio look layout per section" },
       { id: "iface_wiz", attr: 'id="btn-redo-iface-setup"', ico: "🧭", title: "Full Mobile Setup Wizard", sub: "Re-pick layout, sidebar, theme & features (keeps all data)", kws: "redo reset interface setup wizard onboarding preset start over layout theme" },
@@ -21179,6 +21160,11 @@
           <button type="button" class="m-menu-row" data-more-sub="help">
             <span class="m-menu-ico">❓</span>
             <span class="m-menu-main"><div class="m-menu-title">Help &amp; Guides</div><div class="m-menu-sub">CSVs, app passwords &amp; FAQ</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="repair">
+            <span class="m-menu-ico">🩺</span>
+            <span class="m-menu-main"><div class="m-menu-title">Repair</div><div class="m-menu-sub">Fix and clean up data in one place</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="bug_reporter">
@@ -21908,7 +21894,6 @@
                 <span><strong>✨ Clean verbose bank descriptions (BHFCU)</strong></span>
               </label>
               <div class="m-muted" style="font-size:11px">Turns <code>Purchase Visa Cash Back / GOOGLE ONE ... Date 12/24/26</code> → <strong>Google One</strong>. Keeps raw text in Notes.</div>
-              <button type="button" class="m-btn sm" id="btn-m-plaid-clean-ex" style="align-self:flex-start;margin-top:2px">✨ Clean Existing</button>
             </div>
           </form>
         </details>
@@ -22792,6 +22777,7 @@
         </div>`;
     }
 
+    if (sub === "repair") return renderMobileRepairPage(backToSettings);
     if (sub === "bug_reporter") {
       const brEn = readPref("bug_enabled", "0") === "1";
       const brFabOn = readPref("bug_fab_enabled", "0") === "1";
@@ -28358,6 +28344,116 @@
     if (flag) flag.value = "true"; else st.push({ key: "vehicle_seed_stamp_fix_v1", value: "true" });
     return true;
   }
+  // ---- Settings > Repair (phone): the one home for manual repairs; small safe problems fix themselves ----
+  let _tidyAt = 0;
+  function _autoTidySavedPeople() {
+    if (sFlag("feature_auto_repair_enabled", "true") === "false") return 0;
+    if (Date.now() - _tidyAt < 60000 || !_countDuplicateSavedPeople()) return 0;
+    _tidyAt = Date.now();
+    const n = _dedupeSavedPeopleInSnapshot();
+    if (n) setTimeout(() => { commitLocalEdit(`Tidied ${n} duplicate saved person row(s) 🧹`); }, 0);
+    return n;
+  }
+  async function repairMobilePlaidClean() {
+      const txs = tbl("transactions");
+      let cnt = 0;
+      txs.forEach((tx) => {
+        if (!tx || tx.source !== "plaid" || Number(tx.manual_override || 0) === 1) return;
+        const cp = cleanMobilePlaidDescription(tx.description, tx.merchant);
+        if (!cp.changed) return;
+        tx.description = cp.description;
+        tx.merchant = cp.merchant;
+        const rl = `Raw: ${cp.raw_text}${cp.card_last4 ? ` • Card #${cp.card_last4}` : ""}`;
+        if (!String(tx.notes || "").includes("Raw:")) tx.notes = tx.notes ? `${tx.notes}\n${rl}` : rl;
+        cnt += 1;
+      });
+      if (!cnt) { toast("All Plaid transactions already look clean!"); return; }
+      await commitLocalEdit(`✨ Cleaned ${cnt} Plaid transaction(s)! Raw text saved in Notes.`);
+  }
+  async function repairMobileDgRounds() {
+      const rArr = tbl("disc_golf_rounds");
+      const sArr = tbl("disc_golf_scores");
+      let fixedR = 0, fixedS = 0;
+      rArr.forEach((r) => {
+        const scs = sArr.filter((s) => String(s.round_id) === String(r.id));
+        if (!scs.length) return;
+        const pars = String(r.hole_pars || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
+        const oldHc = Number(r.holes_count || r.holes || pars.length || 18);
+        const oldPar = Number(r.course_par || r.par || (pars.length ? pars.reduce((a, b) => a + b, 0) : oldHc * 3));
+        const playedSet = new Set();
+        scs.forEach((sc) => {
+          const raw = String(sc.hole_scores || "").trim();
+          if (!raw) return;
+          const toks = raw.split(",");
+          const pairs = [];
+          toks.forEach((t, i) => { const v = parseInt(t.trim(), 10); if (v > 0) { pairs.push([i, v]); playedSet.add(i); } });
+          if (!pairs.length) return;
+          const sum = pairs.reduce((a, [, v]) => a + v, 0);
+          let aces = 0, birdies = 0, parsHit = 0, bogeys = 0;
+          pairs.forEach(([i, v]) => {
+            const p = pars[i] || 3;
+            if (v === 1) aces++; else if (v < p) birdies++; else if (v === p) parsHit++; else bogeys++;
+          });
+          if (sc.total_score !== sum || sc.aces !== aces || sc.birdies !== birdies || sc.pars !== parsHit || sc.bogeys !== bogeys) {
+            sc.total_score = sum; sc.aces = aces; sc.birdies = birdies; sc.pars = parsHit; sc.bogeys = bogeys;
+            fixedS++;
+          }
+        });
+        if (playedSet.size > 0 && playedSet.size < oldHc) {
+          const idxs = Array.from(playedSet).sort((a, b) => a - b);
+          const effPar = idxs.reduce((a, i) => a + (pars[i] || 3), 0);
+          if (effPar > 0 && effPar !== oldPar) {
+            r.holes_count = idxs.length; r.holes = idxs.length;
+            r.course_par = effPar; r.par = effPar;
+            if (pars.length) r.hole_pars = idxs.map((i) => pars[i] || 3).join(",");
+            fixedR++;
+          }
+        }
+      });
+      const prevScr = rArr.filter((r) => Number(r.is_scramble || 0) === 1).length;
+      _ensureMobileScrambleBackfill();
+      const addedScr = rArr.filter((r) => Number(r.is_scramble || 0) === 1).length - prevScr;
+      if (!fixedR && !fixedS && !addedScr) { toast("All rounds already look accurate!"); return; }
+      await commitLocalEdit(`🔧 Repaired ${fixedR} round(s), ${fixedS} score(s)${addedScr ? `, tagged ${addedScr} scramble` : ""}!`);
+  }
+  async function runMobileRepair(id) {
+    if (id === "plaid_clean") return repairMobilePlaidClean();
+    if (id === "dg_repair") return repairMobileDgRounds();
+    if (id === "people") {
+      const n = _dedupeSavedPeopleInSnapshot();
+      await commitLocalEdit(n ? `Cleaned up ${n} duplicate person row(s) 🧹` : "No duplicates found");
+      return;
+    }
+    if (id === "gig_dedupe" && window.MobileWork && window.MobileWork.repairDedupe) return window.MobileWork.repairDedupe(mobileWorkCtx());
+    if (id === "veh_restore_seed") { const n = restoreVehicleSeedStamps(); await commitLocalEdit(`Put back ${n} item${n === 1 ? "" : "s"} as they were`); }
+  }
+  function renderMobileRepairPage(backToSettings) {
+    const hasPlaid = tbl("transactions").some((t) => t && t.source === "plaid");
+    const cards = [
+      ["Bank Sync", "plaid_clean", "✨", "Clean existing bank descriptions", "Turns long raw bank text into a tidy name. The original is kept in Notes, and rows you edited are skipped.", "Clean descriptions", hasPlaid],
+      ["Disc Golf", "dg_repair", "🔧", "Repair imported / partial rounds", "Fixes partial rounds and par mismatches, recalculates birdies/pars/bogeys, and tags old \"Player + Player\" scramble/doubles rounds.", "Repair rounds", !isTabDisabled("dg_rounds")],
+      ["Disc Golf", "people", "👥", "Clean up duplicate saved people", "Duplicate saved people are hidden and tidied automatically. This runs the tidy-up right now.", "Clean up", !isTabDisabled("dg_rounds")],
+      ["Work & Gigs", "gig_dedupe", "🧹", "Fix double-counted earnings", "Finds deposits counted as pay that are not: your own transfers between accounts, or weeks you also entered by hand. Asks before removing anything.", "Check earnings", !isTabDisabled("work") && Boolean(window.MobileWork)],
+      ["Vehicles", "veh_restore_seed", "↩", `Undo the maintenance "done" fix (${vehSeedFixCount()})`, "Some items were stamped \"done\" on the day the car was added. They now say Not logged yet. This puts them back as they were.", "Put them back", !isTabDisabled("vehicles") && vehSeedFixCount() > 0],
+    ].filter((c) => c[6]);
+    const mods = [...new Set(cards.map((c) => c[0]))];
+    let log = [];
+    try { log = JSON.parse(sFlag("auto_repair_log", "[]") || "[]") || []; } catch { log = []; }
+    return `${backToSettings}
+      <div class="m-card">
+        <div class="m-card-title"><span>🩺 Repair</span></div>
+        <div class="m-row-sub">Small problems fix themselves. Anything that needs your say-so lives here and asks before it changes anything.${log.length ? ` Last automatic fix on your computer: ${esc(String(log[0].at || "").replace("T", " "))}.` : ""}</div>
+        <div class="m-row-sub">Bank-account repair (duplicate or unlinked accounts) runs from the desktop app: Settings › Repair.</div>
+      </div>
+      ${mods.map((m) => `<div class="m-card"><div class="m-card-title"><span>${esc(m)}</span></div>
+        ${cards.filter((c) => c[0] === m).map((c) => `<div style="padding:8px 0;border-top:1px solid var(--border-subtle)">
+          <div><strong>${c[2]} ${c[3]}</strong></div>
+          <div class="m-row-sub">${c[4]}</div>
+          <button type="button" class="m-btn sm" style="margin-top:6px" data-m-repair-run="${c[1]}">${c[5]}</button>
+        </div>`).join("")}</div>`).join("")}
+      ${cards.length ? "" : `<div class="m-card"><div class="m-row-sub">Nothing to repair here right now.</div></div>`}`;
+  }
+
   function vehSeedFixCount() {
     const bak = tbl("settings").find((r) => r.key === "vehicle_seed_stamp_fix_v1_backup");
     try { return bak && bak.value ? JSON.parse(bak.value).length : 0; } catch { return 0; }
@@ -28609,9 +28705,7 @@
     const btn = (attr, id, label) => `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" ${attr}="${id}">${label}</button>`;
 
     if (seg === "maintenance") {
-      const fixN = vehSeedFixCount();
-      const fixBanner = fixN ? `<div class="m-card" style="font-size:12px"><div>🔧 ${fixN} item${fixN === 1 ? " was" : "s were"} marked "done" on the day the car was added. That wasn't a real service, so ${fixN === 1 ? "it now says" : "they now say"} <strong>Not logged yet</strong> (or use your newest real service).</div><div class="m-btn-row" style="margin-top:6px"><button type="button" class="m-btn sm" id="btn-mveh-restore-fix">↺ Put them back</button></div></div>` : "";
-      return `${chipBar}${fixBanner}${vs.length ? vs.map((v) => {
+      return `${chipBar}${vs.length ? vs.map((v) => {
         const vm = vmOf(v), odo = odoOf(v), over = overOf(v);
         return `<div class="m-card">
           <div class="m-card-title"><span>🔧 ${vName(v)}</span><strong class="m-num">${odo ? `${odo.toLocaleString()} mi` : "—"}</strong></div>
@@ -29597,7 +29691,6 @@
       }
       const mvehPast = inRoot("[data-mveh-past]");
       if (mvehPast) { openMobileServiceSheet(mvehPast.dataset.mvehPast, null); return; }
-      if (inRoot("#btn-mveh-restore-fix")) { const n = restoreVehicleSeedStamps(); commitLocalEdit(`Put back ${n} item${n === 1 ? "" : "s"} as they were`); return; }
       if (inRoot("[data-mveh-recall]")) { state.vehRecAll = true; render(); return; }
       const mvehIEdit = inRoot("[data-mveh-iedit]");
       if (mvehIEdit) { openMobileItemEdit(mvehIEdit.dataset.mvehIedit); return; }
@@ -30032,6 +30125,8 @@
         })();
         return;
       }
+      const repairRun = target.closest("[data-m-repair-run]");
+      if (repairRun) { runMobileRepair(repairRun.dataset.mRepairRun).catch((err) => toast((err && err.message) || "That repair did not finish.", true)); return; }
       if (window.MobileWork && state.tab === "work" && window.MobileWork.handleClick(target, mobileWorkCtx())) return;
       if (window.MobileFinancialPlans && plansSegShowing() && window.MobileFinancialPlans.handleClick(target, { ensureTable, tbl, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast })) return;
       if (target.closest("#btn-m-sim-blank")) { enterMobileFreshSim("blank"); return; }
@@ -31716,23 +31811,6 @@
       setMobileSetting("plaid_clean_descriptions", v);
       await commitLocalEdit(mPlCleanChk.checked ? "✨ Plaid description parser ON!" : "Plaid description parser OFF.");
     };
-    const mPlCleanEx = document.getElementById("btn-m-plaid-clean-ex");
-    if (mPlCleanEx) mPlCleanEx.onclick = async () => {
-      const txs = tbl("transactions");
-      let cnt = 0;
-      txs.forEach((tx) => {
-        if (!tx || tx.source !== "plaid" || Number(tx.manual_override || 0) === 1) return;
-        const cp = cleanMobilePlaidDescription(tx.description, tx.merchant);
-        if (!cp.changed) return;
-        tx.description = cp.description;
-        tx.merchant = cp.merchant;
-        const rl = `Raw: ${cp.raw_text}${cp.card_last4 ? ` • Card #${cp.card_last4}` : ""}`;
-        if (!String(tx.notes || "").includes("Raw:")) tx.notes = tx.notes ? `${tx.notes}\n${rl}` : rl;
-        cnt += 1;
-      });
-      if (!cnt) { toast("All Plaid transactions already look clean!"); return; }
-      await commitLocalEdit(`✨ Cleaned ${cnt} Plaid transaction(s)! Raw text saved in Notes.`);
-    };
     ["chk-m-fw-autoprompt", "chk-m-adv-fw-auto"].forEach((id) => {
       const cb = document.getElementById(id);
       if (cb) cb.onchange = async () => {
@@ -31913,12 +31991,6 @@
     if (dgPeople) dgPeople.onclick = () => openPeopleManagerSheet("disc_golf");
     const dgPeopleNew = document.getElementById("btn-dg-people-new");
     if (dgPeopleNew) dgPeopleNew.onclick = () => openPeopleManagerSheet("disc_golf", () => render());
-    const dgDedupeBtn = document.getElementById("btn-m-dg-dedupe-ppl");
-    if (dgDedupeBtn) dgDedupeBtn.onclick = async () => {
-      const n = _dedupeSavedPeopleInSnapshot();
-      await commitLocalEdit(n ? `Cleaned up ${n} duplicate person row(s) 🧹` : "No duplicates found");
-      render();
-    };
     document.querySelectorAll("[data-m-dg-merge-from]").forEach((b) => {
       b.onclick = async () => {
         const fn = b.dataset.mDgMergeFrom;
@@ -31955,53 +32027,6 @@
     });
     const mdgImpPinsBtn = document.getElementById("btn-mdg-imp-pins");
     if (mdgImpPinsBtn) mdgImpPinsBtn.onclick = () => openDgImportPinsSheet("", "Main 18", () => render());
-    const mdgRepBtn = document.getElementById("btn-mdg-repair-rounds");
-    if (mdgRepBtn) mdgRepBtn.onclick = async () => {
-      const rArr = tbl("disc_golf_rounds");
-      const sArr = tbl("disc_golf_scores");
-      let fixedR = 0, fixedS = 0;
-      rArr.forEach((r) => {
-        const scs = sArr.filter((s) => String(s.round_id) === String(r.id));
-        if (!scs.length) return;
-        const pars = String(r.hole_pars || "").split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => n > 0);
-        const oldHc = Number(r.holes_count || r.holes || pars.length || 18);
-        const oldPar = Number(r.course_par || r.par || (pars.length ? pars.reduce((a, b) => a + b, 0) : oldHc * 3));
-        const playedSet = new Set();
-        scs.forEach((sc) => {
-          const raw = String(sc.hole_scores || "").trim();
-          if (!raw) return;
-          const toks = raw.split(",");
-          const pairs = [];
-          toks.forEach((t, i) => { const v = parseInt(t.trim(), 10); if (v > 0) { pairs.push([i, v]); playedSet.add(i); } });
-          if (!pairs.length) return;
-          const sum = pairs.reduce((a, [, v]) => a + v, 0);
-          let aces = 0, birdies = 0, parsHit = 0, bogeys = 0;
-          pairs.forEach(([i, v]) => {
-            const p = pars[i] || 3;
-            if (v === 1) aces++; else if (v < p) birdies++; else if (v === p) parsHit++; else bogeys++;
-          });
-          if (sc.total_score !== sum || sc.aces !== aces || sc.birdies !== birdies || sc.pars !== parsHit || sc.bogeys !== bogeys) {
-            sc.total_score = sum; sc.aces = aces; sc.birdies = birdies; sc.pars = parsHit; sc.bogeys = bogeys;
-            fixedS++;
-          }
-        });
-        if (playedSet.size > 0 && playedSet.size < oldHc) {
-          const idxs = Array.from(playedSet).sort((a, b) => a - b);
-          const effPar = idxs.reduce((a, i) => a + (pars[i] || 3), 0);
-          if (effPar > 0 && effPar !== oldPar) {
-            r.holes_count = idxs.length; r.holes = idxs.length;
-            r.course_par = effPar; r.par = effPar;
-            if (pars.length) r.hole_pars = idxs.map((i) => pars[i] || 3).join(",");
-            fixedR++;
-          }
-        }
-      });
-      const prevScr = rArr.filter((r) => Number(r.is_scramble || 0) === 1).length;
-      _ensureMobileScrambleBackfill();
-      const addedScr = rArr.filter((r) => Number(r.is_scramble || 0) === 1).length - prevScr;
-      if (!fixedR && !fixedS && !addedScr) { toast("All rounds already look accurate!"); return; }
-      await commitLocalEdit(`🔧 Repaired ${fixedR} round(s), ${fixedS} score(s)${addedScr ? `, tagged ${addedScr} scramble` : ""}!`);
-    };
     document.querySelectorAll("[data-mdg-set-pref]").forEach((cb) => {
       cb.onchange = () => {
         const pk = cb.dataset.mdgSetPref;
@@ -32753,7 +32778,7 @@
     } catch {}
   }
 
-  // ---- v11.2.7: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.3.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
