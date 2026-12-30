@@ -37,7 +37,7 @@
         ["Daily Check-In Hub", "One-stop daily tab combining sleep, mood, energy, medications due today, shifts, bills, assignments, and workouts."],
         ["Customizable Check-In Schedules", "Morning (last night's sleep), Lunch, Evening, or split Morning + Evening check-ins with tailored reminders."],
         ["Calendar, Reminders & Routines", "Full calendar view on Desktop & Mobile, recurring routines, due-date reminders, and habit streaks."],
-        ["Shopping List (Simple & Budgeted)", "Fast checklist mode (no prices) or budgeted mode with totals and optional checkout into Transactions."],
+        ["Shopping List (Simple & Budgeted)", "Fast checklist mode (no prices) or budgeted mode with an estimated trip total. It never touches your accounts or transactions."],
         ["Notes", "Folders, tags, search, and account linking for everyday notes."],
         ["Multi-Platform Gig Tracker", "Walmart Spark preset plus DoorDash, Instacart, Uber/Uber Eats, Lyft, Grubhub, Amazon Flex, Shipt, Stride, or custom platforms."],
         ["Flexible Gig Cadence & Mileage", "Log miles/pay daily, every Sunday, weekends, or custom days with odometer tracking and IRS deduction math."],

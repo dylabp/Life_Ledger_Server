@@ -435,7 +435,7 @@
       id: "shopping",
       icon: "🛒",
       title: "Shopping List",
-      subtitle: "Simple checklist vs. budgeted prices, layout, colors & transaction checkout.",
+      subtitle: "Simple checklist vs. budgeted prices, layout & colors.",
       platforms: ["desktop", "mobile"],
       flag: "setup_done_shopping",
       defaultLayout: "compact_list",
@@ -453,17 +453,10 @@
           id: "features", title: "Checklist Behavior", desc: "Customize grouping, auto-clear & household sharing.",
           fields: [
             { key: "shopping_group_aisle", type: "toggle", label: "Group items by category / aisle", defaultDesk: "true", defaultMob: "1" },
-            { key: "shopping_checkout_to_tx", type: "toggle", label: "Offer to log checkout total as a transaction", defaultDesk: "true", defaultMob: "1" },
             { key: "shopping_share_household", type: "toggle", label: "Share lists with Household members", defaultDesk: "true", defaultMob: "1" },
           ],
         },
         makeReminderStep("shopping", false, "16:30"),
-        {
-          id: "integrations", title: "Budget Hook", desc: "Link completed grocery runs directly into your budget.",
-          fields: [
-            { key: "shopping_default_cat", type: "text", label: "Default checkout expense category", placeholder: "Groceries", defaultDesk: "Groceries", defaultMob: "Groceries" },
-          ],
-        },
       ],
     },
     {

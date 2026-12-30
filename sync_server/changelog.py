@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.23.2",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v10.23.2 — Shopping List no longer touches your accounts + Mobile PWA v12.23.2",
+        "highlights": [
+            "Bundles Mobile PWA v12.23.2.",
+            "Removed the 'Log Checked → Expense' checkout on desktop and mobile: checking off, editing or clearing shopping items can no longer create a transaction or change an account balance",
+            "The Shopping List page no longer loads your account names or balances",
+            "Removed the checkout toggle and 'Budget Hook' step from the Shopping setup wizard; wording now says trip estimate",
+            "Past transactions created by the old checkout are ordinary transactions and are left untouched",
+        ],
+    },
+    {
         "version": "10.23.1",
         "date": "2026-12-29",
         "channel": "release",

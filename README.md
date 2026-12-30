@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v10.23.1`)
+# LifeLedger Sync Server (`v10.23.2`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v10.23.1` *(bundles Mobile PWA `v12.23.1` at `/m/`)*  
+**Current Version:** `v10.23.2` *(bundles Mobile PWA `v12.23.2` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v10.23.1` (Current)** — Credit is now a tab of Accounts & Debts instead of its own sidebar app; old Credit links, search and saved layouts open it there; Mobile: new Credit segment in Money with per-bureau scores, trend, live card utilization and a Log Score form that syncs with desktop; Credit Home tile and sidebar entry are opt-in shortcuts (Settings > Sidebar Colors & Names, or the Home + Shortcut button); Credit still follows its own on/off switch and only shows scores you log: no estimates, since credit bureaus have no personal API Bundles Mobile PWA `v12.23.1`.
+- **`v10.23.2` (Current)** — Removed the 'Log Checked → Expense' checkout on desktop and mobile: checking off, editing or clearing shopping items can no longer create a transaction or change an account balance; The Shopping List page no longer loads your account names or balances; Removed the checkout toggle and 'Budget Hook' step from the Shopping setup wizard; wording now says trip estimate; Past transactions created by the old checkout are ordinary transactions and are left untouched Bundles Mobile PWA `v12.23.2`.
+- **`v10.23.1`** — Credit is now a tab of Accounts & Debts instead of its own sidebar app; old Credit links, search and saved layouts open it there; Mobile: new Credit segment in Money with per-bureau scores, trend, live card utilization and a Log Score form that syncs with desktop; Credit Home tile and sidebar entry are opt-in shortcuts (Settings > Sidebar Colors & Names, or the Home + Shortcut button); Credit still follows its own on/off switch and only shows scores you log: no estimates, since credit bureaus have no personal API Bundles Mobile PWA `v12.23.1`.
 - **`v10.23.0`** — One module catalog (static/module_catalog.js) lists every app and its sub-tabs; the sidebar drawers, top-bar menu, Health tab bar and shortcuts all read it; Sidebar arrows never auto-open: clicking an app opens the app, only the arrow shows its sub-tabs; New 'Sub-tabs in the Sidebar' setting (Clean / Balanced / Detailed plus per-app override); Health and School are one plain entry by default; Health is one app with a tab bar: Meds, Cycle and Diet are tabs, and keep Health highlighted; Meds, Cycle, Diet and Homework are no longer Home tiles by default; pick any sub-feature (Meds, Sleep, Rounds...) as an optional Home or sidebar shortcut; Mobile: same opt-in shortcuts on the Hub and Home Grid (Meds tile only when pinned) Bundles Mobile PWA `v12.23.0`.
 - **`v10.22.1`** — Added a regression test confirming sync revisions keep correct ordering, next-revision and pruning behavior across r9999 to r10000 Bundles Mobile PWA `v12.22.1`.
 - **`v10.22.0`** — iPhone Shortcut wizard can now send daily sleep, weight, resting heart rate, active calories and water, not just steps: tick what you want and the guide builds the steps; New 'Log my runs' Shortcut goal saves runs to the Running app with pace and heart rate; re-sent runs and workouts are skipped; Metric units (kg, mL, km, seconds) are converted automatically; steps-only Shortcuts keep working unchanged; Fixed desktop Shortcut workout import failing, and resting heart rate / active calories being dropped on desktop sync Bundles Mobile PWA `v12.22.0`.

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.23.1";
+  const PWA_VERSION = "12.23.2";
   const LOCAL_SCHEMA_VERSION = 36;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -19185,7 +19185,7 @@
     };
   }
 
-  /* ---------------- Mobile Shopping List (Synced w/ Finance & Reminders) ---------------- */
+  /* ---------------- Mobile Shopping List (synced; never touches accounts or transactions) ---------------- */
 
   const M_SHOP_UNITS = new Set(["lb", "lbs", "oz", "g", "kg", "gal", "qt", "pt", "l", "ml", "pk", "pack", "bag", "box", "can", "btl", "bottle", "jar", "ct", "doz", "roll", "x"]);
   function mGuessAisle(name) {
@@ -19260,7 +19260,7 @@
           <button type="submit" class="m-btn primary sm">+</button>
         </form>
         ${!isSimple() ? `<label class="m-toggle-row" style="font-size:12px"><input type="checkbox" class="m-row-check" id="chk-ms-simple" ${simpleShop ? "checked" : ""} /><span>Simple checklist only (hide prices)</span></label>` : ""}
-        ${chkIts.length ? `<div class="m-btn-row">${!simpleShop ? `<button type="button" class="m-btn primary sm" id="btn-ms-checkout">💳 Log → Expense</button>` : ""}<button type="button" class="m-btn sm" id="btn-ms-clear">Clear Checked</button></div>` : ""}
+        ${chkIts.length ? `<div class="m-btn-row"><button type="button" class="m-btn sm" id="btn-ms-clear">Clear Checked</button></div>` : ""}
       </div>
       ${Object.keys(byAisle).sort().map((aisle) => `
         <div class="m-card">
@@ -19270,46 +19270,6 @@
       `).join("") || `<div class="m-card" style="text-align:center"><div class="m-muted">List is empty — add items above!</div></div>`}
       ${chkIts.length ? `<div class="m-card"><div class="m-card-title"><span>Checked Off (${chkIts.length})</span></div>${chkIts.map(rowHtml).join("")}</div>` : ""}
     `;
-  }
-
-  function openMobileShopCheckoutSheet() {
-    const lists = ensureMobileShopList();
-    const active = lists.find((l) => Number(l.id) === Number(state.shopListId)) || lists[0];
-    const items = tbl("shopping_items").filter((it) => Number(it.list_id) === Number(active.id) && it.is_checked);
-    if (!items.length) return;
-    const est = items.reduce((a, x) => a + Number(x.est_price || 0) * Math.max(1, Number(x.quantity || 1)), 0);
-    const accs = tbl("accounts");
-    openSheet(`
-      <h3>💳 Log Checked → Expense</h3>
-      <form id="ms-chk-form" style="display:flex;flex-direction:column;gap:10px">
-        <div class="m-field"><label>Total Amount ($)</label><input class="m-input" type="number" step="0.01" inputmode="decimal" name="amount" required value="${est > 0 ? est.toFixed(2) : ""}" placeholder="0.00" /></div>
-        <div class="m-field"><label>Store / Merchant</label><input class="m-input" name="merchant" value="${esc(active.store || active.name)}" required /></div>
-        <div class="m-field"><label>Account</label><select class="m-select" name="account_id"><option value="">— No account —</option>${accs.map((a) => `<option value="${a.id}">${esc(a.name)} (${money(a.balance)})</option>`).join("")}</select></div>
-        <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="clear_checked" checked /><span>Clear checked items after logging</span></label>
-        <div class="m-btn-row"><button type="button" class="m-btn" id="ms-chk-cancel">Cancel</button><button type="submit" class="m-btn primary">Log Expense</button></div>
-      </form>
-    `);
-    document.getElementById("ms-chk-cancel").onclick = closeSheet;
-    document.getElementById("ms-chk-form").onsubmit = async (e) => {
-      e.preventDefault();
-      const f = e.target;
-      const amt = Math.round(Math.max(0, Number(f.amount.value || 0)) * 100) / 100;
-      const accId = f.account_id.value ? Number(f.account_id.value) : null;
-      const txArr = ensureTable("transactions");
-      txArr.push({
-        id: nextId(txArr), date: todayISO(), account_id: accId,
-        description: `Shopping Trip: ${f.merchant.value.trim()}`,
-        merchant: f.merchant.value.trim(), category: "Groceries",
-        type: "expense", amount: amt, source: "mobile_shopping",
-        notes: `Items: ${items.map((x) => x.name).slice(0, 8).join(", ")}`, is_demo: 0,
-      });
-      if (accId) adjustAccountBal(accId, "expense", amt);
-      if (f.clear_checked.checked) {
-        state.snapshot.tables.shopping_items = tbl("shopping_items").filter((it) => !(Number(it.list_id) === Number(active.id) && it.is_checked));
-      }
-      closeSheet();
-      await commitLocalEdit(`Logged ${money(amt)} shopping expense 🛒`);
-    };
   }
 
   function openAngerSheet() {
@@ -22012,7 +21972,7 @@
           { ico: "📅", title: "Appointments (in Calendar)", sub: `${tbl("appointments").length} scheduled item(s)`, attr: 'data-m-tab="calendar"', kws: "appointments dentist doctor calendar schedule" },
           !isTabDisabled("tasks") && { ico: "☑", title: "Reminders & Tasks", sub: "To-dos, due dates & quick checks", attr: 'data-m-tab="tasks"', kws: "tasks reminders todo checklist" },
           !isTabDisabled("routines") && { ico: "🔁", title: "Routines", sub: "Chores, habits & timers", attr: 'data-m-tab="routines"', kws: "routines habits chores timers" },
-          !isTabDisabled("shopping") && { ico: "🛒", title: "Shopping List", sub: "Aisles, checklist & checkout", attr: 'data-m-tab="shopping"', kws: "shopping grocery list buy" },
+          !isTabDisabled("shopping") && { ico: "🛒", title: "Shopping List", sub: "Aisles, checklist & trip estimate", attr: 'data-m-tab="shopping"', kws: "shopping grocery list buy" },
           { ico: "✎", title: "Notes", sub: `${tbl("notes").length} saved note(s)`, attr: 'data-more-sub="notes"', kws: "notes scratchpad journal memos" },
           !isTabDisabled("mail") && { ico: "✉", title: "Mail", sub: `${tbl("email_accounts").length} account(s) • IMAP/SMTP inbox`, attr: 'data-m-tab="mail"', kws: "mail email inbox send compose reply imap smtp gmail icloud" },
         ].filter(Boolean),
@@ -30510,8 +30470,6 @@
       state.snapshot.tables.shopping_items = tbl("shopping_items").filter((x) => !(Number(x.list_id) === Number(active.id) && x.is_checked));
       await commitLocalEdit("Cleared checked items");
     };
-    const msChk = document.getElementById("btn-ms-checkout");
-    if (msChk) msChk.onclick = openMobileShopCheckoutSheet;
     const dataSearch = document.getElementById("m-data-search");
     if (dataSearch) dataSearch.oninput = () => {
       state.dataSearch = dataSearch.value;
@@ -31563,7 +31521,7 @@
     } catch {}
   }
 
-  // ---- v10.23.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.23.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

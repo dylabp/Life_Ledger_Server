@@ -601,10 +601,10 @@
 
   function domainForTable(name) {
     const n = String(name || "").toLowerCase();
-    if (/account|transaction|budget|goal|subscription|bill|holding|invest|credit|retirement|401k|ira|tax|debt|loan|paystub|spark|gig|shopping/.test(n)) return "finance";
+    if (/account|transaction|budget|goal|subscription|bill|holding|invest|credit|retirement|401k|ira|tax|debt|loan|paystub|spark|gig/.test(n)) return "finance";
     if (/checkin|wellness|med|sleep|water|habit|routine|mood|journal|weight/.test(n)) return "wellness";
     if (/disc|run|workout|shoe|course|gps|garmin/.test(n)) return "fitness";
-    if (/work|shift|school|class|assignment|exam|grade|vehicle|car|maint|mileage|calendar|event|task|note/.test(n)) return "life";
+    if (/work|shift|school|class|assignment|exam|grade|vehicle|car|maint|mileage|calendar|event|task|note|shopping/.test(n)) return "life";
     if (/vault|password|lockdown|mail|email|security|totp|recovery/.test(n)) return "security";
     return "other";
   }
