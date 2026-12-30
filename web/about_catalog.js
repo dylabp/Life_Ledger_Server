@@ -25,7 +25,7 @@
         ["Cross-Account Transfer & CC Matching", "Automatically pairs opposite-sign transfers and credit card payments within ±4 days so totals are never double-counted, with 1-click link/unlink."],
         ["Immutable & Protected Records", "Lock manually edited account balances (balance_locked) or transactions (manual_override) so bank syncs and imports never overwrite your fixes."],
         ["Automatic Bank Sync (Plaid)", "Personal/Sandbox Plaid keys directly on client or server-assisted mode with configurable refresh intervals, sync-on-launch, and legacy Teller deprecation."],
-        ["Credit Monitoring (Dev Setting)", "Optional experimental credit monitoring sync hook in Developer Mode."],
+        ["Credit (tab of Accounts & Debts)", "Log your Experian, Equifax and TransUnion scores yourself and see them over time next to live utilization from your credit card accounts. Scores are never estimated; no credit bureau access is needed."],
       ],
     },
     {

@@ -5,6 +5,8 @@
  * bar and the Home / sidebar shortcuts all read THIS list, so no surface hard-codes children.
  * Shared with the mobile PWA (package_pwa.py copies it). Pure data + tiny helpers, no DOM, no deps.
  *
+ * App fields: treeKey = the sidebar drawer (.nav-tree-children[data-tree-children]); null = the app has no
+ *   drawer and its sub-tabs only appear as in-page tabs (e.g. Accounts & Debts > Credit).
  * Sub fields
  *   key      unique inside the app (shortcut ids are "<app>.<sub>", e.g. "health.meds")
  *   desktop  { view, tab?, tabAlso? }  the desktop view; `tab` is the app's own state.*Tab value
@@ -75,6 +77,15 @@
       subs: [
         { key: "center", label: "Tax Center", icon: "§", desktop: { view: "tax_center" }, mobile: null, gate: { sec: "taxes" } },
         { key: "estimator", label: "Tax Estimator", icon: "🧮", desktop: { view: "taxes" }, mobile: null, gate: { sec: "taxes" } },
+      ],
+    },
+    {
+      // Money app with in-page tabs only: no sidebar drawer (treeKey null), one plain entry. Credit lives here as a tab.
+      key: "accounts", label: "Accounts & Debts", icon: "▤", sbKey: "accounts", treeKey: null,
+      desktop: { view: "accounts", tab: "accounts" }, mobile: { tab: "money" },
+      subs: [
+        { key: "accounts", label: "Accounts", icon: "▤", desktop: { view: "accounts", tab: "accounts" }, mobile: { tab: "money" }, gate: {} },
+        { key: "credit", label: "Credit", icon: "★", desktop: { view: "accounts", tab: "credit" }, mobile: { tab: "money", attrs: 'data-m-money-sub="credit"' }, gate: { sec: "credit" } },
       ],
     },
   ];

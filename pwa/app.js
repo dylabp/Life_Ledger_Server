@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.23.0";
+  const PWA_VERSION = "12.23.1";
   const LOCAL_SCHEMA_VERSION = 36;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -11399,6 +11399,7 @@
     const t = state.tab;
     if (t === "hub") return "LifeLedger Hub";
     if (t === "plans" || (t === "money" && state.moneySeg === "plans" && plansSegOn())) return "Financial Plans";
+    if (t === "money" && state.moneySeg === "credit" && creditSegOn()) return "Credit";
     if (t === "divisions") return state.activeDivision ? state.activeDivision : "Home";
     if (t === "more") {
       const mMap = {
@@ -11467,7 +11468,7 @@
         on("mail") && A("✉", "Mail", "mail"),
       ] },
       { id: "money", ico: "◈", label: "Money", apps: [
-        on("money") && A("◈", "Money & Transactions", "money", on("bills") ? [K("Overview & Transactions", 'data-m-tab="money" data-m-money-sub="money"'), K("↻ Bills & Subs", 'data-m-tab="money" data-m-money-sub="bills"')] : null),
+        on("money") && A("◈", "Money & Transactions", "money", (on("bills") || creditSegOn()) ? [K("Overview & Transactions", 'data-m-tab="money" data-m-money-sub="money"'), ...(on("bills") ? [K("↻ Bills & Subs", 'data-m-tab="money" data-m-money-sub="bills"')] : []), ...(creditSegOn() ? [K("★ Credit", 'data-m-tab="money" data-m-money-sub="credit"')] : [])] : null),
         on("goals") && A("◎", "Savings Goals", "goals"),
         on("invest") && A("📈", "Investments & Retirement", "invest", [K("Overview", 'data-m-tab="invest" data-m-inv-sub="overview"'), K("Stocks & IRAs", 'data-m-tab="invest" data-m-inv-sub="stocks"'), K("401(k)", 'data-m-tab="invest" data-m-inv-sub="k401"')]),
       ] },
@@ -12054,19 +12055,23 @@
   function renderMoneyTab() {
     const billsOn = !isTabDisabled("bills");
     const plansOn = plansSegOn();
+    const creditOn = creditSegOn();
     const inBillsTab = state.tab === "bills";
     const inPlansTab = state.tab === "plans";
-    const showSeg = billsOn || inBillsTab || plansOn;
+    const showSeg = billsOn || inBillsTab || plansOn || creditOn;
     let seg = inBillsTab ? "bills" : inPlansTab ? "plans" : state.moneySeg;
     if (seg === "bills" && !(billsOn || inBillsTab)) seg = "money";
     if (seg === "plans" && !plansOn) seg = "money";
-    if (seg !== "bills" && seg !== "plans") seg = "money";
+    if (seg === "credit" && !creditOn) seg = "money";
+    if (seg !== "bills" && seg !== "plans" && seg !== "credit") seg = "money";
     const segs = [["money", "Overview &amp; Transactions"]];
     if (billsOn || inBillsTab) segs.push(["bills", "↻ Bills &amp; Subs"]);
     if (plansOn) segs.push(["plans", "🗺️ Plans"]);
-    const segHtml = showSeg && segs.length > 1 ? `<div class="m-seg" style="grid-template-columns:repeat(${segs.length},1fr);margin-bottom:10px">
+    if (creditOn) segs.push(["credit", "★ Credit"]);
+    const segHtml = showSeg && segs.length > 1 ? `<div class="m-seg" style="grid-template-columns:repeat(${segs.length > 3 ? 2 : segs.length},1fr);margin-bottom:10px">
         ${segs.map(([k, lbl]) => `<button type="button" class="${seg === k ? "active" : ""}" data-m-money-seg="${k}">${lbl}</button>`).join("")}
       </div>` : "";
+    if (seg === "credit") return segHtml + renderMoneyCreditSeg();
     if (seg === "plans") {
       return segHtml + (window.MobileFinancialPlans ? window.MobileFinancialPlans.renderTab({ ensureTable, tbl }) : `<div class="m-card"><div class="m-row-sub">Financial Plans unavailable.</div></div>`);
     }
@@ -12077,6 +12082,146 @@
     }
     const hint = (billsOn || inBillsTab) ? "" : `<div class="m-card"><div class="m-row-sub">↻ Want to track recurring bills &amp; subscriptions here too? <a href="#" data-m-money-bills-on="1">Turn on Bills &amp; Subs</a>. Your data is never touched.</div></div>`;
     return segHtml + renderMoneyLedgerBody() + hint;
+  }
+
+  // ---- Credit: a segment of Money (desktop: a tab of Accounts & Debts). Shows the scores YOU logged (credit_scores, same
+  // table as desktop, so it syncs) plus live utilization from your credit card accounts. Nothing is estimated: no
+  // credit bureau API is available to individuals, so there is no auto-pull and no synthetic score.
+  function creditSegOn() {
+    const dis = (tbl("settings").find((r) => r.key === "disabled_sections") || {}).value || "";
+    return !String(dis).split(",").map((x) => x.trim()).includes("credit");
+  }
+  function creditBand(score) {
+    if (!score) return ["Unrated", "#656f78"];
+    if (score >= 800) return ["Exceptional", "#00c805"];
+    if (score >= 740) return ["Very Good", "#22c55e"];
+    if (score >= 670) return ["Good", "#38bdf8"];
+    if (score >= 580) return ["Fair", "#f5b942"];
+    return ["Poor", "#ff5000"];
+  }
+  function computeCreditMobile() {
+    const num = (k, d) => { const v = Number(sFlag(k, "")); return Number.isFinite(v) && v > 0 ? v : d; };
+    const target = num("credit_target_score", 750), utilTarget = num("credit_util_target_pct", 10), checkin = Math.max(1, num("credit_checkin_days", 30));
+    const rows = tbl("credit_scores").slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.id) - Number(a.id)));
+    const latest = [];
+    const bureaus = ["experian", "equifax", "transunion"].map((k) => {
+      const br = rows.filter((r) => String(r.bureau || "").toLowerCase() === k);
+      const label = k === "transunion" ? "TransUnion" : k.charAt(0).toUpperCase() + k.slice(1);
+      if (!br.length) return { key: k, label, score: null, delta: 0, date: "", model: "", color: "#656f78" };
+      const sc = Number(br[0].score);
+      latest.push(sc);
+      return { key: k, label, score: sc, delta: br[1] ? sc - Number(br[1].score) : 0, date: br[0].date || "", model: br[0].model || "FICO 8", color: creditBand(sc)[1] };
+    });
+    const avg = latest.length ? Math.round(latest.reduce((a, b) => a + b, 0) / latest.length) : null;
+    const cards = tbl("accounts").filter((a) => String(a.type || "").toLowerCase() === "credit_card" && Number(a.is_active) !== 0)
+      .map((a) => { const bal = Number(a.balance || 0), lim = Number(a.credit_limit || 0); return { name: a.name, bal, lim, util: lim > 0 ? Math.round((bal / lim) * 1000) / 10 : 0 }; })
+      .sort((a, b) => b.bal - a.bal);
+    const totBal = cards.reduce((t, c) => t + c.bal, 0), totLim = cards.reduce((t, c) => t + c.lim, 0);
+    const need = (pct) => (totLim > 0 ? Math.max(0, totBal - totLim * (pct / 100)) : 0);
+    const lastDate = rows.length ? rows[0].date : "";
+    const daysSince = lastDate ? Math.floor((Date.now() - new Date(`${lastDate}T00:00:00`).getTime()) / 86400000) : null;
+    return { rows, bureaus, avg, band: creditBand(avg), target, utilTarget, checkin, cards, totBal, totLim,
+      util: totLim > 0 ? Math.round((totBal / totLim) * 1000) / 10 : 0, toTarget: need(utilTarget), to30: need(30), to10: need(10),
+      lastDate, daysSince, stale: !lastDate || (daysSince !== null && daysSince >= checkin) };
+  }
+  function renderMoneyCreditSeg() {
+    const c = computeCreditMobile();
+    const sel = state.creditBureau || "average";
+    // Trend of the chosen bureau (or the per-day average), oldest to newest
+    const asc = c.rows.slice().reverse();
+    let series;
+    if (sel === "average") {
+      const byDate = {};
+      asc.forEach((r) => { (byDate[r.date] = byDate[r.date] || []).push(Number(r.score)); });
+      series = Object.keys(byDate).sort().map((d) => ({ date: d, v: byDate[d].reduce((a, b) => a + b, 0) / byDate[d].length }));
+    } else {
+      series = asc.filter((r) => String(r.bureau || "").toLowerCase() === sel).map((r) => ({ date: r.date, v: Number(r.score) }));
+    }
+    let chart = `<div class="m-muted" style="font-size:12px;text-align:center;padding:14px 0">Log 2+ scores to see a trend.</div>`;
+    if (series.length >= 2) {
+      const vals = series.map((x) => x.v);
+      const mn = Math.min(...vals), mx = Math.max(...vals), span = Math.max(1, mx - mn);
+      const W = 300, H = 90, P = 8;
+      const pts = vals.map((v, i) => `${(P + (i / (vals.length - 1)) * (W - 2 * P)).toFixed(1)},${(H - P - ((v - mn) / span) * (H - 2 * P)).toFixed(1)}`).join(" ");
+      const col = vals[vals.length - 1] >= vals[0] ? "#00c805" : "#ff5000";
+      chart = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:96px;display:block"><polyline fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/></svg><div style="display:flex;justify-content:space-between;font-size:10.5px" class="m-muted"><span>${esc(series[0].date)} (${Math.round(vals[0])})</span><span>${esc(series[series.length - 1].date)} (${Math.round(vals[vals.length - 1])})</span></div>`;
+    }
+    const utilCls = c.util <= 10 ? "green" : c.util <= 30 ? "amber" : "red";
+    return `
+      <div class="m-card m-card-hero">
+        <div class="m-card-title"><span>★ Credit Score</span><button type="button" class="m-btn primary sm" id="btn-m-credit-log">+ Log Score</button></div>
+        <div class="m-hero-val" style="color:${esc(c.band[1])}">${c.avg === null ? "—" : c.avg}</div>
+        <div class="m-row-sub">${c.avg === null ? "Log a score from your bank or credit app to start tracking." : `${esc(c.band[0])} • average of your latest ${c.bureaus.filter((b) => b.score !== null).length} bureau score(s) • goal ${c.target}`}</div>
+        ${c.stale ? `<div class="m-banner warn" style="font-size:11.5px;margin-top:8px">⏰ ${c.lastDate ? `Last score logged ${c.daysSince} days ago (target: every ${c.checkin} days).` : "No scores logged yet. Log yours from Experian, Credit Karma, Discover or your bank app."}</div>` : ""}
+        <div class="m-kpi-row" style="margin-top:8px">
+          ${c.bureaus.map((b) => `<div class="m-kpi"><div class="m-kpi-lbl">${esc(b.label)}</div><div class="m-kpi-val" style="color:${esc(b.color)}">${b.score === null ? "—" : b.score}</div><div class="m-row-sub" style="font-size:10.5px">${b.score === null ? "Not logged" : `${b.delta ? `<span class="${b.delta > 0 ? "m-pos" : "m-neg"}">${b.delta > 0 ? "+" : ""}${b.delta}</span> • ` : ""}${esc(b.date)}`}</div></div>`).join("")}
+        </div>
+      </div>
+      <div class="m-card">
+        <div class="m-card-title"><span>Trend</span></div>
+        <div class="m-btn-row" style="flex-wrap:wrap;margin-bottom:6px">
+          ${[["average", "Avg"], ["experian", "Experian"], ["equifax", "Equifax"], ["transunion", "TransUnion"]].map(([k, l]) => `<button type="button" class="m-pill ${sel === k ? "blue" : "neutral"}" style="border:none;cursor:pointer" data-m-credit-bureau="${k}">${l}</button>`).join("")}
+        </div>
+        ${chart}
+      </div>
+      <div class="m-card">
+        <div class="m-card-title"><span>Live Utilization</span><span class="m-pill ${utilCls}">${c.util}% used</span></div>
+        ${c.cards.length ? `
+          <div class="m-row-sub">Balance ${money(c.totBal)} of ${money(c.totLim)} limit • from your Credit Card accounts</div>
+          <div class="m-progress" style="margin:8px 0"><span style="width:${Math.min(100, c.util)}%"></span></div>
+          <div class="m-kpi-row">
+            <div class="m-kpi"><div class="m-kpi-lbl">To ${c.utilTarget}% goal</div><div class="m-kpi-val">${c.toTarget > 0 ? money(c.toTarget) : "✓ Done"}</div></div>
+            <div class="m-kpi"><div class="m-kpi-lbl">To 30%</div><div class="m-kpi-val">${c.to30 > 0 ? money(c.to30) : "✓ Done"}</div></div>
+          </div>
+          ${c.cards.map((k) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(k.name)}</div><div class="m-row-sub">${money(k.bal)} / ${money(k.lim)}</div></div><strong class="m-num ${k.util <= 10 ? "m-pos" : k.util > 30 ? "m-neg" : ""}">${k.util}%</strong></div>`).join("")}`
+        : `<div class="m-row-sub">Add your credit cards (with limits) under Accounts to see live utilization.</div>`}
+      </div>
+      <div class="m-card">
+        <div class="m-card-title"><span>Score History (${c.rows.length})</span></div>
+        ${c.rows.length ? c.rows.slice(0, 30).map((r) => `<div class="m-row" data-m-credit-edit="${esc(r.id)}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title" style="text-transform:capitalize">${esc(r.bureau || "")}</div><div class="m-row-sub">${esc(r.date || "")} • ${esc(r.model || "")}${r.source ? ` • ${esc(r.source)}` : ""} • tap to edit</div></div><strong class="m-num" style="color:${esc(creditBand(Number(r.score))[1])}">${esc(r.score)}</strong></div>`).join("") : `<div class="m-row-sub">Nothing logged yet.</div>`}
+        <div class="m-row-sub" style="margin-top:8px">You enter these yourself: credit bureaus don't offer personal APIs, so scores are never estimated. Free reports: <a href="https://www.annualcreditreport.com" target="_blank" rel="noopener">AnnualCreditReport.com</a></div>
+      </div>`;
+  }
+  function openMobileCreditSheet(existing) {
+    const r = existing || { date: todayISO(), bureau: "experian", model: "FICO 8", source: "", notes: "" };
+    const bur = (k, l) => `<option value="${k}" ${String(r.bureau || "").toLowerCase() === k ? "selected" : ""}>${l}</option>`;
+    openSheet(`
+      <h3>★ ${existing ? "Edit" : "Log"} Credit Score</h3>
+      <form id="m-credit-form" data-no-draft="1" style="display:flex;flex-direction:column;gap:9px">
+        <div class="m-field"><label>Date</label><input class="m-input" type="date" name="date" value="${esc(r.date || todayISO())}" required /></div>
+        <div class="m-field"><label>Bureau</label><select class="m-select" name="bureau">${bur("experian", "Experian")}${bur("equifax", "Equifax")}${bur("transunion", "TransUnion")}</select></div>
+        <div class="m-field"><label>Score (300–850)</label><input class="m-input" type="number" inputmode="numeric" name="score" min="300" max="850" value="${esc(r.score ?? "")}" required /></div>
+        <div class="m-field"><label>Model</label><input class="m-input" name="model" value="${esc(r.model || "FICO 8")}" placeholder="FICO 8, VantageScore 3.0…" /></div>
+        <div class="m-field"><label>Where did you see it? (optional)</label><input class="m-input" name="source" value="${esc(r.source || "")}" placeholder="Bank app, Credit Karma…" /></div>
+        <div class="m-field"><label>Notes (optional)</label><input class="m-input" name="notes" value="${esc(r.notes || "")}" /></div>
+        <div class="m-btn-row">
+          <button type="submit" class="m-btn primary">Save</button>
+          ${existing ? `<button type="button" class="m-btn" id="btn-m-credit-del" style="color:var(--red)">Delete</button>` : ""}
+          <button type="button" class="m-btn" id="btn-m-credit-cancel">Cancel</button>
+        </div>
+      </form>`);
+    document.getElementById("btn-m-credit-cancel").onclick = closeSheet;
+    const delBtn = document.getElementById("btn-m-credit-del");
+    if (delBtn) delBtn.onclick = async () => {
+      if (!confirm("Delete this logged score?")) return;
+      const arr = ensureTable("credit_scores");
+      const ix = arr.findIndex((x) => String(x.id) === String(existing.id));
+      if (ix >= 0) arr.splice(ix, 1);
+      closeSheet();
+      await commitLocalEdit("Score deleted");
+    };
+    document.getElementById("m-credit-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const sc = parseInt(f.score.value, 10);
+      if (!Number.isFinite(sc) || sc < 300 || sc > 850) { toast("Enter a score between 300 and 850.", true); return; }
+      const arr = ensureTable("credit_scores");
+      const vals = { date: f.date.value || todayISO(), bureau: f.bureau.value, score: sc, model: (f.model.value || "FICO 8").trim(), source: (f.source.value || "").trim(), notes: (f.notes.value || "").trim() };
+      if (existing) { const row = arr.find((x) => String(x.id) === String(existing.id)); if (row) Object.assign(row, vals); }
+      else arr.push({ id: nextId(arr), ...vals, is_demo: 0 });
+      closeSheet();
+      await commitLocalEdit(existing ? "Score updated ★" : `Logged ${vals.bureau.toUpperCase()} ${sc} ★`);
+    };
   }
 
   function renderMoneyLedgerBody() {
@@ -18275,6 +18420,7 @@
     const m = f && f.sub && f.sub.mobile;
     if (!m || isTabDisabled(m.tab)) return false;
     if (m.tab === "workouts" && (getFitnessMode() === "running_only" || state.focus === "no_workout")) return false;
+    if (/data-m-money-sub="credit"/.test(m.attrs || "") && !creditSegOn()) return false;
     const w = /data-m-well-sub="([a-z]+)"/.exec(m.attrs || "");
     if (w && !availableWellSegs().some(([k]) => k === w[1])) return false;
     return true;
@@ -21878,7 +22024,7 @@
           !isTabDisabled("bills") && { ico: "↻", title: "Bills & Subscriptions", sub: "Upcoming recurring charges", attr: 'data-m-tab="bills"', kws: "bills subscriptions recurring autopay" },
           !isTabDisabled("goals") && { ico: "◎", title: "Savings Goals", sub: "Targets, progress & top-ups", attr: 'data-m-tab="goals"', kws: "goals savings emergency fund" },
           !isTabDisabled("invest") && { ico: "📈", title: "Investments & Retirement", sub: "Stocks, IRAs, 401(k) & credit", attr: 'data-m-tab="invest"', kws: "invest ira stocks 401k retirement portfolio" },
-          { ico: "★", title: "Credit Monitoring", sub: `${tbl("credit_scores").length} score snapshot(s)`, attr: 'data-more-open-tbl="credit_scores" data-more-open-tbl-lbl="Credit Monitoring"', kws: "credit score monitoring fico utilization" },
+          !isTabDisabled("money") && creditSegOn() && { ico: "★", title: "Credit", sub: `${tbl("credit_scores").length} score(s) logged • in Money`, attr: 'data-m-tab="money" data-m-money-sub="credit"', kws: "credit score monitoring fico utilization" },
           { ico: "🏦", title: "Bank Sync (Free • Plaid)", sub: `${getMobilePlaidEnrs().length + getMobileTellerEnrs().length} bank(s) connected`, attr: 'data-more-sub="bank_sync"', kws: "bank sync plaid free trial automatic connect chase amex teller legacy" },
         ].filter(Boolean),
       },
@@ -27474,7 +27620,7 @@
           ${accs.map((a) => row(a.name, a.type || "investment", money(a.balance), "m-pos")).join("") || empty("No investment/401(k) accounts yet.")}
         </div>
         <div class="m-card">
-          <div class="m-card-title"><span>💳 Credit Score</span></div>
+          <div class="m-card-title"><span>💳 Credit Score</span>${creditSegOn() ? `<button type="button" class="m-pill blue" style="border:none;cursor:pointer" data-m-tab="money" data-m-money-sub="credit">Open ›</button>` : ""}</div>
           ${cred.length ? row("Latest Score", `${cred[0].date || ""} • ${cred[0].source || cred[0].bureau || ""}`, esc(cred[0].score || "—"), "m-pos") : empty("No credit scores logged yet.")}
         </div>`;
     }
@@ -27980,12 +28126,18 @@
       }
       const moneySeg = inRoot("[data-m-money-seg]");
       if (moneySeg) {
-        const sg = ["bills", "plans"].includes(moneySeg.dataset.mMoneySeg) ? moneySeg.dataset.mMoneySeg : "money";
+        const sg = ["bills", "plans", "credit"].includes(moneySeg.dataset.mMoneySeg) ? moneySeg.dataset.mMoneySeg : "money";
         state.moneySeg = sg;
         if ((state.tab === "bills" || state.tab === "plans") && sg !== state.tab) state.tab = "money";
         render();
         return;
       }
+      const crLog = inRoot("#btn-m-credit-log");
+      if (crLog) { openMobileCreditSheet(null); return; }
+      const crEdit = inRoot("[data-m-credit-edit]");
+      if (crEdit) { const row = tbl("credit_scores").find((x) => String(x.id) === crEdit.dataset.mCreditEdit); if (row) openMobileCreditSheet(row); return; }
+      const crBur = inRoot("[data-m-credit-bureau]");
+      if (crBur) { state.creditBureau = crBur.dataset.mCreditBureau; render(); return; }
       const moneyDet = inRoot("[data-m-money-detectors]");
       if (moneyDet) { state.tab = "more"; state.moreSub = "features"; render(); return; }
       const moneyBillsOn = inRoot("[data-m-money-bills-on]");
@@ -31411,7 +31563,7 @@
     } catch {}
   }
 
-  // ---- v10.23.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.23.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
