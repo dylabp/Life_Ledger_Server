@@ -82,16 +82,20 @@
     S.avgWk = S.n ? S.gross / S.n : 0;
     return S;
   }
+  // Same rule as backend/analytics.py `_spark_odo_reminder`: shown Dec 24 - Jan 7, silent once recorded,
+  // dismissed, or a real (non-demo) odometer log dated Dec 30 - Jan 2 exists. Re-arms next December.
   function odoReminder(ctx) {
     const t = new Date();
     const done = String(ctx.sFlag("spark_odo_reminder_done_year", "")).trim();
-    let y = t.getFullYear();
-    const early = t.getMonth() === 0 && t.getDate() <= 7;
-    if (early && done !== String(y - 1)) y -= 1;
+    const dismissed = String(ctx.sFlag("spark_odo_reminder_dismissed_year", "")).trim();
+    const y = (t.getMonth() === 0 && t.getDate() <= 7) ? t.getFullYear() - 1 : t.getFullYear();
     const days = Math.round((new Date(y, 11, 31) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 86400000);
-    const isDone = done === String(y);
-    const active = t.getMonth() === 11 || (early && y === t.getFullYear() - 1);
-    return { year: y, days, isDone, active, urgent: !isDone && days <= 11 };
+    const lo = `${y}-12-30`, hi = `${y + 1}-01-02`;
+    const logged = (ctx.tbl("vehicle_odometer_logs") || []).some((r) => !Number(r.is_demo || 0) && String(r.date || "").slice(0, 10) >= lo && String(r.date || "").slice(0, 10) <= hi);
+    const isDone = done === String(y) || logged;
+    const isDismissed = dismissed === String(y);
+    const active = days >= -7 && days <= 7;
+    return { year: y, days, isDone, isDismissed, active, urgent: !isDone && !isDismissed && days <= 11 };
   }
   function platInfo(ctx, id) {
     const hit = (ctx.getGigPlatforms() || []).find((p) => p.id === id);
@@ -146,10 +150,10 @@
     const yLbl = gigYear === "all" ? "All time" : gigYear;
     const odo = odoReminder(ctx);
 
-    const odoHtml = odo.active ? `<div class="m-card" style="border-left:4px solid ${odo.isDone ? "var(--green)" : odo.urgent ? "var(--amber)" : "var(--blue)"}">
+    const odoHtml = odo.active && !odo.isDismissed ? `<div class="m-card" style="border-left:4px solid ${odo.isDone ? "var(--green)" : odo.urgent ? "var(--amber)" : "var(--blue)"}">
         <div class="m-row-title">${odo.isDone ? `✅ Dec 31, ${odo.year} odometer photo recorded` : `📸 Record your odometer on Dec 31, ${odo.year}`}${!odo.isDone && odo.days === 0 ? ` <span class="m-pill amber">Due today</span>` : !odo.isDone && odo.days < 0 ? ` <span class="m-pill red">${Math.abs(odo.days)}d overdue</span>` : ""}</div>
         <div class="m-row-sub">${odo.isDone ? "Tax mileage proof is done for the year. This re-arms next December." : "Take a timestamped photo of your car's odometer on December 31 as IRS mileage proof."}</div>
-        <div style="margin-top:8px"><button type="button" class="m-btn sm ${odo.isDone ? "" : "primary"}" data-mw-odo="${odo.isDone ? "" : odo.year}">${odo.isDone ? "Undo" : `✓ Mark recorded (${odo.year})`}</button></div>
+        <div style="margin-top:8px"><button type="button" class="m-btn sm ${odo.isDone ? "" : "primary"}" data-mw-odo="${odo.isDone ? "" : odo.year}">${odo.isDone ? "Undo" : `✓ Mark recorded (${odo.year})`}</button>${odo.isDone ? "" : ` <button type="button" class="m-btn sm" data-mw-odo-dismiss="${odo.year}">Dismiss for ${odo.year}</button>`}</div>
       </div>` : "";
 
     const chips = `<div class="m-chip-row" style="margin-bottom:8px">${years.map((y) => `<button type="button" class="m-chip ${gigYear === y ? "active" : ""}" data-mw-gyear="${y}">${y}</button>`).join("")}<button type="button" class="m-chip ${gigYear === "all" ? "active" : ""}" data-mw-gyear="all">All</button></div>` +
@@ -904,6 +908,7 @@
     if ((el = q("[data-mw-pyear]"))) { payYear = el.dataset.mwPyear; lim.stub = PAGE; ctx.render(); return true; }
     if ((el = q("[data-mw-pjob]"))) { payJob = el.dataset.mwPjob; lim.stub = PAGE; ctx.render(); return true; }
     if ((el = q("[data-mw-more]"))) { const k = el.dataset.mwMore; lim[k] = (lim[k] || PAGE) + 50; ctx.render(); return true; }
+    if ((el = q("[data-mw-odo-dismiss]"))) { setSetting(ctx, "spark_odo_reminder_dismissed_year", el.dataset.mwOdoDismiss || ""); ctx.commitLocalEdit("Odometer reminder hidden until next December"); return true; }
     if ((el = q("[data-mw-odo]"))) { setSetting(ctx, "spark_odo_reminder_done_year", el.dataset.mwOdo || ""); ctx.commitLocalEdit(el.dataset.mwOdo ? "Odometer photo marked recorded 📸" : "Reminder re-opened"); return true; }
     if ((el = q("[data-mw-gig]"))) { openGigSheet(ctx, { id: el.dataset.mwGig }); return true; }
     if ((el = q("[data-mw-shift]"))) { openShiftSheet(ctx, el.dataset.mwShift); return true; }

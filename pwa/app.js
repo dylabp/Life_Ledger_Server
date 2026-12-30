@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.0.3";
+  const PWA_VERSION = "13.0.4";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -7523,7 +7523,7 @@
     }
     // 4. Reminders & Tasks due today/overdue
     if (readPref("notif_reminders", "1") === "1") {
-      const dueR = tbl("reminders").filter((r) => !Number(r.is_completed) && r.due_date && String(r.due_date).slice(0, 10) <= td);
+      const dueR = tbl("reminders").filter((r) => !Number(r.is_completed) && !Number(r.is_demo || 0) && r.due_date && String(r.due_date).slice(0, 10) <= td);
       if (dueR.length) {
         add(
           includeTitles ? `${dueR.length} Reminder${dueR.length === 1 ? "" : "s"} Due` : "Reminders Due",
@@ -7895,7 +7895,7 @@
       if (dueA.length) dispatch("school_lead", "10:00", `🎓 ${dueA.length} Assignment${dueA.length === 1 ? "" : "s"} Due`, dueA.slice(0, 2).map((a) => a.title).join(", "), false, "school", "school");
     }
     if (!fCfg.essentialsOnly && readPref("notif_reminders", "1") === "1") {
-      const dueR = tbl("reminders").filter((r) => !Number(r.is_completed) && r.due_date && String(r.due_date).slice(0, 10) <= td);
+      const dueR = tbl("reminders").filter((r) => !Number(r.is_completed) && !Number(r.is_demo || 0) && r.due_date && String(r.due_date).slice(0, 10) <= td);
       if (dueR.length) dispatch("reminders_daily", "09:00", `☑ ${dueR.length} Reminder${dueR.length === 1 ? "" : "s"} Due`, dueR.slice(0, 2).map((r) => r.title || "Reminder").join(", "), canRepeat, "reminders", "tasks");
     }
     if (!fCfg.essentialsOnly) {
@@ -31846,7 +31846,7 @@
     } catch {}
   }
 
-  // ---- v11.0.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.0.4: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

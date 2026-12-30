@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.0.4",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v11.0.4 — Spark year-end odometer reminder no longer nags daily + Mobile PWA v13.0.4",
+        "highlights": [
+            "Bundles Mobile PWA v13.0.4.",
+            "Fixed: the Dec 31 odometer reminder only pops up Dec 30 to Jan 2, once a day, instead of every day for 11 days",
+            "It now stops for the year once you mark it recorded, dismiss it, or log an odometer reading around Dec 31, and comes back next December",
+            "New Dismiss button on the Spark card and in Reminders, desktop and phone",
+            "Sample reminders no longer trigger alerts",
+        ],
+    },
+    {
         "version": "11.0.3",
         "date": "2026-12-29",
         "channel": "release",

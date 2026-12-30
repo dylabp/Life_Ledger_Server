@@ -173,9 +173,9 @@
       { id: 5, list_id: 2, name: "Paper Towels", quantity: 1, unit: "pk", aisle: "Household", store: "Target", est_price: 12.99, priority: "normal", is_checked: 0, is_demo: 1 },
     ];
     t.reminders = [
-      { id: 1, title: "Record odometer photo (Dec 31)", due_date: dayOffsetISO(0), priority: "high", completed: 0, category: "Spark", is_demo: 1 },
-      { id: 2, title: "Schedule oil change", due_date: dayOffsetISO(-4), priority: "medium", completed: 0, category: "Vehicle", is_demo: 1 },
-      { id: 3, title: "Call dentist for checkup", due_date: dayOffsetISO(-9), priority: "low", completed: 0, category: "Health", is_demo: 1 },
+      { id: 1, title: "Renew car registration", due_date: dayOffsetISO(0), priority: "high", is_completed: 0, category: "Vehicle", is_demo: 1 },
+      { id: 2, title: "Schedule oil change", due_date: dayOffsetISO(-4), priority: "medium", is_completed: 0, category: "Vehicle", is_demo: 1 },
+      { id: 3, title: "Call dentist for checkup", due_date: dayOffsetISO(-9), priority: "low", is_completed: 0, category: "Health", is_demo: 1 },
     ];
     t.routines = [
       { id: 1, name: "Morning Mobility", category: "workout", icon: "🧘", frequency: "daily", days_json: "[0,1,2,3,4,5,6]", time_of_day: "morning", target_minutes: 15, is_active: 1, is_demo: 1 },
