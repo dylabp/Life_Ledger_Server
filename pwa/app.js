@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.2.0";
+  const PWA_VERSION = "13.2.1";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -11841,7 +11841,7 @@
         features: "Features & Modules",
         more_settings: "Advanced Settings",
         dev_settings: "Developer Settings",
-        regional: "Region & Setup Studio",
+        regional: "Setup Hub",
         updates: "Updates & Version",
         about: "About & Features",
         focus: "Layouts & Tabs",
@@ -20387,6 +20387,7 @@
 
     const MOBILE_SETTINGS_SEARCH_ITEMS = [
       { id: "modes_depth", attr: 'data-more-sub="presets"', ico: "🎛", title: "Simple / Basic / Advanced / Analyst Modes", sub: `Current: ${state.mode[0].toUpperCase() + state.mode.slice(1)} • Switch detail & chart depth`, kws: "simple basic advanced analyst mode switcher mode toggle data depth detail depth complexity 4 modes show hide enable disable beginner expert power user" },
+      { id: "setup_hub", attr: 'data-more-sub="regional"', ico: "🧭", title: "Setup Hub", sub: "See what is set up and open each wizard in one place, plus region & units", kws: "setup hub finish setup get started getting started checklist status configured not set up needs attention wizard onboarding region regional units locale currency metric imperial setup studio look layout per section" },
       { id: "iface_wiz", attr: 'id="btn-redo-iface-setup"', ico: "🧭", title: "Full Mobile Setup Wizard", sub: "Re-pick layout, sidebar, theme & features (keeps all data)", kws: "redo reset interface setup wizard onboarding preset start over layout theme" },
       { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Themes & Style", sub: `${THEMES.length} themes (Light & Dark), colors, cards & text size`, kws: "theme color palette dark light obsidian emerald tokyo sunset mono robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox midnight text size font radius corners gap pad gradient wallpaper pattern custom css pwa icon save theme sync theme theme sync" },
       { id: "focus", attr: 'data-more-sub="focus"', ico: "📐", title: "App Layout", sub: "Home Icon Hub, bottom bars, sidebars, drawers & phone spacing", kws: "app layout home hub icons simple kids bottom bar sidebar left right drawer zen top tabs grid roomy dense clean reorder" },
@@ -20739,6 +20740,7 @@
           </div>
           <div class="m-settings-hero-actions">
             <button type="button" class="m-pill neutral" id="btn-settings-quick-mode" style="border:none;cursor:pointer">${curTm === "Dark" ? "☀ Light" : "☾ Dark"}</button>
+            <button type="button" class="m-btn sm" data-more-sub="regional">Setup Hub</button>
             <button type="button" class="m-btn primary sm" id="btn-redo-iface-setup">Wizard</button>
           </div>
         </div>
@@ -20746,6 +20748,11 @@
 
         <div class="m-an-subhdr m-set-hdr">Most used</div>
         <div class="m-menu-group">
+          <button type="button" class="m-menu-row" data-more-sub="regional">
+            <span class="m-menu-ico">🧭</span>
+            <span class="m-menu-main"><div class="m-menu-title">Setup Hub</div><div class="m-menu-sub">${(() => { const H = window.MobileSetupHub; if (!H) return "Set up and check every feature"; const p = H.progress(setupCtx()); return p.total ? `${p.done} of ${p.total} recommended items set up • region &amp; units` : "Set up and check every feature"; })()}</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
           <button type="button" class="m-menu-row" data-more-sub="appearance">
             <span class="m-menu-ico">🎨</span>
             <span class="m-menu-main"><div class="m-menu-title">Themes &amp; Style</div><div class="m-menu-sub">${esc(getMobileThemeLabel(state.theme))} • ${THEMES.length} themes &amp; colors</div></span>
@@ -20797,11 +20804,6 @@
           <button type="button" class="m-menu-row" data-more-sub="presets">
             <span class="m-menu-ico">🧩</span>
             <span class="m-menu-main"><div class="m-menu-title">Module Presets</div><div class="m-menu-sub">${esc(curPreset.label)} • Presets by module</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="regional">
-            <span class="m-menu-ico">🌍</span>
-            <span class="m-menu-main"><div class="m-menu-title">Region, Units &amp; Setup Studio</div><div class="m-menu-sub">Locale, units &amp; section styles</div></span>
             <span class="m-menu-chev">›</span>
           </button>
         </div>
@@ -22277,9 +22279,15 @@
       if (!FW) return `<div class="m-card"><div class="m-muted">Setup engine missing — reload app.</div></div>`;
       const ws = FW.listWizards("mobile");
       const doneCnt = ws.filter((w) => FW.isDone(w.id, getMobileSetting)).length;
-      return `
+      const setupSeg = state.setupSeg || "hub";
+      const setupSegBar = `<div class="m-chip-row m-sh-segs">${[["hub", "Setup Hub"], ["region", "Region & Units"], ["look", "Look per Section"]].map(([k, l]) => `<button type="button" class="m-chip ${setupSeg === k ? "active" : ""}" data-m-setup-seg="${k}">${l}</button>`).join("")}</div>`;
+      if (setupSeg === "hub") {
+        setTimeout(kickMobileSetupLoad, 0);
+        return `${backToSettings}${setupSegBar}<div id="m-setup-hub-root">${window.MobileSetupHub ? window.MobileSetupHub.renderHub(setupCtx()) : ""}</div>`;
+      }
+      const regionHtml = `
         <div class="m-card" style="border-left:4px solid var(--green)">
-          <div class="m-card-title"><span>🧭 Full Guided Setup Studio</span><span class="m-pill green">${doneCnt}/${ws.length} ready</span></div>
+          <div class="m-card-title"><span>🧭 Full Guided Setup Tour</span><span class="m-pill green">${doneCnt}/${ws.length} ready</span></div>
           <div class="m-muted" style="font-size:12px">Interactive 6-step walkthrough: choose your sections, region &amp; units, global look &amp; focus level, reminders, and per-section layouts &amp; colors. <strong>Never overwrites existing data.</strong></div>
           <button type="button" class="m-btn primary" id="btn-m-launch-studio">✨ Launch Full Setup Tour</button>
           <label class="m-toggle-row" style="padding:2px 0;min-height:auto;font-size:12px"><input type="checkbox" class="m-row-check" id="chk-m-fw-autoprompt" ${getMobileSetting("wizard_auto_prompt_enabled", "0") === "1" ? "checked" : ""} /><span>Show Guided Setup prompts &amp; banners on tabs</span></label>
@@ -22295,8 +22303,10 @@
             <button type="submit" class="m-btn primary sm">Save Regional &amp; Unit Settings</button>
           </form>
         </div>
+      `;
+      const lookHtml = `
         <div class="m-card">
-          <div class="m-card-title"><span>🎛 Per-Section Setup Hub (${ws.length})</span></div>
+          <div class="m-card-title"><span>🎛 Look &amp; Layout per Section (${ws.length})</span></div>
           <div style="display:flex;flex-direction:column;gap:8px">
             ${ws.map((w) => {
               const sk = FW.secKeys(w.id);
@@ -22316,6 +22326,7 @@
           </div>
         </div>
       `;
+      return `${backToSettings}${setupSegBar}${setupSeg === "look" ? lookHtml : regionHtml}`;
     }
 
     if (sub === "updates") {
@@ -26092,6 +26103,80 @@
     });
   }
 
+  // ===== Setup Hub (More → Settings → Setup Hub) =====
+  // Item list: static/setup_catalog.js. Status + page + banner: mobile/setup_hub_mobile.js. Everything below only
+  // launches EXISTING sheets and pages; nothing here writes or enables a feature by itself.
+  function setupCtx() {
+    return { state, tbl, readPref, readJsonPref, getMobileSetting, isTabDisabled, isStandaloneIOS, isServerAdmin, api, getMobilePlaidEnrs, getMobileGigPlatforms, getFitnessMode, getDisabledTabs, defaultDisabledTabs: new Set(DEFAULT_MOBILE_DISABLED_TABS) };
+  }
+  function bindMobileSetupHub() {
+    const cb = document.getElementById("chk-m-setup-banner");
+    if (cb) cb.onchange = () => {
+      savePref("setup_banner_enabled", cb.checked ? "1" : "0");
+      if (cb.checked) savePref("setup_banner_dismissed", "0");
+      toast(cb.checked ? "The Finish setup reminder will show on Home." : "Finish setup reminder turned off.");
+    };
+  }
+  function refreshMobileSetupHub() {
+    const root = document.getElementById("m-setup-hub-root");
+    if (!root || !window.MobileSetupHub) return;
+    root.innerHTML = window.MobileSetupHub.renderHub(setupCtx());
+    bindMobileSetupHub();
+  }
+  function kickMobileSetupLoad() {
+    if (!window.MobileSetupHub) return;
+    window.MobileSetupHub.loadRelay(setupCtx(), refreshMobileSetupHub).catch(() => {});
+  }
+  function setupGoMore(sub, seg) {
+    closeSheet();
+    state.prevTab = state.tab; state.tab = "more"; state.moreSub = sub;
+    if (seg) state.setupSeg = seg;
+    render(); window.scrollTo(0, 0);
+  }
+  const SETUP_FNS_M = {
+    studio: () => openMobileFullSetupStudio(),
+    tabs: () => openDisableTabsSheet(),
+    twofa: () => openMobileTwoFASheet(),
+    vault: () => requireBioScope("vault", "Safe & Vault", () => openVaultSheet("password")),
+    household: () => openJointSheet(),
+    imports: () => openImportHubSheet(),
+    iosWidget: () => openIosWidgetSheet(),
+    semester: () => openMobileSemesterWizardSheet(),
+    cabinet: () => {
+      setupGoMore("file_cabinet");
+      setTimeout(() => { const b = ["btn-mcab-wiz-banner", "btn-mcab-wiz"].map((id) => document.getElementById(id)).find(Boolean); if (b) b.click(); }, 60);
+    },
+    install: () => {
+      openSheet(`
+        <h3>📲 Add LifeLedger to your Home Screen</h3>
+        <div class="m-muted" style="font-size:12.5px;line-height:1.5"><strong>iPhone / iPad:</strong> open this page in Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong> (iOS 16.4 or newer is needed for push alerts).<br><strong>Android:</strong> open the browser menu and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.<br>Installed, LifeLedger opens full screen, keeps your data from being cleared after a week unused, and can send alerts.</div>
+        <button type="button" class="m-btn sm" id="m-install-close">Done</button>`);
+      const b = document.getElementById("m-install-close"); if (b) b.onclick = closeSheet;
+    },
+  };
+  async function launchMobileSetup(id) {
+    const H = window.MobileSetupHub;
+    if (!H) return;
+    const spec = H.specFor(setupCtx(), id);
+    if (!spec) return;
+    H.stale();
+    const [kind, a, b] = spec.split(":");
+    try {
+      if (kind === "more") {
+        setupGoMore(a, b);
+        if (a === "server_admin" && isServerAdmin()) loadMobileServerAdmin(false);
+      } else if (kind === "tab") {
+        closeSheet(); state.prevTab = state.tab; state.tab = a; state.moreSub = ""; render(); window.scrollTo(0, 0);
+      } else if (kind === "wizard") {
+        closeSheet(); openMobileFeatureWizardSheet(a);
+      } else if (kind === "fn") {
+        const fn = SETUP_FNS_M[a];
+        if (!fn) { toast("That setup is not available yet.", true); return; }
+        closeSheet(); await fn();
+      }
+    } catch (err) { toast((err && err.message) || "Could not open that setup.", true); }
+  }
+
   function openMobileFeatureWizardSheet(featureId, { fromAutoPrompt = false } = {}) {
     const FW = window.LifeLedgerFeatureWizards;
     const w = FW && FW.getWizard(featureId);
@@ -26839,9 +26924,11 @@
         if (den) mainSecAttrs += ` data-section-density="${esc(den)}"`;
         if (/^#[0-9a-f]{6}$/i.test(acc)) mainSecAttrs += ` data-section-accent="1" style="--section-accent:${esc(acc)};--section-accent-soft:${esc(FW.hexToRgba(acc, 0.18))}"`;
       }
-      root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main"${mainSecAttrs}>${backBar}${fwBanner}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
+      const setupBanner = (["today", "divisions", "hub"].includes(t) && window.MobileSetupHub) ? window.MobileSetupHub.bannerHtml(setupCtx()) : "";
+      root.innerHTML = `${renderHeader(needsBackBar)}<main class="m-main"${mainSecAttrs}>${backBar}${setupBanner}${fwBanner}${body}</main>${hideFab ? "" : `<button type="button" class="m-fab" id="btn-m-fab" aria-label="Quick Add">+</button>`}${renderNav()}`;
       applyFolds(root);
       bindAppEvents();
+      bindMobileSetupHub();
       enhanceChipBars();
       if (t === "hub") bindMobileHubEditEvents();
       if (t === "social") mountSocialPage(state.socialUid || null, state.socialTab || "feed", state.socialSub || "overview");
@@ -28842,6 +28929,7 @@
       if (moreSub) {
         state.tab = "more";
         state.moreSub = moreSub.dataset.moreSub || "";
+        if (state.moreSub === "regional") state.setupSeg = "hub";
         render();
         window.scrollTo(0, 0);
         if (state.moreSub === "server_admin" && isServerAdmin()) loadMobileServerAdmin(false);
@@ -30164,6 +30252,19 @@
       if (target.closest("#btn-m-upd-refresh")) { refreshMobileAppShell(); return; }
       if (target.closest("#btn-m-upd-cl")) { loadMobileChangelog(); return; }
       if (target.closest("#btn-m-launch-studio")) { openMobileFullSetupStudio(); return; }
+      const shGo = target.closest("[data-m-setup-launch]");
+      if (shGo) { launchMobileSetup(shGo.dataset.mSetupLaunch); return; }
+      const shSeg = target.closest("[data-m-setup-seg]");
+      if (shSeg) { state.setupSeg = shSeg.dataset.mSetupSeg; render(); return; }
+      const shFil = target.closest("[data-m-setup-filter]");
+      if (shFil) { state.setupFilter = shFil.dataset.mSetupFilter; refreshMobileSetupHub(); return; }
+      if (target.closest("#btn-m-setup-refresh")) { if (window.MobileSetupHub) window.MobileSetupHub.stale(); kickMobileSetupLoad(); refreshMobileSetupHub(); return; }
+      const shBan = target.closest("[data-m-setup-banner]");
+      if (shBan) {
+        if (shBan.dataset.mSetupBanner === "open") setupGoMore("regional", "hub");
+        else { savePref("setup_banner_dismissed", "1"); const bn = shBan.closest(".m-setup-banner"); if (bn) bn.remove(); toast("Okay. You can bring this reminder back in Settings → Setup Hub."); }
+        return;
+      }
       if (target.closest("#btn-m-fw-mark-all") || target.closest("#btn-m-adv-fw-mark")) {
         const FW = window.LifeLedgerFeatureWizards;
         if (FW) { Object.entries(FW.markAllDonePatch("mobile")).forEach(([k, v]) => setMobileSetting(k, v)); commitLocalEdit("Marked all feature setups seen ✓"); }
@@ -32323,7 +32424,7 @@
     } catch {}
   }
 
-  // ---- v11.2.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.2.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.2.1",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v11.2.1 — Setup Hub on the phone, plus a Finish setup reminder + Mobile PWA v13.2.1",
+        "highlights": [
+            "Bundles Mobile PWA v13.2.1.",
+            "Mobile Setup Hub: More → Settings → Setup Hub shows live status for every feature on your phone, with one button to open the matching wizard or sheet",
+            "Phone-only items: Add to Home Screen and Face ID unlock; server admins also see a Your Sync Server group",
+            "Dismissible Finish setup reminder on Home and Today, with an on/off switch in the Setup Hub",
+            "Region & Units and Look per Section now live inside the Setup Hub on the phone too",
+        ],
+    },
+    {
         "version": "11.2.0",
         "date": "2026-12-29",
         "channel": "release",
