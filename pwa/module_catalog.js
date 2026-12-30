@@ -88,6 +88,16 @@
         { key: "credit", label: "Credit", icon: "★", desktop: { view: "accounts", tab: "credit" }, mobile: { tab: "money", attrs: 'data-m-money-sub="credit"' }, gate: { sec: "credit" } },
       ],
     },
+    {
+      // To-do app with in-page tabs only: no sidebar drawer (treeKey null), one plain entry. Routines lives here as a tab
+      // (its own view, so every deep link and timer keeps working) and has no Home tile unless pinned.
+      key: "tasks", label: "Reminders & Tasks", icon: "☑", sbKey: "reminders", treeKey: null,
+      desktop: { view: "reminders" }, mobile: { tab: "tasks" },
+      subs: [
+        { key: "reminders", label: "Reminders", icon: "☑", desktop: { view: "reminders" }, mobile: { tab: "tasks" }, gate: { sec: "reminders" } },
+        { key: "routines", label: "Routines", icon: "🔁", desktop: { view: "routines" }, mobile: { tab: "routines" }, gate: { sec: "routines" } },
+      ],
+    },
   ];
 
   var SIDEBAR_PRESETS = {

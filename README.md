@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v11.0.2`)
+# LifeLedger Sync Server (`v11.0.3`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v11.0.2` *(bundles Mobile PWA `v13.0.2` at `/m/`)*  
+**Current Version:** `v11.0.3` *(bundles Mobile PWA `v13.0.3` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v11.0.2` (Current)** — Trip log and price chips now escape every value they show, including data restored from a backup or synced from another device Bundles Mobile PWA `v13.0.2`.
+- **`v11.0.3` (Current)** — Routines moved into Reminders & Tasks: one sidebar entry with a Reminders / Routines tab bar on desktop and mobile. Nothing was removed: routines, steps, logs and streaks are untouched; Routines keeps all its tabs (Today, All, History & Trends, Home upkeep); its Home tile is now an optional shortcut, kept for anyone who already had it on Home; Turning Routines or Reminders off hides only that tab and never deletes data; Fixed a startup index on routine logs that named a column that does not exist Bundles Mobile PWA `v13.0.3`.
+- **`v11.0.2`** — Trip log and price chips now escape every value they show, including data restored from a backup or synced from another device Bundles Mobile PWA `v13.0.2`.
 - **`v11.0.1`** — Optional live store prices: look up an item at your Kroger-family store (Kroger, Ralphs, Fred Meyer, King Soopers, Smith's, Fry's, Harris Teeter) while adding it, or refresh saved barcodes. Off by default; Open Prices (free community prices by barcode) can be shown as hints. Looked-up prices are remembered in price history; Lookups go through your sync server, which stores nothing; the server admin adds a free Kroger developer key in the Admin Console. Walmart is not supported (no API for individuals) Bundles Mobile PWA `v13.0.1`.
 - **`v11.0.0`** — New optional Smart pricing for the Shopping List (off by default, so the list stays a plain checklist until you turn it on): remembers what you pay per item and store, pre-fills prices next time, and shows a trip estimate with sales tax before you shop; Finish trip replaces the old expense checkout: it saves the trip, your receipt total and the prices you paid. It never creates a transaction or changes an account balance; Store comparison, price history and estimate-vs-receipt accuracy for Advanced and Analyst modes; per-item tax, barcode and product link; Fixed totals rounding quantities below 1 up to 1 (half a pound now costs half the price); Schema 37 (additive): shopping_prices and shopping_trips tables plus new shopping item columns, included in backups, sync and Lockdown; older apps ignore them Bundles Mobile PWA `v13.0.0`.
 - **`v10.23.2`** — Removed the 'Log Checked → Expense' checkout on desktop and mobile: checking off, editing or clearing shopping items can no longer create a transaction or change an account balance; The Shopping List page no longer loads your account names or balances; Removed the checkout toggle and 'Budget Hook' step from the Shopping setup wizard; wording now says trip estimate; Past transactions created by the old checkout are ordinary transactions and are left untouched Bundles Mobile PWA `v12.23.2`.

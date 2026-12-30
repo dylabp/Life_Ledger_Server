@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.0.2";
+  const PWA_VERSION = "13.0.3";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -11438,7 +11438,7 @@
     }
     const map = {
       today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Gigs", school: "School", vehicles: "Vehicles", invest: "Investments & Retirement", mail: "Mail", money: "Money", bills: "Money & Bills", goals: "Goals",
-      shopping: "Shopping", tasks: "Tasks", routines: "Routines", meds: "Meds",
+      shopping: "Shopping", tasks: "Reminders & Tasks", routines: "Routines", meds: "Meds",
       wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf", dg_courses: "DG Courses", dg_people: "DG People", dg_analytics: "DG Analytics", dg_settings: "DG Settings", dg_live: "Live Round",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
       run_shoes: "Shoes", run_pbs: "Run PBs", social: "Social", data: "All Categories",
@@ -11462,8 +11462,7 @@
         on("checkin") && A("✓", "Daily Check-In", "checkin"),
         on("calendar") && A("📅", "Calendar", "calendar"),
         on("planner") && A("🗓", "7-Day Planner", "planner"),
-        on("tasks") && A("☑", "Reminders & Tasks", "tasks"),
-        on("routines") && A("🔁", "Routines", "routines"),
+        (on("tasks") || on("routines")) && A("☑", "Reminders & Tasks", on("tasks") ? "tasks" : "routines", on("tasks") && on("routines") ? [K("☑ Reminders", 'data-m-tab="tasks"'), K("🔁 Routines", 'data-m-tab="routines"')] : null),
         on("shopping") && A("🛒", "Shopping List", "shopping"),
         on("mail") && A("✉", "Mail", "mail"),
       ] },
@@ -11521,11 +11520,12 @@
     const cat = mobileCategoryModel().find((c) => c.id === catId);
     if (!cat) return;
     const curTab = state.tab === "bills" ? "money" : state.tab;
+    const isCur = (a) => a.tab === curTab || (a.kids || []).some((k) => k.attrs === `data-m-tab="${curTab}"`);
     const rows = cat.apps.map((a, i) => {
       const own = a.attrs || `data-m-tab="${a.tab}"`;
-      if (!a.kids || !a.kids.length) return `<button type="button" class="m-cat-app ${a.tab === curTab ? "active" : ""}" ${own}><span class="m-cat-ico">${a.ico}</span><span>${esc(a.title)}</span></button>`;
-      const open = a.tab === curTab || cat.apps.length === 1;
-      return `<details class="m-cat-tree" ${open ? "open" : ""}><summary class="m-cat-app ${a.tab === curTab ? "active" : ""}"><span class="m-cat-ico">${a.ico}</span><span>${esc(a.title)}</span><span class="m-cat-caret">›</span></summary><div class="m-cat-kids">${a.kids.map((k) => `<button type="button" class="m-cat-kid" ${k.attrs}>${esc(k.label)}</button>`).join("")}</div></details>`;
+      if (!a.kids || !a.kids.length) return `<button type="button" class="m-cat-app ${isCur(a) ? "active" : ""}" ${own}><span class="m-cat-ico">${a.ico}</span><span>${esc(a.title)}</span></button>`;
+      const open = isCur(a) || cat.apps.length === 1;
+      return `<details class="m-cat-tree" ${open ? "open" : ""}><summary class="m-cat-app ${isCur(a) ? "active" : ""}"><span class="m-cat-ico">${a.ico}</span><span>${esc(a.title)}</span><span class="m-cat-caret">›</span></summary><div class="m-cat-kids">${a.kids.map((k) => `<button type="button" class="m-cat-kid" ${k.attrs}>${esc(k.label)}</button>`).join("")}</div></details>`;
     }).join("");
     openSheet(`<h3>${cat.ico} ${esc(cat.label)}</h3><div class="m-cat-sheet">${rows}</div>`);
     // The shared [data-m-tab] binding handles navigation; bind it for the freshly rendered sheet and close on use
@@ -12482,6 +12482,13 @@
         ${showChips && rems.length ? `<div class="m-chip-row" style="display:flex;gap:6px;overflow-x:auto;padding-bottom:6px">${[...chips, ...listChips].map(([k, lbl, n]) => `<button type="button" class="m-chip ${filt === k ? "active" : ""}" data-m-rem-filter="${esc(k)}">${esc(lbl)} ${n}</button>`).join("")}</div>` : ""}
         ${shown.length ? shown.map(row).join("") : `<div class="m-muted" style="font-size:13px">${emptyMsg}</div>`}
       </div>`;
+  }
+
+  /** Reminders & Tasks chips (☑ Reminders · 🔁 Routines). Each page keeps its own tab; a chip shows only while its own switch is on. */
+  function renderTasksHubBar(active) {
+    const subs = [!isTabDisabled("tasks") && ["tasks", "☑ Reminders"], !isTabDisabled("routines") && ["routines", "🔁 Routines"]].filter(Boolean);
+    if (subs.length < 2) return "";
+    return `<div class="m-chip-bar" style="padding:0 0 8px">${subs.map(([t, l]) => `<button type="button" class="m-chip ${active === t ? "active" : ""}" data-m-tab="${t}">${l}</button>`).join("")}</div>`;
   }
 
   function renderTasksTab() {
@@ -18429,11 +18436,18 @@
   function getHomeShortcutIds() {
     let raw = null;
     try { raw = localStorage.getItem("ll_m_home_sub_shortcuts"); } catch {}
-    if (raw != null) { const a = readJsonPref("home_sub_shortcuts", []); return Array.isArray(a) ? a.filter((x) => typeof x === "string") : []; }
     const c = readJsonPref("home_hub_custom", {}) || {};
     const placed = new Set([].concat(c.order || [], c.other_keys || [], ...((c.groups || []).map((g) => (g && g.keys) || []))).map(String));
-    const legacy = { meds: "health.meds", "more:cycle_tracker": "health.cycle", "more:diet_tracker": "health.diet" };
-    return Object.keys(legacy).filter((k) => placed.has(k)).map((k) => legacy[k]);
+    let ids;
+    if (raw != null) { const a = readJsonPref("home_sub_shortcuts", []); ids = Array.isArray(a) ? a.filter((x) => typeof x === "string") : []; }
+    else {
+      const legacy = { meds: "health.meds", "more:cycle_tracker": "health.cycle", "more:diet_tracker": "health.diet" };
+      ids = Object.keys(legacy).filter((k) => placed.has(k)).map((k) => legacy[k]);
+    }
+    // Routines became a tab of Reminders & Tasks: whoever had its Home tile keeps it until they change their shortcuts
+    // themselves (saving the picker sets routines_pin_done, so an unpin sticks).
+    if (readPref("routines_pin_done", "0") !== "1" && placed.has("routines") && ids.indexOf("tasks.routines") < 0) ids = ids.concat("tasks.routines");
+    return ids;
   }
   function getHomeShortcuts() {
     const M = window.LL_MODULES;
@@ -18465,6 +18479,7 @@
     document.getElementById("btn-sc-save").onclick = () => {
       const ids = Array.from(document.querySelectorAll("[data-sc-pick]:checked")).map((el) => el.getAttribute("data-sc-pick"));
       saveJsonPref("home_sub_shortcuts", ids);
+      savePref("routines_pin_done", "1");
       toast(ids.length ? `${ids.length} shortcut${ids.length === 1 ? "" : "s"} on Home ✓` : "No shortcuts on Home.");
       closeSheet(); render();
     };
@@ -18485,8 +18500,8 @@
       { key: "Finance", icon: "◈", grad: "linear-gradient(135deg,#22c55e,#15803d)", stat: money(net.netWorth), meta: "Accounts, spending, bills, goals & plans", links: [["money", "Accounts & Tx"], ["bills", "Bills & Subs"], ["goals", "Savings Goals"]] },
       { key: "Disc Golf", icon: "🥏", grad: "linear-gradient(135deg,#84cc16,#4d7c0f)", stat: `${dgRounds.length} rounds`, meta: "Scoring, courses, teammates & bag", links: [["dg_rounds", "Rounds & Score"], ["dg_bag", "My Bag"], ["dg_pbs", "Stats & PBs"], ["__courses", "📍 Course Presets"], ["__dg_people", "👥 Teammates"]] },
       { key: "Running", icon: "🏃", grad: "linear-gradient(135deg,#fc4c02,#c23b00)", stat: `${runs.reduce((a, r) => a + Number(r.distance_mi || 0), 0).toFixed(1)} mi`, meta: "Runs, shoes, pace, buddies & PBs", links: [["run_log", "Runs Log"], ["run_shoes", "Shoes"], ["run_pbs", "PBs & Charts"], ["__run_people", "👥 Buddies"]] },
-      { key: "Health & Routines", icon: "♥", grad: "linear-gradient(135deg,#f43f5e,#be123c)", stat: `${medsAct} active meds`, meta: "Routines, timers, meds & wellness", links: [["routines", "Routines"], ["meds", "Medications"], ["wellness", "Wellness & Workouts"], ["__checkin", "✓ Daily Check-In"]] },
-      { key: "Tasks & Life", icon: "☑", grad: "linear-gradient(135deg,#0a84ff,#0051c7)", stat: `${remsOpen} due • ${shopOpen} shop`, meta: "Reminders, shopping, notes & calendar", links: [["tasks", "Reminders & Notes"], ["shopping", "Shopping List"], ["today", "Today Hub"]] },
+      { key: "Health & Wellness", icon: "♥", grad: "linear-gradient(135deg,#f43f5e,#be123c)", stat: `${medsAct} active meds`, meta: "Meds, wellness & workouts", links: [["meds", "Medications"], ["wellness", "Wellness & Workouts"], ["__checkin", "✓ Daily Check-In"]] },
+      { key: "Tasks & Life", icon: "☑", grad: "linear-gradient(135deg,#0a84ff,#0051c7)", stat: `${remsOpen} due • ${shopOpen} shop`, meta: "Reminders, routines, shopping, notes & calendar", links: [["tasks", "Reminders & Notes"], ["routines", "Routines"], ["shopping", "Shopping List"], ["today", "Today Hub"]] },
       { key: "Work", icon: "💼", grad: "linear-gradient(135deg,#6366f1,#4338ca)", stat: "Jobs & gigs", meta: "Paystubs, Spark & shifts", links: [["work", "💼 Work & Gigs"], ["__tbl:paystubs", "🧾 Paystubs"], ["__tbl:spark_entries", "⚡ Spark Earnings"], ["data", "Browse Work data"]] },
       { key: "School", icon: "🎓", grad: "linear-gradient(135deg,#8b5cf6,#6d28d9)", stat: `${assignsOpen} homework`, meta: "Classes, homework, grades & costs", links: [["school", "🎓 School Overview"], ["__school:assignments", "📝 Homework"], ["__school:classes", "📚 Classes"], ["__school:grades", "📈 Grades"]] },
       { key: "Vehicles", icon: "🚗", grad: "linear-gradient(135deg,#ef4444,#b91c1c)", stat: `${vehs} vehicle${vehs === 1 ? "" : "s"}`, meta: "Garage, maintenance & service records", links: [["vehicles", "🚗 Vehicles app"], ["__veh:maintenance", "🔧 Maintenance"], ["__veh:records", "🧾 Service Records"], ["__tbl:upkeep_items", "🏠 Home Upkeep (table)"]] },
@@ -18498,7 +18513,7 @@
       const dis = getDisabledTabs();
       const visLinks = div.links.filter(([target]) => target.startsWith("__school:") ? !dis.has("school") : target.startsWith("__veh:") ? !dis.has("vehicles") : (target.startsWith("__") || !dis.has(target)));
       if (div) {
-        const branchMap = { Finance: "finance", "Disc Golf": "disc_golf", Running: "running", "Health & Routines": "health", "Tasks & Life": "all" };
+        const branchMap = { Finance: "finance", "Disc Golf": "disc_golf", Running: "running", "Health & Wellness": "health", "Tasks & Life": "all" };
         const branchKey = branchMap[div.key];
         return `
           <div class="m-card m-card-hero">
@@ -24176,7 +24191,7 @@
   function getAllHubTileDefs() {
     const _pinned = new Set(getHomeShortcutIds());
     // Sub-features live inside their app; they get their own Home tile only when pinned (📌 Home Shortcuts).
-    const base = getHubQuickLinks().filter(([k]) => k !== "meds" || _pinned.has("health.meds")).map(([k, ico, lbl, col]) => (k === "more"
+    const base = getHubQuickLinks().filter(([k]) => (k !== "meds" || _pinned.has("health.meds")) && (k !== "routines" || _pinned.has("tasks.routines"))).map(([k, ico, lbl, col]) => (k === "more"
       ? { key: k, kind: "more", target: "settings", icon: ico, label: lbl, color: col } // Settings tile opens Settings directly (More stays reachable via its own entry)
       : { key: k, kind: "tab", target: k, icon: ico, label: lbl, color: col }));
     const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
@@ -24188,7 +24203,7 @@
     const hunterOn = isDevHunterEnabled();
     // Pinned sub-features that have no tile of their own (Sleep, DG Stats, Homework...)
     getHomeShortcuts().forEach((x) => {
-      if (x.id === "health.meds" || x.id === "health.cycle" || x.id === "health.diet") return;
+      if (x.id === "health.meds" || x.id === "health.cycle" || x.id === "health.diet" || x.id === "tasks.routines") return;
       base.push({ key: "sub:" + x.id, kind: "sub", target: x.tab, attrs: x.attrs, icon: x.ico, label: x.label, color: "#64748b" });
     });
     base.push({ key: "more:file_cabinet", kind: "more", target: "file_cabinet", icon: "🗄️", label: "Files", color: "#0f766e" });
@@ -26338,9 +26353,9 @@
         : t === "bills" ? renderMoneyTab()
         : t === "goals" ? renderGoalsTab()
         : t === "plans" ? renderMoneyTab()
-        : t === "tasks" ? renderTasksTab()
+        : t === "tasks" ? renderTasksHubBar("tasks") + renderTasksTab()
         : t === "health" ? `${renderRoutinesTab()}${renderMedsTab()}${renderWellnessTab({ noSeg: true })}`
-        : t === "routines" ? renderRoutinesTab()
+        : t === "routines" ? renderTasksHubBar("routines") + renderRoutinesTab()
         : t === "meds" ? renderMedsTab()
         : t === "workouts" ? renderWorkoutsTab()
         : t === "wellness" ? renderWellnessTab()
@@ -31831,7 +31846,7 @@
     } catch {}
   }
 
-  // ---- v11.0.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.0.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
