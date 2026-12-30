@@ -4,6 +4,22 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.2.7",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.2.7 — Plaid: stale connections can no longer create duplicate accounts + Mobile PWA v13.2.7",
+        "highlights": [
+            "Bundles Mobile PWA v13.2.7.",
+            "Connections that list the same real bank account are folded into one on every sync (only the mapping row; your accounts and history are never touched), so + Add Missing no longer creates a second set of accounts for a stale connection",
+            "A new connection to a bank you already track adopts the matching existing transactions, investment trades and IRA contributions instead of adding copies (only on the first sync after linking)",
+            "Each link is time-stamped (additive): a synced bundle can only move an account onto a newer connection, so an out-of-date device can no longer drag accounts back onto a connection that was already replaced; older builds never take accounts from a working connection",
+            "An account link that arrives from another device is only used when that account looks like the Plaid one (same bank, last four or type)",
+            "Accounts made by hand get the bank's last four once linked, so a re-link recognizes them; a last four that several accounts at one bank share is never copied",
+            "Repair (Settings, Bank Sync) also clears the investments-only no-consent error, drops transaction copies under another Plaid id, and puts orphaned dividends back on the one account that holds the security",
+            "The phone follows the same rules",
+        ],
+    },
+    {
         "version": "11.2.6",
         "date": "2026-12-30",
         "channel": "release",

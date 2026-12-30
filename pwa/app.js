@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.2.6";
+  const PWA_VERSION = "13.2.7";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -3522,7 +3522,9 @@
     if (enr.tx_supported === 0 && [...(enr.products || []), ...(enr.consented_products || [])].includes("transactions")) enr.tx_supported = null;
   }
   // Put Plaid accounts on `enr`: take over the row each one really is (re-link) instead of adding a second copy.
-  function _mobilePlaceAccounts(enrs, enr, plaidAccs) {
+  // via = "link": a fresh Link on this phone (always wins). "bundle": another device's view, which may only take a row from a
+  // different Item when it is provably newer (LL_PLAIDRULES.mayTakeOver); otherwise the account stays where it is, never a twin.
+  function _mobilePlaceAccounts(enrs, enr, plaidAccs, via = "link") {
     const flat = [];
     enrs.forEach((e) => (e.accounts || []).forEach((a) => flat.push({ e, a })));
     let rows = flat.map((f, i) => ({ key: i, account_id: f.a.account_id, persistent_account_id: f.a.persistent_account_id || "", name: f.a.name, type: f.a.type, subtype: f.a.subtype, mask: f.a.last_four, inst_name: f.e.institution_name, inst_id: f.e.institution_id || "" }));
@@ -3540,11 +3542,17 @@
         subtype: String(ra.subtype || ""),
         last_four: String(ra.mask || ra.last_four || ""),
       };
+      // a local_account_id that came in a bundle is another device's id: use it only if that account looks like this one
+      const wantLocal = ra.local_account_id && (typeof _mobileLocalLinkPlausible !== "function" || _mobileLocalLinkPlausible(ra.local_account_id, fields, enr.institution_name)) ? String(ra.local_account_id) : "";
       const key = PLR().matchPlaidRow({ ...fields, mask: fields.last_four }, enr.institution_name, enr.institution_id || "", rows);
+      if (key !== null && flat[key].e !== enr && !PLR().mayTakeOver(flat[key].e, enr, via)) {
+        rows = rows.filter((r) => r.key !== key); // same real account on an Item we have no reason to demote: leave it, add no twin
+        continue;
+      }
       if (key !== null) {
         const f = flat[key];
         Object.assign(f.a, fields);
-        if (!f.a.local_account_id && ra.local_account_id) f.a.local_account_id = String(ra.local_account_id);
+        if (!f.a.local_account_id && wantLocal) f.a.local_account_id = wantLocal;
         if (f.e !== enr) {
           f.e.accounts = (f.e.accounts || []).filter((x) => x !== f.a);
           enr.accounts.push(f.a);
@@ -3553,13 +3561,82 @@
         }
         rows = rows.filter((r) => r.key !== key);
       } else {
-        enr.accounts.push({ ...fields, sync_enabled: ra.sync_enabled !== false, local_account_id: ra.local_account_id ? String(ra.local_account_id) : "", last_synced_at: String(ra.last_synced_at || "") });
+        enr.accounts.push({ ...fields, sync_enabled: ra.sync_enabled !== false, local_account_id: wantLocal, last_synced_at: String(ra.last_synced_at || "") });
       }
     }
     for (const old of touched) {
       if (!(old.accounts || []).length) { old.status = "replaced"; old.last_error = "Replaced by a newer connection to the same bank. Remove it to free the Plaid slot."; }
     }
     return relinked;
+  }
+  // A bundle's local_account_id is another device's id: believe it only when that account exists here and looks like the Plaid one.
+  function _mobileLocalLinkPlausible(localId, fields, instName) {
+    const la = (typeof tbl === "function" ? tbl("accounts") : []).find((x) => String(x.id) === String(localId));
+    if (!la) return false;
+    if (PLR().sameInstitution(instName, "", la.institution, "")) return true;
+    const mask = String(fields.last_four || "").trim();
+    if (mask && String(la.mask || la.last_four || "").trim() === mask) return true;
+    return String(la.type || "").toLowerCase() === PLR().localTypeFor(fields.type, fields.subtype);
+  }
+  // linked_at is always YYYY-MM-DDTHH:MM:SSZ (UTC) so it orders the same on every device (see LL_PLAIDRULES.cleanTs).
+  function _mobileNowTs() { return new Date().toISOString().replace(/\.\d{3}Z$/, "Z"); }
+  function _mobileLinkedWithin(ts, days) {
+    const t = PLR().cleanTs(ts);
+    if (!t) return false;
+    const ms = Date.parse(t);
+    return Number.isFinite(ms) && Date.now() - ms <= days * 86400000;
+  }
+  // Twin rows (the same real bank account held by several Items): keep the best, drop the rest. Only the mapping rows go;
+  // local accounts and history are never touched. Returns how many rows were dropped.
+  function _mobileCollapseTwins(enrs) {
+    const txs = typeof tbl === "function" ? tbl("transactions") : [];
+    const holds = typeof tbl === "function" ? tbl("holdings") : [];
+    const flat = [];
+    enrs.forEach((e) => (e.accounts || []).forEach((a) => flat.push({ e, a })));
+    const desc = (f) => ({ persistent_account_id: f.a.persistent_account_id || "", name: f.a.name, type: f.a.type, subtype: f.a.subtype, mask: f.a.last_four, inst_name: f.e.institution_name, inst_id: f.e.institution_id || "" });
+    const groups = [];
+    for (const f of flat) {
+      const d = desc(f);
+      // two accounts inside ONE Item are different accounts however alike they look: only rows from different Items can be copies
+      const g = groups.find((x) => PLR().sameRealAccount(desc(x[0]), d) && x.every((m) => m.e !== f.e));
+      if (g) g.push(f); else groups.push([f]);
+    }
+    const weight = (f) => (f.a.local_account_id ? txs.filter((x) => String(x.account_id) === String(f.a.local_account_id)).length + holds.filter((x) => String(x.account_id) === String(f.a.local_account_id)).length : 0);
+    let removed = 0;
+    const touched = new Set();
+    for (const g of groups) {
+      if (g.length < 2) continue;
+      if (new Set(g.filter((f) => f.a.local_account_id).map((f) => String(f.a.local_account_id))).size > 1) continue; // two different local accounts: the desktop Repair merges those
+      const keepIdx = PLR().pickKeeper(g.map((f, i) => ({ key: i, linked: Boolean(f.a.local_account_id), healthy: PLR().enrollmentHealthy(f.e.status, f.e.last_error), weight: weight(f), synced: Boolean(f.a.last_synced_at), linked_at: f.e.linked_at })));
+      g.forEach((f, i) => {
+        if (i === keepIdx) return;
+        f.e.accounts = (f.e.accounts || []).filter((x) => x !== f.a);
+        touched.add(f.e);
+        removed += 1;
+      });
+    }
+    for (const e of touched) {
+      if (!(e.accounts || []).length) { e.status = "replaced"; e.last_error = "Duplicate of another connection to the same bank. Remove it to free the Plaid slot."; }
+    }
+    return removed;
+  }
+  // A local account made by hand has no last four, so a re-link could never recognise it: once a Plaid row is linked to it, give it that.
+  function _mobileBackfillMasks(enrs) {
+    const accs = typeof tbl === "function" ? tbl("accounts") : [];
+    // a last four that several accounts at one bank all report (a credit union's single member number) tells nothing apart: never copy it
+    const seen = {};
+    for (const e of enrs) for (const a of (e.accounts || [])) { const k = `${PLR().normInst(e.institution_name)}|${String(a.last_four || "").trim()}`; seen[k] = (seen[k] || 0) + 1; }
+    let n = 0;
+    for (const e of enrs) for (const a of (e.accounts || [])) {
+      const la = a.local_account_id ? accs.find((x) => String(x.id) === String(a.local_account_id)) : null;
+      const m = String(a.last_four || "").trim();
+      if (!la || !m || String(la.mask || "").trim()) continue;
+      if (seen[`${PLR().normInst(e.institution_name)}|${m}`] > 1) continue;
+      la.mask = m;
+      if (!String(la.last_four || "").trim()) la.last_four = m;
+      n += 1;
+    }
+    return n;
   }
   function getMobilePlaidCfg() {
     try {
@@ -3651,19 +3728,27 @@
     const curEnrs = getMobilePlaidEnrs();
     const beforeJson = JSON.stringify(curEnrs);
     const remEnrs = Array.isArray(bundle.enrollments) ? bundle.enrollments : [];
+    const remoteReplaced = [];
     for (const re of remEnrs) {
       if (!re || !re.access_token) continue;
       const reSlot = _normMobilePlaidSlot(re.app_slot);
+      const reLinkedAt = PLR().cleanTs(re.linked_at);
       let ex = curEnrs.find((x) => x.access_token === re.access_token || (re.item_id && x.item_id === re.item_id));
       if (ex && ex.status === "replaced") continue; // a stale bundle must not drag accounts back onto an Item we already replaced
       if (!ex) {
-        ex = { ...re, accounts: [], app_slot: reSlot, institution_id: re.institution_id || "", products: re.products || [], consented_products: re.consented_products || [] };
+        ex = { ...re, accounts: [], app_slot: reSlot, institution_id: re.institution_id || "", linked_at: reLinkedAt, products: re.products || [], consented_products: re.consented_products || [] };
         curEnrs.push(ex);
-      } else if (reSlot === "secondary" && _normMobilePlaidSlot(ex.app_slot) !== "secondary") {
-        ex.app_slot = "secondary";
+        if (re.status === "replaced") continue; // kept so it can be removed at Plaid, but it never takes accounts from a live Item
+      } else {
+        if (reSlot === "secondary" && _normMobilePlaidSlot(ex.app_slot) !== "secondary") ex.app_slot = "secondary";
+        if (reLinkedAt && !PLR().cleanTs(ex.linked_at)) ex.linked_at = reLinkedAt;
+        if (re.status === "replaced") remoteReplaced.push(ex); // applied below, once we know whether it still holds accounts here
       }
       // accept both spellings: the desktop bundle says `id`, the phone says `account_id`
-      _mobilePlaceAccounts(curEnrs, ex, (re.accounts || []).filter((a) => a && typeof a === "object"));
+      _mobilePlaceAccounts(curEnrs, ex, (re.accounts || []).filter((a) => a && typeof a === "object"), "bundle");
+    }
+    for (const ex of remoteReplaced) {
+      if (!(ex.accounts || []).length) { ex.status = "replaced"; ex.last_error = "Replaced by a newer connection to the same bank. Remove it to free the Plaid slot."; }
     }
     if (JSON.stringify(curEnrs) !== beforeJson) changed = true;
     if (changed) saveMobilePlaidEnrs(curEnrs);
@@ -3772,6 +3857,9 @@
     const list = getMobilePlaidEnrs();
     const enr = list[ei];
     if (!enr) return;
+    // A stale connection to a bank we already have folds into its twin first: its rows would otherwise find the twin's
+    // local account "taken" and make a brand-new one (the repeated brokerage accounts).
+    const folded = _mobileCollapseTwins(list);
     const accs = ensureTable("accounts");
     let created = 0, linked = 0;
     for (const a of (enr.accounts || [])) {
@@ -3796,6 +3884,10 @@
     if (created || linked) {
       saveMobilePlaidEnrs(list);
       await commitLocalEdit(`${created ? `Added ${created} Plaid account(s)` : ""}${created && linked ? " and " : ""}${linked ? `linked ${linked} to your existing account(s)` : ""} from ${enr.institution_name} ✓`);
+    } else if (folded) {
+      saveMobilePlaidEnrs(list);
+      toast(`${enr.institution_name} was already connected: ${folded} duplicate account row(s) folded into the existing connection ✓`);
+      render();
     } else {
       toast("All accounts are already linked!");
     }
@@ -3853,6 +3945,7 @@
                 app_slot: slot,
                 item_id: itemId,
                 institution_id: String((metadata && metadata.institution && metadata.institution.institution_id) || (accResp.item && accResp.item.institution_id) || ""),
+                linked_at: _mobileNowTs(),
                 sync_cursor: "",
                 status: "active",
                 last_error: "",
@@ -3937,7 +4030,7 @@
     const txArr = ensureTable("transactions");
     const todayIso = todayISO();
     const startIso = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
-    let hCount = 0, balUpd = 0, iraCnt = 0;
+    let hCount = 0, balUpd = 0, iraCnt = 0, adoptedInv = 0;
     for (let i = 0; i < enrs.length; i++) {
       if (onlyIdx !== null && i !== onlyIdx) continue;
       const enr = enrs[i];
@@ -3987,6 +4080,12 @@
         // Pull recent IRA contributions & investment transactions
         try {
           const txRes = await mobilePlaidReq("/investments/transactions/get", { start_date: startIso, end_date: todayIso, options: { count: 150, offset: 0 } }, enr.access_token, _normMobilePlaidSlot(enr.app_slot));
+          // A new Item re-issues every investment transaction id. A row we hold whose id this response no longer returns, and that
+          // is otherwise identical, is the same trade under its old id: adopt it instead of adding a copy (only just after a Link).
+          const adoptOk = _mobileLinkedWithin(enr.linked_at, 14);
+          const returnedIds = (txRes.investment_transactions || []).map((x) => `plaid_inv:${String(x.investment_transaction_id || "").trim()}`);
+          const txPool = {}, iraPool = {};
+          const txClaimed = new Set(), iraClaimed = new Set();
           (txRes.investment_transactions || []).forEach((itx) => {
             const hit = invMap[itx.account_id];
             if (!hit || !hit.la || !itx.investment_transaction_id) return;
@@ -3998,12 +4097,43 @@
             const itSub = String(itx.subtype || "").toLowerCase();
             const itName = String(itx.name || itType).trim();
             if (!txArr.some((x) => String(x.external_id || "") === extId)) {
-              txArr.push({ id: nextId(txArr), date: tDate, account_id: hit.la.id, description: itName, merchant: "Brokerage", category: itSub.includes("dividend") ? "Other Income" : "Investment", type: (itType === "buy" || itType === "fee") ? "expense" : "income", amount: amt, source: "plaid_inv", external_id: extId, status: "posted", is_demo: 0 });
+              const txType = (itType === "buy" || itType === "fee") ? "expense" : "income";
+              let oldId = null;
+              if (adoptOk) {
+                if (!txPool[hit.la.id]) txPool[hit.la.id] = txArr.filter((x) => String(x.account_id) === String(hit.la.id) && x.source === "plaid_inv" && x.external_id);
+                oldId = PLR().findAdoptable({ external_id: extId, date: tDate, amount: amt, type: txType, description: itName }, txPool[hit.la.id], txClaimed, returnedIds);
+              }
+              if (oldId !== null) {
+                txPool[hit.la.id].find((x) => x.id === oldId).external_id = extId;
+                txClaimed.add(oldId);
+                adoptedInv += 1;
+              } else {
+                txArr.push({ id: nextId(txArr), date: tDate, account_id: hit.la.id, description: itName, merchant: "Brokerage", category: itSub.includes("dividend") ? "Other Income" : "Investment", type: txType, amount: amt, source: "plaid_inv", external_id: extId, status: "posted", is_demo: 0 });
+              }
             }
             const lt = String(hit.la.type || "").toLowerCase();
             if ((lt === "roth_ira" || lt === "traditional_ira") && (itSub.includes("contribution") || itName.toLowerCase().includes("contribution") || (itType === "cash" && Number(itx.amount || 0) < 0))) {
               const mk = `[${extId}]`;
-              if (!iraArr.some((x) => String(x.notes || "").includes(mk))) {
+              let iraKnown = iraArr.some((x) => String(x.notes || "").includes(mk));
+              if (!iraKnown && adoptOk) {
+                // same contribution under the old Item's id: re-point its marker instead of counting it twice toward the cap
+                if (!iraPool[hit.la.id]) {
+                  iraPool[hit.la.id] = [];
+                  iraArr.filter((x) => String(x.account_id) === String(hit.la.id)).forEach((x) => {
+                    const m = /\[(plaid_inv:[^\]]+)\]/.exec(String(x.notes || ""));
+                    if (m) iraPool[hit.la.id].push({ id: x.id, external_id: m[1], date: x.date, amount: x.amount, type: "", description: "", row: x });
+                  });
+                }
+                const oldIra = PLR().findAdoptable({ external_id: extId, date: tDate, amount: amt, type: "", description: "" }, iraPool[hit.la.id], iraClaimed, returnedIds);
+                if (oldIra !== null) {
+                  const prev = iraPool[hit.la.id].find((x) => x.id === oldIra);
+                  prev.row.notes = String(prev.row.notes).replace(`[${prev.external_id}]`, mk);
+                  iraClaimed.add(oldIra);
+                  adoptedInv += 1;
+                  iraKnown = true;
+                }
+              }
+              if (!iraKnown) {
                 iraArr.push({ id: nextId(iraArr), account_id: hit.la.id, tax_year: Number(tDate.slice(0, 4)) || new Date().getFullYear(), date: tDate, amount: amt, contribution_type: lt === "roth_ira" ? "roth" : "traditional", notes: `Auto-synced from Plaid ${mk}`, is_demo: 0 });
                 iraCnt += 1;
               }
@@ -4014,8 +4144,8 @@
         if (!PLR().isProductUnavailable(err.code, err.message)) toast(`Holdings sync error: ${err.message}`, true);
       }
     }
-    if (hCount || balUpd || iraCnt) {
-      await commitLocalEdit(`Synced ${hCount} holding(s), ${balUpd} balance(s), ${iraCnt} IRA contrib(s) ✓`);
+    if (hCount || balUpd || iraCnt || adoptedInv) {
+      await commitLocalEdit(`Synced ${hCount} holding(s), ${balUpd} balance(s), ${iraCnt} IRA contrib(s)${adoptedInv ? `, ${adoptedInv} matched to existing history` : ""} ✓`);
     } else {
       toast("No new investment holdings found.");
     }
@@ -4679,6 +4809,9 @@
     const balLockedSeen = new Set();
     const touched = [];
     const errs = [];
+    let adopted = 0;
+    const foldedRows = _mobileCollapseTwins(enrs); // stale copies of an account we already track fold into one row
+    const masksFilled = _mobileBackfillMasks(enrs);
     for (const enr of enrs) {
       if (enr.status === "replaced") continue; // superseded by a newer link to the same bank
       const mapped = {};
@@ -4688,6 +4821,11 @@
       if (!Object.keys(mapped).length) continue;
       let cursor = String(enr.sync_cursor || "");
       let pages = 0;
+      // A brand-new Item re-issues every transaction id. Its first sync may adopt an older row that is the same
+      // transaction under a different id (re-link) instead of adding a copy; later syncs never do.
+      const freshItem = !cursor;
+      const adoptPool = {};
+      const adoptedIds = new Set();
       try {
         // Linked before products were tracked: learn them once so an investments-only Item (e.g. Robinhood) never gets /transactions/sync.
         if (!(enr.products || []).length && !(enr.consented_products || []).length) {
@@ -4752,6 +4890,17 @@
               touched.push(ex.id);
               updated += 1;
             } else {
+              if (freshItem) {
+                if (!adoptPool[localId]) adoptPool[localId] = txs.filter((x) => Number(x.account_id) === localId && x.source === "plaid" && x.external_id);
+                const oldId = PLR().findAdoptable({ external_id: extId, date: dt, amount: amt, type: ty, description: desc }, adoptPool[localId], adoptedIds);
+                if (oldId !== null) {
+                  const old = adoptPool[localId].find((x) => x.id === oldId);
+                  old.external_id = extId; old.status = st;
+                  adoptedIds.add(oldId);
+                  adopted += 1;
+                  continue;
+                }
+              }
               const nid = nextId(txs);
               txs.push({
                 id: nid, date: dt, account_id: localId, description: desc, merchant,
@@ -4829,8 +4978,8 @@
     const auto = imported ? _sdRunAutomations("plaid_sync") : { merged: 0, bills: 0, reminders: 0, cash: 0 };
     const dupMerged = auto.merged + auto.bills + auto.reminders + (auto.cash || 0);
     const protNote = [auto.cash ? `${auto.cash} cash advance(s) marked` : "", auto.merged ? `${auto.merged} duplicate(s) merged` : "", auto.bills ? `${auto.bills} bill(s) tracked` : "", auto.reminders ? `${auto.reminders} reminder(s) made` : "", gigLogged ? `${gigLogged} gig deposit(s) logged` : "", balancesUpdated ? `${balancesUpdated} live bal` : "", matchedLoans ? `${matchedLoans} loan pmt` : "", clearedRems ? `${clearedRems} reminder/bill cleared` : "", skippedProtected ? `${skippedProtected} protected skipped` : "", balLockedSeen.size ? `${balLockedSeen.size} locked bal preserved` : ""].filter(Boolean).join(", ");
-    if (imported || updated || removed || matched || matchedLoans || clearedRems || balancesUpdated || gigLogged || dupMerged) {
-      await commitLocalEdit(`Plaid Sync: +${imported} new, ${updated} updated, ${removed} removed, ${matched} transfer pair(s)${protNote ? ` • ${protNote}` : ""}`);
+    if (imported || updated || removed || matched || matchedLoans || clearedRems || balancesUpdated || gigLogged || dupMerged || adopted || foldedRows || masksFilled) {
+      await commitLocalEdit(`Plaid Sync: +${imported} new, ${updated} updated, ${removed} removed, ${matched} transfer pair(s)${adopted ? `, ${adopted} matched to existing history` : ""}${protNote ? ` • ${protNote}` : ""}`);
     } else if (errs.length) {
       toast(errs[0], true);
       render();
@@ -32604,7 +32753,7 @@
     } catch {}
   }
 
-  // ---- v11.2.6: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.2.7: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

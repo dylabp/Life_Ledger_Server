@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Print GitHub release notes (markdown) for the current version, taken from the in-app changelog.
 
-    python installers/release_notes.py backend/changelog.py CHANGELOG 13.2.6 app
-    python installers/release_notes.py sync_server/changelog.py SERVER_CHANGELOG 11.2.6 server
+    python installers/release_notes.py backend/changelog.py CHANGELOG 13.2.7 app
+    python installers/release_notes.py sync_server/changelog.py SERVER_CHANGELOG 11.2.7 server
 
 Stdlib only. If the version has no changelog entry it still prints the download guide.
 """

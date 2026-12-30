@@ -81,6 +81,59 @@
     return cands.length === 1 ? cands[0].key : null;
   }
 
+  // ---- twins, ordering, adoption (a "twin" = a second Plaid row for the same real bank account) ----
+  const TS_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+  /** linked_at is always YYYY-MM-DDTHH:MM:SSZ (UTC) on every device, so string order is time order; anything else = unknown */
+  function cleanTs(v) { const x = s(v).trim(); return TS_RE.test(x) ? x : ""; }
+  /** An Item we can keep syncing: active, or an error that only says "this Item lacks a product" */
+  function enrollmentHealthy(status, lastError) {
+    const st = (s(status).trim().toLowerCase()) || "active";
+    if (st === "active") return true;
+    if (st === "error") return isProductUnavailable("", s(lastError));
+    return false;
+  }
+  /** a, b = {persistent_account_id, name, type, subtype, mask, inst_name, inst_id}. Strict: this decides which row is deleted. */
+  function sameRealAccount(a, b) {
+    const pa = s(a.persistent_account_id).trim(), pb = s(b.persistent_account_id).trim();
+    if (pa && pb) return pa === pb;
+    const mask = s(a.mask).trim();
+    return Boolean(mask) && eq(a.mask, b.mask) && sameInstitution(a.inst_name, a.inst_id, b.inst_name, b.inst_id)
+      && eq(a.type, b.type) && eq(a.subtype, b.subtype) && eq(a.name, b.name);
+  }
+  /** rows = [{key, linked, healthy, weight, synced, linked_at}] -> key. linked, healthy, history weight, synced, newest link, highest key. */
+  function pickKeeper(rows) {
+    if (!rows || !rows.length) return null;
+    const rank = (r) => [r.linked ? 1 : 0, r.healthy ? 1 : 0, Number(r.weight || 0), r.synced ? 1 : 0, cleanTs(r.linked_at), typeof r.key === "number" ? r.key : 0];
+    const cmp = (x, y) => { for (let i = 0; i < x.length; i++) { if (x[i] < y[i]) return -1; if (x[i] > y[i]) return 1; } return 0; };
+    let best = rows[0];
+    for (const r of rows) if (cmp(rank(r), rank(best)) > 0) best = r;
+    return best.key;
+  }
+  /** owner, incoming = {linked_at, status}. A fresh Link always may; a synced bundle only when provably newer, or the owner is broken. */
+  function mayTakeOver(owner, incoming, via) {
+    if ((via || "bundle") === "link") return true;
+    const oAt = cleanTs(owner && owner.linked_at), iAt = cleanTs(incoming && incoming.linked_at);
+    if (iAt && iAt > oAt) return true;
+    return s(owner && owner.status).trim().toLowerCase() === "needs_relink" && (s(incoming && incoming.status).trim().toLowerCase() || "active") === "active";
+  }
+  const txCents = (v) => { const n = Number(v || 0); return Number.isFinite(n) ? Math.round(Math.abs(n) * 100) : 0; };
+  const txDesc = (v) => s(v).toLowerCase().replace(/[^a-z0-9]+/g, "");
+  /** An older row that is the same transaction under a different Plaid id. -> existing id | null */
+  function findAdoptable(newTx, existing, claimed, returnedIds) {
+    const done = new Set((claimed || []).map((c) => s(c)));
+    const live = new Set((returnedIds || []).map((x) => s(x)));
+    const nid = s(newTx.external_id);
+    const keyOf = (r) => `${s(r.date).slice(0, 10)}|${txCents(r.amount)}|${s(r.type).toLowerCase()}|${txDesc(r.description)}`;
+    const key = keyOf(newTx);
+    for (const r of existing || []) {
+      if (done.has(s(r.id))) continue;
+      const rid = s(r.external_id);
+      if (rid === nid || live.has(rid)) continue;
+      if (keyOf(r) === key) return r.id;
+    }
+    return null;
+  }
+
   /** pa = {name, type, subtype, mask}; locals = [{id, name, institution, type, mask, is_active}]; taken = local ids already owned -> id | null */
   function matchLocalAccount(pa, instName, locals, taken) {
     const takenSet = new Set((taken || []).map((t) => s(t)));
@@ -100,7 +153,10 @@
     return cands.length === 1 ? cands[0].id : null;
   }
 
-  const api = { hasProduct, isProductUnavailable, normInst, sameInstitution, localTypeFor, matchPlaidRow, matchLocalAccount, PRODUCT_UNAVAILABLE_CODES };
+  const api = {
+    hasProduct, isProductUnavailable, normInst, sameInstitution, localTypeFor, matchPlaidRow, matchLocalAccount,
+    cleanTs, enrollmentHealthy, sameRealAccount, pickKeeper, mayTakeOver, findAdoptable, PRODUCT_UNAVAILABLE_CODES,
+  };
   root.LL_PLAIDRULES = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);
