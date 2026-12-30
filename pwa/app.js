@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.3.3";
+  const PWA_VERSION = "13.4.0";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -8205,13 +8205,23 @@
     // 4. Reminders & Tasks due today/overdue
     if (readPref("notif_reminders", "1") === "1") {
       addDated("reminders", "reminders", "09:00", (n, iso) => {
-        const dueR = tbl("reminders").filter((r) => !Number(r.is_completed) && !Number(r.is_demo || 0) && r.due_date && String(r.due_date).slice(0, 10) <= iso);
+        // A reminder with its own alert setting (or "no alert") is handled on its own, not in this daily count.
+        const dueR = tbl("reminders").filter((r) => !Number(r.is_completed) && !Number(r.is_demo || 0) && !r.alert_offset && r.due_date && String(r.due_date).slice(0, 10) <= iso);
         if (!dueR.length) return null;
         return {
           label: includeTitles ? `${dueR.length} Reminder${dueR.length === 1 ? "" : "s"} Due` : "Reminders Due",
           body: includeTitles ? dueR.slice(0, 2).map((r) => r.title || "Task").join(", ") : "You have open reminders due today.",
         };
       });
+      if (dated && window.LL_QUICKADD) {
+        const isoToday = isoOffset(0), isoTomorrow = isoOffset(1);
+        tbl("reminders").filter((r) => !Number(r.is_completed) && !Number(r.is_demo || 0) && r.alert_offset && r.due_date).slice(0, 12).forEach((r) => {
+          const at = window.LL_QUICKADD.alertAt(r.due_date, r.due_time, r.alert_offset);
+          if (!at || (at.date !== isoToday && at.date !== isoTomorrow)) return;
+          if (at.date === isoToday && at.time <= nowHm) return;
+          add(`rem:${r.id}`, includeTitles ? String(r.title || "Reminder").slice(0, 60) : "Reminder Due", includeTitles ? "Open LifeLedger to check off your reminder." : "You have a scheduled reminder due.", "reminders", at.time, [0, 1, 2, 3, 4, 5, 6], at.date);
+        });
+      }
     }
     // 5. School Assignments due soon
     if (readPref("notif_school", "1") === "1") {
@@ -8845,8 +8855,8 @@
     };
   }
 
-  function openReminderSheet(existing = null) {
-    const r = existing || { title: "", priority: 0, due_date: todayISO(), due_time: "", notes: "" };
+  function openReminderSheet(existing = null, prefill = null) {
+    const r = existing || { title: "", priority: 0, due_date: todayISO(), due_time: "", notes: "", ...(prefill || {}) };
     const remLists = tbl("reminder_lists").slice().sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0) || Number(a.id) - Number(b.id));
     const remAdv = isAdv();
     openSheet(`
@@ -8871,6 +8881,11 @@
             <option value="">Inbox</option>
             ${remLists.map((l) => `<option value="${esc(l.id)}" ${String(r.list_id) === String(l.id) ? "selected" : ""}>${esc(l.icon || "📋")} ${esc(l.name)}</option>`).join("")}
           </select></div>` : ""}
+        ${state.mode !== "basic" ? `<div class="m-field"><label>Alert me</label>
+          <select class="m-select" name="alert_offset">
+            ${[["", "Normal (at the due time, or in the morning summary)"], ["at", "At the due time"], ["15m", "15 minutes before"], ["1h", "1 hour before"], ["1d", "1 day before"], ["none", "No alert for this one"]].map(([v, l]) => `<option value="${v}" ${(r.alert_offset || "") === v ? "selected" : ""}>${l}</option>`).join("")}
+          </select>
+          <div class="m-muted" style="font-size:11px;margin-top:3px">No time set? The alert uses 9:00 AM.${readPref("notif_reminders", "1") === "1" ? "" : " Reminder alerts are off in your notification settings."}</div></div>` : ""}
         ${remAdv ? `<div class="m-grid-2">
           <div class="m-field"><label>Repeat</label>
             <select class="m-select" name="repeat_rule">
@@ -8905,11 +8920,13 @@
         if (f.list_id) existing.list_id = f.list_id.value ? Number(f.list_id.value) : null;
         if (f.repeat_rule) existing.repeat_rule = f.repeat_rule.value;
         if (f.is_flagged) existing.is_flagged = Number(f.is_flagged.value);
+        if (f.alert_offset) existing.alert_offset = f.alert_offset.value;
       } else {
         arr.push({
           id: nextId(arr), title: f.title.value.trim(), due_date: f.due_date.value, due_time: f.due_time.value, priority: Number(f.priority.value), notes: f.notes.value.trim(),
           list_id: f.list_id && f.list_id.value ? Number(f.list_id.value) : null, repeat_rule: f.repeat_rule ? f.repeat_rule.value : "", is_flagged: f.is_flagged ? Number(f.is_flagged.value) : 0,
-          is_completed: 0, completed_at: "", subtasks_json: "[]", tags: "", url: "", location: "", is_demo: 0,
+          is_completed: 0, completed_at: "", subtasks_json: "[]", tags: String((prefill && prefill.tags) || ""), url: "", location: "", is_demo: 0,
+          alert_offset: f.alert_offset ? f.alert_offset.value : "",
           created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
         });
       }
@@ -13202,7 +13219,81 @@
     return "";
   }
 
-  function renderMobileRemindersCard(rems) {
+  /** ✓ on an assignment inside Reminders: the same status School's own toggle writes ("completed"), so both views agree. */
+  async function markMobileAssignmentDone(id) {
+    const a = tbl("assignments").find((x) => String(x.id) === String(id));
+    if (!a) return;
+    a.status = "completed";
+    await commitLocalEdit("Assignment marked done in School ✓");
+  }
+
+  /** The quick-add bar at the top of the Reminders card: text fills date/time/priority, chips and fields override it. */
+  function bindMobileRemQuickAdd() {
+    const form = document.getElementById("m-rem-qa");
+    if (!form || !window.LL_QUICKADD) return;
+    const Q = window.LL_QUICKADD;
+    const inp = document.getElementById("m-rem-qa-input");
+    const opts = document.getElementById("m-rem-qa-opts");
+    const dateEl = document.getElementById("m-rem-qa-date");
+    const timeEl = document.getElementById("m-rem-qa-time");
+    const prioEl = document.getElementById("m-rem-qa-prio");
+    const prev = document.getElementById("m-rem-qa-preview");
+    const manual = { date: false, time: false, prio: false };
+    const PR = ["", "! Low", "!! Medium", "!!! High", "!!!! Urgent"];
+    const render = () => {
+      const p = Q.parseReminder(inp.value, todayISO());
+      form._p = p;
+      if (!manual.date) dateEl.value = p.date;
+      if (timeEl && !manual.time) timeEl.value = p.time;
+      if (!manual.prio) prioEl.value = String(p.priority);
+      const has = Boolean(inp.value.trim());
+      opts.style.display = has ? "flex" : "none";
+      prev.style.display = has ? "block" : "none";
+      form.querySelectorAll("[data-m-qa-date]").forEach((b) => b.classList.toggle("active", b.dataset.mQaDate === dateEl.value));
+      const bits = [p.title || "(untitled)"];
+      if (dateEl.value) bits.push("📅 " + dateEl.value + (timeEl && timeEl.value ? " " + timeEl.value : ""));
+      if (Number(prioEl.value)) bits.push(PR[Number(prioEl.value)]);
+      if (isAdv()) p.tags.forEach((t) => bits.push("#" + t));
+      prev.textContent = "Will save: " + bits.join(" · ");
+    };
+    const values = () => {
+      const p = form._p || Q.parseReminder(inp.value, todayISO());
+      return { title: p.title, due_date: dateEl.value, due_time: timeEl ? timeEl.value : "", priority: Number(prioEl.value) || 0, tags: p.tags.join(", ") };
+    };
+    inp.addEventListener("input", render);
+    dateEl.addEventListener("change", () => { manual.date = true; render(); });
+    if (timeEl) timeEl.addEventListener("change", () => { manual.time = true; render(); });
+    prioEl.addEventListener("change", () => { manual.prio = true; render(); });
+    form.querySelectorAll("[data-m-qa-date]").forEach((b) => {
+      b.onclick = () => { manual.date = true; dateEl.value = dateEl.value === b.dataset.mQaDate ? "" : b.dataset.mQaDate; render(); };
+    });
+    document.getElementById("m-rem-qa-more").onclick = () => {
+      const v = values();
+      openReminderSheet(null, inp.value.trim() ? v : { due_date: "" });
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const v = values();
+      if (!v.title) return;
+      const arr = ensureTable("reminders");
+      const now = new Date().toISOString();
+      arr.push({
+        id: nextId(arr), title: v.title, due_date: v.due_date, due_time: v.due_time, priority: v.priority, notes: "", list_id: null, repeat_rule: "", is_flagged: 0,
+        is_completed: 0, completed_at: "", subtasks_json: "[]", tags: v.tags, url: "", location: "", is_demo: 0, alert_offset: "", created_at: now, updated_at: now,
+      });
+      await commitLocalEdit("Reminder added ✓");
+    };
+    render();
+  }
+
+  const M_ASG_CLOSED = ["done", "completed", "submitted", "graded"];
+  /** School assignments shown inside Reminders (same feed switch as desktop: Settings > Integrations). Read-only except ✓. */
+  function mobileOpenAssignments() {
+    if (!intOn("reminders", "school")) return [];
+    return tbl("assignments").filter((a) => a.due_date && !M_ASG_CLOSED.includes(String(a.status || "todo").toLowerCase()));
+  }
+
+  function renderMobileRemindersCard(rems, assigns = []) {
     const td = todayISO();
     const lists = tbl("reminder_lists").slice().sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0) || Number(a.id) - Number(b.id));
     const listById = new Map(lists.map((l) => [String(l.id), l]));
@@ -13210,17 +13301,19 @@
     const showChips = state.mode !== "basic";
     let filt = state.remFilter || "all";
     if (filt.startsWith("list:") && !listById.has(filt.slice(5))) filt = "all";
+    const asgRows = assigns.map((a) => ({ ...a, _asg: true, is_flagged: 0 }));
+    const pool = [...rems, ...asgRows];
     const cnt = {
-      all: rems.length,
-      today: rems.filter((r) => r.due_date && r.due_date <= td).length,
-      upcoming: rems.filter((r) => r.due_date && r.due_date > td).length,
+      all: pool.length,
+      today: pool.filter((r) => r.due_date && r.due_date <= td).length,
+      upcoming: pool.filter((r) => r.due_date && r.due_date > td).length,
       flagged: rems.filter((r) => Number(r.is_flagged)).length,
     };
-    const shown = rems.filter((r) => {
+    const shown = pool.filter((r) => {
       if (filt === "today") return r.due_date && r.due_date <= td;
       if (filt === "upcoming") return r.due_date && r.due_date > td;
       if (filt === "flagged") return Number(r.is_flagged);
-      if (filt.startsWith("list:")) return String(r.list_id) === filt.slice(5);
+      if (filt.startsWith("list:")) return !r._asg && String(r.list_id) === filt.slice(5);
       return true;
     }).sort((a, b) => (a.due_date ? 0 : 1) - (b.due_date ? 0 : 1) || String(a.due_date || "").localeCompare(String(b.due_date || "")) || (Number(b.priority) || 0) - (Number(a.priority) || 0));
     const chips = [["all", "All", cnt.all], ["today", "Today", cnt.today], ["upcoming", "Upcoming", cnt.upcoming]];
@@ -13231,6 +13324,16 @@
       const od = r.due_date && r.due_date < td;
       const dueTxt = r.due_date ? (r.due_date === td ? "Today" : od ? `Overdue • ${r.due_date}` : r.due_date) : "No date";
       const lst = listById.get(String(r.list_id));
+      if (r._asg) {
+        return `
+        <div class="m-row">
+          <div class="m-row-main" data-m-tab="school" data-m-school-sub="assignments" style="cursor:pointer" title="Open in School">
+            <div class="m-row-title">📚 ${esc(r.title)}</div>
+            <div class="m-row-sub"><span class="${od ? "m-neg" : r.due_date === td ? "m-pos" : ""}">${esc(dueTxt)}</span>${r.due_time ? ` • ${esc(r.due_time)}` : ""} • <span class="m-pill neutral" style="font-size:10px">School${r.course_label || r.course ? " · " + esc(r.course_label || r.course) : ""}</span></div>
+          </div>
+          <input type="checkbox" class="m-row-check" data-m-asg-done="${esc(r.id)}" aria-label="Mark ${esc(r.title)} done in School" />
+        </div>`;
+      }
       return `
         <div class="m-row">
           <div class="m-row-main" data-m-rem-edit="${esc(r.id)}" style="cursor:pointer">
@@ -13240,11 +13343,23 @@
           <input type="checkbox" class="m-row-check" data-m-rem="${esc(r.id)}" aria-label="Complete ${esc(r.title)}" />
         </div>`;
     };
-    const emptyMsg = rems.length ? "Nothing here. Try another filter." : "No open reminders! 🎉";
+    const emptyMsg = pool.length ? "Nothing here. Try another filter." : "No open reminders! 🎉";
+    const dateChips = (window.LL_QUICKADD ? window.LL_QUICKADD.relDates(td) : []).slice(0, 3);
     return `
       <div class="m-card">
-        <div class="m-card-title"><span>☑ Reminders (${rems.length})</span><button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px;font-size:11.5px" id="btn-quick-rem">+ Add</button></div>
-        ${showChips && rems.length ? `<div class="m-chip-row" style="display:flex;gap:6px;overflow-x:auto;padding-bottom:6px">${[...chips, ...listChips].map(([k, lbl, n]) => `<button type="button" class="m-chip ${filt === k ? "active" : ""}" data-m-rem-filter="${esc(k)}">${esc(lbl)} ${n}</button>`).join("")}</div>` : ""}
+        <div class="m-card-title"><span>☑ Reminders (${pool.length})</span></div>
+        <form id="m-rem-qa" autocomplete="off" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px">
+          <div style="display:flex;gap:6px"><input class="m-input" id="m-rem-qa-input" name="quick" placeholder="Add a reminder… e.g. Call dentist fri 3pm !high" aria-label="New reminder" style="flex:1;min-width:0" /><button type="submit" class="m-btn primary sm" style="min-height:36px">＋ Add</button></div>
+          <div id="m-rem-qa-opts" style="display:none;gap:6px;overflow-x:auto;scrollbar-width:none;align-items:center">
+            ${dateChips.map((c) => `<button type="button" class="m-chip" style="flex:0 0 auto" data-m-qa-date="${esc(c.date)}">${esc(c.label)}</button>`).join("")}
+            <input type="date" class="m-input" id="m-rem-qa-date" aria-label="Due date" style="flex:0 0 auto;width:150px;min-height:32px;padding:2px 6px" />
+            ${state.mode !== "basic" ? `<input type="time" class="m-input" id="m-rem-qa-time" aria-label="Due time" style="flex:0 0 auto;width:120px;min-height:32px;padding:2px 6px" />` : ""}
+            <select class="m-select" id="m-rem-qa-prio" aria-label="Priority" style="flex:0 0 auto;width:120px;min-height:32px"><option value="0">Priority</option><option value="1">! Low</option><option value="2">!! Med</option><option value="3">!!! High</option><option value="4">!!!! Urgent</option></select>
+          </div>
+          <div id="m-rem-qa-preview" class="m-muted" style="font-size:11.5px;display:none"></div>
+          <div><button type="button" class="m-chip" id="m-rem-qa-more" title="Open the full form: repeat, alert me, notes">⚙ More options (repeat, alerts, notes…)</button></div>
+        </form>
+        ${showChips && pool.length ? `<div class="m-chip-row" style="display:flex;gap:6px;overflow-x:auto;padding-bottom:6px">${[...chips, ...listChips].map(([k, lbl, n]) => `<button type="button" class="m-chip ${filt === k ? "active" : ""}" data-m-rem-filter="${esc(k)}">${esc(lbl)} ${n}</button>`).join("")}</div>` : ""}
         ${shown.length ? shown.map(row).join("") : `<div class="m-muted" style="font-size:13px">${emptyMsg}</div>`}
       </div>`;
   }
@@ -13263,7 +13378,7 @@
     const td = todayISO();
     const overdue = rems.filter((r) => r.due_date && r.due_date < td).length;
     const highP = rems.filter((r) => Number(r.priority) >= 3 || String(r.priority || "").toLowerCase() === "high").length;
-    const assigns = !intOn("reminders", "school") ? [] : tbl("assignments").filter((a) => !["done", "completed"].includes(String(a.status || "todo")));
+    const assigns = mobileOpenAssignments();
     return `
       ${isAdv() && allRems.length ? `
         <div class="m-hstrip">
@@ -13273,8 +13388,7 @@
           ${isAnalyst() ? `<div class="m-hstat"><div class="m-hstat-lbl">Done Rate</div><div class="m-hstat-val m-pos">${Math.round((doneCnt / allRems.length) * 100)}%</div></div>` : ""}
         </div>
       ` : ""}
-      ${renderMobileRemindersCard(rems)}
-      ${assigns.length && !isSimple() ? `<div class="m-card"><div class="m-card-title"><span>📝 Assignments</span><span class="m-pill amber">${assigns.length}</span></div>${assigns.map((a) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(a.title)}</div><div class="m-row-sub">${esc(a.course_label || "School")} • Due ${esc(a.due_date || "TBD")}</div></div><span class="m-pill neutral">${esc(a.priority || "med")}</span></div>`).join("")}</div>` : ""}
+      ${renderMobileRemindersCard(rems, assigns)}
     `;
   }
 
@@ -31197,6 +31311,8 @@
       }
       const remCb = t.closest ? t.closest("[data-m-rem]") : null;
       if (remCb) { toggleReminder(remCb.dataset.mRem, remCb.checked); return; }
+      const asgCb = t.closest ? t.closest("[data-m-asg-done]") : null;
+      if (asgCb) { markMobileAssignmentDone(asgCb.dataset.mAsgDone); return; }
       const rtCb = t.closest ? t.closest("[data-m-rt]") : null;
       if (rtCb) { toggleRoutineComplete(rtCb.dataset.mRt, rtCb.checked); return; }
       const rtStepCb = t.closest ? t.closest("[data-m-rt-step]") : null;
@@ -31975,6 +32091,7 @@
     const addTxBtn = document.getElementById("btn-money-add-tx");
     if (addTxBtn) addTxBtn.onclick = openTxSheet;
     document.querySelectorAll("#btn-quick-rem").forEach((b) => { b.onclick = () => openReminderSheet(); });
+    bindMobileRemQuickAdd();
     const rtNew = document.getElementById("btn-rt-new");
     if (rtNew) rtNew.onclick = openRoutineSheet;
     const wAdd = document.getElementById("btn-w-add");
@@ -32938,7 +33055,7 @@
     } catch {}
   }
 
-  // ---- v11.3.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.4.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

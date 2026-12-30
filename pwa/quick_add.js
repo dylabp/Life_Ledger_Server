@@ -64,5 +64,47 @@
     if (title) title = title.charAt(0).toUpperCase() + title.slice(1);
     return { ok: Boolean(title && date), title, date, time };
   }
-  root.LL_QUICKADD = { parse };
+
+  // ---- reminders: "Call dentist fri 3pm !high #health" -> { title, date, time, priority, tags[] } ----
+  const PRIO = [[/(^|\s)!(urgent|p1)(?=\s|$)/i, 4], [/(^|\s)!(high|p2)(?=\s|$)/i, 3], [/(^|\s)!(med|medium|p3)(?=\s|$)/i, 2], [/(^|\s)!(low|p4)(?=\s|$)/i, 1]];
+  function parseReminder(input, todayIso) {
+    let t = String(input || "").trim();
+    let priority = 0;
+    const tags = [];
+    t = t.replace(/(^|\s)#([a-zA-Z0-9_-]+)/g, (_, sp, tag) => { const k = tag.toLowerCase(); if (!tags.includes(k)) tags.push(k); return sp; });
+    for (const [re, v] of PRIO) { if (re.test(t)) { priority = Math.max(priority, v); t = t.replace(re, "$1"); } }
+    const r = parse(t, todayIso);
+    return { title: r.title || t.replace(/\s+/g, " ").trim(), date: r.date || "", time: r.time || "", priority, tags };
+  }
+  // Choices for a date menu: [{ id, label, date }]
+  function relDates(todayIso) {
+    const today = todayIso || iso(new Date());
+    const dow = fromIso(today).getDay();
+    const toSat = (6 - dow + 7) % 7 || 7;
+    const toMon = (1 - dow + 7) % 7 || 7;
+    return [
+      { id: "today", label: "Today", date: today },
+      { id: "tomorrow", label: "Tomorrow", date: addDays(today, 1) },
+      { id: "weekend", label: "This weekend", date: dow === 6 || dow === 0 ? today : addDays(today, toSat) },
+      { id: "nextweek", label: "Next week", date: addDays(today, toMon) },
+    ];
+  }
+  // Per-reminder alert. offset: "" (normal behaviour) | none | at | 15m | 1h | 1d.
+  // Returns { date: "YYYY-MM-DD", time: "HH:MM" } (local), or null when the normal behaviour / no alert applies.
+  // A reminder without a time alerts at 09:00 (the "1d" choice: 09:00 the day before).
+  function alertAt(dueDate, dueTime, offset) {
+    const off = String(offset || "");
+    if (!dueDate || !off || off === "none") return null;
+    const d = String(dueDate).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+    const tm = /^\d{1,2}:\d{2}/.test(String(dueTime || "")) ? String(dueTime).slice(0, 5).padStart(5, "0") : "09:00";
+    const base = new Date(d + "T" + tm + ":00");
+    if (isNaN(base)) return null;
+    if (off === "15m") base.setMinutes(base.getMinutes() - 15);
+    else if (off === "1h") base.setHours(base.getHours() - 1);
+    else if (off === "1d") base.setDate(base.getDate() - 1);
+    else if (off !== "at") return null;
+    return { date: iso(base), time: String(base.getHours()).padStart(2, "0") + ":" + String(base.getMinutes()).padStart(2, "0") };
+  }
+  root.LL_QUICKADD = { parse, parseReminder, relDates, alertAt };
 })(typeof window !== "undefined" ? window : globalThis);
