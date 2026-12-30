@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.5.0";
+  const PWA_VERSION = "13.5.1";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -20826,6 +20826,7 @@
       { id: "presets", attr: 'data-more-sub="presets"', ico: "🧩", title: "Module Presets & Detail Mode", sub: `${curPreset.label} • Presets, workouts split & Simple/Basic/Advanced/Analyst`, kws: "preset module presets focus finance disc golf running health workout everyday essentials all-around fitness mode student simple basic advanced analyst data depth detail depth" },
       { id: "dis_tabs", attr: 'id="btn-more-dis-tabs"', ico: "🚫", title: "Show / Hide Entire Tabs", sub: "Enable or hide any tab or subtab (Money, Disc Golf, Running, School, etc.)", kws: "show hide disable enable remove tabs subtabs navigation bottom bar sidebar menu customize" },
       { id: "integrations", attr: 'data-more-sub="integrations"', ico: "🔌", title: "Integrations", sub: "Choose what shows on Calendar, Reminders & My Day (bills, paydays, school, workouts…)", kws: "integrations integration calendar show hide events bills paydays transactions reminders my day sources feeds toggle what shows where connect link modules cross" },
+      { id: "global_search", attr: 'data-more-sub="search"', ico: "🔍", title: "Global Search", sub: "Choose which apps and categories search covers, plus tabs", kws: "global search categories tabs what is searched include finished filter" },
       { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people supplements hydration water bottle" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
       { id: "privacy", attr: 'data-more-sub="privacy"', ico: "🕵️", title: "Privacy Center (My Privacy Settings)", sub: "Own account visibility, mask, push pings, mail cache & telemetry", kws: "privacy private visibility public profile community social my privacy settings own account blur mask hide balances lockdown cycle discreet push locked screen unencrypted broadcast mail remote images tracking pixels local cache bug telemetry zero knowledge e2ee data controls" },
@@ -20851,6 +20852,40 @@
     ];
     window.__llSettingsSearchItems = MOBILE_SETTINGS_SEARCH_ITEMS;
 
+    if (sub === "search") {
+      const MS = window.MobileSearch;
+      if (!MS) return `${backToSettings}<div class="m-card"><div class="m-row-sub">Search settings unavailable.</div></div>`;
+      const gsCfg = MS.cfg(tbl("settings"));
+      const advGs = state.mode === "advanced" || state.mode === "analyst";
+      const gsCats = MS.categories(mobileSearchCtx());
+      const gsGroups = [];
+      gsCats.forEach((c) => { let g = gsGroups.find((x) => x.label === c.group_label); if (!g) { g = { label: c.group_label, rows: [] }; gsGroups.push(g); } g.rows.push(c); });
+      const gsOpt = (k, label) => `<label class="m-menu-row" style="cursor:pointer"><span class="m-menu-main"><div class="m-menu-title">${esc(label)}</div></span><input type="checkbox" data-m-gs-opt="${k}" ${gsCfg[k] ? "checked" : ""} /></label>`;
+      return `${backToSettings}
+        <div class="m-card" style="padding:12px 14px">
+          <div class="m-card-title"><span>🔍 Global Search</span><span class="m-pill green">Syncs</span></div>
+          <div class="m-muted" style="font-size:12px">Pick which apps and categories search looks through. Results are grouped into tabs. Turning one off only hides it from search &mdash; nothing is deleted. These choices sync with your desktop.</div>
+          <div class="m-chip-row" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+            <button type="button" class="m-chip" data-m-gs-preset="all">All on</button>
+            <button type="button" class="m-chip" data-m-gs-preset="used">Only apps I use</button>
+            <button type="button" class="m-chip" data-m-gs-preset="reset">&#8634; Defaults</button>
+          </div>
+        </div>
+        ${gsGroups.map((g) => `
+          <div class="m-an-subhdr" style="margin:10px 4px 4px">${esc(g.label)}</div>
+          <div class="m-menu-group">${g.rows.map((c) => `
+            <label class="m-menu-row" style="cursor:pointer${c.app_off ? ";opacity:.55" : ""}">
+              <span class="m-menu-ico">${esc(c.icon)}</span>
+              <span class="m-menu-main"><div class="m-menu-title">${esc(c.label)}</div>${c.app_off ? `<div class="m-menu-sub">App is off</div>` : ""}</span>
+              <input type="checkbox" data-m-gs-cat="${esc(c.key)}" ${c.on ? "checked" : ""} aria-label="Search ${esc(c.label)}" />
+            </label>`).join("")}</div>`).join("")}
+        <div class="m-an-subhdr" style="margin:10px 4px 4px">Options</div>
+        <div class="m-menu-group">
+          ${gsOpt("tabs", "Show category tabs")}
+          ${gsOpt("include_done", "Include finished items (ranked lower)")}
+          ${advGs ? gsOpt("remember_tab", "Remember the last tab") + gsOpt("scope_prefix", "Allow prefixes like discs: or tx:") : ""}
+        </div>`;
+    }
     if (sub === "integrations") {
       const cat = window.LL_INTEGRATIONS || { destinations: [], sources: [], presets: [] };
       const mobDests = (cat.destinations || []).filter((d) => d.id !== "notifications");
@@ -21056,6 +21091,11 @@
           <button type="button" class="m-menu-row" data-more-sub="adv_prefs">
             <span class="m-menu-ico">🎛</span>
             <span class="m-menu-main"><div class="m-menu-title">App Behavior &amp; Preferences</div><div class="m-menu-sub">Startup tab, currency, privacy mask, sync behavior &amp; reset</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="search">
+            <span class="m-menu-ico">🔍</span>
+            <span class="m-menu-main"><div class="m-menu-title">Global Search</div><div class="m-menu-sub">Choose which apps and categories search covers</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="features">
@@ -29631,6 +29671,21 @@
       }
       const calViewBtn = target.closest("[data-cal-view]");
       if (calViewBtn) { state.calView = calViewBtn.dataset.calView; render(); return; }
+      const gsEl = target.closest("[data-m-gs-cat], [data-m-gs-opt], [data-m-gs-preset]");
+      if (gsEl && window.MobileSearch) {
+        const MS = window.MobileSearch;
+        const c = MS.cfg(tbl("settings"));
+        if (gsEl.dataset.mGsCat) c.cats[gsEl.dataset.mGsCat] = gsEl.checked;
+        else if (gsEl.dataset.mGsOpt) c[gsEl.dataset.mGsOpt] = gsEl.checked;
+        else {
+          const all = MS.categories(mobileSearchCtx());
+          if (gsEl.dataset.mGsPreset === "all") { c.cats = {}; all.forEach((k) => { c.cats[k.key] = true; }); }
+          else if (gsEl.dataset.mGsPreset === "used") { c.cats = {}; all.forEach((k) => { c.cats[k.key] = !k.app_off; }); }
+          else { Object.assign(c, MS.defaults, { cats: {} }); }
+        }
+        setIntegrationFlags({ global_search_json: JSON.stringify(c) }, "Search settings saved ✓").then(() => render());
+        return;
+      }
       const intTogEl = target.closest("[data-m-int-toggle]");
       if (intTogEl) { setIntegrationFlags({ [intTogEl.dataset.mIntToggle]: intTogEl.checked ? "true" : "false" }, intTogEl.checked ? "Shown ✓" : "Hidden (data kept)"); return; }
       const intPreEl = target.closest("[data-m-int-preset]");
@@ -30096,70 +30151,64 @@
       }
       if (target.closest("#btn-today-notif-dismiss")) { savePref("notif_prompt_dismissed", "1"); render(); return; }
       if (target.closest("#btn-today-notif-ics")) { exportCheckinIcsAlarms(); return; }
+  /** Context the shared Global Search needs from the phone app (tables, gates, pages, settings entries). */
+  function mobileSearchCtx() {
+    return {
+      tbl,
+      esc,
+      money: (v) => money(v),
+      settingsRows: () => tbl("settings"),
+      tabOn: (t) => (t === "plans" ? plansSegOn() : !isTabDisabled(t)),
+      prefOn: (k) => readPref(k, "0") === "1",
+      pages: () => ALL_MOBILE_TABS
+        .filter(([k]) => !["more", "divisions", "plans"].includes(k) && !isTabDisabled(k))
+        .map(([k, ico, label]) => ({ ico, title: label, sub: `Open ${label}`, nav: k === "bills" ? { tab: "money", moneySeg: "bills" } : { tab: k } })),
+      settingsItems: () => (window.__llSettingsSearchItems || []).map((x) => {
+        const m = /data-more-sub="([a-z_]+)"/.exec(x.attr || "");
+        return { ico: x.ico || "⚙", title: x.title, sub: x.sub || "", kws: x.kws || "", nav: { tab: "more", moreSub: m ? m[1] : "settings" } };
+      }),
+    };
+  }
+  function openMobileSearchHit(h) {
+    if (!h) return;
+    const nav = h.nav || {};
+    closeSheet();
+    const go = () => {
+      if (nav.schoolSub) openSchoolSub(nav.schoolSub);
+      if (nav.vehSeg) openVehSeg(nav.vehSeg);
+      if (nav.moneySeg) state.moneySeg = nav.moneySeg;
+      if (nav.investSeg) state.investSeg = nav.investSeg;
+      if (nav.wellSeg) { state.wellSeg = nav.wellSeg; try { savePref("well_seg", state.wellSeg); } catch {} }
+      state.prevTab = state.tab;
+      state.tab = nav.tab || "today";
+      state.moreSub = nav.moreSub || "";
+      state.mDrawerOpen = false;
+      render();
+      window.scrollTo(0, 0);
+      if (h.cat === "rounds" && h.raw) setTimeout(() => openDiscRoundSheet(h.raw), 80);
+      else if (h.cat === "notes" && h.raw) setTimeout(() => openNoteSheet(h.raw), 80);
+    };
+    if (sub_needs_bio(nav.tab)) requireBioScope("money", "Money & Bills", go); else go();
+  }
   function openMobileGlobalSearchSheet() {
     openSheet(`
       <h3 style="margin:0 0 8px">🔍 Search Everything</h3>
       <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px">
-        <input class="m-input" type="search" inputmode="search" enterkeyhint="search" id="m-glob-search-inp" placeholder="Rounds, courses, discs, transactions, bills, meds, notes, settings…" style="flex:1;min-width:0;min-height:42px" autocomplete="off" />
+        <input class="m-input" type="search" inputmode="search" enterkeyhint="search" id="m-glob-search-inp" placeholder="Money, tasks, notes, discs, classes, settings…" style="flex:1;min-width:0" autocomplete="off" />
       </div>
-      <div id="m-glob-search-results" style="max-height:55dvh;overflow-y:auto;display:flex;flex-direction:column;gap:5px">
-        <div class="m-muted" style="font-size:12px;text-align:center;padding:14px">Type to search across your entire LifeLedger.</div>
-      </div>
+      <div id="m-glob-search-chips"></div>
+      <div id="m-glob-search-results" style="max-height:52dvh;overflow-y:auto;display:flex;flex-direction:column;gap:5px"></div>
     `, { skipAutoMode: true });
     const inp = document.getElementById("m-glob-search-inp");
+    const chips = document.getElementById("m-glob-search-chips");
     const out = document.getElementById("m-glob-search-results");
-    if (!inp || !out) return;
+    if (!inp || !out || !window.MobileSearch) return;
     setTimeout(() => { try { inp.focus(); } catch {} }, 60);
-    const runSearch = () => {
-      const q = String(inp.value || "").trim().toLowerCase();
-      if (!q) { out.innerHTML = `<div class="m-muted" style="font-size:12px;text-align:center;padding:14px">Type to search across your entire LifeLedger.</div>`; return; }
-      const hits = [];
-      const addHit = (ico, title, sub, tab, moreSub = "", roundId = null) => {
-        if (hits.length >= 40) return;
-        const hay = `${title} ${sub}`.toLowerCase();
-        if (q.split(/\s+/).every((tok) => hay.includes(tok))) hits.push({ ico, title, sub, tab, moreSub, roundId });
-      };
-      tbl("transactions").forEach((r) => addHit("💳", r.merchant || r.description || "Transaction", `${r.date || ""} • ${money(r.amount || 0)} • ${r.category || ""}`, "money"));
-      tbl("accounts").forEach((r) => addHit("🏦", r.name || "Account", `${r.type || ""} • ${money(r.balance || 0)}`, "money"));
-      tbl("bills").forEach((r) => addHit("📅", r.name || "Bill", `${money(r.amount || 0)} • Due ${r.due_day || ""}`, "bills"));
-      tbl("reminders").forEach((r) => addHit("✓", r.title || "Reminder", `${r.due_date || ""} • ${r.category || ""}`, "tasks"));
-      tbl("disc_golf_rounds").forEach((r) => addHit("🥏", r.course_name || "Round", `${r.date || ""} • ${r.layout || ""} • ${r.holes_count || 18}H`, "dg_rounds", "", r.id));
-      tbl("disc_golf_courses").forEach((r) => addHit("📍", r.name || "Course", `${r.layout || ""} • ${r.holes_count || 18}H • ${r.location || ""}`, "dg_courses"));
-      tbl("disc_golf_discs").forEach((r) => addHit("🛸", r.name || "Disc", `${r.brand || ""} ${r.plastic || ""} ${r.disc_type || ""}`, "dg_bag"));
-      tbl("runs").forEach((r) => addHit("🏃", r.title || r.location || "Run", `${r.date || ""} • ${r.distance_mi || r.distance || 0} mi`, "run_log"));
-      tbl("wellness_workouts").forEach((r) => addHit("💪", r.title || r.type || r.name || "Workout", `${r.date || ""} • ${r.duration_mins || r.duration_min || 0} min`, "workouts"));
-      tbl("medications").forEach((r) => addHit("💊", r.name || "Medication", r.dosage || r.frequency || "", "meds"));
-      tbl("notes").forEach((r) => addHit("📝", r.title || "Note", String(r.content || "").slice(0, 60), "data"));
-      (window.__llSettingsSearchItems || []).forEach((s) => addHit(s.ico || "⚙", s.title, s.sub || "", "more", "settings"));
-
-      if (!hits.length) {
-        out.innerHTML = `<div class="m-muted" style="font-size:12px;text-align:center;padding:14px">No matches for "${esc(inp.value.trim())}".</div>`;
-        return;
-      }
-      out.innerHTML = hits.map((h, i) => `
-        <button type="button" class="m-menu-row" data-gs-idx="${i}" style="border:1px solid var(--border-subtle);border-radius:10px;padding:8px 10px">
-          <span class="m-menu-ico">${h.ico}</span>
-          <span class="m-menu-main"><div class="m-menu-title">${esc(h.title)}</div><div class="m-menu-sub">${esc(h.sub)}</div></span>
-          <span class="m-menu-chev">›</span>
-        </button>`).join("");
-      out.querySelectorAll("[data-gs-idx]").forEach((b) => {
-        b.onclick = () => {
-          const h = hits[Number(b.dataset.gsIdx)];
-          closeSheet();
-          if (h.roundId != null) {
-            const rd = tbl("disc_golf_rounds").find((x) => String(x.id) === String(h.roundId));
-            state.tab = "dg_rounds"; state.moreSub = ""; render();
-            if (rd) setTimeout(() => openDiscRoundSheet(rd), 80);
-            return;
-          }
-          state.tab = h.tab || "today";
-          state.moreSub = h.moreSub || "";
-          render();
-          window.scrollTo(0, 0);
-        };
-      });
-    };
-    inp.oninput = runSearch;
+    window.MobileSearch.mount({
+      input: inp, chipsEl: chips, outEl: out, ctx: mobileSearchCtx(), esc,
+      onOpen: openMobileSearchHit,
+      onGear: () => { closeSheet(); state.prevTab = state.tab; state.tab = "more"; state.moreSub = "search"; render(); window.scrollTo(0, 0); },
+    });
   }
 
       if (target.closest("#btn-hdr-search")) { openMobileGlobalSearchSheet(); return; }
@@ -33055,7 +33104,7 @@
     } catch {}
   }
 
-  // ---- v11.5.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.5.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

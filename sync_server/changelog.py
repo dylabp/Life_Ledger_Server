@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.5.1",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.5.1 — Global Search on the phone: ranked results, category tabs and search settings + Mobile PWA v13.5.1",
+        "highlights": [
+            "Bundles Mobile PWA v13.5.1.",
+            "Phone search now uses the same ranking and category tabs as the desktop (All, Transactions, Discs, Assignments, Vehicles, Notes and more)",
+            "Searches many more things on the phone: bills, goals, plans, workouts, meds, shopping, files, vehicles and service records, classes, work",
+            "New More > Settings > Global Search page to choose which apps and categories are searched; syncs with the desktop card",
+            "Search skips tabs you have hidden and opens the right sub-tab (Homework, Maintenance, Bills...)",
+        ],
+    },
+    {
         "version": "11.5.0",
         "date": "2026-12-30",
         "channel": "release",
