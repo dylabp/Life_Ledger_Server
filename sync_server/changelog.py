@@ -4,6 +4,21 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "10.23.0",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v10.23.0 — Sub-features live inside their app: arrow-only sidebar and opt-in shortcuts + Mobile PWA v12.23.0",
+        "highlights": [
+            "Bundles Mobile PWA v12.23.0.",
+            "One module catalog (static/module_catalog.js) lists every app and its sub-tabs; the sidebar drawers, top-bar menu, Health tab bar and shortcuts all read it",
+            "Sidebar arrows never auto-open: clicking an app opens the app, only the arrow shows its sub-tabs",
+            "New 'Sub-tabs in the Sidebar' setting (Clean / Balanced / Detailed plus per-app override); Health and School are one plain entry by default",
+            "Health is one app with a tab bar: Meds, Cycle and Diet are tabs, and keep Health highlighted",
+            "Meds, Cycle, Diet and Homework are no longer Home tiles by default; pick any sub-feature (Meds, Sleep, Rounds...) as an optional Home or sidebar shortcut",
+            "Mobile: same opt-in shortcuts on the Hub and Home Grid (Meds tile only when pinned)",
+        ],
+    },
+    {
         "version": "10.22.1",
         "date": "2026-12-29",
         "channel": "release",

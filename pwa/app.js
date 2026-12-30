@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "12.22.1";
+  const PWA_VERSION = "12.23.0";
   const LOCAL_SCHEMA_VERSION = 36;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -18270,6 +18270,60 @@
 
   /* ---------------- Divisions Home Preset (like Desktop Simple Home) ---------------- */
 
+  // ---- Sub-feature shortcuts on the Home grid (Meds, Sleep, Rounds, Homework...). Off by default; the feature stays inside its app. ----
+  function mobileShortcutAvailable(f) {
+    const m = f && f.sub && f.sub.mobile;
+    if (!m || isTabDisabled(m.tab)) return false;
+    if (m.tab === "workouts" && (getFitnessMode() === "running_only" || state.focus === "no_workout")) return false;
+    const w = /data-m-well-sub="([a-z]+)"/.exec(m.attrs || "");
+    if (w && !availableWellSegs().some(([k]) => k === w[1])) return false;
+    return true;
+  }
+  /** Pinned shortcut ids. Never chosen yet: keep Meds / Cycle / Diet for anyone who had already placed them on a customised Home. */
+  function getHomeShortcutIds() {
+    let raw = null;
+    try { raw = localStorage.getItem("ll_m_home_sub_shortcuts"); } catch {}
+    if (raw != null) { const a = readJsonPref("home_sub_shortcuts", []); return Array.isArray(a) ? a.filter((x) => typeof x === "string") : []; }
+    const c = readJsonPref("home_hub_custom", {}) || {};
+    const placed = new Set([].concat(c.order || [], c.other_keys || [], ...((c.groups || []).map((g) => (g && g.keys) || []))).map(String));
+    const legacy = { meds: "health.meds", "more:cycle_tracker": "health.cycle", "more:diet_tracker": "health.diet" };
+    return Object.keys(legacy).filter((k) => placed.has(k)).map((k) => legacy[k]);
+  }
+  function getHomeShortcuts() {
+    const M = window.LL_MODULES;
+    const ids = getHomeShortcutIds();
+    if (!M || !Array.isArray(ids)) return [];
+    return ids.map((id) => M.findSub(id)).filter((f) => f && mobileShortcutAvailable(f)).map((f) => ({ id: M.subId(f.app, f.sub), ico: f.sub.icon, label: f.sub.label, app: f.app.label, tab: f.sub.mobile.tab, attrs: f.sub.mobile.attrs || "" }));
+  }
+  function openHomeShortcutsSheet() {
+    const M = window.LL_MODULES;
+    if (!M) return;
+    const picked = new Set(getHomeShortcutIds());
+    const apps = M.MODULES.map((app) => {
+      const subs = app.subs.map((sub) => ({ app, sub })).filter((f) => f.sub.mobile && !(f.sub.mobile.tab === (app.mobile && app.mobile.tab) && !f.sub.mobile.attrs));
+      if (!subs.length) return "";
+      return `<div class="m-an-subhdr">${esc(app.icon)} ${esc(app.label)}</div>
+        ${subs.map((f) => {
+          const id = M.subId(f.app, f.sub);
+          const ok = mobileShortcutAvailable(f);
+          return `<label class="m-toggle-row"><input type="checkbox" class="m-row-check" data-sc-pick="${esc(id)}" ${picked.has(id) ? "checked" : ""} /><span>${esc(f.sub.icon)} ${esc(f.sub.label)}${ok ? "" : ` <span class="m-muted" style="font-size:11px">(turned off)</span>`}</span></label>`;
+        }).join("")}`;
+    }).join("");
+    openSheet(`
+      <h3>📌 Home shortcuts</h3>
+      <div class="m-muted" style="font-size:12px">Everything stays inside its main app. Tick a box to also get a one-tap shortcut at the top of Home. Off by default; unticking never deletes data.</div>
+      ${apps}
+      <div class="m-btn-row"><button type="button" class="m-btn" id="btn-sc-clear">Clear all</button><button type="button" class="m-btn primary" id="btn-sc-save">Save</button></div>
+    `);
+    document.getElementById("btn-sc-clear").onclick = () => { saveJsonPref("home_sub_shortcuts", []); toast("Shortcuts cleared."); closeSheet(); render(); };
+    document.getElementById("btn-sc-save").onclick = () => {
+      const ids = Array.from(document.querySelectorAll("[data-sc-pick]:checked")).map((el) => el.getAttribute("data-sc-pick"));
+      saveJsonPref("home_sub_shortcuts", ids);
+      toast(ids.length ? `${ids.length} shortcut${ids.length === 1 ? "" : "s"} on Home ✓` : "No shortcuts on Home.");
+      closeSheet(); render();
+    };
+  }
+
   function renderDivisionsTab() {
     const net = computeNetSummary();
     const runs = tbl("runs");
@@ -18322,6 +18376,7 @@
     }
 
     const dCfg = getPresetCfg("divisions");
+    const scList = getHomeShortcuts();
     return `
       <div class="m-card m-card-hero">
         <div class="m-card-title"><span>⊞ Life Areas</span></div>
@@ -18331,9 +18386,17 @@
             <button type="button" class="m-chip active" id="btn-div-ci">✓ Check-In</button>
             ${state.focus === "no_workout" ? "" : `<button type="button" class="m-chip" id="btn-div-dg">+ Round</button><button type="button" class="m-chip" id="btn-div-run">+ Run</button>`}
             <button type="button" class="m-chip" data-m-tab="shopping">🛒 Shop</button>
+            ${scList.length ? "" : `<button type="button" class="m-chip" id="btn-div-sc" title="Add a one-tap shortcut to Meds, Sleep, Rounds…">＋ Shortcut</button>`}
           </div>
         ` : ""}
       </div>
+      ${scList.length ? `
+        <div class="m-card">
+          <div class="m-card-title"><span>📌 Shortcuts</span><button type="button" class="m-pill neutral" style="border:none;cursor:pointer" id="btn-div-sc">Edit ›</button></div>
+          <div class="m-chip-bar" style="flex-wrap:wrap;overflow:visible">
+            ${scList.map((x) => `<button type="button" class="m-chip" data-m-tab="${esc(x.tab)}" ${x.attrs} title="${esc(x.label)} (in ${esc(x.app)})">${esc(x.ico)} ${esc(x.label)}</button>`).join("")}
+          </div>
+        </div>` : ""}
       <div class="m-div-grid">
         ${DIVISIONS.filter((d) => {
           if (state.focus === "no_workout" && (d.key === "Disc Golf" || d.key === "Running")) return false;
@@ -20063,6 +20126,7 @@
           <div class="m-row-sub">Active: <strong>${esc(navLabels)}</strong></div>
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" id="btn-more-nav-edit">Customize Bar Tabs</button>
+            <button type="button" class="m-btn sm" id="btn-more-home-sc">📌 Home Shortcuts</button>
             <button type="button" class="m-btn sm" id="btn-more-dis-tabs">Show / Hide Tabs (${getDisabledTabs().size} off)</button>
           </div>
         </div>` : ""}
@@ -23741,7 +23805,9 @@
   }
 
   function getAllHubTileDefs() {
-    const base = getHubQuickLinks().map(([k, ico, lbl, col]) => (k === "more"
+    const _pinned = new Set(getHomeShortcutIds());
+    // Sub-features live inside their app; they get their own Home tile only when pinned (📌 Home Shortcuts).
+    const base = getHubQuickLinks().filter(([k]) => k !== "meds" || _pinned.has("health.meds")).map(([k, ico, lbl, col]) => (k === "more"
       ? { key: k, kind: "more", target: "settings", icon: ico, label: lbl, color: col } // Settings tile opens Settings directly (More stays reachable via its own entry)
       : { key: k, kind: "tab", target: k, icon: ico, label: lbl, color: col }));
     const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
@@ -23751,10 +23817,15 @@
     const srvAdmOn = isServerAdmin();
     const angerOn = isDevAngerEnabled();
     const hunterOn = isDevHunterEnabled();
+    // Pinned sub-features that have no tile of their own (Sleep, DG Stats, Homework...)
+    getHomeShortcuts().forEach((x) => {
+      if (x.id === "health.meds" || x.id === "health.cycle" || x.id === "health.diet") return;
+      base.push({ key: "sub:" + x.id, kind: "sub", target: x.tab, attrs: x.attrs, icon: x.ico, label: x.label, color: "#64748b" });
+    });
     base.push({ key: "more:file_cabinet", kind: "more", target: "file_cabinet", icon: "🗄️", label: "Files", color: "#0f766e" });
     if (sdOn) base.push({ key: "more:smart_detectors", kind: "more", target: "smart_detectors", icon: "🛰️", label: "Detectors", color: "#f59e0b" });
-    if (cycOn) base.push({ key: "more:cycle_tracker", kind: "more", target: "cycle_tracker", icon: "🌸", label: "Cycle", color: "#ec4899" });
-    if (dietOn) base.push({ key: "more:diet_tracker", kind: "more", target: "diet_tracker", icon: "🥗", label: "Diet", color: "#10b981" });
+    if (cycOn && _pinned.has("health.cycle")) base.push({ key: "more:cycle_tracker", kind: "more", target: "cycle_tracker", icon: "🌸", label: "Cycle", color: "#ec4899" });
+    if (dietOn && _pinned.has("health.diet")) base.push({ key: "more:diet_tracker", kind: "more", target: "diet_tracker", icon: "🥗", label: "Diet", color: "#10b981" });
     if (wrOn) base.push({ key: "more:wrapped", kind: "more", target: "wrapped", icon: "✨", label: "Wrapped", color: "#a855f7" });
     if (srvAdmOn) base.push({ key: "more:server_admin", kind: "more", target: "server_admin", icon: "🛡️", label: "Admin", color: "#2563eb" });
     if (angerOn) base.push({ key: "egg:anger", kind: "anger", target: "1", icon: "🧘", label: "Calm", color: "#6366f1" });
@@ -24260,6 +24331,7 @@
     const showBannerNoteM = Boolean(showOv && ovCfg.pinned_note && !ovFields.includes("custom_note"));
     const renderTile = (d) => {
       const attr = d.kind === "tab" ? `data-m-tab="${esc(d.target)}"`
+        : d.kind === "sub" ? `data-m-tab="${esc(d.target)}" ${d.attrs || ""}`
         : d.kind === "more" ? `data-m-jump-more="${esc(d.target)}"`
         : d.kind === "anger" ? `data-more-open-anger="1"`
         : `data-more-open-hunter="1"`;
@@ -24304,6 +24376,7 @@
           <button type="button" class="m-btn sm" id="btn-m-hub-add-group">📁 + Group</button>
           <button type="button" class="m-btn sm" id="btn-m-hub-ov-cfg">⚙ Overview</button>
           <button type="button" class="m-btn sm" id="btn-m-hub-pers-all">🎨 Personalize</button>
+          <button type="button" class="m-btn sm" id="btn-m-hub-sc">＋ Shortcut</button>
           ${totalHubManageCount > 0 ? `<button type="button" class="m-btn sm" id="btn-m-hub-hidden">+ Hidden / Off (${totalHubManageCount})</button>` : ""}
           <button type="button" class="m-btn sm" id="btn-m-hub-reset">↺ Reset</button>
           <button type="button" class="m-btn primary sm" id="btn-m-hub-done">✓ Done</button>
@@ -24352,6 +24425,7 @@
       <div class="m-hub-foot">
         <div class="m-hub-foot-main">
           ${!editing ? `<button type="button" class="m-btn m-hub-foot-btn" id="btn-m-hub-edit">✎ Edit Home</button>` : ""}
+          ${!editing ? `<button type="button" class="m-btn m-hub-foot-btn" id="btn-m-hub-sc" title="One-tap shortcut to Meds, Sleep, Rounds…">＋ Shortcut</button>` : ""}
           ${!editing && totalHubManageCount > 0 ? `<button type="button" class="m-btn m-hub-foot-btn" id="btn-m-hub-hidden">＋ Sections <span class="m-pill neutral">${totalHubManageCount}</span></button>` : ""}
         </div>
         <div class="m-hub-foot-sub" role="group" aria-label="Customize">
@@ -24400,6 +24474,8 @@
     if (persAll) persAll.onclick = () => openMobilePersonalizeSheet(null);
     const hidBtn = document.getElementById("btn-m-hub-hidden");
     if (hidBtn) hidBtn.onclick = () => openMobileHiddenHubSheet();
+    const hubSc = document.getElementById("btn-m-hub-sc");
+    if (hubSc) hubSc.onclick = () => openHomeShortcutsSheet();
     const rstBtn = document.getElementById("btn-m-hub-reset");
     if (rstBtn) rstBtn.onclick = () => {
       if (!confirm("Reset Home icon order, hidden icons, folders, custom names, and colors?")) return;
@@ -28584,6 +28660,7 @@
         applyAppearancePrefs(); toast("Preferences reset ✓"); render(); return;
       }
       if (target.closest("#btn-more-nav-edit")) { openNavEditorSheet(); return; }
+      if (target.closest("#btn-more-home-sc")) { openHomeShortcutsSheet(); return; }
       if (target.closest("#btn-more-dis-tabs")) { openDisableTabsSheet(); return; }
       if (target.closest("#btn-m-ios-widget")) { openIosWidgetSheet(); return; }
       if (target.closest("#btn-more-people")) { openPeopleManagerSheet("disc_golf"); return; }
@@ -30848,6 +30925,8 @@
     document.querySelectorAll("[data-open-div]").forEach((b) => {
       b.onclick = () => { state.activeDivision = b.dataset.openDiv; render(); };
     });
+    const divSc = document.getElementById("btn-div-sc");
+    if (divSc) divSc.onclick = () => openHomeShortcutsSheet();
     const divBack = document.getElementById("btn-div-back");
     if (divBack) divBack.onclick = () => { state.activeDivision = ""; render(); };
     const divCi = document.getElementById("btn-div-ci");
@@ -31332,7 +31411,7 @@
     } catch {}
   }
 
-  // ---- v10.22.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v10.23.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
