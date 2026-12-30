@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.1.3",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v11.1.3 — Sync: unsynced phone edits are never replaced + Mobile PWA v13.1.3",
+        "highlights": [
+            "Bundles Mobile PWA v13.1.3.",
+            "Fixed a data-loss case: reopening or unlocking the phone app with unsynced edits while the server was on the same revision replaced those edits with the server copy. Unsynced edits are now always pushed or merged, never replaced.",
+            "The phone now syncs by itself: any edit (notes, settings, check-ins, shared courses) is pushed about 2 seconds later, failed pushes retry with growing delays, and resuming, reconnecting, unlocking or hiding the app syncs again. The 'Dirty' badge is gone: it now reads Syncing, Saved offline or Retrying.",
+            "Push and pull no longer overlap on phone or desktop, and an edit made while a push is in flight stays queued for the next push instead of being marked synced. Sync requests time out instead of hanging when the phone is suspended mid-sync.",
+            "Desktop: connection tests, the notification check and the UDisc preview no longer trigger a sync push. Phone: re-saving the same theme no longer creates a new server revision.",
+        ],
+    },
+    {
         "version": "11.1.2",
         "date": "2026-12-29",
         "channel": "release",

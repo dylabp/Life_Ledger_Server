@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.1.2";
+  const PWA_VERSION = "13.1.3";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -958,6 +958,7 @@
     hasPulledFromServer: false,
     initialPullError: "",
     dirty: false,
+    dirtySeq: 0, // bumped on every local edit: lets a push/pull tell "edited while I was syncing" from "nothing new"
     syncBusy: false,
     syncState: "idle",
     syncMsg: "",
@@ -1618,8 +1619,7 @@
   function updateSyncChipInPlace() {
     const chip = document.getElementById("btn-top-sync");
     if (!chip) return;
-    const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict" || state.syncState === "quota") ? "err" : "";
-    const chipTxt = state.syncBusy ? "…" : state.syncState === "quota" ? "Quota!" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
+    const { dotCls, txt: chipTxt } = syncChipParts();
     chip.innerHTML = `<span class="m-dot ${dotCls}"></span><span>${esc(chipTxt)}</span>`;
   }
 
@@ -1666,8 +1666,25 @@
     if (state.auth && state.auth.token && !opts.noAuth) {
       headers.Authorization = `Bearer ${state.auth.token}`;
     }
-    const res = await fetch(path, { ...opts, headers, cache: "no-store" });
-    const txt = await res.text();
+    // Snapshot traffic gets a timeout: a request frozen by the OS (phone suspended mid-sync) would otherwise hang
+    // forever and keep the sync lock held. Other endpoints (mail relay etc.) keep their old no-timeout behaviour.
+    const { timeoutMs: optTimeout, ...fetchOpts } = opts;
+    const isBlobCall = typeof path === "string" && path.startsWith("/sync/v1/blobs");
+    const timeoutMs = Number.isFinite(optTimeout) ? optTimeout : (isBlobCall ? ((fetchOpts.method || "GET") === "GET" ? 25000 : 60000) : 0);
+    const ctrl = timeoutMs > 0 && typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    let res, txt;
+    try {
+      res = await fetch(path, { ...fetchOpts, headers, cache: "no-store", ...(ctrl ? { signal: ctrl.signal } : {}) });
+      txt = await res.text();
+    } catch (netErr) {
+      // No HTTP status = the request never completed (offline, DNS, dropped, timed out): a retryable problem.
+      const e = new Error(netErr && netErr.name === "AbortError" ? "Server took too long to answer." : ((netErr && netErr.message) || "Network error"));
+      e.transient = true;
+      throw e;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     let data = {};
     try { data = txt ? JSON.parse(txt) : {}; } catch { data = { error: txt || `HTTP ${res.status}` }; }
     if (!res.ok) {
@@ -1938,11 +1955,21 @@
       return SM.baseUsable(b, state.auth && state.auth.user_id) && b.user_id != null ? b : null;
     } catch { return null; }
   }
-  async function saveSyncBase(snapshot, rev) {
+  // Build the "what we and the server agree on" base for a snapshot RIGHT NOW (synchronously). Callers that await
+  // something before storing it must build it first: the live snapshot may be edited during the await, and an edit
+  // that never reached the server must not be recorded as agreed (a later merge would read it as a remote delete).
+  function buildSyncBaseNow(snapshot, rev) {
     try {
       const SM = window.LL_SYNCMERGE;
-      if (!SM || !Store.setSyncBase || !snapshot) return;
-      await Store.setSyncBase(SM.buildBase(snapshot, rev, state.auth && state.auth.user_id));
+      if (!SM || !snapshot) return null;
+      return SM.buildBase(snapshot, rev, state.auth && state.auth.user_id);
+    } catch { return null; }
+  }
+  async function saveSyncBase(snapshot, rev, prebuilt) {
+    try {
+      if (!Store.setSyncBase || !snapshot) return;
+      const b = prebuilt || buildSyncBaseNow(snapshot, rev);
+      if (b) await Store.setSyncBase(b);
     } catch {}
   }
 
@@ -2062,9 +2089,23 @@
     };
   }
 
-  async function pullLatestFromServer({ force = false, silent = false } = {}) {
+  // Sync runs one step at a time (a push and a pull used to overlap and overwrite each other's work). A step that
+  // needs the other direction (push -> pull on a 409, pull -> push after a merge) calls the _…Impl function directly:
+  // it already holds the lock, so going through the public wrapper would wait on itself forever.
+  const _mSyncLock = (window.LL_SYNCMERGE && window.LL_SYNCMERGE.createSerialLock) ? window.LL_SYNCMERGE.createSerialLock() : { run: (fn) => Promise.resolve().then(fn) };
+  function pullLatestFromServer(opts = {}) {
+    return _mSyncLock.run(() => _pullLatestImpl(opts));
+  }
+  async function _pullLatestImpl({ force = false, silent = false, _depth = 0 } = {}) {
     if (state.simMode) { if (!silent) toast("Fresh Sim active — real server pull paused."); return false; }
     if (!state.auth || !state.auth.token || !Crypto.isUnlocked()) return false;
+    if (_depth > 4) {
+      state.syncState = "err";
+      state.syncMsg = "Another device is syncing at the same time — retrying shortly.";
+      scheduleSyncRetry();
+      return false;
+    }
+    const SM = window.LL_SYNCMERGE;
     state.syncBusy = true;
     state.syncState = "busy";
     if (!silent) render();
@@ -2076,27 +2117,53 @@
         state.initialPullError = "";
         state.syncState = "ok";
         state.syncMsg = "Connected — no desktop snapshot yet.";
+        resetSyncRetry();
+        // Edits made before the server had any copy (a phone-only account's first push) must still go up.
+        if (state.dirty && state.snapshot && !force) {
+          state.syncBusy = false;
+          return await _pushLocalImpl({ silent: true, _depth: _depth + 1 });
+        }
         return false;
       }
       const remoteRev = Number(res.latest_rev || res.blob.rev || 0);
-      if (!force && !state.dirty && state.snapshot && remoteRev === state.localRev) {
+      const pullArgs = () => ({ force, dirty: state.dirty, hasSnapshot: Boolean(state.snapshot), localRev: state.localRev, remoteRev });
+      const action0 = SM.pullAction(pullArgs());
+      if (action0 === "uptodate") {
         state.hasPulledFromServer = true;
         state.initialPullError = "";
         state.auth.last_sync_at = new Date().toISOString();
         await Store.setAuth(state.auth);
         state.syncState = "ok";
         state.syncMsg = `Up to date (r${remoteRev})`;
+        resetSyncRetry();
         return true;
       }
+      if (action0 === "push") {
+        // Unsynced edits sit on the server's current revision: nothing to download or merge, they just need pushing.
+        // (This is the case that used to REPLACE the edits with the server copy.)
+        state.hasPulledFromServer = true;
+        state.syncBusy = false;
+        return await _pushLocalImpl({ silent, _depth: _depth + 1 });
+      }
       const dec = await Crypto.decryptBlob(res.blob, { user_id: state.auth.user_id, blob_type: "snapshot" });
+      // The user may have edited while the blob was downloading/decrypting: decide again with what is true NOW.
+      const action = SM.pullAction(pullArgs());
       // Older builds uploaded sample data. It's a local preview only, so never bring it back from the cloud.
       const strippedCloudSample = Boolean(Starter && Starter.hasSampleData(dec));
       if (strippedCloudSample) Starter.clearSampleData(dec);
-      if (!force && state.dirty && state.snapshot && remoteRev > state.localRev) {
+      if (action === "push") {
+        // An edit landed while the blob was downloading and the server turned out to be on our revision after all.
+        state.syncBusy = false;
+        return await _pushLocalImpl({ silent, _depth: _depth + 1 });
+      }
+      if (action === "merge") {
         // Smart auto-merge: combine non-conflicting changes silently, back up & log overrides,
         // and only prompt if an important financial/security field has an ambiguous clash!
+        // Unsynced edits are NEVER replaced by the server copy, whether the server is ahead of us or behind.
         const prevLocalRev = state.localRev;
-        const m = smartMergeSnapshots(state.snapshot, dec, "newer", await loadSyncBase());
+        const mergeSeq = state.dirtySeq;
+        const mergeBase = await loadSyncBase();
+        let m = smartMergeSnapshots(state.snapshot, dec, "newer", mergeBase);
         try { localStorage.setItem("ll_m_pre_merge_backup_meta", JSON.stringify({ at: new Date().toISOString(), remoteRev, localRev: prevLocalRev, summary: m.summary })); } catch {}
         try {
           if (Store.setPreMergeBackup && Crypto.encryptBlob) {
@@ -2104,6 +2171,9 @@
             await Store.setPreMergeBackup(bakEnc);
           }
         } catch {}
+        // Edited while the backup above was being written? Fold those edits in too, before the snapshot is swapped
+        // (no await between here and `state.snapshot = m.merged`, so nothing can slip in after this check).
+        if (state.dirtySeq !== mergeSeq) m = smartMergeSnapshots(state.snapshot, dec, "newer", mergeBase);
         if (m.hasAmbiguous) {
           pushSyncChangeLog({ remoteRev, localRev: prevLocalRev, action: "prompted", summary: m.summary, overrides: m.importantOverrides });
           state.syncState = "conflict";
@@ -2114,6 +2184,9 @@
           return false;
         }
         state.snapshot = m.merged;
+        // What this device and the server agree on is exactly `m.merged` as of THIS instant; later edits are not part of it.
+        const mergedBase = buildSyncBaseNow(m.merged, remoteRev);
+        const afterMergeSeq = state.dirtySeq;
         if (isMobilePlaidSyncEnabled() || getMobileSetting("plaid_sync_keys_e2ee", "0") === "true") {
           try { const rb = _getMobileSnapSetting(dec, "plaid_e2ee_bundle"); if (rb) mergeMobilePlaidSyncBundle(JSON.parse(rb)); } catch {}
         }
@@ -2130,16 +2203,17 @@
           // Push against the revision we just merged (not "whatever is latest"), so a push another
           // device made in between is merged next round instead of being overwritten.
           state.syncBusy = false;
-          pushed = await pushLocalToServer({ silent: true });
+          pushed = await _pushLocalImpl({ silent: true, _depth: _depth + 1 });
         } else {
-          await saveSyncBase(m.merged, remoteRev);
-          state.dirty = false;
-          await clearPendingOps();
+          await saveSyncBase(m.merged, remoteRev, mergedBase);
+          // Only call the phone clean if nothing was edited while we were saving; otherwise those edits still need a push.
+          if (state.dirtySeq === afterMergeSeq) { state.dirty = false; await clearPendingOps(); } else scheduleAutoPush(800);
           state.auth.last_rev = remoteRev;
           state.auth.last_sync_at = new Date().toISOString();
           await Store.setAuth(state.auth);
           state.syncState = "ok";
           state.syncMsg = `Merged r${remoteRev}`;
+          resetSyncRetry();
         }
         if (!silent) {
           toast(`Auto-merged (${m.summary})${m.importantOverrides.length ? " — logged & backed up" : " ✓"}`);
@@ -2155,7 +2229,8 @@
         state.versionWarning = "";
       }
       state.snapshot = dec;
-      await saveSyncBase(dec, remoteRev);
+      const replaceSeq = state.dirtySeq;
+      await saveSyncBase(dec, remoteRev, buildSyncBaseNow(dec, remoteRev));
       if (isMobilePlaidSyncEnabled() || _getMobileSnapSetting(dec, "plaid_sync_keys_e2ee") === "true" || _getMobileSnapSetting(dec, "plaid_sync_keys_e2ee") === "1") {
         try { const rb = _getMobileSnapSetting(dec, "plaid_e2ee_bundle"); if (rb) mergeMobilePlaidSyncBundle(JSON.parse(rb)); } catch {}
       }
@@ -2165,19 +2240,20 @@
       state.localRev = remoteRev;
       state.hasPulledFromServer = true;
       state.initialPullError = "";
-      state.dirty = false;
-      await clearPendingOps();
+      // An edit made during the awaits above is already in the new snapshot but not on the server: keep it dirty.
+      if (state.dirtySeq === replaceSeq) { state.dirty = false; await clearPendingOps(); } else scheduleAutoPush(800);
       state.auth.last_rev = remoteRev;
       state.auth.last_sync_at = new Date().toISOString();
       await Store.setAuth(state.auth);
       await saveEncryptedLocalSnapshot();
       state.syncState = "ok";
       state.syncMsg = `Synced r${remoteRev}`;
+      resetSyncRetry();
       if (!silent) toast(`Synced latest snapshot (r${remoteRev})`);
       if (strippedCloudSample) {
         // Replace the cloud copy with the cleaned one so the sample rows are gone everywhere.
-        state.dirty = true;
-        setTimeout(() => { pushLocalToServer({ silent: true }).catch(() => {}); }, 0);
+        noteLocalChange();
+        scheduleAutoPush(50);
       }
       return true;
     } catch (err) {
@@ -2189,6 +2265,8 @@
       state.syncState = navigator.onLine ? "err" : "offline";
       state.syncMsg = navigator.onLine ? err.message : "Offline — using encrypted local copy.";
       if ((!silent || isFreshUnpulled) && navigator.onLine) toast(state.syncMsg, true);
+      // A dropped connection / timeout / 5xx is not "broken": try again by itself with a growing delay.
+      if (SM.classifyError(err) === "transient") scheduleSyncRetry();
       return false;
     } finally {
       state.syncBusy = false;
@@ -2332,9 +2410,22 @@
   // shrinkOk: the smaller snapshot was already shown to be deliberate (sample data gone, or records this phone deleted).
   // force: a true override ("Force push this phone"): ignores the guards and, if another device pushed meanwhile,
   // re-reads the latest revision and retries once instead of merging.
-  async function pushLocalToServer({ overwrite = false, silent = false, allowBlankOverwrite = false, shrinkOk = false, force = false, _forceRetried = false } = {}) {
+  // Public entry: serialised with every other push/pull. Several quick background pushes share ONE queued run
+  // (the run happens after the edits, so it carries all of them); a user-pressed or special push never merges into one.
+  function pushLocalToServer(opts = {}) {
+    const plain = Boolean(opts.silent) && !opts.force && !opts.overwrite && !opts.allowBlankOverwrite && !opts.shrinkOk;
+    return _mSyncLock.run(() => _pushLocalImpl(opts), plain ? "push" : undefined);
+  }
+  async function _pushLocalImpl({ overwrite = false, silent = false, allowBlankOverwrite = false, shrinkOk = false, force = false, _forceRetried = false, _depth = 0 } = {}) {
     if (state.simMode) { if (!silent) toast("Fresh Sim active — real cloud push paused."); return false; }
     if (!state.auth || !state.auth.token || !Crypto.isUnlocked() || !state.snapshot) return false;
+    if (_depth > 4) {
+      // push -> pull -> push ... only continues while another device keeps pushing in between: stop and try later.
+      state.syncState = "err";
+      state.syncMsg = "Another device is syncing at the same time — retrying shortly.";
+      scheduleSyncRetry();
+      return false;
+    }
     if (force) { allowBlankOverwrite = true; overwrite = true; }
     // Sample data is a local preview only: syncing removes it so only the user's own records ever reach the cloud.
     if (Starter && Starter.hasSampleData(state.snapshot)) {
@@ -2381,6 +2472,7 @@
             state.syncState = "err";
             state.syncMsg = "Could not verify server snapshot before pushing blank data.";
             if (!silent) toast("⛔ Could not verify server state — push blocked for safety.", true);
+            if (window.LL_SYNCMERGE.classifyError(chkErr) === "transient") scheduleSyncRetry();
             return false;
           }
         }
@@ -2405,6 +2497,11 @@
           if (ix >= 0) sArr.splice(ix, 1);
         }
       }
+      // Freeze exactly what is being sent: encryptBlob serialises the snapshot synchronously when called, so the edit
+      // counter and the sync base taken on the lines just before it describe the same moment. Edits made while the
+      // request is in flight are NOT part of this push and must stay dirty (they used to be marked as synced).
+      const pushSeq = state.dirtySeq;
+      const pushedBase = buildSyncBaseNow(state.snapshot, nextRev);
       const enc = await Crypto.encryptBlob(state.snapshot, { user_id: state.auth.user_id, blob_type: "snapshot", rev: nextRev });
       const blobHeaders = (allowBlankOverwrite || shrinkOk || deleteExplained) ? { "X-LifeLedger-Allow-Shrink": "1" } : {};
       const res = await api("/sync/v1/blobs", {
@@ -2421,10 +2518,14 @@
         }),
       });
       state.localRev = Number(res.rev || nextRev);
-      await saveSyncBase(state.snapshot, state.localRev);
-      state.dirty = false;
+      if (pushedBase) pushedBase.rev = state.localRev;
+      await saveSyncBase(state.snapshot, state.localRev, pushedBase);
+      // Clean only if nothing was edited since the snapshot above was taken (checked and set in one synchronous step).
+      const pushedAll = state.dirtySeq === pushSeq;
+      if (pushedAll) state.dirty = false;
       state.quotaDeniedDetails = null;
-      await clearPendingOps();
+      if (pushedAll) await clearPendingOps();
+      else scheduleAutoPush(300);
       state.auth.last_rev = state.localRev;
       state.auth.last_sync_at = new Date().toISOString();
       if (res.storage_bytes != null) state.auth.storage_bytes = Number(res.storage_bytes);
@@ -2433,6 +2534,7 @@
       await saveEncryptedLocalSnapshot();
       state.syncState = "ok";
       state.syncMsg = `Pushed r${state.localRev}`;
+      resetSyncRetry();
       if (res.quota_bytes > 0 && (Number(res.storage_bytes || 0) / Number(res.quota_bytes)) >= 0.8) {
         const qp = ((Number(res.storage_bytes || 0) / Number(res.quota_bytes)) * 100).toFixed(0);
         if (!silent) toast(`Synced (r${state.localRev}) — ⚠ ${qp}% of sync storage used.`);
@@ -2463,7 +2565,7 @@
           // phone deleted on purpose: safe to replace.
           if (!shrinkOk && await _mobileRemoteLossIsExplained()) {
             state.syncBusy = false;
-            return await pushLocalToServer({ overwrite, silent, shrinkOk: true });
+            return await _pushLocalImpl({ overwrite, silent, shrinkOk: true, _depth: _depth + 1 });
           }
           state.syncState = "err";
           state.initialPullError = `Server blocked overwriting r${d409.latest_rev} with a much smaller snapshot. Your cloud data is safe.`;
@@ -2475,20 +2577,25 @@
         if (force && !_forceRetried) {
           // Another device pushed in between: a force push still wins. Retry once on top of the latest revision.
           state.syncBusy = false;
-          return await pushLocalToServer({ silent, force: true, _forceRetried: true });
+          return await _pushLocalImpl({ silent, force: true, _forceRetried: true, _depth: _depth + 1 });
         }
         // Attempt smart auto-merge before bothering the user!
         state.syncBusy = false;
-        const mergedOk = await pullLatestFromServer({ force: false, silent });
+        const mergedOk = await _pullLatestImpl({ force: false, silent, _depth: _depth + 1 });
         if (mergedOk) return true;
-        state.syncState = "conflict";
-        state.conflictRemoteRev = remoteRev;
-        state.syncMsg = `Needs review with server r${remoteRev}.`;
+        // The pull already said why it stopped (needs review / offline / error): don't relabel a network blip as a conflict.
+        if (!["conflict", "err", "offline", "quota"].includes(state.syncState)) {
+          state.syncState = "conflict";
+          state.conflictRemoteRev = remoteRev;
+          state.syncMsg = `Needs review with server r${remoteRev}.`;
+        }
         return false;
       }
       state.syncState = navigator.onLine ? "err" : "offline";
       state.syncMsg = navigator.onLine ? err.message : "Saved locally (offline).";
       if (!silent) toast(state.syncMsg, navigator.onLine);
+      // A dropped connection / timeout / 5xx is not "broken": try again by itself with a growing delay.
+      if (window.LL_SYNCMERGE.classifyError(err) === "transient") scheduleSyncRetry();
       return false;
     } finally {
       state.syncBusy = false;
@@ -2496,9 +2603,10 @@
     }
   }
 
-  async function syncNow() {
-    if (state.dirty) await pushLocalToServer();
-    else await pullLatestFromServer();
+  async function syncNow({ silent = false } = {}) {
+    // A pull with unsynced edits pushes or merges them (never replaces), so this one call covers both directions.
+    if (state.dirty) await pushLocalToServer({ silent });
+    else await pullLatestFromServer({ silent });
   }
 
   async function commitLocalEdit(msg) {
@@ -2507,18 +2615,20 @@
       render();
       return;
     }
-    state.dirty = true;
+    noteLocalChange();
     await enqueuePendingOp(msg || "Local change");
     await saveEncryptedLocalSnapshot();
     mobileCourseSyncNote();
     if (msg) toast(msg);
     render();
     if (readPref("auto_push_edits", "1") !== "1") return;
-    if (navigator.onLine && state.syncState !== "quota") {
-      pushLocalToServer({ silent: true }).catch(() => {});
+    if (!navigator.onLine) {
+      state.connState = "offline"; state.syncState = "offline"; state.syncMsg = "Saved on this phone — will sync when you're back online"; render();
+    } else if (state.syncState !== "quota") {
+      scheduleAutoPush(1000); // debounced: a burst of edits becomes one push
       if (typeof scheduleMobilePushSchedSync === "function") scheduleMobilePushSchedSync(1200);
       if (typeof scheduleMobileAutoPublishSocial === "function") scheduleMobileAutoPublishSocial(false);
-    } else { state.connState = "offline"; state.syncState = "offline"; state.syncMsg = "Saved locally (offline)"; render(); }
+    }
   }
 
   let _mAutoPubTimer = null;
@@ -2563,10 +2673,83 @@
     }, force ? 10 : 2200);
   }
 
+  // Every local edit goes through here: it flags the phone as having unsynced changes AND counts the edit, so a push
+  // that was already in flight can tell "edited while I was sending" from "nothing new" (see _pushLocalImpl).
+  function noteLocalChange() {
+    state.dirty = true;
+    state.dirtySeq = (state.dirtySeq || 0) + 1;
+  }
+
+  // ---- automatic push + retry ----
+  // Edits are pushed shortly after they happen (debounced: a burst becomes one push, but never later than 10 s after the
+  // first edit), and a push that failed for a temporary reason (offline, timeout, server hiccup) retries by itself with a
+  // growing delay. The phone only asks for attention when something is truly wrong (signed out, over quota, a vault clash).
+  let _mPushTimer = null, _mPushFirstAt = 0, _mRetryTimer = null, _mRetryCount = 0;
+  function syncAutoReady() {
+    return Boolean(state.auth && state.auth.token && !state.simMode && state.snapshot && Crypto.isUnlocked());
+  }
+  function scheduleAutoPush(delay = 2000) {
+    if (readPref("auto_push_edits", "1") !== "1" || !syncAutoReady()) return;
+    if (!navigator.onLine) {
+      if (state.syncState !== "quota") { state.syncState = "offline"; state.syncMsg = "Saved on this phone — will sync when you're back online"; }
+      updateSyncChipInPlace();
+      return;
+    }
+    if (state.syncState === "quota") return;
+    const now = Date.now();
+    if (!_mPushFirstAt) _mPushFirstAt = now;
+    clearTimeout(_mPushTimer);
+    _mPushTimer = setTimeout(_mFireAutoPush, Math.max(0, Math.min(delay, _mPushFirstAt + 10000 - now)));
+    updateSyncChipInPlace();
+  }
+  function _mFireAutoPush() {
+    _mPushTimer = null; _mPushFirstAt = 0;
+    if (!state.dirty || !syncAutoReady() || !navigator.onLine) return;
+    pushLocalToServer({ silent: true }).catch(() => {});
+  }
+  // Leaving the app (tab hidden / page closing): send what is waiting now instead of after the debounce.
+  function flushPendingPush() {
+    if (!_mPushTimer) return;
+    clearTimeout(_mPushTimer);
+    _mFireAutoPush();
+  }
+  function scheduleSyncRetry() {
+    if (_mRetryTimer || !syncAutoReady()) return;
+    _mRetryTimer = setTimeout(() => {
+      _mRetryTimer = null;
+      // Hidden: the resume handler syncs when the app comes back. Offline: the `online` event does.
+      if (document.visibilityState === "hidden" || !navigator.onLine || !syncAutoReady()) { updateSyncChipInPlace(); return; }
+      syncNow({ silent: true }).catch(() => {});
+    }, window.LL_SYNCMERGE.retryDelay(_mRetryCount++));
+    updateSyncChipInPlace();
+  }
+  function resetSyncRetry() {
+    _mRetryCount = 0;
+    if (_mRetryTimer) { clearTimeout(_mRetryTimer); _mRetryTimer = null; }
+  }
+  // What the top-bar chip shows. "Dirty" is an internal flag, not something to show: edits waiting for their push read
+  // as syncing, and the label only turns into a problem when something needs the user.
+  function syncChipParts() {
+    const st = state.syncState;
+    const waiting = Boolean(_mPushTimer || _mRetryTimer);
+    let dotCls = st === "ok" ? "ok" : st === "busy" ? "busy" : (st === "err" || st === "conflict" || st === "quota") ? "err" : "";
+    let txt;
+    if (state.syncBusy) txt = "…";
+    else if (st === "quota") txt = "Quota!";
+    else if (st === "conflict") txt = "Conflict";
+    else if (st === "offline") txt = state.dirty ? "Saved offline" : "Offline";
+    else if (st === "err" && waiting) { txt = "Retrying…"; dotCls = "busy"; } // temporary problem, retrying by itself
+    else if (st === "err") txt = "Not synced";
+    else if (state.dirty) { txt = "Syncing…"; dotCls = "busy"; }
+    else txt = state.localRev ? `r${state.localRev}` : "Sync";
+    return { dotCls, txt };
+  }
+
   function markDirty() {
     if (state.simMode) return;
-    state.dirty = true;
-    try { saveEncryptedLocalSnapshot(); } catch {}
+    noteLocalChange();
+    try { saveEncryptedLocalSnapshot().catch(() => {}); } catch {}
+    scheduleAutoPush();
   }
 
   function getBackupStatus() {
@@ -8176,7 +8359,6 @@
     }
   }
 
-  let _mCiSaveTimer = null;
   function savePartialMobileCheckin(td, patch, opts = {}) {
     const dStr = td || todayISO();
     const wKeys = ["sleep_hours", "water_oz", "steps", "weight", "mood", "energy"];
@@ -8222,17 +8404,14 @@
       });
     }
     if (!touched) return false;
-    state.dirty = true;
+    noteLocalChange();
     saveEncryptedLocalSnapshot().catch(() => {});
     if (opts.statusEl) {
       const sl = patch.sleep_hours;
       opts.statusEl.className = "m-pill green";
       opts.statusEl.textContent = (sl !== undefined && sl !== "" && Number.isFinite(Number(sl))) ? `Saved ✓ (${Number(sl)}h)` : "Saved ✓";
     }
-    if (navigator.onLine && state.syncState !== "quota" && state.auth && state.auth.token && !state.simMode) {
-      clearTimeout(_mCiSaveTimer);
-      _mCiSaveTimer = setTimeout(() => { pushLocalToServer({ silent: true }).catch(() => {}); }, 900);
-    }
+    scheduleAutoPush(900);
     return true;
   }
 
@@ -11817,8 +11996,7 @@
 
   function renderHeader(showBack = false) {
     const title = headerTitleForState();
-    const dotCls = state.syncState === "ok" ? "ok" : state.syncState === "busy" ? "busy" : (state.syncState === "err" || state.syncState === "conflict" || state.syncState === "quota") ? "err" : "";
-    const chipTxt = state.syncBusy ? "…" : state.syncState === "quota" ? "Quota!" : state.syncState === "conflict" ? "Conflict" : state.syncState === "offline" ? "Offline" : state.dirty ? "Dirty" : state.localRev ? `r${state.localRev}` : "Sync";
+    const { dotCls, txt: chipTxt } = syncChipParts();
     const connBanner = state.connState === "offline"
       ? `<div class="m-banner warn" style="margin:0 16px 8px"><strong>📡 Offline:</strong> Working from your local cache. Changes are queued (${state.pendingQueue.length}) and will sync when you reconnect.</div>`
       : (state.connState === "server_down" && !isDevMuteSyncOffline() && !isSyncOfflineSnoozed())
@@ -24426,17 +24604,16 @@
   }
   function pushThemeIfSynced() {
     if (isThemeSyncEnabled() && state.snapshot && !state.simMode) {
-      setMobileSetting("theme", state.theme);
-      setMobileSetting("theme_mode", state.themeMode || "dark");
-      setMobileSetting("theme_sync_enabled", "true");
-      setMobileSetting("mobile_app_layout", readPref("app_layout", "home_hub"));
-      setMobileSetting("mobile_density", readPref("density", "standard"));
-      setMobileSetting("mobile_card_style", readPref("card_style", "default"));
-      try { setMobileSetting("mobile_home_hub_custom_json", JSON.stringify(readJsonPref("home_hub_custom", {}))); } catch {}
-      if (state.hasPulledFromServer && navigator.onLine) {
-        state.dirty = true;
-        pushLocalToServer({ silent: true }).catch(() => {});
-      }
+      // Re-saving the same look must not create a new server revision on every tap.
+      let themeChanged = false;
+      themeChanged = setMobileSetting("theme", state.theme) || themeChanged;
+      themeChanged = setMobileSetting("theme_mode", state.themeMode || "dark") || themeChanged;
+      themeChanged = setMobileSetting("theme_sync_enabled", "true") || themeChanged;
+      themeChanged = setMobileSetting("mobile_app_layout", readPref("app_layout", "home_hub")) || themeChanged;
+      themeChanged = setMobileSetting("mobile_density", readPref("density", "standard")) || themeChanged;
+      themeChanged = setMobileSetting("mobile_card_style", readPref("card_style", "default")) || themeChanged;
+      try { themeChanged = setMobileSetting("mobile_home_hub_custom_json", JSON.stringify(readJsonPref("home_hub_custom", {}))) || themeChanged; } catch {}
+      if (themeChanged && state.hasPulledFromServer) markDirty();
     }
   }
   function saveHomeHubCustom(obj) {
@@ -25859,9 +26036,11 @@
     const arr = ensureTable("settings");
     const idx = arr.findIndex((r) => r && r.key === key);
     const valStr = String(value == null ? "" : value);
-    if (idx >= 0) arr[idx].value = valStr;
+    let changed = true;
+    if (idx >= 0) { changed = arr[idx].value !== valStr; if (changed) arr[idx].value = valStr; }
     else arr.push({ key, value: valStr });
     savePref(key, valStr);
+    return changed; // callers that sync a setting only need to push when it really changed
   }
 
   function getActiveMobileWizardId(t) {
@@ -26427,7 +26606,7 @@
         try {
           const dec = await Crypto.decryptBlob(it.blob, { user_id: state.auth.user_id, blob_type: "offline_backup" });
           state.snapshot = dec;
-          state.dirty = true;
+          noteLocalChange();
           closeSheet();
           await commitLocalEdit("Restored offline backup ✓");
         } catch (err) { toast(err.message || "Could not decrypt backup.", true); }
@@ -26511,15 +26690,13 @@
     });
     if (moved > 0) {
       _mRescuedHealthOnce = true;
-      state.dirty = true;
+      noteLocalChange();
       setTimeout(async () => {
         try {
           await enqueuePendingOp(`Rescued ${moved} Health rows`);
           await saveEncryptedLocalSnapshot();
           toast(`✨ Rescued ${moved} Apple Health rows into Wellness & Workouts!`);
-          if (navigator.onLine && state.auth && state.auth.token && state.syncState !== "quota") {
-            await pushLocalToServer({ silent: true });
-          }
+          scheduleAutoPush(300);
         } catch {}
       }, 200);
     }
@@ -26575,7 +26752,11 @@
       root.innerHTML = renderBioLockScreen();
       document.getElementById("btn-bio-unlock").onclick = async () => {
         const ok = await verifyBiometricLock();
-        if (ok) { state.bioUnlocked = true; state.bioErr = ""; state.screen = "app"; render(); }
+        if (ok) {
+          state.bioUnlocked = true; state.bioErr = ""; state.screen = "app"; render();
+          // The resume handler returns early to this lock screen, so sync here once it's open again.
+          if (navigator.onLine && readPref("auto_sync_resume", "1") === "1") syncNow({ silent: true }).catch(() => {});
+        }
         else { state.bioErr = "Verification failed or cancelled — try again or use your passphrase."; render(); }
       };
       document.getElementById("btn-bio-fallback").onclick = async () => {
@@ -30214,7 +30395,7 @@
           },
           tbl,
           async (label) => {
-            state.dirty = true;
+            noteLocalChange();
             await enqueuePendingOp(label || "Apple Health import");
             await saveEncryptedLocalSnapshot();
             if (!navigator.onLine || !state.auth || !state.auth.token) {
@@ -31962,6 +32143,13 @@
           checkScheduledMobileReminders();
           const prev = state.connState;
           await fetchHealth();
+          // Safety net: if edits are waiting (or we were offline) and nothing is scheduled, sync now. Covers a missed
+          // `online` event (common on phones) and a retry timer that was dropped while the app was in the background.
+          if (navigator.onLine && syncAutoReady() && !state.syncBusy && !_mPushTimer && !_mRetryTimer
+              && !["err", "quota", "conflict"].includes(state.syncState)
+              && ((state.dirty && readPref("auto_push_edits", "1") === "1") || (!state.dirty && state.syncState === "offline"))) {
+            syncNow({ silent: true }).catch(() => {});
+          }
           if (navigator.onLine && state.auth && state.auth.token) {
             pollServerNotifications().catch(() => {});
             // Re-bind this device's push subscription after a sign-in / session change (cheap; at most every 15 min).
@@ -32034,6 +32222,7 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
       state.hiddenAt = Date.now();
+      flushPendingPush(); // the phone may freeze this page any moment: send waiting edits now, not after the debounce
       if (VaultCrypto && VaultCrypto.isUnlocked()) VaultCrypto.lock();
     } else if (document.visibilityState === "visible" && state.screen === "app") {
       if (hasBioScope("whole_app") && state.hiddenAt && (Date.now() - state.hiddenAt) > (getBioTimeoutSecs() * 1000)) {
@@ -32041,7 +32230,9 @@
         Object.keys(_bioPassedAt).forEach((k) => delete _bioPassedAt[k]);
         state.screen = "bio"; render(); return;
       }
-      if (navigator.onLine && readPref("auto_sync_resume", "1") === "1") { syncNow().catch(() => {}); pollServerNotifications(); }
+      // A frozen request from before the suspend can't hang us (see api() timeouts); the small random delay keeps several
+      // devices that wake together from hitting the server in the same instant.
+      if (navigator.onLine && readPref("auto_sync_resume", "1") === "1") { setTimeout(() => { syncNow({ silent: true }).catch(() => {}); }, Math.random() * 1500); pollServerNotifications(); }
       checkScheduledMobileReminders();
     }
   });
@@ -32125,7 +32316,7 @@
     } catch {}
   }
 
-  // ---- v11.1.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.1.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
@@ -32251,6 +32442,7 @@
   const _mSimExitBtn = document.getElementById("btn-m-sim-exit");
   if (_mSimExitBtn) _mSimExitBtn.addEventListener("click", exitMobileFreshSim);
 
-  window.addEventListener("online", () => { if (state.screen === "app" && !state.simMode) syncNow().catch(() => {}); });
+  window.addEventListener("online", () => { if (state.screen === "app" && !state.simMode) setTimeout(() => { syncNow({ silent: true }).catch(() => {}); }, Math.random() * 1500); });
+  window.addEventListener("pagehide", flushPendingPush);
   boot();
 })();

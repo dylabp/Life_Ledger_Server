@@ -182,7 +182,62 @@
     return { ok: ok, missing: missing, dropped: dropped, unexplained: unexplained, usedBase: !!base };
   }
 
+  // ---- sync scheduling helpers (pure; shared by the phone and tested in Node) ----
+
+  // What should a pull do with the server copy?
+  //   "uptodate" nothing to do        "push"  our unsynced edits sit on the server's current revision: just push them
+  //   "merge"    keep local edits and fold in the server's changes (never a replace while there are unsynced edits)
+  //   "replace"  take the server copy (clean device, explicit Force Pull, or nothing loaded yet)
+  function pullAction(o) {
+    o = o || {};
+    if (o.force || !o.hasSnapshot) return "replace";
+    var same = Number(o.remoteRev) === Number(o.localRev);
+    if (o.dirty) return same ? "push" : "merge";
+    return same ? "uptodate" : "replace";
+  }
+
+  // Runs tasks one at a time. run(fn, key): while a task with the same key is still WAITING (not started), the
+  // later caller just shares its promise, so ten quick edits queue one push, not ten. A task that throws still
+  // releases the lock.
+  function createSerialLock() {
+    var tail = Promise.resolve();
+    var queued = {};
+    function run(fn, key) {
+      if (key && queued[key]) return queued[key];
+      var p = tail.then(function () {
+        if (key && queued[key] === p) delete queued[key];
+        return fn();
+      });
+      if (key) queued[key] = p;
+      tail = p.then(function () {}, function () {});
+      return p;
+    }
+    return { run: run };
+  }
+
+  // Backoff for the n-th retry (0-based): 2s, 4s, 8s ... capped at 5 min, +/-20% jitter so devices don't retry in step.
+  function retryDelay(attempt, rand) {
+    var r = typeof rand === "function" ? rand() : Math.random();
+    var base = Math.min(300000, 2000 * Math.pow(2, Math.max(0, Math.floor(Number(attempt) || 0))));
+    return Math.round(base * (0.8 + 0.4 * r));
+  }
+
+  // auth = signed out/revoked | quota | conflict (409) | blocked (403) | transient (retry later) | fatal (other 4xx)
+  function classifyError(err) {
+    var st = Number(err && err.status);
+    if (st === 401) return "auth";
+    if (st === 413) return "quota";
+    if (st === 409) return "conflict";
+    if (st === 403) return "blocked";
+    if (!st || (err && err.transient) || st >= 500 || st === 429 || st === 408) return "transient";
+    return "fatal";
+  }
+
   root.LL_SYNCMERGE = {
+    pullAction: pullAction,
+    createSerialLock: createSerialLock,
+    retryDelay: retryDelay,
+    classifyError: classifyError,
     canonHash: canonHash,
     buildBase: buildBase,
     baseUsable: baseUsable,
