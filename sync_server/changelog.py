@@ -4,6 +4,21 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.1.4",
+        "date": "2026-12-29",
+        "channel": "release",
+        "title": "Release v11.1.4 — Navigation parity: one gate for every app list, matching names, framed tab bars + Mobile PWA v13.1.4",
+        "highlights": [
+            "Bundles Mobile PWA v13.1.4.",
+            "Top-bar ribbon and Dock now hide the same apps the Home screen hides (Server Admin for non-staff, AI Assistant, Roadmap, Mail, Household and Social when off)",
+            "Roadmap Home tile follows the Plans Tab switch; Household and My Data highlight in the sidebar; hidden Home tiles show again once you pin them as shortcuts",
+            "Home, Hub and sidebar names agree (Health & Wellness, School & Homework, Finance Dashboard, Accounts & Debts, Reminders & Tasks); Disc Golf is 🥏 everywhere; Metrics & Trends and Trends get Home tiles",
+            "Every tab row now has the same pill frame (School, Vehicles, Routines, Mail and others were unframed); Diet, AI Assistant and Detectors use real tabs; Taxes gets a Tax Center / Tax Estimator tab bar",
+            "Mobile: Meds and Workouts sit inside Health in the category sheet, Money lists Plans, drawer layouts no longer list sub-features as apps, Social follows its feature switch",
+            "Old Home layouts ignore keys of merged apps (Spark, Paystubs, 401k, Subscriptions...); dead nav code removed; new nav gate tests",
+        ],
+    },
+    {
         "version": "11.1.3",
         "date": "2026-12-29",
         "channel": "release",

@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.1.3";
+  const PWA_VERSION = "13.1.4";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -441,7 +441,6 @@
     planner: ["planner_blocks", "planner_daily"],
     bills: ["subscriptions", "subscription_charges"],
     goals: ["goals"],
-    plans: ["financial_plans"],
     shopping: ["shopping_items", "shopping_prices", "shopping_trips"],
     routines: ["routines", "routine_logs"],
     meds: ["medications", "medication_logs", "supplements", "supplement_logs"],
@@ -11872,9 +11871,9 @@
       return mMap[state.moreSub] || "More";
     }
     const map = {
-      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Gigs", school: "School", vehicles: "Vehicles", invest: "Investments & Retirement", mail: "Mail", money: "Money", bills: "Money & Bills", goals: "Goals",
+      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Gigs", school: "School & Homework", vehicles: "Vehicles", invest: "Investments & Retirement", mail: "Mail", money: "Money", bills: "Money & Bills", goals: "Goals",
       shopping: "Shopping", tasks: "Reminders & Tasks", routines: "Routines", meds: "Meds",
-      wellness: "Wellness & Vitals", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf", dg_courses: "DG Courses", dg_people: "DG People", dg_analytics: "DG Analytics", dg_settings: "DG Settings", dg_live: "Live Round",
+      wellness: "Health & Wellness", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf", dg_courses: "DG Courses", dg_people: "DG People", dg_analytics: "DG Analytics", dg_settings: "DG Settings", dg_live: "Live Round",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
       run_shoes: "Shoes", run_pbs: "Run PBs", social: "Social", data: "All Categories",
       analytics: "Analytics", mydata: "My Data & Storage", everything: "Everything",
@@ -11902,7 +11901,7 @@
         on("mail") && A("✉", "Mail", "mail"),
       ] },
       { id: "money", ico: "◈", label: "Money", apps: [
-        on("money") && A("◈", "Money & Transactions", "money", (on("bills") || creditSegOn()) ? [K("Overview & Transactions", 'data-m-tab="money" data-m-money-sub="money"'), ...(on("bills") ? [K("↻ Bills & Subs", 'data-m-tab="money" data-m-money-sub="bills"')] : []), ...(creditSegOn() ? [K("★ Credit", 'data-m-tab="money" data-m-money-sub="credit"')] : [])] : null),
+        on("money") && A("◈", "Money", "money", (on("bills") || creditSegOn() || plansSegOn()) ? [K("Overview & Transactions", 'data-m-tab="money" data-m-money-sub="money"'), ...(on("bills") ? [K("↻ Bills & Subs", 'data-m-tab="money" data-m-money-sub="bills"')] : []), ...(plansSegOn() ? [K("🗺️ Financial Plans", 'data-m-tab="money" data-m-money-sub="plans"')] : []), ...(creditSegOn() ? [K("★ Credit", 'data-m-tab="money" data-m-money-sub="credit"')] : [])] : null),
         on("goals") && A("◎", "Savings Goals", "goals"),
         on("invest") && A("📈", "Investments & Retirement", "invest", [K("Overview", 'data-m-tab="invest" data-m-inv-sub="overview"'), K("Stocks & IRAs", 'data-m-tab="invest" data-m-inv-sub="stocks"'), K("401(k)", 'data-m-tab="invest" data-m-inv-sub="k401"')]),
       ] },
@@ -11910,20 +11909,25 @@
         on("work") && A("💼", "Work & Gigs", "work"),
       ] },
       { id: "health", ico: "♥", label: "Health", apps: [
-        on("wellness") && A("♥", "Health & Wellness", "wellness", availableWellSegs().map(([k, lbl]) => K(lbl, `data-m-tab="wellness" data-m-well-sub="${k}"`))),
-        on("meds") && A("💊", "Medications", "meds"),
-        !noWork && fm !== "running_only" && A("💪", "Workouts", "workouts"),
+        // Workouts and Meds are sub-tabs of Health & Wellness (same as the catalog + desktop); they stand alone only when Health is off.
+        on("wellness") && A("♥", "Health & Wellness", "wellness", [
+          ...availableWellSegs().map(([k, lbl]) => K(lbl, `data-m-tab="wellness" data-m-well-sub="${k}"`)),
+          ...(!noWork && fm !== "running_only" ? [K("💪 Workouts", 'data-m-tab="workouts"')] : []),
+          ...(on("meds") ? [K("💊 Medications", 'data-m-tab="meds"')] : []),
+        ]),
+        !on("wellness") && on("meds") && A("💊", "Medications", "meds"),
+        !on("wellness") && !noWork && fm !== "running_only" && A("💪", "Workouts", "workouts"),
       ] },
       { id: "sports", ico: "🏃", label: "Sports", apps: [
         !noWork && on("run_log") && fm !== "workouts_only" && A("🏃", "Running", "run_log", [K("Runs", 'data-m-tab="run_log"'), K("👟 Shoes", 'data-m-tab="run_shoes"'), K("🏅 Personal Bests", 'data-m-tab="run_pbs"')]),
-        !noWork && on("dg_rounds") && A("🥏", "Disc Golf", "dg_rounds", [K("Rounds", 'data-m-tab="dg_rounds"'), K("📍 Courses", 'data-m-tab="dg_courses"'), K("👥 People", 'data-m-tab="dg_people"'), K("📊 Analytics", 'data-m-tab="dg_analytics"'), K("🎒 Disc Bag", 'data-m-tab="dg_bag"'), K("🏆 Stats & PBs", 'data-m-tab="dg_pbs"')]),
-        on("social") && A("👥", "Social", "social"),
+        !noWork && on("dg_rounds") && A("🥏", "Disc Golf", "dg_rounds", [K("Rounds", 'data-m-tab="dg_rounds"'), K("📍 Courses", 'data-m-tab="dg_courses"'), K("👥 People", 'data-m-tab="dg_people"'), K("📊 Analytics", 'data-m-tab="dg_analytics"'), K("🎒 Disc Bag", 'data-m-tab="dg_bag"'), K("🏆 Personal Bests", 'data-m-tab="dg_pbs"')]),
+        on("social") && socialFeatureOn() && A("🌐", "Social", "social"),
       ] },
       { id: "school", ico: "🎓", label: "School", apps: [
         on("school") && A("🎓", "School & Homework", "school", [
           K("🎓 Overview", 'data-m-tab="school" data-m-school-sub="overview"'), K("📝 Homework", 'data-m-tab="school" data-m-school-sub="assignments"'), K("🗓 Schedule", 'data-m-tab="school" data-m-school-sub="schedule"'),
           K("📚 Classes", 'data-m-tab="school" data-m-school-sub="classes"'), K("📈 Grades", 'data-m-tab="school" data-m-school-sub="grades"'), K("🎯 Degree", 'data-m-tab="school" data-m-school-sub="degree"'),
-          K("⏱ Study & Labs", 'data-m-tab="school" data-m-school-sub="study"'), K("💰 Terms & Costs", 'data-m-tab="school" data-m-school-sub="terms"'),
+          K("⏱ Study & Labs", 'data-m-tab="school" data-m-school-sub="study"'), K("💰 Costs & Aid", 'data-m-tab="school" data-m-school-sub="terms"'),
         ]),
       ] },
       { id: "vehicles", ico: "🚗", label: "Vehicles", apps: [
@@ -18936,9 +18940,9 @@
       { key: "Running", icon: "🏃", grad: "linear-gradient(135deg,#fc4c02,#c23b00)", stat: `${runs.reduce((a, r) => a + Number(r.distance_mi || 0), 0).toFixed(1)} mi`, meta: "Runs, shoes, pace, buddies & PBs", links: [["run_log", "Runs Log"], ["run_shoes", "Shoes"], ["run_pbs", "PBs & Charts"], ["__run_people", "👥 Buddies"]] },
       { key: "Health & Wellness", icon: "♥", grad: "linear-gradient(135deg,#f43f5e,#be123c)", stat: `${medsAct} active meds`, meta: "Meds, wellness & workouts", links: [["meds", "Medications"], ["wellness", "Wellness & Workouts"], ["__checkin", "✓ Daily Check-In"]] },
       { key: "Tasks & Life", icon: "☑", grad: "linear-gradient(135deg,#0a84ff,#0051c7)", stat: `${remsOpen} due • ${shopOpen} shop`, meta: "Reminders, routines, shopping, notes & calendar", links: [["tasks", "Reminders & Notes"], ["routines", "Routines"], ["shopping", "Shopping List"], ["today", "Today Hub"]] },
-      { key: "Work", icon: "💼", grad: "linear-gradient(135deg,#6366f1,#4338ca)", stat: "Jobs & gigs", meta: "Paystubs, Spark & shifts", links: [["work", "💼 Work & Gigs"], ["__tbl:paystubs", "🧾 Paystubs"], ["__tbl:spark_entries", "⚡ Spark Earnings"], ["data", "Browse Work data"]] },
+      { key: "Work", icon: "💼", grad: "linear-gradient(135deg,#6366f1,#4338ca)", stat: "Jobs & gigs", meta: "Paystubs, Spark & shifts", links: [["work", "💼 Work & Gigs"], ["__tbl:paystubs", "🧾 Paystubs"], ["__tbl:spark_entries", "⚡ Gig Earnings"], ["data", "Browse Work data"]] },
       { key: "School", icon: "🎓", grad: "linear-gradient(135deg,#8b5cf6,#6d28d9)", stat: `${assignsOpen} homework`, meta: "Classes, homework, grades & costs", links: [["school", "🎓 School Overview"], ["__school:assignments", "📝 Homework"], ["__school:classes", "📚 Classes"], ["__school:grades", "📈 Grades"]] },
-      { key: "Vehicles", icon: "🚗", grad: "linear-gradient(135deg,#ef4444,#b91c1c)", stat: `${vehs} vehicle${vehs === 1 ? "" : "s"}`, meta: "Garage, maintenance & service records", links: [["vehicles", "🚗 Vehicles app"], ["__veh:maintenance", "🔧 Maintenance"], ["__veh:records", "🧾 Service Records"], ["__tbl:upkeep_items", "🏠 Home Upkeep (table)"]] },
+      { key: "Vehicles", icon: "🚗", grad: "linear-gradient(135deg,#ef4444,#b91c1c)", stat: `${vehs} vehicle${vehs === 1 ? "" : "s"}`, meta: "Garage, maintenance & service records", links: [["vehicles", "🚗 Vehicles app"], ["__veh:maintenance", "🔧 Maintenance"], ["__veh:records", "🧾 Service Records"], ["routines", "🏠 Home Upkeep (in Routines)"]] },
       { key: "Everything & Tools", icon: "∞", grad: "linear-gradient(135deg,#a855f7,#7e22ce)", stat: `${totalAll} total rows`, meta: "Full data scroll, analytics & vault", links: [isDevEverythingTabEnabled() ? ["everything", "∞ Everything Page"] : null, ["data", "🗂 All Categories"], ["analytics", "📊 Analytics"], ["__vault", "🔐 Safe & Vault"], ["__import", "⇪ Import Files"]].filter(Boolean) },
     ];
 
@@ -24403,21 +24407,21 @@
   const MOBILE_HUB_BASE_LINKS = [
     ["today", "☀️", "Today", "#f59e0b"],
     ["checkin", "✅", "Check-In", "#22c55e"],
-    ["money", "🏦", "Accounts", "#10b981"],
+    ["money", "◈", "Money", "#10b981"],
     ["bills", "↻", "Bills & Subs", "#ec4899"],
     ["goals", "🎯", "Goals", "#06b6d4"],
-    ["invest", "📈", "Investments", "#3b82f6"],
-    ["tasks", "📝", "Reminders", "#a855f7"],
+    ["invest", "📈", "Investments & Retirement", "#3b82f6"],
+    ["tasks", "☑", "Reminders & Tasks", "#a855f7"],
     ["calendar", "📅", "Calendar", "#f97316"],
     ["planner", "🗓️", "Planner", "#14b8a6"],
     ["mail", "✉️", "Mail", "#0ea5e9"],
     ["shopping", "🛒", "Shopping", "#eab308"],
     ["work", "💼", "Work & Gigs", "#6366f1"],
-    ["school", "🎓", "School", "#8b5cf6"],
+    ["school", "🎓", "School & Homework", "#8b5cf6"],
     ["vehicles", "🚗", "Vehicles", "#64748b"],
     ["meds", "💊", "Meds", "#ef4444"],
     ["routines", "🔁", "Routines", "#22c55e"],
-    ["wellness", "💚", "Wellness", "#16a34a"],
+    ["wellness", "♥", "Health & Wellness", "#16a34a"],
     ["run_log", "🏃", "Running", "#ff5000"],
     ["dg_rounds", "🥏", "Disc Golf", "#0ea5e9"],
     ["social", "🌐", "Social", "#38bdf8"],
@@ -24463,9 +24467,11 @@
 
   function getHomeHubCustom() {
     const raw = readJsonPref("home_hub_custom", {}) || {};
+    // Tabs that were merged into another app ("plans", the old composite "health") mean nothing any more; ignore them on read.
+    const live = (a) => (Array.isArray(a) ? a.map(String).filter((k) => k !== "plans" && k !== "health") : []);
     return {
-      order: Array.isArray(raw.order) ? raw.order.map(String) : [],
-      hidden: Array.isArray(raw.hidden) ? raw.hidden.map(String) : [],
+      order: live(raw.order),
+      hidden: live(raw.hidden),
       labels: raw.labels && typeof raw.labels === "object" ? raw.labels : {},
       icons: raw.icons && typeof raw.icons === "object" ? raw.icons : {},
       colors: raw.colors && typeof raw.colors === "object" ? raw.colors : {},
@@ -25492,9 +25498,10 @@
 
   function renderDrawerHtml(side) {
     const navTabs = getActiveNavTabs(state.focus);
-    const extras = getHubQuickLinks().filter(([k]) => !navTabs.some(([nk]) => nk === k));
+    const _pinned = new Set(getHomeShortcutIds());
+    const extras = getHubQuickLinks().filter(([k]) => !navTabs.some(([nk]) => nk === k) && (k !== "meds" || _pinned.has("health.meds")) && (k !== "routines" || _pinned.has("tasks.routines")));
     const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
-    const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1";
+    const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1" && _pinned.has("health.cycle");
     return `
       <div class="m-drawer-backdrop ${state.mDrawerOpen ? "open" : ""}" id="m-drawer-backdrop">
         <aside class="m-drawer ${side === "right" ? "right" : "left"}" role="dialog" aria-label="Navigation Menu">
@@ -25512,7 +25519,7 @@
             ${extras.map(([k, ico, lbl]) => `<button type="button" class="m-drawer-item ${state.tab === k ? "active" : ""}" data-m-tab="${k}"><span class="ico">${ico}</span><span>${esc(lbl)}</span></button>`).join("")}
             ${sdOn ? `<button type="button" class="m-drawer-item" data-m-jump-more="smart_detectors"><span class="ico">🛰️</span><span>Smart Detectors</span></button>` : ""}
             ${cycOn ? `<button type="button" class="m-drawer-item" data-m-jump-more="cycle_tracker"><span class="ico">🌸</span><span>Cycle Tracker</span></button>` : ""}
-            ${readPref("feature_diet_tracker_enabled", "0") === "1" ? `<button type="button" class="m-drawer-item" data-m-jump-more="diet_tracker"><span class="ico">🥗</span><span>Diet Tracker</span></button>` : ""}
+            ${readPref("feature_diet_tracker_enabled", "0") === "1" && _pinned.has("health.diet") ? `<button type="button" class="m-drawer-item" data-m-jump-more="diet_tracker"><span class="ico">🥗</span><span>Diet Tracker</span></button>` : ""}
           </div>
           <div class="m-drawer-foot" style="display:flex;gap:6px">
             <button type="button" class="m-btn sm" data-m-jump-more="appearance" style="flex:1">🎨 Themes</button>
@@ -32316,7 +32323,7 @@
     } catch {}
   }
 
-  // ---- v11.1.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.1.4: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
