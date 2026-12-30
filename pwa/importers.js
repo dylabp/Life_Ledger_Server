@@ -206,6 +206,11 @@
     const debitCol = amtCol < 0 ? findCol(headers, ["debit", "withdrawal", "withdrawals", "amount debit", "outflow"], used) : -1;
     const creditCol = amtCol < 0 ? findCol(headers, ["credit", "deposit", "deposits", "amount credit", "inflow"], used) : -1;
     const catCol = findCol(headers, ["category", "type"], used);
+    // Apple Card's export is positive for charges and negative for payments: the opposite of our convention (shared rules in LL_STMTREC).
+    const REC = typeof window !== "undefined" ? window.LL_STMTREC : null;
+    const profile = REC ? REC.detectProfile(headers) : "";
+    const merchCol = profile ? headers.findIndex((h) => normSpace(h) === "merchant") : -1;
+    const typeCol = profile ? headers.findIndex((h) => normSpace(h) === "type") : -1;
 
     if (dateCol < 0 || descCol < 0 || (amtCol < 0 && debitCol < 0 && creditCol < 0)) {
       throw new Error(`Could not auto-detect Date/Description/Amount columns. Found headers: ${headers.slice(0, 6).join(", ")}`);
@@ -236,11 +241,17 @@
         const cred = creditCol >= 0 ? Math.abs(cleanNum(r[creditCol])) : 0;
         signedAmt = cred - deb;
       }
+      let typeHint = "";
+      if (profile === "apple_card") {
+        typeHint = REC.appleCardTypeHint(typeCol >= 0 ? r[typeCol] : "", signedAmt);
+        signedAmt = -signedAmt;
+      }
       if (Math.abs(signedAmt) < 0.001) continue;
 
-      const merchant = cleanMerchantName(rawDesc);
+      const apMerchant = profile && merchCol >= 0 ? String(r[merchCol] || "").trim() : "";
+      const merchant = apMerchant || cleanMerchantName(rawDesc);
       const isTransfer = /\b(transfer|xfer|from sav|to sav|from chk|to chk|online transfer|payment thank you)\b/i.test(fullDesc);
-      const type = isTransfer ? "transfer" : signedAmt >= 0 ? "income" : "expense";
+      const type = isTransfer ? "transfer" : typeHint === "refund" ? "refund" : signedAmt >= 0 ? "income" : "expense";
       const amt = Math.round(Math.abs(signedAmt) * 100) / 100;
       const csvCat = catCol >= 0 ? String(r[catCol] || "").trim() : "";
       const category = (csvCat && csvCat.toLowerCase() !== "debit" && csvCat.toLowerCase() !== "credit")
@@ -258,7 +269,7 @@
         category,
         type,
         amount: amt,
-        signed_amount: type === "income" ? amt : -amt,
+        signed_amount: type === "income" || type === "refund" ? amt : -amt,
         source: "mobile_csv",
         import_hash: hash,
         notes: rawDesc !== merchant ? `Raw: ${rawDesc}` : "",
@@ -272,6 +283,7 @@
       header_row: hIdx + 1,
       headers,
       rows: txns,
+      profile,
       dup_count: dupCount,
       new_count: txns.length - dupCount,
     };

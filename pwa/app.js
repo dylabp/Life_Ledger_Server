@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.3.2";
+  const PWA_VERSION = "13.3.3";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -2609,6 +2609,7 @@
     // A pull with unsynced edits pushes or merges them (never replaces), so this one call covers both directions.
     if (state.dirty) await pushLocalToServer({ silent });
     else await pullLatestFromServer({ silent });
+    if (typeof mobileAutoPullShortcuts === "function") mobileAutoPullShortcuts();
   }
 
   async function commitLocalEdit(msg) {
@@ -11850,6 +11851,7 @@
     const accs = tbl("accounts");
     let parsedState = null;
     let lastRawFiles = null;
+    const bankUi = { acc: "", inv: false, upd: true }; // the sheet re-renders after a parse; keep what the user picked
 
     const renderView = () => {
       let optsHtml = "";
@@ -11858,11 +11860,11 @@
           <div class="m-field"><label>Target Account</label>
             <select class="m-select" id="imp-acc-id">
               <option value="">— No account —</option>
-              ${accs.map((a) => `<option value="${a.id}">${esc(a.name)} (${money(a.balance)})</option>`).join("")}
+              ${accs.map((a) => `<option value="${a.id}" ${String(a.id) === String(bankUi.acc) ? "selected" : ""}>${esc(a.name)} (${money(a.balance)})</option>`).join("")}
             </select>
           </div>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="imp-invert" /><span>Invert signs (if charges show positive)</span></label>
-          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="imp-upd-bal" checked /><span>Update account balance automatically</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="imp-invert" ${bankUi.inv ? "checked" : ""} /><span>Invert signs (if charges show positive)</span></label>
+          <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="imp-upd-bal" ${bankUi.upd ? "checked" : ""} /><span>Update account balance automatically</span></label>
         `;
       } else if (kind === "stride") {
         optsHtml = `
@@ -11882,10 +11884,15 @@
         if (kind === "bank") {
           const sample = parsedState.rows.slice(0, 6).map((r) => `
             <div class="m-row">
-              <div class="m-row-main"><div class="m-row-title">${esc(r.merchant)} ${r.is_dup ? '<span class="m-pill neutral">dup</span>' : ""}</div><div class="m-row-sub">${esc(r.date)} • ${esc(r.category)}</div></div>
-              <strong class="m-num ${r.type === "income" ? "m-pos" : "m-neg"}">${money(r.signed_amount, true)}</strong>
+              <div class="m-row-main"><div class="m-row-title">${esc(r.merchant)} ${r.is_dup ? '<span class="m-pill neutral">dup</span>' : ""}${r.confirm_tx_id && r.confirm_tier === "exact" ? ' <span class="m-pill" title="Matches a purchase your iPhone logged">✓ confirms your tap</span>' : ""}</div><div class="m-row-sub">${esc(r.date)} • ${esc(r.category)}</div></div>
+              <strong class="m-num ${r.type === "income" || r.type === "refund" ? "m-pos" : "m-neg"}">${money(r.signed_amount, true)}</strong>
             </div>`).join("");
-          previewHtml = `<div class="m-card" style="padding:10px;gap:6px"><div class="m-row-sub"><strong>${esc(parsedState.format)}</strong> • ${parsedState.new_count} new • ${parsedState.dup_count} duplicate(s) skipped</div>${sample}</div>`;
+          const rc = parsedState.reconcile || {};
+          const nConf = (rc.exact || 0) + (rc.likely || 0);
+          const likelyRows = parsedState.rows.map((r, i) => ({ r, i })).filter((x) => x.r.confirm_tx_id && x.r.confirm_tier === "likely");
+          const reconHtml = nConf ? `<div class="m-row-sub" style="margin-top:4px">📲 <strong>${nConf}</strong> purchase${nConf === 1 ? "" : "s"} you already logged with your iPhone ${nConf === 1 ? "is" : "are"} on this statement. ${nConf === 1 ? "It" : "They"} will be confirmed, not added twice.</div>`
+            + likelyRows.map((x) => `<label class="m-toggle-row"><input type="checkbox" class="m-row-check imp-confirm-cb" data-i="${x.i}" ${x.r.confirm !== false ? "checked" : ""} /><span>${esc(x.r.merchant)}: same as your tap (${money(x.r.confirm_tap_amount)} → ${money(x.r.amount)}${x.r.confirm_note ? `, ${esc(x.r.confirm_note)}` : ""})</span></label>`).join("") : "";
+          previewHtml = `<div class="m-card" style="padding:10px;gap:6px"><div class="m-row-sub"><strong>${esc(parsedState.format)}</strong> • ${parsedState.new_count} new • ${parsedState.dup_count} duplicate(s) skipped${parsedState.profile === "apple_card" ? " • <strong>Apple Card statement detected</strong>" : ""}</div>${reconHtml}${sample}</div>`;
         } else if (kind === "udisc") {
           const pOpts = (parsedState.players || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
           previewHtml = `<div class="m-card" style="padding:10px;gap:6px">
@@ -11928,6 +11935,9 @@
       `);
 
       document.getElementById("imp-back").onclick = () => openImportHubSheet();
+      document.querySelectorAll(".imp-confirm-cb").forEach((cb) => {
+        cb.onchange = () => { const r = parsedState && parsedState.rows && parsedState.rows[Number(cb.dataset.i)]; if (r) r.confirm = cb.checked; };
+      });
       const fileIn = document.getElementById("imp-file-in");
 
       const parseFiles = async (files) => {
@@ -11937,7 +11947,15 @@
             const accId = document.getElementById("imp-acc-id")?.value || "";
             const inv = Boolean(document.getElementById("imp-invert")?.checked);
             const hashes = new Set(tbl("transactions").map((t) => t.import_hash).filter(Boolean));
-            parsedState = Importers.parseBankCsv(text, { accountId: accId, invertSign: inv, existingHashes: hashes, rules: tbl("category_rules") });
+            let accUse = accId;
+            parsedState = Importers.parseBankCsv(text, { accountId: accUse, invertSign: inv, existingHashes: hashes, rules: tbl("category_rules") });
+            if (!accUse && parsedState.profile === "apple_card") {
+              // An Apple Card file: pick the account named Apple Card for the user, then parse again so the de-dup hashes use it.
+              const ap = accs.find((a) => /apple/i.test(`${a.name || ""} ${a.institution || ""}`));
+              if (ap) { accUse = String(ap.id); parsedState = Importers.parseBankCsv(text, { accountId: accUse, invertSign: inv, existingHashes: hashes, rules: tbl("category_rules") }); }
+            }
+            bankUi.acc = accUse; bankUi.inv = inv; bankUi.upd = Boolean(document.getElementById("imp-upd-bal")?.checked);
+            applyStatementReconcile(parsedState, accUse);
           } else if (kind === "udisc") {
             const text = await files[0].text();
             const rKeys = new Set(tbl("disc_golf_rounds").map((r) => {
@@ -11989,15 +12007,24 @@
           const arr = ensureTable("transactions");
           const updBal = Boolean(document.getElementById("imp-upd-bal")?.checked);
           let added = 0;
+          let confirmed = 0;
+          const reconOn = Boolean(parsedState.reconcile && parsedState.reconcile.enabled && window.LL_STMTREC);
+          const runId = `import:${Date.now()}`;
           parsedState.rows.forEach((r) => {
             if (r.is_dup) return;
-            const { is_dup, signed_amount, ...clean } = r;
-            arr.push({ id: nextId(arr), ...clean });
+            const { is_dup, signed_amount, confirm_tx_id, confirm, confirm_tier, confirm_tap_amount, confirm_note, ...clean } = r;
+            const newId = nextId(arr);
+            arr.push({ id: newId, ...clean });
+            // A line that confirms a purchase the iPhone already logged replaces it (the tap row is kept in the merge log, so Undo brings it back).
+            const tap = reconOn && confirm_tx_id && confirm !== false
+              ? arr.find((t) => String(t.id) === String(confirm_tx_id) && t.source === "ios_shortcut" && String(t.account_id) === String(clean.account_id))
+              : null;
+            if (tap && _sdMerge(newId, tap.id, { run_id: runId, reason: window.LL_STMTREC.REASON_CONFIRMS })) { confirmed++; added++; return; } // the tap already moved the balance
             if (updBal && clean.account_id) adjustAccountBal(clean.account_id, clean.type === "income" ? clean.amount : -clean.amount);
             added++;
           });
           const gigAuto = added ? autoLogGigDeposits() : 0;
-          msg = `Imported ${added} transaction(s) (${parsedState.dup_count} duplicate(s) skipped) 🏦${gigAuto ? ` • ⚡ ${gigAuto} gig deposit(s) logged` : ""}`;
+          msg = `Imported ${added} transaction(s) (${parsedState.dup_count} duplicate(s) skipped${confirmed ? `, ${confirmed} confirmed from your iPhone` : ""}) 🏦${gigAuto ? ` • ⚡ ${gigAuto} gig deposit(s) logged` : ""}`;
         } else if (kind === "udisc") {
           const rArr = ensureTable("disc_golf_rounds");
           const sArr = ensureTable("disc_golf_scores");
@@ -26380,6 +26407,20 @@
       ${list}<div class="m-row-sub" style="margin-top:6px">Nothing is deleted for good: each merge keeps a copy you can restore, and “Undo this run” brings a whole run back.</div>
       ${enable ? `<button type="button" class="m-btn primary" id="btn-m-sd-enable-auto" style="margin-top:8px;width:100%">Turn on auto-merge</button>` : ""}`;
   }
+  // Mark preview rows of a bank statement that confirm a purchase the iPhone Shortcut already logged (rules shared with desktop: static/statement_reconcile.js).
+  function applyStatementReconcile(ps, accId) {
+    ps.reconcile = { enabled: getMobileSetting("import_reconcile_shortcuts", "true") !== "false", exact: 0, likely: 0 };
+    const REC = window.LL_STMTREC;
+    if (!ps.reconcile.enabled || !REC || !accId) return;
+    const taps = tbl("transactions").filter((t) => t.source === REC.SHORTCUT_SOURCE && String(t.account_id) === String(accId) && !Number(t.is_transfer || 0));
+    if (!taps.length) return;
+    const probe = ps.rows.map((r) => ({ ...r, is_duplicate: r.is_dup }));
+    REC.reconcile(probe, taps).forEach((p) => {
+      const r = ps.rows[p.row_index];
+      r.confirm_tx_id = p.tx_id; r.confirm = true; r.confirm_tier = p.tier; r.confirm_tap_amount = p.tx_amount; r.confirm_note = p.note;
+      ps.reconcile[p.tier]++;
+    });
+  }
   // Merge a duplicate into the transaction to keep. The removed row is stored whole in transaction_merge_log so Undo can bring it back.
   function _sdMerge(keptId, removedId, meta) {
     const arr = ensureTable("transactions");
@@ -26496,6 +26537,7 @@
     render(); window.scrollTo(0, 0);
   }
   const SETUP_FNS_M = {
+    appleCard: () => openMobileAppleCardSheet(),
     studio: () => openMobileFullSetupStudio(),
     tabs: () => openDisableTabsSheet(),
     twofa: () => openMobileTwoFASheet(),
@@ -26516,6 +26558,36 @@
       const b = document.getElementById("m-install-close"); if (b) b.onclick = closeSheet;
     },
   };
+  /** Apple Card setup: Wallet taps + statement import, with the two toggles that keep them from duplicating. */
+  function openMobileAppleCardSheet() {
+    const G = (window.LL_STMTREC && window.LL_STMTREC.APPLE_CARD_GUIDE) || {};
+    const on = (k, def) => ["true", "1", "yes", "on"].includes(String(getMobileSetting(k, def ? "true" : "false")).toLowerCase());
+    const hasAcc = tbl("accounts").some((a) => a && a.is_active !== 0 && /apple/i.test(`${a.name || ""} ${a.institution || ""}`));
+    openSheet(`
+      <h3>🍎 Apple Card</h3>
+      <div class="m-muted" style="font-size:12.5px;line-height:1.5">${esc(G.intro || "")}</div>
+      ${hasAcc ? "" : `<div class="m-banner" style="font-size:12px">Add an account named <strong>Apple Card</strong> first (Money &rarr; Accounts, type Credit Card). Taps and statements are matched to it.</div>`}
+      <div class="m-card" style="padding:10px;gap:6px"><strong>${esc(G.tapTitle || "")}</strong><div class="m-row-sub">${esc(G.tapBody || "")}</div>
+        <button type="button" class="m-btn primary" id="m-apc-taps">📲 Set up the Wallet automation</button></div>
+      <div class="m-card" style="padding:10px;gap:6px"><strong>${esc(G.statementTitle || "")}</strong>
+        <ol style="margin:4px 0 4px 18px;padding:0;font-size:12.5px;line-height:1.5">${(G.statementSteps || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ol>
+        <div class="m-row-sub">${esc(G.statementBody || "")}</div>
+        <button type="button" class="m-btn primary" id="m-apc-import">⇪ Import a statement</button></div>
+      <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="m-apc-reconcile" ${on("import_reconcile_shortcuts", true) ? "checked" : ""} /><span><strong>${esc(G.reconcileLabel || "")}</strong><br/><span class="m-row-sub">${esc(G.reconcileHelp || "")}</span></span></label>
+      <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="m-apc-autopull" ${on("shortcut_inbox_auto_pull", false) ? "checked" : ""} /><span><strong>${esc(G.autoPullLabel || "")}</strong><br/><span class="m-row-sub">${esc(G.autoPullHelp || "")}</span></span></label>
+      <button type="button" class="m-btn" id="m-apc-close">Done</button>`);
+    const bind = (id, key) => { const el = document.getElementById(id); if (el) el.onchange = () => { setMobileSetting(key, el.checked ? "true" : "false"); commitLocalEdit("Saved ✓"); }; };
+    bind("m-apc-reconcile", "import_reconcile_shortcuts");
+    bind("m-apc-autopull", "shortcut_inbox_auto_pull");
+    const go = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+    go("m-apc-close", closeSheet);
+    go("m-apc-taps", () => {
+      if (window.MobileShortcutsHub && window.MobileShortcutsHub.preselect) window.MobileShortcutsHub.preselect(state, "apple_pay");
+      setupGoMore("shortcuts");
+    });
+    go("m-apc-import", () => { closeSheet(); openImportHubSheet(); });
+  }
+
   async function launchMobileSetup(id) {
     const H = window.MobileSetupHub;
     if (!H) return;
@@ -30377,27 +30449,7 @@
       }
       if (window.MobileCycleTracker && window.MobileCycleTracker.handleClick(target, { state, tbl, ensureTable, readPref, savePref, commit: commitLocalEdit, toast, rerender: safeBgRender })) return;
       if (window.MobileDietTracker && window.MobileDietTracker.handleClick(target, { ensureTable, nextId, commitLocalEdit, openSheet, closeSheet, toast, render: safeBgRender })) return;
-      if (window.MobileShortcutsHub && window.MobileShortcutsHub.handleClick(target, {
-        state,
-        api,
-        tbl,
-        upsert: (tableName, obj) => {
-          if (!state.snapshot) state.snapshot = { tables: {} };
-          if (!state.snapshot.tables) state.snapshot.tables = {};
-          if (!Array.isArray(state.snapshot.tables[tableName])) state.snapshot.tables[tableName] = [];
-          const arr = state.snapshot.tables[tableName];
-          if (obj.id != null) {
-            const idx = arr.findIndex((r) => String(r.id) === String(obj.id));
-            if (idx >= 0) { arr[idx] = { ...arr[idx], ...obj }; return; }
-          }
-          const maxId = arr.reduce((m, r) => Math.max(m, Number(r.id || 0) || 0), 0);
-          arr.push({ ...obj, id: obj.id != null ? obj.id : maxId + 1 });
-        },
-        saveLocal: () => saveEncryptedLocalSnapshot(),
-        toast,
-        rerender: safeBgRender,
-        isTabOff: (t) => isTabDisabled(t),
-      })) return;
+      if (window.MobileShortcutsHub && window.MobileShortcutsHub.handleClick(target, mobileShortcutCtx())) return;
       if (window.MobileServerAdmin && window.MobileServerAdmin.handleClick(target, { state, api, toast, rerender: safeBgRender })) return;
       if (target.closest("#btn-m-exp-loan-toggle")) {
         const next = readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "0" : "1";
@@ -32621,8 +32673,53 @@
     };
   }
 
+  // What the Shortcuts hub needs to read and write the local snapshot (also used by the opt-in background pull below).
+  function mobileShortcutCtx() {
+    return {
+      state,
+      api,
+      tbl,
+      upsert: (tableName, obj) => {
+        if (!state.snapshot) state.snapshot = { tables: {} };
+        if (!state.snapshot.tables) state.snapshot.tables = {};
+        if (!Array.isArray(state.snapshot.tables[tableName])) state.snapshot.tables[tableName] = [];
+        const arr = state.snapshot.tables[tableName];
+        if (obj.id != null) {
+          const idx = arr.findIndex((r) => String(r.id) === String(obj.id));
+          if (idx >= 0) { arr[idx] = { ...arr[idx], ...obj }; return; }
+        }
+        const maxId = arr.reduce((m, r) => Math.max(m, Number(r.id || 0) || 0), 0);
+        arr.push({ ...obj, id: obj.id != null ? obj.id : maxId + 1 });
+      },
+      // Imported Shortcut items are local edits: mark them dirty so a later pull cannot replace them, and push them to the desktop.
+      saveLocal: async () => {
+        noteLocalChange();
+        await saveEncryptedLocalSnapshot();
+        if (navigator.onLine && state.syncState !== "quota" && readPref("auto_push_edits", "1") === "1") scheduleAutoPush(1500);
+      },
+      toast,
+      rerender: safeBgRender,
+      isTabOff: (t) => isTabDisabled(t),
+      setSetting: (k, v) => { setMobileSetting(k, v); commitLocalEdit("Saved ✓"); },
+    };
+  }
+  // Opt-in (setting `shortcut_inbox_auto_pull`, off by default): pull the Shortcut inbox when the app opens, comes back to the
+  // foreground and after a sync. Keeps purchases from waiting on the sync server (as plain text, a Shortcut cannot encrypt).
+  async function mobileAutoPullShortcuts() {
+    try {
+      if (state.simMode || !(state.auth && state.auth.token) || state._mScPulling) return;
+      if (String(getMobileSetting("shortcut_inbox_auto_pull", "false")).toLowerCase() !== "true") return;
+      if (!window.MobileShortcutsHub || Date.now() - Number(state._mScLastPull || 0) < 60000) return;
+      state._mScPulling = true; state._mScLastPull = Date.now();
+      const c = mobileShortcutCtx();
+      await window.MobileShortcutsHub.pullAndImport(c.state, c.api, c.upsert, c.tbl, c.saveLocal, c.toast, c.rerender, c.isTabOff, { silent: true });
+    } catch (_) { /* never bother the user from a background pull */ } finally { state._mScPulling = false; }
+  }
+
   async function boot() {
     maybeAutoEnableTrendsM();
+    setTimeout(mobileAutoPullShortcuts, 12000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) mobileAutoPullShortcuts(); });
     setTimeout(maybeSocialAutoV6M, 2500);
     setTimeout(mobileAutoReceiveTags, 9000);
     setInterval(mobileAutoReceiveTags, 5 * 60 * 1000);
@@ -32841,7 +32938,7 @@
     } catch {}
   }
 
-  // ---- v11.3.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.3.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

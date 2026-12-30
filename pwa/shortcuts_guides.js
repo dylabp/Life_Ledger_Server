@@ -116,13 +116,14 @@ window.LL_SHORTCUTS = (function () {
         subtitle: "Logs tap-to-pay & updates Apple Card balance automatically",
         endpoint: `${base}/sync/v1/ingest/transaction`,
         token: tok,
-        body: `{\n  "merchant": "Merchant (from Shortcut Input)",\n  "amount": 12.50,\n  "type": "expense",\n  "card": "Apple Card",\n  "category": "Dining",\n  "notes": "Auto-logged from Apple Pay"\n}`,
+        body: `{\n  "merchant": "Merchant (from Shortcut Input)",\n  "amount": 12.50,\n  "type": "expense",\n  "card": "Apple Card",\n  "category": "Dining",\n  "time": "2026-12-30T14:05:00",\n  "notes": "Auto-logged from Apple Pay"\n}`,
         fields: [
           ["merchant", "text", "Pick Shortcut Input → Merchant."],
           ["amount", "number", "Dollar amount (positive works; sign is handled by type)."],
           ["type", "text", "expense (default), payment, refund, or income."],
           ["card", "text", "Exact account name (e.g. Apple Card) — links transaction & updates its running balance!"],
           ["category", "text", "Optional category name."],
+          ["time", "text", "Optional: Current Date as ISO 8601. If Wallet fires twice for one tap, LifeLedger stores it once."],
         ],
         steps: [
           "Open Apple Shortcuts → Automation tab → ＋ → Transaction.",
@@ -285,7 +286,7 @@ window.LL_SHORTCUTS = (function () {
     const auto = {
       health: { t: "Make it automatic", p: ["In Shortcuts open the <strong>Automation</strong> tab → <strong>＋</strong> → <strong>Time of Day</strong> → pick <strong>10:00 PM</strong>, <strong>Daily</strong> → <strong>Run Immediately</strong> → choose “" + sc + "”.", "Want to add or drop a metric later? Come back to this goal, change the ticks and edit the same Shortcut."] },
       run: { t: "Make it automatic", p: ["Shortcuts → <strong>Automation</strong> → <strong>＋</strong> → <strong>Workout</strong> → <strong>Ends</strong> → <strong>Run Immediately</strong> → choose “" + sc + "”.", "Your runs then show up in the Running app after you pull them in. Nothing is lost if the Running app is turned off; it just stays hidden."] },
-      apple_pay: { t: "Done!", p: ["Now every tap-to-pay with those cards is logged for you. Check the Money tab after your next purchase."] },
+      apple_pay: { t: "Done!", p: ["Now every tap-to-pay with those cards is logged for you. Check the Money tab after your next purchase.", "When your monthly statement arrives, import it (Setup Hub → Apple Card). Matching purchases are confirmed, not duplicated."] },
       meds: { t: "Use it with Siri", p: ["Say “Hey Siri, " + sc + "”, or assign it to your Action Button or Back Tap."] },
       workout: { t: "Make it automatic", p: ["Shortcuts → <strong>Automation</strong> → <strong>＋</strong> → <strong>Workout</strong> → <strong>Ends</strong> → <strong>Run Immediately</strong> → choose “" + sc + "”."] },
     }[goal];
@@ -315,7 +316,7 @@ window.LL_SHORTCUTS = (function () {
       ],
       apple_pay: [
         { t: "Start an automation", p: ["Shortcuts → <strong>Automation</strong> tab → <strong>＋</strong> → <strong>Transaction</strong>. Pick your cards, choose <strong>Run Immediately</strong>, then <strong>Next</strong> → <strong>New Blank Automation</strong>."] },
-        _post("transaction", sc, "Add fields: <code>merchant</code> = <em>Shortcut Input → Merchant</em>, <code>amount</code> = <em>Shortcut Input → Amount</em>, <code>card</code> = the exact name of your account in LifeLedger (for example Apple Card).", ["merchant", "amount", "card"]),
+        _post("transaction", sc, "Add fields: <code>merchant</code> = <em>Shortcut Input → Merchant</em>, <code>amount</code> = <em>Shortcut Input → Amount</em>, <code>card</code> = the exact name of your account in LifeLedger (for example Apple Card). Optional: <code>time</code> = <em>Current Date</em> (format ISO 8601) so a double-fired tap is stored once.", ["merchant", "amount", "card", "time"], "Tap-to-pay only: online purchases, refunds and payments never fire this. Import your monthly statement to fill those in. The statement then <strong>confirms</strong> the taps you logged instead of adding them twice."),
         test, auto,
       ],
       meds: [

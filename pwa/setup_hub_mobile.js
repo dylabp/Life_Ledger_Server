@@ -81,6 +81,17 @@ window.MobileSetupHub = (function () {
 
     var imp = tbl("import_logs").length;
     out.imports = imp ? st("ok", plural(imp, "file") + " imported so far") : st("todo", "No files imported yet");
+    var apIds = tbl("accounts").filter(function (a) { return a && a.is_active !== 0 && /apple/i.test(String(a.name || "") + " " + String(a.institution || "")); }).map(function (a) { return String(a.id); });
+    if (!apIds.length) out.apple_card = st("todo", "Add an account called Apple Card, then log taps or import a statement");
+    else {
+      var apTx = tbl("transactions").filter(function (t) { return t && apIds.indexOf(String(t.account_id)) >= 0; });
+      var apTaps = apTx.filter(function (t) { return t.source === "ios_shortcut"; }).length;
+      var apStm = apTx.filter(function (t) { return ["csv_import", "ofx_import", "tsv_import", "json_import", "mobile_csv"].indexOf(t.source) >= 0; }).length;
+      var apConf = tbl("transaction_merge_log").filter(function (l) { return l && l.reason === "statement_confirms_shortcut"; }).length;
+      out.apple_card = apTaps || apStm
+        ? st("ok", [apTaps ? plural(apTaps, "Wallet tap") : "", apStm ? plural(apStm, "statement line") + " imported" : "", apConf ? apConf + " confirmed" : ""].filter(Boolean).join(" · "))
+        : st("todo", "Account ready. Set up Wallet taps or import a statement");
+    }
     var mailN = tbl("email_accounts").filter(function (a) { return a && a.is_enabled !== 0; }).length;
     out.mail = off("mail") || ctx.getMobileSetting("feature_mail_enabled", "false") !== "true" ? st("off", "Mail is turned off") : mailN ? st("ok", plural(mailN, "mailbox", "mailboxes") + " connected") : st("todo", "Add a mailbox with an app password");
     out.gig = off("work") ? st("off", "Work & Gigs is turned off") : tbl("spark_entries").length || ctx.getMobileGigPlatforms().some(function (p) { return p && p.enabled; }) ? st("ok", "Gig platforms configured") : st("todo", "Pick your platforms (Spark, DoorDash, Instacart…)");

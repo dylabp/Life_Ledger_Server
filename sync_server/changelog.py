@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.3.3",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.3.3 — Apple Card: Wallet taps and statement import without duplicates + Mobile PWA v13.3.3",
+        "highlights": [
+            "Bundles Mobile PWA v13.3.3.",
+            "Apple Card statements are recognised (CSV/OFX): charges, payments and credits come in with the right signs, no Flip +/- needed",
+            "A statement line now confirms a purchase your iPhone Wallet automation already logged instead of adding a second copy (exact matches automatic, tips and gas holds shown in the preview; deleting the import brings the tap back)",
+            "The same Wallet tap sent twice is stored once, and a tap pulled after the statement is skipped",
+            "New Apple Card item in the Setup Hub (desktop and phone) plus opt-in auto-pull of the Shortcut inbox",
+        ],
+    },
+    {
         "version": "11.3.2",
         "date": "2026-12-30",
         "channel": "release",

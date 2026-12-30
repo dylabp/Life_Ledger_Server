@@ -129,6 +129,22 @@ window.MobileShortcutsHub = (function () {
       const matchedAcc = _matchShortcutAccount(p.card || p.account || p.account_name, tblFn);
       const merch = String(p.merchant || p.payee || p.name || "Apple Pay").slice(0, 120);
       const desc = String(p.description || merch).slice(0, 160);
+      // Skip a tap that is already stored (the Shortcut fired twice) or that a statement import / bank feed already lists.
+      // Rules are shared with the desktop (static/statement_reconcile.js); typed-in rows never swallow a tap.
+      const REC = window.LL_STMTREC;
+      let tapHash = "";
+      if (REC && matchedAcc) {
+        const accNum = Number(matchedAcc.id);
+        tapHash = REC.tapHash(accNum, p.time || p.tap_time, amt, merch);
+        const txs = tblFn("transactions");
+        if (tapHash && txs.some((t) => t.import_hash === tapHash)) return "duplicate";
+        const setting = (tblFn("settings").find((x) => x && x.key === "import_reconcile_shortcuts") || {}).value;
+        if (String(setting == null ? "true" : setting).trim().toLowerCase() !== "false") {
+          const claimed = new Set(tblFn("transaction_merge_log").filter((l) => l.reason === REC.REASON_CONFIRMS).map((l) => Number(l.kept_id)));
+          const near = txs.filter((t) => Number(t.account_id) === accNum);
+          if (REC.alreadyRecorded([{ date: dt, merchant: merch, description: desc, amount: amt, type }], near, claimed).length) return "duplicate";
+        }
+      }
       upsertFn("transactions", {
         date: dt,
         account_id: matchedAcc ? Number(matchedAcc.id) : null,
@@ -141,6 +157,7 @@ window.MobileShortcutsHub = (function () {
         category: String(p.category || "Uncategorized").slice(0, 60),
         notes: String(p.notes || (p.card ? `Card: ${p.card}` : "Imported via iPhone Shortcut")).slice(0, 300),
         is_demo: 0,
+        ...(tapHash ? { import_hash: tapHash } : {}),
       });
       // Update matched account running balance (respecting balance_locked)
       if (matchedAcc && amt > 0 && Number(matchedAcc.balance_locked || 0) !== 1) {
@@ -271,8 +288,9 @@ window.MobileShortcutsHub = (function () {
     return "generic";
   }
 
-  async function pullAndImport(state, api, upsertFn, tblFn, saveLocalFn, toast, rerender, isTabOff) {
+  async function pullAndImport(state, api, upsertFn, tblFn, saveLocalFn, toast, rerender, isTabOff, opts) {
     const sh = ensureStore(state);
+    const silent = Boolean(opts && opts.silent === true); // background pulls only speak up when they import something
     if (!state.auth || !state.auth.token) return;
     try {
       const r = await api("/sync/v1/shortcuts/inbox");
@@ -280,8 +298,7 @@ window.MobileShortcutsHub = (function () {
       if (!items.length) {
         sh.inboxCount = 0;
         sh.lastPullMsg = "Inbox is empty — nothing queued.";
-        toast("Shortcut inbox is empty.");
-        rerender();
+        if (!silent) { toast("Shortcut inbox is empty."); rerender(); }
         return;
       }
       const counts = {};
@@ -301,7 +318,7 @@ window.MobileShortcutsHub = (function () {
       toast(`Imported ${items.length} Shortcut item(s) ✓`);
       rerender();
     } catch (e) {
-      toast((e && e.message) || "Could not import Shortcut inbox.", true);
+      if (!silent) toast((e && e.message) || "Could not import Shortcut inbox.", true);
     }
   }
 
@@ -840,14 +857,21 @@ window.MobileShortcutsHub = (function () {
     _checkInbox(ctx, false);
   }
 
-  function _statusCard(sh, signedIn) {
+  function _settingOn(state, key) {
+    const t = (state.snapshot && state.snapshot.tables && state.snapshot.tables.settings) || [];
+    const r = t.find((x) => x && x.key === key);
+    return r ? ["true", "1", "yes", "on"].includes(String(r.value).toLowerCase()) : false;
+  }
+
+  function _statusCard(sh, signedIn, autoPull) {
     const hasTok = sh.tokens.length > 0 || Boolean(sh.lastCreatedToken);
     if (!signedIn) return `<div class="m-card"><div class="m-card-title"><span>⚡ iPhone Shortcuts</span><span class="m-pill neutral">Not connected</span></div>
       <div class="m-row-sub">Shortcuts send data from your iPhone to your own LifeLedger server, so you need to be signed in. The one-time Health history import below works without signing in.</div></div>`;
     return `<div class="m-card"><div class="m-card-title"><span>⚡ iPhone Shortcuts</span><span class="m-pill ${hasTok ? "green" : "amber"}">${hasTok ? "Private link ready ✓" : "Not set up yet"}</span></div>
       <div class="m-row-sub">${sh.inboxCount > 0 ? `<strong>${sh.inboxCount} item${sh.inboxCount === 1 ? "" : "s"} waiting</strong> from your iPhone, ready to import.` : (hasTok ? "Nothing waiting. New data from your Shortcuts shows up here." : "Pick a goal below. We'll walk you through it one step at a time.")}</div>
       ${sh.lastPullMsg ? `<div class="m-pill green" style="white-space:normal;text-align:left;padding:7px 10px">${esc(sh.lastPullMsg)}</div>` : ""}
-      <div class="m-btn-row">${sh.inboxCount > 0 ? `<button type="button" class="m-btn primary sm" id="btn-m-sc-pull">⬇ Pull now (${sh.inboxCount})</button>` : ""}<button type="button" class="m-btn sm" id="btn-m-sc-refresh">↻ Refresh</button>${sh.inboxCount > 0 ? `<button type="button" class="m-btn danger sm" id="btn-m-sc-clear">Clear</button>` : ""}</div></div>`;
+      <div class="m-btn-row">${sh.inboxCount > 0 ? `<button type="button" class="m-btn primary sm" id="btn-m-sc-pull">⬇ Pull now (${sh.inboxCount})</button>` : ""}<button type="button" class="m-btn sm" id="btn-m-sc-refresh">↻ Refresh</button>${sh.inboxCount > 0 ? `<button type="button" class="m-btn danger sm" id="btn-m-sc-clear">Clear</button>` : ""}</div>
+      <label class="m-toggle-row"><input type="checkbox" class="m-row-check" id="m-sc-autopull" ${autoPull ? "checked" : ""} /><span>Pull my iPhone inbox automatically<br/><span class="m-row-sub">When the app opens or syncs. Purchases wait on your server as plain text until pulled.</span></span></label></div>`;
   }
 
   function render(state) {
@@ -890,7 +914,7 @@ window.MobileShortcutsHub = (function () {
         <details class="m-wiz-more"><summary>More automations</summary><div class="m-wiz-goals" style="margin-top:6px">${_MORE_GOALS.map(_goalCard).join("")}</div></details></div>`;
     }
     return `
-      ${_statusCard(sh, signedIn)}
+      ${_statusCard(sh, signedIn, _settingOn(state, "shortcut_inbox_auto_pull"))}
       ${main}
       <details class="m-card m-details-card" ${isAdv ? "open" : ""}>
         <summary><span>🔧 Private links &amp; full technical reference</span><span class="m-pill neutral">${isAdv ? "Advanced" : "Tap to open ▾"}</span></summary>
@@ -1033,6 +1057,8 @@ window.MobileShortcutsHub = (function () {
       return true;
     }
     if (target.closest("#btn-m-sc-refresh")) { refresh(state, api, rerender); return true; }
+    const apCb = target.closest("#m-sc-autopull");
+    if (apCb && ctx.setSetting) { ctx.setSetting("shortcut_inbox_auto_pull", apCb.checked ? "true" : "false"); return true; }
     if (target.closest("#btn-m-sc-pull")) { pullAndImport(state, api, upsert, tbl, saveLocal, toast, rerender, ctx.isTabOff); return true; }
     if (target.closest("#btn-m-sc-clear")) {
       if (!confirm("Delete all queued Shortcut items on the server without importing?")) return true;
@@ -1083,5 +1109,8 @@ window.MobileShortcutsHub = (function () {
     return false;
   }
 
-  return { refresh, render, handleClick, importAppleHealthXml, pullAndImport };
+  /** Open the guided setup on a goal (used by the Setup Hub). */
+  function preselect(state, goal) { const sh = ensureStore(state); sh.goal = goal || ""; sh.step = 0; sh.testMsg = ""; sh.testOk = false; }
+
+  return { refresh, render, handleClick, importAppleHealthXml, pullAndImport, preselect };
 })();
