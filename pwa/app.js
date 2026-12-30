@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.3.0";
+  const PWA_VERSION = "13.3.1";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -21937,7 +21937,13 @@
             </details>
           ` : `<div class="m-muted" style="font-size:11.5px">Experimental &amp; OFF by default. Lets you connect a second free Plaid dev account for up to <strong>20</strong> linked banks &amp; brokerages.</div>`}
         </div>
+        ${(() => {
+          const cxs = (window.LL_PLAIDRULES && window.LL_PLAIDRULES.describeConnections) ? window.LL_PLAIDRULES.describeConnections(plEnrs) : [];
+          const extras = plEnrs.map((e, i) => ({ e, i, c: cxs[i] })).filter((x) => x.c && x.c.verdict === "extra");
+          return extras.length ? `<div class="m-card" style="border:1px solid rgba(239,68,68,0.55);gap:4px"><div><strong>${extras.length} connection${extras.length === 1 ? " is" : "s are"} not needed</strong></div><div class="m-row-sub">${extras.map((x) => esc(x.e.institution_name || "Bank") + " (linked " + esc(String(x.e.linked_at || x.e.created_at || "").slice(0, 10) || "?") + ")").join(", ")}. Tap the red <strong>Disconnect</strong> button on ${extras.length === 1 ? "it" : "each"}. Your accounts and history stay on the connection marked <strong>Keep</strong>.</div></div>` : "";
+        })()}
         ${plEnrs.length ? plEnrs.map((e, ei) => {
+          const cx = (window.LL_PLAIDRULES && window.LL_PLAIDRULES.describeConnections) ? window.LL_PLAIDRULES.describeConnections(plEnrs)[ei] : null;
           const accs = e.accounts || [];
           const unmap = accs.filter((a) => !a.local_account_id).length;
           const onCnt = accs.filter((a) => a.sync_enabled && a.local_account_id).length;
@@ -21946,15 +21952,17 @@
               <span>🏛 ${esc(e.institution_name || "Connected Bank")}</span>
               <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
                 ${secOn || _normMobilePlaidSlot(e.app_slot) === "secondary" ? `<span class="m-pill ${_normMobilePlaidSlot(e.app_slot) === "secondary" ? "blue" : "neutral"}" style="font-size:9.5px">${_normMobilePlaidSlot(e.app_slot) === "secondary" ? esc(secLabel) : "App 1"}</span>` : ""}
-                <span class="m-pill ${e.status === "active" ? "green" : "amber"}">${mobilePlaidStatusLabel(e)}</span>
-                ${bsAdv ? `<button type="button" class="m-pill red" style="border:none;cursor:pointer" data-m-plaid-del="${ei}">Remove</button>` : ""}
+                <span class="m-pill ${cx ? (cx.verdict === "working" ? "green" : cx.verdict === "extra" ? "red" : "amber") : (e.status === "active" ? "green" : "amber")}">${esc(cx ? cx.label : mobilePlaidStatusLabel(e))}</span>
+                ${bsAdv && !(cx && cx.verdict === "extra") ? `<button type="button" class="m-pill red" style="border:none;cursor:pointer" data-m-plaid-del="${ei}">Remove</button>` : ""}
               </span>
             </div>
-            <div class="m-muted" style="font-size:11.5px">${onCnt}/${accs.length} account${accs.length === 1 ? "" : "s"} syncing</div>
+            <div class="m-muted" style="font-size:11.5px">${onCnt}/${accs.length} account${accs.length === 1 ? "" : "s"} syncing • linked ${esc(String(e.linked_at || e.created_at || "").slice(0, 10) || "?")}</div>
+            ${cx ? `<div class="m-muted" style="font-size:11.5px">${esc(cx.hint)}</div>` : ""}
+            ${cx && cx.verdict === "extra" ? `<button type="button" class="m-btn sm" style="color:#f87171;align-self:flex-start" data-m-plaid-del="${ei}">Disconnect (not needed)</button>` : ""}
             ${e.last_error ? `<div class="m-muted" style="font-size:11px;color:#fbbf24">${esc(e.last_error)}</div>` : ""}
             ${!bsAdv ? `
               <div style="display:flex;gap:5px;flex-wrap:wrap">
-                ${accs.map((a) => `<span class="m-pill ${a.local_account_id && a.sync_enabled ? "neutral" : "amber"}" style="font-size:10px">${esc(a.name)}${a.last_four ? ` ••${esc(a.last_four)}` : ""}</span>`).join("")}
+                ${accs.map((a) => { const la = a.local_account_id ? localAccs.find((x) => String(x.id) === String(a.local_account_id)) : null; return `<span class="m-pill ${a.local_account_id && a.sync_enabled ? "neutral" : "amber"}" style="font-size:10px">${esc(a.name)}${a.last_four ? ` ••${esc(a.last_four)}` : ""} ${a.local_account_id ? `✓ ${la ? esc(la.name) : "linked"}` : "⚠ not linked"}</span>`; }).join("")}
               </div>
               <div class="m-btn-row">
                 ${mobilePlaidExtraBtns(e, ei)}
@@ -32778,7 +32786,7 @@
     } catch {}
   }
 
-  // ---- v11.3.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.3.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

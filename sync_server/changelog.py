@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.3.1",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.3.1 — Bank Sync: clear Keep / Disconnect labels on every connection + Mobile PWA v13.3.1",
+        "highlights": [
+            "Bundles Mobile PWA v13.3.1.",
+            "Each bank connection now says Working · keep, Needs reconnect, or Extra · safe to disconnect, with its id and link date, and a banner lists which ones to disconnect (desktop and phone)",
+            "Every account shows whether it is linked to one of your accounts, and to which; the phone shows a Disconnect button on extra copies even in basic mode",
+        ],
+    },
+    {
         "version": "11.3.0",
         "date": "2026-12-30",
         "channel": "release",

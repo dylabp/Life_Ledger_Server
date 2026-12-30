@@ -153,9 +153,51 @@
     return cands.length === 1 ? cands[0].id : null;
   }
 
+  /**
+   * Display only: tells the user which connections to keep and which are safe to disconnect.
+   * enrs = [{id?, institution_name, status, last_error, accounts:[{local_account_id, sync_enabled, last_four, type, subtype, last_synced_at}], linked_at|created_at}]
+   * Returns one entry per input, same order: {verdict: working|reconnect|extra, keep, label, hint, linked, total, dupAccounts, group}.
+   * "extra" = nothing uses it any more (old copy, no accounts, or a second connection to a bank whose accounts all live on another one).
+   */
+  function describeConnections(enrs) {
+    const list = Array.isArray(enrs) ? enrs : [];
+    const info = list.map((e, i) => {
+      const accs = Array.isArray(e.accounts) ? e.accounts : [];
+      const linked = accs.filter((a) => a && a.local_account_id).length;
+      const seen = new Map(); let dup = 0;
+      accs.forEach((a) => {
+        const k = [s(a.type), s(a.subtype), s(a.last_four)].join("|").toLowerCase();
+        if (!s(a.last_four).trim()) return;
+        seen.set(k, (seen.get(k) || 0) + 1);
+      });
+      seen.forEach((n) => { if (n > 1) dup += n - 1; });
+      return { i, e, accs, linked, dup, healthy: enrollmentHealthy(e.status, e.last_error), group: normInst(e.institution_name) };
+    });
+    const byGroup = new Map();
+    info.forEach((x) => { if (!byGroup.has(x.group)) byGroup.set(x.group, []); byGroup.get(x.group).push(x); });
+    const keeperOf = new Map();
+    byGroup.forEach((rows, g) => {
+      const key = pickKeeper(rows.map((x) => ({ key: x.i, linked: x.linked > 0, healthy: x.healthy && s(x.e.status) !== "replaced", weight: x.linked,
+        synced: x.accs.some((a) => s(a.last_synced_at)), linked_at: x.e.linked_at || "" })));
+      keeperOf.set(g, key);
+    });
+    return info.map((x) => {
+      const st = s(x.e.status).toLowerCase();
+      const sibs = byGroup.get(x.group).length;
+      const isKeeper = keeperOf.get(x.group) === x.i;
+      const base = { linked: x.linked, total: x.accs.length, dupAccounts: x.dup, group: x.group, siblings: sibs };
+      if (st === "replaced") return { ...base, verdict: "extra", keep: false, label: "Old copy · safe to disconnect", hint: "A newer connection to this bank took over its accounts. Nothing uses this one." };
+      if (!x.accs.length) return { ...base, verdict: "extra", keep: false, label: "Empty · safe to disconnect", hint: "No accounts are left on this connection. Your accounts and history are on another connection." };
+      if (sibs > 1 && !isKeeper && x.linked === 0) return { ...base, verdict: "extra", keep: false, label: "Extra copy · safe to disconnect", hint: "None of its accounts are linked to yours. The same accounts are on the connection marked Keep." };
+      if (!x.healthy) return { ...base, verdict: "reconnect", keep: isKeeper, label: "Needs reconnect", hint: "The bank asked you to sign in again. Reconnect keeps your accounts and history." };
+      const keepNote = sibs > 1 && isKeeper ? "Keep this one. " : "";
+      return { ...base, verdict: "working", keep: true, label: sibs > 1 && isKeeper ? "Working · keep" : "Working", hint: `${keepNote}${x.linked} of ${x.accs.length} account${x.accs.length === 1 ? "" : "s"} linked to yours${x.dup ? `; ${x.dup} look${x.dup === 1 ? "s" : ""} like a copy` : ""}.` };
+    });
+  }
+
   const api = {
     hasProduct, isProductUnavailable, normInst, sameInstitution, localTypeFor, matchPlaidRow, matchLocalAccount,
-    cleanTs, enrollmentHealthy, sameRealAccount, pickKeeper, mayTakeOver, findAdoptable, PRODUCT_UNAVAILABLE_CODES,
+    cleanTs, enrollmentHealthy, describeConnections, sameRealAccount, pickKeeper, mayTakeOver, findAdoptable, PRODUCT_UNAVAILABLE_CODES,
   };
   root.LL_PLAIDRULES = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
