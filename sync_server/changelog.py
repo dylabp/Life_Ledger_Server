@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.6.0",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.6.0 — AI Assistant: local-first streaming chat that fits your model + Mobile PWA v13.6.0",
+        "highlights": [
+            "Bundles Mobile PWA v13.6.0.",
+            "AI answers now stream live with a Stop button, a context meter and clear first-reply / idle / total timeouts",
+            "Auto-detects Ollama, LM Studio, llama.cpp and Jan, lists their models and reads each model's real context window, so the prompt is sized to fit and never silently cut",
+            "Fixed the AI data briefing: gig, running and disc golf summaries were never included, and the Compact/Balanced/Deep depth setting was ignored",
+            "Local-server detection now covers LAN, Tailscale and .local hosts; Claude default model updated",
+        ],
+    },
+    {
         "version": "11.5.1",
         "date": "2026-12-30",
         "channel": "release",
