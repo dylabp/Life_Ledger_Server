@@ -891,7 +891,11 @@
     if (!segs.length) return `<div class="m-card"><div class="m-row-sub">Work, Gig and Paystubs are turned off. Turn them back on in More → Features &amp; Modules. Your data is kept.</div></div>`;
     let cur = ctx.readPref("work_sub", "overview");
     if (!segs.some((s) => s[0] === cur)) cur = segs[0][0];
-    const bar = segs.length > 1 ? `<div class="m-chip-row m-work-seg">${segs.map(([k, l]) => `<button type="button" class="m-chip ${cur === k ? "active" : ""}" data-mw-seg="${k}">${l}</button>`).join("")}</div>` : "";
+    // Subtab bar (subtabs.js); falls back to the old chip row if an older cached shell is missing it.
+    const plain = (l) => String(l).replace(/^[^\p{L}\p{N}]+/u, "");
+    const bar = segs.length < 2 ? "" : window.LLMSubtabs
+      ? window.LLMSubtabs.html(segs.map(([k, l]) => ({ label: plain(l), attrs: `data-mw-seg="${k}"`, active: cur === k })), { label: "Work views", sticky: true })
+      : `<div class="m-chip-row m-work-seg">${segs.map(([k, l]) => `<button type="button" class="m-chip ${cur === k ? "active" : ""}" data-mw-seg="${k}">${l}</button>`).join("")}</div>`;
     const body = cur === "overview" ? renderOverview(ctx) : cur === "gig" ? renderGig(ctx) : cur === "shifts" ? renderShifts(ctx) : cur === "pay" ? renderPay(ctx) : renderOff(ctx);
     return bar + body;
   }

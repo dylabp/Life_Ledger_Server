@@ -195,6 +195,14 @@ window.MobileServerAdmin = (function () {
     }
   }
 
+  // Panel tab strip: the shared subtab bar (subtabs.js) boxed inside the card; chip row fallback for an older cached shell.
+  function adminTabBar(tabs, active) {
+    if (window.LLMSubtabs) {
+      return window.LLMSubtabs.html(tabs.map((t) => ({ label: String(t.label).replace(/^[^\p{L}\p{N}]+/u, ""), attrs: `data-msa-tab="${esc(t.id)}"`, active: active === t.id })), { label: "Admin panel sections", inset: true });
+    }
+    return `<div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:4px">${tabs.map((t) => `<button type="button" class="m-chip ${active === t.id ? "active" : ""}" data-msa-tab="${esc(t.id)}" style="white-space:nowrap">${esc(t.label)}</button>`).join("")}</div>`;
+  }
+
   function renderTabsStrip(state) {
     const x = ensureStore(state);
     const tabs = getTabs(state);
@@ -206,9 +214,7 @@ window.MobileServerAdmin = (function () {
           <span>🛡 ${esc(getRoleLabel(state))} Panel</span>
           <span class="m-pill blue">${isFullAdmin(state) ? "Full Admin" : `${getPermissions(state).length} perms`}</span>
         </div>
-        <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:4px">
-          ${tabs.map((t) => `<button type="button" class="m-chip ${active === t.id ? "active" : ""}" data-msa-tab="${esc(t.id)}" style="white-space:nowrap">${esc(t.label)}</button>`).join("")}
-        </div>
+        ${adminTabBar(tabs, active)}
       </div>
       ${x.err ? `<div class="m-pill red" style="white-space:normal;text-align:left;padding:8px 10px;border-radius:10px">${esc(x.err)}</div>` : ""}
     `;

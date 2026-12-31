@@ -148,7 +148,8 @@ html, body {
 /* Scrollable body */
 .m-main {
   flex: 1;
-  padding: 14px 14px calc(var(--safe-bot) + 86px);
+  --m-px: 14px; --m-pt: 14px;   /* page padding, read by the full-bleed subtab bar */
+  padding: var(--m-pt) var(--m-px) calc(var(--safe-bot) + 86px);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1191,7 +1192,7 @@ html[data-theme="slate_indigo"] { --bg:#0f121d; --surface:#171c2e; --surface-2:#
 html[data-theme="warm_sand"] { --bg:#f6f1e7; --surface:#fffcf5; --surface-2:#efe7d6; --border:#dcd0b8; --text:#2b261d; --text-sec:#5e5443; --text-muted:#8b7e68; --green:#2d6a4f; --green-soft:rgba(45,106,79,.13); color-scheme: light; }
 
 /* ---- v3.5.0 / v3.11.0: Mobile App Layouts & Generous Airy Default Spacing ---- */
-.m-main { gap: var(--m-card-gap, 16px); padding: 18px 16px calc(var(--safe-bot) + 96px); }
+.m-main { --m-px: 16px; --m-pt: 18px; gap: var(--m-card-gap, 16px); padding: var(--m-pt) var(--m-px) calc(var(--safe-bot) + 96px); }
 .m-card { padding: var(--m-card-pad, 18px); gap: 12px; }
 .m-row { padding: 12px 0; }
 .m-btn { min-height: 44px; padding: 11px 16px; }
@@ -1203,7 +1204,7 @@ html[data-theme="warm_sand"] { --bg:#f6f1e7; --surface:#fffcf5; --surface-2:#efe
 @media (min-width: 520px) {
   .m-focus-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-html[data-app-layout="airy_cards"] .m-main { gap: 18px; padding: 20px 18px calc(var(--safe-bot) + 100px); }
+html[data-app-layout="airy_cards"] .m-main { --m-px: 18px; --m-pt: 20px; gap: 18px; padding: var(--m-pt) var(--m-px) calc(var(--safe-bot) + 100px); }
 html[data-app-layout="airy_cards"] .m-card { padding: 20px; gap: 14px; border-radius: 20px; }
 html[data-app-layout="pill_nav"] .m-nav {
   bottom: calc(var(--safe-bot) + 14px); left: 18px; right: 18px;
@@ -1429,13 +1430,13 @@ html[data-hide-nav-lbl="1"] .m-nav-btn { min-height: 44px; justify-content: cent
 
 /* Independent Mobile Display Layout defaults (applied before density/dev overrides) */
 html[data-mobile-layout="clean"] { --ml-gap: 12px; --ml-pad: 15px; }
-html[data-mobile-layout="clean"] .m-main { gap: var(--m-card-gap, var(--ml-gap)); padding: 14px 14px calc(var(--safe-bot) + 92px); }
+html[data-mobile-layout="clean"] .m-main { --m-px: 14px; --m-pt: 14px; gap: var(--m-card-gap, var(--ml-gap)); padding: var(--m-pt) var(--m-px) calc(var(--safe-bot) + 92px); }
 html[data-mobile-layout="clean"] .m-card { padding: var(--m-card-pad, var(--ml-pad)); gap: 10px; }
 html[data-mobile-layout="clean"] .m-btn-row { gap: 8px; }
 html[data-mobile-layout="clean"] .m-btn-row > .m-btn { min-width: 118px; min-height: 42px; }
 
 html[data-mobile-layout="roomy"] { --ml-gap: 16px; --ml-pad: 18px; }
-html[data-mobile-layout="roomy"] .m-main { gap: var(--m-card-gap, var(--ml-gap)); padding: 18px 16px calc(var(--safe-bot) + 98px); }
+html[data-mobile-layout="roomy"] .m-main { --m-px: 16px; --m-pt: 18px; gap: var(--m-card-gap, var(--ml-gap)); padding: var(--m-pt) var(--m-px) calc(var(--safe-bot) + 98px); }
 html[data-mobile-layout="roomy"] .m-card { padding: var(--m-card-pad, var(--ml-pad)); gap: 13px; }
 html[data-mobile-layout="roomy"] .m-btn-row { flex-direction: column; align-items: stretch; }
 html[data-mobile-layout="roomy"] .m-btn-row > .m-btn { width: 100%; min-height: 44px; }
@@ -1444,7 +1445,7 @@ html[data-mobile-layout="roomy"] .m-mlay-grid,
 html[data-mobile-layout="roomy"] .m-grid-3 { grid-template-columns: 1fr; }
 
 html[data-mobile-layout="dense"] { --ml-gap: 8px; --ml-pad: 11px; }
-html[data-mobile-layout="dense"] .m-main { gap: var(--m-card-gap, var(--ml-gap)); padding: 10px 10px calc(var(--safe-bot) + 84px); }
+html[data-mobile-layout="dense"] .m-main { --m-px: 10px; --m-pt: 10px; gap: var(--m-card-gap, var(--ml-gap)); padding: var(--m-pt) var(--m-px) calc(var(--safe-bot) + 84px); }
 html[data-mobile-layout="dense"] .m-card { padding: var(--m-card-pad, var(--ml-pad)) 12px; gap: 7px; border-radius: 12px; }
 html[data-mobile-layout="dense"] .m-row { padding: 6px 0; }
 html[data-mobile-layout="dense"] .m-btn-row > .m-btn { min-width: 88px; min-height: 36px; }
@@ -2715,10 +2716,6 @@ html .dg-live-footer .m-btn {
   flex-direction: column;
   gap: 8px;
 }
-.dg-hub-nav .m-chip-bar {
-  padding: 0 2px;
-  gap: 6px;
-}
 .dg-hub-actions {
   display: grid;
   grid-template-columns: 1.35fr 1fr;
@@ -2770,7 +2767,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v11.8.3 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v11.8.4 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -3618,7 +3615,7 @@ html[data-theme="light"] .m-hub-kpi {
   background: #ffffff;
 }
 
-/* ---- v11.8.3: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
+/* ---- v11.8.4: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
 html[data-card-style="elevated"] .m-card { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28); border-color: transparent; }
 html[data-card-style="tinted"] .m-card { background: color-mix(in srgb, var(--green) 7%, var(--surface)); }
 html[data-card-style="glass"] .m-card {
@@ -3686,7 +3683,7 @@ html[data-theme="mono_pro"][data-mode="light"] {
   --text: #0a0a0a; --text-muted: #6e6e6e; --green: #18181b; --green-soft: rgba(24,24,27,0.1);
 }
 
-/* ---- v11.8.3: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
+/* ---- v11.8.4: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
 .m-sim-exit-bar {
   position: fixed;
   top: calc(var(--safe-top) + 8px);
@@ -4808,11 +4805,8 @@ html .dg-live-menu { flex-wrap: wrap; }
 .m-cat-kids { display: flex; flex-direction: column; padding: 0 0 6px 34px; }
 .m-cat-kid { text-align: left; border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-size: 14.5px; padding: 11px 10px; border-radius: 10px; cursor: pointer; min-height: 44px; }
 
-/* Per-app tab chips stay pinned under the header while the page scrolls */
-.m-app-tabs { position: sticky; top: var(--m-hdr-h, 64px); z-index: 15; background: var(--bg); padding-top: 6px !important; margin-top: -6px; }
 
 /* ===== Setup Hub (More > Settings > Setup Hub) ===== */
-.m-sh-segs { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 10px; }
 .m-sh-progress { font-size: 13px; font-weight: 700; }
 .m-sh-bar { height: 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border-subtle); overflow: hidden; }
 .m-sh-bar > span { display: block; height: 100%; background: var(--green); border-radius: 999px; }
@@ -4866,3 +4860,81 @@ input[type="color"] { min-width: 40px; min-height: 36px; }
 input[type="color"] { min-width: 44px; min-height: 44px; }
 /* inline text links inside wizard/help copy: a 44px tap area without changing the line height */
 .m-wiz-p a, .m-help-p a { display: inline-block; padding: 15px 6px; margin: -15px -6px; }
+
+/* ===== In-app subtab bar (LLMSubtabs, subtabs.js): navigation, not filters ===== */
+.m-subtabs {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  margin: 0 calc(var(--m-px, 14px) * -1);   /* full-bleed inside .m-main's side padding */
+  min-width: 0;
+  grid-column: 1 / -1;          /* two_col / bento layouts */
+}
+.m-subtabs--sticky { position: sticky; top: var(--m-hdr-h, 64px); z-index: 15; }
+/* first thing on the page (set by LLMSubtabs.enhance): sit flush under the header like a real tab bar */
+.m-main .m-subtabs.m-subtabs--top { margin-top: calc(var(--m-pt, 14px) * -1); }
+/* boxed variant for use inside a card or sheet (no full-bleed, so it needs no page-padding variable) */
+.m-subtabs--inset { margin: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; grid-column: auto; }
+.m-subtabs-track {
+  position: relative;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 6px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+}
+.m-subtabs-track::-webkit-scrollbar { display: none; }
+.m-subtabs-track[data-more-r="1"] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+.m-subtabs-track[data-more-l="1"] { -webkit-mask-image: linear-gradient(270deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(270deg, #000 calc(100% - 28px), transparent); }
+.m-subtabs-track[data-more-l="1"][data-more-r="1"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.m-subtab {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-sec);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  scroll-snap-align: center;
+  -webkit-tap-highlight-color: transparent;
+}
+.m-subtabs--fit .m-subtab { flex: 1 1 0; }
+.m-subtab:active { background: var(--surface-2); }
+.m-subtab:focus-visible { outline: 2px solid var(--green); outline-offset: -3px; border-radius: 8px; }
+.m-subtab.is-active { color: var(--text); font-weight: 800; }
+.m-subtab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--green);
+}
+.m-subtab-badge {
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-sec);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.4;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.m-subtab.is-active .m-subtab-badge { background: var(--green-soft); color: var(--green); }
+.m-subtab-badge.warn { background: rgba(255, 82, 82, 0.16); color: var(--red, #ff5252); }

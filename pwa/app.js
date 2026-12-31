@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.8.3";
+  const PWA_VERSION = "13.8.4";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -5971,7 +5971,7 @@
         try { enhanceChipBars(); } catch (_) {}
         // Opening or leaving a profile starts at the top, so the change is obvious
         try { if (state._socShownUid !== curDetailUid) { pageHost.scrollIntoView({ block: "start" }); window.scrollTo(0, 0); } state._socShownUid = curDetailUid; } catch (_) {}
-      } else openSheet(html, o || { skipAutoMode: true });
+      } else { openSheet(html, o || { skipAutoMode: true }); try { enhanceChipBars(); } catch (_) {} }
     };
     const reopen = (uid, tab, sub) => { if (pageHost) { try { closeSheet(); } catch (_) {} return mountSocialPage(uid, tab, sub); } return openCommunitySheet(uid, tab, sub); };
     const scr = (n) => (pageHost ? "" : `max-height:${n}dvh;overflow-y:auto`);
@@ -6150,7 +6150,7 @@
             return `
           ${sports.length > 1 ? `<div class="m-chip-bar" style="margin-bottom:6px">${sports.map((x) => `<button type="button" class="m-chip ${x.key === sp.key ? "active" : ""}" data-mcomm-sport="${x.key}">${x.label}</button>`).join("")}</div>` : ""}
           <div class="m-muted" style="font-size:11px;margin-bottom:6px">👀 Viewing ${esc(nameLbl)}&apos;s ${esc(sp.label.replace(/^\S+\s/, ""))} — read-only, only what they chose to share.</div>
-          <div class="m-chip-bar" style="margin-bottom:8px">${tabs.map((x) => `<button type="button" class="m-chip ${x.key === sub ? "active" : ""}" data-mcomm-psub="${x.key}">${x.label}</button>`).join("")}</div>
+          ${LLMSubtabs.html(tabs.map((x) => ({ label: String(x.label).replace(/^[^\p{L}\p{N}]+/u, ""), attrs: `data-mcomm-psub="${x.key}"`, active: x.key === sub })), { label: "Profile sections", inset: !pageHost })}
           ${body}`;
           })()}
         `, { skipAutoMode: true });
@@ -6186,14 +6186,14 @@
       });
       paint(`
         ${pageHost ? "" : "<h3>🌐 Social Hub</h3>"}
-        <div class="m-chip-bar" style="margin-bottom:8px;overflow-x:auto">
-          <button type="button" class="m-chip ${activeTab === "feed" ? "active" : ""}" data-mcomm-tab="feed">📰 Feed</button>
-          <button type="button" class="m-chip ${activeTab === "members" ? "active" : ""}" data-mcomm-tab="members">🌐 People (${otherMembers.length})</button>
-          <button type="button" class="m-chip ${activeTab === "boards" ? "active" : ""}" data-mcomm-tab="boards">🏆 Boards</button>
-          <button type="button" class="m-chip ${activeTab === "friends" ? "active" : ""}" data-mcomm-tab="friends">👥 Friends${pendCnt ? ` (${pendCnt})` : ""}</button>
-          <button type="button" class="m-chip ${activeTab === "privacy" ? "active" : ""}" data-mcomm-tab="privacy">🔒 Privacy</button>
-          <button type="button" class="m-chip ${activeTab === "profile" ? "active" : ""}" data-mcomm-tab="profile">👤 Me</button>
-        </div>
+        ${LLMSubtabs.html([
+          { label: "Feed", attrs: 'data-mcomm-tab="feed"', active: activeTab === "feed" },
+          { label: "People", attrs: 'data-mcomm-tab="members"', active: activeTab === "members", badge: otherMembers.length },
+          { label: "Boards", attrs: 'data-mcomm-tab="boards"', active: activeTab === "boards" },
+          { label: "Friends", attrs: 'data-mcomm-tab="friends"', active: activeTab === "friends", badge: pendCnt || "", warn: true },
+          { label: "Privacy", attrs: 'data-mcomm-tab="privacy"', active: activeTab === "privacy" },
+          { label: "Me", attrs: 'data-mcomm-tab="profile"', active: activeTab === "profile" },
+        ], { label: "Social sections", sticky: !!pageHost, inset: !pageHost })}
         ${activeTab === "profile" ? `
           <div class="m-card" style="padding:12px;margin-bottom:8px;background:rgba(0,200,5,0.06);border:1px solid rgba(0,200,5,0.28)">
             <div style="display:flex;align-items:center;gap:10px">
@@ -12192,6 +12192,7 @@
 
   // Horizontal chip strips: scroll the active chip into view and show a fade on whichever edge has more to see.
   function enhanceChipBars() {
+    if (window.LLMSubtabs) window.LLMSubtabs.enhance(document);
     document.querySelectorAll(".m-chip-bar").forEach((bar) => {
       const upd = () => {
         bar.dataset.moreR = bar.scrollWidth - bar.scrollLeft - bar.clientWidth > 4 ? "1" : "";
@@ -12878,13 +12879,11 @@
     if (seg === "plans" && !plansOn) seg = "money";
     if (seg === "credit" && !creditOn) seg = "money";
     if (seg !== "bills" && seg !== "plans" && seg !== "credit") seg = "money";
-    const segs = [["money", "Overview &amp; Transactions"]];
-    if (billsOn || inBillsTab) segs.push(["bills", "↻ Bills &amp; Subs"]);
-    if (plansOn) segs.push(["plans", "🗺️ Plans"]);
-    if (creditOn) segs.push(["credit", "★ Credit"]);
-    const segHtml = showSeg && segs.length > 1 ? `<div class="m-seg" style="grid-template-columns:repeat(${segs.length > 3 ? 2 : segs.length},1fr);margin-bottom:10px">
-        ${segs.map(([k, lbl]) => `<button type="button" class="${seg === k ? "active" : ""}" data-m-money-seg="${k}">${lbl}</button>`).join("")}
-      </div>` : "";
+    const segs = [["money", "Overview"]];
+    if (billsOn || inBillsTab) segs.push(["bills", "Bills & Subs"]);
+    if (plansOn) segs.push(["plans", "Plans"]);
+    if (creditOn) segs.push(["credit", "Credit"]);
+    const segHtml = showSeg ? LLMSubtabs.html(segs.map(([k, lbl]) => ({ label: lbl, attrs: `data-m-money-seg="${k}"`, active: seg === k })), { label: "Money views", sticky: true }) : "";
     if (seg === "credit") return segHtml + renderMoneyCreditSeg();
     if (seg === "plans") {
       return segHtml + (window.MobileFinancialPlans ? window.MobileFinancialPlans.renderTab({ ensureTable, tbl }) : `<div class="m-card"><div class="m-row-sub">Financial Plans unavailable.</div></div>`);
@@ -13398,9 +13397,10 @@
 
   /** Reminders & Tasks chips (☑ Reminders · 🔁 Routines). Each page keeps its own tab; a chip shows only while its own switch is on. */
   function renderTasksHubBar(active) {
-    const subs = [!isTabDisabled("tasks") && ["tasks", "☑ Reminders"], !isTabDisabled("routines") && ["routines", "🔁 Routines"]].filter(Boolean);
-    if (subs.length < 2) return "";
-    return `<div class="m-chip-bar" style="padding:0 0 8px">${subs.map(([t, l]) => `<button type="button" class="m-chip ${active === t ? "active" : ""}" data-m-tab="${t}">${l}</button>`).join("")}</div>`;
+    return LLMSubtabs.html([
+      !isTabDisabled("tasks") && { label: "Reminders", attrs: 'data-m-tab="tasks"', active: active === "tasks" },
+      !isTabDisabled("routines") && { label: "Routines", attrs: 'data-m-tab="routines"', active: active === "routines" },
+    ], { label: "Reminders and routines", sticky: true });
   }
 
   function renderTasksTab() {
@@ -14408,14 +14408,9 @@
     const fitMode = getFitnessMode();
     const wks = [...tbl("wellness_workouts")].sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 20);
     // Workouts live in Health & Wellness; Running is its own app (Sports & Activities).
-    const pillBar = `
-      <div class="m-card" style="padding:10px 12px;gap:8px">
-        <div class="m-chip-bar" style="padding:0">
-          <button type="button" class="m-chip active" data-m-tab="workouts">💪 Workouts</button>
-          ${!isTabDisabled("wellness") ? `<button type="button" class="m-chip" data-m-tab="wellness">♥ Health &amp; Wellness</button>` : ""}
-          ${fitMode !== "workouts_only" && !isTabDisabled("run_log") ? `<button type="button" class="m-chip" data-m-tab="run_log">🏃 Running ›</button>` : ""}
-        </div>
-      </div>`;
+    const runLink = fitMode !== "workouts_only" && !isTabDisabled("run_log")
+      ? `<div style="display:flex;justify-content:flex-end"><button type="button" class="m-btn sm" data-m-tab="run_log">🏃 Running ›</button></div>` : "";
+    const pillBar = healthSubtabsHtml("workouts") + runLink;
     return `${pillBar}
       <div class="m-card m-card-hero">
         <div class="m-card-title"><span>💪 Workouts</span><button type="button" class="m-btn primary sm" style="min-height:30px;padding:2px 11px;font-size:12px" id="btn-w-add">+ Log Workout</button></div>
@@ -14770,17 +14765,28 @@
         ${rows.slice(0, 14).map((r) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(r.date)}</div>${r.notes ? `<div class="m-row-sub">${esc(String(r.notes).slice(0, 80))}</div>` : ""}</div><div class="m-row-amt">${c.fmt(val(r))}</div></div>`).join("") || `<div class="m-muted" style="font-size:12.5px">No entries yet.</div>`}
       </div>`;
   }
+  /** Health & Wellness subtab bar, shared by the Health, Workouts and Meds pages (each keeps its own tab key). */
+  function healthSubtabsHtml(page, seg) {
+    const onWell = page === "wellness";
+    const wellOn = onWell || !isTabDisabled("wellness");
+    const plain = (lbl) => String(lbl).replace(/^[^\p{L}\p{N}]+/u, "");
+    const items = wellOn ? availableWellSegs().map(([k, lbl]) => ({
+      label: plain(lbl),
+      attrs: onWell ? `data-m-well-seg="${k}"` : `data-m-tab="wellness" data-m-well-sub="${k}"`,
+      active: onWell && seg === k,
+    })) : [];
+    if ((getFitnessMode() !== "running_only" && state.focus !== "no_workout") || page === "workouts") {
+      items.push({ label: "Workouts", attrs: 'data-m-tab="workouts"', active: page === "workouts" });
+    }
+    if (!isTabDisabled("meds") || page === "meds") items.push({ label: "Meds", attrs: 'data-m-tab="meds"', active: page === "meds" });
+    return LLMSubtabs.html(items, { label: "Health views", sticky: true });
+  }
   function renderWellnessTab(opts) {
     const segs = availableWellSegs();
     let seg = state.wellSeg || "overview";
     if (!segs.some(([k]) => k === seg)) seg = "overview";
     const showWorkouts = getFitnessMode() !== "running_only" && state.focus !== "no_workout";
-    const bar = (opts && opts.noSeg) ? "" : `
-      <div class="m-chip-bar" style="padding:0 0 8px">
-        ${segs.map(([k, lbl]) => `<button type="button" class="m-chip ${seg === k ? "active" : ""}" data-m-well-seg="${k}">${lbl}</button>`).join("")}
-        ${showWorkouts ? `<button type="button" class="m-chip" data-m-tab="workouts">💪 Workouts</button>` : ""}
-        ${!isTabDisabled("meds") ? `<button type="button" class="m-chip" data-m-tab="meds">💊 Meds</button>` : ""}
-      </div>`;
+    const bar = (opts && opts.noSeg) ? "" : healthSubtabsHtml("wellness", seg);
     if ((opts && opts.noSeg) || seg === "overview") return bar + renderWellnessOverviewBody();
     return bar + renderWellnessMetricSeg(seg);
   }
@@ -18618,17 +18624,17 @@
       </div>`;
     };
 
-    const headerStrip = `
+    const dgTab = (id, label, extra) => !isTabDisabled(id) && { label, attrs: `data-m-tab="${id}"`, active: sub === id, ...(extra || {}) };
+    const headerStrip = `${LLMSubtabs.html([
+      dgTab("dg_rounds", "Rounds"),
+      dgTab("dg_courses", "Courses"),
+      dgTab("dg_people", "People", pendingTags.length ? { badge: pendingTags.length, warn: true } : null),
+      dgTab("dg_analytics", "Analytics"),
+      dgTab("dg_bag", "Bag", { badge: discs.length }),
+      dgTab("dg_pbs", "Stats"),
+      dgTab("dg_settings", "Settings"),
+    ], { label: "Disc Golf views", sticky: true })}
       <div class="dg-hub-nav">
-        <div class="m-chip-bar">
-          ${!isTabDisabled("dg_rounds") ? `<button type="button" class="m-chip ${sub === "dg_rounds" ? "active" : ""}" data-m-tab="dg_rounds">Rounds</button>` : ""}
-          ${!isTabDisabled("dg_courses") ? `<button type="button" class="m-chip ${sub === "dg_courses" ? "active" : ""}" data-m-tab="dg_courses">Courses</button>` : ""}
-          ${!isTabDisabled("dg_people") ? `<button type="button" class="m-chip ${sub === "dg_people" ? "active" : ""}" data-m-tab="dg_people">People${pendingTags.length ? ` (${pendingTags.length})` : ""}</button>` : ""}
-          ${!isTabDisabled("dg_analytics") ? `<button type="button" class="m-chip ${sub === "dg_analytics" ? "active" : ""}" data-m-tab="dg_analytics">Analytics</button>` : ""}
-          ${!isTabDisabled("dg_bag") ? `<button type="button" class="m-chip ${sub === "dg_bag" ? "active" : ""}" data-m-tab="dg_bag">Bag (${discs.length})</button>` : ""}
-          ${!isTabDisabled("dg_pbs") ? `<button type="button" class="m-chip ${sub === "dg_pbs" ? "active" : ""}" data-m-tab="dg_pbs">Stats</button>` : ""}
-          ${!isTabDisabled("dg_settings") ? `<button type="button" class="m-chip ${sub === "dg_settings" ? "active" : ""}" data-m-tab="dg_settings">Settings</button>` : ""}
-        </div>
         <div class="dg-hub-actions">
           <button type="button" class="m-btn primary sm" id="btn-dg-live-start">${getDgLiveRound() ? "▶ Resume Round" : "▶ Play Round"}</button>
           <button type="button" class="m-btn sm" id="btn-dg-collab">🤝 Collab</button>
@@ -19305,15 +19311,13 @@
     const buddies = getKnownPlayers("running");
 
     const fitMode = getFitnessMode();
-    const headerStrip = `
+    const runTab = (id, label, extra) => !isTabDisabled(id) && { label, attrs: `data-m-tab="${id}"`, active: sub === id, ...(extra || {}) };
+    const headerStrip = `${LLMSubtabs.html([
+      runTab("run_log", "Runs"),
+      runTab("run_shoes", "Shoes", { badge: shoes.length }),
+      runTab("run_pbs", "PBs"),
+    ], { label: "Running views", sticky: true })}
       <div class="m-card" style="padding:10px 12px;gap:8px">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-          <div class="m-chip-bar" style="padding:0">
-            ${!isTabDisabled("run_log") ? `<button type="button" class="m-chip ${sub === "run_log" ? "active" : ""}" data-m-tab="run_log">Runs</button>` : ""}
-            ${!isTabDisabled("run_shoes") ? `<button type="button" class="m-chip ${sub === "run_shoes" ? "active" : ""}" data-m-tab="run_shoes">Shoes (${shoes.length})</button>` : ""}
-            ${!isTabDisabled("run_pbs") ? `<button type="button" class="m-chip ${sub === "run_pbs" ? "active" : ""}" data-m-tab="run_pbs">PBs</button>` : ""}
-          </div>
-        </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button type="button" class="m-btn primary sm" id="btn-run-add">+ Run</button>
           <button type="button" class="m-btn sm" id="btn-run-people">👥 Buddies (${buddies.length})</button>
@@ -22813,7 +22817,7 @@
       const ws = FW.listWizards("mobile");
       const doneCnt = ws.filter((w) => FW.isDone(w.id, getMobileSetting)).length;
       const setupSeg = state.setupSeg || "hub";
-      const setupSegBar = `<div class="m-chip-row m-sh-segs">${[["hub", "Setup Hub"], ["region", "Region & Units"], ["look", "Look per Section"]].map(([k, l]) => `<button type="button" class="m-chip ${setupSeg === k ? "active" : ""}" data-m-setup-seg="${k}">${l}</button>`).join("")}</div>`;
+      const setupSegBar = LLMSubtabs.html([["hub", "Setup Hub"], ["region", "Region & Units"], ["look", "Look per Section"]].map(([k, l]) => ({ label: l, attrs: `data-m-setup-seg="${k}"`, active: setupSeg === k })), { label: "Setup sections" });
       if (setupSeg === "hub") {
         setTimeout(kickMobileSetupLoad, 0);
         return `${backToSettings}${setupSegBar}<div id="m-setup-hub-root">${window.MobileSetupHub ? window.MobileSetupHub.renderHub(setupCtx()) : ""}</div>`;
@@ -24997,7 +25001,10 @@
   }
   function renderAnalyticsTab() {
     const mc = metricsChips();
-    const bar = mc.both ? `<div class="m-chip-bar" style="padding:0 0 8px"><button type="button" class="m-chip ${mc.chip === "trends" ? "active" : ""}" data-m-mt-chip="trends">📈 Trends</button><button type="button" class="m-chip ${mc.chip === "charts" ? "active" : ""}" data-m-mt-chip="charts">📊 Charts &amp; Storage</button></div>` : "";
+    const bar = mc.both ? LLMSubtabs.html([
+      { label: "Trends", attrs: 'data-m-mt-chip="trends"', active: mc.chip === "trends" },
+      { label: "Charts & Storage", attrs: 'data-m-mt-chip="charts"', active: mc.chip === "charts" },
+    ], { label: "Metrics views", sticky: true }) : "";
     if (mc.trends && mc.chip === "trends") {
       mountMobileTrends();
       return `${bar}<div class="m-card"><div class="m-card-title"><span>📈 Trends</span></div><div id="m-trends-root"></div></div>`;
@@ -27613,7 +27620,7 @@
         : t === "tasks" ? renderTasksHubBar("tasks") + renderTasksTab()
         : t === "health" ? `${renderRoutinesTab()}${renderMedsTab()}${renderWellnessTab({ noSeg: true })}`
         : t === "routines" ? renderTasksHubBar("routines") + renderRoutinesTab()
-        : t === "meds" ? renderMedsTab()
+        : t === "meds" ? healthSubtabsHtml("meds") + renderMedsTab()
         : t === "workouts" ? renderWorkoutsTab()
         : t === "wellness" ? renderWellnessTab()
         : t === "social" ? renderSocialTab()
@@ -28454,16 +28461,17 @@
     const fmtSched = (c) => Number(c.is_online || 0) === 1 ? "Online" : getDays(c).length ? `${getDays(c).join("/")}${c.start_time ? ` ${c.start_time}${c.end_time ? `–${c.end_time}` : ""}` : ""}` : "";
     const todayCls = classes.filter((c) => getDays(c).includes(todayKey)).sort((a, b) => String(a.start_time || "99:99").localeCompare(String(b.start_time || "99:99")));
     const onlineCls = classes.filter((c) => Number(c.is_online || 0) === 1);
-    const chipBar = `<div class="m-chip-bar m-app-tabs" style="margin-bottom:8px">
-      <button type="button" class="m-chip ${sub === "overview" ? "active" : ""}" data-msch-sub="overview">🎓 Overview</button>
-      <button type="button" class="m-chip ${sub === "assignments" ? "active" : ""}" data-msch-sub="assignments">📝 Homework${assigns.filter((a) => a.status !== "completed").length ? ` (${assigns.filter((a) => a.status !== "completed").length})` : ""}</button>
-      <button type="button" class="m-chip ${sub === "schedule" ? "active" : ""}" data-msch-sub="schedule">🗓 Schedule</button>
-      <button type="button" class="m-chip ${sub === "classes" ? "active" : ""}" data-msch-sub="classes">📚 Classes (${classes.length})</button>
-      <button type="button" class="m-chip ${sub === "grades" ? "active" : ""}" data-msch-sub="grades">📈 Grades</button>
-      <button type="button" class="m-chip ${sub === "degree" ? "active" : ""}" data-msch-sub="degree">🎯 Degree</button>
-      <button type="button" class="m-chip ${sub === "study" ? "active" : ""}" data-msch-sub="study">⏱ Study</button>
-      <button type="button" class="m-chip ${sub === "terms" ? "active" : ""}" data-msch-sub="terms">🎓 Terms (${sems.length})</button>
-    </div>`;
+    const openHw = assigns.filter((a) => a.status !== "completed").length;
+    const chipBar = LLMSubtabs.html([
+      { label: "Overview", attrs: 'data-msch-sub="overview"', active: sub === "overview" },
+      { label: "Homework", attrs: 'data-msch-sub="assignments"', active: sub === "assignments", badge: openHw || "", warn: false },
+      { label: "Schedule", attrs: 'data-msch-sub="schedule"', active: sub === "schedule" },
+      { label: "Classes", attrs: 'data-msch-sub="classes"', active: sub === "classes", badge: classes.length },
+      { label: "Grades", attrs: 'data-msch-sub="grades"', active: sub === "grades" },
+      { label: "Degree", attrs: 'data-msch-sub="degree"', active: sub === "degree" },
+      { label: "Study", attrs: 'data-msch-sub="study"', active: sub === "study" },
+      { label: "Terms", attrs: 'data-msch-sub="terms"', active: sub === "terms", badge: sems.length },
+    ], { label: "School views", sticky: true });
     const classRow = (c) => {
       const sched = fmtSched(c);
       return `<div class="m-row" style="cursor:pointer" data-msch-edit-crs="${c.id}"><div class="m-row-main"><div class="m-row-title">${esc((c.code ? c.code + " — " : "") + (c.name || "Class"))}</div><div class="m-row-sub">${[sched ? `🗓 ${sched}` : "", c.room ? `📍 ${c.room}` : "", c.instructor || "", c.credits ? `${c.credits} cr` : ""].filter(Boolean).map(esc).join(" • ")}</div></div><span class="m-muted" style="font-size:12px">✎</span></div>`;
@@ -29096,11 +29104,11 @@
     const overOf = (v) => vmOf(v).filter((m) => isOverdue(m, odoOf(v))).length;
     const totalOver = vs.reduce((t, v) => t + overOf(v), 0);
     const histOf = (v) => recs.filter((r) => String(r.vehicle_id) === String(v.id)).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
-    const chipBar = `<div class="m-chip-bar m-app-tabs" style="margin-bottom:8px">
-      <button type="button" class="m-chip ${seg === "garage" ? "active" : ""}" data-m-veh-seg="garage">🚗 Garage (${vs.length})</button>
-      <button type="button" class="m-chip ${seg === "maintenance" ? "active" : ""}" data-m-veh-seg="maintenance">🔧 Maintenance${totalOver ? ` (${totalOver} overdue)` : ""}</button>
-      <button type="button" class="m-chip ${seg === "records" ? "active" : ""}" data-m-veh-seg="records">🧾 Records (${recs.length})</button>
-    </div>`;
+    const chipBar = LLMSubtabs.html([
+      { label: "Garage", attrs: 'data-m-veh-seg="garage"', active: seg === "garage", badge: vs.length },
+      { label: "Maintenance", attrs: 'data-m-veh-seg="maintenance"', active: seg === "maintenance", badge: totalOver ? `${totalOver} overdue` : "", warn: true },
+      { label: "Records", attrs: 'data-m-veh-seg="records"', active: seg === "records", badge: recs.length },
+    ], { label: "Vehicle views", sticky: true });
     const addBtn = `<button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-mveh-add">+ Vehicle</button>`;
     const noVeh = `<div class="m-muted" style="font-size:12px">No vehicles added yet. Tap <strong>+ Vehicle</strong> to pick from the built-in database or add manually!</div>`;
     const maintRow = (m, odo) => {
@@ -29189,7 +29197,7 @@
     const k4Ytd = sum(k4Contribs.filter((c) => String(c.date || "").startsWith(year)), (c) => num(c.employee_pretax) + num(c.employee_roth));
     const mktValue = sum(holdings, (h) => num(h.shares) * num(h.current_price));
     const seg = ["overview", "stocks", "k401"].includes(state.investSeg) ? state.investSeg : "overview";
-    const segBtn = (k, label) => `<button type="button" class="${seg === k ? "active" : ""}" data-m-inv-seg="${k}">${label}</button>`;
+    const segBar = LLMSubtabs.html([["overview", "Overview"], ["stocks", "Stocks & IRAs"], ["k401", "401(k)"]].map(([k, label]) => ({ label, attrs: `data-m-inv-seg="${k}"`, active: seg === k })), { label: "Investment views", sticky: true });
     const row = (title, sub, val, cls) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(title)}</div><div class="m-row-sub">${esc(sub || "")}</div></div><strong class="${cls || ""}">${val}</strong></div>`;
     const empty = (msg) => `<div class="m-muted" style="font-size:12px">${msg}</div>`;
 
@@ -29233,13 +29241,12 @@
           ${cred.length ? row("Latest Score", `${cred[0].date || ""} • ${cred[0].source || cred[0].bureau || ""}`, esc(cred[0].score || "—"), "m-pos") : empty("No credit scores logged yet.")}
         </div>`;
     }
-    return `
+    return `${segBar}
       <div class="m-card m-card-hero">
         <div class="m-muted" style="font-size:11.5px;font-weight:700;text-transform:uppercase">Total Invested &amp; Retirement</div>
         <div class="m-hero-val">${money(totalInv)}</div>
         <div class="m-muted" style="font-size:12px">${accs.length} account(s) • ${holdings.length} position(s) • ${k4Contribs.length} 401(k) contribution row(s)</div>
       </div>
-      <div class="m-seg" style="margin-bottom:10px;grid-template-columns:repeat(3,1fr)">${segBtn("overview", "Overview")}${segBtn("stocks", "Stocks &amp; IRAs")}${segBtn("k401", "401(k)")}</div>
       ${body}`;
   }
 
@@ -33252,7 +33259,7 @@
     } catch {}
   }
 
-  // ---- v11.8.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.8.4: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.8.4",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.8.4 — Clear phone subtab bar + Mobile PWA v13.8.4",
+        "highlights": [
+            "Bundles Mobile PWA v13.8.4.",
+            "Phone: in-app tabs are now an underlined bar pinned under the header instead of bubble chips (Disc Golf, School, Vehicles, Health, Running, Money, Investments, Work, Metrics, Reminders, Social, Setup Hub, Server Admin)",
+            "Filters and quick actions keep the chip style, so navigation and page content look different",
+        ],
+    },
+    {
         "version": "11.8.3",
         "date": "2026-12-30",
         "channel": "release",
