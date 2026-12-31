@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v11.8.4`)
+# LifeLedger Sync Server (`v11.8.5`)
 
 > **Disclaimer:** An open-source personal project made for fun and for self-hosting for myself and friends. AI was used during development. Anyone can run their own private instance, and your data stays under your control. Licensed GPL-3.0.
 
-**Current Version:** `v11.8.4` *(bundles Mobile PWA `v13.8.4` at `/m/`)*  
-**Companion Desktop App:** [LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager) (`v13.8.4`)  
+**Current Version:** `v11.8.5` *(bundles Mobile PWA `v13.8.5` at `/m/`)*  
+**Companion Desktop App:** [LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager) (`v13.8.5`)  
 **Full history:** [CHANGELOG.md](CHANGELOG.md) (also served at `GET /sync/v1/changelog`)
 
 ---
@@ -100,7 +100,8 @@ Recommended free Cloudflare rules: turn **Bot Fight Mode** on, rate-limit `/sync
 
 Newest first. The grouped history is in [CHANGELOG.md](CHANGELOG.md).
 
-- **`v11.8.4` (Current)** — Phone: in-app tabs are now an underlined bar pinned under the header instead of bubble chips (Disc Golf, School, Vehicles, Health, Running, Money, Investments, Work, Metrics, Reminders, Social, Setup Hub, Server Admin); Filters and quick actions keep the chip style, so navigation and page content look different Bundles Mobile PWA `v13.8.4`.
+- **`v11.8.5` (Current)** — Fixed raw JSON tool calls showing in the AI chat with local models such as qwen2.5-coder: calls the model writes as plain text are now run and the answer comes back in plain English; New compare_spending tool and a period option on query_transactions: the app works out the dates and labels every change UP or DOWN, so small models stop mixing up months and directions; The context chip shows data areas and lookups instead of '0 domains' when the assistant uses tools; a full context window now shows a visible warning Bundles Mobile PWA `v13.8.5`.
+- **`v11.8.4`** — Phone: in-app tabs are now an underlined bar pinned under the header instead of bubble chips (Disc Golf, School, Vehicles, Health, Running, Money, Investments, Work, Metrics, Reminders, Social, Setup Hub, Server Admin); Filters and quick actions keep the chip style, so navigation and page content look different Bundles Mobile PWA `v13.8.4`.
 - **`v11.8.3`** — Pins and tees you mark during a live round stay in that round; at the finish you choose whether they go on the course (Ask / Always / Never setting), so another player's round on the same course never changes; Collab rooms: anyone can add a pin or tee, only the room leader moves them or picks which is in play; offline finishes are kept and sent when you reconnect; Course sync fixes: two pushes at once no longer lose a pin, admin-decided moves settle instead of re-sending, edits made during a sync are kept, no-op pushes no longer bump the version Bundles Mobile PWA `v13.8.3`.
 - **`v11.8.2`** — Phone buttons, chips, header icons, sheets and inputs are at least 44px tall; the Personal Hub no longer ships with a preset website. Bundles Mobile PWA `v13.8.2`.
 - **`v11.8.1`** — Settings works on narrow windows and phones, with bigger tap targets and a "Set up on your computer" list.
