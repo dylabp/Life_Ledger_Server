@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.6.3",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.6.3 — AI automations now run on schedule + Mobile PWA v13.6.3",
+        "highlights": [
+            "Bundles Mobile PWA v13.6.3.",
+            "Daily, weekly and monthly AI automations actually run by themselves while the AI Assistant is on; if your local model is asleep they quietly try again later",
+            "Anything an automation wants to change still waits in the Review Queue",
+            "Three new ready-made prompts that look up exact numbers: spending this month vs last, what is due in 7 days, and a money check-up",
+        ],
+    },
+    {
         "version": "11.6.2",
         "date": "2026-12-30",
         "channel": "release",
