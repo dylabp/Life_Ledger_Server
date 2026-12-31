@@ -2770,7 +2770,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v11.8.1 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v11.8.2 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -3618,7 +3618,7 @@ html[data-theme="light"] .m-hub-kpi {
   background: #ffffff;
 }
 
-/* ---- v11.8.1: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
+/* ---- v11.8.2: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
 html[data-card-style="elevated"] .m-card { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28); border-color: transparent; }
 html[data-card-style="tinted"] .m-card { background: color-mix(in srgb, var(--green) 7%, var(--surface)); }
 html[data-card-style="glass"] .m-card {
@@ -3686,7 +3686,7 @@ html[data-theme="mono_pro"][data-mode="light"] {
   --text: #0a0a0a; --text-muted: #6e6e6e; --green: #18181b; --green-soft: rgba(24,24,27,0.1);
 }
 
-/* ---- v11.8.1: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
+/* ---- v11.8.2: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
 .m-sim-exit-bar {
   position: fixed;
   top: calc(var(--safe-top) + 8px);
@@ -4552,9 +4552,14 @@ body:has(.m-header .m-hdr-back) .m-sub-back { display: none; }
 /* Inline sizes on many small buttons (26-30px) are too small for a thumb. Floor them on touch devices,
    except when the user chose the ultra-compact density on purpose. */
 @media (hover: none), (pointer: coarse) {
-  html:not([data-density="ultra"]) .m-btn.sm { min-height: 38px !important; padding-top: 6px !important; padding-bottom: 6px !important; }
+  html:not([data-density="ultra"]) .m-btn.sm { min-height: 44px !important; padding-top: 6px !important; padding-bottom: 6px !important; }
+  html:not([data-density="ultra"]) .m-btn, html:not([data-density="ultra"]) .m-input, html:not([data-density="ultra"]) .m-select { min-height: 44px !important; }
   html:not([data-density="ultra"]) .m-btn.sm:not(.m-hdr-back) { padding-left: 11px !important; padding-right: 11px !important; }
-  html:not([data-density="ultra"]) .m-chip { min-height: 36px; }
+  html:not([data-density="ultra"]) .m-chip { min-height: 44px; }
+  /* inline min-height values (38-42px) set in app.js markup: lift them without editing every template */
+  html:not([data-density="ultra"]) .m-btn[style*="min-height"], html:not([data-density="ultra"]) .m-input[style*="min-height"],
+  html:not([data-density="ultra"]) .m-select[style*="min-height"], html:not([data-density="ultra"]) #m-settings-search { min-height: 44px !important; }
+  html:not([data-density="ultra"]) button.m-pill, html:not([data-density="ultra"]) .m-pill.blue, html:not([data-density="ultra"]) label.m-menu-row, html:not([data-density="ultra"]) input[type="range"] { min-height: 44px; }
 }
 /* Medication names wrap instead of being cut off by the Dose / Hist / Edit buttons */
 .m-med-head .m-row-title { white-space: normal; overflow: visible; }
@@ -4846,3 +4851,18 @@ html .dg-live-menu { flex-wrap: wrap; }
 details > summary { padding-top: 11px; padding-bottom: 11px; }
 [class$="-seg"] > button, [class$="-seg-row"] > button { min-height: 40px; }
 input[type="color"] { min-width: 40px; min-height: 36px; }
+
+/* ===== Touch-target floor (44px): header controls, sheets, Settings rows =====
+   Sizes only grow (min-*), so layouts and icons stay as they were. Checked by scripts/settings_mobile_audit.mjs. */
+.m-hdr-more, .m-hdr-back { min-width: 38px; min-height: 44px; border-radius: 15px; }
+.m-header { gap: 6px; }
+.m-sheet-x { min-width: 44px; min-height: 44px; }
+.m-sync-chip { min-height: 44px; }
+.m-cat-chip { min-height: 44px; }
+.m-chip, .m-chip-mode-btn { min-height: 44px; }
+.m-chip-mode-btn { min-width: 34px; }
+.m-seg button, [class$="-seg"] > button, [class$="-seg-row"] > button, .m-depth-toggle button, .m-mode-bar button { min-height: 44px; }
+.m-details-card > summary, details > summary { min-height: 44px; display: flex; align-items: center; }
+input[type="color"] { min-width: 44px; min-height: 44px; }
+/* inline text links inside wizard/help copy: a 44px tap area without changing the line height */
+.m-wiz-p a, .m-help-p a { display: inline-block; padding: 15px 6px; margin: -15px -6px; }

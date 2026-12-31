@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v11.8.1`)
+# LifeLedger Sync Server (`v11.8.2`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v11.8.1` *(bundles Mobile PWA `v13.8.1` at `/m/`)*  
+**Current Version:** `v11.8.2` *(bundles Mobile PWA `v13.8.2` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v11.8.1` (Current)** — Desktop Settings on a narrow window: the page list folds behind one button, picking a page jumps straight to it, forms and wide grids no longer run off the right edge, long buttons wrap, and dialogs fit the screen as a bottom sheet; Phone Settings: bigger tap targets on switches, mode pickers and collapsible cards; New 'Set up on your computer' list on phone Settings (and in its search) for pages that only exist on desktop, each saying where to find it; Clear 'Best configured on Desktop' notes on fiddly pages: AI Assistant, Plugins, Widgets, Backups, Bank Sync, Developer, Storage, Updates, Layouts, Sidebar, Rules, Icons; New scripts/settings_mobile_audit.mjs checks every Settings page for sideways overflow and clipped dialogs Bundles Mobile PWA `v13.8.1`.
+- **`v11.8.2` (Current)** — Phone buttons, chips, header icons, sheets and inputs are now at least 44px tall, so Settings is easy to tap (the ultra-compact density still stays compact); The Personal Hub no longer ships with a preset website: fresh installs start empty, and anything you already saved is kept; The Settings audit script now checks 44px phone targets and can register its own scratch account Bundles Mobile PWA `v13.8.2`.
+- **`v11.8.1`** — Desktop Settings on a narrow window: the page list folds behind one button, picking a page jumps straight to it, forms and wide grids no longer run off the right edge, long buttons wrap, and dialogs fit the screen as a bottom sheet; Phone Settings: bigger tap targets on switches, mode pickers and collapsible cards; New 'Set up on your computer' list on phone Settings (and in its search) for pages that only exist on desktop, each saying where to find it; Clear 'Best configured on Desktop' notes on fiddly pages: AI Assistant, Plugins, Widgets, Backups, Bank Sync, Developer, Storage, Updates, Layouts, Sidebar, Rules, Icons; New scripts/settings_mobile_audit.mjs checks every Settings page for sideways overflow and clipped dialogs Bundles Mobile PWA `v13.8.1`.
 - **`v11.8.0`** — Settings now has six sections on desktop and phone: Online & Social, Appearance, Layout & Navigation, Sync & Data, App & System, Apps & Features; New pages gathered from scattered cards: Top Bar & Menus, Text & Accessibility, Search, Detail Modes, Home Screen, AI Assistant and Plugins; the old Customize UI page redirects; Fixed the phone Global Search settings page and Bug Reporter page, which failed to open Bundles Mobile PWA `v13.8.0`.
 - **`v11.7.0`** — New optional plugin loader (off by default): private apps, views, settings panels and routes live in a folder outside the repos, so updates never touch them; Desktop: Home tile, optional sidebar entry, plugin view and Settings, General & Hub, Plugins card; phone: Hub tile and Settings, Plugins page; Plugins use only a small ctx API, run isolated (a broken plugin never affects the app), and keep errors out of the browser; release and zip guards keep plugin files out of the public repos; docs/PLUGINS.md and a copy-and-edit example plugin Bundles Mobile PWA `v13.7.0`.
 - **`v11.6.3`** — Daily, weekly and monthly AI automations actually run by themselves while the AI Assistant is on; if your local model is asleep they quietly try again later; Anything an automation wants to change still waits in the Review Queue; Three new ready-made prompts that look up exact numbers: spending this month vs last, what is due in 7 days, and a money check-up Bundles Mobile PWA `v13.6.3`.

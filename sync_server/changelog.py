@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.8.2",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.8.2 — Settings: bigger phone tap targets, no built-in hub domain + Mobile PWA v13.8.2",
+        "highlights": [
+            "Bundles Mobile PWA v13.8.2.",
+            "Phone buttons, chips, header icons, sheets and inputs are now at least 44px tall, so Settings is easy to tap (the ultra-compact density still stays compact)",
+            "The Personal Hub no longer ships with a preset website: fresh installs start empty, and anything you already saved is kept",
+            "The Settings audit script now checks 44px phone targets and can register its own scratch account",
+        ],
+    },
+    {
         "version": "11.8.1",
         "date": "2026-12-30",
         "channel": "release",
