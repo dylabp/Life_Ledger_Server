@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.8.5";
+  const PWA_VERSION = "13.8.6";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -13988,7 +13988,7 @@
                       ${m.spacing_note ? `<div style="font-size:11px;color:var(--amber);margin-top:2px">⚠ ${esc(m.spacing_note)}</div>` : ""}
                       ${ap && ap.next_step && ap.next_step_date ? `<div style="font-size:11px;color:var(--blue);margin-top:2px">↗ Next step (${esc(ap.next_step.dosage || ap.next_step.label)}) on ${esc(ap.next_step_date)}</div>` : ""}
                     </div>
-                    <div style="display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">
+                    <div class="m-act-grp">
                       ${low ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px;color:var(--amber);border-color:var(--amber)" data-m-med-refill="${esc(m.id)}">+30</button>` : ""}
                       <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-m-med-dose="${esc(m.id)}">↗ Dose</button>
                       <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-m-med-hist="${esc(m.id)}">Hist</button>
@@ -14016,7 +14016,7 @@
                     <div class="m-row-sub">${esc(getMedDosageText(m) || "As needed")}${m.pills_remaining != null && m.pills_remaining !== "" ? ` • ${m.pills_remaining} left` : ""}</div>
                     ${m.spacing_note ? `<div style="font-size:11px;color:var(--amber)">⚠ ${esc(m.spacing_note)}</div>` : ""}
                   </div>
-                  <div style="display:flex;gap:4px;flex-shrink:0">
+                  <div class="m-act-grp">
                     ${prnToday ? `<button type="button" class="m-btn sm" style="min-height:30px;padding:2px 8px;font-size:11px" data-m-med-slot="${esc(m.id)}|undo|prn">↺</button>` : ""}
                     <button type="button" class="m-btn primary sm" style="min-height:30px;padding:3px 10px;font-size:12px" data-m-med-slot="${esc(m.id)}|prn|prn">+ Log</button>
                     <button type="button" class="m-btn sm" style="min-height:30px;padding:2px 7px;font-size:11px" data-m-med-dose="${esc(m.id)}">↗</button>
@@ -14040,7 +14040,7 @@
                   <div class="m-row-title">${esc(m.icon || "💊")} ${esc(m.name)} ${paused ? `<span class="m-pill neutral" style="font-size:10px">Paused</span>` : ""}</div>
                   <div class="m-row-sub">${esc(getMedDosageText(m))}${getMedDosageText(m) ? " • " : ""}${esc(medScheduleSummary(m))}</div>
                 </div>
-                <div style="display:flex;gap:4px">
+                <div class="m-act-grp">
                   ${m.pills_remaining != null && Number(m.pills_remaining) <= 7 ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-m-med-refill="${esc(m.id)}">+30</button>` : ""}
                   <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-m-med-dose="${esc(m.id)}">↗</button>
                   <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 7px;font-size:11px" data-m-med-hist="${esc(m.id)}">Hist</button>
@@ -14077,7 +14077,7 @@
                   : `${esc(p.start_date)} • ${p.total_days}d (${p.steps.length} step${p.steps.length === 1 ? "" : "s"})${p.total_pills_needed ? ` • ~${p.total_pills_needed} pills` : ""}`}</div>
                 ${p.status === "active" && st && st.instructions ? `<div style="font-size:11.5px;margin-top:2px">📝 ${esc(st.instructions)}</div>` : ""}
               </div>
-              <div style="display:flex;gap:4px;flex-shrink:0">
+              <div class="m-act-grp">
                 ${p.med_id && p.status === "active" && st ? `<button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 9px;font-size:11px" data-m-plan-log="${esc(p.med_id)}|${esc(st.dosage || st.label || "")}">✓</button>` : ""}
                 <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 8px;font-size:11px" data-m-plan-edit="${esc(p.id)}">Edit</button>
               </div>
@@ -33259,7 +33259,7 @@
     } catch {}
   }
 
-  // ---- v11.8.5: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.8.6: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

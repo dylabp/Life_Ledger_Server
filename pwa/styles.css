@@ -2767,7 +2767,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v11.8.5 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v11.8.6 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -3615,7 +3615,7 @@ html[data-theme="light"] .m-hub-kpi {
   background: #ffffff;
 }
 
-/* ---- v11.8.5: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
+/* ---- v11.8.6: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
 html[data-card-style="elevated"] .m-card { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28); border-color: transparent; }
 html[data-card-style="tinted"] .m-card { background: color-mix(in srgb, var(--green) 7%, var(--surface)); }
 html[data-card-style="glass"] .m-card {
@@ -3683,7 +3683,7 @@ html[data-theme="mono_pro"][data-mode="light"] {
   --text: #0a0a0a; --text-muted: #6e6e6e; --green: #18181b; --green-soft: rgba(24,24,27,0.1);
 }
 
-/* ---- v11.8.5: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
+/* ---- v11.8.6: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
 .m-sim-exit-bar {
   position: fixed;
   top: calc(var(--safe-top) + 8px);
@@ -4938,3 +4938,38 @@ input[type="color"] { min-width: 44px; min-height: 44px; }
 }
 .m-subtab.is-active .m-subtab-badge { background: var(--green-soft); color: var(--green); }
 .m-subtab-badge.warn { background: rgba(255, 82, 82, 0.16); color: var(--red, #ff5252); }
+
+/* ===== Narrow-phone overflow guard (375-390px): nothing may push a card past the viewport ===== */
+/* .m-main is a flex column, so cards default to min-width:auto and stretch to their widest rigid row.
+   Letting them shrink (and rows wrap) keeps every button inside the card. overflow-x:clip, not hidden,
+   so the sticky subtab bar still works; intentional scrollers (.m-chip-row, subtab strip) scroll on their own. */
+.m-main { min-width: 0; max-width: 100%; overflow-x: clip; }
+.m-main > *, .m-card, .m-card > *, .m-med-card, .m-med-card > * { min-width: 0; }
+.m-card-title > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.m-card-title > button, .m-card-title > .m-btn { margin-left: auto; flex-shrink: 0; }
+.m-row-main, .m-row > div:first-child { min-width: 0; }
+
+/* Reusable wrapping action group (Dose / Hist / Edit, Take / Skip / Undo ...) */
+.m-act-grp { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; align-items: center; min-width: 0; flex: 0 1 auto; max-width: 100%; }
+.m-med-head { flex-wrap: wrap; }
+.m-med-head > div:first-child { flex: 1 1 170px !important; min-width: 0; }  /* !important: the markup carries an inline flex:1 */
+.m-med-head > .m-act-grp { margin-left: auto; }
+.m-med-slot-row { flex-wrap: wrap; }
+.m-med-slot-info { flex: 1 1 120px; }
+.m-med-slot-acts { flex-shrink: 1; flex-wrap: wrap; margin-left: auto; justify-content: flex-end; min-width: 0; max-width: 100%; }
+@media (hover: none), (pointer: coarse) {
+  /* keep the 44px tap height, but trim side padding so three buttons fit one row at 375px */
+  html:not([data-density="ultra"]) .m-act-grp .m-btn.sm:not(.m-hdr-back),
+  html:not([data-density="ultra"]) .m-med-slot-acts .m-btn.sm:not(.m-hdr-back) { padding-left: 8px !important; padding-right: 8px !important; font-size: 12px !important; }
+}
+
+/* the touch floor targets tappable pills; plain status pills must keep their natural height */
+@media (hover: none), (pointer: coarse) {
+  html:not([data-density="ultra"]) span.m-pill.blue, html:not([data-density="ultra"]) div.m-pill.blue, html:not([data-density="ultra"]) span.m-pill, html:not([data-density="ultra"]) div.m-pill { min-height: 0; }
+}
+
+/* A row title that carries a status pill must wrap: nowrap + overflow:hidden clips the pill off the right edge */
+.m-row-title:has(.m-pill) { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+
+/* FAB clearance: the + button's top edge sits ~126px above the bottom, taller than .m-main's padding */
+.m-main:has(~ .m-fab) { padding-bottom: calc(var(--safe-bot) + 140px) !important; }
