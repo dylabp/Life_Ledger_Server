@@ -1,4 +1,4 @@
-const PWA_VERSION = "13.6.3";
+const PWA_VERSION = "13.7.0";
 const CACHE_NAME = "lifeledger-mobile-" + PWA_VERSION;
 const SHELL_ASSETS = [
   "/m/",
@@ -16,6 +16,7 @@ const SHELL_ASSETS = [
   "/m/supplement_catalog.js?v=" + PWA_VERSION,
   "/m/vehicle_catalog.js?v=" + PWA_VERSION,
   "/m/module_catalog.js?v=" + PWA_VERSION,
+  "/m/plugins_host.js?v=" + PWA_VERSION,
   "/m/vehicle_history_rules.js?v=" + PWA_VERSION,
   "/m/saved_suggestions.js?v=" + PWA_VERSION,
   "/m/sync_merge.js?v=" + PWA_VERSION,
@@ -88,6 +89,8 @@ self.addEventListener("fetch", (event) => {
   // Never cache sync API payloads — always hit network for live encrypted sync
   if (url.pathname.startsWith("/sync/")) return;
   if (!url.pathname.startsWith("/m/")) return;
+  // Private plugin scripts are never cached by the shell: always live from the server (they are not part of the app bundle)
+  if (url.pathname.startsWith("/m/plugins/")) return;
 
   // Network-first for HTML/manifest/app shell JS & CSS so fixes land immediately on iPhone; fallback to cache offline
   if (url.pathname === "/m/" || url.pathname === "/m/index.html" || url.pathname.endsWith(".webmanifest") || url.pathname.endsWith("/app.js") || url.pathname.endsWith("/styles.css")) {

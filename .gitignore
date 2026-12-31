@@ -22,3 +22,7 @@ electron-runtime/
 lifeledger-server-windows.zip
 *.AppImage
 .venv/
+
+# Private plugins and their config (see docs/PLUGINS.md); never commit
+/plugins/
+config.env

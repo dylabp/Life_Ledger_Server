@@ -38,7 +38,7 @@ def main() -> None:
             if p.is_dir() or p == out_zip or p.suffix == ".zip":
                 continue
             rel = p.relative_to(ROOT)
-            if any(part in SKIP_DIRS for part in rel.parts):
+            if any(part in SKIP_DIRS for part in rel.parts) or rel.parts[0] == "plugins":  # private plugins folder (top level only; docs/plugins/ examples ship)
                 continue
             if rel.name in SKIP_FILES or p.suffix.lower() in SKIP_SUFFIXES:
                 continue

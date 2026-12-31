@@ -346,6 +346,7 @@ from . import mailer
 from . import mail_proxy
 from . import plaid_proxy
 from . import price_proxy
+from . import plugins as plugins_mod
 from . import totp as totp_mod
 from . import auto_updater as auto_updater_mod
 from . import deps as deps_mod
@@ -786,6 +787,61 @@ def make_handler(
             self.wfile.write(raw)
             return True
 
+        def _serve_plugin_asset(self, path: str) -> None:
+            """/m/plugins/<id>/<file>: UI scripts of private plugins. A <script src> cannot send a bearer
+            token, so assets are open to anyone who can reach /m/ (plugin UI code must hold no secrets;
+            private values stay in the plugin's server-side config.env)."""
+            if store.is_mobile_blocked():
+                self._send_error("Mobile PWA access is turned off on this server.", 403)
+                return
+            m = re.fullmatch(r"/m/plugins/([a-z0-9_]+)/(.+)", unquote(path))
+            host = plugins_mod.get_host(store.data_dir)
+            ok_ids = {r["id"] for r in plugins_mod.active(host)}
+            found = host.asset(m.group(1), m.group(2)) if m and m.group(1) in ok_ids else None
+            if not found:
+                self._send_error("Plugin asset not found.", 404)
+                return
+            fp, ctype = found
+            raw = fp.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", f"{ctype}; charset=utf-8" if ctype.startswith(("text/", "application/javascript")) else ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-cache, must-revalidate")
+            self._security_headers()
+            self.send_header("Content-Security-Policy", PWA_CSP_HEADER)
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _handle_plugins(self, conn, parsed, method: str) -> None:
+            """Private plugins: GET /sync/v1/plugins (list) and /sync/v1/plugins/<id>/... (server_api)."""
+            sess = self._require_user(conn)
+            if not sess:
+                return
+            host = plugins_mod.get_host(store.data_dir)
+            recs = {r["id"]: r for r in plugins_mod.active(host)}
+            is_admin = bool(sess.get("is_full_admin") or sess.get("role") == "admin")
+            path = parsed.path
+            if path == "/sync/v1/plugins":
+                if method != "GET":
+                    self._send_error("Method not allowed.", 405)
+                    return
+                items = [host.public(r, show_errors=is_admin) for r in recs.values() if r["status"] == "ok" or is_admin]
+                self._send_json({"ok": True, "api": plugins_mod.API_VERSION, "plugins": items})
+                return
+            m = re.fullmatch(r"/sync/v1/plugins/([a-z0-9_]+)(/.*)?", path)
+            rec = recs.get(m.group(1)) if m else None
+            if not rec or not rec.get("server_api"):
+                self._send_error("Plugin not found.", 404)
+                return
+            if rec.get("server_api_auth") == "admin" and not is_admin:
+                self._send_error("Full Admin privileges required.", 403)
+                return
+            qs = {k: v[0] for k, v in parse_qs(parsed.query).items() if v}
+            body = self._read_json() if method in ("POST", "PUT") else {}
+            user = {"id": sess["user_id"], "username": sess.get("username", ""), "role": sess.get("role", ""), "is_admin": is_admin}
+            status, out = host.call(rec["id"], "server", method, (m.group(2) or "/").lstrip("/"), qs, body, extra={"user": user})
+            self._send_json(out, status)
+
         def _cors_headers(self) -> None:
             origin = (self.headers.get("Origin") or "").strip()
             if origin and origin in origins:
@@ -1208,6 +1264,9 @@ def make_handler(
             if path in STATIC_FILES:
                 self._serve_web(path)
                 return
+            if path.startswith("/m/plugins/"):
+                self._serve_plugin_asset(path)
+                return
             if path == "/m" or path.startswith("/m/"):
                 self._serve_pwa(path)
                 return
@@ -1224,6 +1283,9 @@ def make_handler(
                     return
                 if path.startswith("/sync/v1/prices/"):
                     self._handle_price_proxy(conn, parsed)
+                    return
+                if path == "/sync/v1/plugins" or path.startswith("/sync/v1/plugins/"):
+                    self._handle_plugins(conn, parsed, "GET")
                     return
                 if path == "/sync/v1/auth/capabilities":
                     smtp_on = mailer.is_smtp_configured()
@@ -2365,6 +2427,9 @@ def make_handler(
                     return
                 if path.startswith("/api/mail-proxy/"):
                     self._handle_mail_proxy(conn, parsed, "POST")
+                    return
+                if path.startswith("/sync/v1/plugins/"):
+                    self._handle_plugins(conn, parsed, "POST")
                     return
                 if path.startswith("/sync/v1/") and self._is_mobile_client() and store.is_mobile_blocked(conn):
                     self._send_mobile_blocked(as_html=False)

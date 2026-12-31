@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.6.3";
+  const PWA_VERSION = "13.7.0";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -1213,6 +1213,8 @@
     if (state.tab === "more" && state.moreSub === "trends") { state.tab = "analytics"; state.moreSub = ""; state.mtChip = "trends"; }
     // Old Social sub-tabs now live on the Social tab (pinned home icons and saved tabs keep working).
     if (state.tab === "dg_social" || state.tab === "run_social") state.tab = "social";
+    // A plugin tab stays valid only while its plugin is on (otherwise the normal fallback below applies)
+    if (typeof state.tab === "string" && state.tab.startsWith("plugin:") && window.LL_PLUGINS && window.LL_PLUGINS.active("mobile").some((m) => "plugin:" + m.id === state.tab)) return;
     if (["hub", "plans", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_courses", "dg_people", "dg_analytics", "dg_settings", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "social", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
     const preset = FOCUS_PRESETS[state.focus] || FOCUS_PRESETS.all;
     if (!preset.tabs.some(([k]) => k === state.tab)) {
@@ -12177,6 +12179,7 @@
   function headerTitleForState() {
     const t = state.tab;
     if (t === "hub") return "LifeLedger Hub";
+    if (typeof t === "string" && t.startsWith("plugin:") && window.LL_PLUGINS) { const pm = window.LL_PLUGINS.get(t.slice(7)); if (pm) return pm.name; }
     if (t === "plans" || (t === "money" && state.moneySeg === "plans" && plansSegOn())) return "Financial Plans";
     if (t === "money" && state.moneySeg === "credit" && creditSegOn()) return "Credit";
     if (t === "divisions") return state.activeDivision ? state.activeDivision : "Home";
@@ -12194,6 +12197,7 @@
         appearance: "Appearance",
         checkin_notif: "Check-In & Alerts",
         integrations: "Integrations",
+        plugins: "Plugins",
         account: "Account & Security",
         gig_work: "Gig Work",
         server_admin: "Server Admin",
@@ -20826,6 +20830,7 @@
       { id: "presets", attr: 'data-more-sub="presets"', ico: "🧩", title: "Module Presets & Detail Mode", sub: `${curPreset.label} • Presets, workouts split & Simple/Basic/Advanced/Analyst`, kws: "preset module presets focus finance disc golf running health workout everyday essentials all-around fitness mode student simple basic advanced analyst data depth detail depth" },
       { id: "dis_tabs", attr: 'id="btn-more-dis-tabs"', ico: "🚫", title: "Show / Hide Entire Tabs", sub: "Enable or hide any tab or subtab (Money, Disc Golf, Running, School, etc.)", kws: "show hide disable enable remove tabs subtabs navigation bottom bar sidebar menu customize" },
       { id: "integrations", attr: 'data-more-sub="integrations"', ico: "🔌", title: "Integrations", sub: "Choose what shows on Calendar, Reminders & My Day (bills, paydays, school, workouts…)", kws: "integrations integration calendar show hide events bills paydays transactions reminders my day sources feeds toggle what shows where connect link modules cross" },
+      { id: "plugins", attr: 'data-more-sub="plugins"', ico: "🧰", title: "Plugins", sub: "Private add-ons from your own sync server (off by default)", kws: "plugins plugin add-on addon private custom extension home server" },
       { id: "global_search", attr: 'data-more-sub="search"', ico: "🔍", title: "Global Search", sub: "Choose which apps and categories search covers, plus tabs", kws: "global search categories tabs what is searched include finished filter" },
       { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people supplements hydration water bottle" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
@@ -20885,6 +20890,9 @@
           ${gsOpt("include_done", "Include finished items (ranked lower)")}
           ${advGs ? gsOpt("remember_tab", "Remember the last tab") + gsOpt("scope_prefix", "Allow prefixes like discs: or tx:") : ""}
         </div>`;
+    }
+    if (sub === "plugins") {
+      return `${backToSettings}<div class="m-card" style="padding:12px 14px" id="m-plugins-card"></div>`;
     }
     if (sub === "integrations") {
       const cat = window.LL_INTEGRATIONS || { destinations: [], sources: [], presets: [] };
@@ -21307,6 +21315,11 @@
           <button type="button" class="m-menu-row" data-more-sub="integrations">
             <span class="m-menu-ico">🔌</span>
             <span class="m-menu-main"><div class="m-menu-title">Integrations</div><div class="m-menu-sub">What shows on Calendar, Reminders &amp; My Day</div></span>
+            <span class="m-menu-chev">›</span>
+          </button>
+          <button type="button" class="m-menu-row" data-more-sub="plugins">
+            <span class="m-menu-ico">🧰</span>
+            <span class="m-menu-main"><div class="m-menu-title">Plugins</div><div class="m-menu-sub">Private add-ons from your own server (off by default)</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" id="btn-open-mydata">
@@ -25212,6 +25225,8 @@
     if (dietOn && _pinned.has("health.diet")) base.push({ key: "more:diet_tracker", kind: "more", target: "diet_tracker", icon: "🥗", label: "Diet", color: "#10b981" });
     if (wrOn) base.push({ key: "more:wrapped", kind: "more", target: "wrapped", icon: "✨", label: "Wrapped", color: "#a855f7" });
     if (srvAdmOn) base.push({ key: "more:server_admin", kind: "more", target: "server_admin", icon: "🛡️", label: "Admin", color: "#2563eb" });
+    // Private plugins: one Hub tile each, only for enabled ones that ship a phone view
+    if (window.LL_PLUGINS) window.LL_PLUGINS.active("mobile").filter((m) => m.mobile.hub_tile !== false).forEach((m) => base.push({ key: "plugin:" + m.id, kind: "tab", target: "plugin:" + m.id, icon: m.icon || "🔌", label: m.name, color: "#64748b" }));
     if (angerOn) base.push({ key: "egg:anger", kind: "anger", target: "1", icon: "🧘", label: "Calm", color: "#6366f1" });
     if (hunterOn) base.push({ key: "egg:hunter", kind: "hunter", target: "1", icon: "🕵️", label: "Hunter", color: "#64748b" });
 
@@ -27414,6 +27429,66 @@
       document.querySelectorAll("details.m-more[open]").forEach((d) => { if (!d.contains(ev.target)) d.open = false; else if (ev.target.closest(".m-more-panel button")) setTimeout(() => { d.open = false; }, 0); });
     });
   }
+  // ---- Private plugins (static/plugins_host.js). Off by default; the on/off switches are synced settings, so they follow the desktop. ----
+  function pluginsWantedOnPhone() { return getMobileSetting("feature_plugins_enabled", "false") === "true"; }
+  function pluginEnabledIds() {
+    try { const a = JSON.parse(getMobileSetting("plugins_enabled_json", "[]") || "[]"); return Array.isArray(a) ? a.map(String) : []; } catch { return []; }
+  }
+  let _pluginsWired = false;
+  function wirePluginHost() {
+    const P = window.LL_PLUGINS;
+    if (!P || _pluginsWired) return;
+    _pluginsWired = true;
+    P.configure({
+      platform: "mobile",
+      scriptPrefix: "/m/plugins/",
+      version: PWA_VERSION,
+      toast,
+      theme: () => ({ mode: document.documentElement.getAttribute("data-mode") || "" }),
+      pluginApi: (id, path, opts) => {
+        const o = { ...opts };
+        if (o.body && typeof o.body !== "string") o.body = JSON.stringify(o.body);
+        return api(`/sync/v1/plugins/${id}/${path}`, o);
+      },
+      getSetting: (k) => getMobileSetting(k, ""),
+      setSetting: async (k, v) => { setMobileSetting(k, v); markDirty(); },
+    });
+  }
+  /** Ask the sync server which plugins it has; only those switched on in Settings → Plugins get their script loaded. */
+  function loadMobilePlugins() {
+    const P = window.LL_PLUGINS;
+    if (!P) return Promise.resolve();
+    wirePluginHost();
+    if (state._pluginsP) return state._pluginsP;
+    state._pluginsP = (async () => {
+      try {
+        const r = await api("/sync/v1/plugins");
+        const on = pluginsWantedOnPhone();
+        const ids = new Set(pluginEnabledIds());
+        P.setList((r.plugins || []).map((m) => ({ ...m, enabled: on && ids.has(m.id) })));
+        await P.loadAll("mobile");
+      } catch (_) { P.setList([]); }
+      finally { state._pluginsP = null; }
+    })();
+    return state._pluginsP;
+  }
+  function mountMobilePluginsCard() {
+    const el = document.getElementById("m-plugins-card");
+    const P = window.LL_PLUGINS;
+    if (!el || !P) return;
+    const draw = () => P.mountSettingsCard(el, {
+      kind: "mobile",
+      master: pluginsWantedOnPhone(),
+      save: async (patch) => {
+        Object.keys(patch).forEach((k) => setMobileSetting(k, patch[k]));
+        markDirty();
+        await loadMobilePlugins();
+        draw();
+      },
+    });
+    loadMobilePlugins().then(draw);
+  }
+
   function render() {
     if (typeof window._llHubCleanupDrag === "function") window._llHubCleanupDrag();
     if (state.screen === "app" && state.snapshot && state.snapshot.tables) {
@@ -27449,6 +27524,10 @@
       if (!state._carUpkeepChecked && state.snapshot) { state._carUpkeepChecked = true; try { if (migrateCarUpkeepOnce()) markDirty(); } catch (e) { console.warn("car upkeep migration", e); } }
       if (!state._vehSeedFixChecked && state.snapshot) { state._vehSeedFixChecked = true; try { if (repairVehicleSeedStampsOnce()) markDirty(); } catch (e) { console.warn("vehicle seed-stamp repair", e); } }
       if (!state._workShiftsChecked && state.snapshot) { state._workShiftsChecked = true; try { if (migrateLegacyWorkShifts()) markDirty(); } catch (e) { console.warn("work shift migration", e); } }
+      if (!state._pluginsKicked && state.auth && state.auth.token) {
+        state._pluginsKicked = true; // one background load per session; Settings → Plugins reloads on demand
+        loadMobilePlugins().then(() => { if (window.LL_PLUGINS && window.LL_PLUGINS.active("mobile").length) render(); });
+      }
       ensureValidTab();
       document.documentElement.setAttribute("data-depth", state.mode || "basic");
       const t = state.tab;
@@ -27485,10 +27564,11 @@
         : t === "social" ? renderSocialTab()
         : t.startsWith("dg_") ? renderDiscGolfTab(t)
         : t.startsWith("run_") ? renderRunningTab(t)
+        : t.startsWith("plugin:") ? '<div id="m-plugin-host" class="m-plugin-host"></div>'
         : t === "more" ? renderMoreTab()
         : renderTodayTab();
       const body = `${renderMobileAnalystBanner(t)}${rawBody}`;
-      const hideFab = ["hub", "more", "everything", "data", "mydata", "analytics"].includes(t);
+      const hideFab = ["hub", "more", "everything", "data", "mydata", "analytics"].includes(t) || t.startsWith("plugin:");
       const curLayMode = readPref("app_layout", "home_hub");
       const inBottomBar = curLayMode === "home_hub"
         ? t === "hub"
@@ -27518,6 +27598,9 @@
       bindAppEvents();
       bindMobileSetupHub();
       enhanceChipBars();
+      if (t.startsWith("plugin:")) { const ph = document.getElementById("m-plugin-host"); if (ph && window.LL_PLUGINS) window.LL_PLUGINS.renderView(ph, window.LL_PLUGINS.idOf(t), "mobile"); }
+      else if (window.LL_PLUGINS) window.LL_PLUGINS.hide();
+      if (t === "more" && state.moreSub === "plugins") mountMobilePluginsCard();
       if (t === "hub") bindMobileHubEditEvents();
       if (t === "social") mountSocialPage(state.socialUid || null, state.socialTab || "feed", state.socialSub || "overview");
       try { applyMobileListFilters(t === "money" && state.moneySeg === "plans" && plansSegOn() ? "plans" : t === "money" && state.moneySeg === "bills" && !isTabDisabled("bills") ? "bills" : t); } catch (e) { console.warn("MobileFilter error:", e); }
@@ -27599,7 +27682,7 @@
     return true;
   }
   function applyMobileListFilters(tab) {
-    if (!tab || _mFilterSkipTabs.has(tab)) return;
+    if (!tab || _mFilterSkipTabs.has(tab) || String(tab).startsWith("plugin:")) return;
     const main = document.querySelector(".m-main");
     if (!main) return;
     const cards = Array.from(main.querySelectorAll(".m-card"));
@@ -33104,7 +33187,7 @@
     } catch {}
   }
 
-  // ---- v11.6.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.7.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

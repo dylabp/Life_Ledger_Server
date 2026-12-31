@@ -38,6 +38,9 @@ There is no linter or build step. Tests: `python3 -m unittest discover -s tests`
 - The server must keep booting and serving core sync when `pywebpush` is absent.
 - Never log or store plaintext passwords, Master Passkeys, DEKs, vault data, IMAP credentials, or Plaid tokens. Never touch or package `data/` or `.env`.
 
+## Private plugins
+Optional loader for private add-ons kept OUTSIDE git (`SYNC_PLUGINS_DIR` / gitignored `/plugins/`; `SYNC_PLUGINS_DISABLED=a,b` switches some off): `sync_server/plugins.py` (twin of the app's `backend/plugins.py`: keep the cores in step), routes `/sync/v1/plugins` (list), `/sync/v1/plugins/<id>/*` (the plugin's `server_api.py`, signed-in users or admins only) and `/m/plugins/<id>/<file>` (phone UI scripts, open to anyone who can reach `/m/` because a `<script>` cannot send a token: they must hold no secrets). Errors never leave the server except as a generic 500 (detail in the log; admins see status text). `package_pwa.py` never copies plugin files into `pwa/`. Contract and example live in the app repo: `docs/PLUGINS.md`.
+
 ## Release / versioning convention
 
 Each commit is a release (`vX.Y.Z: ...`, with `X.Y.Z` as `SERVER_VERSION`). A version bump touches these files together:

@@ -17,3 +17,5 @@ services:
       # SYNC_CORS_ORIGINS: "https://your-pwa.example.com"
     volumes:
       - ./data:/data
+      # Private plugins (optional): uncomment and set SYNC_PLUGINS_DIR=/plugins
+      # - ./plugins:/plugins:ro

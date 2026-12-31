@@ -1,8 +1,8 @@
-# LifeLedger Sync Server (`v11.6.3`)
+# LifeLedger Sync Server (`v11.7.0`)
 
 > **Disclaimer:** Open-source personal project created for fun and self-hosting for myself and friends. Artificial intelligence was used during development. Anyone can self-host their own private instance — your data stays completely under your control.
 
-**Current Version:** `v11.6.3` *(bundles Mobile PWA `v13.6.3` at `/m/`)*  
+**Current Version:** `v11.7.0` *(bundles Mobile PWA `v13.7.0` at `/m/`)*  
 **Companion Client App:** **[LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager)** (`v8.2.55`)
 
 ---
@@ -91,7 +91,8 @@
 
 ## Recent Releases
 
-- **`v11.6.3` (Current)** — Daily, weekly and monthly AI automations actually run by themselves while the AI Assistant is on; if your local model is asleep they quietly try again later; Anything an automation wants to change still waits in the Review Queue; Three new ready-made prompts that look up exact numbers: spending this month vs last, what is due in 7 days, and a money check-up Bundles Mobile PWA `v13.6.3`.
+- **`v11.7.0` (Current)** — New optional plugin loader (off by default): private apps, views, settings panels and routes live in a folder outside the repos, so updates never touch them; Desktop: Home tile, optional sidebar entry, plugin view and Settings, General & Hub, Plugins card; phone: Hub tile and Settings, Plugins page; Plugins use only a small ctx API, run isolated (a broken plugin never affects the app), and keep errors out of the browser; release and zip guards keep plugin files out of the public repos; docs/PLUGINS.md and a copy-and-edit example plugin Bundles Mobile PWA `v13.7.0`.
+- **`v11.6.3`** — Daily, weekly and monthly AI automations actually run by themselves while the AI Assistant is on; if your local model is asleep they quietly try again later; Anything an automation wants to change still waits in the Review Queue; Three new ready-made prompts that look up exact numbers: spending this month vs last, what is due in 7 days, and a money check-up Bundles Mobile PWA `v13.6.3`.
 - **`v11.6.2`** — The AI Assistant moved out of Developer Mode: switch it on in Settings → General & Hub (anyone who had it on keeps it) and find it in the Setup Hub; Each sensitive area (cycle, mail, file cabinet, vault index, anger log) now has its own switch with its own confirmation; passwords stay blocked for good; Online providers need a one-time OK before they receive anything, and never get a sensitive area unless you also allow it for online use; Removed the Experimental labels Bundles Mobile PWA `v13.6.2`.
 - **`v11.6.1`** — The AI can now look things up instead of guessing: exact spending and income maths for any date range, the app's own analytics for every module, keyword search, and raw record lookups; Answers match the app's own screens (transfers and investment moves are excluded from spending exactly like the charts); Smaller, smarter briefing that now covers goals, credit, investments, school, vehicles, health, running and today; changes still only go through the Review Queue; Models that cannot use tools automatically get a bigger briefing with the obvious lookups done up front; lookups show live in the chat and can be switched off in AI tuning Bundles Mobile PWA `v13.6.1`.
 - **`v11.6.0`** — AI answers now stream live with a Stop button, a context meter and clear first-reply / idle / total timeouts; Auto-detects Ollama, LM Studio, llama.cpp and Jan, lists their models and reads each model's real context window, so the prompt is sized to fit and never silently cut; Fixed the AI data briefing: gig, running and disc golf summaries were never included, and the Compact/Balanced/Deep depth setting was ignored; Local-server detection now covers LAN, Tailscale and .local hosts; Claude default model updated Bundles Mobile PWA `v13.6.0`.
