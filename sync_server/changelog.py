@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.6.2",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.6.2 — AI Assistant is now a regular feature, with per-area privacy switches + Mobile PWA v13.6.2",
+        "highlights": [
+            "Bundles Mobile PWA v13.6.2.",
+            "The AI Assistant moved out of Developer Mode: switch it on in Settings → General & Hub (anyone who had it on keeps it) and find it in the Setup Hub",
+            "Each sensitive area (cycle, mail, file cabinet, vault index, anger log) now has its own switch with its own confirmation; passwords stay blocked for good",
+            "Online providers need a one-time OK before they receive anything, and never get a sensitive area unless you also allow it for online use",
+            "Removed the Experimental labels",
+        ],
+    },
+    {
         "version": "11.6.1",
         "date": "2026-12-30",
         "channel": "release",

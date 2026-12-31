@@ -56,6 +56,8 @@
     { id: "lockdown", group: "core", icon: "🛡", title: "Lockdown Ledger", blurb: "Hide balances and private screens behind a passphrase.", platforms: ["desktop"], desktop: { launch: "wizard:lockdown", open: "tab:lockdown" } },
     { id: "household", group: "core", icon: "👥", title: "Household & sharing", blurb: "Share bills and lists with a partner or family.", platforms: D, desktop: { launch: "wizard:household", open: "tab:joint" }, mobile: { launch: "fn:household", open: "fn:household" } },
 
+    { id: "ai_assistant", group: "core", icon: "🤖", title: "AI Assistant", blurb: "Ask about your money, schedule and health. Runs on your computer with a free local model, or with your own API key.", platforms: ["desktop"], desktop: { launch: "view:ai_assistant", open: "view:ai_assistant" } },
+
     // ---- Money & Imports ----
     { id: "bank_sync", group: "money", icon: "🏦", title: "Bank sync (free, via Plaid)", blurb: "Pull in transactions automatically. The Setup Guide walks you through it.", platforms: D, desktop: { launch: "tab:bank_sync", open: "tab:bank_sync" }, mobile: { launch: "more:bank_sync", open: "more:bank_sync" } },
     { id: "imports", group: "money", icon: "⇪", title: "Import files", blurb: "Bring in CSV, OFX, QFX and 401(k) files from your bank or broker.", platforms: D, desktop: { launch: "tab:imports", open: "tab:imports" }, mobile: { launch: "fn:imports", open: "fn:imports" } },
