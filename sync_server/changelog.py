@@ -4,6 +4,20 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.8.1",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.8.1 — Settings work on phones and small windows + Mobile PWA v13.8.1",
+        "highlights": [
+            "Bundles Mobile PWA v13.8.1.",
+            "Desktop Settings on a narrow window: the page list folds behind one button, picking a page jumps straight to it, forms and wide grids no longer run off the right edge, long buttons wrap, and dialogs fit the screen as a bottom sheet",
+            "Phone Settings: bigger tap targets on switches, mode pickers and collapsible cards",
+            "New 'Set up on your computer' list on phone Settings (and in its search) for pages that only exist on desktop, each saying where to find it",
+            "Clear 'Best configured on Desktop' notes on fiddly pages: AI Assistant, Plugins, Widgets, Backups, Bank Sync, Developer, Storage, Updates, Layouts, Sidebar, Rules, Icons",
+            "New scripts/settings_mobile_audit.mjs checks every Settings page for sideways overflow and clipped dialogs",
+        ],
+    },
+    {
         "version": "11.8.0",
         "date": "2026-12-30",
         "channel": "release",

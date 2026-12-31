@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.8.0";
+  const PWA_VERSION = "13.8.1";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -1525,6 +1525,34 @@
         };
       },
     });
+  }
+
+  // ---- Settings pages that are far easier on a computer (no phone version): listed, explained, never hidden ----
+  const M_DESKTOP_ONLY = [
+    { id: "ai", ico: "🤖", title: "AI Assistant", sub: "Local-model chat, per-area privacy switches & automations", path: "App & System → AI Assistant", why: "It points at a model running on your computer (or your own API key), which is simplest to set up there.", kws: "ai assistant llm model chat local ollama automation" },
+    { id: "categories", ico: "🏷", title: "Categories", sub: "Create, rename and recolor spending categories", path: "Apps & Features → Categories", why: "Editing a whole category list works best with a keyboard and a wide table.", kws: "categories category colors edit rename" },
+    { id: "rules", ico: "📋", title: "Auto-Categorize Rules", sub: "Match merchants and keywords to categories", path: "Apps & Features → Auto-Categorize Rules", why: "Rules are long lists with several fields each, which are cramped on a phone.", kws: "rules auto categorize merchant keyword match" },
+    { id: "graphs", ico: "📈", title: "Graphs", sub: "Chart choices, smoothing and grid options", path: "Apps & Features → Graphs", why: "The desktop page previews every chart choice side by side.", kws: "graphs charts smoothing grid points" },
+    { id: "finance", ico: "💳", title: "Money: Subs & Credit", sub: "Subscription, credit-card and recurring-bill options", path: "Apps & Features → Money: Subs & Credit", why: "These are rarely changed and are laid out as wide forms.", kws: "money subscriptions credit cards recurring bills" },
+    { id: "income", ico: "💼", title: "Taxes & Work", sub: "Tax year, filing status, employer and pay options", path: "Apps & Features → Taxes & Work", why: "It is a long form you usually fill in once.", kws: "taxes work income employer filing status pay mileage" },
+    { id: "mail", ico: "✉", title: "Mail", sub: "Connect email accounts and choose how the reader looks", path: "Apps & Features → Mail", why: "Connecting an email account needs app passwords and server details that are easier to paste on a computer.", kws: "mail email imap smtp accounts reader" },
+    { id: "vault", ico: "🔐", title: "Safe & Vault", sub: "Password-safe warnings and clipboard timer", path: "Apps & Features → Safe & Vault", why: "The password-safe options live in the desktop app.", kws: "vault safe passwords clipboard" },
+    { id: "protected", ico: "🔒", title: "Protected Data", sub: "Lock records so imports and edits cannot overwrite them", path: "Sync & Data → Protected Data", why: "You pick records from long lists, which is easier with a mouse.", kws: "protected data lock records overwrite" },
+    { id: "icons", ico: "🖼️", title: "Icons", sub: "Change the app icon and menu icons", path: "Appearance → Icons", why: "It uses image files from your computer.", kws: "icons app icon menu icons images" },
+    { id: "topbar", ico: "🔝", title: "Top Bar & Menus", sub: "Choose which header buttons and menus show on a computer", path: "Layout & Navigation → Top Bar & Menus", why: "Those bars only exist in the desktop app. On your phone use the ⋯ menu in the header.", kws: "top bar menus header category bar sidebar footer" },
+    { id: "sidebar", ico: "🧭", title: "Sidebar", sub: "Rename sidebar groups, recolor and nest menu items", path: "Layout & Navigation → Sidebar", why: "The sidebar only exists in the desktop app. On your phone use App Layout and Show / Hide Tabs.", kws: "sidebar rename recolor nest menu" },
+  ];
+  function mDeskNote(text) {
+    return `<div class="m-card m-desk-note" role="note"><span class="m-desk-note-ico" aria-hidden="true">🖥</span><div><strong>Best configured on Desktop.</strong> ${text}</div></div>`;
+  }
+  function openDesktopOnlySheet(id) {
+    const d = M_DESKTOP_ONLY.find((x) => x.id === id);
+    if (!d) return;
+    openSheet(`<div class="m-card-title" style="padding:0"><span>${d.ico} ${esc(d.title)}</span></div>
+      <div class="m-muted" style="font-size:13px;margin:4px 0 10px">${esc(d.sub)}</div>
+      <div class="m-card m-desk-note" role="note"><span class="m-desk-note-ico" aria-hidden="true">🖥</span><div><strong>Best configured on Desktop.</strong> ${esc(d.why)}</div></div>
+      <div class="m-row-sub" style="margin:10px 0">On your computer open LifeLedger and go to <strong>Settings → ${esc(d.path)}</strong>. Nothing here is needed to use the phone app, and turning it off or on never deletes data.</div>
+      <div class="m-btn-row"><button type="button" class="m-btn primary" data-sheet-close>Got it</button></div>`);
   }
 
   function openSheet(html, opts = {}) {
@@ -20857,6 +20885,7 @@
       { id: "people", attr: 'data-m-open-sheet="people"', ico: "🏃", title: "People & Link Overrides", sub: `${tbl("saved_people").length} saved • Manage social account overrides & remove links`, kws: "people teammates friends disc golf running link override unlink remove alias aliases assign account social compare imported players" },
       { id: "courses", attr: 'data-m-open-sheet="courses"', ico: "📍", title: "Disc Golf Courses", sub: `${tbl("disc_golf_courses").length} saved course preset(s)`, kws: "disc golf courses preset holes par rotating jackson park gps tee pin" },
       { id: "dg_scramble", attr: 'data-m-tab="dg_rounds"', ico: "🥏", title: "Disc Golf Scramble / Doubles & GPS", sub: "Team scramble rounds, Even (E), 9H vs 18H & live Tee/Pin GPS", kws: "disc golf scramble doubles team round 2v2 udisc cali gps tee pin satellite map fly bogey triple bogey even 9 hole" },
+      ...M_DESKTOP_ONLY.map((d) => ({ id: "desk_" + d.id, attr: `data-m-desk-info="${d.id}"`, ico: d.ico, title: d.title + " (on your computer)", sub: d.sub, kws: "desktop computer " + d.kws })),
       { id: "med_plans", attr: 'data-m-tab="meds"', ico: "💊", title: "Medications • Dose Changes & Titration", sub: "Planned dose ramps/tapers, GLP-1/SSRI templates & side effects", kws: "medication meds titration dose change ramp taper glp-1 ssri side effect override refill runout" },
     ];
     window.__llSettingsSearchItems = MOBILE_SETTINGS_SEARCH_ITEMS;
@@ -20896,7 +20925,7 @@
         </div>`;
     }
     if (sub === "plugins") {
-      return `${backToSettings}<div class="m-card" style="padding:12px 14px" id="m-plugins-card"></div>`;
+      return `${backToSettings}${mDeskNote("Plugin files live in a folder on the computer that runs your server, so adding or editing one is done there. Here you can only see and switch on the ones already installed.")}<div class="m-card" style="padding:12px 14px" id="m-plugins-card"></div>`;
     }
     if (sub === "integrations") {
       const cat = window.LL_INTEGRATIONS || { destinations: [], sources: [], presets: [] };
@@ -21054,6 +21083,7 @@
 
     if (sub === "dev_settings") {
       return `${backToSettings}
+        ${mDeskNote("The raw data tables, SQL runner and file tools are in Developer Mode on the desktop app, where tables fit on screen.")}
         <div class="m-card" style="padding:12px 14px;border-left:4px solid var(--amber)">
           <div class="m-card-title"><span>🧑‍💻 Developer Settings</span><span class="m-pill amber">Power / Testing</span></div>
           <div class="m-muted" style="font-size:12px">Simulators, raw data inspectors, forced previews &amp; server admin tools — isolated cleanly from everyday Settings.</div>
@@ -21282,7 +21312,14 @@
               R('data-more-sub="integrations"', "🔌", "Integrations", "What shows on Calendar, Reminders &amp; My Day"),
               R('data-more-sub="gig_work"', "🚗", "Gig Work &amp; Presets", "Spark, DoorDash, Instacart…"),
             ]),
-            sAdv ? "" : `<div class="m-card" style="padding:10px 12px"><div class="m-muted" style="font-size:12px">Advanced &amp; Developer settings are tucked away to keep things simple. <button type="button" class="m-chip" data-settings-depth="advanced">Show advanced settings</button> (or just search above).</div></div>`,
+            `<details class="m-card m-details-card m-desk-group">
+              <summary><span>🖥 Set up on your computer</span><span class="m-pill neutral">${M_DESKTOP_ONLY.length} pages</span></summary>
+              <div class="m-details-body">
+                <div class="m-muted" style="font-size:12px;margin-bottom:6px">These pages only exist on the desktop app, or are much easier there. Tap one to see where to find it. You never need them to use the phone app.</div>
+                <div class="m-menu-group">${M_DESKTOP_ONLY.map((d) => R(`data-m-desk-info="${d.id}"`, d.ico, esc(d.title), esc(d.sub))).join("")}</div>
+              </div>
+            </details>`,
+                        sAdv ? "" : `<div class="m-card" style="padding:10px 12px"><div class="m-muted" style="font-size:12px">Advanced &amp; Developer settings are tucked away to keep things simple. <button type="button" class="m-chip" data-settings-depth="advanced">Show advanced settings</button> (or just search above).</div></div>`,
           ].join("");
         })()}
         </div>
@@ -21612,6 +21649,7 @@
             <div class="m-field"><label>Background Pattern</label><div class="m-seg-row">${[["none", "Solid"], ["subtle_grid", "Grid"], ["dots", "Dots"], ["radial_glow", "Glow"], ["aurora_mesh", "Mesh"]].map(([v, lbl]) => `<button type="button" class="${readPref("bg_pattern", "none") === v ? "active" : ""}" data-pref-bg-pattern="${v}">${lbl}</button>`).join("")}</div></div>
             <div class="m-muted" style="font-size:11px">Header, FAB &amp; nav-label visibility toggles live in <strong>Advanced Preferences</strong>.</div>
             <div class="m-field"><label>Background Gradient / Image URL</label><input class="m-input" id="m-bg-image" value="${esc(readPref("bg_image", ""))}" placeholder="e.g. linear-gradient(#0b1e13, #070a0f)" /></div>
+            <div class="m-muted" style="font-size:11.5px">🖥 Custom CSS is easier to write and check on Desktop. A wrong rule can hide buttons on a phone.</div>
             <div class="m-field"><label>Custom CSS Override</label><textarea class="m-textarea" id="m-custom-css" style="font-family:ui-monospace,monospace;font-size:12px;min-height:66px">${esc(readPref("custom_css", ""))}</textarea></div>
             <div class="m-btn-row">
               <button type="button" class="m-btn primary sm" id="btn-m-save-studio">Save Style</button>
@@ -30293,6 +30331,8 @@
       if (target.closest("#btn-more-home-sc")) { openHomeShortcutsSheet(); return; }
       if (target.closest("#btn-more-dis-tabs")) { openDisableTabsSheet(); return; }
       if (target.closest("#btn-m-ios-widget")) { openIosWidgetSheet(); return; }
+      const deskInfo = target.closest("[data-m-desk-info]");
+      if (deskInfo) { openDesktopOnlySheet(deskInfo.dataset.mDeskInfo); return; }
       if (target.closest("#btn-more-people")) { openPeopleManagerSheet("disc_golf"); return; }
       if (target.closest("#btn-m-soc-link")) { openBulkLinkPlayersSheet(); return; }
       if (target.closest("#btn-m-soc-manage")) { openSocialTab(null, "privacy"); return; }
@@ -33102,7 +33142,7 @@
     } catch {}
   }
 
-  // ---- v11.8.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.8.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
