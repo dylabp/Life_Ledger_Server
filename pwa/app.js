@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.8.2";
+  const PWA_VERSION = "13.8.3";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -5831,15 +5831,15 @@
     if (!u || Number(u.hole) !== Number(rd.hole_idx) || Date.now() - Number(u.at || 0) > 30 * 60 * 1000) return "";
     return `<button type="button" class="m-btn sm" id="dgl-undo-pin" style="width:100%">↩ Undo Pin ${esc(u.letter)} move (put it back)</button>`;
   }
-  // A live round copied the course's pins when it started. When the course changes (a friend moved a pin, an admin reverted one),
-  // the pins this round has not touched follow it, so the map shows the right spot and the round never pushes the old one back.
+  // A live round works on its own copy of the course's pins. The course never changes the round's own marks and the round never writes
+  // the course mid-round: the round only FILLS what it lacks (a pin a friend mapped meanwhile) and offers its own marks back at the finish.
   function _dgRefreshLiveFromCourse() {
     const rd = getDgLiveRound();
-    const CS = window.LifeLedgerCommunity && window.LifeLedgerCommunity.courseSync;
-    if (!rd || !rd.hole_pins || !CS || !CS.applyServerCourse) return false;
+    const RP = window.LifeLedgerCommunity && window.LifeLedgerCommunity.roundPins;
+    if (!rd || !rd.hole_pins || !RP) return false;
     const c = _dgCourseForRound(rd);
     if (!c || !c.hole_pins_json) return false;
-    const ap = CS.applyServerCourse(rd.hole_pins, c.hole_pins_json, rd.pins_seen);
+    const ap = RP.fillFromCourse(rd.hole_pins, c.hole_pins_json, rd.pins_seen);
     if (!ap.changed) return false;
     const next = {};
     Object.keys(ap.pins).forEach((hk) => {
@@ -5848,7 +5848,7 @@
     });
     if (JSON.stringify(next) === JSON.stringify(rd.hole_pins)) return false;
     rd.hole_pins = next;
-    rd.pins_seen = CS.canon(next);
+    rd.pins_seen = ap.seen;
     saveDgLiveRound(rd);
     return true;
   }
@@ -15039,6 +15039,109 @@
     } catch {}
     if (rd && rd.collab_room_id) scheduleDgCollabScorePush(rd);
   }
+  // ---- Pins & tees marked during a round stay in the round until the finish prompt ----------------------------------------
+  const DG_COLLAB_PENDING_KEY = "ll_m_dg_collab_finish_pending";
+  function _dgPinsMode() {
+    const v = String(getMobileSetting("dg_round_pins_to_course", "ask") || "ask").toLowerCase();
+    return v === "always" || v === "never" ? v : "ask";
+  }
+  function _dgPinsHint(rd) {
+    if (!rd || rd.pins_hint_shown || _dgPinsMode() === "never") return "";
+    rd.pins_hint_shown = true;
+    saveDgLiveRound(rd);
+    return rd.collab_room_id && !rd.collab_is_owner ? " • shared with the room; you choose at the end whether it goes on the course" : " • you choose at the end of the round whether it goes on the course";
+  }
+  function _dgLeaderOnly(what) {
+    toast(`In a shared round the room leader ${what || "moves pins and picks which pin or tee is in play"}. You can still add a new pin or tee.`);
+  }
+  function _dgRoundPinChanges(rd) {
+    const RP = window.LifeLedgerCommunity && window.LifeLedgerCommunity.roundPins;
+    if (!RP || !rd || !rd.hole_pins) return { list: [], delta: {} };
+    return RP.roundChanges(rd.hole_pins, rd.pins_seen);
+  }
+  function _dgPinChangeLine(rd, x) {
+    const hl = (rd.hole_labels && rd.hole_labels[Number(x.hole) - 1]) || x.hole;
+    const what = x.kind === "pin" ? `Pin ${x.key}` : (x.key ? `${x.key} tee` : "Tee");
+    return `Hole ${esc(hl)} · ${esc(what)} ${x.action === "moved" ? `moved ${esc(_dgFmtFar(rd, x.feet))}` : "marked"}`;
+  }
+  function _dgAskSavePins(rd, list) {
+    return new Promise((resolve) => {
+      const n = list.length;
+      const shown = list.slice(0, 8).map((x) => `<li style="margin:2px 0">${x.action === "moved" ? "↔" : "➕"} ${_dgPinChangeLine(rd, x)}</li>`).join("");
+      openSheet(`<h3>📍 Keep ${n} pin &amp; tee change${n === 1 ? "" : "s"} on the course?</h3>
+        <div class="m-muted" style="font-size:12.5px;margin-bottom:6px">You marked ${n === 1 ? "this" : "these"} during the round. They only go on the course if you save ${n === 1 ? "it" : "them"}${_mShareCoursePinsOn() ? ", and then everyone gets the update" : ""}. Other players' rounds were never changed by them.</div>
+        <ul style="margin:6px 0 10px 18px;padding:0;font-size:13px">${shown}${n > 8 ? `<li class="m-muted">+ ${n - 8} more</li>` : ""}</ul>
+        <button type="button" class="m-btn primary" id="dgl-pins-save" style="width:100%">Save to course</button>
+        <button type="button" class="m-btn" id="dgl-pins-skip" style="width:100%;margin-top:6px">This round only</button>
+        <div class="m-muted" style="font-size:11px;margin-top:8px">You can change this to Always or Never in Disc Golf settings.</div>`, { skipAutoMode: true });
+      let done = false;
+      const finish = (v) => { if (done) return; done = true; clearInterval(iv); closeSheet(); resolve(v); };
+      const host = document.getElementById("m-modal-host");
+      const iv = setInterval(() => { if (!document.getElementById("dgl-pins-save") || (host && host.classList.contains("hidden"))) { done = true; clearInterval(iv); resolve(false); } }, 300);
+      document.getElementById("dgl-pins-save").onclick = () => finish(true);
+      document.getElementById("dgl-pins-skip").onclick = () => finish(false);
+    });
+  }
+  // Writes only what differs from `pins_seen` (never the round's whole older copy) and queues the course sync.
+  function _dgSaveRoundPinsToCourse(rd, list) {
+    if (!_dgSavePinToPreset(rd)) return false;
+    (list || []).forEach((x) => {   // the old per-device fallback stores (used by a course that has no pins yet)
+      const e = rd.hole_pins && rd.hole_pins[x.hole];
+      if (!e) return;
+      if (x.kind === "pin" && x.key === e.active && e.positions && e.positions[x.key] && e.positions[x.key].lat != null) saveDgHolePin(rd.course_name, rd.layout, Number(x.hole), e.positions[x.key].lat, e.positions[x.key].lng);
+      else if (x.kind === "tee" && x.key === "" && e.tee_lat != null) saveDgHoleTee(rd.course_name, rd.layout, Number(x.hole), e.tee_lat, e.tee_lng);
+    });
+    return true;
+  }
+  // At the finish: offer (or, by setting, always / never do) keeping this round's own pin & tee marks on the course. Offline-safe: the
+  // local course is updated and the shared sync happens whenever there is a connection. Returns true when the course was updated.
+  async function _dgOfferSavePins(rd) {
+    try {
+      const { list } = _dgRoundPinChanges(rd);
+      const real = list.filter((x) => x.action === "added" || x.action === "moved");
+      if (!real.length) return false;
+      const mode = _dgPinsMode();
+      if (mode === "never") return false;
+      const yes = mode === "always" ? true : await _dgAskSavePins(rd, real);
+      if (!yes) return false;
+      const ok = _dgSaveRoundPinsToCourse(rd, list);
+      if (ok) { try { await commitLocalEdit(`Saved ${real.length} pin & tee change${real.length === 1 ? "" : "s"} to the course 📍`); } catch {} }
+      else toast("No saved course matches this round, so your marks stay with the round.", true);
+      return ok;
+    } catch (err) { console.warn("Save round pins:", err); return false; }
+  }
+  // A collab round finished while offline: keep the final scores and send them when the connection is back (no duplicate round, the room hears it).
+  let _dgFlushingCollab = false;
+  async function _dgFlushCollabFinish() {
+    let p = null;
+    try { p = JSON.parse(localStorage.getItem(DG_COLLAB_PENDING_KEY) || "null"); } catch {}
+    if (!p || !p.room_id || !p.payload || !state.auth || !state.auth.token || !navigator.onLine || _dgFlushingCollab) return false;
+    _dgFlushingCollab = true;
+    try {
+      const res = await api(`/sync/v1/dg-rooms/${p.room_id}/score`, { method: "POST", body: JSON.stringify(p.payload) });
+      try { localStorage.removeItem(DG_COLLAB_PENDING_KEY); } catch {}
+      if (res && res.room && res.room.status === "completed") {
+        const cr = await api(`/sync/v1/dg-rooms/${p.room_id}/claim`, { method: "POST", body: "{}" });
+        await _saveCollabSharedRoundCopy(cr);
+      }
+      toast("🤝 Your finished round reached the collab room ✓");
+      return true;
+    } catch (err) {
+      const st = Number(err && err.status) || 0;
+      if (st === 400 || st === 403 || st === 404) { try { localStorage.removeItem(DG_COLLAB_PENDING_KEY); } catch {} }   // the room is gone: stop retrying
+      return false;
+    } finally { _dgFlushingCollab = false; }
+  }
+  window.addEventListener("online", () => {
+    setTimeout(() => {
+      _dgFlushCollabFinish().catch(() => {});
+      const lr = getDgLiveRound();
+      if (lr && lr.collab_room_id) scheduleDgCollabScorePush(lr);   // scores & pins entered while offline go out now
+    }, 800 + Math.random() * 1200);
+  });
+  setTimeout(() => { _dgFlushCollabFinish().catch(() => {}); }, 11000);
+  setInterval(() => { _dgFlushCollabFinish().catch(() => {}); }, 120000);
+
   let _dgCollabPushTimer = null;
   let _dgCollabPollTimer = null;
   // Everyone in the room can always see everyone's scores (read from the room, not only "track others" mode).
@@ -15096,6 +15199,7 @@
       self_obs: selfObs,
       self_shots: selfShots,
       hole_pins_json: _normCoursePinsCanonical(rd.hole_pins || {}),
+      client_course_sync: true,   // this app saves the course itself (at the finish prompt): the room must not write it
       play_mode: rd.play_mode === "shots" ? "shots" : "classic",
       finished: Boolean(finished),
     };
@@ -15118,42 +15222,28 @@
     }
     return payload;
   }
+  // Returns how many pins/tees/selections changed. Members follow the room (the leader moves or picks, anyone adds); the leader's own
+  // marks are never overridden. Items that came from the room count as seen, so only a player's OWN marks are offered at the finish.
   function _applyCollabRoomPinsToLive(cur, roomPinsJson) {
-    if (!cur || !roomPinsJson) return false;
-    const before = _normCoursePinsCanonical(cur.hole_pins || {});
-    const mergedStr = _mergeDgPins(before, _normCoursePinsCanonical(roomPinsJson));
-    if (_countDgCoursePins(mergedStr) <= _countDgCoursePins(before)) return false;
-    try {
-      const mergedObj = JSON.parse(mergedStr || "{}");
-      cur.hole_pins = cur.hole_pins || {};
-      Object.entries(mergedObj).forEach(([hk, hv]) => {
-        if (!hv || typeof hv !== "object") return;
-        const curE = cur.hole_pins[hk] && typeof cur.hole_pins[hk] === "object"
-          ? { ...cur.hole_pins[hk] }
-          : { active: hv.active || "A", tee_lat: null, tee_lng: null, positions: {} };
-        if ((curE.tee_lat == null || curE.tee_lng == null) && hv.tee_lat != null && hv.tee_lng != null) {
-          curE.tee_lat = hv.tee_lat;
-          curE.tee_lng = hv.tee_lng;
-        }
-        curE.positions = curE.positions && typeof curE.positions === "object" ? { ...curE.positions } : {};
-        const incP = hv.pins || hv.positions || {};
-        Object.entries(incP).forEach(([pk, pv]) => {
-          if (!pv || pv.lat == null || pv.lng == null) return;
-          if (!curE.positions[pk] || curE.positions[pk].lat == null || curE.positions[pk].lng == null) {
-            curE.positions[pk] = { par: Number(pv.par || 3), dist: Number(pv.dist || 0), note: pv.note || "", lat: pv.lat, lng: pv.lng };
-          }
-        });
-        cur.hole_pins[hk] = curE;
+    const RP = window.LifeLedgerCommunity && window.LifeLedgerCommunity.roundPins;
+    if (!cur || !roomPinsJson || !RP) return 0;
+    const ap = RP.applyRoom(cur.hole_pins || {}, roomPinsJson, cur.pins_seen || {}, { isOwner: Boolean(cur.collab_is_owner) });
+    if (!ap.changed.length) return 0;
+    const next = {};
+    Object.keys(ap.pins).forEach((hk) => {
+      const i = Number(hk) - 1;
+      next[hk] = _dgToLiveEntry(ap.pins[hk], cur.hole_pars && cur.hole_pars[i], cur.hole_distances && cur.hole_distances[i]);
+    });
+    cur.hole_pins = next;
+    cur.pins_seen = ap.seen;
+    if (_dgLiveMapCtrl && _dgViewMode === "gps" && document.getElementById("dgl-gps-map-host")) {
+      const mapped = {};
+      Object.entries(cur.hole_pins).forEach(([k, v]) => {
+        mapped[k] = { active: v.active || "A", tee_lat: v.tee_lat, tee_lng: v.tee_lng, pins: v.positions || v.pins || {} };
       });
-      if (_dgLiveMapCtrl && _dgViewMode === "gps" && document.getElementById("dgl-gps-map-host")) {
-        const mapped = {};
-        Object.entries(cur.hole_pins).forEach(([k, v]) => {
-          mapped[k] = { active: v.active || "A", tee_lat: v.tee_lat, tee_lng: v.tee_lng, pins: v.positions || v.pins || {} };
-        });
-        _dgLiveMapCtrl.update({ coursePins: mapped });
-      }
-      return true;
-    } catch { return false; }
+      _dgLiveMapCtrl.update({ coursePins: mapped });
+    }
+    return ap.changed.length;
   }
   let _dgLiveCollabPollTimer = null;
   function _ensureDgLiveCollabPoll() {
@@ -15180,7 +15270,7 @@
           try { localStorage.setItem(DG_LIVE_KEY, JSON.stringify(fresh)); } catch {}
           const el = document.getElementById("dgl-collab-strip-scores");
           if (el) el.innerHTML = _renderDgCollabStripInner(fresh);
-          if (pinsAdded) toast("📍 Course tee/pin updated live from collab room!");
+          if (pinsAdded) toast(`📍 ${fresh.collab_is_owner ? "A player added" : "The room updated"} ${pinsAdded === 1 ? "a pin/tee setting" : `${pinsAdded} pin/tee settings`} for this round.`);
           if (parsChanged) toast("⛳ The room owner changed a hole's par.");
           // The Card tab shows everyone's scores live, so keep it fresh too.
           if ((pinsAdded || parsChanged || _dgViewMode === "scorecard") && _dgViewMode !== "gps" && state.tab === "dg_live") render();
@@ -15200,8 +15290,12 @@
           body: JSON.stringify(_buildDgCollabScorePayload(cur, false)),
         });
         if (res && res.room) {
-          cur.collab_members_live = _collabLiveMembers(res.room);
-          _applyCollabParOverrides(cur, res.room);
+          // The round kept changing while the request was in flight (a score, a pin): apply the reply to the round as it is NOW,
+          // never write back the copy read before the request.
+          const live = getDgLiveRound();
+          if (!live || Number(live.collab_room_id) !== Number(rd.collab_room_id)) return;
+          live.collab_members_live = _collabLiveMembers(res.room);
+          _applyCollabParOverrides(live, res.room);
           const otherShots = [];
           (res.room.members || []).forEach((m) => {
             if (m.is_me || !Array.isArray(m.self_shots)) return;
@@ -15210,12 +15304,12 @@
               if (sh && typeof sh === "object") otherShots.push({ ...sh, player_name: pname });
             });
           });
-          cur.collab_members_shots = otherShots;
-          _applyCollabRoomPinsToLive(cur, res.room.hole_pins_json);
-          cur.collab_status = res.room.status;
-          try { localStorage.setItem(DG_LIVE_KEY, JSON.stringify(cur)); } catch {}
+          live.collab_members_shots = otherShots;
+          _applyCollabRoomPinsToLive(live, res.room.hole_pins_json);
+          live.collab_status = res.room.status;
+          try { localStorage.setItem(DG_LIVE_KEY, JSON.stringify(live)); } catch {}
           const el = document.getElementById("dgl-collab-strip-scores");
-          if (el) el.innerHTML = _renderDgCollabStripInner(cur);
+          if (el) el.innerHTML = _renderDgCollabStripInner(live);
         }
       } catch {}
     }, 1100);
@@ -15794,7 +15888,7 @@
     const f = _dgFarFromHole(rd, hIdx, pos, what);
     if (!f.far) return true;
     const rel = what === "tee" ? "this hole's pin" : "this hole's tee";
-    return confirm(`You're about ${_dgFmtFar(rd, f.feet)} from ${f.scope === "hole" ? rel : `the rest of this course (Hole ${hIdx + 1} has no GPS yet)`}.\n\nMark the ${what} here anyway? It is saved to the course and synced if you share course pins.`);
+    return confirm(`You're about ${_dgFmtFar(rd, f.feet)} from ${f.scope === "hole" ? rel : `the rest of this course (Hole ${hIdx + 1} has no GPS yet)`}.\n\nMark the ${what} here anyway? It stays in this round, and at the end you choose whether it goes on the course.`);
   }
   // In Basket pin check: when you hole out clearly away from the marked pin, ask whether it is a different pin.
   function _dgBasketCheckOn() {
@@ -15899,7 +15993,9 @@
     if (pos.note) rd.hole_notes[k] = pos.note;
     else delete rd.hole_notes[k];
   }
-  function _dgSavePinToPreset(rd) {
+  // Writes the round's course-level changes (pars, distances, labels, notes) and ITS OWN pin/tee marks onto the saved course. Runs at the
+  // finish prompt only. `opts.pinsDelta` limits the pin part to exactly those items (the "link par to this pin" action).
+  function _dgSavePinToPreset(rd, opts) {
     const arr = tbl("disc_golf_courses");
     let c = rd.course_id != null ? arr.find((x) => String(x.id) === String(rd.course_id)) : null;
     if (!c && rd.course_name) {
@@ -15919,7 +16015,10 @@
     if (rd.hole_distances && rd.hole_distances.some((x) => Number(x || 0) > 0)) c.hole_distances = rd.hole_distances.join(",");
     if (rd.hole_labels && rd.hole_labels.some((l, i) => l && l !== String(i + 1))) c.hole_labels = rd.hole_labels.join(",");
     if (rd.hole_notes) c.hole_notes_json = JSON.stringify(rd.hole_notes);
-    if (rd.hole_pins) {
+    if (opts && opts.pinsDelta) {
+      const CS = window.LifeLedgerCommunity && window.LifeLedgerCommunity.courseSync;
+      if (CS && CS.applyDelta) c.hole_pins_json = JSON.stringify(CS.applyDelta(c.hole_pins_json, opts.pinsDelta));
+    } else if (rd.hole_pins) {
       const CS = window.LifeLedgerCommunity && window.LifeLedgerCommunity.courseSync;
       if (CS && CS.applyDelta && CS.diffCourse) {
         // write only what this round changed, never its whole (possibly older) copy of every pin
@@ -17219,22 +17318,21 @@
         if (!clean || clean.toLowerCase() === "main") { toast("Enter a tee name other than Main.", true); return; }
         if (!peT.tees.Main && peT.tee_lat != null && peT.tee_lng != null) peT.tees.Main = { lat: peT.tee_lat, lng: peT.tee_lng };
         peT.tees[clean] = peT.tees[clean] || { lat: _dgLastPos ? _dgLastPos.lat : null, lng: _dgLastPos ? _dgLastPos.lng : null, note: "" };
-        peT.active_tee = clean;
+        if (_dgCanEditPar(rd)) peT.active_tee = clean;   // in a shared round the leader picks the tee in play
         saveDgLiveRound(rd);
         closeSheet();
-        if (_dgSavePinToPreset(rd)) await commitLocalEdit(`Added ${clean} tee on H${hNum} 🏁`);
         toast(`Added ${clean} tee on Hole ${hNum}${_dgLastPos ? " at your GPS!" : " — mark GPS when ready."}`);
         render();
       };
       document.querySelectorAll("[data-dgl-del-tee]").forEach((btn) => {
         btn.onclick = async () => {
           const tk = btn.dataset.dglDelTee;
-          if (!confirm(`Remove challenge tee "${tk}" from Hole ${hNum}?`)) return;
+          if (rd.collab_room_id) { toast("A tee can't be removed during a shared round (the room would bring it back). Remove it from your course after the round."); return; }
+          if (!confirm(`Remove challenge tee "${tk}" from Hole ${hNum} for this round?`)) return;
           const peT = _dgGetHolePinEntry(rd, hIdx);
           if (peT.tees) delete peT.tees[tk];
           if (peT.active_tee === tk) peT.active_tee = "Main";
           saveDgLiveRound(rd);
-          _dgSavePinToPreset(rd);
           closeSheet();
           toast(`Removed ${tk} tee from Hole ${hNum}`);
           render();
@@ -17305,7 +17403,8 @@
         if (linkedPin) {
           peCur.positions[peCur.active] = { ...(peCur.positions[peCur.active] || {}), par: nextPar, par_set: true, dist: rd.hole_distances[hIdx] || 0, note: nt || "" };
           saveDgLiveRound(rd);
-          if (_dgSavePinToPreset(rd)) {
+          const lp = peCur.positions[peCur.active] || {};
+          if (_dgSavePinToPreset(rd, { pinsDelta: { [String(hNum)]: { pins: { [peCur.active]: { par: lp.par, par_set: true, dist: lp.dist || 0, note: lp.note || "" } } } } })) {
             await commitLocalEdit(`Linked H${hNum} Pin ${peCur.active} → Par ${nextPar} 📌`);
           }
         }
@@ -17392,6 +17491,7 @@
     // One path for writing a pin: Mark Pin and the In Basket check both use it (par kept, distance, course record + sync).
     const placePin = (pos, hIdx, letter) => {
       const pe = _dgGetHolePinEntry(rd, hIdx);
+      const keepActive = rd.collab_room_id && !rd.collab_is_owner && pe.positions[pe.active] ? pe.active : null;   // only the leader picks the pin in play
       pe.active = letter;
       const existingPos = pe.positions[pe.active] || {};
       const hadSpot = existingPos.lat != null && existingPos.lng != null;
@@ -17401,12 +17501,10 @@
       const pinParToKeep = existingPos.par_set ? Number(existingPos.par || 3) : (rd.par_overrides && rd.par_overrides[String(hIdx + 1)] ? baseP : Number(rd.hole_pars[hIdx] || 3));
       pe.positions[pe.active] = { ...existingPos, par: pinParToKeep, lat: pos.lat, lng: pos.lng };
       const autoD = _dgAutoHoleDist(pe, hIdx);
-      saveDgHolePin(rd.course_name, rd.layout, hIdx + 1, pos.lat, pos.lng);
-      saveDgLiveRound(rd);
-      let savedPreset = false;
-      try { savedPreset = _dgSavePinToPreset(rd); } catch (err) { console.warn("Preset pin save warning:", err); }
+      if (keepActive && keepActive !== letter) pe.active = keepActive;
+      saveDgLiveRound(rd);   // the mark belongs to THIS round; the finish prompt decides whether it also goes on the course
       if (rd.collab_room_id) scheduleDgCollabScorePush(rd);
-      toast(`H${hIdx + 1} Pin ${pe.active} placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & synced ✓" : " (local) ✓"}`);
+      toast(`H${hIdx + 1} Pin ${pe.active} placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""} ✓${_dgPinsHint(rd)}`);
       render();
     };
     const doSavePin = (pos, targetIdx) => {
@@ -17418,8 +17516,13 @@
         const letters = ["A", "B", "C", "D", "E", "F", "G", "H"];
         const nextLetter = letters.find((lt) => !pe.positions[lt] || pe.positions[lt].lat == null || pe.positions[lt].lng == null);
         const oldTxt = `${Number(existingPin.lat).toFixed(5)}, ${Number(existingPin.lng).toFixed(5)}`;
-        if (nextLetter && confirm(`Pin ${pe.active} on Hole ${hIdx + 1} is already marked (${oldTxt}).\n\nTap OK to add this as NEW Pin ${nextLetter} instead (keeps Pin ${pe.active} untouched).\nTap Cancel to choose whether to overwrite.`)) {
-          pe.active = nextLetter;
+        const canMove = _dgCanEditPar(rd);   // in a shared round only the room leader moves a marked pin
+        if (nextLetter && confirm(`Pin ${pe.active} on Hole ${hIdx + 1} is already marked (${oldTxt}).\n\nTap OK to add this as NEW Pin ${nextLetter} instead (keeps Pin ${pe.active} untouched).\n${canMove ? "Tap Cancel to choose whether to overwrite." : "Tap Cancel to leave it as it is (only the room leader can move a marked pin)."}`)) {
+          if (canMove) pe.active = nextLetter;
+          else { pe.positions[nextLetter] = { ...(pe.positions[nextLetter] || {}), par: Number(rd.hole_pars[hIdx] || 3) }; placePin(pos, hIdx, nextLetter); return; }
+        } else if (!canMove) {
+          _dgLeaderOnly("moves a pin that is already marked");
+          return;
         } else if (!confirm(`Overwrite existing Hole ${hIdx + 1} Pin ${pe.active} (${oldTxt}) with your new GPS position?`)) {
           toast(`Kept existing Pin ${pe.active} unchanged.`);
           return;
@@ -17442,13 +17545,14 @@
           ${btn("dgl-bk-move", `📍 Mark Pin ${esc(a.active)} here`, "primary")}${btn("dgl-bk-same", "Not now")}`;
       } else {
         const here = a.feet == null ? `Pin ${esc(a.active)} isn't marked on Hole ${hn} yet` : `You holed out about ${esc(_dgFmtFar(rd, Math.round(a.feet)))} from Pin ${esc(a.active)}`;
+        const lead = _dgCanEditPar(rd);   // in a shared round only the room leader moves a pin or picks the one in play
         html = `<h3>⛳ Different pin on Hole ${hn}?</h3>
-          <div class="m-muted" style="font-size:12.5px">${here}${accTxt}. Is this a different or moved pin?</div>
-          ${a.near.map((n) => btn(`dgl-bk-use-${esc(n.letter)}`, `It's Pin ${esc(n.letter)} (${esc(_dgFmtFar(rd, Math.round(n.feet)))} away)`, "primary")).join("")}
-          ${newLetter && newLetter !== a.active ? btn("dgl-bk-new", `➕ New pin here (Pin ${esc(newLetter)})`, a.near.length ? "" : "primary") : ""}
-          ${btn("dgl-bk-move", a.feet == null ? `📍 Mark Pin ${esc(a.active)} here` : `📍 Pin ${esc(a.active)} moved here`)}
+          <div class="m-muted" style="font-size:12.5px">${here}${accTxt}. Is this a different or moved pin?${lead ? "" : " Only the room leader can move a pin or pick which one is in play, but you can add a new one."}</div>
+          ${lead ? a.near.map((n) => btn(`dgl-bk-use-${esc(n.letter)}`, `It's Pin ${esc(n.letter)} (${esc(_dgFmtFar(rd, Math.round(n.feet)))} away)`, "primary")).join("") : ""}
+          ${newLetter && newLetter !== a.active ? btn("dgl-bk-new", `➕ New pin here (Pin ${esc(newLetter)})`, lead && a.near.length ? "" : "primary") : ""}
+          ${lead || a.feet == null ? btn("dgl-bk-move", a.feet == null ? `📍 Mark Pin ${esc(a.active)} here` : `📍 Pin ${esc(a.active)} moved here`) : ""}
           ${a.feet == null ? "" : btn("dgl-bk-same", "Same pin (my GPS was off)")}
-          <div class="m-muted" style="font-size:11px;margin-top:8px">Pin changes go to the course${_mShareCoursePinsOn() ? " and sync to everyone" : ""}. You can turn this question off in Disc Golf settings.</div>`;
+          <div class="m-muted" style="font-size:11px;margin-top:8px">Pin changes stay in this round. At the end you choose whether they go on the course${_mShareCoursePinsOn() ? " (and then sync to everyone)" : ""}. You can turn this question off in Disc Golf settings.</div>`;
       }
       openSheet(html);
       const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = () => { closeSheet(); fn(); }; };
@@ -17465,30 +17569,16 @@
       on("dgl-bk-same", () => {});
     };
     const undoPinBtn = document.getElementById("dgl-undo-pin");
-    if (undoPinBtn) undoPinBtn.onclick = async () => {
+    if (undoPinBtn) undoPinBtn.onclick = () => {
       const u = rd.pin_undo;
       if (!u) return;
-      undoPinBtn.disabled = true;
       const pe = _dgGetHolePinEntry(rd, u.hole);
       pe.positions[u.letter] = { ...(pe.positions[u.letter] || {}), lat: u.old.lat, lng: u.old.lng };
-      pe.active = u.letter;
+      if (_dgCanEditPar(rd)) pe.active = u.letter;
       _dgAutoHoleDist(pe, u.hole);
-      saveDgHolePin(rd.course_name, rd.layout, u.hole + 1, u.old.lat, u.old.lng);
       rd.pin_undo = null;
-      saveDgLiveRound(rd);
-      try { _dgSavePinToPreset(rd); } catch (err) { console.warn("Preset pin save warning:", err); }
-      // if the move already reached the server, close it there too so the admin's alert goes away (offline: the next sync does it)
-      let closed = false;
-      if (state.auth && state.auth.token && navigator.onLine) {
-        try {
-          const crs = _dgCourseForRound(rd);
-          const nm = normDgCourseName((crs && crs.name) || rd.course_name);
-          const mine = await api("/sync/v1/community/course-changes/mine");
-          const hit = ((mine && mine.changes) || []).find((ch) => ch.kind === "pin" && String(ch.hole) === String(u.hole + 1) && String(ch.item_key) === String(u.letter) && normDgCourseName(ch.course_name) === nm);
-          if (hit) { await api(`/sync/v1/community/course-changes/${hit.id}/undo`, { method: "POST", body: "{}" }); closed = true; }
-        } catch (_) {}
-      }
-      toast(closed ? `Pin ${u.letter} moved back. The admin alert was cleared.` : `Pin ${u.letter} moved back.`);
+      saveDgLiveRound(rd);   // the move only ever lived in this round, so putting it back needs no server call
+      toast(`Pin ${u.letter} moved back.`);
       render();
     };
     const spBtn = document.getElementById("dgl-save-pin");
@@ -17508,6 +17598,7 @@
       const actT = _dgGetActiveTee(pe);
       if (actT.lat != null && actT.lng != null) {
         const oldTxt = `${Number(actT.lat).toFixed(5)}, ${Number(actT.lng).toFixed(5)}`;
+        if (!_dgCanEditPar(rd)) { _dgLeaderOnly("moves a tee that is already marked"); return; }
         if (!confirm(`Hole ${hIdx + 1} ${actT.isExtra ? `${actT.name} ` : ""}Tee is already marked (${oldTxt}).\n\nOverwrite the old Tee GPS position with your new spot?`)) {
           toast(`Kept existing Hole ${hIdx + 1} ${actT.name} Tee unchanged.`);
           return;
@@ -17518,14 +17609,11 @@
       } else {
         pe.tee_lat = pos.lat; pe.tee_lng = pos.lng;
         if (pe.tees && pe.tees.Main) { pe.tees.Main.lat = pos.lat; pe.tees.Main.lng = pos.lng; }
-        saveDgHoleTee(rd.course_name, rd.layout, hIdx + 1, pos.lat, pos.lng);
       }
       const autoD = _dgAutoHoleDist(pe, hIdx);
-      saveDgLiveRound(rd);
-      let savedPreset = false;
-      try { savedPreset = _dgSavePinToPreset(rd); } catch (err) { console.warn("Preset tee save warning:", err); }
+      saveDgLiveRound(rd);   // round-only until the finish prompt
       if (rd.collab_room_id) scheduleDgCollabScorePush(rd);
-      toast(`H${hIdx + 1} ${actT.isExtra ? `${actT.name} ` : ""}Tee placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""}${savedPreset ? " & synced ✓" : " (local) ✓"}`);
+      toast(`H${hIdx + 1} ${actT.isExtra ? `${actT.name} ` : ""}Tee placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""} ✓${_dgPinsHint(rd)}`);
       render();
     };
     const stBtn = document.getElementById("dgl-save-tee");
@@ -17599,22 +17687,26 @@
         const pLL = parseLL(e.target.pin_ll.value);
         if (!tLL && !pLL) { toast("Enter at least one valid lat,lng pair.", true); return; }
         const curPinObj = pe.positions[pe.active] || {};
+        if (!_dgCanEditPar(rd)) {   // shared round: a member fills in what is missing, the leader moves what is marked
+          const tMarked = pe.tee_lat != null && pe.tee_lng != null, pMarked = curPinObj.lat != null && curPinObj.lng != null;
+          if ((tLL && tMarked && (Math.abs(tLL.lat - Number(pe.tee_lat)) > 1e-6 || Math.abs(tLL.lng - Number(pe.tee_lng)) > 1e-6)) || (pLL && pMarked && (Math.abs(pLL.lat - Number(curPinObj.lat)) > 1e-6 || Math.abs(pLL.lng - Number(curPinObj.lng)) > 1e-6))) {
+            _dgLeaderOnly("moves a tee or pin that is already marked"); return;
+          }
+        }
         if (tLL && pe.tee_lat != null && pe.tee_lng != null && (Math.abs(tLL.lat - Number(pe.tee_lat)) > 1e-6 || Math.abs(tLL.lng - Number(pe.tee_lng)) > 1e-6)) {
           if (!confirm(`Hole ${rd.hole_idx + 1} Tee already has GPS saved (${Number(pe.tee_lat).toFixed(5)}, ${Number(pe.tee_lng).toFixed(5)}).\n\nOverwrite it?`)) return;
         }
         if (pLL && curPinObj.lat != null && curPinObj.lng != null && (Math.abs(pLL.lat - Number(curPinObj.lat)) > 1e-6 || Math.abs(pLL.lng - Number(curPinObj.lng)) > 1e-6)) {
           if (!confirm(`Hole ${rd.hole_idx + 1} Pin ${pe.active} already has GPS saved (${Number(curPinObj.lat).toFixed(5)}, ${Number(curPinObj.lng).toFixed(5)}).\n\nOverwrite it?`)) return;
         }
-        if (tLL) { pe.tee_lat = tLL.lat; pe.tee_lng = tLL.lng; saveDgHoleTee(rd.course_name, rd.layout, rd.hole_idx + 1, tLL.lat, tLL.lng); }
+        if (tLL) { pe.tee_lat = tLL.lat; pe.tee_lng = tLL.lng; }
         if (pLL) {
           const baseP = (Array.isArray(rd.course_base_pars) && Number(rd.course_base_pars[rd.hole_idx]) > 0) ? Number(rd.course_base_pars[rd.hole_idx]) : Number(rd.hole_pars[rd.hole_idx] || 3);
           const pinParToKeep = curPinObj.par_set ? Number(curPinObj.par || 3) : (rd.par_overrides && rd.par_overrides[String(rd.hole_idx + 1)] ? baseP : Number(rd.hole_pars[rd.hole_idx] || 3));
           pe.positions[pe.active] = { ...curPinObj, par: pinParToKeep, lat: pLL.lat, lng: pLL.lng };
-          saveDgHolePin(rd.course_name, rd.layout, rd.hole_idx + 1, pLL.lat, pLL.lng);
         }
         const autoD = _dgAutoHoleDist(pe, rd.hole_idx);
-        saveDgLiveRound(rd);
-        try { _dgSavePinToPreset(rd); } catch (err) { console.warn("Manual preset save warning:", err); }
+        saveDgLiveRound(rd);   // round-only until the finish prompt
         closeSheet();
         toast(`Saved GPS${autoD ? ` • Auto dist: ${autoD}${rd.distance_unit || "ft"}` : ""} 📍`);
         render();
@@ -17622,6 +17714,7 @@
     };
     document.querySelectorAll("[data-dgl-tee]").forEach((b) => {
       b.onclick = () => {
+        if (!_dgCanEditPar(rd)) { _dgLeaderOnly(); return; }
         const tk = b.dataset.dglTee;
         const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
         pe.active_tee = tk;
@@ -17632,6 +17725,7 @@
     });
     document.querySelectorAll("[data-dgl-pin]").forEach((b) => {
       b.onclick = () => {
+        if (!_dgCanEditPar(rd)) { _dgLeaderOnly(); return; }
         const pk = b.dataset.dglPin;
         const pe = _dgGetHolePinEntry(rd, rd.hole_idx);
         pe.active = pk;
@@ -17666,11 +17760,11 @@
         const pk = String((inp && inp.value) || "").trim().toUpperCase().slice(0, 8);
         if (!pk) return;
         pe.positions[pk] = { par: 3, dist: 0, note: "", lat: null, lng: null };
-        pe.active = pk;
-        _dgSyncHoleFromActivePin(rd, rd.hole_idx);
+        const lead = _dgCanEditPar(rd);
+        if (lead) { pe.active = pk; _dgSyncHoleFromActivePin(rd, rd.hole_idx); }
         saveDgLiveRound(rd);
         closeSheet();
-        toast(`Added Pin ${pk} (Par 3) for Hole ${rd.hole_idx + 1}!`);
+        toast(lead ? `Added Pin ${pk} (Par 3) for Hole ${rd.hole_idx + 1}!` : `Added Pin ${pk}. Tap Mark Pin and choose "new pin" to place it; the room leader picks which pin is in play.`);
         render();
       };
     };
@@ -17897,12 +17991,16 @@
     const finBtn = document.getElementById("dgl-finish");
     if (finBtn) finBtn.onclick = async () => {
       if (!state.snapshot) { toast("Load or create your ledger first.", true); return; }
+      let pinsOffered = false;
       if (rd.collab_room_id && state.auth && state.auth.token) {
+        await _dgOfferSavePins(rd);   // every player decides about their OWN pin & tee marks
+        pinsOffered = true;
         try {
           const pushRes = await api(`/sync/v1/dg-rooms/${rd.collab_room_id}/score`, {
             method: "POST",
             body: JSON.stringify(_buildDgCollabScorePayload(rd, true)),
           });
+          try { localStorage.removeItem(DG_COLLAB_PENDING_KEY); } catch {}
           stopDgGpsWatch();
           saveDgLiveRound(null);
           if (pushRes && pushRes.room && pushRes.room.status === "completed") {
@@ -17919,7 +18017,10 @@
           openDgCollabSheet(rd.collab_room_id);
           return;
         } catch (err) {
-          toast(`Room sync failed (${err.message}); saving locally instead.`, true);
+          // No connection to the room: keep the final scores and send them when it is back (the local copy carries the room's marker,
+          // so the later shared copy updates it instead of adding a second round).
+          try { localStorage.setItem(DG_COLLAB_PENDING_KEY, JSON.stringify({ room_id: rd.collab_room_id, room_code: rd.collab_room_code, payload: _buildDgCollabScorePayload(rd, true), at: Date.now() })); } catch {}
+          toast(`Couldn't reach the room (${err.message}). Your round is saved on this phone and goes to the room when you're back online.`, true);
         }
       }
       const parTot = rd.hole_pars.reduce((a, b) => a + Number(b || 3), 0);
@@ -17957,7 +18058,9 @@
       const isPartialRound = rd.players.some((p) => Array.from({ length: rd.holes_count }, (_, i) => normHole(p, i)).some((v) => v === null));
       const roundsArr = ensureTable("disc_golf_rounds");
       const rid = nextId(roundsArr);
+      if (!pinsOffered) { await _dgOfferSavePins(rd); pinsOffered = true; }   // after the checks above: cancelling a finish never saves marks
       const noteParts = ["Logged via Live Round Mode"];
+      if (rd.collab_room_id && rd.collab_room_code) noteParts.push(`[Collab #${rd.collab_room_code}]`);
       if (meSkipped.length > 0) noteParts.push(`Skipped H${fmtHoleRanges(meSkipped)}`);
       roundsArr.push({
         id: rid,
@@ -18904,6 +19007,7 @@
           ${mRow("social_auto_send_rounds", "🥏 Send my rounds to the friends on them", "ON by default. When you save or finish a round with a Social friend you added as a player, it also goes to their rounds (scorecard and GPS shots). Players you just type in stay on this device.", isDgOptOn("social_auto_send_rounds"))}
           ${mRow("social_auto_guess_names", "🔎 Also guess friends from typed names", "OFF by default. Normally only friends you add with “Social friend” (or have linked) receive a round. Turn on to also match typed names such as “Hunter” to a member automatically (it can guess wrong).", isDgOptOn("social_auto_guess_names"))}
           ${mRow("social_accept_round_removals", "🗑 Remove rounds friends delete for everyone", "ON by default. If a friend deletes a round they shared with you and picks Everyone, your copy of it is removed too. Turn off to always keep your copies.", _mAcceptRemovalsOn())}
+          <div class="m-field" style="padding:4px 0 8px"><label style="font-size:12.5px">📍 Pins &amp; tees I mark during a round</label><select class="m-select" id="mdg-pins-keep-sel" style="min-height:44px">${[["ask", "Ask me at the end (recommended)"], ["always", "Always keep them on the course"], ["never", "Keep them in the round only"]].map(([v, l]) => `<option value="${v}" ${_dgPinsMode() === v ? "selected" : ""}>${l}</option>`).join("")}</select><div class="m-muted" style="font-size:11px;margin-top:4px">While you play, pins and tees you mark stay in your own round, so another player's round on the same course never changes. At the end you choose whether they also go on the course (and sync to everyone). In a shared round the room leader moves pins; anyone can add one. Discarding a round saves nothing.</div></div>
           ${mRow("share_course_pins", "📍 Share my course pins & tees with the group", "ON by default. Pins and tees you map (or move) on any course go to your server so everyone has the latest. New courses you add are shared too. Turn off to keep your course maps to yourself; nothing is deleted.", _mShareCoursePinsOn())}
         </div>
         <div class="m-card" data-fold="dgset-fix">
@@ -32348,6 +32452,12 @@
         toast("Disc Golf setting saved!");
       };
     });
+    const mPinsKeep = document.getElementById("mdg-pins-keep-sel");
+    if (mPinsKeep) mPinsKeep.onchange = () => {
+      const v = ["ask", "always", "never"].includes(mPinsKeep.value) ? mPinsKeep.value : "ask";
+      if (setMobileSetting("dg_round_pins_to_course", v)) markDirty();
+      toast("Disc Golf setting saved!");
+    };
     const mThrowSel = document.getElementById("mdg-throw-style-sel");
     if (mThrowSel) mThrowSel.onchange = () => { savePref("dg_throw_style", mThrowSel.value || "rhbh"); toast("Throw style updated!"); };
     const mApprAll = document.getElementById("btn-mdg-approve-all-tags");
@@ -33142,7 +33252,7 @@
     } catch {}
   }
 
-  // ---- v11.8.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.8.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

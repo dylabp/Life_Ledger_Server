@@ -2099,6 +2099,8 @@
   //  - push only what YOU changed since that base (new pins/tees, moved ones, edited par/dist/note)
   //  - pull per item: if you have not changed it since the base, the server value wins
   //  - with no base yet (new device) the server wins conflicts and local-only items are added
+  //  - after a push, the server's answer is final for the items just pushed (an admin's keep/revert sticks, nothing is re-sent forever)
+  //  - a live ROUND works on its own copy (roundPins below): it only fills in from the course, and writes back at the finish prompt
   // ---------------------------------------------------------------------------------------------
   const CS_BASE_PREFIX = "ll_course_base_";
   const CS_JITTER_M = 3; // matches the server: smaller shifts are GPS noise, not a move
@@ -2151,7 +2153,9 @@
     if (!a || !b) return false;
     if (csHasLL(a) !== csHasLL(b)) return false;
     if (csHasLL(a) && csMeters(a, b) > CS_JITTER_M) return false;
-    return ["par", "dist", "note"].every((f) => String(a[f] == null ? "" : a[f]) === String(b[f] == null ? "" : b[f]));
+    // a missing value and the server's default for it (par 3, distance 0, no note) are the same thing
+    const par = (x) => (Number(x) > 0 ? Number(x) : 3), dist = (x) => Math.round(Number(x) || 0), note = (x) => String(x == null ? "" : x).trim();
+    return par(a.par) === par(b.par) && dist(a.dist) === dist(b.dist) && note(a.note) === note(b.note);
   }
   function csCount(raw) { return Object.values(csItems(raw)).filter(csHasLL).length; }
 
@@ -2180,8 +2184,10 @@
     });
     return out;
   }
-  /** Merge the server copy into the local pins. Returns { pins (object), changed (count) }. */
-  function applyServerCourse(localRaw, serverRaw, baseRaw) {
+  /** Merge the server copy into the local pins. Returns { pins (object), changed (count) }.
+   *  `force` (optional Set of item keys): items this device just pushed. The server has answered for them, so its copy wins even where
+   *  this device changed them (an admin already decided that spot; the device must not keep re-sending its own). */
+  function applyServerCourse(localRaw, serverRaw, baseRaw, force) {
     const local = csCanon(localRaw), server = csCanon(serverRaw);
     const LI = csItems(local), SI = csItems(server), BI = baseRaw ? csItems(baseRaw) : null;
     let changed = 0;
@@ -2191,6 +2197,7 @@
       let take = false;
       if (!l) take = true;
       else if (csSame(l, s)) take = false;
+      else if (force && force.has(k)) take = true;      // I just pushed this: the server's answer is final
       else if (!BI) take = true;                        // no base: the server wins
       else take = csSame(l, BI[k]);                     // I did not touch it since the base: the server wins
       if (!take) return;
@@ -2220,11 +2227,96 @@
       if (d.tee_lat != null && d.tee_lng != null) { h.tee_lat = d.tee_lat; h.tee_lng = d.tee_lng; }
       Object.keys(d.tees || {}).forEach((tk) => { h.tees = h.tees || {}; h.tees[tk] = { ...(h.tees[tk] || {}), ...d.tees[tk] }; });
       Object.keys(d.pins || {}).forEach((pk) => { h.pins = h.pins || {}; h.pins[pk] = { ...(h.pins[pk] || {}), ...d.pins[pk] }; });
-      if (d.active_tee) h.active_tee = d.active_tee;
-      if (d.active) h.active = d.active;
+      // which pin / tee is in play is a choice a round makes for itself: it never flips the course's own default
+      if (d.active_tee && !h.active_tee) h.active_tee = d.active_tee;
+      if (d.active && !h.active) h.active = d.active;
     });
     return course;
   }
+
+  // ---------------------------------------------------------------------------------------------
+  // roundPins: a live ROUND's own copy of the course's pins & tees (phone). Pure functions on canonical pins objects.
+  //  - a solo round never writes the course mid-round and never has its marks overwritten by it: fillFromCourse only fills gaps
+  //  - `seen` = what the round has already taken from / given to the course; roundChanges() is what is still the round's own
+  //  - a collab room shares marks live: everyone adds, only the room owner (leader) moves or picks (server enforces the same rule)
+  // ---------------------------------------------------------------------------------------------
+  function rpPut(obj, k, item) {
+    const [hk, kind, key] = k.split("|");
+    const h = obj[hk] || (obj[hk] = {});
+    if (kind === "pin") { h.pins = h.pins || {}; h.pins[key] = { ...(h.pins[key] || {}), ...item }; }
+    else if (key === "") { h.tee_lat = item.lat; h.tee_lng = item.lng; }
+    else { h.tees = h.tees || {}; h.tees[key] = { ...(h.tees[key] || {}), ...item }; }
+  }
+  /** Add what the round lacks from the course: never moves anything the round already has a spot for. Returns { pins, seen, changed }. */
+  function rpFillFromCourse(roundRaw, courseRaw, seenRaw) {
+    const round = csCanon(roundRaw), course = csCanon(courseRaw), seen = csCanon(seenRaw);
+    const RI = csItems(round), CI = csItems(course);
+    let changed = 0;
+    Object.keys(CI).forEach((k) => {
+      const c = CI[k], r = RI[k];
+      if (!csHasLL(c) || (r && csHasLL(r))) return;
+      rpPut(round, k, r ? { ...c, ...r, lat: c.lat, lng: c.lng } : c);   // my own par / distance / note on that pin stay
+      rpPut(seen, k, c);
+      changed++;
+    });
+    Object.keys(course).forEach((hk) => {
+      const c = course[hk], h = round[hk];
+      if (!h) return;
+      if (!h.active_tee && c.active_tee && (c.active_tee === "Main" || (h.tees && h.tees[c.active_tee]))) { h.active_tee = c.active_tee; changed++; }
+      if (!h.active && c.active && h.pins && h.pins[c.active]) { h.active = c.active; changed++; }
+    });
+    return { pins: round, seen, changed };
+  }
+  /** What this round changed compared with `seen`: { list: [{hole, kind, key, action: added|moved|edited, feet}], delta (pins object) }. */
+  function rpRoundChanges(roundRaw, seenRaw) {
+    if (!seenRaw) return { list: [], delta: {} };   // no record of what the round started from: never guess, never push everything
+    const RI = csItems(roundRaw), SI = csItems(seenRaw);
+    const list = [];
+    Object.keys(RI).forEach((k) => {
+      const r = RI[k], s = SI[k];
+      if (csSame(r, s)) return;
+      const [hole, kind, key] = k.split("|");
+      let action = "";
+      if (csHasLL(r) && !(s && csHasLL(s))) action = "added";
+      else if (csHasLL(r) && s && csHasLL(s) && csMeters(r, s) > CS_JITTER_M) action = "moved";
+      else if (s) action = "edited";
+      if (!action) return;
+      list.push({ hole, kind: kind === "pin" ? "pin" : "tee", key, action, feet: action === "moved" ? Math.round(csMeters(r, s) * 3.28084) : 0 });
+    });
+    return { list, delta: diffCourse(roundRaw, seenRaw, null) };
+  }
+  /** Take the room's pins/tees into the round. Members: the room wins for what it has (the leader moved it or it was marked first),
+   *  and the member's own additions stay until the room has them. Owner: my copy wins, the room only fills gaps.
+   *  Returns { pins, seen, changed: [{hole, kind, key, what}] }: `what` = added|moved|active. Room items count as seen. */
+  function rpApplyRoom(roundRaw, roomRaw, seenRaw, opts) {
+    const owner = !!(opts && opts.isOwner);
+    const round = csCanon(roundRaw), room = csCanon(roomRaw), seen = csCanon(seenRaw);
+    const RI = csItems(round), MI = csItems(room);
+    const changed = [];
+    Object.keys(MI).forEach((k) => {
+      const m = MI[k], r = RI[k];
+      if (!csHasLL(m)) return;
+      const have = r && csHasLL(r);
+      if (have && (owner || csSame(r, m))) return;   // equal, or the owner's own copy wins. `seen` only ever advances for what CAME from the room
+      const [hole, kind, key] = k.split("|");
+      rpPut(round, k, have ? { ...r, ...m } : (r ? { ...m, ...r, lat: m.lat, lng: m.lng } : m));
+      rpPut(seen, k, m);
+      changed.push({ hole, kind: kind === "pin" ? "pin" : "tee", key, what: have ? "moved" : "added" });
+    });
+    Object.keys(room).forEach((hk) => {
+      const m = room[hk], h = round[hk];
+      if (!h) return;
+      ["active", "active_tee"].forEach((f) => {
+        if (!m[f] || h[f] === m[f]) return;
+        const valid = f === "active" ? (h.pins && h.pins[m[f]]) : (m[f] === "Main" || (h.tees && h.tees[m[f]]));
+        if (!valid || (owner && h[f])) return;     // the owner picks; everyone else follows the owner
+        h[f] = m[f];
+        changed.push({ hole: hk, kind: f === "active" ? "pin" : "tee", key: m[f], what: "active" });
+      });
+    });
+    return { pins: round, seen, changed };
+  }
+  const roundPins = { fillFromCourse: rpFillFromCourse, roundChanges: rpRoundChanges, applyRoom: rpApplyRoom };
 
   function csKey(name, layout) { return `${String(name || "").trim().toLowerCase()}|${String(layout || "Main 18").trim().toLowerCase()}`; }
   function readBase(key) {
@@ -2242,6 +2334,7 @@
    * Make a sync runner. adapter = {
    *   request(method, path, body) -> { ok, status, data },   // talks to /sync/v1/*
    *   getCourses() -> [local course],                         // active local courses
+   *   reload(local) -> course|Promise<course>,                // optional: the course as it is right now (after the network calls)
    *   saveCourse(local, patch) -> void|Promise,               // apply fields (incl. hole_pins_json string)
    *   createCourse(fields) -> void|Promise,                   // a course that only the server had
    *   enabled() -> boolean,                                   // the user's "share my pins & tees" switch
@@ -2280,6 +2373,7 @@
           if (!sc) CS_META.forEach((f) => { if (lc[f]) fillMeta[f] = lc[f]; });
           else CS_META.forEach((f) => { if (lc[f] && !String(sc[f] || "").trim()) fillMeta[f] = lc[f]; });
           const hasNew = Object.keys(delta).length > 0 || Object.keys(fillMeta).length > 0 || !sc;
+          let pushedKeys = null;
           if (hasNew) {
             const body = {
               name: String(lc.name).trim(), layout: String(lc.layout || "Main 18").trim(),
@@ -2294,6 +2388,7 @@
             if (pr && pr.ok && pr.data && pr.data.course) {
               if (pr.data.skipped) { res.skipped = "server-off"; break; }
               res.pushed++;
+              pushedKeys = new Set(Object.keys(csItems(delta)));
               sc = pr.data.course;
               if (typeof sc.hole_pins === "undefined") sc.hole_pins = csParse(sc.hole_pins_json);
               used.add(sc.id);
@@ -2302,12 +2397,15 @@
           }
           if (!sc) continue;
           const sp = csParse(sc.hole_pins != null ? sc.hole_pins : sc.hole_pins_json);
-          const ap = applyServerCourse(lp, sp, base);
+          // The network calls above took time: take the course as it is NOW, so a pin placed meanwhile is never written over.
+          let cur = lc;
+          if (typeof adapter.reload === "function") { try { cur = (await adapter.reload(lc)) || lc; } catch { cur = lc; } }
+          const ap = applyServerCourse(csCanon(cur.hole_pins_json), sp, base, pushedKeys);
           const patch = {};
           if (ap.changed > 0) patch.hole_pins_json = JSON.stringify(ap.pins);
-          CS_META.forEach((f) => { if (!String(lc[f] || "").trim() && String(sc[f] || "").trim()) patch[f] = sc[f]; });
-          if ((!lc.hole_notes_json || lc.hole_notes_json === "{}") && sc.hole_notes_json && sc.hole_notes_json !== "{}") patch.hole_notes_json = sc.hole_notes_json;
-          if (Object.keys(patch).length) { await adapter.saveCourse(lc, patch); res.pulled++; changedLocal++; }
+          CS_META.forEach((f) => { if (!String(cur[f] || "").trim() && String(sc[f] || "").trim()) patch[f] = sc[f]; });
+          if ((!cur.hole_notes_json || cur.hole_notes_json === "{}") && sc.hole_notes_json && sc.hole_notes_json !== "{}") patch.hole_notes_json = sc.hole_notes_json;
+          if (Object.keys(patch).length) { await adapter.saveCourse(cur, patch); res.pulled++; changedLocal++; }
           writeBase(key, sp);
         }
         // courses the server has that this device has never seen (a friend's new course, a preset someone mapped)
@@ -2343,6 +2441,7 @@
 
   global.LifeLedgerCommunity = {
     courseSync,
+    roundPins,
     getLinks,
     autoShareRound,
     matchLinkedOnly,

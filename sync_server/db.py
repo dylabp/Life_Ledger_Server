@@ -6,6 +6,7 @@ wrapped key envelopes, and opaque encrypted blobs. Zero plaintext user data.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import hmac
@@ -19,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "11.8.2"
+SERVER_VERSION = "11.8.3"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -119,6 +120,24 @@ class SyncStore:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")
         return conn
+
+    @contextlib.contextmanager
+    def _txn(self, conn: sqlite3.Connection):
+        """One write transaction (BEGIN IMMEDIATE), so a read-modify-write of shared course / room pins can't lose a concurrent
+        writer's update (connections are autocommit). Re-entrant: a nested call joins the transaction that is already open."""
+        if conn.in_transaction:
+            yield
+            return
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+        conn.execute("COMMIT")
 
     def init_db(self) -> None:
         conn = self.connect()
@@ -283,7 +302,7 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_status ON course_changes(status, id)")
-            # v11.8.2: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
+            # v11.8.3: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
             if "notification_id" not in {r[1] for r in conn.execute("PRAGMA table_info(course_changes)").fetchall()}:
                 conn.execute("ALTER TABLE course_changes ADD COLUMN notification_id INTEGER")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_item ON course_changes(course_id, hole, kind, item_key, status)")
@@ -4809,6 +4828,91 @@ class SyncStore:
             out[hkey] = cur
         return out
 
+    @staticmethod
+    def _pins_of(hval: Any) -> dict[str, Any]:
+        """A hole entry's pins as one {letter: pin} map (accepts both the `pins` and the live `positions` spelling)."""
+        out: dict[str, Any] = {}
+        if isinstance(hval, dict):
+            for key in ("pins", "positions"):
+                m = hval.get(key)
+                if isinstance(m, dict):
+                    for pk, pv in m.items():
+                        if isinstance(pv, dict):
+                            out[str(pk)] = {**out.get(str(pk), {}), **pv}
+        return out
+
+    def _only_new_items(self, existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+        """The part of `incoming` the course does not have a location for yet (new pins, tees, named tees). Nothing that would MOVE
+        an existing item: used to pass a collab room's marks to the shared course without writing a stale copy back over newer spots."""
+        ex = existing if isinstance(existing, dict) else {}
+        out: dict[str, Any] = {}
+        for hkey, hval in (incoming or {}).items():
+            if not isinstance(hval, dict):
+                continue
+            hk = str(hkey)
+            cur = ex.get(hk) if isinstance(ex.get(hk), dict) else {}
+            cur_pins = self._pins_of(cur)
+            entry: dict[str, Any] = {}
+            pins = {pk: pv for pk, pv in self._pins_of(hval).items() if self._has_ll(pv) and not self._has_ll(cur_pins.get(pk))}
+            if pins:
+                entry["pins"] = pins
+            if hval.get("tee_lat") is not None and hval.get("tee_lng") is not None and (cur.get("tee_lat") is None or cur.get("tee_lng") is None):
+                entry["tee_lat"], entry["tee_lng"] = hval["tee_lat"], hval["tee_lng"]
+            cur_tees = cur.get("tees") if isinstance(cur.get("tees"), dict) else {}
+            if isinstance(hval.get("tees"), dict):
+                tees = {}
+                for tk, tv in hval["tees"].items():
+                    tname = str(tk or "").strip()[:24]
+                    if tname and isinstance(tv, dict) and self._has_ll(tv) and not self._has_ll(cur_tees.get(tname)):
+                        tees[tname] = {"lat": tv["lat"], "lng": tv["lng"], "note": str(tv.get("note") or "")[:120]}
+                if tees:
+                    entry["tees"] = tees
+            if entry:
+                out[hk] = entry
+        return out
+
+    def _merge_room_pins(self, existing: dict[str, Any], incoming: dict[str, Any], is_owner: bool) -> dict[str, Any]:
+        """Collab-room pins/tees. Everyone can ADD what the room lacks (the first spot placed stays, so players never overwrite each
+        other). Only the room OWNER (the leader) can MOVE an already-marked pin/tee or change which pin/tee is in play, the same rule
+        as hole par overrides. Old apps send the same payload, so they get the same rules."""
+        ex = existing if isinstance(existing, dict) else {}
+        inc = incoming if isinstance(incoming, dict) else {}
+        out = self._merge_hole_pins(ex, inc, replace_all=False)
+        if not is_owner:
+            return out
+        for hkey, hval in inc.items():
+            cur = out.get(str(hkey))
+            if not isinstance(hval, dict) or not isinstance(cur, dict):
+                continue
+            cur_pins = cur.get("pins") if isinstance(cur.get("pins"), dict) else {}
+            for pk, pv in self._pins_of(hval).items():
+                prev = cur_pins.get(pk)
+                if isinstance(prev, dict) and self._has_ll(prev) and self._has_ll(pv) \
+                        and self._meters_between(prev["lat"], prev["lng"], pv["lat"], pv["lng"]) > self.MOVE_THRESHOLD_M:
+                    prev["lat"], prev["lng"] = pv["lat"], pv["lng"]
+                    try:
+                        if pv.get("dist") not in (None, 0, ""):
+                            prev["dist"] = int(pv["dist"])
+                    except (TypeError, ValueError):
+                        pass
+            if hval.get("tee_lat") is not None and hval.get("tee_lng") is not None and cur.get("tee_lat") is not None and cur.get("tee_lng") is not None \
+                    and self._meters_between(cur["tee_lat"], cur["tee_lng"], hval["tee_lat"], hval["tee_lng"]) > self.MOVE_THRESHOLD_M:
+                cur["tee_lat"], cur["tee_lng"] = hval["tee_lat"], hval["tee_lng"]
+            cur_tees = cur.get("tees") if isinstance(cur.get("tees"), dict) else {}
+            if isinstance(hval.get("tees"), dict):
+                for tk, tv in hval["tees"].items():
+                    prev_t = cur_tees.get(str(tk or "").strip()[:24])
+                    if isinstance(prev_t, dict) and isinstance(tv, dict) and self._has_ll(prev_t) and self._has_ll(tv) \
+                            and self._meters_between(prev_t["lat"], prev_t["lng"], tv["lat"], tv["lng"]) > self.MOVE_THRESHOLD_M:
+                        prev_t["lat"], prev_t["lng"] = tv["lat"], tv["lng"]
+            act = str(hval.get("active") or "").strip()[:8]
+            if act and act in cur_pins:
+                cur["active"] = act
+            act_t = str(hval.get("active_tee") or "").strip()[:24]
+            if act_t and (act_t == "Main" or act_t in cur_tees):
+                cur["active_tee"] = act_t
+        return out
+
     def list_shared_courses(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
         rows = conn.execute("SELECT * FROM shared_courses ORDER BY name ASC, layout ASC").fetchall()
         out = []
@@ -4841,19 +4945,23 @@ class SyncStore:
     def _has_ll(d: Any) -> bool:
         return isinstance(d, dict) and d.get("lat") is not None and d.get("lng") is not None
 
-    def _apply_pin_deltas(self, existing: dict[str, Any], incoming: dict[str, Any], ignore: Any = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    def _apply_pin_deltas(self, existing: dict[str, Any], incoming: dict[str, Any], ignore: Any = None, ignored_out: list[dict[str, Any]] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Apply a client's *changed* tees/pins on top of the server copy. Returns (merged, change records).
 
         `ignore(hole, kind, key, new_spot)` (optional) returns True for a move that must not be applied: a device that has not
-        caught up is echoing a move an admin already kept or reverted."""
+        caught up is echoing a move an admin already kept or reverted. Those items are appended to `ignored_out` so the caller can
+        tell the device its move was not taken (it then adopts the server's spot instead of re-sending it forever)."""
         out: dict[str, Any] = json.loads(json.dumps(existing if isinstance(existing, dict) else {}))
         changes: list[dict[str, Any]] = []
 
         def _skip(hole: str, kind: str, key: str, lat: Any, lng: Any) -> bool:
             try:
-                return bool(ignore and ignore(hole, kind, key, {"lat": lat, "lng": lng}))
+                hit = bool(ignore and ignore(hole, kind, key, {"lat": lat, "lng": lng}))
             except Exception:
                 return False
+            if hit and ignored_out is not None:
+                ignored_out.append({"hole": hole, "kind": kind, "key": key})
+            return hit
 
         def _rec(hole: str, kind: str, key: str, old: Any, new: Any) -> None:
             if old is None:
@@ -5107,6 +5215,10 @@ class SyncStore:
         return True
 
     def resolve_course_change(self, conn: sqlite3.Connection, change_id: int, action: str, admin_name: str) -> dict[str, Any] | None:
+        with self._txn(conn):
+            return self._resolve_course_change(conn, change_id, action, admin_name)
+
+    def _resolve_course_change(self, conn: sqlite3.Connection, change_id: int, action: str, admin_name: str) -> dict[str, Any] | None:
         row = conn.execute("SELECT * FROM course_changes WHERE id = ?", (int(change_id),)).fetchone()
         if not row:
             return None
@@ -5152,6 +5264,10 @@ class SyncStore:
         return out
 
     def undo_course_change(self, conn: sqlite3.Connection, change_id: int, user_id: int, username: str) -> dict[str, Any] | None:
+        with self._txn(conn):
+            return self._undo_course_change(conn, change_id, user_id, username)
+
+    def _undo_course_change(self, conn: sqlite3.Connection, change_id: int, user_id: int, username: str) -> dict[str, Any] | None:
         """The member who made a still-open move puts it back. None = not found / not theirs / already decided."""
         row = conn.execute(
             "SELECT * FROM course_changes WHERE id = ? AND status = 'open' AND action = 'moved' AND by_user_id = ?", (int(change_id), int(user_id)),
@@ -5163,7 +5279,21 @@ class SyncStore:
         self._clear_course_alerts(conn, [row["notification_id"]])
         return {"ok": True, "status": "undone"}
 
+    def _find_shared_course(self, conn: sqlite3.Connection, name: str, layout: str) -> sqlite3.Row | None:
+        row = conn.execute("SELECT * FROM shared_courses WHERE course_key = ?", (self._course_key(name, layout),)).fetchone()
+        if not row:
+            row = conn.execute(
+                "SELECT * FROM shared_courses WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND LOWER(TRIM(layout)) = LOWER(TRIM(?)) ORDER BY id ASC LIMIT 1",
+                (name, layout),
+            ).fetchone()
+        return row
+
     def upsert_shared_course(self, conn: sqlite3.Connection, user_id: int, username: str, payload: dict[str, Any]) -> dict[str, Any]:
+        # One transaction around read + merge + write: two players saving the same course at the same moment must both land.
+        with self._txn(conn):
+            return self._upsert_shared_course(conn, user_id, username, payload)
+
+    def _upsert_shared_course(self, conn: sqlite3.Connection, user_id: int, username: str, payload: dict[str, Any]) -> dict[str, Any]:
         name = str(payload.get("name") or "").strip()[:120]
         if not name:
             raise ValueError("Course name is required.")
@@ -5171,12 +5301,7 @@ class SyncStore:
         key = self._course_key(name, layout)
         hc = max(1, min(36, int(payload.get("holes_count") or 18)))
         replace_all = bool(payload.get("replace_all", False))
-        existing_row = conn.execute("SELECT * FROM shared_courses WHERE course_key = ?", (key,)).fetchone()
-        if not existing_row:
-            existing_row = conn.execute(
-                "SELECT * FROM shared_courses WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND LOWER(TRIM(layout)) = LOWER(TRIM(?)) ORDER BY id ASC LIMIT 1",
-                (name, layout),
-            ).fetchone()
+        existing_row = self._find_shared_course(conn, name, layout)
         ex_pins: dict[str, Any] = {}
         if existing_row:
             try:
@@ -5195,43 +5320,62 @@ class SyncStore:
             inc_pins = {}
         delta_mode = bool(payload.get("delta", False))
         pin_changes: list[dict[str, Any]] = []
+        ignored: list[dict[str, Any]] = []
         if delta_mode:
             merged_pins, pin_changes = self._apply_pin_deltas(
                 ex_pins, inc_pins,
                 ignore=self._course_echo_checker(conn, int(existing_row["id"])) if existing_row else None,
+                ignored_out=ignored,
             )
+        elif replace_all and existing_row:
+            # "Share my version as the newest": every item of mine goes onto the server copy (moves are logged so an admin can keep
+            # or revert them), and holes/pins the server has but I don't stay: this can never wipe other people's work.
+            merged_pins, pin_changes = self._apply_pin_deltas(ex_pins, inc_pins)
         else:
             merged_pins = self._merge_hole_pins(ex_pins, inc_pins, replace_all=replace_all)
         hp_str = str(payload.get("hole_pars") or "").strip()
         hp_vals = [int(x) for x in hp_str.split(",") if x.strip().isdigit()][:hc] if hp_str else []
-        cpar = sum(hp_vals) if len(hp_vals) == hc else int(payload.get("course_par") or hc * 3)
+        if len(hp_vals) == hc:
+            cpar = sum(hp_vals)
+        else:
+            ex_hp = [int(x) for x in str(existing_row["hole_pars"] or "").split(",") if x.strip().isdigit()][:hc] if (existing_row and not hp_str) else []
+            # a push that carries no pars keeps the course's own pars (and total) instead of resetting them
+            cpar = sum(ex_hp) if len(ex_hp) == hc else int(payload.get("course_par") or hc * 3)
         hn_raw = payload.get("hole_notes_json")
         hn_str = json.dumps(hn_raw) if isinstance(hn_raw, dict) else (str(hn_raw).strip() if hn_raw else "{}")
         ts = now_iso()
         if existing_row:
-            ver = int(existing_row["version"] or 1) + 1
-            conn.execute(
-                """UPDATE shared_courses SET
-                    name=?, layout=?, pin_config=?, holes_count=?, course_par=?, hole_pars=?,
-                    hole_distances=?, hole_labels=?, hole_notes_json=?, hole_pins_json=?,
-                    distance_unit=?, location=?, notes=?, updated_by_user_id=?,
-                    updated_by_name=?, version=?, updated_at=?
-                   WHERE id=?""",
-                (
-                    name, layout,
-                    str(payload.get("pin_config") or existing_row["pin_config"] or "").strip()[:48],
-                    hc, cpar, hp_str or existing_row["hole_pars"] or "",
-                    str(payload.get("hole_distances") or existing_row["hole_distances"] or "").strip(),
-                    str(payload.get("hole_labels") or existing_row["hole_labels"] or "").strip(),
-                    hn_str if hn_str != "{}" else (existing_row["hole_notes_json"] or "{}"),
-                    json.dumps(merged_pins)[:64000],
-                    "m" if str(payload.get("distance_unit") or existing_row["distance_unit"] or "ft").lower() == "m" else "ft",
-                    str(payload.get("location") or existing_row["location"] or "").strip()[:120],
-                    str(payload.get("notes") or existing_row["notes"] or "").strip()[:500],
-                    int(user_id), str(username or "")[:64], ver, ts, int(existing_row["id"]),
-                ),
+            fields = (
+                name, layout,
+                str(payload.get("pin_config") or existing_row["pin_config"] or "").strip()[:48],
+                hc, cpar, hp_str or existing_row["hole_pars"] or "",
+                str(payload.get("hole_distances") or existing_row["hole_distances"] or "").strip(),
+                str(payload.get("hole_labels") or existing_row["hole_labels"] or "").strip(),
+                hn_str if hn_str != "{}" else (existing_row["hole_notes_json"] or "{}"),
+                "m" if str(payload.get("distance_unit") or existing_row["distance_unit"] or "ft").lower() == "m" else "ft",
+                str(payload.get("location") or existing_row["location"] or "").strip()[:120],
+                str(payload.get("notes") or existing_row["notes"] or "").strip()[:500],
+            )
+            current = (
+                existing_row["name"], existing_row["layout"], existing_row["pin_config"], int(existing_row["holes_count"] or 0),
+                int(existing_row["course_par"] or 0), existing_row["hole_pars"] or "", existing_row["hole_distances"] or "",
+                existing_row["hole_labels"] or "", existing_row["hole_notes_json"] or "{}", existing_row["distance_unit"] or "ft",
+                existing_row["location"] or "", existing_row["notes"] or "",
             )
             cid = int(existing_row["id"])
+            if merged_pins == ex_pins and fields == current:
+                pass  # nothing changed: no new version, and "updated by" stays with whoever really last changed it
+            else:
+                ver = int(existing_row["version"] or 1) + 1
+                conn.execute(
+                    """UPDATE shared_courses SET
+                        name=?, layout=?, pin_config=?, holes_count=?, course_par=?, hole_pars=?,
+                        hole_distances=?, hole_labels=?, hole_notes_json=?, hole_pins_json=?,
+                        distance_unit=?, location=?, notes=?, updated_by_user_id=?,
+                        updated_by_name=?, version=?, updated_at=?
+                       WHERE id=?""",
+                    (*fields[:9], json.dumps(merged_pins)[:64000], *fields[9:], int(user_id), str(username or "")[:64], ver, ts, cid),
+                )
         else:
             cur = conn.execute(
                 """INSERT INTO shared_courses (
@@ -5265,6 +5409,7 @@ class SyncStore:
             except Exception:
                 out_c["hole_pins"] = {}
             out_c["moves"] = moves
+            out_c["ignored"] = ignored
         return out_c
 
     def delete_shared_course(self, conn: sqlite3.Connection, course_id: int, user_id: int, is_admin: bool = False) -> bool:
@@ -6057,6 +6202,36 @@ class SyncStore:
         return self._hydrate_dg_room(conn, updated, int(owner_user_id), include_members=True)
 
     def submit_dg_collab_score(self, conn: sqlite3.Connection, room_id: int, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        # Players push at the same time all round: read + merge + write of the room's pins must not interleave.
+        with self._txn(conn):
+            return self._submit_dg_collab_score(conn, room_id, user_id, payload)
+
+    def _mirror_room_pins_to_course(self, conn: sqlite3.Connection, row: sqlite3.Row, user_id: int, hc: int, room_pins_json: str) -> None:
+        """Older apps (no `client_course_sync`) rely on the room to carry their marks to the shared course. Only NEW items go across,
+        never a move and never the room's pars/distances/labels, so a stale or temporarily edited room copy can't overwrite the course."""
+        scfg = self.get_settings(conn)
+        if not (scfg.get("community_enabled", False) and scfg.get("auto_sync_courses", True)):
+            return
+        urow = conn.execute("SELECT username FROM users WHERE id = ?", (int(user_id),)).fetchone()
+        uname = str((urow["username"] if urow else "") or "")
+        layout = row["layout"] or "Main 18"
+        crow = self._find_shared_course(conn, str(row["course_name"] or ""), str(layout))
+        room_pins = self._safe_json_loads(room_pins_json, {})
+        if crow:
+            new_only = self._only_new_items(self._safe_json_loads(crow["hole_pins_json"], {}), room_pins if isinstance(room_pins, dict) else {})
+            if not new_only:
+                return
+            self.upsert_shared_course(conn, int(user_id), uname, {
+                "name": row["course_name"], "layout": layout, "holes_count": hc, "hole_pins_json": new_only, "delta": True,
+            })
+        else:
+            self.upsert_shared_course(conn, int(user_id), uname, {
+                "name": row["course_name"], "layout": layout, "holes_count": hc, "hole_pars": row["hole_pars"] or "",
+                "hole_distances": row["hole_distances"] or "", "hole_labels": row["hole_labels"] or "",
+                "hole_pins_json": room_pins_json, "distance_unit": row["distance_unit"] or "ft",
+            })
+
+    def _submit_dg_collab_score(self, conn: sqlite3.Connection, room_id: int, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
         row = conn.execute("SELECT * FROM dg_collab_rooms WHERE id = ?", (int(room_id),)).fetchone()
         if not row:
             raise ValueError("Room not found.")
@@ -6128,35 +6303,27 @@ class SyncStore:
                     "UPDATE dg_collab_rooms SET par_overrides_json = ?, updated_at = ? WHERE id = ?",
                     (json.dumps(new_ovr), ts, int(room_id)),
                 )
-        # Merge live tee/pin updates strictly fill-only (static after placement, zero conflicts)
+        # Live tee/pin updates: everyone can ADD what the room lacks; only the room owner can MOVE a pin/tee or change which one is in play.
         inc_pins_raw = payload.get("hole_pins") if isinstance(payload.get("hole_pins"), dict) else None
         if inc_pins_raw is None and payload.get("hole_pins_json"):
             inc_pins_raw = self._safe_json_loads(payload.get("hole_pins_json"), {})
-        new_room_pins_json = None
         if isinstance(inc_pins_raw, dict) and inc_pins_raw:
             ex_room_pins = self._safe_json_loads(row["hole_pins_json"], {})
-            merged_room_pins = self._merge_hole_pins(ex_room_pins if isinstance(ex_room_pins, dict) else {}, inc_pins_raw, replace_all=False)
+            ex_room_pins = ex_room_pins if isinstance(ex_room_pins, dict) else {}
+            leader = int(row["owner_user_id"]) == int(user_id) and row["status"] in ("lobby", "active")
+            merged_room_pins = self._merge_room_pins(ex_room_pins, inc_pins_raw, leader)
             if merged_room_pins != ex_room_pins:
                 new_room_pins_json = json.dumps(merged_room_pins)[:64000]
                 conn.execute("UPDATE dg_collab_rooms SET hole_pins_json = ?, updated_at = ? WHERE id = ?", (new_room_pins_json, ts, int(room_id)))
-                # Mirror static fill-only tee/pin additions to shared_courses when auto_sync_courses is enabled
-                try:
-                    scfg = self.get_settings(conn)
-                    if scfg.get("community_enabled", False) and scfg.get("auto_sync_courses", True):
-                        urow = conn.execute("SELECT username FROM users WHERE id = ?", (int(user_id),)).fetchone()
-                        self.upsert_shared_course(conn, int(user_id), str((urow["username"] if urow else "") or ""), {
-                            "name": row["course_name"],
-                            "layout": row["layout"] or "Main 18",
-                            "holes_count": hc,
-                            "hole_pars": row["hole_pars"] or "",
-                            "hole_distances": row["hole_distances"] or "",
-                            "hole_labels": row["hole_labels"] or "",
-                            "hole_pins_json": new_room_pins_json,
-                            "distance_unit": row["distance_unit"] or "ft",
-                            "replace_all": False,
-                        })
-                except Exception:
-                    pass
+                # Apps that manage the course themselves (client_course_sync) save to it at the end of the round; older apps rely on this.
+                if not payload.get("client_course_sync"):
+                    conn.execute("SAVEPOINT room_mirror")
+                    try:
+                        self._mirror_room_pins_to_course(conn, row, int(user_id), hc, new_room_pins_json)
+                        conn.execute("RELEASE room_mirror")
+                    except Exception:
+                        conn.execute("ROLLBACK TO room_mirror")
+                        conn.execute("RELEASE room_mirror")
         # Auto-complete when every joined/ready member has finished
         active_ms = conn.execute(
             "SELECT finished FROM dg_collab_room_members WHERE room_id = ? AND invite_status IN ('joined', 'ready')",

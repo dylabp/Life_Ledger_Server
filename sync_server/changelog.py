@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.8.3",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.8.3 — Disc golf pins: round-only until finish, leader-run collab pins, sync race fixes + Mobile PWA v13.8.3",
+        "highlights": [
+            "Bundles Mobile PWA v13.8.3.",
+            "Pins and tees you mark during a live round stay in that round; at the finish you choose whether they go on the course (Ask / Always / Never setting), so another player's round on the same course never changes",
+            "Collab rooms: anyone can add a pin or tee, only the room leader moves them or picks which is in play; offline finishes are kept and sent when you reconnect",
+            "Course sync fixes: two pushes at once no longer lose a pin, admin-decided moves settle instead of re-sending, edits made during a sync are kept, no-op pushes no longer bump the version",
+        ],
+    },
+    {
         "version": "11.8.2",
         "date": "2026-12-30",
         "channel": "release",
