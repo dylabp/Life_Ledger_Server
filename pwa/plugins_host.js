@@ -117,7 +117,7 @@
       host.innerHTML = "";
       var m = find(id);
       if (!m || m.enabled === false || m.status !== "ok") {
-        host.appendChild(h("div", { class: "card" }, h("p", { class: "muted" }, "This plugin is not available. Turn it on under Settings → General & Hub → Plugins.")));
+        host.appendChild(h("div", { class: "card" }, h("p", { class: "muted" }, "This plugin is not available. Turn it on under Settings → App & System → Plugins.")));
         return Promise.resolve(false);
       }
       host.appendChild(h("div", { class: "muted" }, "Loading " + m.name + "…"));
@@ -142,7 +142,7 @@
       if (id && defs[id] && typeof defs[id].onHide === "function") { try { defs[id].onHide(); } catch (_) { /* contained */ } }
     },
 
-    /** Settings → General & Hub → Plugins card: master switch, per-plugin switches, status, plugin panels. */
+    /** Settings → App & System → Plugins card: master switch, per-plugin switches, status, plugin panels. */
     mountSettingsCard: function (el, opts) {
       opts = opts || {};
       var master = !!opts.master;

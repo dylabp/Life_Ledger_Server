@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.8.0",
+        "date": "2026-12-30",
+        "channel": "release",
+        "title": "Release v11.8.0 — Settings reorganized into six clear sections + Mobile PWA v13.8.0",
+        "highlights": [
+            "Bundles Mobile PWA v13.8.0.",
+            "Settings now has six sections on desktop and phone: Online & Social, Appearance, Layout & Navigation, Sync & Data, App & System, Apps & Features",
+            "New pages gathered from scattered cards: Top Bar & Menus, Text & Accessibility, Search, Detail Modes, Home Screen, AI Assistant and Plugins; the old Customize UI page redirects",
+            "Fixed the phone Global Search settings page and Bug Reporter page, which failed to open",
+        ],
+    },
+    {
         "version": "11.7.0",
         "date": "2026-12-30",
         "channel": "release",

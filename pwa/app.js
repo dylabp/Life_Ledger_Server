@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.7.0";
+  const PWA_VERSION = "13.8.0";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -20831,6 +20831,10 @@
       { id: "dis_tabs", attr: 'id="btn-more-dis-tabs"', ico: "🚫", title: "Show / Hide Entire Tabs", sub: "Enable or hide any tab or subtab (Money, Disc Golf, Running, School, etc.)", kws: "show hide disable enable remove tabs subtabs navigation bottom bar sidebar menu customize" },
       { id: "integrations", attr: 'data-more-sub="integrations"', ico: "🔌", title: "Integrations", sub: "Choose what shows on Calendar, Reminders & My Day (bills, paydays, school, workouts…)", kws: "integrations integration calendar show hide events bills paydays transactions reminders my day sources feeds toggle what shows where connect link modules cross" },
       { id: "plugins", attr: 'data-more-sub="plugins"', ico: "🧰", title: "Plugins", sub: "Private add-ons from your own sync server (off by default)", kws: "plugins plugin add-on addon private custom extension home server" },
+      { id: "social", attr: 'id="btn-more-community"', ico: "🌐", title: "Social & Friends", sub: "What friends see on Disc Golf & Running", kws: "social friends sharing community profile visibility compare" },
+      { id: "home_sc", attr: 'id="btn-more-home-sc"', ico: "📌", title: "Home Shortcuts", sub: "Pin single tabs to Home", kws: "home shortcuts pin tiles meds cycle sleep sub tabs" },
+      { id: "export_bak", attr: 'id="btn-more-export"', ico: "⬇", title: "Export Offline Backup", sub: "Save a JSON copy to Files or iCloud Drive", kws: "export backup json offline download save files icloud" },
+      { id: "look_apps", attr: 'data-more-sub="regional" data-more-seg="look"', ico: "🎛", title: "Look per App", sub: "Layout and color for each feature", kws: "look per section app layout color accent wizard" },
       { id: "global_search", attr: 'data-more-sub="search"', ico: "🔍", title: "Global Search", sub: "Choose which apps and categories search covers, plus tabs", kws: "global search categories tabs what is searched include finished filter" },
       { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people supplements hydration water bottle" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
@@ -20862,7 +20866,7 @@
       if (!MS) return `${backToSettings}<div class="m-card"><div class="m-row-sub">Search settings unavailable.</div></div>`;
       const gsCfg = MS.cfg(tbl("settings"));
       const advGs = state.mode === "advanced" || state.mode === "analyst";
-      const gsCats = MS.categories(mobileSearchCtx());
+      const gsCats = MS.categories(window.__llMobileSearchCtx());
       const gsGroups = [];
       gsCats.forEach((c) => { let g = gsGroups.find((x) => x.label === c.group_label); if (!g) { g = { label: c.group_label, rows: [] }; gsGroups.push(g); } g.rows.push(c); });
       const gsOpt = (k, label) => `<label class="m-menu-row" style="cursor:pointer"><span class="m-menu-main"><div class="m-menu-title">${esc(label)}</div></span><input type="checkbox" data-m-gs-opt="${k}" ${gsCfg[k] ? "checked" : ""} /></label>`;
@@ -21221,157 +21225,66 @@
         </div>
 
 
-        <div class="m-an-subhdr m-set-hdr">Most used</div>
-        <div class="m-menu-group">
-          <button type="button" class="m-menu-row" data-more-sub="regional">
-            <span class="m-menu-ico">🧭</span>
-            <span class="m-menu-main"><div class="m-menu-title">Setup Hub</div><div class="m-menu-sub">${(() => { const H = window.MobileSetupHub; if (!H) return "Set up and check every feature"; const p = H.progress(setupCtx()); return p.total ? `${p.done} of ${p.total} recommended items set up • region &amp; units` : "Set up and check every feature"; })()}</div></span>
+        ${(() => {
+          const R = (attr, ico, title, subtxt) => `<button type="button" class="m-menu-row" ${attr}>
+            <span class="m-menu-ico">${ico}</span>
+            <span class="m-menu-main"><div class="m-menu-title">${title}</div><div class="m-menu-sub">${subtxt}</div></span>
             <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="appearance">
-            <span class="m-menu-ico">🎨</span>
-            <span class="m-menu-main"><div class="m-menu-title">Themes &amp; Style</div><div class="m-menu-sub">${esc(getMobileThemeLabel(state.theme))} • ${THEMES.length} themes &amp; colors</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="checkin_notif">
-            <span class="m-menu-ico">🔔</span>
-            <span class="m-menu-main"><div class="m-menu-title">Check-In &amp; Alerts</div><div class="m-menu-sub">Focus Lv ${getFocusLevel()} • ${esc(getFocusLevelCfg().label)}</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="account">
-            <span class="m-menu-ico">🔒</span>
-            <span class="m-menu-main"><div class="m-menu-title">Account, Sync &amp; Security</div><div class="m-menu-sub">Sign-in, syncing between devices, Face ID &amp; backups</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" id="btn-more-dis-tabs">
-            <span class="m-menu-ico">🚫</span>
-            <span class="m-menu-main"><div class="m-menu-title">Show / Hide Tabs</div><div class="m-menu-sub">${getDisabledTabs().size ? `${getDisabledTabs().size} tab(s) hidden` : "Toggle any tab or subtab"}</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="focus">
-            <span class="m-menu-ico">📐</span>
-            <span class="m-menu-main"><div class="m-menu-title">App Layout</div><div class="m-menu-sub">${esc((APP_LAYOUTS.find((x) => x[0] === readPref("app_layout", "home_hub")) || ["", "App Icon Hub"])[1])}</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-        </div>
-
-        <div class="m-an-subhdr m-set-hdr">iPhone &amp; Automations</div>
-        <div class="m-menu-group">
-          <button type="button" class="m-menu-row" data-more-sub="shortcuts">
-            <span class="m-menu-ico">⚡</span>
-            <span class="m-menu-main"><div class="m-menu-title">iPhone Shortcuts &amp; Apple Health</div><div class="m-menu-sub">Send steps, sleep &amp; purchases from your iPhone automatically</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" id="btn-m-ios-widget">
-            <span class="m-menu-ico">📱</span>
-            <span class="m-menu-main"><div class="m-menu-title">iPhone Home Screen Widget</div><div class="m-menu-sub">Custom fields for Scriptable (Running, DG, Money &amp; more)</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="bank_sync">
-            <span class="m-menu-ico">🏦</span>
-            <span class="m-menu-main"><div class="m-menu-title">Bank Sync (Plaid)</div><div class="m-menu-sub">Connect banks &amp; auto-import</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-        </div>
-
-        <div class="m-an-subhdr m-set-hdr">More personalization</div>
-        <div class="m-menu-group">
-          <button type="button" class="m-menu-row" data-more-sub="presets">
-            <span class="m-menu-ico">🧩</span>
-            <span class="m-menu-main"><div class="m-menu-title">Module Presets</div><div class="m-menu-sub">${esc(curPreset.label)} • Presets by module</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-        </div>
-
-        <div class="m-an-subhdr m-set-hdr">Modules</div>
-        <div class="m-menu-group">
-          <button type="button" class="m-menu-row" data-more-sub="features">
-            <span class="m-menu-ico">🧩</span>
-            <span class="m-menu-main"><div class="m-menu-title">Features &amp; Modules</div><div class="m-menu-sub">Cycle, detectors, quick-pay &amp; gig${enabledFeatCount ? ` • ${enabledFeatCount} on` : ""}</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-        </div>
-
-        <div class="m-an-subhdr m-set-hdr">Privacy</div>
-        <div class="m-menu-group">
-          <button type="button" class="m-menu-row" data-more-sub="privacy">
-            <span class="m-menu-ico">🕵️</span>
-            <span class="m-menu-main"><div class="m-menu-title">Privacy Center</div><div class="m-menu-sub">Visibility, mask, alerts &amp; telemetry</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-        </div>
-
-        <div class="m-an-subhdr m-set-hdr">Connections &amp; Sync</div>
-        <div class="m-menu-group">
-          <button type="button" class="m-menu-row" id="btn-more-joint">
-            <span class="m-menu-ico">👥</span>
-            <span class="m-menu-main"><div class="m-menu-title">Household &amp; Shared</div><div class="m-menu-sub">${esc(curHh)} • Local or linked members</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-        </div>
-
-        <div class="m-an-subhdr m-set-hdr">Notifications &amp; Data</div>
-        <div class="m-menu-group">
-          <button type="button" class="m-menu-row" data-more-sub="integrations">
-            <span class="m-menu-ico">🔌</span>
-            <span class="m-menu-main"><div class="m-menu-title">Integrations</div><div class="m-menu-sub">What shows on Calendar, Reminders &amp; My Day</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="plugins">
-            <span class="m-menu-ico">🧰</span>
-            <span class="m-menu-main"><div class="m-menu-title">Plugins</div><div class="m-menu-sub">Private add-ons from your own server (off by default)</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" id="btn-open-mydata">
-            <span class="m-menu-ico">💽</span>
-            <span class="m-menu-main"><div class="m-menu-title">My Data &amp; Storage</div><div class="m-menu-sub">Space breakdown, cache &amp; quota</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-        </div>
-
-        ${sAdv ? `<div class="m-an-subhdr m-set-hdr">Advanced &amp; Dev</div>
-        <div class="m-menu-group">
-          <button type="button" class="m-menu-row" data-more-sub="more_settings">
-            <span class="m-menu-ico">🛠️</span>
-            <span class="m-menu-main"><div class="m-menu-title">Advanced Settings</div><div class="m-menu-sub">Behavior, defaults &amp; reset tools</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="dev_settings">
-            <span class="m-menu-ico">🧑‍💻</span>
-            <span class="m-menu-main"><div class="m-menu-title">Developer Settings</div><div class="m-menu-sub">Simulator, Wrapped &amp; raw tools${isServerAdmin() ? " • Admin" : ""}</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-        </div>
-        ` : `<div class="m-card" style="padding:10px 12px"><div class="m-muted" style="font-size:12px">Advanced &amp; Developer settings are tucked away to keep things simple. <button type="button" class="m-chip" data-settings-depth="advanced">Show advanced settings</button> (or just search above).</div></div>`}
-
-        <div class="m-an-subhdr m-set-hdr">Support</div>
-        <div class="m-menu-group">
-          <button type="button" class="m-menu-row" data-more-sub="updates">
-            <span class="m-menu-ico">🔄</span>
-            <span class="m-menu-main"><div class="m-menu-title">Updates &amp; Version</div><div class="m-menu-sub">v${esc(PWA_VERSION)}${state.updateAvailable ? " • Update available" : " • Up to date"}</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="help">
-            <span class="m-menu-ico">❓</span>
-            <span class="m-menu-main"><div class="m-menu-title">Help &amp; Guides</div><div class="m-menu-sub">CSVs, app passwords &amp; FAQ</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="repair">
-            <span class="m-menu-ico">🩺</span>
-            <span class="m-menu-main"><div class="m-menu-title">Repair</div><div class="m-menu-sub">Fix and clean up data in one place</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="bug_reporter">
-            <span class="m-menu-ico">🐛</span>
-            <span class="m-menu-main"><div class="m-menu-title">Bug Reporter</div><div class="m-menu-sub">Issue log &amp; optional telemetry</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-          <button type="button" class="m-menu-row" data-more-sub="about">
-            <span class="m-menu-ico">ℹ</span>
-            <span class="m-menu-main"><div class="m-menu-title">About LifeLedger</div><div class="m-menu-sub">Architecture, security &amp; features</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>
-        </div>
+          </button>`;
+          const G = (title, rows) => `<div class="m-an-subhdr m-set-hdr">${title}</div><div class="m-menu-group">${rows.join("")}</div>`;
+          const hubSub = (() => { const H = window.MobileSetupHub; if (!H) return "Set up and check every feature"; const p = H.progress(setupCtx()); return p.total ? `${p.done} of ${p.total} recommended items set up • region &amp; units` : "Set up and check every feature"; })();
+          const layName = esc((APP_LAYOUTS.find((x) => x[0] === readPref("app_layout", "home_hub")) || ["", "App Icon Hub"])[1]);
+          return [
+            G("1 · Online &amp; Social", [
+              R('data-more-sub="account"', "👤", "Account &amp; Sign-in", "Sign-in, 2FA, Face ID &amp; this device"),
+              R('id="btn-more-community"', "🌐", "Social &amp; Friends", "What friends see on Disc Golf &amp; Running"),
+              R('id="btn-more-joint"', "👥", "Household &amp; Shared", `${esc(curHh)} • Local or linked members`),
+              R('data-more-sub="privacy"', "🕵️", "Privacy Center", "Visibility, mask, alerts &amp; telemetry"),
+              R('data-m-open-sheet="people"', "🏃", "People &amp; Link Overrides", "Saved people, aliases &amp; unlinking"),
+            ]),
+            G("2 · Appearance", [
+              R('data-more-sub="appearance"', "🎨", "Themes &amp; Style", `${esc(getMobileThemeLabel(state.theme))} • ${THEMES.length} themes, colors &amp; text size`),
+              R('data-more-sub="regional" data-more-seg="look"', "🎛", "Look per App", "Layout and color for each feature"),
+            ]),
+            G("3 · Layout &amp; Navigation", [
+              R('data-more-sub="focus"', "📐", "App Layout", layName),
+              R('id="btn-more-dis-tabs"', "🚫", "Show / Hide Tabs", getDisabledTabs().size ? `${getDisabledTabs().size} tab(s) hidden` : "Toggle any tab or subtab"),
+              R('id="btn-more-home-sc"', "📌", "Home Shortcuts", "Pin single tabs (Meds, Cycle, Sleep…) to Home"),
+              R('data-more-sub="search"', "🔍", "Global Search", "Which apps and categories search covers"),
+              R('data-more-sub="adv_prefs"', "🎛", "Startup, Display &amp; Behavior", "Startup tab, currency, privacy mask &amp; auto sync"),
+            ]),
+            G("4 · Sync &amp; Data", [
+              R('data-more-sub="regional"', "🧭", "Setup Hub", hubSub),
+              R('data-more-sub="account"', "☁", "Cloud Sync &amp; Backups", "Sync now, devices, recovery &amp; offline backup"),
+              R('data-more-sub="bank_sync"', "🏦", "Bank Sync (Plaid)", "Connect banks &amp; auto-import"),
+              R('data-more-sub="shortcuts"', "⚡", "iPhone Shortcuts &amp; Apple Health", "Send steps, sleep &amp; purchases from your iPhone automatically"),
+              R('data-more-sub="data"', "🗂", "Imports &amp; Data Tools", "Browse tables &amp; import files"),
+              R('id="btn-open-mydata"', "💽", "My Data &amp; Storage", "Space breakdown, cache &amp; quota"),
+              R('id="btn-more-export"', "⬇", "Export Offline Backup", "Save a JSON copy to Files or iCloud Drive"),
+              R('data-more-sub="repair"', "🩺", "Repair", "Fix and clean up data in one place"),
+            ]),
+            G("5 · App &amp; System", [
+              R('data-more-sub="checkin_notif"', "🔔", "Notifications &amp; Check-In", `Focus Lv ${getFocusLevel()} • ${esc(getFocusLevelCfg().label)}`),
+              R('id="btn-m-ios-widget"', "📱", "iPhone Home Screen Widget", "Custom fields for Scriptable (Running, DG, Money &amp; more)"),
+              R('data-more-sub="plugins"', "🧰", "Plugins", "Private add-ons from your own server (off by default)"),
+              R('data-more-sub="updates"', "🔄", "Updates &amp; Version", `v${esc(PWA_VERSION)}${state.updateAvailable ? " • Update available" : " • Up to date"}`),
+              ...(sAdv ? [
+                R('data-more-sub="more_settings"', "🛠️", "Advanced Settings", "Behavior, defaults &amp; reset tools"),
+                R('data-more-sub="dev_settings"', "🧑‍💻", "Developer Settings", `Simulator, Wrapped &amp; raw tools${isServerAdmin() ? " • Admin" : ""}`),
+              ] : []),
+              R('data-more-sub="bug_reporter"', "🐛", "Bug Reporter", "Issue log &amp; optional telemetry"),
+              R('data-more-sub="help"', "❓", "Help &amp; Guides", "CSVs, app passwords &amp; FAQ"),
+              R('data-more-sub="about"', "ℹ", "About LifeLedger", "Architecture, security &amp; features"),
+            ]),
+            G("6 · Apps &amp; Features", [
+              R('data-more-sub="presets"', "🧩", "Module Presets &amp; Detail Mode", `${esc(curPreset.label)} • Simple / Basic / Advanced / Analyst`),
+              R('data-more-sub="features"', "🧩", "Features &amp; Modules", `Cycle, detectors, quick-pay &amp; wellness${enabledFeatCount ? ` • ${enabledFeatCount} on` : ""}`),
+              R('data-more-sub="integrations"', "🔌", "Integrations", "What shows on Calendar, Reminders &amp; My Day"),
+              R('data-more-sub="gig_work"', "🚗", "Gig Work &amp; Presets", "Spark, DoorDash, Instacart…"),
+            ]),
+            sAdv ? "" : `<div class="m-card" style="padding:10px 12px"><div class="m-muted" style="font-size:12px">Advanced &amp; Developer settings are tucked away to keep things simple. <button type="button" class="m-chip" data-settings-depth="advanced">Show advanced settings</button> (or just search above).</div></div>`,
+          ].join("");
+        })()}
         </div>
         ${(() => {
           const risks = [];
@@ -22987,7 +22900,7 @@
       const brTel = readPref("bug_telemetry", "minimal");
       const brMode = readPref("bug_default_mode", "basic");
       const localList = readJsonPref("bug_reports_local", []) || [];
-      return `${back("Bug Reporter")}
+      return `${backToSettings}
         <div class="m-card">
           <div class="m-card-title"><span>🐛 Personal Bug Reporter</span><span class="m-pill ${brEn ? "green" : "neutral"}">${brEn ? "Enabled" : "Disabled"}</span></div>
           <div class="m-row-sub">Personal issue log (disabled by default). When enabled, reports sync only to <strong>your own</strong> LifeLedger Sync Server, which sends admins a push alert.</div>
@@ -29709,6 +29622,7 @@
         state.tab = "more";
         state.moreSub = moreSub.dataset.moreSub || "";
         if (state.moreSub === "regional") state.setupSeg = "hub";
+        if (moreSub.dataset.moreSeg) state.setupSeg = moreSub.dataset.moreSeg;
         render();
         window.scrollTo(0, 0);
         if (state.moreSub === "server_admin" && isServerAdmin()) loadMobileServerAdmin(false);
@@ -30252,6 +30166,7 @@
       }),
     };
   }
+  window.__llMobileSearchCtx = mobileSearchCtx; // the Settings → Global Search page (renderMoreTab) lives outside this scope
   function openMobileSearchHit(h) {
     if (!h) return;
     const nav = h.nav || {};
@@ -33187,7 +33102,7 @@
     } catch {}
   }
 
-  // ---- v11.7.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.8.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
