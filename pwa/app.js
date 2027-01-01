@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.9.3";
+  const PWA_VERSION = "13.9.4";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -12833,29 +12833,36 @@
   function lensCardHtml() {
     if (!lensOn()) return "";
     const L = window.LL_LENS, today = lensToday(), cur = lensState(), sv = L.status(cur, today);
-    const pill = !sv.set || sv.level === "ok" ? "" : `<span class="m-pill ${sv.level === "ok" ? "green" : sv.level === "soon" ? "amber" : "red"}">${esc(L.label(sv))}</span>`;
+    const pc = sv.level === "overdue" || sv.level === "due" ? "red" : sv.level === "soon" ? "amber" : "green";
+    const color = `var(--${pc})`;
     const presets = L.PRESETS.some(([n]) => n === sv.cycle) ? L.PRESETS : L.PRESETS.concat([[sv.cycle, `${sv.cycle} days`]]);
-    const color = sv.level === "overdue" || sv.level === "due" ? "var(--red)" : sv.level === "soon" ? "var(--amber)" : "var(--green)";
-    return `<div class="m-card" id="m-lens-card" style="padding:12px;gap:8px">
-      <div class="m-card-title"><span>👁 Contact lenses</span>${pill}</div>
-      ${sv.set ? `<div style="display:flex;align-items:baseline;gap:8px"><span class="m-num" style="font-size:28px;font-weight:800">Day ${sv.day}</span><span class="m-muted" style="font-size:12.5px">of ${sv.cycle}${sv.level === "ok" || sv.level === "soon" ? ` • ${sv.daysLeft} day${sv.daysLeft === 1 ? "" : "s"} left` : ""}</span></div>
-        <div class="m-progress"><span style="width:${sv.pct}%;background:${color}"></span></div>`
-        : `<div class="m-muted" style="font-size:12.5px">Track how long you've worn your current pair. Tap Start a pair when you open one.</div>`}
+    const fmtDay = (iso) => { try { return new Date(iso + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" }); } catch { return iso; } };
+    const sub = !sv.set ? "" : sv.level === "overdue" ? `Replace them now. The schedule ended ${fmtDay(L.lastDay(cur))}.` : sv.level === "due" ? "Today is the last day for this pair." : `${sv.daysLeft} day${sv.daysLeft === 1 ? "" : "s"} left • replace after ${fmtDay(L.lastDay(cur))}`;
+    const hist = cur.history.slice().reverse().slice(0, 6);
+    return `<div class="m-card m-card-hero" id="m-lens-card">
+      <div class="m-card-title"><span>👁 Contact lenses</span>${sv.set ? `<span class="m-pill ${pc}">${esc(L.badge(sv))}</span>` : ""}</div>
+      ${sv.set ? `<div style="display:flex;align-items:baseline;gap:8px"><span class="m-num" style="font-size:44px;line-height:1.05;font-weight:800">Day ${sv.day}</span><span class="m-muted" style="font-size:16px">of ${sv.cycle}</span></div>
+        <div class="m-progress" style="height:10px"><span style="width:${sv.pct}%;background:${color}"></span></div>
+        <div class="m-muted" style="font-size:12.5px">${esc(sub)}</div>`
+        : `<div class="m-muted" style="font-size:13px">No pair started yet. Tap Start a pair the day you open a new one and this tab counts the days for you.</div>`}
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="m-btn primary sm" data-lens-new style="min-height:44px">${sv.set ? "New pair" : "Start a pair"}</button>
-        ${L.canUndo(cur, today) ? `<button type="button" class="m-btn sm" data-lens-undo style="min-height:44px">↩ Undo</button>` : ""}
+        <button type="button" class="m-btn primary" data-lens-new style="min-height:48px;flex:1">${sv.set ? "New pair" : "Start a pair"}</button>
+        ${L.canUndo(cur, today) ? `<button type="button" class="m-btn" data-lens-undo style="min-height:48px">↩ Undo</button>` : ""}
       </div>
-      <div class="m-grid-2">
-        <div class="m-field"><label>Opened</label><input class="m-input" type="date" data-lens-start value="${esc(cur.start)}" max="${today}" /></div>
-        <div class="m-field"><label>Replace every</label><select class="m-input" data-lens-cycle>${presets.map(([n, l]) => `<option value="${n}" ${n === sv.cycle ? "selected" : ""}>${esc(l)}</option>`).join("")}<option value="custom">Custom…</option></select></div>
-      </div>
-    </div>`;
+    </div>
+    <div class="m-card">
+      <div class="m-card-title"><span>Schedule</span></div>
+      <div class="m-field"><label>Opened on</label><input class="m-input" type="date" data-lens-start value="${esc(cur.start)}" max="${today}" style="min-height:44px" /></div>
+      <div class="m-field"><label>Replace every</label>
+        <div class="m-chip-bar" style="padding:0">${presets.map(([n, l]) => `<button type="button" class="m-chip ${n === sv.cycle ? "active" : ""}" data-lens-cyc="${n}" style="min-height:44px">${esc(l)}</button>`).join("")}<button type="button" class="m-chip" data-lens-cyc="custom" style="min-height:44px">Custom…</button></div></div>
+    </div>
+    ${hist.length ? `<div class="m-card"><div class="m-card-title"><span>Past pairs</span></div>${hist.map((h) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(fmtDay(h.start))} – ${esc(fmtDay(h.end))}</div></div><div class="m-row-amt">${L.wornDays(h)} day${L.wornDays(h) === 1 ? "" : "s"}</div></div>`).join("")}</div>` : ""}`;
   }
   function lensBannerHtml() {
     if (!lensOn()) return "";
     const L = window.LL_LENS, sv = L.status(lensState(), lensToday());
     if (!sv.set || (sv.level !== "due" && sv.level !== "overdue")) return "";
-    return `<div class="m-banner warn" data-m-tab="wellness" data-m-well-sub="overview" style="cursor:pointer">👁 <strong>Contact lenses:</strong> ${esc(L.label(sv))}. Tap to open.</div>`;
+    return `<div class="m-banner warn" data-m-tab="wellness" data-m-well-sub="lenses" style="cursor:pointer">👁 <strong>Contact lenses:</strong> ${esc(L.label(sv))}. Tap to open.</div>`;
   }
 
   function renderTodayTab() {
@@ -14984,9 +14991,10 @@ ${todayOverviewBlocks()}
     ["body", "⚖️ Body", "weight"],
     ["hydration", "💧 Hydration", "hydration"],
     ["mood", "🙂 Mood", "mood"],
+    ["lenses", "👁 Lenses", "lenses"],
   ];
   function availableWellSegs() {
-    return WELL_SEGS.filter(([, , m]) => !m || isWellnessMetricOn(m));
+    return WELL_SEGS.filter(([, , m]) => !m || (m === "lenses" ? lensOn() : isWellnessMetricOn(m)));
   }
   function renderWellnessMetricSeg(kind) {
     const td = todayISO();
@@ -15046,12 +15054,12 @@ ${todayOverviewBlocks()}
     const plain = (lbl) => String(lbl).replace(/^[^\p{L}\p{N}]+/u, "");
     // Sleep, Activity, Body, Hydration and Mood share ONE "Tracking" tab; its metrics show as a second row while it is open
     const segsAll = wellOn ? availableWellSegs() : [];
-    const metrics = segsAll.filter(([k]) => k !== "overview");
+    const metrics = segsAll.filter(([k]) => k !== "overview" && k !== "lenses");
     const grouped = metrics.length >= 2;
     const attrsFor = (k) => (onWell ? `data-m-well-seg="${k}"` : `data-m-tab="wellness" data-m-well-sub="${k}"`);
     const items = [];
     segsAll.forEach(([k, lbl]) => {
-      if (grouped && k !== "overview") return;
+      if (grouped && k !== "overview" && k !== "lenses") return;
       items.push({ label: plain(lbl), attrs: attrsFor(k), active: onWell && seg === k });
     });
     if (grouped) {
@@ -15074,6 +15082,7 @@ ${todayOverviewBlocks()}
     if (!segs.some(([k]) => k === seg)) seg = "overview";
     const showWorkouts = getFitnessMode() !== "running_only" && state.focus !== "no_workout";
     const bar = (opts && opts.noSeg) ? "" : healthSubtabsHtml("wellness", seg);
+    if (seg === "lenses") return bar + lensCardHtml();
     if ((opts && opts.noSeg) || seg === "overview") return bar + renderWellnessOverviewBody();
     return bar + renderWellnessMetricSeg(seg);
   }
@@ -15103,8 +15112,6 @@ ${todayOverviewBlocks()}
         <div class="m-card-title"><span>♥ Health Summary</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-w-vitals">Update</button></div>
         <div class="m-muted" style="font-size:12px">Toggle metrics anytime in <strong>Settings → Apps &amp; Modules</strong>.</div>
       </div>
-
-      ${lensCardHtml()}
 
       ${hydOn ? `<div class="m-card" style="border-left:3px solid #06b6d4;padding:12px;gap:8px">
         <div style="display:flex;justify-content:space-between;align-items:center">
@@ -30304,6 +30311,14 @@ ${todayOverviewBlocks()}
         const el = target.closest(sel);
         return (el && el !== document.documentElement && el !== document.body) ? el : null;
       };
+      const lensCyc = inRoot("[data-lens-cyc]");
+      if (lensCyc && window.LL_LENS) {
+        const L = window.LL_LENS, cur = lensState();
+        let n = lensCyc.dataset.lensCyc;
+        if (n === "custom") { n = prompt("Replace every how many days? (1-365)", String(cur.cycle)); if (n == null) return; }
+        saveLens(L.setCycle(cur, n), "Schedule saved");
+        return;
+      }
       const lensBtn = inRoot("[data-lens-new], [data-lens-undo]");
       if (lensBtn && window.LL_LENS) {
         const L = window.LL_LENS, cur = lensState(), today = lensToday();
@@ -33813,7 +33828,7 @@ ${todayOverviewBlocks()}
     } catch {}
   }
 
-  // ---- v11.9.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.9.4: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

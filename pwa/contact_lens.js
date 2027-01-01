@@ -44,6 +44,16 @@
     return "Day " + st.day + " of " + st.cycle;
   }
 
+  /** Short status word for the badge: On track / Replace soon / Change today / Overdue. */
+  function badge(st) { return !st.set ? "Not started" : st.level === "overdue" ? "Overdue" : st.level === "due" ? "Change today" : st.level === "soon" ? "Replace soon" : "On track"; }
+  /** ISO date of the last day the pair should be worn (day `cycle`). */
+  function lastDay(state) {
+    if (!state || !isIso(state.start)) return "";
+    return new Date(utc(state.start) + (cycleOf(state.cycle) - 1) * DAY).toISOString().slice(0, 10);
+  }
+  /** Whole days a finished pair was worn. */
+  function wornDays(h) { return Math.max(1, Math.round((utc(h.end) - utc(h.start)) / DAY)); }
+
   /** Opening a fresh pair: the old one goes to history and can be brought back with undo(). */
   function newPair(state, today) {
     const s = read({ contact_lens_json: serialize(state || {}) });
@@ -64,7 +74,7 @@
   }
   function setCycle(state, n) { return Object.assign({}, state, { cycle: cycleOf(n) }); }
 
-  const api = { PRESETS: PRESETS, MAX_HISTORY: MAX_HISTORY, read: read, serialize: serialize, status: status, label: label, newPair: newPair, canUndo: canUndo, undo: undo, setStart: setStart, setCycle: setCycle, isIso: isIso };
+  const api = { PRESETS: PRESETS, MAX_HISTORY: MAX_HISTORY, read: read, serialize: serialize, status: status, label: label, badge: badge, lastDay: lastDay, wornDays: wornDays, newPair: newPair, canUndo: canUndo, undo: undo, setStart: setStart, setCycle: setCycle, isIso: isIso };
   root.LL_LENS = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

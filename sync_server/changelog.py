@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.9.4",
+        "date": "2027-01-01",
+        "channel": "release",
+        "title": "Release v11.9.4 — Contact lenses get their own tab (#146) + Mobile PWA v13.9.4",
+        "highlights": [
+            "Bundles Mobile PWA v13.9.4.",
+            "Contact lenses is now its own Health tab, so it highlights correctly on desktop and phone",
+            "Bigger Day counter with status badge, progress bar and replace-after date",
+            "Schedule chips (Daily, 2 weeks, Monthly, Custom), past pairs list, instant saves that roll back on error",
+            "Fixed an unclosed element in the phone lens card",
+        ],
+    },
+    {
         "version": "11.9.3",
         "date": "2027-01-01",
         "channel": "release",

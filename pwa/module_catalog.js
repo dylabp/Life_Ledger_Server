@@ -33,7 +33,7 @@
         { key: "mood", label: "Mood & Energy", icon: "🙂", desktop: { view: "wellness", tab: "mood" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="mood"' }, gate: { sec: "wellness", on: "wellness_mood_enabled" }, group: "tracking" },
         { key: "workouts", label: "Workouts & Plans", icon: "💪", desktop: { view: "wellness", tab: "workouts", tabAlso: "plans" }, mobile: { tab: "workouts" }, gate: { sec: "wellness", fit: "workouts" } },
         { key: "supplements", label: "Supplements", icon: "🧪", desktop: { view: "wellness", tab: "supplements" }, mobile: null, gate: { sec: "wellness", opt: "wellness_supplements_enabled" } },
-        { key: "contacts", label: "Contact lenses", icon: "👁", desktop: { view: "wellness", tab: "metrics" }, mobile: null, gate: { sec: "wellness", opt: "feature_contact_lens_enabled" }, nav: false },
+        { key: "contacts", label: "Contact lenses", icon: "👁", desktop: { view: "wellness", tab: "lenses" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="lenses"' }, gate: { sec: "wellness", opt: "feature_contact_lens_enabled" } },
         { key: "meds", label: "Medications", icon: "💊", desktop: { view: "medications" }, mobile: { tab: "meds" }, gate: { sec: "medications" } },
         { key: "cycle", label: "Cycle Tracker", icon: "🌸", desktop: { view: "cycle_tracker" }, mobile: null, gate: { opt: "feature_cycle_tracker_enabled" } },
         { key: "diet", label: "Diet Tracker", icon: "🥗", desktop: { view: "diet_tracker" }, mobile: null, gate: { opt: "feature_diet_tracker_enabled" } },
