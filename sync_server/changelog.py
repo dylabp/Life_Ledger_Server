@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.9.6",
+        "date": "2027-01-01",
+        "channel": "release",
+        "title": "Release v11.9.6 — AI: no more raw JSON in chat, steadier layout, delete models + Mobile PWA v13.9.6",
+        "highlights": [
+            "Bundles Mobile PWA v13.9.6.",
+            "Tool calls written as text are read even after a short sentence or under a change name, with one silent retry if the JSON is broken",
+            "AI chat is a fixed-height workspace so the Review Queue and chat history no longer slide under the top bars",
+            "Delete a downloaded Ollama model from the AI Assistant (🗑 with a confirm)",
+        ],
+    },
+    {
         "version": "11.9.5",
         "date": "2027-01-01",
         "channel": "release",
