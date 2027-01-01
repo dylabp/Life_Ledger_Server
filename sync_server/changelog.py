@@ -4,6 +4,20 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.8.9",
+        "date": "2026-12-31",
+        "channel": "release",
+        "title": "Release v11.8.9 — Disc golf: simpler, live round essentials + Mobile PWA v13.8.9",
+        "highlights": [
+            "Bundles Mobile PWA v13.8.9.",
+            "Made in Basket now finishes the hole and moves to the next one; a holed hole is locked (Undo basket reopens it)",
+            "Live round Essentials view: distance to basket, score and shot tracker, everything else under More (toggle in Settings → Disc Golf)",
+            "Stats and Analytics merged into one Stats tab; Disc Golf settings moved into Settings",
+            "Rounds screen: removed the import button and filters (Search stays)",
+            "Typed player names never auto-link to Social accounts; pick the friend instead",
+        ],
+    },
+    {
         "version": "11.8.8",
         "date": "2026-12-31",
         "channel": "release",

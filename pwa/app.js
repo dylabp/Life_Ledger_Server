@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.8.8";
+  const PWA_VERSION = "13.8.9";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -414,10 +414,8 @@
     ["dg_rounds", "🥏", "DG Rounds"],
     ["dg_courses", "📍", "DG Courses"],
     ["dg_people", "👥", "DG People"],
-    ["dg_analytics", "📊", "DG Analytics"],
     ["dg_bag", "🎒", "DG Bag"],
     ["dg_pbs", "🏆", "DG Stats"],
-    ["dg_settings", "⚙", "DG Settings"],
     ["run_log", "🏃", "Runs"],
     ["run_shoes", "👟", "Shoes"],
     ["run_pbs", "🏆", "Run PBs"],
@@ -720,7 +718,7 @@
       ["School", ["school"]],
       ["Vehicles", ["vehicles"]],
       ["Health & Wellness", ["wellness", "meds"]],
-      ["Disc Golf", ["dg_rounds", "dg_courses", "dg_people", "dg_analytics", "dg_bag", "dg_pbs", "dg_settings"]],
+      ["Disc Golf", ["dg_rounds", "dg_courses", "dg_people", "dg_bag", "dg_pbs"]],
       ["Running", ["run_log", "run_shoes", "run_pbs"]],
       ["Social", ["social"]],
       ["Tools & Archive", ["data", "analytics", "everything"]],
@@ -994,7 +992,6 @@
     txFilter: "all",
     txSearch: "",
     runTypeFilter: "",
-    dgCourseFilter: "",
     shopListId: 0,
     devUnlocked: false,
     conflictRemoteRev: 0,
@@ -1213,6 +1210,9 @@
     if (state.tab === "more" && state.moreSub === "trends") { state.tab = "analytics"; state.moreSub = ""; state.mtChip = "trends"; }
     // Old Social sub-tabs now live on the Social tab (pinned home icons and saved tabs keep working).
     if (state.tab === "dg_social" || state.tab === "run_social") state.tab = "social";
+    // Disc Golf: Analytics is a section of Stats, and the in-app Settings tab moved to Settings → Disc Golf (old pins and links keep working).
+    if (state.tab === "dg_analytics") { state.tab = "dg_pbs"; state.dgStatsSeg = "analytics"; }
+    if (state.tab === "dg_settings") { state.tab = "more"; state.moreSub = "disc_golf"; }
     // A plugin tab stays valid only while its plugin is on (otherwise the normal fallback below applies)
     if (typeof state.tab === "string" && state.tab.startsWith("plugin:") && window.LL_PLUGINS && window.LL_PLUGINS.active("mobile").some((m) => "plugin:" + m.id === state.tab)) return;
     if (["hub", "plans", "data", "mydata", "mail", "checkin", "calendar", "planner", "work", "school", "vehicles", "invest", "shopping", "analytics", "everything", "divisions", "dg_rounds", "dg_courses", "dg_people", "dg_analytics", "dg_settings", "dg_bag", "dg_pbs", "dg_live", "run_log", "run_shoes", "run_pbs", "social", "money", "bills", "goals", "tasks", "routines", "meds", "wellness", "workouts", "health", "today", "more"].includes(state.tab)) return;
@@ -9898,7 +9898,7 @@
                 return `<button type="button" class="m-chip ${inRound ? "active" : ""}" data-dg-toggle-person="${esc(kp.name)}" data-dg-is-me="${kp.is_me ? 1 : 0}"><span class="m-person-dot" style="background:${esc(kp.color_hex || "#3b82f6")}"></span>${esc(kp.name)}${kp.is_me ? " ★" : ""}</button>`;
               }).join("")}
             </div>
-            <div class="m-muted" style="font-size:10.5px;margin-top:2px">Local players stay on this device. Add them with “+ People”.</div>
+            <div class="m-muted" style="font-size:10.5px;margin-top:2px">Names you type stay offline on this device (they are never matched to a Social account). Add them with “+ People”.</div>
             <div style="margin-top:8px">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
                 <span style="font-size:12px;font-weight:700">🔗 Social friends</span>
@@ -12149,7 +12149,6 @@
             added++;
           });
           msg = `Imported ${added} round(s) 🥏`;
-          if (typeof _runMobileAutoLinkSocial === "function") setTimeout(() => _runMobileAutoLinkSocial(false), 300);
         } else if (kind === "stride") {
           const arr = ensureTable("spark_entries");
           const mode = document.getElementById("imp-st-mode")?.value || "add";
@@ -12320,7 +12319,7 @@
       ] },
       { id: "sports", ico: "🏃", label: "Sports", apps: [
         !noWork && on("run_log") && fm !== "workouts_only" && A("🏃", "Running", "run_log", [K("Runs", 'data-m-tab="run_log"'), K("👟 Shoes", 'data-m-tab="run_shoes"'), K("🏅 Personal Bests", 'data-m-tab="run_pbs"')]),
-        !noWork && on("dg_rounds") && A("🥏", "Disc Golf", "dg_rounds", [K("Rounds", 'data-m-tab="dg_rounds"'), K("📍 Courses", 'data-m-tab="dg_courses"'), K("👥 People", 'data-m-tab="dg_people"'), K("📊 Analytics", 'data-m-tab="dg_analytics"'), K("🎒 Disc Bag", 'data-m-tab="dg_bag"'), K("🏆 Personal Bests", 'data-m-tab="dg_pbs"')]),
+        !noWork && on("dg_rounds") && A("🥏", "Disc Golf", "dg_rounds", [K("Rounds", 'data-m-tab="dg_rounds"'), K("📍 Courses", 'data-m-tab="dg_courses"'), K("👥 People", 'data-m-tab="dg_people"'), K("🎒 Disc Bag", 'data-m-tab="dg_bag"'), K("🏆 Stats & Analytics", 'data-m-tab="dg_pbs"')]),
         on("social") && socialFeatureOn() && A("🌐", "Social", "social"),
       ] },
       { id: "school", ico: "🎓", label: "School", apps: [
@@ -14961,11 +14960,10 @@
   let _dgGpsWatchId = null;
   let _dgLastPos = null;
   let _dgThrowStart = null;
-  let _dgViewMode = "play"; // "play" | "shots" | "gps" | "scorecard"
+  let _dgViewMode = "play"; // "play" | "shots" | "gps" | "scorecard" | "more" (Essentials view: Play is score + distance + shot tracker, More holds the rest)
   let _dgLiveMapCtrl = null;
   let _dgShowMoreDiscs = false;
   let _dgSelectedLie = "";
-  let _dgRoundFilterSheetHtml = "";
   let _dgBagFilterSheetHtml = "";
   function _dgIsRecentFirst() {
     try { return readPref("dg_recent_discs_first", "1") !== "0"; } catch { return true; }
@@ -15920,6 +15918,49 @@
     return confirm(`You're about ${_dgFmtFar(rd, f.feet)} from ${f.scope === "hole" ? rel : `the rest of this course (Hole ${hIdx + 1} has no GPS yet)`}.\n\nMark the ${what} here anyway? It stays in this round, and at the end you choose whether it goes on the course.`);
   }
   // In Basket pin check: when you hole out clearly away from the marked pin, ask whether it is a different pin.
+  // A hole is "holed" once its counted throws include Made in Basket. After that no more throws can be logged on it (Undo reopens it).
+  const DG_BASKET_LIE = "In Basket ✓";
+  function _dgHoleHoled(rd, hNum) {
+    return (rd && rd.shot_log || []).some((s) => Number(s.hole) === Number(hNum) && !s.is_mulligan && s.lie === DG_BASKET_LIE);
+  }
+  // Holes I have scored where another scorekeeper-less player (offline cardmate) still has no score: { holeIdx: [names] }.
+  function _dgMissingCardmates(rd) {
+    const out = {};
+    const me = rd.players.find((p) => p.is_me) || rd.players[0];
+    if (!me || rd.players.length < 2) return out;
+    for (let i = 0; i < rd.holes_count; i++) {
+      if (!(Number(me.scores[i]) > 0)) continue;
+      const names = rd.players.filter((p) => p !== me && !p.readonly && !(Number(p.scores[i]) > 0) && !(p.skips && p.skips[i])).map((p) => p.name);
+      if (names.length) out[i] = names;
+    }
+    return out;
+  }
+  // Essentials distance card: one big number. Used by the live GPS updater (#dg-gps-live-readout[data-ess]).
+  function _dgEssReadoutHtml(rd, hIdx) {
+    const unit = String(rd.distance_unit) === "m" ? "m" : "ft";
+    const holeDist = rd.hole_distances && Number(rd.hole_distances[hIdx] || 0) > 0 ? `${rd.hole_distances[hIdx]} ${rd.distance_unit || "ft"}` : "";
+    const fmt = (feet) => (unit === "m" ? `${Math.round(feet * 0.3048)} m` : `${Math.round(feet).toLocaleString()} ft`);
+    if (_dgHoleHoled(rd, hIdx + 1)) return `<div class="dg-ess-dist-main">⛳ Holed</div><div class="m-muted dg-ess-dist-sub">Hole ${hIdx + 1} is complete</div>`;
+    if (!_dgLastPos) {
+      return `<div class="dg-ess-dist-main dim">${holeDist ? esc(holeDist) : "—"}</div><div class="m-muted dg-ess-dist-sub">${_dgGpsErrMsg ? `⚠ ${esc(_dgGpsErrMsg)}` : (holeDist ? "Hole length • waiting for GPS…" : "Waiting for GPS…")} <button type="button" class="m-chip" id="dgl-gps-retry" style="min-height:24px;font-size:10.5px;padding:1px 8px">Retry</button></div>`;
+    }
+    const pe = _dgGetHolePinEntry(rd, hIdx);
+    const farNow = _dgFarFromHole(rd, hIdx, _dgLastPos);
+    if (farNow.far) return `<div class="dg-ess-dist-main dim">${holeDist ? esc(holeDist) : "—"}</div><div class="m-muted dg-ess-dist-sub">You're ${esc(_dgFmtFar(rd, farNow.feet))} from this hole${holeDist ? " • hole length shown" : ""}</div>`;
+    const activePos = pe.positions[pe.active] || {};
+    const legacyPin = getDgCoursePins(rd.course_name, rd.layout)[String(hIdx + 1)];
+    const pin = (activePos.lat != null && activePos.lng != null) ? { lat: activePos.lat, lng: activePos.lng } : legacyPin;
+    if (!pin) return `<div class="dg-ess-dist-main dim">${holeDist ? esc(holeDist) : "—"}</div><div class="m-muted dg-ess-dist-sub">Pin ${esc(pe.active)} not marked yet • open <strong>More</strong> to mark it</div>`;
+    const d = _haversineFeet(_dgLastPos.lat, _dgLastPos.lng, pin.lat, pin.lng);
+    const brg = Math.round(_bearingDeg(_dgLastPos.lat, _dgLastPos.lng, pin.lat, pin.lng));
+    return `<div style="display:flex;align-items:center;justify-content:center;gap:14px"><div class="dg-ess-dist-main">${esc(fmt(d.feet))}</div><div class="dg-gps-arrow" style="transform:rotate(${brg}deg)" title="Compass bearing to basket">↑</div></div><div class="m-muted dg-ess-dist-sub">to Pin ${esc(pe.active)} • GPS ±${_dgLastPos.accFt} ft</div>`;
+  }
+  // Live round "Essentials" view (score, distance to basket, shot tracker). ON unless the setting or the phone pref says off.
+  function _dgEssentialsOn() {
+    const g = getMobileSetting("dg_live_essentials", "true");
+    const v = String(g == null ? "true" : g).toLowerCase();
+    return !(v === "0" || v === "false" || v === "off");
+  }
   function _dgBasketCheckOn() {
     const g = getMobileSetting("dg_basket_pin_check", "true");
     const v = String(g == null ? "true" : g).toLowerCase();
@@ -16165,6 +16206,12 @@
     }
     const box = document.getElementById("dg-gps-live-readout");
     if (!rd || !box) return;
+    if (box.dataset.ess === "1") {
+      box.innerHTML = _dgEssReadoutHtml(rd, Number(rd.hole_idx || 0));
+      const rbe = document.getElementById("dgl-gps-retry");
+      if (rbe) rbe.onclick = () => requestDgGpsFix(null, true);
+      return;
+    }
     if (!_dgLastPos) {
       box.innerHTML = _dgGpsErrMsg
         ? `<div style="font-size:11.5px;color:#fbbf24;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap"><span>⚠ ${esc(_dgGpsErrMsg)}</span><button type="button" class="m-chip" id="dgl-gps-retry" style="min-height:24px;font-size:10.5px">↻ Retry</button></div>`
@@ -16447,7 +16494,7 @@
                 <button type="button" class="m-chip ${selectedNames.has("You") ? "active" : ""}" data-dgl-ppl="You">You</button>
                 ${localKnown().map((p) => `<button type="button" class="m-chip ${selectedNames.has(p.name) ? "active" : ""}" data-dgl-ppl="${esc(p.name)}">${esc(p.name)}</button>`).join("")}
               </div>
-              <div class="m-muted" style="font-size:10.5px;margin-top:4px">Local players stay on this device only.</div>
+              <div class="m-muted" style="font-size:10.5px;margin-top:4px">Names you type stay offline on this device only.</div>
               <div style="display:flex;gap:6px;margin-top:6px">
                 <input class="m-input" id="dgl-guest-inp" placeholder="Add local player (not on LifeLedger)…" style="min-height:36px;font-size:13px" />
                 <button type="button" class="m-btn sm" id="dgl-guest-add">＋</button>
@@ -16765,6 +16812,136 @@
     const firstMissingTee = (_fm1 && !_fm1.ignore_missing && !_fm1.far_from_hole && _fm1.lat != null && _fm1.lng != null && !(Number(_fm1.dist_ft) > 0)) ? _fm1 : null;
     const defaultLie = countedShots.length === 0 ? "Tee Shot" : "Fairway";
     const activeLie = _dgSelectedLie || defaultLie;
+    // Essentials view: Play = score + distance to basket + shot tracker; "More" holds everything else. Off = the original four screens.
+    const essentials = _dgEssentialsOn();
+    if (essentials && _dgViewMode === "shots") _dgViewMode = "play";
+    if (!essentials && _dgViewMode === "more") _dgViewMode = "play";
+    const holed = _dgHoleHoled(rd, hNum);
+    const missingMates = _dgMissingCardmates(rd);
+    const missingIdx = Object.keys(missingMates).map(Number).filter((i) => i !== hIdx).sort((a, b) => a - b);
+    const mateNudge = missingIdx.length ? `<button type="button" class="dg-mate-nudge" data-dgl-jump="${missingIdx[0]}">⚠ Hole ${missingIdx[0] + 1}: ${esc(missingMates[missingIdx[0]].join(", "))} ${missingMates[missingIdx[0]].length === 1 ? "has" : "have"} no score yet${missingIdx.length > 1 ? ` (+${missingIdx.length - 1} more hole${missingIdx.length > 2 ? "s" : ""})` : ""} · Fix</button>` : "";
+    const lastCounted = countedShots.length ? countedShots[countedShots.length - 1] : null;
+    const shotLogCard = () => `<div class="m-card" style="padding:10px 12px;gap:6px">
+        <div class="m-card-title"><span>🎯 Hole ${hNum} Shot Log (${holeShots.length})</span><span class="m-muted" style="font-size:11px">Score: <strong>${me.scores[hIdx] != null ? me.scores[hIdx] : "—"}</strong></span></div>
+        ${holeShots.length ? holeShots.map((sh, si) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;background:var(--surface-2);border-radius:8px">
+            <span style="min-width:0;overflow:hidden;text-overflow:ellipsis"><strong>${sh.is_mulligan ? "•" : `#${sh.stroke || si + 1}`}</strong> ${esc(sh.lie || "Throw")}${sh.disc_name ? ` • 🥏 ${esc(sh.disc_name)}` : ""}${sh.dist_ft ? ` • <strong>${sh.dist_ft} ft</strong>` : ""}</span>
+            <button type="button" class="m-btn danger sm" style="min-height:28px;padding:0 9px;font-size:12px;flex-shrink:0" data-dgl-delshot="${si}" aria-label="Remove throw">×</button>
+          </div>`).join("") : `<div class="m-muted" style="font-size:11.5px">No throws logged on this hole yet.</div>`}
+      </div>`;
+    const scrambleCardHtml = () => {
+        const myTeam = rd.players.find((p) => p.is_me) || rd.players[0];
+        const members = (myTeam && Array.isArray(myTeam.team_members) && myTeam.team_members.length)
+          ? myTeam.team_members
+          : _dgDetectTeam(myTeam && myTeam.name).members;
+        if (!members.length) return "";
+        const hAttr = (rd.team_stats && rd.team_stats.holes && rd.team_stats.holes[String(hNum)]) || {};
+        const attrRow = (key, lbl) => `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <span class="m-muted" style="font-size:11px;min-width:60px">${lbl}</span>
+          ${members.map((nm) => `<button type="button" class="m-chip ${hAttr[key] === nm ? "active" : ""}" style="min-height:28px;font-size:11px;padding:2px 9px" data-dgl-attr="${key}|${esc(nm)}">${esc(nm)}</button>`).join("")}
+        </div>`;
+        return `<div class="m-card" style="border-left:4px solid var(--blue);gap:6px">
+          <div class="m-card-title"><span>${_dgFmtLabel(rd.round_format)} • H${hNum} Attribution</span>${myTeam.is_cali ? `<button type="button" class="m-chip ${hAttr.cali_used ? "active" : ""}" style="min-height:24px;font-size:10px;padding:1px 8px" id="dgl-cali-used">Cali 2nd</button>` : ""}</div>
+          ${attrRow("drive", "Drive")}
+          ${attrRow("approach", "Approach")}
+          ${attrRow("putt", "Putt")}
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            ${["CTP", "Parked", "Long Putt"].map((tg) => `<button type="button" class="m-chip ${hAttr.tag === tg ? "active" : ""}" style="min-height:24px;font-size:10px;padding:1px 8px" data-dgl-htag="${tg}">${tg}</button>`).join("")}
+          </div>
+        </div>`;
+    };
+    const essBody = `
+      <div class="m-card dg-ess-card">
+        <div class="dg-ess-head">
+          <button type="button" class="m-pill ${hParOverridden ? "amber" : "neutral"}" id="dgl-par-cycle" style="border:none;cursor:pointer;font-size:12px;padding:3px 10px">Par ${hPar}${hParOverridden ? "*" : ""} ⚙</button>
+          ${rd.hole_distances && Number(rd.hole_distances[hIdx] || 0) > 0 ? `<span class="m-muted" style="font-size:12px">${rd.hole_distances[hIdx]} ${esc(rd.distance_unit || "ft")}</span>` : ""}
+          ${rd.collab_room_id ? `<span class="m-pill blue" style="font-size:10px">🤝 Collab</span>` : ""}
+        </div>
+        <div class="dg-ess-dist-label">Distance to basket</div>
+        <div id="dg-gps-live-readout" data-ess="1" class="dg-ess-dist">${_dgEssReadoutHtml(rd, hIdx)}</div>
+      </div>
+      ${rd.players.map((p, pi) => {
+        const sc = p.scores[hIdx];
+        const isSk = Boolean(p.skips && p.skips[hIdx]) && (sc === null || sc === undefined);
+        const st = statsForPlayer(p);
+        const lb = isSk ? { lbl: "SKIPPED", pill: "neutral" } : (sc === null || sc === undefined ? { lbl: "TAP ±", pill: "neutral" } : _dgScoreLabel(sc, hPar));
+        const big = isSk ? "—" : (sc === null || sc === undefined ? (p.is_me && countedShots.length ? countedShots.filter((x) => !x.is_mulligan).length : "·") : sc);
+        return `<div class="m-card dg-ess-score ${p.is_me ? "me" : "mate"}">
+          <div class="dg-ess-score-top"><strong>${esc(p.name)}${p.is_me ? " (You)" : ""}</strong><span class="m-muted" style="font-size:11.5px">${st.played ? `${fmtR(st.rel)} thru ${st.played}` : "Not started"}</span><span class="m-pill ${lb.pill}" style="font-size:10px">${lb.lbl}</span></div>
+          <div class="dg-score-ctl">
+            <button type="button" class="dg-pm-btn" data-dgl-dec="${pi}" aria-label="Minus stroke">−</button>
+            <div class="dg-score-mid"><div class="dg-score-big ${p.is_me ? "dg-score-huge" : ""}" style="${sc === null || sc === undefined ? "opacity:0.5" : ""}">${big}</div><div class="m-muted" style="font-size:10.5px">Par ${hPar}</div></div>
+            <button type="button" class="dg-pm-btn plus" data-dgl-inc="${pi}" aria-label="Plus stroke">+</button>
+          </div>
+        </div>`;
+      }).join("")}
+      <div class="m-card dg-ess-shots">
+        <div class="m-card-title"><span>🥏 Shot tracker</span><span class="m-muted" style="font-size:11px">${holed ? `Hole complete • ${countedShots.length} throw${countedShots.length === 1 ? "" : "s"}` : `Next: Throw #${countedShots.length + 1}`}</span></div>
+        ${holed ? "" : `<div class="dg-chip-scroll">
+          ${bagDiscs.length ? bagDiscs.map((d) => `<button type="button" class="m-chip ${lastDisc === d.name ? "active" : ""}" style="min-height:36px;font-size:12.5px;padding:3px 12px" data-dgl-pick-disc="${esc(d.name)}">${esc(d.name)}</button>`).join("") : `<span class="m-muted" style="font-size:11.5px">No discs in your bag yet (optional).</span>`}
+          ${extraDiscs.length ? `<button type="button" class="m-chip" style="min-height:36px;font-size:12.5px;padding:3px 12px" id="dgl-toggle-more-discs">${_dgShowMoreDiscs ? "− Hide Extra" : `+ More (${extraDiscs.length})`}</button>` : ""}
+        </div>`}
+        ${holed ? `<div class="dg-ess-done">⛳ Made in basket${countedShots.length ? ` in ${countedShots.length}` : ""}. Hole ${hNum} is locked so an extra throw can't slip in.</div>
+          <div class="dg-action-grid"><button type="button" class="m-btn sm" id="dgl-undo-basket">↩ Undo basket &amp; reopen</button>${hIdx < rd.holes_count - 1 ? `<button type="button" class="m-btn primary sm" id="dgl-ess-next">Next hole ›</button>` : `<button type="button" class="m-btn primary sm" id="dgl-ess-done">Finish round ›</button>`}</div>`
+        : `<button type="button" class="m-btn dg-ess-log" id="dgl-log-shot">${pracActive ? "🎯 Log Practice Disc" : `📍 Log throw #${countedShots.length + 1}`}</button>
+          <button type="button" class="m-btn primary dg-ess-basket" id="dgl-hole-out">⛳ Made in Basket</button>
+          ${lastCounted ? `<div class="dg-ess-last"><span>Last: #${lastCounted.stroke || countedShots.length} ${esc(lastCounted.lie || "Throw")}${lastCounted.disc_name ? ` • ${esc(lastCounted.disc_name)}` : ""}${lastCounted.dist_ft ? ` • ${lastCounted.dist_ft} ft` : ""}</span><button type="button" class="m-btn sm" id="dgl-undo-last" style="min-height:32px;padding:2px 10px">↩ Undo</button></div>` : ""}`}
+      </div>`;
+    const moreBody = `
+      <div class="m-card" style="padding:10px 12px;gap:8px">
+        <div class="m-card-title"><span>⚙ Hole ${hNum} details</span></div>
+        <div class="dg-action-grid">
+          <button type="button" class="m-btn sm" data-dgl-editpar="${hIdx}">✎ Fix par / distance</button>
+          <button type="button" class="m-btn sm" data-dgl-vmode="scorecard">📋 Scorecard</button>
+        </div>
+        ${rd.players.map((p, pi) => {
+          const isSk = Boolean(p.skips && p.skips[hIdx]) && (p.scores[hIdx] === null || p.scores[hIdx] === undefined);
+          const obVal = Number((p.obs && p.obs[hIdx]) || 0);
+          return p.readonly ? "" : `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span style="font-size:13px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(p.name)}${p.is_me ? " (You)" : ""}</span><span style="display:flex;gap:5px"><button type="button" class="m-pill ${isSk ? "amber" : "neutral"}" style="border:none;cursor:pointer;min-height:32px;padding:4px 10px" data-dgl-skip="${pi}" title="Skipped / not played: the round is saved as Partial.">${isSk ? "Skipped · undo" : "Skip hole"}</button><button type="button" class="m-pill ${obVal ? "red" : "neutral"}" style="border:none;cursor:pointer;min-height:32px;padding:4px 10px" data-dgl-ob="${pi}">OB${obVal ? ` ×${obVal}` : ""}</button></span></div>`;
+        }).join("")}
+      </div>
+      ${gpsOn ? `<div class="m-card" style="border-left:4px solid var(--blue)">
+        <div class="m-card-title"><span>📍 GPS • Pin ${esc(curPinEntry.active)}</span><span style="display:flex;gap:4px;flex-wrap:wrap"><span class="m-pill ${hasTee ? "green" : "neutral"}" style="font-size:9.5px">${hasTee ? "Tee ✓" : "No Tee"}</span><span class="m-pill ${hasPin ? "green" : "neutral"}" style="font-size:9.5px">${hasPin ? "Pin ✓" : "No Pin"}</span></span></div>
+        <div id="dg-gps-live-readout"><span class="m-muted" style="font-size:11.5px">Acquiring GPS signal…</span></div>
+        <div class="dg-action-grid cols-3">
+          <button type="button" class="m-btn ${hasTee ? "" : "primary"} sm" id="dgl-save-tee">🏁 ${hasTee ? "Tee ✓" : "Tee"}</button>
+          <button type="button" class="m-btn ${hasPin ? "" : "primary"} sm" id="dgl-save-pin">🎯 ${hasPin ? `Pin ${esc(curPinEntry.active)} ✓` : `Pin ${esc(curPinEntry.active)}`}</button>
+          <button type="button" class="m-btn sm" id="dgl-mark-throw">${_dgThrowStart ? "↺ Reset" : "📏 Dist"}</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+          <span class="m-muted" style="font-size:10.5px">Pin:</span>
+          ${curPinKeys.map((pk) => `<button type="button" class="m-chip ${pk === curPinEntry.active ? "active" : ""}" style="min-height:30px;font-size:11px;padding:1px 10px" data-dgl-pin="${esc(pk)}">${esc(pk)}${curPinEntry.positions[pk].lat != null ? "📍" : ""}</button>`).join("")}
+          <button type="button" class="m-chip" style="min-height:30px;font-size:11px;padding:1px 10px" id="dgl-add-pin">+ Pin</button>
+          <button type="button" class="m-chip" style="min-height:30px;font-size:10.5px;padding:1px 8px;margin-left:auto" id="dgl-manual-pin">Manual</button>
+        </div>
+        ${_dgUndoPinRowHtml(rd)}
+        ${(curPinEntry.tees && Object.keys(curPinEntry.tees).filter((k) => k !== "Main").length) ? `<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap"><span class="m-muted" style="font-size:10.5px">Tee:</span>${["Main", ...Object.keys(curPinEntry.tees).filter((k) => k !== "Main")].map((tk) => `<button type="button" class="m-chip ${(curPinEntry.active_tee || "Main") === tk ? "active" : ""}" style="min-height:28px;font-size:10.5px;padding:1px 9px" data-dgl-tee="${esc(tk)}">🏁 ${esc(tk)}</button>`).join("")}</div>` : ""}
+      </div>` : ""}
+      <div class="m-card" style="padding:10px 12px;gap:8px;border-left:4px solid #10b981">
+        <div class="m-card-title"><span>🥏 Throw details</span><button type="button" class="m-chip ${recentFirst ? "active" : ""}" style="min-height:26px;font-size:10.5px;padding:1px 8px" id="dgl-toggle-recent">${recentFirst ? "🕒 Recent First" : "Bag Order"}</button></div>
+        <div class="m-muted" style="font-size:11px">Shot type for the next throw</div>
+        <div class="dg-chip-scroll">
+          ${["Tee Shot", "Fairway", "Approach", "Circle 1", "Circle 2", "Putt"].map((ly) => `<button type="button" class="m-chip ${activeLie === ly ? "active" : ""}" style="min-height:34px;font-size:11.5px;padding:2px 10px" data-dgl-lie="${esc(ly)}">${esc(ly)}</button>`).join("")}
+        </div>
+        ${(isDgOptOn("dg_flight_helper_enabled") && window.LifeLedgerFlightHelper && lastDisc) ? (() => {
+          const selD = allBagDiscs.find((x) => x.name === lastDisc) || bagDiscs.find((x) => x.name === lastDisc);
+          return selD ? window.LifeLedgerFlightHelper.renderHtml(selD, readPref("dg_throw_style", "rhbh"), false) : "";
+        })() : ""}
+        ${holed ? `<div class="m-muted" style="font-size:11.5px">Hole ${hNum} is complete, so throws are locked. Use <strong>Undo basket</strong> on the Play tab to add more.</div>` : ((optWater || optAddStroke || optMulligan || optProv || optTree || optPractice) ? `<div class="dg-action-grid">
+          ${optPractice ? `<button type="button" class="m-btn sm" id="dgl-prac-toggle">🥏 Multi-Disc Practice: ${pracActive ? "ON (0 str)" : "OFF"}</button>` : ""}
+          ${optPractice && !pracActive ? `<button type="button" class="m-btn sm" id="dgl-shot-prac">+ Extra Practice Throw</button>` : ""}
+          ${optTree ? `<button type="button" class="m-btn sm" id="dgl-shot-tree">🌳 Stuck in Tree (0 str)</button>` : ""}
+          ${optWater ? `<button type="button" class="m-btn danger sm" id="dgl-shot-water">🌊 Water +1</button>` : ""}
+          ${optAddStroke ? `<button type="button" class="m-btn danger sm" id="dgl-shot-pen">➕ +1 Stroke</button>` : ""}
+          ${optMulligan ? `<button type="button" class="m-btn sm" id="dgl-shot-mull">🔁 Mulligan</button>` : ""}
+          ${optProv ? `<button type="button" class="m-btn sm" id="dgl-shot-prov">❓ Provisional</button>` : ""}
+        </div>` : `<div class="m-muted" style="font-size:11.5px">Extra rules (water, mulligan, provisional, practice) are off. Turn them on in Settings → Disc Golf.</div>`)}
+      </div>
+      ${shotLogCard()}
+      ${rd.is_scramble ? scrambleCardHtml() : ""}
+      <div class="m-card" style="padding:10px 12px;gap:6px">
+        <div class="m-muted" style="font-size:11.5px">Want the old full screen instead?</div>
+        <button type="button" class="m-btn sm" id="dgl-ess-off">Turn Essentials view off</button>
+      </div>`;
     const body = _dgViewMode === "gps" ? `
       <div class="m-card" style="padding:10px;gap:8px">
         <div class="dg-hole-nav">
@@ -16829,7 +17006,7 @@
           }).join("")}
         </div>` : "";
       })() : ""}
-    ` : _dgViewMode === "shots" ? `
+    ` : essentials ? (_dgViewMode === "more" ? moreBody : essBody) : _dgViewMode === "shots" ? `
       <div class="m-card" style="padding:10px 12px;gap:8px">
         <div class="dg-hole-nav">
           <div style="text-align:center;min-width:0">
@@ -17041,7 +17218,7 @@
       const sc = me.scores[i];
       const pr = Number(rd.hole_pars[i] || 3);
       const stCls = sc === null || sc === undefined ? "" : (sc < pr ? "bird" : sc === pr ? "" : sc === pr + 1 ? "bog" : "dbl");
-      return `<button type="button" class="dg-hole-pill ${stCls} ${i === hIdx ? "cur" : ""}" data-dgl-jump="${i}">${(rd.hole_labels && rd.hole_labels[i]) || i + 1}</button>`;
+      return `<button type="button" class="dg-hole-pill ${stCls} ${i === hIdx ? "cur" : ""} ${missingMates[i] && i !== hIdx ? "warn" : ""}" data-dgl-jump="${i}"${missingMates[i] && i !== hIdx ? ` title="${esc(missingMates[i].join(", "))}: no score"` : ""}>${(rd.hole_labels && rd.hole_labels[i]) || i + 1}</button>`;
     }).join("")}</div>`;
     const sumLine = `<div class="dg-live-sum"><strong>Hole ${esc((rd.hole_labels && rd.hole_labels[hIdx]) || hNum)}</strong><button type="button" class="m-pill ${hParOverridden ? "amber" : "neutral"} dg-sum-par" data-dgl-editpar="${hIdx}" aria-label="Change par for this hole">Par ${hPar}${hParOverridden ? "*" : ""} ✎</button><span class="sep">•</span><span style="color:${meSt.rel < 0 ? "#4ade80" : meSt.rel > 0 ? "#fbbf24" : "inherit"}">${meSt.played ? fmtR(meSt.rel) : "E"}</span><span class="sep">•</span><span>Thru ${meSt.played}/${rd.holes_count}</span></div>`;
     const isLastHole = hIdx >= rd.holes_count - 1;
@@ -17063,10 +17240,13 @@
             <span class="m-muted" style="font-size:11px">Scores will not be saved.</span>
           </div>
           <div class="dg-live-seg" role="tablist" aria-label="Live round view">
-            <button type="button" class="dg-live-seg-btn ${_dgViewMode === "play" ? "active" : ""}" data-dgl-vmode="play">Score</button>
+            ${essentials ? `<button type="button" class="dg-live-seg-btn ${_dgViewMode === "play" ? "active" : ""}" data-dgl-vmode="play">Play</button>
+            <button type="button" class="dg-live-seg-btn ${_dgViewMode === "gps" ? "active" : ""}" data-dgl-vmode="gps">🗺 Map</button>
+            <button type="button" class="dg-live-seg-btn ${_dgViewMode === "scorecard" ? "active" : ""}" data-dgl-vmode="scorecard">Card</button>
+            <button type="button" class="dg-live-seg-btn ${_dgViewMode === "more" ? "active" : ""}" data-dgl-vmode="more">More</button>` : `<button type="button" class="dg-live-seg-btn ${_dgViewMode === "play" ? "active" : ""}" data-dgl-vmode="play">Score</button>
             <button type="button" class="dg-live-seg-btn ${_dgViewMode === "shots" ? "active" : ""}" data-dgl-vmode="shots">🎯 Shots${countedShots.length ? ` (${countedShots.length})` : ""}</button>
             <button type="button" class="dg-live-seg-btn ${_dgViewMode === "gps" ? "active" : ""}" data-dgl-vmode="gps">🗺 GPS</button>
-            <button type="button" class="dg-live-seg-btn ${_dgViewMode === "scorecard" ? "active" : ""}" data-dgl-vmode="scorecard">Card</button>
+            <button type="button" class="dg-live-seg-btn ${_dgViewMode === "scorecard" ? "active" : ""}" data-dgl-vmode="scorecard">Card</button>`}
           </div>
           ${rd.collab_room_id ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;margin-top:4px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border)">
             <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;min-width:0;overflow:hidden"><strong style="font-size:10px;white-space:nowrap">🤝 #${esc(rd.collab_room_code || "")}</strong><span id="dgl-collab-strip-scores" style="display:flex;gap:4px;flex-wrap:wrap">${_renderDgCollabStripInner(rd)}</span></div>
@@ -17075,6 +17255,7 @@
         </div>
         ${sumLine}
         ${holeStrip}
+        ${mateNudge}
         ${body}
         <div class="dg-live-footer">
           <button type="button" class="m-btn" id="dgl-prev" aria-label="Previous hole" ${hIdx === 0 ? "disabled" : ""}>‹</button>
@@ -17560,7 +17741,7 @@
       placePin(pos, hIdx, pe.active);
     };
     // After In Basket: if the basket is clearly not where the pin is marked, ask whether it is a different / moved pin.
-    const openBasketPinSheet = (a, pos, hIdx) => {
+    const openBasketPinSheet = (a, pos, hIdx, afterPin) => {
       const hn = hIdx + 1;
       const pe = _dgGetHolePinEntry(rd, hIdx);
       const letters = ["A", "B", "C", "D", "E", "F", "G", "H"];
@@ -17584,7 +17765,7 @@
           <div class="m-muted" style="font-size:11px;margin-top:8px">Pin changes stay in this round. At the end you choose whether they go on the course${_mShareCoursePinsOn() ? " (and then sync to everyone)" : ""}. You can turn this question off in Disc Golf settings.</div>`;
       }
       openSheet(html);
-      const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = () => { closeSheet(); fn(); }; };
+      const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = () => { closeSheet(); fn(); if (typeof afterPin === "function") setTimeout(afterPin, 300); }; };
       a.near.forEach((n) => on(`dgl-bk-use-${n.letter}`, () => {
         pe.active = n.letter;
         _dgSyncHoleFromActivePin(rd, hIdx);
@@ -17815,6 +17996,8 @@
     const recordShot = (opts = {}) => {
       const hNum = rd.hole_idx + 1;
       rd.shot_log = rd.shot_log || [];
+      // Made in Basket ends the hole: no more throws can be added to it until the basket shot is undone.
+      if (_dgHoleHoled(rd, hNum)) { toast(`Hole ${hNum} is complete. Undo the basket shot first if you need to add a throw.`, true); return false; }
       const me = rd.players.find((p) => p.is_me) || rd.players[0];
       const prior = rd.shot_log.filter((s) => Number(s.hole) === hNum);
       const prevGps = prior.slice().reverse().find((s) => !s.is_tree_reshoot && !s.is_mulligan && s.lat != null && s.lng != null);
@@ -17857,7 +18040,9 @@
       }
       vib(); saveDgLiveRound(rd);
       toast(isFar ? `Shot #${countedPrior + 1} logged. You're ${_dgFmtFar(rd, farInfo.feet)} from this hole, so no distance was saved.` : (opts.toastMsg || `Shot #${countedPrior + 1} logged${distFt ? ` (${distFt} ft)` : ""}!`));
+      if (typeof opts.afterLog === "function") opts.afterLog();
       render();
+      return true;
     };
     const logShotBtn = document.getElementById("dgl-log-shot");
     if (logShotBtn) logShotBtn.onclick = () => {
@@ -17905,18 +18090,88 @@
         render();
       };
     });
+    // Round complete: offered after Made in Basket on the last hole (nothing is saved until you tap Finish).
+    const openRoundCompleteSheet = () => {
+      const me0 = rd.players.find((p) => p.is_me) || rd.players[0];
+      const st0 = statsForLive(me0);
+      const gaps = Object.values(_dgMissingCardmates(rd)).flat();
+      openSheet(`<h3>🏁 Round complete</h3>
+        <div class="m-muted" style="font-size:12.5px;margin-bottom:8px">${esc(rd.course_name)} • ${st0.played} of ${rd.holes_count} holes • <strong>${st0.total}</strong> (${st0.rel === 0 ? "E" : st0.rel > 0 ? `+${st0.rel}` : st0.rel})</div>
+        ${gaps.length ? `<div class="m-banner warn" style="font-size:12px">Some cardmates still have holes without a score. Review the card first, or finish and it saves as a partial round.</div>` : ""}
+        <div class="m-btn-row" style="margin-top:10px"><button type="button" class="m-btn" id="dgl-rc-review">Review scorecard</button><button type="button" class="m-btn primary" id="dgl-rc-finish">✓ Finish &amp; save</button></div>`);
+      const rv = document.getElementById("dgl-rc-review"); if (rv) rv.onclick = () => { closeSheet(); _dgViewMode = "scorecard"; render(); };
+      const fn = document.getElementById("dgl-rc-finish"); if (fn) fn.onclick = () => { closeSheet(); const fb = document.getElementById("dgl-finish"); if (fb) fb.click(); };
+    };
+    const statsForLive = (p) => {
+      let played = 0, total = 0, parThru = 0;
+      for (let i = 0; i < rd.holes_count; i++) { const sc = p.scores[i]; if (sc !== null && sc !== undefined) { played += 1; total += sc; parThru += Number(rd.hole_pars[i] || 3); } }
+      return { played, total, rel: total - parThru };
+    };
     const holeOutBtn = document.getElementById("dgl-hole-out");
     if (holeOutBtn) holeOutBtn.onclick = () => {
       const hIdx = rd.hole_idx, pos = _dgLastPos;
-      recordShot({ lie: "In Basket ✓", toastMsg: `⛳ Holed out Hole ${hIdx + 1}!` }); // the stroke always counts first
+      const last = hIdx >= rd.holes_count - 1;
+      // The stroke always counts first, then the hole is closed and the round moves on to the next hole (or the round summary).
+      const ok = recordShot({
+        lie: DG_BASKET_LIE,
+        toastMsg: last ? `⛳ Holed out Hole ${hIdx + 1}! That's the round.` : `⛳ Holed out Hole ${hIdx + 1}. On to Hole ${hIdx + 2}`,
+        afterLog: () => { if (!last) { rd.hole_idx = hIdx + 1; _dgThrowStart = null; saveDgLiveRound(rd); window.scrollTo(0, 0); } },
+      });
+      if (ok === false) return;
       let a = null;
       try { a = _dgBasketAssess(rd, hIdx, pos); } catch (err) { console.warn("Basket pin check skipped:", err); }
-      if (a) openBasketPinSheet(a, pos, hIdx);
+      if (a) openBasketPinSheet(a, pos, hIdx, last ? openRoundCompleteSheet : null);
+      else if (last) setTimeout(openRoundCompleteSheet, 250);
+    };
+    // Undo for a holed hole: remove the basket shot (reopens the hole) or just the last throw.
+    const deleteHoleShot = (hNumX, idxInHole) => {
+      let seen = -1;
+      rd.shot_log = (rd.shot_log || []).filter((s2) => {
+        if (Number(s2.hole) !== hNumX) return true;
+        seen += 1;
+        return seen !== idxInHole;
+      });
+      const remCounted = (rd.shot_log || []).filter((s2) => Number(s2.hole) === hNumX && !s2.is_mulligan);
+      const meX = rd.players.find((p) => p.is_me) || rd.players[0];
+      meX.scores[hNumX - 1] = remCounted.length ? Math.max(1, remCounted.reduce((acc, s2) => acc + 1 + Number(s2.penalty || 0), 0)) : null;
+      saveDgLiveRound(rd);
+    };
+    const undoBasketBtn = document.getElementById("dgl-undo-basket");
+    if (undoBasketBtn) undoBasketBtn.onclick = () => {
+      const hNumX = rd.hole_idx + 1;
+      let idxInHole = -1, seen = -1;
+      (rd.shot_log || []).forEach((s2) => { if (Number(s2.hole) !== hNumX) return; seen += 1; if (!s2.is_mulligan && s2.lie === DG_BASKET_LIE) idxInHole = seen; });
+      if (idxInHole < 0) return;
+      deleteHoleShot(hNumX, idxInHole);
+      toast(`Hole ${hNumX} reopened. You can keep adding throws.`);
+      render();
+    };
+    const undoLastBtn = document.getElementById("dgl-undo-last");
+    if (undoLastBtn) undoLastBtn.onclick = () => {
+      const hNumX = rd.hole_idx + 1;
+      let lastIdx = -1, seen = -1;
+      (rd.shot_log || []).forEach((s2) => { if (Number(s2.hole) !== hNumX) return; seen += 1; if (!s2.is_mulligan) lastIdx = seen; });
+      if (lastIdx < 0) return;
+      deleteHoleShot(hNumX, lastIdx);
+      vib(); toast("Last throw removed.");
+      render();
+    };
+    const essNextBtn = document.getElementById("dgl-ess-next");
+    if (essNextBtn) essNextBtn.onclick = () => { const nb = document.getElementById("dgl-next"); if (nb && !nb.disabled) nb.click(); };
+    const essDoneBtn = document.getElementById("dgl-ess-done");
+    if (essDoneBtn) essDoneBtn.onclick = openRoundCompleteSheet;
+    const essOffBtn = document.getElementById("dgl-ess-off");
+    if (essOffBtn) essOffBtn.onclick = () => {
+      if (setMobileSetting("dg_live_essentials", "false")) markDirty();
+      _dgViewMode = "play";
+      toast("Essentials view off. Turn it back on in Settings → Disc Golf.");
+      render();
     };
     const watBtn = document.getElementById("dgl-shot-water");
     if (watBtn) watBtn.onclick = () => recordShot({ lie: "Water Hazard", tag: "Water +1", penalty: 1, toastMsg: "🌊 Water hazard (+1 penalty)" });
     const penBtn = document.getElementById("dgl-shot-pen");
     if (penBtn) penBtn.onclick = () => {
+      if (_dgHoleHoled(rd, rd.hole_idx + 1)) { toast(`Hole ${rd.hole_idx + 1} is complete. Undo the basket shot first.`, true); return; }
       const me = rd.players.find((p) => p.is_me) || rd.players[0];
       const cur = me.scores[rd.hole_idx];
       me.scores[rd.hole_idx] = (cur == null ? Number(rd.hole_pars[rd.hole_idx] || 3) : cur) + 1;
@@ -17931,24 +18186,7 @@
     const provBtn = document.getElementById("dgl-shot-prov");
     if (provBtn) provBtn.onclick = () => recordShot({ lie: "Provisional", tag: "Provisional", is_mulligan: true, toastMsg: "❓ Provisional throw logged" });
     document.querySelectorAll("[data-dgl-delshot]").forEach((b) => {
-      b.onclick = () => {
-        const hNum = rd.hole_idx + 1;
-        const idxInHole = Number(b.dataset.dglDelshot);
-        let seen = -1;
-        rd.shot_log = (rd.shot_log || []).filter((s) => {
-          if (Number(s.hole) !== hNum) return true;
-          seen += 1;
-          return seen !== idxInHole;
-        });
-        const remCounted = (rd.shot_log || []).filter((s) => Number(s.hole) === hNum && !s.is_mulligan);
-        const me = rd.players.find((p) => p.is_me) || rd.players[0];
-        if (remCounted.length) {
-          me.scores[rd.hole_idx] = Math.max(1, remCounted.reduce((acc, s) => acc + 1 + Number(s.penalty || 0), 0));
-        } else {
-          me.scores[rd.hole_idx] = null;
-        }
-        saveDgLiveRound(rd); render();
-      };
+      b.onclick = () => { deleteHoleShot(rd.hole_idx + 1, Number(b.dataset.dglDelshot)); render(); };
     });
     const rulesBtn = document.getElementById("dgl-rules-btn");
     if (rulesBtn) rulesBtn.onclick = () => {
@@ -17956,6 +18194,7 @@
         <h3>⚙ Disc Golf Rules &amp; GPS</h3>
         <div class="m-muted" style="font-size:12px">Optional actions are <strong>OFF by default</strong>. Toggle what your group uses:</div>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+          <label class="m-toggle-row"><input type="checkbox" id="dgr-ess" ${_dgEssentialsOn() ? "checked" : ""} /><span>🎯 Essentials view (score, distance, shot tracker)</span></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-gps" ${isDgGpsActive() ? "checked" : ""} /><span>📍 Live GPS Pin &amp; Shot Distance</span></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-shots" ${isDgOptOn("dg_opt_shot_tracking") ? "checked" : ""} /><span>🎯 Default New Rounds to Shot-by-Shot</span></label>
           <label class="m-toggle-row"><input type="checkbox" id="dgr-fhelp" ${isDgOptOn("dg_flight_helper_enabled") ? "checked" : ""} /><span>🧭 Flight Path &amp; Range Helper</span></label>
@@ -17974,6 +18213,8 @@
           savePref(k, on ? "1" : "0");
           setMobileSetting(k, on ? "true" : "false");
         };
+        const essEl = document.getElementById("dgr-ess");
+        if (essEl) { setRule("dg_live_essentials", essEl.checked); if (!essEl.checked && _dgViewMode === "more") _dgViewMode = "play"; }
         setRule("dg_gps_enabled", document.getElementById("dgr-gps").checked);
         setRule("dg_opt_shot_tracking", document.getElementById("dgr-shots").checked);
         const fhEl = document.getElementById("dgr-fhelp");
@@ -18311,45 +18552,13 @@
           try { await api("/sync/v1/community/rounds/tag", { method: "POST", body: JSON.stringify(payload) }); return { ok: true }; }
           catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
         },
-        guess: isDgOptOn("social_auto_guess_names"),
-        onFuzzy: (i) => undoToast(`🥏 Linking "${i.name}" to @${i.member.username} (${i.how}) and sharing this round…`),
       };
       const full = { ...r, scores };
       const res = await Comm.autoShareRound(full, deps);
       const msg = Comm.autoShareSummary(res);
       if (msg) toast("🥏 " + msg);
-      if (res.ambiguous && res.ambiguous.length) askMobileWhoIsThis(full, res.ambiguous, { ...deps, onFuzzy: null });
       if (typeof scheduleMobileAutoPublishSocial === "function") scheduleMobileAutoPublishSocial(false);
     } catch (_) {}
-  }
-
-  // "Who is this?": a typed player name fits two Social members, so ask once and remember the answer.
-  function askMobileWhoIsThis(rd, ambiguous, deps) {
-    const Comm = window.LifeLedgerCommunity;
-    const list = (ambiguous || []).filter((a) => a && a.candidates && a.candidates.length);
-    if (!Comm || !list.length) return;
-    const a = list[0];
-    openSheet(`
-      <h3>Who is this player?</h3>
-      <div class="m-muted" style="font-size:12.5px;line-height:1.45;margin-bottom:10px">You typed <strong>${esc(a.name)}</strong> on this round, and more than one person on Social fits. Pick the right one and the round goes straight to them. We'll remember it next time.</div>
-      <div style="display:flex;flex-direction:column;gap:8px">
-        ${a.candidates.map((m) => `<button type="button" class="m-btn" data-who-pick="${Number(m.user_id)}" style="text-align:left">${esc(m.avatar_emoji || "👤")} ${esc(m.display_name || m.username)} <span class="m-muted">@${esc(m.username)}</span></button>`).join("")}
-        <button type="button" class="m-btn" data-who-pick="0">Not on Social (keep it only on my account)</button>
-      </div>
-    `, { skipAutoMode: true });
-    document.querySelectorAll("[data-who-pick]").forEach((b) => {
-      b.onclick = async () => {
-        const uid = Number(b.dataset.whoPick);
-        closeSheet();
-        if (uid) {
-          const m = a.candidates.find((x) => Number(x.user_id) === uid);
-          const r = await Comm.shareRoundToMember(rd, a.name, m, deps);
-          toast(r.ok ? `🥏 Shared with @${m.username} and linked "${a.name}" to them` : "Couldn't send that round right now.", !r.ok);
-          if (typeof scheduleMobileAutoPublishSocial === "function") scheduleMobileAutoPublishSocial(false);
-        }
-        if (list.length > 1) setTimeout(() => askMobileWhoIsThis(rd, list.slice(1), deps), 250);
-      };
-    });
   }
 
   // Quietly pull in rounds friends tagged me on (server-approved always; pending when auto-add is on).
@@ -18494,45 +18703,6 @@
     return added;
   }
 
-  async function _runMobileAutoLinkSocial(quiet = true) {
-    if (getMobileSetting("dg_auto_link_social", "true") === "false" || readPref("dg_auto_link_social", "1") === "0") return null;
-    const Comm = window.LifeLedgerCommunity;
-    const comm = state.mCommunity;
-    if (!Comm || !comm || !comm.enabled || typeof Comm.autoLinkPlayers !== "function" || state._mAutoLinkRunning) return null;
-    state._mAutoLinkRunning = true;
-    try {
-      const names = [];
-      getSavedPeople("disc_golf").forEach((p) => { if (p && p.name && !p.is_me) names.push(p.name); });
-      tbl("disc_golf_scores").forEach((sc) => { if (sc && sc.player_name) names.push(sc.player_name); });
-      const myAliases = [];
-      getSavedPeople("disc_golf").forEach((p) => { if (p && p.is_me && p.name) myAliases.push(p.name); });
-      if (comm.my_profile) {
-        if (comm.my_profile.display_name) myAliases.push(comm.my_profile.display_name);
-        if (comm.my_profile.username) myAliases.push(comm.my_profile.username);
-      }
-      const res = await Comm.autoLinkPlayers({
-        playerNames: names,
-        members: comm.members || [],
-        dummyPlayers: comm.dummyPlayers || [],
-        myAliases,
-        me: mobileMeContext(),
-        myUserId: Number((comm.my_profile && comm.my_profile.user_id) || (state.auth && state.auth.user_id) || 0),
-        rounds: tbl("disc_golf_rounds"),
-        scores: tbl("disc_golf_scores"),
-        allowCreateDummies: true,
-        syncEnsureFn: async (players) => {
-          const r = await api("/sync/v1/community/dummy-players/ensure", { method: "POST", body: JSON.stringify({ players }) });
-          return r && Array.isArray(r.results) ? r.results : [];
-        },
-      });
-      if (res && (res.created > 0 || res.matchedLocal > 0 || res.upgraded > 0)) {
-        if (!quiet) toast(`Auto-linked players: ${res.matchedLocal} matched, ${res.created} placeholder(s) created!`);
-        safeBgRender();
-      }
-      return res;
-    } catch { return null; } finally { state._mAutoLinkRunning = false; }
-  }
-
   function renderDiscGolfTab(sub) {
     const dgCfg = getPresetCfg("disc_golf");
     const adv = isPresetAdv("disc_golf");
@@ -18591,10 +18761,6 @@
         if (en && window.LifeLedgerCommunity && typeof window.LifeLedgerCommunity.upgradeClaimedDummyLinks === "function") {
           window.LifeLedgerCommunity.upgradeClaimedDummyLinks(dummyPlayers, members);
         }
-        if (en && !state._mAutoLinkDone && getMobileSetting("dg_auto_link_social", "true") !== "false" && readPref("dg_auto_link_social", "1") !== "0") {
-          state._mAutoLinkDone = true;
-          setTimeout(() => _runMobileAutoLinkSocial(true), 220);
-        }
         if (en && state.mCommunity.my_profile && state.mCommunity.my_profile.is_public && state.mCommunity.my_profile.share_auto_publish !== false) {
           const hasLocalDgOrRun = tbl("disc_golf_rounds").length > 0 || tbl("runs").length > 0;
           const srvSum = (state.mCommunity.my_profile && state.mCommunity.my_profile.summary) || {};
@@ -18648,14 +18814,18 @@
     };
 
     const dgTab = (id, label, extra) => !isTabDisabled(id) && { label, attrs: `data-m-tab="${id}"`, active: sub === id, ...(extra || {}) };
+    // Stats and Analytics are one tab with a two-part switch (each keeps its own view; nothing is recalculated).
+    const statsView = sub === "dg_pbs" ? (state.dgStatsSeg === "analytics" ? "analytics" : "pbs") : "";
+    const statsSegBar = sub === "dg_pbs" ? LLMSubtabs.html([
+      { label: "Personal Bests & Stats", attrs: 'data-m-dgstats-seg="pbs"', active: statsView === "pbs" },
+      { label: "Analytics", attrs: 'data-m-dgstats-seg="analytics"', active: statsView === "analytics" },
+    ], { label: "Stats sections", inset: true }) : "";
     const headerStrip = `${LLMSubtabs.html([
       dgTab("dg_rounds", "Rounds"),
       dgTab("dg_courses", "Courses"),
       dgTab("dg_people", "People", pendingTags.length ? { badge: pendingTags.length, warn: true } : null),
-      dgTab("dg_analytics", "Analytics"),
       dgTab("dg_bag", "Bag", { badge: discs.length }),
       dgTab("dg_pbs", "Stats"),
-      dgTab("dg_settings", "Settings"),
     ], { label: "Disc Golf views", sticky: true })}
       <div class="dg-hub-nav">
         <div class="dg-hub-actions">
@@ -18790,16 +18960,13 @@
         return Boolean(m.share_disc_golf || m.share_running || (m.summary && m.summary.disc_golf));
       });
       const extraPeopleMob = people; // everyone from your rounds; linked friends get an @badge + Social profile button
-      const socOnMob = socialFeatureOn();
       const myProfMob = (commMob && commMob.my_profile) || {};
       return `${headerStrip}
         ${renderPendingTagsCard()}
         <div class="m-card">
           <div class="m-card-title"><span>👥 People</span></div>
-          <div class="m-muted" style="font-size:11.5px;line-height:1.45">Everyone you&apos;ve played with, and how you stack up. A name that matches someone on Social (spelling doesn&apos;t have to be perfect) links automatically, and their profile is one tap away.</div>
+          <div class="m-muted" style="font-size:11.5px;line-height:1.45">Everyone you&apos;ve played with, and how you stack up. A typed name stays an offline player on this phone. To send a round to a friend, pick them with <strong>Social friend</strong> when you log or start a round.</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
-            <button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px" id="btn-m-bulk-link-ppl">🔗 Link names</button>
-            ${socOnMob ? `<button type="button" class="m-btn sm" style="min-height:28px;padding:2px 9px" id="btn-m-soc-feed">🌐 Open Social</button>` : ""}
             <button type="button" class="m-btn primary sm" style="min-height:28px;padding:2px 10px" id="btn-dg-people-new">+ Add person</button>
           </div>
         </div>
@@ -18824,14 +18991,9 @@
                   ${dup && !isOtherSocM ? `<span class="m-pill amber" style="font-size:9px">Match: ${esc(dup.name)}?</span>` : ""}
                 </strong>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
-                  ${isOtherSocM && socOnMob ? `
-                    <button type="button" class="m-btn primary sm" style="min-height:26px;padding:2px 9px;font-size:11px" data-m-soc-profile="${lk.user_id}">🌐 Social profile</button>
-                  ` : ""}
                   ${`
                     ${dup ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-merge-from="${esc(p.name)}" data-m-dg-merge-into="${esc(dup.name)}">⇄ Merge → ${esc(dup.name)}</button>` : ""}
                     ${p.fromHistory ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-save-person="${esc(p.name)}">+ Save</button>` : ""}
-                    ${!p.is_me ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-blink="${esc(p.name)}">${lk ? `Aliases` : `🔗 Link`}</button>` : ""}
-                    ${lk && !p.is_me && !isOtherSocM && socOnMob ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-profile="${lk.user_id}">👤 Profile</button>` : ""}${lk && !p.is_me && socOnMob ? `<button type="button" class="m-btn sm" style="min-height:26px;padding:2px 8px;font-size:11px" data-m-soc-cmp="${lk.user_id}">⚖ Compare</button>` : ""}
                     ${!p.fromHistory && p.id != null ? `<button type="button" class="m-btn danger sm" style="min-height:26px;padding:2px 7px;font-size:11px" data-m-dg-del-person="${p.id}" aria-label="Delete ${esc(p.name)}">✕</button>` : ""}
                   `}
                 </div>
@@ -18851,7 +19013,7 @@
         </div>` : ""}`;
     }
 
-    if (sub === "dg_analytics") {
+    if (sub === "dg_pbs" && statsView === "analytics") {
       const countedAll = rounds.filter((r) => !Number(r.exclude_from_stats || 0));
       const scrRounds = countedAll.filter((r) => _dgIsRoundScramble(r, scoresFor(r.id)));
       const soloAllAn = countedAll.filter((r) => !_dgIsRoundScramble(r, scoresFor(r.id)));
@@ -18909,7 +19071,7 @@
       const discList = Object.values(byDisc).sort((a, b) => b.maxFt - a.maxFt || b.throws - a.throws);
       const maxDFt = Math.max(1, ...discList.map((d) => d.maxFt));
       const lieList = Object.entries(byLie).sort((a, b) => b[1] - a[1]);
-      return `${headerStrip}
+      return `${headerStrip}${statsSegBar}
         <div class="m-card m-card-hero">
           <div class="m-card-title"><span>📊 Disc Golf Analytics</span><span class="m-pill neutral">${counted.length}${solo18An.length ? " 18H" : " counted"}${non18An.length ? ` • ${non18An.length} non-18H sep` : ""}</span></div>
           <div class="m-kpi-grid-3">
@@ -18995,55 +19157,6 @@
         })() : ""}`;
     }
 
-    if (sub === "dg_settings") {
-      const mRow = (prefKey, lbl, desc, on) => `<label class="m-toggle-row" style="padding:8px 0;align-items:flex-start;gap:10px">
-        <input type="checkbox" class="m-row-check" data-mdg-set-pref="${prefKey}" ${on ? "checked" : ""} />
-        <span><strong style="display:block;font-size:13px">${lbl}</strong><span class="m-muted" style="font-size:11.5px">${desc}</span></span>
-      </label>`;
-      return `${headerStrip}
-        <div class="m-card">
-          <div class="m-card-title"><span>⚙ Disc Golf Settings &amp; Rules</span></div>
-          <div class="m-muted" style="font-size:11.5px">Optional scoring rules remain OFF by default. Tap a group to open it.</div>
-        </div>
-        <div class="m-card" data-fold="dgset-gps" data-fold-open>
-          <div class="m-card-title"><span>📍 GPS &amp; Courses</span></div>
-          ${mRow("dg_gps_enabled", "📍 Live GPS Pin, Tee & Shot Distance", "ON by default in solo and collab room live rounds. Shows live GPS card, Mark Tee/Pin, and distance measurements.", isDgGpsActive())}
-          <div style="padding:0 0 8px 34px">
-            <button type="button" class="m-btn sm" id="btn-mdg-imp-pins">⇪ Import Pin / Tee GPS CSV</button>
-          </div>
-          ${mRow("dg_auto_import_courses", "🗺 Auto-Import & Match Courses (SD / WY)", "ON by default. Seeds Rapid City, Sioux Falls & Casper courses and auto-matches UDisc imports by name.", getMobileSetting("dg_auto_import_courses", "true") !== "false" && readPref("dg_auto_import_courses", "1") !== "0")}
-        </div>
-        <div class="m-card" data-fold="dgset-live">
-          <div class="m-card-title"><span>🎯 Live Round &amp; Shots</span></div>
-          ${mRow("dg_opt_shot_tracking", "🎯 Default New Rounds to Shots Tab", "Starts live rounds directly on the Shots tab.", isDgOptOn("dg_opt_shot_tracking"))}
-          ${mRow("dg_recent_discs_first", "🕒 Recent Discs First", "Shows recently thrown discs first in the shot picker.", _dgIsRecentFirst())}
-          ${mRow("dg_flight_helper_enabled", "🧭 Flight Path &amp; Range Helper", "Shows Turn → Fade directions, mini flight arc &amp; est. distance range in My Bag and live rounds (respects Stability Override).", isDgOptOn("dg_flight_helper_enabled"))}
-          <div class="m-field" style="padding:4px 0 8px"><label style="font-size:12.5px">🤚 Throw Style (Flight Helper)</label><select class="m-select" id="mdg-throw-style-sel" style="min-height:38px">${[["rhbh", "RHBH (Right Backhand)"], ["lhbh", "LHBH (Left Backhand)"], ["rhfh", "RHFH (Right Forehand)"], ["lhfh", "LHFH (Left Forehand)"]].map(([v, l]) => `<option value="${v}" ${readPref("dg_throw_style", "rhbh") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-          ${mRow("dg_opt_practice_multi", "🎯 Practice / Multi-Disc Throws", "OFF by default. Record extra discs off the tee or lie (0 strokes) and tap Play or Pick Up.", isDgOptOn("dg_opt_practice_multi"))}
-          ${mRow("dg_basket_pin_check", "⛳ Ask if it's a different pin when I hole out", "ON by default. If you tap In Basket and your GPS spot is clearly not at the marked pin, it asks whether this is a new, moved or other pin. Stays quiet when GPS is poor.", _dgBasketCheckOn())}
-        </div>
-        <div class="m-card" data-fold="dgset-pen">
-          <div class="m-card-title"><span>⚠ Penalties &amp; Shortcuts</span></div>
-          ${mRow("dg_opt_water_hazard", "🌊 Water Hazard (+1 stroke)", "Shows Water +1 penalty shortcut.", isDgOptOn("dg_opt_water_hazard"))}
-          ${mRow("dg_opt_add_stroke", "➕ Add +1 Stroke Shortcut", "Shows quick +1 stroke button.", isDgOptOn("dg_opt_add_stroke"))}
-          ${mRow("dg_opt_mulligan", "🔁 Mulligan Logging", "Allow logging mulligans without penalty.", isDgOptOn("dg_opt_mulligan"))}
-          ${mRow("dg_opt_provisional", "❓ Provisional Throw Logging", "Track provisional throws separately.", isDgOptOn("dg_opt_provisional"))}
-        </div>
-        <div class="m-card" data-fold="dgset-soc">
-          <div class="m-card-title"><span>🔗 Social &amp; Matching</span></div>
-          ${mRow("dg_auto_link_social", "🔗 Auto-Link Names to Social Accounts", "ON by default. Auto-matches imported & existing names (incl. scramble partners) to real accounts, or creates unclaimed placeholders an admin can link later.", getMobileSetting("dg_auto_link_social", "true") !== "false" && readPref("dg_auto_link_social", "1") !== "0")}
-          ${mRow("social_auto_approve_matches", "⚡ Add rounds friends tag me on", "ON by default. Rounds you play with friends on your server are added to your Disc Golf rounds automatically. Turn off to approve each one yourself.", isDgOptOn("social_auto_approve_matches"))}
-          ${mRow("social_auto_send_rounds", "🥏 Send my rounds to the friends on them", "ON by default. When you save or finish a round with a Social friend you added as a player, it also goes to their rounds (scorecard and GPS shots). Players you just type in stay on this device.", isDgOptOn("social_auto_send_rounds"))}
-          ${mRow("social_auto_guess_names", "🔎 Also guess friends from typed names", "OFF by default. Normally only friends you add with “Social friend” (or have linked) receive a round. Turn on to also match typed names such as “Hunter” to a member automatically (it can guess wrong).", isDgOptOn("social_auto_guess_names"))}
-          ${mRow("social_accept_round_removals", "🗑 Remove rounds friends delete for everyone", "ON by default. If a friend deletes a round they shared with you and picks Everyone, your copy of it is removed too. Turn off to always keep your copies.", _mAcceptRemovalsOn())}
-          <div class="m-field" style="padding:4px 0 8px"><label style="font-size:12.5px">📍 Pins &amp; tees I mark during a round</label><select class="m-select" id="mdg-pins-keep-sel" style="min-height:44px">${[["ask", "Ask me at the end (recommended)"], ["always", "Always keep them on the course"], ["never", "Keep them in the round only"]].map(([v, l]) => `<option value="${v}" ${_dgPinsMode() === v ? "selected" : ""}>${l}</option>`).join("")}</select><div class="m-muted" style="font-size:11px;margin-top:4px">While you play, pins and tees you mark stay in your own round, so another player's round on the same course never changes. At the end you choose whether they also go on the course (and sync to everyone). In a shared round the room leader moves pins; anyone can add one. Discarding a round saves nothing.</div></div>
-          ${mRow("share_course_pins", "📍 Share my course pins & tees with the group", "ON by default. Pins and tees you map (or move) on any course go to your server so everyone has the latest. New courses you add are shared too. Turn off to keep your course maps to yourself; nothing is deleted.", _mShareCoursePinsOn())}
-        </div>
-        <div class="m-card" data-fold="dgset-fix">
-          <div class="m-card-title"><span>🔧 Maintenance</span></div>
-        </div>`;
-    }
-
     if (sub === "dg_bag") {
       const inBag = discs.filter((d) => (d.status || "in_bag") === "in_bag" && !DISC_CAT_GEAR.includes(normalizeDiscCat(d.category_override)));
       const stab = { Overstable: 0, Neutral: 0, Understable: 0 };
@@ -19104,7 +19217,7 @@
         </div>`;
     }
 
-    if (sub === "dg_pbs") {
+    if (sub === "dg_pbs" && statsView === "pbs") {
       const soloAll = rounds.filter((r) => !Number(r.exclude_from_stats || 0) && !_dgIsRoundScramble(r, scoresFor(r.id)));
       const effHcPbs = (r) => {
         const decl = Number(r.holes_count || r.holes || 18);
@@ -19186,7 +19299,7 @@
       });
       const cRows = Object.values(cMap).sort((a, b) => b.rounds - a.rounds);
 
-      return `${headerStrip}
+      return `${headerStrip}${statsSegBar}
         <div class="m-card m-card-hero">
           <div class="m-card-title"><span>🏆 Disc Golf Stats &amp; PBs</span></div>
           <div class="m-kpi-row">
@@ -19243,41 +19356,12 @@
       }
       return false;
     };
-    const cf = (state.dgCourseFilter || "").trim().toLowerCase();
-    const rf = state.dgRoundFmtFilter || "all";
-    const hf = state.dgHoleFilter || "all";
-    const scrTotal = rounds.filter((r) => _dgIsRoundScramble(r, scoresFor(r.id))).length;
-    const partTotal = rounds.filter((r) => _dgIsPart(r, scoresFor(r.id))).length;
-    const exclTotal = rounds.filter((r) => Number(r.exclude_from_stats || 0) === 1).length;
-    const h18Total = rounds.filter((r) => Number(r.holes_count || r.holes || 18) === 18).length;
-    const non18Total = rounds.length - h18Total;
-    const visibleRounds = rounds.filter((r) => {
-      if (cf && String(r.course_name || r.course || "").toLowerCase() !== cf) return false;
-      const scs = scoresFor(r.id);
-      const isS = _dgIsRoundScramble(r, scs);
-      if (rf === "scramble" && !isS) return false;
-      if (rf === "solo" && isS) return false;
-      if (rf === "partial" && !_dgIsPart(r, scs)) return false;
-      if (rf === "excluded" && Number(r.exclude_from_stats || 0) !== 1) return false;
-      const is18 = Number(r.holes_count || r.holes || 18) === 18;
-      if (hf === "18" && !is18) return false;
-      if (hf === "non18" && is18) return false;
-      return true;
-    });
-
-    const rfLabel = { solo: "Solo", scramble: "🤝 Scramble", partial: "⚠ Partial", excluded: "🚫 Excluded" };
-    const nFilt = (rf !== "all" ? 1 : 0) + (hf !== "all" ? 1 : 0) + (cf ? 1 : 0);
-    const hasAnyRoundFilter = scrTotal > 0 || partTotal > 0 || exclTotal > 0 || non18Total > 0 || courses.length > 1;
-    _dgRoundFilterSheetHtml = `<h3>⚙ Filter Rounds</h3>
-      ${(scrTotal > 0 || partTotal > 0 || exclTotal > 0) ? `<div class="dg-fgroup"><div class="dg-fgroup-lbl">Round Type</div><div class="dg-fchips"><button type="button" class="m-chip ${rf === "all" ? "active" : ""}" data-dg-rfilter="all">All (${rounds.length})</button>${scrTotal > 0 ? `<button type="button" class="m-chip ${rf === "solo" ? "active" : ""}" data-dg-rfilter="solo">Solo (${rounds.length - scrTotal})</button><button type="button" class="m-chip ${rf === "scramble" ? "active" : ""}" data-dg-rfilter="scramble">🤝 Scramble (${scrTotal})</button>` : ""}${partTotal > 0 ? `<button type="button" class="m-chip ${rf === "partial" ? "active" : ""}" data-dg-rfilter="partial">⚠ Partial (${partTotal})</button>` : ""}${exclTotal > 0 ? `<button type="button" class="m-chip ${rf === "excluded" ? "active" : ""}" data-dg-rfilter="excluded">🚫 Excluded (${exclTotal})</button>` : ""}</div></div>` : ""}
-      ${non18Total > 0 ? `<div class="dg-fgroup"><div class="dg-fgroup-lbl">Length</div><div class="dg-fchips"><button type="button" class="m-chip ${hf === "all" ? "active" : ""}" data-dg-hfilter="all">All Lengths</button><button type="button" class="m-chip ${hf === "18" ? "active" : ""}" data-dg-hfilter="18">18H (${h18Total})</button><button type="button" class="m-chip ${hf === "non18" ? "active" : ""}" data-dg-hfilter="non18">9H / Other (${non18Total})</button></div></div>` : ""}
-      ${courses.length > 1 ? `<div class="dg-fgroup"><div class="dg-fgroup-lbl">Course</div><div class="dg-fchips"><button type="button" class="m-chip ${!cf ? "active" : ""}" data-dg-cfilter="">All Courses</button>${courses.map((c) => `<button type="button" class="m-chip ${cf === c.name.toLowerCase() ? "active" : ""}" data-dg-cfilter="${esc(c.name)}">${esc(c.name)}</button>`).join("")}</div></div>` : ""}
-      <div class="m-btn-row" style="margin-top:10px"><button type="button" class="m-btn" id="dgf-clear">Clear All</button><button type="button" class="m-btn primary" id="dgf-done">Show ${visibleRounds.length} Round${visibleRounds.length === 1 ? "" : "s"}</button></div>`;
+    // Rounds are found with the search bar above the list; there is no filter row. Every round (scramble, partial, excluded) stays listed.
+    const visibleRounds = rounds;
     return `${headerStrip}
       ${renderPendingTagsCard()}
-      ${nFilt ? `<div class="dg-ftags">${rf !== "all" ? `<button type="button" class="dg-ftag" data-dg-rfilter="all">${esc(rfLabel[rf] || rf)} ×</button>` : ""}${hf !== "all" ? `<button type="button" class="dg-ftag" data-dg-hfilter="all">${hf === "18" ? "18H" : "9H / Other"} ×</button>` : ""}${cf ? `<button type="button" class="dg-ftag" data-dg-cfilter="">${esc((courses.find((c) => String(c.name).toLowerCase() === cf) || {}).name || cf)} ×</button>` : ""}<span class="m-muted" style="font-size:11.5px">${visibleRounds.length} of ${rounds.length}</span></div>` : ""}
       <div class="m-card">
-        <div class="m-card-title"><span>🥏 Rounds (${visibleRounds.length})</span><span style="display:flex;gap:6px">${hasAnyRoundFilter ? `<button type="button" class="m-btn sm${nFilt ? " primary" : ""}" id="btn-dg-rfilter" style="min-height:34px;padding:2px 11px;font-size:12px">⚙ Filter${nFilt ? ` (${nFilt})` : ""}</button>` : ""}<button type="button" class="m-btn sm" style="min-height:34px;padding:2px 11px;font-size:12px" data-open-imp="udisc">⇪ UDisc</button></span></div>
+        <div class="m-card-title"><span>🥏 Rounds (${visibleRounds.length})</span></div>
         ${visibleRounds.length ? visibleRounds.map((r, ri) => {
           const mKey = String(r.date || "").slice(0, 7);
           const prevKey = ri > 0 ? String(visibleRounds[ri - 1].date || "").slice(0, 7) : null;
@@ -20995,6 +21079,7 @@
       { id: "export_bak", attr: 'id="btn-more-export"', ico: "⬇", title: "Export Offline Backup", sub: "Save a JSON copy to Files or iCloud Drive", kws: "export backup json offline download save files icloud" },
       { id: "look_apps", attr: 'data-more-sub="regional" data-more-seg="look"', ico: "🎛", title: "Look per App", sub: "Layout and color for each feature", kws: "look per section app layout color accent wizard" },
       { id: "global_search", attr: 'data-more-sub="search"', ico: "🔍", title: "Global Search", sub: "Choose which apps and categories search covers, plus tabs", kws: "global search categories tabs what is searched include finished filter" },
+      { id: "disc_golf_set", attr: 'data-more-sub="disc_golf"', ico: "🥏", title: "Disc Golf", sub: "Live round Essentials view, GPS, rules, courses & sending rounds to friends", kws: "disc golf live round essentials gps shot tracker basket mulligan water hazard provisional flight throw style courses pins tees social friend send rounds" },
       { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people supplements hydration water bottle" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
       { id: "privacy", attr: 'data-more-sub="privacy"', ico: "🕵️", title: "Privacy Center (My Privacy Settings)", sub: "Own account visibility, mask, push pings, mail cache & telemetry", kws: "privacy private visibility public profile community social my privacy settings own account blur mask hide balances lockdown cycle discreet push locked screen unencrypted broadcast mail remote images tracking pixels local cache bug telemetry zero knowledge e2ee data controls" },
@@ -21055,6 +21140,60 @@
           ${advGs ? gsOpt("remember_tab", "Remember the last tab") + gsOpt("scope_prefix", "Allow prefixes like discs: or tx:") : ""}
         </div>`;
     }
+    if (sub === "disc_golf") {
+      const mRow = (prefKey, lbl, desc, on) => `<label class="m-toggle-row" style="padding:8px 0;align-items:flex-start;gap:10px">
+        <input type="checkbox" class="m-row-check" data-mdg-set-pref="${prefKey}" ${on ? "checked" : ""} />
+        <span><strong style="display:block;font-size:13px">${lbl}</strong><span class="m-muted" style="font-size:11.5px">${desc}</span></span>
+      </label>`;
+      return `${backToSettings}
+        <div class="m-card">
+          <div class="m-card-title"><span>🥏 Disc Golf</span></div>
+          <div class="m-muted" style="font-size:11.5px">Live round, rules, courses and how rounds go to friends. Optional rules stay OFF until you turn them on. Tap a group to open it.</div>
+        </div>
+        <div class="m-card" data-fold="dgset-gps" data-fold-open>
+          <div class="m-card-title"><span>📍 GPS &amp; Courses</span></div>
+          ${mRow("dg_gps_enabled", "📍 Live GPS Pin, Tee & Shot Distance", "ON by default in solo and collab room live rounds. Shows live GPS card, Mark Tee/Pin, and distance measurements.", isDgGpsActive())}
+          <div style="padding:0 0 8px 34px">
+            <button type="button" class="m-btn sm" id="btn-mdg-imp-pins">⇪ Import Pin / Tee GPS CSV</button>
+          </div>
+          ${mRow("dg_auto_import_courses", "🗺 Auto-Import & Match Courses (SD / WY)", "ON by default. Seeds Rapid City, Sioux Falls & Casper courses and auto-matches UDisc imports by name.", getMobileSetting("dg_auto_import_courses", "true") !== "false" && readPref("dg_auto_import_courses", "1") !== "0")}
+        </div>
+        <div class="m-card" data-fold="dgset-live" data-fold-open>
+          <div class="m-card-title"><span>🎯 Live Round &amp; Shots</span></div>
+          ${mRow("dg_live_essentials", "🎯 Essentials view", "ON by default. The live round shows just your score, distance to the basket and the shot tracker. Everything else (pins &amp; tees, penalties, leaderboard) is behind the More tab. Turn off for the full screen.", _dgEssentialsOn())}
+          ${mRow("dg_opt_shot_tracking", "🎯 Default New Rounds to Shots Tab", "Starts live rounds directly on the Shots tab.", isDgOptOn("dg_opt_shot_tracking"))}
+          ${mRow("dg_recent_discs_first", "🕒 Recent Discs First", "Shows recently thrown discs first in the shot picker.", _dgIsRecentFirst())}
+          ${mRow("dg_flight_helper_enabled", "🧭 Flight Path &amp; Range Helper", "Shows Turn → Fade directions, mini flight arc &amp; est. distance range in My Bag and live rounds (respects Stability Override).", isDgOptOn("dg_flight_helper_enabled"))}
+          <div class="m-field" style="padding:4px 0 8px"><label style="font-size:12.5px">🤚 Throw Style (Flight Helper)</label><select class="m-select" id="mdg-throw-style-sel" style="min-height:38px">${[["rhbh", "RHBH (Right Backhand)"], ["lhbh", "LHBH (Left Backhand)"], ["rhfh", "RHFH (Right Forehand)"], ["lhfh", "LHFH (Left Forehand)"]].map(([v, l]) => `<option value="${v}" ${readPref("dg_throw_style", "rhbh") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+          ${mRow("dg_opt_practice_multi", "🎯 Practice / Multi-Disc Throws", "OFF by default. Record extra discs off the tee or lie (0 strokes) and tap Play or Pick Up.", isDgOptOn("dg_opt_practice_multi"))}
+          ${mRow("dg_basket_pin_check", "⛳ Ask if it's a different pin when I hole out", "ON by default. If you tap In Basket and your GPS spot is clearly not at the marked pin, it asks whether this is a new, moved or other pin. Stays quiet when GPS is poor.", _dgBasketCheckOn())}
+        </div>
+        <div class="m-card" data-fold="dgset-pen">
+          <div class="m-card-title"><span>⚠ Penalties &amp; Shortcuts</span></div>
+          ${mRow("dg_opt_water_hazard", "🌊 Water Hazard (+1 stroke)", "Shows Water +1 penalty shortcut.", isDgOptOn("dg_opt_water_hazard"))}
+          ${mRow("dg_opt_add_stroke", "➕ Add +1 Stroke Shortcut", "Shows quick +1 stroke button.", isDgOptOn("dg_opt_add_stroke"))}
+          ${mRow("dg_opt_mulligan", "🔁 Mulligan Logging", "Allow logging mulligans without penalty.", isDgOptOn("dg_opt_mulligan"))}
+          ${mRow("dg_opt_provisional", "❓ Provisional Throw Logging", "Track provisional throws separately.", isDgOptOn("dg_opt_provisional"))}
+        </div>
+        <div class="m-card" data-fold="dgset-soc">
+          <div class="m-card-title"><span>🤝 Friends &amp; rounds</span></div>
+          <div class="m-muted" style="font-size:11.5px;padding-bottom:4px">A typed name is never matched to a Social account. Pick a friend with <strong>Social friend</strong> when you log or start a round; names you just type stay offline on this device.</div>
+          ${mRow("social_auto_approve_matches", "⚡ Add rounds friends tag me on", "ON by default. Rounds you play with friends on your server are added to your Disc Golf rounds automatically. Turn off to approve each one yourself.", isDgOptOn("social_auto_approve_matches"))}
+          ${mRow("social_auto_send_rounds", "🥏 Send my rounds to the friends I picked", "ON by default. When you save or finish a round with a Social friend you added as a player, it also goes to their rounds (scorecard and GPS shots). Players you just type in stay on this device.", isDgOptOn("social_auto_send_rounds"))}
+          ${mRow("social_accept_round_removals", "🗑 Remove rounds friends delete for everyone", "ON by default. If a friend deletes a round they shared with you and picks Everyone, your copy of it is removed too. Turn off to always keep your copies.", _mAcceptRemovalsOn())}
+          <div class="m-field" style="padding:4px 0 8px"><label style="font-size:12.5px">📍 Pins &amp; tees I mark during a round</label><select class="m-select" id="mdg-pins-keep-sel" style="min-height:44px">${[["ask", "Ask me at the end (recommended)"], ["always", "Always keep them on the course"], ["never", "Keep them in the round only"]].map(([v, l]) => `<option value="${v}" ${_dgPinsMode() === v ? "selected" : ""}>${l}</option>`).join("")}</select><div class="m-muted" style="font-size:11px;margin-top:4px">While you play, pins and tees you mark stay in your own round, so another player's round on the same course never changes. At the end you choose whether they also go on the course (and sync to everyone). In a shared round the room leader moves pins; anyone can add one. Discarding a round saves nothing.</div></div>
+          ${mRow("share_course_pins", "📍 Share my course pins & tees with the group", "ON by default. Pins and tees you map (or move) on any course go to your server so everyone has the latest. New courses you add are shared too. Turn off to keep your course maps to yourself; nothing is deleted.", _mShareCoursePinsOn())}
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>Quick tools</span></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="m-btn sm" data-m-tab="dg_rounds">🥏 Open Disc Golf</button>
+            <button type="button" class="m-btn sm" data-open-imp="udisc">⇪ Import UDisc CSV</button>
+          </div>
+        </div>`;
+    }
+
+
     if (sub === "plugins") {
       return `${backToSettings}${mDeskNote("Plugin files live in a folder on the computer that runs your server, so adding or editing one is done there. Here you can only see and switch on the ones already installed.")}<div class="m-card" style="padding:12px 14px" id="m-plugins-card"></div>`;
     }
@@ -21440,6 +21579,7 @@
             G("6 · Apps &amp; Features", [
               R('data-more-sub="presets"', "🧩", "Module Presets &amp; Detail Mode", `${esc(curPreset.label)} • Simple / Basic / Advanced / Analyst`),
               R('data-more-sub="features"', "🧩", "Features &amp; Modules", `Cycle, detectors, quick-pay &amp; wellness${enabledFeatCount ? ` • ${enabledFeatCount} on` : ""}`),
+              ...(isTabDisabled("dg_rounds") ? [] : [R('data-more-sub="disc_golf"', "🥏", "Disc Golf", "Live round view, rules, courses &amp; sending rounds to friends")]),
               R('data-more-sub="integrations"', "🔌", "Integrations", "What shows on Calendar, Reminders &amp; My Day"),
               R('data-more-sub="gig_work"', "🚗", "Gig Work &amp; Presets", "Spark, DoorDash, Instacart…"),
             ]),
@@ -30470,12 +30610,7 @@
       if (target.closest("#btn-more-people")) { openPeopleManagerSheet("disc_golf"); return; }
       if (target.closest("#btn-m-soc-link")) { openBulkLinkPlayersSheet(); return; }
       if (target.closest("#btn-m-soc-manage")) { openSocialTab(null, "privacy"); return; }
-      if (target.closest("#btn-m-soc-feed")) { openSocialTab(null, "feed"); return; }
       if (target.closest("#btn-more-community")) { openSocialTab(null, "feed"); return; }
-      const mSocProf = target.closest("[data-m-soc-profile]");
-      if (mSocProf) { openSocialTab(Number(mSocProf.dataset.mSocProfile), "members", "overview"); return; }
-      const mSocCmp = target.closest("[data-m-soc-cmp]");
-      if (mSocCmp) { openSocialTab(Number(mSocCmp.dataset.mSocCmp), "members", "compare"); return; }
       if (target.closest("#btn-msch-wizard") || target.closest("#btn-msch-wizard-top")) { openMobileSemesterWizardSheet(); return; }
       if (target.closest("#btn-msch-add-crs")) { openMobileEditCourseSheet(null); return; }
       const schSubBtn = target.closest("[data-msch-sub]");
@@ -32413,11 +32548,6 @@
         } catch (_) { b.disabled = false; toast("Couldn't reach the server. Try again in a moment.", true); }
       };
     });
-    const dgBulkTop = document.getElementById("btn-m-bulk-link-ppl");
-    if (dgBulkTop) dgBulkTop.onclick = () => openBulkLinkPlayersSheet();
-    document.querySelectorAll("[data-m-dg-blink]").forEach((b) => {
-      b.onclick = () => openBulkLinkPlayersSheet(b.dataset.mDgBlink || "");
-    });
     document.querySelectorAll("[data-m-unlink-name]").forEach((b) => {
       b.onclick = () => {
         const Comm = window.LifeLedgerCommunity;
@@ -32467,6 +32597,9 @@
         render();
       };
     });
+    document.querySelectorAll("[data-m-dgstats-seg]").forEach((b) => {
+      b.onclick = () => { state.dgStatsSeg = b.dataset.mDgstatsSeg === "analytics" ? "analytics" : "pbs"; render(); window.scrollTo(0, 0); };
+    });
     const mdgImpPinsBtn = document.getElementById("btn-mdg-imp-pins");
     if (mdgImpPinsBtn) mdgImpPinsBtn.onclick = () => openDgImportPinsSheet("", "Main 18", () => render());
     document.querySelectorAll("[data-mdg-set-pref]").forEach((cb) => {
@@ -32474,7 +32607,7 @@
         const pk = cb.dataset.mdgSetPref;
         savePref(pk, cb.checked ? "1" : "0");
         // settings that also live in the synced settings table (so the other device sees the change)
-        if (pk === "dg_basket_pin_check" || pk === "share_course_pins" || pk === "social_accept_round_removals" || tbl("settings").some((r) => r && r.key === pk)) {
+        if (pk === "dg_basket_pin_check" || pk === "dg_live_essentials" || pk === "share_course_pins" || pk === "social_accept_round_removals" || tbl("settings").some((r) => r && r.key === pk)) {
           setMobileSetting(pk, cb.checked ? "true" : "false");
           savePref(pk, cb.checked ? "1" : "0"); // keep the plain 1/0 flag older readers look at
           markDirty();
@@ -32551,27 +32684,6 @@
     };
     document.querySelectorAll(".dg-ftags [data-dg-bagf-status]").forEach((b) => { b.onclick = () => setBagF({ status: "all" }); });
     document.querySelectorAll(".dg-ftags [data-dg-bagf-cat]").forEach((b) => { b.onclick = () => setBagF({ cat: "all" }); });
-    const dgFiltBtn = document.getElementById("btn-dg-rfilter");
-    if (dgFiltBtn) dgFiltBtn.onclick = () => {
-      openSheet(_dgRoundFilterSheetHtml);
-      const host = document.querySelector(".m-sheet");
-      if (!host) return;
-      host.querySelectorAll("[data-dg-rfilter]").forEach((b) => { b.onclick = () => { state.dgRoundFmtFilter = b.dataset.dgRfilter || "all"; closeSheet(); render(); }; });
-      host.querySelectorAll("[data-dg-hfilter]").forEach((b) => { b.onclick = () => { state.dgHoleFilter = b.dataset.dgHfilter || "all"; closeSheet(); render(); }; });
-      host.querySelectorAll("[data-dg-cfilter]").forEach((b) => { b.onclick = () => { state.dgCourseFilter = b.dataset.dgCfilter || ""; closeSheet(); render(); }; });
-      const cl = host.querySelector("#dgf-clear"); if (cl) cl.onclick = () => { state.dgRoundFmtFilter = "all"; state.dgHoleFilter = "all"; state.dgCourseFilter = ""; closeSheet(); render(); };
-      const dn = host.querySelector("#dgf-done"); if (dn) dn.onclick = () => closeSheet();
-    };
-    document.querySelectorAll("[data-dg-hfilter]").forEach((b) => {
-      b.onclick = () => { state.dgHoleFilter = b.dataset.dgHfilter || "all"; render(); };
-    });
-    document.querySelectorAll("[data-dg-rfilter]").forEach((b) => {
-      b.onclick = () => { state.dgRoundFmtFilter = b.dataset.dgRfilter || "all"; render(); };
-    });
-    document.querySelectorAll("[data-dg-cfilter]").forEach((b) => {
-      b.onclick = () => { state.dgCourseFilter = b.dataset.dgCfilter; render(); };
-    });
-
     const runAdd = document.getElementById("btn-run-add");
     if (runAdd) runAdd.onclick = () => openRunSheet();
     const runPeople = document.getElementById("btn-run-people");
@@ -33282,7 +33394,7 @@
     } catch {}
   }
 
-  // ---- v11.8.8: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.8.9: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

@@ -58,7 +58,7 @@
       subs: [
         { key: "metrics", label: "Overview & Metrics", icon: "🥏", desktop: { view: "disc_golf", tab: "metrics" }, mobile: { tab: "dg_analytics" }, gate: { sec: "disc_golf" } },
         { key: "rounds", label: "Rounds & Scores", icon: "📋", desktop: { view: "disc_golf", tab: "rounds" }, mobile: { tab: "dg_rounds" }, gate: { sec: "disc_golf" } },
-        { key: "pbs", label: "Personal Bests", icon: "🏆", desktop: { view: "disc_golf", tab: "pbs" }, mobile: { tab: "dg_pbs" }, gate: { sec: "disc_golf" } },
+        { key: "pbs", label: "Stats", icon: "🏆", desktop: { view: "disc_golf", tab: "pbs" }, mobile: { tab: "dg_pbs" }, gate: { sec: "disc_golf" } },
         { key: "bag", label: "My Bag", icon: "🎒", desktop: { view: "disc_golf", tab: "bag" }, mobile: { tab: "dg_bag" }, gate: { sec: "disc_golf" } },
       ],
     },
