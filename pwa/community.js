@@ -678,8 +678,18 @@
           if (sh.is_practice) e.is_practice = true;
           return e;
         }).filter((e) => e.hole > 0);
-      const course = courses.find((c) => c && _norm(c.name) === _norm(cName)) || null;
+      const _lay = _norm(rd.layout || "");
+      const course = courses.find((c) => c && _norm(c.name) === _norm(cName) && _lay && _norm(c.layout || "") === _lay)
+        || courses.find((c) => c && _norm(c.name) === _norm(cName)) || null;
       const coursePins = course ? _jsonOf(course.hole_pins_json, {}) : {};
+      // Hole distances from the course preset (same unit as `unit` below); 0 = unknown. Omitted when nothing is known.
+      const dists = course ? _csvInts(course.hole_distances).slice(0, holes).map((n) => (n > 0 && n <= 3000 ? n : 0)) : [];
+      // Round length: first to last logged shot time, only when it is plausible (5 min to 10 h).
+      let durationMin = 0;
+      try {
+        const ts = (Array.isArray(rawShots) ? rawShots : []).map((sh) => Date.parse(sh && sh.ts)).filter((n) => Number.isFinite(n));
+        if (ts.length >= 2) { const m = Math.round((Math.max(...ts) - Math.min(...ts)) / 60000); if (m >= 5 && m <= 600) durationMin = m; }
+      } catch (_) {}
       const activePins = _jsonOf(rd.active_pins_json, {}) || {};
       const pins = {};
       Object.keys(coursePins || {}).forEach((k) => {
@@ -693,7 +703,7 @@
         if (Object.keys(pm).length || he.tee_lat != null) pins[k] = he;
       });
       if (!scoresOut.length && !shots.length && !Object.keys(pins).length) return null;
-      return {
+      const out = {
         v: 1,
         pars: Array.from({ length: holes }, (_, i) => parArr[i] || 3),
         scores: scoresOut,
@@ -702,6 +712,9 @@
         unit: String((course && course.distance_unit) || rd.distance_unit || "ft").toLowerCase() === "m" ? "m" : "ft",
         info: { weather: String(rd.weather || "").slice(0, 40), wind: String(rd.wind || "").slice(0, 40), format: String(rd.round_format || "").slice(0, 24), partial: !!isPartialRound || !!Number(rd.is_partial || 0) },
       };
+      if (dists.some((n) => n > 0)) out.dists = dists;
+      if (durationMin) out.info.duration_min = durationMin;
+      return out;
     };
 
     let partialOmitted = 0;
@@ -1713,6 +1726,12 @@
       inf.partial && !isPartialRound(st) ? "Partial round" : "",
     ].filter(Boolean);
     const info = `<div class="ll-srd-chips">${chips.map((c) => `<span class="ll-srd-chip">${c}</span>`).join("")}</div>`;
+    // The scorecard & GPS came from a cardmate who recorded this same round (the author's own app never sent any).
+    const cmNote = it.detail_from ? `<div class="ll-srd-note">📋 Scorecard &amp; GPS map from <strong>${_srdEsc(it.detail_from)}</strong>'s copy of this round. Shots on the map are ${_srdEsc(it.detail_from)}'s throws.</div>` : "";
+    // Round App (Scorecard / GPS Map / Stats tabs). The classic popup below stays as the fallback if it is not loaded.
+    if (global.LLRoundApp && typeof global.LLRoundApp.appHtml === "function") {
+      try { return global.LLRoundApp.appHtml(it, { head, cmNote, info, kpis }); } catch (e) { try { console.warn("round app", e); } catch (_) {} }
+    }
     if (d.group && Array.isArray(d.group.players) && d.group.players.length >= 2) {
       return `<div class="ll-srd" data-srd-group="1">${head}${info}${_srdGroupBody(it, d, pars, holes, kpis)}</div>`;
     }
@@ -1723,8 +1742,6 @@
     const meP = plist.find((x) => x.sc.is_me) || plist[0] || null;
     const sec = _srdPlayerSections(d, pars, meP ? meP.sc.hole_scores || [] : [], shots);
     const { stats, dist, traj, shotStats, shotList } = sec;
-    // The scorecard & GPS came from a cardmate who recorded this same round (the author's own app never sent any).
-    const cmNote = it.detail_from ? `<div class="ll-srd-note">📋 Scorecard &amp; GPS map from <strong>${_srdEsc(it.detail_from)}</strong>'s copy of this round. Shots on the map are ${_srdEsc(it.detail_from)}'s throws.</div>` : "";
     return `<div class="ll-srd">${head}${cmNote}${info}${kpis}${players}${card}${stats}${dist}${traj}${map}${shotStats}${shotList}</div>`;
   }
   // Your OWN round as a detail item (same shape the Social feed popup renders). No sharing filters apply:
@@ -1900,6 +1917,9 @@
 
   function mountSharedItemDetail(rootEl, item) {
     if (!rootEl || !item || !item.detail) return null;
+    if (global.LLRoundApp && typeof global.LLRoundApp.mountApp === "function" && rootEl.querySelector && (rootEl.matches("[data-rc-app]") || rootEl.querySelector("[data-rc-app]"))) {
+      try { return global.LLRoundApp.mountApp(rootEl, item); } catch (e) { try { console.warn("round app mount", e); } catch (_) {} return null; }
+    }
     const MP = global.LifeLedgerMapPicker;
     const d = item.detail;
     const activePins = {};
@@ -2500,6 +2520,7 @@
     partialLabel,
     memberRoundsNote,
     sharedItemHasMap,
+    srd: { playerSections: _srdPlayerSections, hasMap: sharedItemHasMap, esc: _srdEsc },
     mountSharedItemDetail,
     buildOwnRoundItem,
     profileRoundItem,

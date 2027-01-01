@@ -1,6 +1,6 @@
 {
-  "pwa_version": "13.8.6",
-  "bundled_at": "2026-12-31T07:47:56+00:00",
+  "pwa_version": "13.8.7",
+  "bundled_at": "2027-01-01T05:23:37+00:00",
   "source_repo": "github.com/dylabp/Finance_manager",
   "files": [
     "about_catalog.js",
@@ -15,6 +15,7 @@
     "dev_sims.js",
     "dg_flight_helper.js",
     "dg_map_picker.js",
+    "dg_round_app.js",
     "diet_tracker_mobile.js",
     "dup_rules.js",
     "effort.js",

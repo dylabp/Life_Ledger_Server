@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SERVER_VERSION = "11.8.6"
+SERVER_VERSION = "11.8.7"
 PASSWORD_ITERATIONS = 210_000
 MAX_QUOTA_MB = 102400            # 100 GB ceiling (customizable per user or globally in Admin)
 DEFAULT_QUOTA_MB = 1024          # 1 GB default (customizable 50–102400 MB / 100 GB in Admin)
@@ -302,7 +302,7 @@ class SyncStore:
                 )"""
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_status ON course_changes(status, id)")
-            # v11.8.6: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
+            # v11.8.7: one alert per real move. Each open move remembers its admin alert so Keep / Revert / Undo can clear it.
             if "notification_id" not in {r[1] for r in conn.execute("PRAGMA table_info(course_changes)").fetchall()}:
                 conn.execute("ALTER TABLE course_changes ADD COLUMN notification_id INTEGER")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_course_changes_item ON course_changes(course_id, hole, kind, item_key, status)")
@@ -3180,6 +3180,11 @@ class SyncStore:
                 pins[str(k)] = he
         out["pins"] = pins
         out["unit"] = "m" if str(raw.get("unit") or "ft").lower() == "m" else "ft"
+        # Optional per-hole distances from the author's course preset (0 = unknown). Additive: old clients never send it.
+        if isinstance(raw.get("dists"), list):
+            dl = [(_i(x, 0, 3000) or 0) for x in raw["dists"][:36]]
+            if any(dl):
+                out["dists"] = dl
         info_in = raw.get("info") if isinstance(raw.get("info"), dict) else {}
         info: dict[str, Any] = {}
         for k in ("weather", "wind"):
@@ -3191,6 +3196,9 @@ class SyncStore:
             info["format"] = fmt
         if info_in.get("partial"):
             info["partial"] = True
+        dur = _i(info_in.get("duration_min"), 1, 720)
+        if dur:
+            info["duration_min"] = dur
         if info:
             out["info"] = info
         if not out["scores"] and not out["shots"] and not out["pins"]:

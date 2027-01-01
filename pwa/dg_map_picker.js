@@ -1419,6 +1419,8 @@
     let distUnit = String(opts.distUnit || "ft").toLowerCase() === "m" ? "m" : "ft";
     let coursePins = opts.coursePins || {};
     const height = Math.max(220, Number(opts.height || 340));
+    // "cooperative": one finger / plain wheel scroll the page; two fingers or Ctrl+wheel move the map (feed-safe).
+    const coop = opts.gestures === "cooperative";
     let activePins = {};
     try { activePins = typeof round.active_pins_json === "string" ? JSON.parse(round.active_pins_json || "{}") : (round.active_pins_json || {}); } catch (_) {}
     const allShots = _collectShots(round, opts.extraShots);
@@ -1464,7 +1466,8 @@
       </div>
       <div class="msh-filter-bar" style="margin-bottom:7px">${_buildFilterBarHtml(meta, state, "msh")}</div>
       <div style="position:relative;height:${height}px;border-radius:10px;overflow:hidden;border:1px solid var(--border,#273244);background:#0b1220">
-        <canvas class="msh-canvas" style="width:100%;height:100%;display:block;cursor:grab;touch-action:none"></canvas>
+        <canvas class="msh-canvas" style="width:100%;height:100%;display:block;cursor:grab;touch-action:${coop ? "pan-y" : "none"}"></canvas>
+        ${coop ? `<div class="msh-hint" style="position:absolute;left:50%;top:10px;transform:translateX(-50%);background:rgba(10,15,28,0.9);color:#e2e8f0;padding:5px 11px;border-radius:999px;font-size:11px;pointer-events:none;opacity:0;transition:opacity .2s;white-space:nowrap">Ctrl + scroll to zoom · two fingers to move</div>` : ""}
         <div style="position:absolute;top:8px;right:8px;display:flex;flex-direction:column;gap:3px">
           <button type="button" class="btn btn-sm" data-msh-zi="1" style="width:28px;height:28px;padding:0;background:rgba(15,23,42,0.86);border:1px solid rgba(255,255,255,0.2);color:#fff">+</button>
           <button type="button" class="btn btn-sm" data-msh-zo="1" style="width:28px;height:28px;padding:0;background:rgba(15,23,42,0.86);border:1px solid rgba(255,255,255,0.2);color:#fff">−</button>
@@ -1542,16 +1545,54 @@
     };
 
     let drag = false, moved = false, sx = 0, sy = 0, sw = null;
-    canvas.addEventListener("pointerdown", (e) => { drag = true; moved = false; sx = e.clientX; sy = e.clientY; sw = latLngToWorld(state.center.lat, state.center.lng, state.zoom); canvas.setPointerCapture(e.pointerId); });
+    const touches = new Map(); // active touch pointers (cooperative mode)
+    let pinch = null, hintTimer = null;
+    const hintEl = containerEl.querySelector(".msh-hint");
+    const showHint = () => { if (!hintEl) return; hintEl.style.opacity = "1"; clearTimeout(hintTimer); hintTimer = setTimeout(() => { hintEl.style.opacity = "0"; }, 1400); };
+    const tDist = () => { const p = [...touches.values()]; return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); };
+    const tMid = () => { const p = [...touches.values()]; return { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 }; };
+    canvas.addEventListener("pointerdown", (e) => {
+      if (coop && e.pointerType === "touch") {
+        touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touches.size === 2) { const m = tMid(); pinch = { d: tDist(), z: state.zoom, mx: m.x, my: m.y, w: latLngToWorld(state.center.lat, state.center.lng, state.zoom) }; drag = false; canvas.style.touchAction = "none"; }
+        else showHint();
+        return; // one finger: the browser scrolls the page
+      }
+      drag = true; moved = false; sx = e.clientX; sy = e.clientY; sw = latLngToWorld(state.center.lat, state.center.lng, state.zoom); canvas.setPointerCapture(e.pointerId);
+    });
     canvas.addEventListener("pointermove", (e) => {
+      if (coop && e.pointerType === "touch") {
+        if (!touches.has(e.pointerId)) return;
+        touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pinch && touches.size >= 2) {
+          const m = tMid();
+          const nz = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(pinch.z + Math.log2(tDist() / pinch.d))));
+          const k = Math.pow(2, nz - pinch.z);
+          state.zoom = nz;
+          state.center = worldToLatLng(pinch.w.x * k - (m.x - pinch.mx), pinch.w.y * k - (m.y - pinch.my), nz);
+          draw();
+        }
+        return;
+      }
       if (!drag) return;
       if (Math.hypot(e.clientX - sx, e.clientY - sy) > 5) moved = true;
       state.center = worldToLatLng(sw.x - (e.clientX - sx), sw.y - (e.clientY - sy), state.zoom);
       draw();
     });
+    const endTouch = (e) => {
+      if (!(coop && e.pointerType === "touch")) return false;
+      touches.delete(e.pointerId);
+      if (touches.size < 2) { pinch = null; canvas.style.touchAction = "pan-y"; }
+      return true;
+    };
+    canvas.addEventListener("pointercancel", (e) => { endTouch(e); drag = false; });
     canvas.addEventListener("pointerup", (e) => {
+      const wasTouch = coop && e.pointerType === "touch";
+      const single = wasTouch && touches.size === 1;
+      if (endTouch(e) && !single) return;
       drag = false;
-      if (!moved) {
+      // A tap (touch: single finger that never scrolled) still selects a marker.
+      if (!moved && (!wasTouch || single)) {
         const rect = canvas.getBoundingClientRect();
         const px = e.clientX - rect.left;
         const py = e.clientY - rect.top;
@@ -1563,7 +1604,12 @@
         }
       }
     });
-    canvas.addEventListener("wheel", (e) => { e.preventDefault(); state.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, state.zoom + (e.deltaY < 0 ? 1 : -1))); draw(); }, { passive: false });
+    canvas.addEventListener("wheel", (e) => {
+      if (coop && !(e.ctrlKey || e.metaKey)) { showHint(); return; } // let the page scroll
+      e.preventDefault();
+      state.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, state.zoom + (e.deltaY < 0 ? 1 : -1)));
+      draw();
+    }, { passive: false });
 
     containerEl.querySelectorAll("[data-msh-h]").forEach((b) => {
       b.onclick = () => {

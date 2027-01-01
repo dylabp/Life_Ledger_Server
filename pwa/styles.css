@@ -2767,7 +2767,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v11.8.6 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v11.8.7 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -3615,7 +3615,7 @@ html[data-theme="light"] .m-hub-kpi {
   background: #ffffff;
 }
 
-/* ---- v11.8.6: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
+/* ---- v11.8.7: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
 html[data-card-style="elevated"] .m-card { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28); border-color: transparent; }
 html[data-card-style="tinted"] .m-card { background: color-mix(in srgb, var(--green) 7%, var(--surface)); }
 html[data-card-style="glass"] .m-card {
@@ -3683,7 +3683,7 @@ html[data-theme="mono_pro"][data-mode="light"] {
   --text: #0a0a0a; --text-muted: #6e6e6e; --green: #18181b; --green-soft: rgba(24,24,27,0.1);
 }
 
-/* ---- v11.8.6: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
+/* ---- v11.8.7: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
 .m-sim-exit-bar {
   position: fixed;
   top: calc(var(--safe-top) + 8px);
@@ -4973,3 +4973,134 @@ input[type="color"] { min-width: 44px; min-height: 44px; }
 
 /* FAB clearance: the + button's top edge sits ~126px above the bottom, taller than .m-main's padding */
 .m-main:has(~ .m-fab) { padding-bottom: calc(var(--safe-bot) + 140px) !important; }
+
+/* ── Disc golf round cards + Round App (shared by desktop and phone; see static/dg_round_app.js) ── */
+.ll-rc, .ll-rapp {
+  --rc-under: var(--blue, #3b82f6);
+  --rc-over: #f97316;
+  --rc-ace: #a78bfa;
+  --rc-neutral: #64748b;
+  --rc-line: var(--border-subtle, rgba(148,163,184,0.22));
+  --rc-well: rgba(127,127,127,0.09);
+}
+html[data-polarity="light"] .ll-rc, html[data-polarity="light"] .ll-rapp,
+[data-mode="light"] .ll-rc, [data-mode="light"] .ll-rapp { --rc-over: #c2410c; --rc-under: #1d4ed8; --rc-ace: #7c3aed; }
+
+.ll-rc { container-type: inline-size; container-name: rc; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--rc-line); border-radius: 14px; background: var(--surface-2, rgba(255,255,255,0.04)); cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 300px; text-align: left; }
+.ll-rc:hover { border-color: var(--rc-under); }
+.ll-rc-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ll-rc-who { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
+.ll-rc-av { font-size: 20px; line-height: 1; }
+.ll-rc-name strong, .ll-rc-name .link-btn { font-weight: 800; font-size: 13.5px; }
+.ll-rc-date { color: var(--text-muted, #778594); font-size: 11.5px; }
+.ll-rc-chips { display: flex; gap: 5px; flex-wrap: wrap; }
+.ll-rc-chip { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--rc-well); color: var(--text-muted, #778594); text-transform: capitalize; }
+.ll-rc-chip.ace { background: rgba(245,185,66,0.18); color: var(--amber, #f5b942); text-transform: none; }
+.ll-rc-chip.warn { background: rgba(245,185,66,0.16); color: var(--amber, #f5b942); text-transform: none; }
+.ll-rc-course { font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
+.ll-rc-course span { color: var(--text-muted, #778594); font-size: 12px; }
+
+.ll-rc-hero { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
+.ll-rc-par { min-width: 64px; padding: 6px 12px; border-radius: 14px; text-align: center; font-size: 30px; line-height: 1.1; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ll-rc-par.under { color: var(--rc-under); background: color-mix(in srgb, var(--rc-under) 16%, transparent); }
+.ll-rc-par.even { color: inherit; background: var(--rc-well); }
+.ll-rc-par.over { color: var(--rc-over); background: color-mix(in srgb, var(--rc-over) 16%, transparent); }
+.ll-rc-meta { display: flex; flex-direction: column; gap: 1px; font-size: 12px; color: var(--text-muted, #778594); }
+.ll-rc-meta strong { color: inherit; font-size: 13px; }
+.ll-rc-mates { display: flex; gap: 5px; flex-wrap: wrap; margin-left: auto; }
+.ll-rc-mate { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 8px 2px 3px; border-radius: 999px; background: var(--rc-well); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ll-rc-mate i { font-style: normal; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--rc-under); color: #fff; font-size: 9.5px; font-weight: 800; flex: none; }
+.ll-rc-mate.you i { background: var(--rc-ace); }
+.ll-rc-mate.more { padding: 2px 8px; }
+
+.ll-rc-seg { display: none; }
+.ll-rc-split { display: block; min-width: 0; }
+.ll-rc-pane { min-width: 0; border-radius: 10px; background: var(--rc-well); padding: 8px; }
+.ll-rc-pane.map { padding: 4px; }
+.ll-rc-split.both { display: block; }
+.ll-rc[data-rc-view="card"] .ll-rc-split.both .ll-rc-pane.map { display: none; }
+.ll-rc[data-rc-view="map"] .ll-rc-split.both .ll-rc-pane.card { display: none; }
+.ll-rc-seg { display: inline-flex; align-self: flex-start; padding: 2px; border-radius: 999px; background: var(--rc-well); gap: 2px; }
+.ll-rc-seg button { border: 0; background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 700; padding: 5px 12px; border-radius: 999px; cursor: pointer; opacity: 0.7; }
+.ll-rc-seg button.on { background: var(--rc-under); color: #fff; opacity: 1; }
+
+/* GPS sketch: pure vector, never takes pointer events so it cannot trap page scrolling */
+.ll-rc-sk { display: block; width: 100%; height: auto; max-height: 190px; pointer-events: none; touch-action: auto; }
+.ll-rc-sk-line { stroke: var(--text-muted, #778594); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.75; }
+.ll-rc-sk-path { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: 0.95; }
+.ll-rc-sk-tee { fill: #10b981; stroke: rgba(255,255,255,0.85); stroke-width: 1; }
+.ll-rc-sk-pin { fill: #ef4444; stroke: rgba(255,255,255,0.9); stroke-width: 1.2; }
+.ll-rc-sk-pin-in { fill: #fff; }
+.ll-rc-sk-num { font: 700 8px system-ui, sans-serif; fill: var(--text-muted, #778594); }
+
+/* Hole-by-hole strip: shape + number (colour is never the only signal) */
+.ll-rc-strip { display: flex; flex-direction: column; gap: 8px; }
+.ll-rc-row { display: flex; flex-direction: column; gap: 3px; }
+.ll-rc-rl { font-size: 10.5px; font-weight: 700; color: var(--text-muted, #778594); text-transform: uppercase; letter-spacing: 0.03em; }
+.ll-rc-rl em { font-style: normal; color: inherit; margin-left: 4px; opacity: 0.85; }
+.ll-rc-cells { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; }
+.ll-rc-cell { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; }
+.ll-rc-cell i { font-style: normal; font-size: 8.5px; line-height: 1; color: var(--text-muted, #778594); }
+.ll-rc-cell b, .ll-rc-sc { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 2px; box-sizing: border-box; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; border: 2px solid transparent; }
+.ll-rc-cell.k-bird b, .ll-rc-sc.k-bird { border-radius: 50%; border-color: var(--rc-under); }
+.ll-rc-cell.k-eagle b, .ll-rc-sc.k-eagle { border-radius: 50%; background: var(--rc-under); border-color: var(--rc-under); color: #fff; }
+.ll-rc-cell.k-ace b, .ll-rc-sc.k-ace { border-radius: 50%; background: var(--rc-ace); border-color: var(--rc-ace); color: #fff; }
+.ll-rc-cell.k-bog b, .ll-rc-sc.k-bog { border-radius: 6px; border-color: var(--rc-over); }
+.ll-rc-cell.k-dbl b, .ll-rc-sc.k-dbl { border-radius: 6px; background: var(--rc-over); border-color: var(--rc-over); color: #fff; }
+.ll-rc-cell.k-none b, .ll-rc-sc.k-none { opacity: 0.4; }
+
+.ll-rc-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.ll-rc-pill { display: inline-flex; flex-direction: column; padding: 5px 10px; border-radius: 10px; background: var(--rc-well); min-width: 0; }
+.ll-rc-pill em { font-style: normal; font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-muted, #778594); }
+.ll-rc-pill strong { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.ll-rc-none { font-size: 12px; color: var(--text-muted, #778594); padding: 2px 0; }
+.ll-rc-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ll-rc-kudos { min-width: 0; }
+.ll-rc-open { font-size: 12px; font-weight: 700; color: var(--rc-under); white-space: nowrap; }
+
+/* Wide card (desktop feed, desktop modal, tablets): map left, scorecard + pills right. Follows the CARD width, not the window. */
+@container rc (min-width: 620px) {
+  .ll-rc-seg { display: none; }
+  .ll-rc-split.both { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: stretch; }
+  .ll-rc[data-rc-view] .ll-rc-split.both .ll-rc-pane.map { display: block; }
+  .ll-rc[data-rc-view] .ll-rc-split.both .ll-rc-pane.card { display: flex; flex-direction: column; justify-content: center; }
+}
+@container rc (max-width: 619px) {
+  .ll-rc-seg { display: inline-flex; }
+}
+
+/* Profile list chrome */
+.ll-rc-list { display: flex; flex-direction: column; gap: 10px; max-height: 56vh; overflow-y: auto; padding-right: 2px; }
+.ll-rc-viewsw { display: inline-flex; padding: 2px; margin: 0 0 8px; border-radius: 999px; background: var(--rc-well, rgba(127,127,127,0.09)); gap: 2px; }
+.ll-rc-viewsw button { border: 0; background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 700; padding: 5px 14px; border-radius: 999px; cursor: pointer; opacity: 0.7; }
+.ll-rc-viewsw button.on { background: var(--blue, #3b82f6); color: #fff; opacity: 1; }
+
+/* Round App (opened from a card): player chips, tabs, per-hole table, stats */
+.ll-rapp { --k-ace: var(--rc-ace); --k-eagle: #6366f1; --k-bird: var(--rc-under); --k-par: var(--rc-neutral); --k-bog: #fdba74; --k-dbl: var(--rc-over); }
+.ll-rapp-players { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.ll-rapp-players button { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--rc-line); background: transparent; color: inherit; font: inherit; font-size: 12.5px; font-weight: 700; padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.ll-rapp-players button.on { background: var(--rc-under); border-color: var(--rc-under); color: #fff; }
+.ll-rapp-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--rc-well); }
+.ll-rapp-tabs button { flex: 1; border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; font-weight: 700; padding: 8px 6px; border-radius: 9px; cursor: pointer; opacity: 0.75; }
+.ll-rapp-tabs button.on { background: var(--surface, #fff); opacity: 1; box-shadow: 0 1px 3px rgba(0,0,0,0.25); }
+.ll-rapp-panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ll-rapp-panel[hidden] { display: none; }
+.ll-rapp-tbl { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ll-rapp-tbl th { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-muted, #778594); font-weight: 700; padding: 4px 6px; text-align: center; }
+.ll-rapp-tbl td { padding: 4px 6px; text-align: center; border-top: 1px solid var(--rc-line); }
+.ll-rapp-tbl small { color: var(--text-muted, #778594); }
+.ll-rapp-sub td, .ll-rapp-tot td { font-weight: 700; background: var(--rc-well); }
+.ll-rapp-tot td { border-top: 2px solid var(--rc-line); }
+.ll-rapp-bar { display: flex; gap: 2px; height: 28px; border-radius: 8px; overflow: hidden; }
+.ll-rapp-bar span { display: grid; place-items: center; min-width: 18px; font-size: 11.5px; font-weight: 800; color: #fff; }
+.ll-rapp-bar .k-ace { background: var(--k-ace); } .ll-rapp-bar .k-eagle { background: var(--k-eagle); } .ll-rapp-bar .k-bird { background: var(--k-bird); }
+.ll-rapp-bar .k-par { background: var(--k-par); } .ll-rapp-bar .k-bog { background: var(--k-bog); color: #431407; } .ll-rapp-bar .k-dbl { background: var(--k-dbl); }
+.ll-rapp-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--text-muted, #778594); }
+.ll-rapp-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; }
+.ll-rapp-legend .k-ace { background: var(--k-ace); } .ll-rapp-legend .k-eagle { background: var(--k-eagle); } .ll-rapp-legend .k-bird { background: var(--k-bird); }
+.ll-rapp-legend .k-par { background: var(--k-par); } .ll-rapp-legend .k-bog { background: var(--k-bog); } .ll-rapp-legend .k-dbl { background: var(--k-dbl); }
+.ll-srd-kpi small { font-size: 10.5px; color: var(--text-muted, #778594); }
+.ll-rapp-map { min-width: 0; }
+/* Phone taps are at least 44px */
+.ll-rc-seg button, .ll-rc-viewsw button, .ll-rapp-tabs button, .ll-rapp-players button { min-height: 44px; }
+.ll-rc-seg button { padding-left: 16px; padding-right: 16px; }

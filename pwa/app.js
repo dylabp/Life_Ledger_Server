@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.8.6";
+  const PWA_VERSION = "13.8.7";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -6107,7 +6107,13 @@
                 body = `${kpiGrid}${together.length ? `<div class="m-muted" style="font-size:12px">🤝 You've played <strong>${together.length}</strong> round${together.length === 1 ? "" : "s"} together. Open <strong>Compare</strong> to see them.</div>` : ""}`;
               } else if (sub === "rounds") {
                 body = `${Comm.memberRoundsNote ? Comm.memberRoundsNote(theirRounds, detail) : ""}
-            <div style="${scr(42)}">${(profRoundsRef = { rows: theirRounds, author: detail }, theirRounds).map((rd, ri) => `<div class="m-row" data-mcomm-prof-rd="${ri}" style="padding:6px 0;cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(rd.course_name)}${rd.is_scramble ? ` <span class="m-pill blue" style="font-size:9px">Scramble</span>` : ""}${Comm.isPartialRound(rd) ? ` <span class="m-pill amber" style="font-size:9px" title="Some holes were not played. Partial rounds show here but never count in stats, records or boards.">${esc(Comm.partialLabel(rd, rd.holes_count))}</span>` : ""}</div><div class="m-row-sub">${esc(rd.date)}</div></div><strong>${Comm.fmtDiff(rd.diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared rounds.</div>`}</div>`;
+            ${(() => {
+              profRoundsRef = { rows: theirRounds, author: detail };
+              const useCards = readPref("social_prof_rounds_view", "cards") !== "table" && window.LLRoundApp && Comm.profileRoundItem;
+              const sw = window.LLRoundApp ? `<div class="ll-rc-viewsw" role="group" aria-label="Rounds view"><button type="button" class="${useCards ? "on" : ""}" data-mcomm-prof-view="cards">Cards</button><button type="button" class="${useCards ? "" : "on"}" data-mcomm-prof-view="table">Table</button></div>` : "";
+              if (useCards) return `${sw}<div class="ll-rc-list" style="${scr(42)}">${theirRounds.map((rd, ri) => window.LLRoundApp.cardHtml(Comm.profileRoundItem(rd, detail), { openAttr: `data-mcomm-prof-rd="${ri}"`, hideAuthor: true })).join("") || `<div class="m-muted" style="font-size:12px">No shared rounds.</div>`}</div>`;
+              return `${sw}<div style="${scr(42)}">${theirRounds.map((rd, ri) => `<div class="m-row" data-mcomm-prof-rd="${ri}" style="padding:6px 0;cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(rd.course_name)}${rd.is_scramble ? ` <span class="m-pill blue" style="font-size:9px">Scramble</span>` : ""}${Comm.isPartialRound(rd) ? ` <span class="m-pill amber" style="font-size:9px" title="Some holes were not played. Partial rounds show here but never count in stats, records or boards.">${esc(Comm.partialLabel(rd, rd.holes_count))}</span>` : ""}</div><div class="m-row-sub">${esc(rd.date)}</div></div><strong>${Comm.fmtDiff(rd.diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No shared rounds.</div>`}</div>`;
+            })()}`;
               } else if (sub === "courses") {
                 body = `<div style="${scr(42)}">${theirCourses.map((c) => `<div class="m-row" style="padding:6px 0"><div class="m-row-main"><div class="m-row-title">${esc(c.course_name)}</div><div class="m-row-sub">${c.rounds} round${c.rounds === 1 ? "" : "s"} • avg ${Comm.fmtDiff(c.avg_diff)}</div></div><strong>${Comm.fmtDiff(c.best_diff)}</strong></div>`).join("") || `<div class="m-muted" style="font-size:12px">No course breakdown shared.</div>`}</div>`;
               } else if (sub === "bag") {
@@ -6232,6 +6238,19 @@
           <div style="display:flex;flex-direction:column;gap:8px;${scr(46)}">
             ${feedItems.map((it, fi) => {
               const a = it.author || {}; const st = it.stats || {}; const isDG = it.kind === "disc_golf_round" || it.kind === "ace";
+              if (isDG && window.LLRoundApp) {
+                const k = it.kudos || { count: 0, mine: false, names: [] };
+                const own = Boolean(a.is_self) || (Number(state.socialMyUserId || 0) > 0 && Number(a.user_id) === Number(state.socialMyUserId));
+                const btn = own ? `<span class="ll-kd-btn off">👏 ${k.count || 0}</span>`
+                  : (it.allow_kudos === false ? `<span class="ll-kd-btn off">👏 Kudos off</span>`
+                    : `<button type="button" class="ll-kd-btn${k.mine ? " on" : ""}" data-mcomm-kudos="${fi}" aria-pressed="${k.mine ? "true" : "false"}">👏 ${k.mine ? "Kudos given" : "Give kudos"}${k.count ? ` · ${k.count}` : ""}</button>`);
+                return window.LLRoundApp.cardHtml(it, {
+                  openAttr: `data-mcomm-open="${fi}"`,
+                  kudosHtml: `<div class="ll-kd-row">${btn}<button type="button" class="ll-kd-btn" data-mcomm-cmt="${fi}">💬 ${it.comments_count || 0}</button></div>`,
+                  companions: Comm.feedCompanions(it, mobileMeContext()),
+                  authorHtml: (au) => `<strong>${esc(au.display_name || au.username || "Player")}</strong>`,
+                });
+              }
               return `<div class="m-card" data-mcomm-open="${fi}" style="padding:10px;cursor:pointer">
                 <div style="font-size:12px;font-weight:700;display:flex;justify-content:space-between;gap:6px"><span>${esc(a.avatar_emoji || "👤")} ${esc(a.display_name || a.username)} <span class="m-muted" style="font-weight:400">• ${esc(it.date)}</span></span><span class="m-muted" style="font-weight:700;font-size:11px">${it.detail ? "🗺 " : ""}Open ›</span></div>
                 <div style="font-weight:700;font-size:13.5px;margin-top:2px">${esc(it.title)}${isDG && it.kind === "ace" ? ` <span class="m-pill amber" style="font-size:9px">★ ACE</span>` : ""}${isDG && Comm.isPartialRound(st) ? ` <span class="m-pill amber" style="font-size:9px" title="Some holes were not played. Partial rounds show here but never count in stats, records or boards.">${esc(Comm.partialLabel(st, st.holes))}</span>` : ""}</div>
@@ -6325,6 +6344,10 @@
       document.querySelectorAll("[data-mcomm-ff]").forEach((b) => { b.onclick = async () => { feedFilter = b.dataset.mcommFf; await loadTab("feed"); renderCommSheet(null); }; });
       document.querySelectorAll("[data-mcomm-lb]").forEach((b) => { b.onclick = async () => { lbMetric = b.dataset.mcommLb; await loadTab("boards"); renderCommSheet(null); }; });
       document.querySelectorAll("[data-mcomm-view]").forEach((b) => { b.onclick = () => { profileSub = "compare"; renderCommSheet(Number(b.dataset.mcommView)); }; });
+      document.querySelectorAll("[data-mcomm-prof-view]").forEach((b) => {
+        b.onclick = () => { savePref("social_prof_rounds_view", b.dataset.mcommProfView); const uid = profRoundsRef.author && profRoundsRef.author.user_id; reopen(uid != null ? Number(uid) : null, "members", "rounds"); };
+      });
+      if (window.LLRoundApp) window.LLRoundApp.bindCards(document);
       document.querySelectorAll("[data-mcomm-prof-rd]").forEach((el) => {
         el.onclick = () => {
           const rd = (profRoundsRef.rows || [])[Number(el.dataset.mcommProfRd)];
@@ -33259,7 +33282,7 @@
     } catch {}
   }
 
-  // ---- v11.8.6: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.8.7: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

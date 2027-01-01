@@ -4,6 +4,20 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.8.7",
+        "date": "2026-12-31",
+        "channel": "release",
+        "title": "Release v11.8.7 — Disc golf rounds as mini apps in Social + Mobile PWA v13.8.7",
+        "highlights": [
+            "Bundles Mobile PWA v13.8.7.",
+            "Social feed and profile rounds are now rich cards: to-par badge, throws, round time, cardmates, a GPS course sketch and a shaped hole-by-hole strip (side by side on desktop, Scorecard | GPS Map switch on the phone)",
+            "Open Round App: Scorecard with per-hole distances, GPS Map with hole pills, and Stats (scoring bar, fairway, C1/C2 putting, scramble, OB) with a player selector for cardmates",
+            "Maps inside posts no longer trap page scrolling (one finger scrolls, two fingers or Ctrl + wheel move the map)",
+            "Profile Rounds can show Cards or the classic Table, remembered per device",
+            "Shared round detail now carries hole distances and round time (additive; older apps and servers just hide them)",
+        ],
+    },
+    {
         "version": "11.8.6",
         "date": "2026-12-31",
         "channel": "release",
