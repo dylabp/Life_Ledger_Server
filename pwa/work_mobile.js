@@ -888,7 +888,7 @@
   }
   function renderTab(ctx) {
     const segs = segments(ctx);
-    if (!segs.length) return `<div class="m-card"><div class="m-row-sub">Work, Gig and Paystubs are turned off. Turn them back on in More → Features &amp; Modules. Your data is kept.</div></div>`;
+    if (!segs.length) return `<div class="m-card"><div class="m-row-sub">Work, Gig and Paystubs are turned off. Turn them back on in Settings → Apps &amp; Modules. Your data is kept.</div></div>`;
     let cur = ctx.readPref("work_sub", "overview");
     if (!segs.some((s) => s[0] === cur)) cur = segs[0][0];
     // Subtab bar (subtabs.js); falls back to the old chip row if an older cached shell is missing it.

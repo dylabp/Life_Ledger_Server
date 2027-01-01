@@ -2767,7 +2767,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v11.8.9 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v11.9.0 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -3615,7 +3615,7 @@ html[data-theme="light"] .m-hub-kpi {
   background: #ffffff;
 }
 
-/* ---- v11.8.9: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
+/* ---- v11.9.0: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
 html[data-card-style="elevated"] .m-card { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28); border-color: transparent; }
 html[data-card-style="tinted"] .m-card { background: color-mix(in srgb, var(--green) 7%, var(--surface)); }
 html[data-card-style="glass"] .m-card {
@@ -3683,7 +3683,7 @@ html[data-theme="mono_pro"][data-mode="light"] {
   --text: #0a0a0a; --text-muted: #6e6e6e; --green: #18181b; --green-soft: rgba(24,24,27,0.1);
 }
 
-/* ---- v11.8.9: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
+/* ---- v11.9.0: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
 .m-sim-exit-bar {
   position: fixed;
   top: calc(var(--safe-top) + 8px);
@@ -5140,3 +5140,19 @@ html .dg-ess-done { padding: 10px 12px; border-radius: 12px; background: color-m
 html .dg-mate-nudge { width: 100%; text-align: left; padding: 9px 12px; min-height: 44px; border-radius: 12px; border: 1px solid rgba(245,158,11,0.55); background: rgba(245,158,11,0.14); color: #fbbf24; font-size: 12.5px; font-weight: 600; cursor: pointer; }
 html .dg-hole-pill.warn { position: relative; border-color: rgba(245,158,11,0.7); }
 html .dg-hole-pill.warn::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
+
+/* ── Settings → Apps & Modules (phone) ── */
+.m-app-row + .m-app-row { border-top: 1px solid var(--border); }
+.m-app-row.is-off > .m-menu-row .m-menu-ico, .m-app-row.is-off > .m-menu-row .m-menu-title { opacity: 0.6; }
+.m-app-chev, .m-app-chev-gap { flex: 0 0 32px; width: 32px; min-height: 44px; }
+.m-app-chev { border: 0; background: transparent; color: var(--text-muted); font-size: 22px; line-height: 1; cursor: pointer; transition: transform .15s; }
+.m-app-chev.open { transform: rotate(90deg); }
+.m-app-subs { padding: 0 8px 8px 40px; background: var(--surface-2, transparent); }
+.m-app-sub.is-off .m-menu-title, .m-app-sub.is-off .m-menu-ico { opacity: 0.6; }
+.m-app-sw { display: inline-flex; align-items: center; justify-content: center; min-width: 52px; min-height: 44px; cursor: pointer; }
+.m-app-row input[type="checkbox"] { appearance: none; -webkit-appearance: none; flex: 0 0 auto; width: 42px; height: 24px; min-width: 42px; min-height: 0; margin: 0; border-radius: 99px; border: 1px solid var(--border); background: var(--surface-2, #222); position: relative; cursor: pointer; transition: background .15s, border-color .15s; }
+.m-app-row input[type="checkbox"]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--text-muted); transition: transform .15s, background .15s; }
+.m-app-row input[type="checkbox"]:checked { background: var(--green, #00c805); border-color: var(--green, #00c805); }
+.m-app-row input[type="checkbox"]:checked::after { transform: translateX(18px); background: #fff; }
+.m-app-row input[type="checkbox"]:disabled { opacity: 0.45; }
+.m-app-row input[type="checkbox"]:focus-visible { outline: 2px solid var(--green, #00c805); outline-offset: 2px; }

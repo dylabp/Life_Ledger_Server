@@ -204,7 +204,7 @@ window.MobileSetupHub = (function () {
       if (!live.length && !offs.length) return "";
       return '<div class="m-an-subhdr m-set-hdr">' + esc(g.icon) + " " + esc(g.label) + '</div>' +
         (live.length ? '<div class="m-menu-group">' + live.map(row).join("") + '</div>' : "") +
-        (offs.length ? '<details class="m-sh-off"><summary>Turned off (' + offs.length + '). Tap to turn on in Show / Hide Tabs</summary><div class="m-menu-group">' + offs.map(row).join("") + '</div></details>' : "");
+        (offs.length ? '<details class="m-sh-off"><summary>Turned off (' + offs.length + '). Tap to turn on in Apps & Modules</summary><div class="m-menu-group">' + offs.map(row).join("") + '</div></details>' : "");
     }).join("");
 
     return '<div class="m-card m-sh-head">' +

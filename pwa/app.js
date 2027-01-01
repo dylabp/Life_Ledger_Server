@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.8.9";
+  const PWA_VERSION = "13.9.0";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -494,23 +494,137 @@
     } catch {}
   }
 
-  function getDisabledTabs() {
-    const raw = readJsonPref("disabled_tabs", null);
-    if (!Array.isArray(raw)) return new Set(DEFAULT_MOBILE_DISABLED_TABS);
-    return new Set(raw);
+  // ---- Apps & Modules (Settings → Apps & Modules, shared with desktop) ----
+  // Source of truth = the synced settings rows (same keys as desktop: disabled_sections, feature_*, wellness_*_enabled,
+  // module_visibility_json) plus THIS PHONE'S OVERRIDES (pref `module_overrides`: a map of granular changes, see
+  // LL_MODULES.overlayAdd). getDisabledTabs()/isTabDisabled() and the legacy per-phone prefs below are DERIVED from that,
+  // so every existing reader keeps working. Tabs the catalog does not know (only "data") keep the old per-phone list.
+  let _mvVer = 0;
+  let _mvCache = null;
+  const MV_LEGACY_PREFS = { // legacy pref -> [app, sub, dflt-on]
+    wellness_sleep_enabled: ["health", "sleep", true], wellness_steps_enabled: ["health", "activity", true], wellness_weight_enabled: ["health", "body", true],
+    wellness_hydration_enabled: ["health", "hydration", true], wellness_mood_enabled: ["health", "mood", true], wellness_supplements_enabled: ["health", "supplements", false],
+    feature_cycle_tracker_enabled: ["health", "cycle", false], feature_diet_tracker_enabled: ["health", "diet", false], feature_trends_enabled: ["metrics", "trends", false],
+  };
+  function mvSynced() {
+    const o = {};
+    const arr = tbl("settings");
+    for (let i = 0; i < arr.length; i++) { const r = arr[i]; if (r && r.key) o[r.key] = r.value; }
+    return o;
   }
+  function mvOverlay() { const o = readJsonPref("module_overrides", {}); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; }
+  /** { ctx, dis:Set } for the current settings + phone overrides; cached until the snapshot, the overrides or an edit changes. */
+  function mvState() {
+    const M = window.LL_MODULES;
+    const arr = tbl("settings");
+    let ovRaw = "", legRaw = "";
+    try { ovRaw = localStorage.getItem("ll_m_module_overrides") || ""; legRaw = localStorage.getItem("ll_m_disabled_tabs") || ""; } catch (_) {}
+    const c = _mvCache;
+    if (c && c.arr === arr && c.len === arr.length && c.ov === ovRaw && c.leg === legRaw && c.ver === _mvVer) return c;
+    const ctx = M.ctxFromSettings(M.effectiveSettings(mvSynced(), mvOverlay()));
+    const dis = new Set();
+    let legacy = null;
+    try { legacy = legRaw ? JSON.parse(legRaw) : null; } catch (_) {}
+    const legacySet = Array.isArray(legacy) ? new Set(legacy) : new Set(DEFAULT_MOBILE_DISABLED_TABS);
+    ALL_MOBILE_TABS.forEach(([k]) => {
+      if (MOBILE_CORE_TABS.has(k)) return;
+      if (M.MOBILE_MAP[k]) { if (!M.mobileOn(k, ctx)) dis.add(k); } else if (legacySet.has(k)) dis.add(k);
+    });
+    _mvCache = { arr, len: arr.length, ov: ovRaw, leg: legRaw, ver: _mvVer, ctx, dis };
+    // keep the legacy per-phone prefs (read in many places) in step with the effective state
+    try {
+      Object.keys(MV_LEGACY_PREFS).forEach((pk) => {
+        const [app, sub] = MV_LEGACY_PREFS[pk];
+        const want = M.subChoice(app, sub, ctx) ? "1" : "0";
+        if (localStorage.getItem("ll_m_" + pk) !== want) localStorage.setItem("ll_m_" + pk, want);
+      });
+    } catch (_) {}
+    return _mvCache;
+  }
+  function mvCtx() { return mvState().ctx; }
+  /** Is this tab of an app on (shared Apps & Modules state + this phone's overrides)? */
+  function mvSubOn(app, sub) { const M = window.LL_MODULES; return !M || !M.subOn ? true : M.subOn(app, sub, mvCtx()); }
+  /** The first tab of an app that is on among `keys` (in that order), so a hidden tab never leaves a blank page. */
+  function mvFirstOn(app, keys, want) { return mvSubOn(app, want) ? want : (keys.find((k) => mvSubOn(app, k)) || want); }
+  /** disabled_sections as this phone sees it (synced value + this phone's overrides). */
+  function mvDisabledSections() { return String(mvCtx().s.disabled_sections || ""); }
+  /** How many of this phone's overrides actually differ from the synced state. */
+  function mvOverrideCount() {
+    const ov = mvOverlay(), syn = mvSynced(), M = window.LL_MODULES;
+    const dis = new Set(String(syn.disabled_sections || "").split(",").map((x) => x.trim()).filter(Boolean));
+    const mv = M.readVisibility(syn);
+    let n = 0;
+    Object.keys(ov).forEach((id) => {
+      const c = ov[id];
+      if (c.t === "sec") { if (!dis.has(c.k) !== !!c.on) n++; }
+      else if (c.t === "key") { if (String(syn[c.k] == null ? "" : syn[c.k]) !== String(c.v)) n++; }
+      else if (c.t === "sub") { if (!mv.subs_off.includes(c.id) !== !!c.on) n++; }
+    });
+    return n;
+  }
+  function mvBump() { _mvVer++; _mvCache = null; }
+  /** Apply granular changes either as this phone's override or to the synced settings rows (and drop any override they replace). */
+  async function mvApply(changes, { phoneOnly = false, msg = "" } = {}) {
+    const M = window.LL_MODULES;
+    if (!changes || !changes.length) return;
+    if (phoneOnly) {
+      try { localStorage.removeItem("ll_m_module_overrides_seed"); } catch (_) {}
+      saveJsonPref("module_overrides", M.overlayAdd(mvOverlay(), changes));
+      mvBump();
+      if (msg) toast(msg);
+      return;
+    }
+    const patch = M.applyChanges(mvSynced(), changes).patch;
+    const ov = mvOverlay();
+    let ovChanged = false;
+    changes.forEach((c) => { const id = c.t + ":" + (c.k || c.id); if (id in ov) { delete ov[id]; ovChanged = true; } });
+    if (ovChanged) saveJsonPref("module_overrides", ov);
+    if (state.snapshot && Object.keys(patch).length) {
+      const t = ensureTable("settings");
+      Object.keys(patch).forEach((k) => { const hit = t.find((r) => r.key === k); if (hit) hit.value = patch[k]; else t.push({ key: k, value: patch[k] }); });
+      mvBump();
+      await commitLocalEdit(msg);
+    } else { mvBump(); if (msg) toast(msg); }
+  }
+  /** One switch. Returns {refused} when it can't be changed (locked / last tab). */
+  async function mvSet(app, sub, on, opts = {}) {
+    const M = window.LL_MODULES;
+    const r = M.changesFor(mvCtx(), { app, sub: sub || undefined, on: !!on, force: !!opts.force });
+    if (r.refused) return { refused: r.refused };
+    await mvApply(r.changes, opts);
+    return {};
+  }
+  // Old per-phone writers (focus presets, wizards, the setup form) still call these; they now become THIS PHONE'S overrides.
+  function getDisabledTabs() { return new Set(mvState().dis); }
   function isTabDisabled(k) {
     if (!k || k === "more") return false; // Always keep More/Settings reachable
     if (k === "plans") return false; // Financial Plans is a segment of Money now (follows the synced financial_plans section toggle), not a tab you disable
     if (k === "analytics" && readPref("feature_trends_enabled", "0") === "1") return false; // Metrics & Trends = Trends chip (own switch) + Charts & Storage chip (this tab switch): reachable while either is on
-    return getDisabledTabs().has(k);
+    return mvState().dis.has(k);
   }
   function saveDisabledTabs(setOrArr) {
+    const M = window.LL_MODULES;
     const prev = getDisabledTabs();
-    const clean = [...new Set(Array.from(setOrArr).filter((k) => k && k !== "more"))];
-    const next = new Set(clean);
-    saveJsonPref("disabled_tabs", clean);
+    const want = new Set(Array.from(setOrArr).filter((k) => k && k !== "more"));
+    const legacy = [];
+    let ov = mvOverlay();
+    ALL_MOBILE_TABS.forEach(([k]) => {
+      if (MOBILE_CORE_TABS.has(k) || k === "more") return;
+      const m = M.MOBILE_MAP[k];
+      if (!m) { if (want.has(k)) legacy.push(k); return; }
+      const wantOn = !want.has(k);
+      const ctx = M.ctxFromSettings(M.effectiveSettings(mvSynced(), ov));
+      if (M.mobileOn(k, ctx) === wantOn) return;
+      const r = M.changesFor(ctx, { app: m[0], sub: m[1] || undefined, on: wantOn, force: true });
+      if (!r.refused) ov = M.overlayAdd(ov, r.changes);
+    });
+    const ovBefore = JSON.stringify(mvOverlay());
+    saveJsonPref("module_overrides", ov);
+    saveJsonPref("disabled_tabs", legacy);
+    if (JSON.stringify(ov) !== ovBefore) { try { localStorage.removeItem("ll_m_module_overrides_seed"); } catch (_) {} } // a real change, not the first-run no-op save
+    mvBump();
     // Keep Home icon visibility synced: re-enabling a disabled tab unhides it on Home too
+    const next = getDisabledTabs();
     const reEnabled = [...prev].filter((k) => !next.has(k));
     if (reEnabled.length && typeof getHomeHubCustom === "function" && typeof saveHomeHubCustom === "function") {
       try {
@@ -524,6 +638,39 @@
         }
       } catch {}
     }
+  }
+  /** First run after this update: turn what the phone showed before (its own tab list and metric prefs) into overrides, so nothing looks different. */
+  function mvMigrateLegacy() {
+    try {
+      if (localStorage.getItem("ll_m_module_overrides_v1_done") === "true" || !state.snapshot) return;
+      const M = window.LL_MODULES;
+      const raw = readJsonPref("disabled_tabs", null);
+      const want = new Set(Array.isArray(raw) ? raw : DEFAULT_MOBILE_DISABLED_TABS);
+      if (!Array.isArray(raw)) localStorage.setItem("ll_m_module_overrides_seed", "1"); // never customised: this phone just starts with the basics
+      let ov = mvOverlay();
+      const ctxNow = () => M.ctxFromSettings(M.effectiveSettings(mvSynced(), ov));
+      ALL_MOBILE_TABS.forEach(([k]) => {
+        const m = M.MOBILE_MAP[k];
+        if (!m || MOBILE_CORE_TABS.has(k)) return;
+        const wantOn = !want.has(k);
+        if (M.mobileOn(k, ctxNow()) === wantOn) return;
+        const r = M.changesFor(ctxNow(), { app: m[0], sub: m[1] || undefined, on: wantOn, force: true });
+        if (!r.refused) ov = M.overlayAdd(ov, r.changes);
+      });
+      Object.keys(MV_LEGACY_PREFS).forEach((pk) => {
+        const [app, sub, dflt] = MV_LEGACY_PREFS[pk];
+        let cur = null; try { cur = localStorage.getItem("ll_m_" + pk); } catch (_) {}
+        const wantOn = cur == null ? dflt : cur === "1";
+        const ctx = ctxNow();
+        if (M.subChoice(app, sub, ctx) === wantOn) return;
+        const r = M.changesFor(ctx, { app, sub, on: wantOn, force: true });
+        if (!r.refused) ov = M.overlayAdd(ov, r.changes);
+      });
+      saveJsonPref("module_overrides", ov);
+      saveJsonPref("disabled_tabs", ALL_MOBILE_TABS.map((t) => t[0]).filter((k) => !MOBILE_CORE_TABS.has(k) && !M.MOBILE_MAP[k] && want.has(k)));
+      localStorage.setItem("ll_m_module_overrides_v1_done", "true");
+      mvBump();
+    } catch (_) {}
   }
 
   function openIosWidgetSheet() {
@@ -709,73 +856,6 @@
     draw();
   }
 
-  function openDisableTabsSheet() {
-    const dis = getDisabledTabs();
-    const groups = [
-      ["Core & Daily", ["today", "checkin", "calendar", "planner", "divisions", "tasks", "routines", "shopping", "mail"]],
-      ["Money & Planning", ["money", "bills", "goals", "invest"]],
-      ["Work", ["work"]],
-      ["School", ["school"]],
-      ["Vehicles", ["vehicles"]],
-      ["Health & Wellness", ["wellness", "meds"]],
-      ["Disc Golf", ["dg_rounds", "dg_courses", "dg_people", "dg_bag", "dg_pbs"]],
-      ["Running", ["run_log", "run_shoes", "run_pbs"]],
-      ["Social", ["social"]],
-      ["Tools & Archive", ["data", "analytics", "everything"]],
-    ];
-    const lookup = {};
-    ALL_MOBILE_TABS.forEach((t) => { lookup[t[0]] = t; });
-    openSheet(`
-      <h3>🚫 Show / Hide Entire Tabs</h3>
-      <div class="m-muted" style="font-size:12.5px">Turn off any tab or subtab you don't use (${dis.size} currently hidden). Hidden tabs disappear from your nav bar, Home grid, subtab bars, and search. <strong>All saved data stays safe.</strong></div>
-      <div style="display:flex;flex-direction:column;gap:10px;max-height:52dvh;overflow-y:auto">
-        ${groups.map(([gName, keys]) => `
-          <div>
-            <div class="m-an-subhdr" style="margin:2px 2px 4px">${esc(gName)}</div>
-            <div style="display:flex;flex-direction:column;gap:5px">
-              ${keys.filter((k) => lookup[k]).map((k) => {
-                const [, ico, lbl] = lookup[k];
-                return `<label class="m-toggle-row">
-                  <input type="checkbox" class="m-row-check" data-dis-tab-toggle="${esc(k)}" ${!dis.has(k) ? "checked" : ""} />
-                  <span>${ico} ${esc(lbl)}${k === "bills" ? " &amp; Subs (a segment of Money)" : ""}</span>
-                </label>`;
-              }).join("")}
-            </div>
-          </div>
-        `).join("")}
-      </div>
-      <div class="m-btn-row">
-        <button type="button" class="m-btn" id="btn-dis-tabs-minimal">🌱 Minimal</button>
-        <button type="button" class="m-btn" id="btn-dis-tabs-reset">Show All</button>
-        <button type="button" class="m-btn primary" id="btn-dis-tabs-done">Done</button>
-      </div>
-    `);
-    document.querySelectorAll("[data-dis-tab-toggle]").forEach((cb) => {
-      cb.onchange = () => {
-        const cur = getDisabledTabs();
-        if (cb.checked) cur.delete(cb.dataset.disTabToggle);
-        else cur.add(cb.dataset.disTabToggle);
-        saveDisabledTabs(cur);
-      };
-    });
-    const minBtn = document.getElementById("btn-dis-tabs-minimal");
-    if (minBtn) minBtn.onclick = () => {
-      saveDisabledTabs(DEFAULT_MOBILE_DISABLED_TABS);
-      toast("Minimal mode applied — only core basics shown 🌱");
-      openDisableTabsSheet();
-    };
-    document.getElementById("btn-dis-tabs-reset").onclick = () => {
-      saveDisabledTabs([]);
-      toast("All tabs enabled ✓");
-      openDisableTabsSheet();
-    };
-    document.getElementById("btn-dis-tabs-done").onclick = () => {
-      closeSheet();
-      if (isTabDisabled(state.tab)) state.tab = getActiveNavTabs(state.focus)[0][0] || "more";
-      render();
-    };
-  }
-
   function getActiveNavTabs(focusKey) {
     const fk = focusKey || state.focus || "divisions";
     const dis = getDisabledTabs();
@@ -926,6 +1006,13 @@
     try { return localStorage.getItem("ll_m_" + k) || fallback; } catch { return fallback; }
   }
   function savePref(k, v) {
+    if (typeof MV_LEGACY_PREFS !== "undefined" && MV_LEGACY_PREFS[k] && typeof mvSet === "function" && window.LL_MODULES && state && state.snapshot) {
+      // An old per-phone switch (wellness metrics, Cycle, Diet, Trends) is now a THIS-PHONE override of the shared Apps & Modules state
+      const [app, sub] = MV_LEGACY_PREFS[k];
+      const on = String(v) === "1" || String(v) === "true";
+      if (window.LL_MODULES.subChoice(app, sub, mvCtx()) !== on) mvSet(app, sub, on, { phoneOnly: true, force: true });
+      return;
+    }
     try { localStorage.setItem("ll_m_" + k, String(v)); } catch {}
   }
 
@@ -1479,6 +1566,13 @@
     };
   }
   document.addEventListener("input", (e) => { const f = e.target && e.target.closest && e.target.closest("#m-modal-host form"); if (f) _saveMDraft(f); }, true);
+  document.addEventListener("input", (e) => {
+    const t = e.target;
+    if (!t || t.id !== "m-apps-filter") return;
+    const q = String(t.value || "").trim().toLowerCase();
+    document.querySelectorAll("[data-m-app-find]").forEach((el) => { el.style.display = !q || (el.getAttribute("data-m-app-find") || "").includes(q) ? "" : "none"; });
+    document.querySelectorAll("[data-m-app-group]").forEach((g) => { g.style.display = [...g.querySelectorAll("[data-m-app-find]")].some((el) => el.style.display !== "none") ? "" : "none"; });
+  });
   document.addEventListener("change", (e) => {
     const t = e.target;
     if (t && t.id === "m-cal-month-jump" && /^\d{4}-\d{2}$/.test(t.value || "")) {
@@ -2643,6 +2737,7 @@
   }
 
   async function commitLocalEdit(msg) {
+    mvBump();
     if (state.simMode) {
       if (msg) toast(`[Sim] ${msg}`);
       render();
@@ -5297,7 +5392,7 @@
     const opts = catalog.filter(([, , tabKey]) => okTab(tabKey));
     openSheet(`
       <h3>+ Quick Add</h3>
-      <div class="m-muted" style="font-size:11.5px;margin-bottom:6px">Showing only enabled modules. Add more anytime in <strong>More → Show / Hide Tabs</strong>.</div>
+      <div class="m-muted" style="font-size:11.5px;margin-bottom:6px">Showing only enabled modules. Add more anytime in <strong>Settings → Apps &amp; Modules</strong>.</div>
       <div class="m-qa-grid">
         ${opts.map(([k, lbl]) => `<button type="button" class="m-btn m-qa-btn" data-qa="${k}">${lbl}</button>`).join("")}
       </div>
@@ -6026,6 +6121,7 @@
     const isDummyM = (m) => Boolean(m && (m.is_dummy || Number(m.user_id) < 0));
     const validTabs = ["profile", "feed", "members", "boards", "friends", "privacy"];
     let activeTab = validTabs.includes(initialTab) ? (initialTab === "members" && !preselectUserId ? "feed" : initialTab) : "feed";
+    if (!mvSubOn("social", activeTab)) activeTab = ["feed", "members", "boards", "friends"].find((k) => mvSubOn("social", k)) || "privacy";
     let members = [];
     let memberFilter = "all";
     let memberSearch = "";
@@ -6193,10 +6289,10 @@
       paint(`
         ${pageHost ? "" : "<h3>🌐 Social Hub</h3>"}
         ${LLMSubtabs.html([
-          { label: "Feed", attrs: 'data-mcomm-tab="feed"', active: activeTab === "feed" },
-          { label: "People", attrs: 'data-mcomm-tab="members"', active: activeTab === "members", badge: otherMembers.length },
-          { label: "Boards", attrs: 'data-mcomm-tab="boards"', active: activeTab === "boards" },
-          { label: "Friends", attrs: 'data-mcomm-tab="friends"', active: activeTab === "friends", badge: pendCnt || "", warn: true },
+          mvSubOn("social", "feed") && { label: "Feed", attrs: 'data-mcomm-tab="feed"', active: activeTab === "feed" },
+          mvSubOn("social", "members") && { label: "People", attrs: 'data-mcomm-tab="members"', active: activeTab === "members", badge: otherMembers.length },
+          mvSubOn("social", "boards") && { label: "Boards", attrs: 'data-mcomm-tab="boards"', active: activeTab === "boards" },
+          mvSubOn("social", "friends") && { label: "Friends", attrs: 'data-mcomm-tab="friends"', active: activeTab === "friends", badge: pendCnt || "", warn: true },
           { label: "Privacy", attrs: 'data-mcomm-tab="privacy"', active: activeTab === "privacy" },
           { label: "Me", attrs: 'data-mcomm-tab="profile"', active: activeTab === "profile" },
         ], { label: "Social sections", sticky: !!pageHost, inset: !pageHost })}
@@ -6470,7 +6566,7 @@
   }
   function renderSocialTab() {
     if (!socialFeatureOn()) {
-      return `<div class="m-card"><div class="m-card-title"><span>🌐 Social is switched off</span></div><div class="m-muted" style="font-size:12.5px;line-height:1.5">Turn it back on in More → Full Mobile Setup Wizard (section 5, Features &amp; Modules) or in Settings on the desktop app. Nothing was deleted: your rounds, runs and workouts are all still here.</div></div>`;
+      return `<div class="m-card"><div class="m-card-title"><span>🌐 Social is switched off</span></div><div class="m-muted" style="font-size:12.5px;line-height:1.5">Turn it back on in Settings → Apps &amp; Modules. Nothing was deleted: your rounds, runs and workouts are all still here.</div></div>`;
     }
     if (!(state.auth && state.auth.token)) {
       return `<div class="m-card"><div class="m-card-title"><span>🌐 Social</span></div><div class="m-muted" style="font-size:12.5px;line-height:1.5">Social shows your friends&apos; rounds, runs and workouts from your LifeLedger sync server. Sign in to a sync server to use it. Your own Disc Golf, Running and Workouts always stay on this phone, signed in or not.</div></div>`;
@@ -7761,7 +7857,7 @@
     return false;
   }
   function getDueMobileGigReminders() {
-    const disSec = (tbl("settings").find((r) => r.key === "disabled_sections") || {}).value || "";
+    const disSec = mvDisabledSections();
     if (String(disSec).split(",").map((x) => x.trim()).includes("spark")) return [];
     const now = new Date();
     const td = todayISO();
@@ -12517,13 +12613,10 @@
         </div>
         <div class="m-field"><label>5. v7.0 Features &amp; Modules</label>
           <div style="display:flex;flex-direction:column;gap:6px">
-            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="trendsOn" ${readPref("feature_trends_enabled", "0") === "1" ? "checked" : ""} /><span>📈 Trends chip in Metrics &amp; Trends (changes over time)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="socialOn" ${socialFeatureOn() ? "checked" : ""} /><span>🌐 Social (friends&apos; rounds, runs &amp; workouts). Off hides it; nothing is deleted</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="smartDet" ${readPref("exp_smart_detectors_enabled", "0") === "1" ? "checked" : ""} /><span>🛰️ Smart Detectors (bills, dupes, fees, meds)</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="quickLinks" ${readPref("exp_quick_links_enabled", "0") === "1" ? "checked" : ""} /><span>🔗 Quick-Pay / Bank App Deep Links</span></label>
             <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="autoLoan" ${readPref("exp_auto_loan_payment_enabled", "0") === "1" ? "checked" : ""} /><span>🏦 Auto-Recognize Loan Payments</span></label>
-            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="cycleTrk" ${readPref("feature_cycle_tracker_enabled", "0") === "1" ? "checked" : ""} /><span>🌸 Cycle &amp; Period Tracker (private)</span></label>
-            <label class="m-toggle-row"><input type="checkbox" class="m-row-check" name="dietTrk" ${readPref("feature_diet_tracker_enabled", "0") === "1" ? "checked" : ""} /><span>🥗 Diet &amp; Nutrition Tracker (off by default)</span></label>
           </div>
         </div>
         <div class="m-field"><label>6. Household Mode</label>
@@ -12556,12 +12649,9 @@
       savePref("card_style", f.cardStyle.value);
       savePref("bg_pattern", f.bgPattern.value);
       savePref("exp_smart_detectors_enabled", f.smartDet.checked ? "1" : "0");
-      savePref("feature_trends_enabled", f.trendsOn.checked ? "1" : "0");
       if (f.socialOn && f.socialOn.checked !== socialFeatureOn()) { setMobileSetting("feature_social_enabled", f.socialOn.checked ? "true" : "false"); markDirty(); }
       savePref("exp_quick_links_enabled", f.quickLinks.checked ? "1" : "0");
       savePref("exp_auto_loan_payment_enabled", f.autoLoan.checked ? "1" : "0");
-      savePref("feature_cycle_tracker_enabled", f.cycleTrk.checked ? "1" : "0");
-      savePref("feature_diet_tracker_enabled", f.dietTrk.checked ? "1" : "0");
       savePref("theme_mode", newThemeMode); state.themeMode = newThemeMode;
       state.theme = applyTheme(newTheme, newThemeMode); savePref("theme", state.theme);
       state.mDrawerOpen = false;
@@ -12699,7 +12789,7 @@
     const ciToday = tbl("daily_checkins").find((c) => c.date === td) || null;
     const wellToday = tbl("wellness_daily").find((w) => w.date === td) || {};
     const ciDone = Boolean(ciToday && (ciToday.completed_at || ciToday.mood_label || ciToday.reflection));
-    const disSecSetting = (tbl("settings").find((r) => r.key === "disabled_sections") || {}).value || "";
+    const disSecSetting = mvDisabledSections();
     const sparkDisabled = String(disSecSetting).split(",").map((x) => x.trim()).includes("spark");
     const sparkRemSetting = (tbl("settings").find((r) => r.key === "my_day_remind_spark") || {}).value;
     const sparkHiddenByFocus = ["disc_golf", "running", "sports", "health"].includes(state.focus);
@@ -12883,7 +12973,7 @@
   // The `bills` tab key stays as an alias so saved nav bars, presets, quick-add and search keep working.
   // Financial Plans is a segment of Money (not its own app). Follows the synced `financial_plans` section toggle (desktop Master Control Center).
   function plansSegOn() {
-    const dis = (tbl("settings").find((r) => r.key === "disabled_sections") || {}).value || "";
+    const dis = mvDisabledSections();
     return !String(dis).split(",").map((x) => x.trim()).includes("financial_plans");
   }
   function plansSegShowing() {
@@ -12923,7 +13013,7 @@
   // table as desktop, so it syncs) plus live utilization from your credit card accounts. Nothing is estimated: no
   // credit bureau API is available to individuals, so there is no auto-pull and no synthetic score.
   function creditSegOn() {
-    const dis = (tbl("settings").find((r) => r.key === "disabled_sections") || {}).value || "";
+    const dis = mvDisabledSections();
     return !String(dis).split(",").map((x) => x.trim()).includes("credit");
   }
   function creditBand(score) {
@@ -14792,16 +14882,29 @@
     const onWell = page === "wellness";
     const wellOn = onWell || !isTabDisabled("wellness");
     const plain = (lbl) => String(lbl).replace(/^[^\p{L}\p{N}]+/u, "");
-    const items = wellOn ? availableWellSegs().map(([k, lbl]) => ({
-      label: plain(lbl),
-      attrs: onWell ? `data-m-well-seg="${k}"` : `data-m-tab="wellness" data-m-well-sub="${k}"`,
-      active: onWell && seg === k,
-    })) : [];
+    // Sleep, Activity, Body, Hydration and Mood share ONE "Tracking" tab; its metrics show as a second row while it is open
+    const segsAll = wellOn ? availableWellSegs() : [];
+    const metrics = segsAll.filter(([k]) => k !== "overview");
+    const grouped = metrics.length >= 2;
+    const attrsFor = (k) => (onWell ? `data-m-well-seg="${k}"` : `data-m-tab="wellness" data-m-well-sub="${k}"`);
+    const items = [];
+    segsAll.forEach(([k, lbl]) => {
+      if (grouped && k !== "overview") return;
+      items.push({ label: plain(lbl), attrs: attrsFor(k), active: onWell && seg === k });
+    });
+    if (grouped) {
+      const lastMetric = metrics.some(([k]) => k === state.wellSeg) ? state.wellSeg : metrics[0][0];
+      const inTracking = onWell && metrics.some(([k]) => k === seg);
+      items.splice(segsAll.some(([k]) => k === "overview") ? 1 : 0, 0, { label: "Tracking", attrs: attrsFor(inTracking ? seg : lastMetric), active: inTracking });
+    }
     if ((getFitnessMode() !== "running_only" && state.focus !== "no_workout") || page === "workouts") {
       items.push({ label: "Workouts", attrs: 'data-m-tab="workouts"', active: page === "workouts" });
     }
     if (!isTabDisabled("meds") || page === "meds") items.push({ label: "Meds", attrs: 'data-m-tab="meds"', active: page === "meds" });
-    return LLMSubtabs.html(items, { label: "Health views", sticky: true });
+    const second = grouped && onWell && metrics.some(([k]) => k === seg)
+      ? LLMSubtabs.html(metrics.map(([k, lbl]) => ({ label: plain(lbl), attrs: attrsFor(k), active: seg === k })), { label: "Tracking metrics" })
+      : "";
+    return LLMSubtabs.html(items, { label: "Health views", sticky: true }) + second;
   }
   function renderWellnessTab(opts) {
     const segs = availableWellSegs();
@@ -14836,7 +14939,7 @@
     return `
       <div class="m-card m-card-hero">
         <div class="m-card-title"><span>♥ Health Summary</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-w-vitals">Update</button></div>
-        <div class="m-muted" style="font-size:12px">Toggle metrics anytime in <strong>Settings → Features &amp; Modules</strong>.</div>
+        <div class="m-muted" style="font-size:12px">Toggle metrics anytime in <strong>Settings → Apps &amp; Modules</strong>.</div>
       </div>
 
       ${hydOn ? `<div class="m-card" style="border-left:3px solid #06b6d4;padding:12px;gap:8px">
@@ -21033,6 +21136,61 @@
     if (excBtn) excBtn.onclick = () => { document.getElementById("m-hun-exc-out").textContent = exc[Math.floor(Math.random() * exc.length)]; };
   }
 
+  function openAppsModules() {
+    closeSheet();
+    state.prevTab = state.tab; state.tab = "more"; state.moreSub = "apps";
+    render(); window.scrollTo(0, 0);
+  }
+  /** Settings → Apps & Modules on the phone: same apps and tabs as the desktop page (LL_MODULES). Switches sync; "just this phone" keeps an override. */
+  function renderAppsModulesMobile() {
+    const M = window.LL_MODULES;
+    if (!M || !M.APPS) return `<div class="m-card"><div class="m-row-sub">The apps list did not load. Refresh the app.</div></div>`;
+    const ctx = mvCtx();
+    const phoneApps = new Set(["overview", "transactions", "accounts"].concat(Object.values(M.MOBILE_MAP).map((m) => m[0])));
+    const nOv = mvOverrideCount();
+    const seeded = localStorage.getItem("ll_m_module_overrides_seed") === "1";
+    const open = state.mvOpen || {};
+    const sw = (on, attrs, label, disabled) => `<input type="checkbox" ${attrs} ${on ? "checked" : ""} ${disabled ? "disabled" : ""} aria-label="${esc(label)}" />`;
+    const appHtml = (a) => {
+      const locked = !!(a.master && a.master.locked);
+      const on = M.appOn(a.key, ctx);
+      const n = M.tabCounts(a.key, ctx);
+      const hasSubs = a.subs.length > 1;
+      const isOpen = hasSubs && !!open[a.key];
+      const find = `${a.label} ${a.desc} ${a.subs.map((x) => x.label).join(" ")}`.toLowerCase();
+      let grp = "";
+      const subs = isOpen ? a.subs.map((sub) => {
+        const choice = M.subChoice(a.key, sub.key, ctx);
+        let head = "";
+        if ((sub.group || "") !== grp) { grp = sub.group || ""; if (grp) head = `<div class="m-an-subhdr" style="margin:8px 2px 2px">${grp === "tracking" ? "📊 Daily tracking" : esc(grp)}</div>`; }
+        const right = sub.locked ? `<span class="m-pill neutral">Always on</span>` : sw(choice, `data-m-mv-app="${esc(a.key)}" data-m-mv-sub="${esc(sub.key)}"`, `${sub.label} in ${a.label}`, !(on || locked));
+        return `${head}<label class="m-menu-row m-app-sub ${choice ? "" : "is-off"}" style="cursor:default"><span class="m-menu-ico">${esc(sub.icon || "")}</span><span class="m-menu-main"><div class="m-menu-title" style="font-weight:600">${esc(sub.label)}</div></span>${right}</label>`;
+      }).join("") : "";
+      return `<div class="m-app-row ${on ? "" : "is-off"}" data-m-app-find="${esc(find)}">
+        <div class="m-menu-row" style="cursor:default;align-items:center">
+          ${hasSubs ? `<button type="button" class="m-app-chev ${isOpen ? "open" : ""}" data-m-apps-expand="${esc(a.key)}" aria-expanded="${isOpen ? "true" : "false"}" aria-label="Show tabs of ${esc(a.label)}">›</button>` : `<span class="m-app-chev-gap"></span>`}
+          <span class="m-menu-ico">${esc(a.icon)}</span>
+          <span class="m-menu-main"><div class="m-menu-title">${esc(a.label)}</div><div class="m-menu-sub">${esc(a.desc)}${hasSubs ? ` · ${on ? `${n.on} of ${n.total}` : n.total} tabs` : ""}</div></span>
+          ${locked ? `<span class="m-pill neutral">Always on</span>` : `<label class="m-app-sw">${sw(on, `data-m-mv-app="${esc(a.key)}"`, `${a.label} app`, false)}</label>`}
+        </div>
+        ${isOpen ? `<div class="m-app-subs">${on || locked ? "" : `<div class="m-muted" style="font-size:11.5px;margin:2px 2px 6px">This app is off. Your tab choices are kept and come back when you turn it on.</div>`}${subs}</div>` : ""}
+      </div>`;
+    };
+    const groups = M.GROUPS.filter(([gid]) => gid !== "system").map(([gid, glabel]) => {
+      const apps = M.APPS.filter((a) => a.group === gid && phoneApps.has(a.key));
+      return apps.length ? `<div class="m-app-group" data-m-app-group><div class="m-an-subhdr m-set-hdr">${esc(glabel)}</div><div class="m-menu-group">${apps.map(appHtml).join("")}</div></div>` : "";
+    }).join("");
+    return `<button type="button" class="m-sub-back" data-more-sub="settings">‹ Settings</button>
+      <div class="m-card" style="padding:12px 14px">
+        <div class="m-card-title"><span>🧩 Apps &amp; Modules</span><span class="m-pill green">Syncs</span></div>
+        <div class="m-muted" style="font-size:12px">Turn off what you don't use. The arrow opens an app's tabs (Sleep, Mood, Compare…). <strong>Nothing is ever deleted</strong>: turn it back on and it is all still there. These choices sync with your desktop.</div>
+        <label class="m-toggle-row" style="margin-top:8px"><input type="checkbox" class="m-row-check" id="chk-m-mv-phone" ${state.mvPhoneOnly ? "checked" : ""} /><span>Change just this phone<span class="m-muted" style="display:block;font-size:11px">Off: the change applies on all your devices.</span></span></label>
+        ${nOv ? `<div class="m-row-sub" style="margin-top:8px">${seeded ? "This phone starts with just the basics. Turn on what you want below, or match your other devices." : `This phone differs from your other devices on ${nOv} switch${nOv === 1 ? "" : "es"}.`}</div><div style="margin-top:6px"><button type="button" class="m-btn sm" id="btn-m-mv-match">Match my other devices</button></div>` : ""}
+      </div>
+      <input type="search" class="m-input" id="m-apps-filter" placeholder="Find an app or tab…" autocomplete="off" style="margin:8px 0" aria-label="Find an app or tab" />
+      ${groups}`;
+  }
+
   function renderMoreTab() {
     const sub = state.moreSub || "";
     const sAdv = readPref("settings_adv", "0") === "1" || isAnalyst();
@@ -21071,7 +21229,7 @@
       { id: "appearance", attr: 'data-more-sub="appearance"', ico: "🎨", title: "Themes & Style", sub: `${THEMES.length} themes (Light & Dark), colors, cards & text size`, kws: "theme color palette dark light obsidian emerald tokyo sunset mono robinhood catppuccin apple vista windows win11 win10 win8 win7 winxp win98 sepia dracula gruvbox midnight text size font radius corners gap pad gradient wallpaper pattern custom css pwa icon save theme sync theme theme sync" },
       { id: "focus", attr: 'data-more-sub="focus"', ico: "📐", title: "App Layout", sub: "Home Icon Hub, bottom bars, sidebars, drawers & phone spacing", kws: "app layout home hub icons simple kids bottom bar sidebar left right drawer zen top tabs grid roomy dense clean reorder" },
       { id: "presets", attr: 'data-more-sub="presets"', ico: "🧩", title: "Module Presets & Detail Mode", sub: `${curPreset.label} • Presets, workouts split & Simple/Basic/Advanced/Analyst`, kws: "preset module presets focus finance disc golf running health workout everyday essentials all-around fitness mode student simple basic advanced analyst data depth detail depth" },
-      { id: "dis_tabs", attr: 'id="btn-more-dis-tabs"', ico: "🚫", title: "Show / Hide Entire Tabs", sub: "Enable or hide any tab or subtab (Money, Disc Golf, Running, School, etc.)", kws: "show hide disable enable remove tabs subtabs navigation bottom bar sidebar menu customize" },
+      { id: "dis_tabs", attr: 'data-more-sub="apps"', ico: "🧩", title: "Apps & Modules", sub: "Turn apps and their tabs (Mood, Sleep, Compare…) on or off", kws: "apps modules show hide disable enable remove tabs subtabs sub tabs navigation bottom bar sidebar menu customize turn off on health disc golf social cycle diet mood sleep comparisons" },
       { id: "integrations", attr: 'data-more-sub="integrations"', ico: "🔌", title: "Integrations", sub: "Choose what shows on Calendar, Reminders & My Day (bills, paydays, school, workouts…)", kws: "integrations integration calendar show hide events bills paydays transactions reminders my day sources feeds toggle what shows where connect link modules cross" },
       { id: "plugins", attr: 'data-more-sub="plugins"', ico: "🧰", title: "Plugins", sub: "Private add-ons from your own sync server (off by default)", kws: "plugins plugin add-on addon private custom extension home server" },
       { id: "social", attr: 'id="btn-more-community"', ico: "🌐", title: "Social & Friends", sub: "What friends see on Disc Golf & Running", kws: "social friends sharing community profile visibility compare" },
@@ -21105,6 +21263,8 @@
       { id: "med_plans", attr: 'data-m-tab="meds"', ico: "💊", title: "Medications • Dose Changes & Titration", sub: "Planned dose ramps/tapers, GLP-1/SSRI templates & side effects", kws: "medication meds titration dose change ramp taper glp-1 ssri side effect override refill runout" },
     ];
     window.__llSettingsSearchItems = MOBILE_SETTINGS_SEARCH_ITEMS;
+
+    if (sub === "apps") return renderAppsModulesMobile();
 
     if (sub === "search") {
       const MS = window.MobileSearch;
@@ -21229,57 +21389,14 @@
       return `${backToSettings}
         <div class="m-card" style="padding:12px 14px">
           <div class="m-card-title"><span>🧩 Features &amp; Modules</span><span class="m-pill green">Optional</span></div>
-          <div class="m-muted" style="font-size:12px">Turn optional modules or entire tabs on/off cleanly without losing saved data.</div>
+          <div class="m-muted" style="font-size:12px">Extra automations and helpers. Apps and their tabs (Cycle &amp; Diet trackers, Wellness metrics, Disc Golf…) are switched on or off in <strong>Apps &amp; Modules</strong>.</div>
         </div>
         <div class="m-menu-group" style="margin-top:8px">
-          <button type="button" class="m-menu-row" id="btn-more-dis-tabs">
-            <span class="m-menu-ico">🚫</span>
-            <span class="m-menu-main"><div class="m-menu-title">Show / Hide Entire Tabs</div><div class="m-menu-sub">Hide any tab or subtab across nav bar, Home &amp; search${getDisabledTabs().size ? ` • ${getDisabledTabs().size} hidden` : ""}</div></span>
+          <button type="button" class="m-menu-row" data-more-sub="apps">
+            <span class="m-menu-ico">🧩</span>
+            <span class="m-menu-main"><div class="m-menu-title">Apps &amp; Modules</div><div class="m-menu-sub">Turn apps and their tabs on or off</div></span>
             <span class="m-menu-chev">›</span>
           </button>
-        </div>
-
-        <div class="m-an-subhdr" style="margin:8px 4px 4px">Health &amp; Personal</div>
-        <div class="m-menu-group">
-          <div class="m-menu-row" style="cursor:default">
-            <span class="m-menu-ico">🌸</span>
-            <span class="m-menu-main"><div class="m-menu-title">Cycle &amp; Period Tracker</div><div class="m-menu-sub">Private local-first period, fertility, IUD, intimacy &amp; med tie-ins (off by default)</div></span>
-            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-cycle-enabled" ${cycOn ? "checked" : ""} /></label>
-          </div>
-          ${cycOn ? `<button type="button" class="m-menu-row" data-more-sub="cycle_tracker">
-            <span class="m-menu-ico">🩸</span>
-            <span class="m-menu-main"><div class="m-menu-title">Open Cycle Tracker</div><div class="m-menu-sub">Predictions, symptoms, intimacy, IUD &amp; linked meds</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
-          <div class="m-menu-row" style="cursor:default">
-            <span class="m-menu-ico">🥗</span>
-            <span class="m-menu-main"><div class="m-menu-title">Diet &amp; Nutrition Tracker</div><div class="m-menu-sub">Calories, macros, water, offline foods &amp; fasting timer (off by default)</div></span>
-            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-m-diet-enabled" ${dietOn ? "checked" : ""} /></label>
-          </div>
-          ${dietOn ? `<button type="button" class="m-menu-row" data-more-sub="diet_tracker">
-            <span class="m-menu-ico">🍳</span>
-            <span class="m-menu-main"><div class="m-menu-title">Open Diet Tracker</div><div class="m-menu-sub">Meals, macros, hydration, offline food library &amp; fasting</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
-        </div>
-
-        <div class="m-an-subhdr" style="margin:10px 4px 4px">Wellness Tracking Metrics</div>
-        <div class="m-menu-group">
-          <div class="m-menu-row" style="cursor:default">
-            <span class="m-menu-ico">💧</span>
-            <span class="m-menu-main"><div class="m-menu-title">Hydration / Water</div><div class="m-menu-sub">Quick-tap bottle presets &amp; daily water goal</div></span>
-            <label style="display:flex;align-items:center"><input type="checkbox" data-m-well-toggle="hydration" ${isWellnessMetricOn("hydration") ? "checked" : ""} /></label>
-          </div>
-          ${isWellnessMetricOn("hydration") ? `<button type="button" class="m-menu-row" id="btn-m-feat-water-presets">
-            <span class="m-menu-ico">🧴</span>
-            <span class="m-menu-main"><div class="m-menu-title">Hydration Presets &amp; Goal</div><div class="m-menu-sub">${getHydrationPresets().length} preset(s) • Goal ${fmtWaterOz(getHydrationGoalOz())}</div></span>
-            <span class="m-menu-chev">›</span>
-          </button>` : ""}
-          <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">😴</span><span class="m-menu-main"><div class="m-menu-title">Sleep</div><div class="m-menu-sub">Last night's sleep tracking</div></span><label><input type="checkbox" data-m-well-toggle="sleep" ${isWellnessMetricOn("sleep") ? "checked" : ""} /></label></div>
-          <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">👣</span><span class="m-menu-main"><div class="m-menu-title">Steps</div><div class="m-menu-sub">Daily step count</div></span><label><input type="checkbox" data-m-well-toggle="steps" ${isWellnessMetricOn("steps") ? "checked" : ""} /></label></div>
-          <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">⚖️</span><span class="m-menu-main"><div class="m-menu-title">Body / Weight</div><div class="m-menu-sub">Weight check-ins</div></span><label><input type="checkbox" data-m-well-toggle="weight" ${isWellnessMetricOn("weight") ? "checked" : ""} /></label></div>
-          <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">🙂</span><span class="m-menu-main"><div class="m-menu-title">Mind &amp; Mood</div><div class="m-menu-sub">Mood &amp; energy rating</div></span><label><input type="checkbox" data-m-well-toggle="mood" ${isWellnessMetricOn("mood") ? "checked" : ""} /></label></div>
-          <div class="m-menu-row" style="cursor:default"><span class="m-menu-ico">🧪</span><span class="m-menu-main"><div class="m-menu-title">Supplements</div><div class="m-menu-sub">Separate from Meds (Bicarb, Beetroot, Creatine &amp; 60+ DB)</div></span><label><input type="checkbox" data-m-well-toggle="supplements" ${isWellnessMetricOn("supplements") ? "checked" : ""} /></label></div>
         </div>
 
         <div class="m-an-subhdr" style="margin:10px 4px 4px">Money &amp; Automations</div>
@@ -21397,7 +21514,7 @@
       return `${backToSettings}${depthBar}
         <div class="m-card" style="padding:12px 14px">
           <div class="m-card-title"><span>🛠️ Advanced Settings</span><span class="m-pill neutral">Power Controls</span></div>
-          <div class="m-muted" style="font-size:12px">Deeper app behavior, startup defaults &amp; data reset tools. Optional feature toggles live in <strong>Features &amp; Modules</strong>; simulators &amp; debug tools live in <strong>Developer Settings</strong>.</div>
+          <div class="m-muted" style="font-size:12px">Deeper app behavior, startup defaults &amp; data reset tools. Apps and tabs are switched on or off in <strong>Apps &amp; Modules</strong>; simulators &amp; debug tools live in <strong>Developer Settings</strong>.</div>
         </div>
         <div class="m-menu-group">
           <button type="button" class="m-menu-row" data-more-sub="adv_prefs">
@@ -21412,7 +21529,7 @@
           </button>
           <button type="button" class="m-menu-row" data-more-sub="features">
             <span class="m-menu-ico">🧩</span>
-            <span class="m-menu-main"><div class="m-menu-title">Features &amp; Modules</div><div class="m-menu-sub">Cycle Tracker, Smart Detectors, Quick-Pay &amp; Gig presets</div></span>
+            <span class="m-menu-main"><div class="m-menu-title">Features &amp; Modules</div><div class="m-menu-sub">Smart Detectors, Loan payments, Quick-Pay &amp; Wrapped</div></span>
             <span class="m-menu-chev">›</span>
           </button>
           <button type="button" class="m-menu-row" data-more-sub="dev_settings">
@@ -21548,7 +21665,6 @@
             ]),
             G("3 · Layout &amp; Navigation", [
               R('data-more-sub="focus"', "📐", "App Layout", layName),
-              R('id="btn-more-dis-tabs"', "🚫", "Show / Hide Tabs", getDisabledTabs().size ? `${getDisabledTabs().size} tab(s) hidden` : "Toggle any tab or subtab"),
               R('id="btn-more-home-sc"', "📌", "Home Shortcuts", "Pin single tabs (Meds, Cycle, Sleep…) to Home"),
               R('data-more-sub="search"', "🔍", "Global Search", "Which apps and categories search covers"),
               R('data-more-sub="adv_prefs"', "🎛", "Startup, Display &amp; Behavior", "Startup tab, currency, privacy mask &amp; auto sync"),
@@ -21577,8 +21693,9 @@
               R('data-more-sub="about"', "ℹ", "About LifeLedger", "Architecture, security &amp; features"),
             ]),
             G("6 · Apps &amp; Features", [
+              R('data-more-sub="apps"', "🧩", "Apps &amp; Modules", getDisabledTabs().size ? `${getDisabledTabs().size} tab(s) hidden` : "Turn apps and their tabs on or off"),
               R('data-more-sub="presets"', "🧩", "Module Presets &amp; Detail Mode", `${esc(curPreset.label)} • Simple / Basic / Advanced / Analyst`),
-              R('data-more-sub="features"', "🧩", "Features &amp; Modules", `Cycle, detectors, quick-pay &amp; wellness${enabledFeatCount ? ` • ${enabledFeatCount} on` : ""}`),
+              R('data-more-sub="features"', "🧩", "Features &amp; Modules", `Detectors, loan payments, quick-pay &amp; Wrapped${enabledFeatCount ? ` • ${enabledFeatCount} on` : ""}`),
               ...(isTabDisabled("dg_rounds") ? [] : [R('data-more-sub="disc_golf"', "🥏", "Disc Golf", "Live round view, rules, courses &amp; sending rounds to friends")]),
               R('data-more-sub="integrations"', "🔌", "Integrations", "What shows on Calendar, Reminders &amp; My Day"),
               R('data-more-sub="gig_work"', "🚗", "Gig Work &amp; Presets", "Spark, DoorDash, Instacart…"),
@@ -21657,7 +21774,7 @@
           <div class="m-btn-row">
             <button type="button" class="m-btn primary sm" id="btn-more-nav-edit">Customize Bar Tabs</button>
             <button type="button" class="m-btn sm" id="btn-more-home-sc">📌 Home Shortcuts</button>
-            <button type="button" class="m-btn sm" id="btn-more-dis-tabs">Show / Hide Tabs (${getDisabledTabs().size} off)</button>
+            <button type="button" class="m-btn sm" data-more-sub="apps">Apps &amp; Modules (${getDisabledTabs().size} tab(s) off)</button>
           </div>
         </div>` : ""}
         <div class="m-card">
@@ -21699,7 +21816,7 @@
         <div class="m-card">
           <div class="m-card-title"><span>🚫 Show / Hide Individual Tabs</span></div>
           <div class="m-row-sub">${getDisabledTabs().size ? `${getDisabledTabs().size} tab(s) currently hidden.` : "All tabs visible."}</div>
-          <button type="button" class="m-btn sm" id="btn-more-dis-tabs">Manage Visible Tabs</button>
+          <button type="button" class="m-btn sm" data-more-sub="apps">Manage Apps &amp; Tabs</button>
         </div>
         <div class="m-card">
           <div class="m-card-title"><span>🎛 Global Detail Depth (Mode)</span><span class="m-pill neutral">${esc(state.mode[0].toUpperCase() + state.mode.slice(1))}</span></div>
@@ -26933,7 +27050,7 @@
   const SETUP_FNS_M = {
     appleCard: () => openMobileAppleCardSheet(),
     studio: () => openMobileFullSetupStudio(),
-    tabs: () => openDisableTabsSheet(),
+    tabs: () => openAppsModules(),
     twofa: () => openMobileTwoFASheet(),
     vault: () => requireBioScope("vault", "Safe & Vault", () => openVaultSheet("password")),
     household: () => openJointSheet(),
@@ -27717,6 +27834,7 @@
   function render() {
     if (typeof window._llHubCleanupDrag === "function") window._llHubCleanupDrag();
     if (state.screen === "app" && state.snapshot && state.snapshot.tables) {
+      mvMigrateLegacy();
       applyMobileMinimalDefaultsMigration();
       _recordMobileTabInteraction(state.tab);
       if (isTabDisabled(state.tab)) state.tab = "divisions";
@@ -28613,7 +28731,10 @@
     try { savePref("school_sub", state.schoolSub); } catch {}
   }
   function renderSchoolTab() {
-    const sub = state.schoolSub || readPref("school_sub", "overview") || "overview";
+    const _subWant = state.schoolSub || readPref("school_sub", "overview") || "overview";
+    const _subCat = _subWant === "terms" ? "costs" : _subWant; // the phone's "Terms" chip is the catalog's "Costs & Aid"
+    const _subOn = mvFirstOn("school", ["overview", "assignments", "schedule", "classes", "grades", "degree", "study", "costs"], _subCat);
+    const sub = _subOn === _subCat ? _subWant : (_subOn === "costs" ? "terms" : _subOn);
     const sems = tbl("school_semesters");
     const classes = tbl("school_courses");
     const assigns = tbl("assignments").slice().sort((a, b) => String(a.due_date || "9999").localeCompare(String(b.due_date || "9999")));
@@ -28626,14 +28747,14 @@
     const onlineCls = classes.filter((c) => Number(c.is_online || 0) === 1);
     const openHw = assigns.filter((a) => a.status !== "completed").length;
     const chipBar = LLMSubtabs.html([
-      { label: "Overview", attrs: 'data-msch-sub="overview"', active: sub === "overview" },
-      { label: "Homework", attrs: 'data-msch-sub="assignments"', active: sub === "assignments", badge: openHw || "", warn: false },
-      { label: "Schedule", attrs: 'data-msch-sub="schedule"', active: sub === "schedule" },
-      { label: "Classes", attrs: 'data-msch-sub="classes"', active: sub === "classes", badge: classes.length },
-      { label: "Grades", attrs: 'data-msch-sub="grades"', active: sub === "grades" },
-      { label: "Degree", attrs: 'data-msch-sub="degree"', active: sub === "degree" },
-      { label: "Study", attrs: 'data-msch-sub="study"', active: sub === "study" },
-      { label: "Terms", attrs: 'data-msch-sub="terms"', active: sub === "terms", badge: sems.length },
+      mvSubOn("school", "overview") && { label: "Overview", attrs: 'data-msch-sub="overview"', active: sub === "overview" },
+      mvSubOn("school", "assignments") && { label: "Homework", attrs: 'data-msch-sub="assignments"', active: sub === "assignments", badge: openHw || "", warn: false },
+      mvSubOn("school", "schedule") && { label: "Schedule", attrs: 'data-msch-sub="schedule"', active: sub === "schedule" },
+      mvSubOn("school", "classes") && { label: "Classes", attrs: 'data-msch-sub="classes"', active: sub === "classes", badge: classes.length },
+      mvSubOn("school", "grades") && { label: "Grades", attrs: 'data-msch-sub="grades"', active: sub === "grades" },
+      mvSubOn("school", "degree") && { label: "Degree", attrs: 'data-msch-sub="degree"', active: sub === "degree" },
+      mvSubOn("school", "study") && { label: "Study", attrs: 'data-msch-sub="study"', active: sub === "study" },
+      mvSubOn("school", "costs") && { label: "Terms", attrs: 'data-msch-sub="terms"', active: sub === "terms", badge: sems.length },
     ], { label: "School views", sticky: true });
     const classRow = (c) => {
       const sched = fmtSched(c);
@@ -28786,7 +28907,7 @@
 
   /* ---- Home upkeep (long-interval home jobs) lives inside Routines; car maintenance lives in Vehicles ---- */
   function huSectionOn() {
-    const dis = (tbl("settings").find((r) => r.key === "disabled_sections") || {}).value || "";
+    const dis = mvDisabledSections();
     return !String(dis).split(",").map((x) => x.trim()).includes("schedule");
   }
   function huAdvance(iso, v, unit) {
@@ -29259,7 +29380,8 @@
     const vs = tbl("vehicles");
     const maints = tbl("vehicle_maintenance");
     const recs = tbl("vehicle_records");
-    const seg = ["garage", "maintenance", "records"].includes(state.vehSeg) ? state.vehSeg : (["garage", "maintenance", "records"].includes(readPref("veh_seg", "garage")) ? readPref("veh_seg", "garage") : "garage");
+    const _vSeg = ["garage", "maintenance", "records"].includes(state.vehSeg) ? state.vehSeg : (["garage", "maintenance", "records"].includes(readPref("veh_seg", "garage")) ? readPref("veh_seg", "garage") : "garage");
+    const seg = mvFirstOn("vehicles", ["garage", "maintenance", "records"], _vSeg);
     const odoOf = (v) => Number(v.odometer || v.mileage || 0);
     const vName = (v) => esc(v.name || `${v.year || ""} ${v.make || ""} ${v.model || ""}`.trim() || "Vehicle");
     const vmOf = (v) => maints.filter((m) => String(m.vehicle_id) === String(v.id));
@@ -29268,9 +29390,9 @@
     const totalOver = vs.reduce((t, v) => t + overOf(v), 0);
     const histOf = (v) => recs.filter((r) => String(r.vehicle_id) === String(v.id)).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
     const chipBar = LLMSubtabs.html([
-      { label: "Garage", attrs: 'data-m-veh-seg="garage"', active: seg === "garage", badge: vs.length },
-      { label: "Maintenance", attrs: 'data-m-veh-seg="maintenance"', active: seg === "maintenance", badge: totalOver ? `${totalOver} overdue` : "", warn: true },
-      { label: "Records", attrs: 'data-m-veh-seg="records"', active: seg === "records", badge: recs.length },
+      mvSubOn("vehicles", "garage") && { label: "Garage", attrs: 'data-m-veh-seg="garage"', active: seg === "garage", badge: vs.length },
+      mvSubOn("vehicles", "maintenance") && { label: "Maintenance", attrs: 'data-m-veh-seg="maintenance"', active: seg === "maintenance", badge: totalOver ? `${totalOver} overdue` : "", warn: true },
+      mvSubOn("vehicles", "records") && { label: "Records", attrs: 'data-m-veh-seg="records"', active: seg === "records", badge: recs.length },
     ], { label: "Vehicle views", sticky: true });
     const addBtn = `<button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-mveh-add">+ Vehicle</button>`;
     const noVeh = `<div class="m-muted" style="font-size:12px">No vehicles added yet. Tap <strong>+ Vehicle</strong> to pick from the built-in database or add manually!</div>`;
@@ -29359,8 +29481,8 @@
     const iraYtd = sum(iraRows.filter((r) => String(r.date || "").startsWith(year)), (r) => num(r.amount));
     const k4Ytd = sum(k4Contribs.filter((c) => String(c.date || "").startsWith(year)), (c) => num(c.employee_pretax) + num(c.employee_roth));
     const mktValue = sum(holdings, (h) => num(h.shares) * num(h.current_price));
-    const seg = ["overview", "stocks", "k401"].includes(state.investSeg) ? state.investSeg : "overview";
-    const segBar = LLMSubtabs.html([["overview", "Overview"], ["stocks", "Stocks & IRAs"], ["k401", "401(k)"]].map(([k, label]) => ({ label, attrs: `data-m-inv-seg="${k}"`, active: seg === k })), { label: "Investment views", sticky: true });
+    const seg = mvFirstOn("investments", ["overview", "stocks", "k401"], ["overview", "stocks", "k401"].includes(state.investSeg) ? state.investSeg : "overview");
+    const segBar = LLMSubtabs.html([["overview", "Overview"], ["stocks", "Stocks & IRAs"], ["k401", "401(k)"]].filter(([k]) => mvSubOn("investments", k) || k === seg).map(([k, label]) => ({ label, attrs: `data-m-inv-seg="${k}"`, active: seg === k })), { label: "Investment views", sticky: true });
     const row = (title, sub, val, cls) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(title)}</div><div class="m-row-sub">${esc(sub || "")}</div></div><strong class="${cls || ""}">${val}</strong></div>`;
     const empty = (msg) => `<div class="m-muted" style="font-size:12px">${msg}</div>`;
 
@@ -29920,7 +30042,10 @@
       const moneyDet = inRoot("[data-m-money-detectors]");
       if (moneyDet) { state.tab = "more"; state.moreSub = "features"; render(); return; }
       const moneyBillsOn = inRoot("[data-m-money-bills-on]");
-      if (moneyBillsOn) { e.preventDefault(); openDisableTabsSheet(); return; }
+      if (moneyBillsOn) { e.preventDefault(); openAppsModules(); return; }
+      const mvExp = inRoot("[data-m-apps-expand]");
+      if (mvExp) { const k = mvExp.dataset.mAppsExpand; state.mvOpen = Object.assign({}, state.mvOpen || {}); state.mvOpen[k] = !state.mvOpen[k]; render(); return; }
+      if (inRoot("#btn-m-mv-match")) { saveJsonPref("module_overrides", {}); try { localStorage.removeItem("ll_m_module_overrides_seed"); } catch (_) {} mvBump(); toast("This phone now matches your other devices ✓"); render(); return; }
       const wellSegBtn = inRoot("[data-m-well-seg]");
       if (wellSegBtn) { state.wellSeg = wellSegBtn.dataset.mWellSeg || "overview"; savePref("well_seg", state.wellSeg); render(); return; }
       const wellMoodBtn = inRoot("[data-m-well-mood]");
@@ -30603,7 +30728,6 @@
       }
       if (target.closest("#btn-more-nav-edit")) { openNavEditorSheet(); return; }
       if (target.closest("#btn-more-home-sc")) { openHomeShortcutsSheet(); return; }
-      if (target.closest("#btn-more-dis-tabs")) { openDisableTabsSheet(); return; }
       if (target.closest("#btn-m-ios-widget")) { openIosWidgetSheet(); return; }
       const deskInfo = target.closest("[data-m-desk-info]");
       if (deskInfo) { openDesktopOnlySheet(deskInfo.dataset.mDeskInfo); return; }
@@ -31449,22 +31573,15 @@
         safeBgRender();
         return;
       }
-      if (t && t.id === "chk-m-cycle-enabled") {
-        savePref("feature_cycle_tracker_enabled", t.checked ? "1" : "0");
-        toast(t.checked ? "🌸 Cycle & Period Tracker enabled!" : "Cycle Tracker hidden (data preserved).");
-        safeBgRender();
-        return;
-      }
-      if (t && t.id === "chk-m-diet-enabled") {
-        savePref("feature_diet_tracker_enabled", t.checked ? "1" : "0");
-        toast(t.checked ? "🥗 Diet & Nutrition Tracker enabled!" : "Diet Tracker hidden (data preserved).");
-        safeBgRender();
-        return;
-      }
-      if (t && t.dataset && t.dataset.mWellToggle) {
-        savePref(`wellness_${t.dataset.mWellToggle}_enabled`, t.checked ? "1" : "0");
-        toast(t.checked ? "Wellness metric enabled!" : "Wellness metric hidden (data preserved).");
-        safeBgRender();
+      if (t && t.id === "chk-m-mv-phone") { state.mvPhoneOnly = t.checked; return; }
+      if (t && t.dataset && t.dataset.mMvApp !== undefined) {
+        const on = t.checked;
+        mvSet(t.dataset.mMvApp, t.dataset.mMvSub || "", on, { phoneOnly: !!state.mvPhoneOnly }).then((r) => {
+          if (r && r.refused) toast(r.refused === "locked" ? "That one always stays on, so you can never lock yourself out." : "Keep at least one tab on, or turn the whole app off instead.", true);
+          else toast(on ? "Turned on ✓" : "Hidden (your data is kept)");
+          if (isTabDisabled(state.tab)) state.tab = "divisions";
+          safeBgRender();
+        });
         return;
       }
       if (t && t.id === "mcy-date-pick") {
@@ -33394,7 +33511,7 @@
     } catch {}
   }
 
-  // ---- v11.8.9: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.9.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

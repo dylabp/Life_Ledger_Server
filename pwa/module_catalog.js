@@ -26,11 +26,11 @@
       desktop: { view: "wellness", tab: "metrics" }, mobile: { tab: "wellness" },
       subs: [
         { key: "overview", label: "Overview", icon: "♥", desktop: { view: "wellness", tab: "metrics" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="overview"' }, gate: { sec: "wellness" } },
-        { key: "sleep", label: "Sleep", icon: "😴", desktop: { view: "wellness", tab: "sleep" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="sleep"' }, gate: { sec: "wellness", on: "wellness_sleep_enabled" } },
-        { key: "activity", label: "Activity & Steps", icon: "👣", desktop: { view: "wellness", tab: "activity" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="activity"' }, gate: { sec: "wellness", on: "wellness_steps_enabled" } },
-        { key: "body", label: "Body & Weight", icon: "⚖️", desktop: { view: "wellness", tab: "body" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="body"' }, gate: { sec: "wellness", on: "wellness_weight_enabled" } },
-        { key: "hydration", label: "Hydration", icon: "💧", desktop: { view: "wellness", tab: "hydration" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="hydration"' }, gate: { sec: "wellness", on: "wellness_hydration_enabled" } },
-        { key: "mood", label: "Mood & Energy", icon: "🙂", desktop: { view: "wellness", tab: "mood" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="mood"' }, gate: { sec: "wellness", on: "wellness_mood_enabled" } },
+        { key: "sleep", label: "Sleep", icon: "😴", desktop: { view: "wellness", tab: "sleep" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="sleep"' }, gate: { sec: "wellness", on: "wellness_sleep_enabled" }, group: "tracking" },
+        { key: "activity", label: "Activity & Steps", icon: "👣", desktop: { view: "wellness", tab: "activity" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="activity"' }, gate: { sec: "wellness", on: "wellness_steps_enabled" }, group: "tracking" },
+        { key: "body", label: "Body & Weight", icon: "⚖️", desktop: { view: "wellness", tab: "body" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="body"' }, gate: { sec: "wellness", on: "wellness_weight_enabled" }, group: "tracking" },
+        { key: "hydration", label: "Hydration", icon: "💧", desktop: { view: "wellness", tab: "hydration" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="hydration"' }, gate: { sec: "wellness", on: "wellness_hydration_enabled" }, group: "tracking" },
+        { key: "mood", label: "Mood & Energy", icon: "🙂", desktop: { view: "wellness", tab: "mood" }, mobile: { tab: "wellness", attrs: 'data-m-well-sub="mood"' }, gate: { sec: "wellness", on: "wellness_mood_enabled" }, group: "tracking" },
         { key: "workouts", label: "Workouts & Plans", icon: "💪", desktop: { view: "wellness", tab: "workouts", tabAlso: "plans" }, mobile: { tab: "workouts" }, gate: { sec: "wellness", fit: "workouts" } },
         { key: "supplements", label: "Supplements", icon: "🧪", desktop: { view: "wellness", tab: "supplements" }, mobile: null, gate: { sec: "wellness", opt: "wellness_supplements_enabled" } },
         { key: "meds", label: "Medications", icon: "💊", desktop: { view: "medications" }, mobile: { tab: "meds" }, gate: { sec: "medications" } },
@@ -117,11 +117,28 @@
     var disabled = {};
     String(s.disabled_sections || "").split(",").forEach(function (x) { x = x.trim(); if (x) disabled[x] = true; });
     var fm = s.fitness_nav_mode;
+    var mv = readVisibility(s);
+    var off = {};
+    mv.subs_off.forEach(function (id) { off[id] = true; });
     return {
       s: s,
       disabled: { has: function (k) { return !!disabled[k]; } },
       fitMode: fm === "workouts_only" || fm === "running_only" ? fm : "separate",
+      mv: mv,
+      subsOff: { has: function (id) { return !!off[id]; } },
     };
+  }
+
+  /** `module_visibility_json`: { v:1, subs_off:["disc_golf.courses"], saved:{ work:["spark","paystubs"] } } (empty = everything on). */
+  function readVisibility(settings) {
+    var raw = parseJson(settings && settings.module_visibility_json, {});
+    var subsOff = [];
+    if (Array.isArray(raw.subs_off)) raw.subs_off.forEach(function (id) { if (typeof id === "string" && subsOff.indexOf(id) < 0) subsOff.push(id); });
+    var saved = {};
+    if (raw.saved && typeof raw.saved === "object") {
+      Object.keys(raw.saved).forEach(function (k) { if (Array.isArray(raw.saved[k])) saved[k] = raw.saved[k].filter(function (x) { return typeof x === "string"; }); });
+    }
+    return { v: 1, subs_off: subsOff, saved: saved };
   }
 
   function gateOn(gate, ctx) {
@@ -143,7 +160,7 @@
   function subsOn(app, ctx) {
     var a = typeof app === "string" ? getApp(app) : app;
     if (!a) return [];
-    return a.subs.filter(function (sub) { return gateOn(sub.gate, ctx); });
+    return a.subs.filter(function (sub) { return gateOn(sub.gate, ctx) && !(ctx.subsOff && ctx.subsOff.has(a.key + "." + sub.key)); });
   }
 
   /** The app that owns a desktop view (wellness, medications, cycle_tracker ... -> health). */
@@ -152,6 +169,22 @@
       for (var j = 0; j < MODULES[i].subs.length; j++) if (MODULES[i].subs[j].desktop.view === view) return MODULES[i];
     }
     return null;
+  }
+
+  /** A run of related tabs shown as ONE entry in the sidebar and the tab bar (Health: Sleep, Activity, Body, Hydration, Mood ->
+   *  "Daily tracking"). Returns [{sub}] or [{group, icon, label, members, first}]; a group with a single tab on is shown as that tab. */
+  var GROUP_LABELS = { tracking: ["📊", "Daily tracking"] };
+  function groupedSubs(subs) {
+    var out = [], seen = {};
+    subs.forEach(function (s) {
+      var g = s.group || "";
+      var members = g ? subs.filter(function (x) { return x.group === g; }) : [];
+      if (!g || members.length < 2 || !GROUP_LABELS[g]) { out.push({ sub: s }); return; }
+      if (seen[g]) return;
+      seen[g] = true;
+      out.push({ group: g, icon: GROUP_LABELS[g][0], label: GROUP_LABELS[g][1], members: members, first: members[0] });
+    });
+    return out;
   }
 
   function subId(app, sub) { return app.key + "." + sub.key; }
@@ -189,10 +222,338 @@
     return a.subs.length > BALANCED_MAX_SUBS ? "off" : "arrow";
   }
 
+
+  /* ======================================================================================================
+   * Apps & Modules: ONE registry of every app and its tabs for Settings → Apps & Modules, the nav and the
+   * route guard (desktop + phone). The switches themselves are the settings that already sync and that the
+   * backend already gates on (disabled_sections, feature_*, wellness_*_enabled, fitness_nav_mode); only tabs
+   * that never had a key are stored in `module_visibility_json.subs_off`. Turning an app off NEVER touches
+   * its tab choices or its data.
+   *
+   * Switch specs (`master` / sub `own`):  {sec}  on unless the section is in disabled_sections
+   *   {on}  on unless the setting is "false"   {opt}  on only when "true"
+   *   {feat, dflt, alias}  like opt, or like on when dflt is true (alias = older key kept in step)
+   *   {fit:"workouts"}  fitness_nav_mode   [a, b]  = all of them
+   * An app's `master` may be {parts:[spec,...]} (a merged app: on while ANY part is on) or {locked:true}.
+   * ====================================================================================================== */
+  var GROUPS = [
+    ["core", "Core"], ["daily", "Daily life"], ["money", "Money"], ["work", "Work"], ["school", "School"],
+    ["health", "Health & Sports"], ["vehicles", "Vehicles"], ["social", "Social"], ["tools", "Tools"], ["system", "System features"],
+  ];
+  var SEC = function (k) { return { sec: k }; };
+  var FEAT = function (k, dflt, alias) { return { feat: k, dflt: !!dflt, alias: alias || "" }; };
+  function T(key, label, icon, tab, extra) {
+    var o = { key: key, label: label, icon: icon, desktop: { view: "", tab: tab } };
+    if (extra) Object.keys(extra).forEach(function (k) { o[k] = extra[k]; });
+    return o;
+  }
+  function tabs(view, list) { list.forEach(function (t) { t.desktop.view = view; }); return list; }
+
+  var VIS_DEFS = [
+    { key: "complete_overview", label: "Life Hub Overview", icon: "🏠", group: "core", desc: "Your home page.", master: { locked: true }, views: ["complete_overview"], subs: [] },
+    { key: "overview", label: "Finance Dashboard", icon: "◈", group: "core", desc: "Balances, spending and plans at a glance.", master: { locked: true }, views: ["overview", "financial_plans"], subs: tabs("overview", [
+      T("dashboard", "Dashboard", "◈", "dashboard", { locked: true }),
+      T("plans", "Financial Plans", "🗺️", "plans", { own: SEC("financial_plans") }),
+    ]) },
+    { key: "transactions", label: "Transactions & Bills", icon: "⇄", group: "core", desc: "Your ledger, bills and imports.", master: { locked: true }, views: ["transactions", "subscriptions", "smart_detectors"], subs: tabs("transactions", [
+      T("ledger", "Ledger", "⇄", "ledger", { locked: true }),
+      T("bills", "Bills & Subscriptions", "↻", "bills", { own: SEC("subscriptions") }),
+      T("import", "Import", "⇪", "import"),
+      T("detectors", "Smart Detectors", "🛰️", "detectors", { own: { opt: "exp_smart_detectors_enabled" } }),
+    ]) },
+    { key: "accounts", mod: "accounts", group: "core", desc: "Bank, card and loan accounts.", master: { locked: true }, locked: ["accounts"], subOwn: { credit: SEC("credit") }, views: ["accounts", "credit"] },
+
+    { key: "my_day", label: "My Day", icon: "☀", group: "daily", desc: "What is due and scheduled today.", master: SEC("my_day"), views: ["my_day"], subs: [] },
+    { key: "daily_checkin", label: "Daily Check-In", icon: "✓", group: "daily", desc: "Quick daily log of habits, sleep and mood.", master: SEC("daily_checkin"), views: ["daily_checkin"], subs: [] },
+    { key: "planner", label: "Planner", icon: "🗓", group: "daily", desc: "Day time-blocks and a weekly board.", master: SEC("planner"), views: ["planner"], subs: [] },
+    { key: "calendar", label: "Calendar", icon: "📅", group: "daily", desc: "Every date in one calendar.", master: SEC("calendar"), views: ["calendar"], subs: [] },
+    { key: "tasks", mod: "tasks", group: "daily", desc: "To-dos, chores and home upkeep.", master: { parts: [SEC("reminders"), SEC("routines")] }, subOwn: { reminders: SEC("reminders"), routines: SEC("routines") }, views: ["reminders", "routines"],
+      extra: [{ key: "upkeep", label: "Home Upkeep", icon: "🏠", own: SEC("schedule"), nav: false, desktop: { view: "routines", tab: "" } }] },
+    { key: "shopping", label: "Shopping List", icon: "🛒", group: "daily", desc: "Grocery and shopping lists.", master: SEC("shopping"), views: ["shopping"], subs: [] },
+    { key: "notes", label: "Notes", icon: "✎", group: "daily", desc: "Folders, tags and linked notes.", master: SEC("notes"), views: ["notes"], subs: [] },
+    { key: "email", label: "Mail", icon: "✉", group: "daily", desc: "Built-in email client (nothing stored on disk).", master: FEAT("feature_mail_enabled", false), views: ["email"], subs: [] },
+
+    { key: "metrics", label: "Metrics & Trends", icon: "∿", group: "money", desc: "Charts and analytics.", master: { parts: [FEAT("feature_trends_enabled", false), SEC("metrics")] }, views: ["metrics", "trends"], subs: tabs("metrics", [
+      T("trends", "Trends", "📈", "trends", { own: FEAT("feature_trends_enabled", false) }),
+      T("money", "Money", "💰", "money", { own: SEC("metrics") }),
+    ]) },
+    { key: "investments", label: "Investments & Retirement", icon: "↗", group: "money", desc: "Stocks, IRAs and 401(k).", master: { parts: [SEC("investments"), SEC("k401")] }, views: ["investments", "k401"], subs: tabs("investments", [
+      T("overview", "Overview", "↗", "overview"),
+      T("stocks", "Stocks & IRAs", "📊", "stocks", { own: SEC("investments") }),
+      T("k401", "401(k)", "🏛", "k401", { own: SEC("k401") }),
+    ]) },
+    { key: "goals", label: "Savings Goals", icon: "◎", group: "money", desc: "Targets and progress.", master: SEC("goals"), views: ["goals"], subs: [] },
+    { key: "taxes", mod: "taxes", group: "money", desc: "Filing checklist and tax estimates.", master: SEC("taxes"), views: ["tax_center", "taxes"] },
+
+    { key: "work", label: "Work & Gigs", icon: "💼", group: "work", desc: "Shifts, gig earnings, jobs and pay.", master: { parts: [SEC("work_schedule"), SEC("spark"), SEC("paystubs")] }, views: ["work", "spark", "paystubs", "work_schedule"], subs: tabs("work", [
+      T("overview", "Overview", "💼", "overview"),
+      T("shifts", "Shifts & Time off", "◴", "shifts", { own: SEC("work_schedule") }),
+      T("gigs", "Gigs", "⚡", "gigs", { own: SEC("spark") }),
+      T("pay", "Jobs & Pay", "◫", "pay", { own: SEC("paystubs") }),
+    ]) },
+
+    { key: "school", mod: "school", group: "school", desc: "Classes, grades, degree plan and homework.", master: { parts: [SEC("school"), SEC("assignments")] }, subOwn: { assignments: SEC("assignments") }, views: ["school", "assignments"] },
+
+    { key: "health", mod: "health", group: "health", desc: "Sleep, activity, body, mood, workouts, meds and more.", master: { parts: [SEC("wellness"), SEC("medications")], primaryOnly: true }, locked: ["overview"], views: ["wellness", "medications", "cycle_tracker", "diet_tracker"] },
+    { key: "running", label: "Running", icon: "🏃", group: "health", desc: "GPS runs, splits, PBs and shoes.", master: SEC("running"), views: ["running"], subs: tabs("running", [
+      T("metrics", "Overview", "🏃", "metrics"), T("activities", "Runs", "📋", "activities"), T("pbs", "Personal Bests", "🏆", "pbs"),
+      T("shoes", "Shoes", "👟", "shoes"), T("import", "Import", "⇪", "import"),
+    ]) },
+    { key: "disc_golf", mod: "disc_golf", group: "health", desc: "Rounds, courses, bag and stats.", master: SEC("disc_golf"), views: ["disc_golf"],
+      extra: [
+        { key: "courses", label: "Courses", icon: "📍", desktop: { view: "disc_golf", tab: "courses" }, nav: false },
+        { key: "people", label: "People", icon: "👥", desktop: { view: "disc_golf", tab: "people" }, nav: false },
+      ] },
+
+    { key: "vehicles", mod: "vehicles", group: "vehicles", desc: "Garage, maintenance and service records.", master: SEC("vehicles"), views: ["vehicles"] },
+
+    { key: "social", label: "Social", icon: "🌐", group: "social", desc: "Friends, feed and comparisons. Privacy stays reachable.", master: FEAT("feature_social_enabled", true), views: ["social"], subs: tabs("social", [
+      T("feed", "Feed", "📰", "feed"), T("members", "People", "🌐", "members"), T("compare", "Compare", "⚔", "compare"),
+      T("boards", "Boards", "🏆", "boards"), T("friends", "Friends", "👥", "friends"),
+      T("privacy", "Privacy", "🔒", "privacy", { locked: true }), T("profile", "My Profile", "👤", "profile", { locked: true }),
+    ]) },
+
+    { key: "passwords", label: "Passwords", icon: "🔑", group: "tools", desc: "Zero-knowledge password manager.", master: SEC("passwords"), views: ["passwords"], subs: [] },
+    { key: "file_cabinet", label: "File Cabinet", icon: "🗄", group: "tools", desc: "Files, scans and receipts.", master: SEC("file_cabinet"), views: ["file_cabinet"], subs: [] },
+    { key: "ai_assistant", label: "AI Assistant", icon: "🤖", group: "tools", desc: "Ask about your data with a local model or your own key.", master: FEAT("feature_ai_assistant_enabled", false, "dev_ai_integration_enabled"), views: ["ai_assistant"], subs: [] },
+    { key: "household", label: "Household & Shared", icon: "👥", group: "tools", desc: "Household members and shared accounts.", master: FEAT("feature_joint_enabled", false), views: ["household"], subs: [] },
+    { key: "plugins", label: "Plugins", icon: "🧰", group: "tools", desc: "Private add-ons.", master: FEAT("feature_plugins_enabled", false), views: [], subs: [] },
+    { key: "everything", label: "Everything Archive", icon: "∞", group: "tools", desc: "Full database view.", master: [SEC("everything"), FEAT("dev_everything_tab_enabled", false)], views: ["everything"], subs: [] },
+
+    { key: "sync", label: "Cloud Sync (E2EE)", icon: "🔄", group: "system", desc: "Encrypted backup and multi-device sync.", master: FEAT("feature_sync_enabled", true), views: [], subs: [] },
+    { key: "lockdown", label: "Lockdown Ledger", icon: "🛡️", group: "system", desc: "Lock chosen data with a passphrase.", master: FEAT("feature_lockdown_enabled", false), views: [], subs: [] },
+    { key: "notifications", label: "Notifications & Autostart", icon: "🔔", group: "system", desc: "Desktop reminders and background login.", master: FEAT("feature_notifications_enabled", true), views: [], subs: [] },
+    { key: "hub_viewer", label: "Personal Hub Viewer", icon: "🌐", group: "system", desc: "Launcher for custom sites and maps.", master: FEAT("feature_hub_viewer_enabled", false), views: [], subs: [] },
+    { key: "dev_mode", label: "Developer Mode", icon: "🧪", group: "system", desc: "SQLite inspector and diagnostics.", master: FEAT("feature_dev_mode_enabled", false), views: [], subs: [] },
+    { key: "legacy_vault", label: "Legacy Safe & Vault", icon: "🔐", group: "system", desc: "Old vault (data kept; use File Cabinet).", master: FEAT("dev_legacy_vault_enabled", false), views: ["safe_vault"], subs: [] },
+  ];
+
+  /** Phone tab -> { app, sub }. A missing sub = the whole app. Unlisted tabs (today, divisions, more, data, ...) are core. */
+  var MOBILE_MAP = {
+    checkin: ["daily_checkin"], calendar: ["calendar"], planner: ["planner"], bills: ["transactions", "bills"], plans: ["overview", "plans"],
+    goals: ["goals"], shopping: ["shopping"], tasks: ["tasks", "reminders"], routines: ["tasks", "routines"],
+    meds: ["health", "meds"], wellness: ["health"], workouts: ["health", "workouts"],
+    dg_rounds: ["disc_golf", "rounds"], dg_analytics: ["disc_golf", "metrics"], dg_pbs: ["disc_golf", "pbs"], dg_bag: ["disc_golf", "bag"],
+    dg_courses: ["disc_golf", "courses"], dg_people: ["disc_golf", "people"],
+    run_log: ["running", "activities"], run_shoes: ["running", "shoes"], run_pbs: ["running", "pbs"],
+    social: ["social"], work: ["work"], school: ["school"], vehicles: ["vehicles"], invest: ["investments"], mail: ["email"],
+    analytics: ["metrics", "money"], everything: ["everything"],
+  };
+
+  var APPS = VIS_DEFS.map(function (d) {
+    var a = { key: d.key, group: d.group, desc: d.desc || "", master: d.master, views: (d.views || []).slice(), mod: d.mod || "", label: d.label || "", icon: d.icon || "", subs: [] };
+    if (d.mod) {
+      var m = getApp(d.mod);
+      a.label = m.label; a.icon = m.icon;
+      var prim = d.master && d.master.sec ? d.master.sec : (d.master && d.master.parts && d.master.parts[0] ? d.master.parts[0].sec : "");
+      a.subs = m.subs.map(function (ms) {
+        var g = ms.gate || {}, own = (d.subOwn && d.subOwn[ms.key]) || null;
+        if (!own) {
+          if (g.on) own = { on: g.on }; else if (g.opt) own = { opt: g.opt };
+          else if (g.fit) own = { fit: g.fit }; else if (g.sec && g.sec !== prim) own = SEC(g.sec);
+        }
+        return { key: ms.key, label: ms.label, icon: ms.icon, desktop: ms.desktop, own: own, group: ms.group || "", locked: !!(d.locked && d.locked.indexOf(ms.key) >= 0), nav: true, gate: ms.gate };
+      });
+      (d.extra || []).forEach(function (x) { a.subs.push({ key: x.key, label: x.label, icon: x.icon, desktop: x.desktop, own: x.own || null, group: "", locked: false, nav: x.nav !== false }); });
+    } else {
+      a.subs = (d.subs || []).map(function (x) { return { key: x.key, label: x.label, icon: x.icon, desktop: x.desktop, own: x.own || null, group: "", locked: !!x.locked, nav: true }; });
+    }
+    return a;
+  });
+
+  function appDef(key) { for (var i = 0; i < APPS.length; i++) if (APPS[i].key === key) return APPS[i]; return null; }
+  function subDef(app, key) { var a = typeof app === "string" ? appDef(app) : app; if (!a) return null; for (var i = 0; i < a.subs.length; i++) if (a.subs[i].key === key) return a.subs[i]; return null; }
+
+  function specOn(spec, ctx) {
+    var s = (ctx && ctx.s) || {};
+    if (!spec) return true;
+    if (Array.isArray(spec)) return spec.every(function (x) { return specOn(x, ctx); });
+    if (spec.sec) return !ctx.disabled.has(spec.sec);
+    if (spec.on) return s[spec.on] !== "false";
+    if (spec.opt) return s[spec.opt] === "true";
+    if (spec.fit) return ctx.fitMode !== "running_only";
+    if (spec.feat) {
+      if (spec.alias && s[spec.alias] === "true") return true;
+      return spec.dflt ? s[spec.feat] !== "false" : s[spec.feat] === "true";
+    }
+    return true;
+  }
+  function specId(spec) { return Array.isArray(spec) ? spec.map(specId).join("+") : (spec.sec ? "sec:" + spec.sec : (spec.feat || spec.on || spec.opt || "fit")); }
+
+  /** The app's master switch state (a merged app is on while ANY part is on). */
+  function appOn(appKey, ctx) {
+    var a = appDef(appKey);
+    if (!a) return true;
+    var m = a.master || {};
+    if (m.locked) return true;
+    if (m.parts) return m.parts.some(function (p) { return specOn(p, ctx); });
+    return specOn(m, ctx);
+  }
+  function subOn(appKey, subKey, ctx) {
+    var a = appDef(appKey), sub = subDef(a, subKey);
+    if (!a || !sub) return true;
+    if (sub.locked) return a.mod && sub.gate ? gateOn(sub.gate, ctx) : appOn(a.key, ctx); // can't be switched off, but still needs its app
+    if (ctx.subsOff && ctx.subsOff.has(a.key + "." + sub.key)) return false;
+    if (a.mod && sub.gate) return gateOn(sub.gate, ctx); // existing gates already include the app's own switch
+    return appOn(a.key, ctx) && specOn(sub.own, ctx);
+  }
+  /** What the user chose for a tab, ignoring whether its app is on right now (so an app's tab choices are shown as kept while it is off). */
+  function subChoice(appKey, subKey, ctx) {
+    var a = appDef(appKey), sub = subDef(a, subKey);
+    if (!a || !sub || sub.locked) return true;
+    if (ctx.subsOff && ctx.subsOff.has(a.key + "." + sub.key)) return false;
+    return sub.own ? specOn(sub.own, ctx) : true;
+  }
+  function visibleSubs(appKey, ctx) {
+    var a = appDef(appKey);
+    return a ? a.subs.filter(function (s) { return subOn(a.key, s.key, ctx); }) : [];
+  }
+  /** Shown in the nav at all: core, or at least one tab on, or (no tabs) its own switch. */
+  function appVisible(appKey, ctx) {
+    var a = appDef(appKey);
+    if (!a) return true;
+    if (a.master && a.master.locked) return true;
+    return a.subs.length ? visibleSubs(a.key, ctx).length > 0 : appOn(a.key, ctx);
+  }
+  function tabCounts(appKey, ctx) {
+    var a = appDef(appKey);
+    return { on: a ? visibleSubs(a.key, ctx).length : 0, total: a ? a.subs.length : 0 };
+  }
+
+  /** Where a view that was turned off should land (#143 will make this "my_day"). */
+  function fallbackView() { return "complete_overview"; }
+
+  function appOfViewVis(view) {
+    for (var i = 0; i < APPS.length; i++) if (APPS[i].views.indexOf(view) >= 0) return APPS[i];
+    for (var j = 0; j < APPS.length; j++) for (var k = 0; k < APPS[j].subs.length; k++) if (APPS[j].subs[k].desktop && APPS[j].subs[k].desktop.view === view) return APPS[j];
+    return null;
+  }
+  function subForRoute(app, view, tab) {
+    var exact = null, byView = null;
+    app.subs.forEach(function (s) {
+      var d = s.desktop || {};
+      if (d.view !== view) return;
+      if (!byView) byView = s;
+      if (tab && (d.tab === tab || d.tabAlso === tab) && !exact) exact = s;
+    });
+    return exact || (byView && !byView.desktop.tab ? byView : null);
+  }
+  /** Fix a route that points at something switched off: a hidden tab -> the app's first tab that is on; a hidden app -> the home view. */
+  function resolveRoute(route, ctx) {
+    var r = { view: route.view, tab: route.tab || "", changed: false };
+    var app = appOfViewVis(r.view);
+    if (!app || (app.master && app.master.locked && !app.subs.length)) return r;
+    if (!appVisible(app.key, ctx)) return { view: fallbackView(), tab: "", changed: true };
+    var cur = subForRoute(app, r.view, r.tab);
+    if (cur && !subOn(app.key, cur.key, ctx)) {
+      var vis = visibleSubs(app.key, ctx).filter(function (s) { return s.desktop && s.desktop.view && s.nav !== false; });
+      var t = vis[0] || visibleSubs(app.key, ctx).filter(function (s) { return s.desktop && s.desktop.view; })[0];
+      if (!t) return { view: fallbackView(), tab: "", changed: true };
+      return { view: t.desktop.view, tab: t.desktop.tab || "", changed: true };
+    }
+    return r;
+  }
+  function appOfMobileTab(tab) {
+    var m = MOBILE_MAP[tab];
+    return m ? { app: m[0], sub: m[1] || "" } : null;
+  }
+  /** Is a phone tab switched on by the shared settings? Unmapped (core) tabs are always on. */
+  function mobileOn(tab, ctx) {
+    var m = appOfMobileTab(tab);
+    if (!m) return true;
+    return m.sub ? subOn(m.app, m.sub, ctx) : appVisible(m.app, ctx);
+  }
+
+  /* ---- writing a switch: granular changes, so the phone can keep its own copy of just what it overrides ----
+   * change = {t:"sec",k,on} | {t:"key",k,v} | {t:"sub",id,on} | {t:"saved",k,list|null} */
+  function writeSpec(spec, on, ctx, out) {
+    if (Array.isArray(spec)) { spec.forEach(function (x) { writeSpec(x, on, ctx, out); }); return; }
+    if (spec.sec) out.push({ t: "sec", k: spec.sec, on: on });
+    else if (spec.fit) out.push({ t: "key", k: "fitness_nav_mode", v: on ? (ctx.fitMode === "running_only" ? "separate" : ctx.fitMode) : "running_only" });
+    else {
+      var key = spec.feat || spec.on || spec.opt;
+      out.push({ t: "key", k: key, v: on ? "true" : "false" });
+      if (spec.alias) out.push({ t: "key", k: spec.alias, v: on ? "true" : "false" });
+    }
+  }
+  /** A tab that only exists while its app is on (so turning it on must turn the app on). Meds and merged-app parts carry their own switch. */
+  function dependsOnMaster(a, sub) {
+    var m = a.master || {};
+    if (m.locked) return false;
+    if (m.parts) return !sub.own || !m.parts.some(function (p) { return specId(p) === specId(sub.own); });
+    if (a.mod) return !!(sub.gate && m.sec && sub.gate.sec === m.sec);
+    return !Array.isArray(m) || true;
+  }
+  /** Changes for one switch. req = {app, sub?, on, force?} (force skips the keep-one-tab rule for the old phone wizards). Returns {changes, refused?}. Locked switches and the last tab that is on are refused. */
+  function changesFor(ctx, req) {
+    var a = appDef(req.app), out = [];
+    if (!a) return { changes: [], refused: "unknown" };
+    var on = !!req.on;
+    if (req.sub) {
+      var sub = subDef(a, req.sub);
+      if (!sub) return { changes: [], refused: "unknown" };
+      if (sub.locked) return { changes: [], refused: "locked" };
+      if (!on && !req.force) {
+        var left = visibleSubs(a.key, ctx).filter(function (s) { return s.key !== sub.key; });
+        if (a.subs.length > 1 && !left.length && subOn(a.key, sub.key, ctx)) return { changes: [], refused: "last_tab" };
+      }
+      if (on && !appOn(a.key, ctx) && dependsOnMaster(a, sub)) out = out.concat(changesFor(ctx, { app: a.key, on: true }).changes);
+      if (sub.own) writeSpec(sub.own, on, ctx, out);
+      else out.push({ t: "sub", id: a.key + "." + sub.key, on: on });
+      return { changes: out };
+    }
+    var m = a.master || {};
+    if (m.locked) return { changes: [], refused: "locked" };
+    if (m.parts) {
+      var cur = appOn(a.key, ctx);
+      if (!on) {
+        var wasOn = m.parts.filter(function (p) { return specOn(p, ctx); });
+        if (cur) out.push({ t: "saved", k: a.key, list: wasOn.map(specId) });
+        m.parts.forEach(function (p) { writeSpec(p, false, ctx, out); });
+      } else {
+        var saved = ctx.mv && ctx.mv.saved && ctx.mv.saved[a.key];
+        m.parts.forEach(function (p, i) {
+          var take = saved && saved.length ? saved.indexOf(specId(p)) >= 0 : (!m.primaryOnly || i === 0);
+          if (take) writeSpec(p, true, ctx, out);
+        });
+        out.push({ t: "saved", k: a.key, list: null });
+      }
+      return { changes: out };
+    }
+    writeSpec(m, on, ctx, out);
+    return { changes: out };
+  }
+  /** Apply changes to a settings object. Returns { patch, settings }: `patch` = only the settings keys that changed (PUT /api/settings). */
+  function applyChanges(settings, changes) {
+    var s = settings || {};
+    var dis = {}; String(s.disabled_sections || "").split(",").forEach(function (x) { x = x.trim(); if (x) dis[x] = true; });
+    var mv = readVisibility(s), patch = {}, secTouched = false, mvTouched = false;
+    (changes || []).forEach(function (c) {
+      if (c.t === "sec") { secTouched = true; if (c.on) delete dis[c.k]; else dis[c.k] = true; }
+      else if (c.t === "key") patch[c.k] = c.v;
+      else if (c.t === "sub") { mvTouched = true; var i = mv.subs_off.indexOf(c.id); if (c.on && i >= 0) mv.subs_off.splice(i, 1); else if (!c.on && i < 0) mv.subs_off.push(c.id); }
+      else if (c.t === "saved") { mvTouched = true; if (c.list && c.list.length) mv.saved[c.k] = c.list; else delete mv.saved[c.k]; }
+    });
+    if (secTouched) patch.disabled_sections = Object.keys(dis).sort().join(",");
+    if (mvTouched) patch.module_visibility_json = JSON.stringify({ v: 1, subs_off: mv.subs_off, saved: mv.saved });
+    return { patch: patch, settings: Object.assign({}, s, patch) };
+  }
+  /** Phone overrides: a map of changes keyed by what they change; layered on top of the synced settings. */
+  function changeId(c) { return c.t + ":" + (c.k || c.id); }
+  function overlayAdd(overlay, changes) { var o = Object.assign({}, overlay || {}); (changes || []).forEach(function (c) { o[changeId(c)] = c; }); return o; }
+  function effectiveSettings(settings, overlay) {
+    var list = Object.keys(overlay || {}).map(function (k) { return overlay[k]; });
+    return list.length ? applyChanges(settings, list).settings : (settings || {});
+  }
+
   var api = {
     MODULES: MODULES, SIDEBAR_PRESETS: SIDEBAR_PRESETS, BALANCED_MAX_SUBS: BALANCED_MAX_SUBS,
     ctxFromSettings: ctxFromSettings, gateOn: gateOn, getApp: getApp, subsOn: subsOn, appOfView: appOfView,
-    subId: subId, findSub: findSub, readSubtabCfg: readSubtabCfg, sidebarMode: sidebarMode,
+    subId: subId, findSub: findSub, groupedSubs: groupedSubs, readSubtabCfg: readSubtabCfg, sidebarMode: sidebarMode,
+    GROUPS: GROUPS, APPS: APPS, MOBILE_MAP: MOBILE_MAP, readVisibility: readVisibility, appDef: appDef, subDef: subDef,
+    specOn: specOn, appOn: appOn, subOn: subOn, subChoice: subChoice, visibleSubs: visibleSubs, appVisible: appVisible, tabCounts: tabCounts,
+    fallbackView: fallbackView, resolveRoute: resolveRoute, appOfMobileTab: appOfMobileTab, mobileOn: mobileOn,
+    changesFor: changesFor, applyChanges: applyChanges, overlayAdd: overlayAdd, effectiveSettings: effectiveSettings,
   };
   root.LL_MODULES = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

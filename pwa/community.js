@@ -1261,6 +1261,7 @@
     return out;
   }
   /** Sections inside one sport, mirroring the personal tab: [{key, label}] */
+  function compareTabOn() { return typeof window === "undefined" || typeof window.__llSocialTabOn !== "function" || window.__llSocialTabOn("compare"); }
   function memberSportTabs(sport, m) {
     const sum = (m && m.summary) || {};
     if (sport === "disc_golf") {
@@ -1271,18 +1272,18 @@
       const tabs = [{ key: "overview", label: "Overview" }, { key: "rounds", label: `Rounds (${rounds})` }];
       if (courses) tabs.push({ key: "courses", label: `Courses (${courses})` });
       if (dg.bag) tabs.push({ key: "bag", label: `Bag (${bag})` });
-      tabs.push({ key: "compare", label: "⚖ Compare" });
+      if (compareTabOn()) tabs.push({ key: "compare", label: "⚖ Compare" });
       return tabs;
     }
     if (sport === "running") {
       const rn = sum.running || {};
       const tabs = [{ key: "overview", label: "Overview" }, { key: "runs", label: `Runs (${Array.isArray(rn.recent_runs) ? rn.recent_runs.length : 0})` }];
       if (Array.isArray(rn.shoes) && rn.shoes.length) tabs.push({ key: "shoes", label: `Shoes (${rn.shoes.length})` });
-      tabs.push({ key: "compare", label: "⚖ Compare" });
+      if (compareTabOn()) tabs.push({ key: "compare", label: "⚖ Compare" });
       return tabs;
     }
     const wl = sum.wellness || {};
-    return [{ key: "overview", label: "Overview" }, { key: "recent", label: `Recent (${Array.isArray(wl.recent_workouts) ? wl.recent_workouts.length : 0})` }, { key: "compare", label: "⚖ Compare" }];
+    return [{ key: "overview", label: "Overview" }, { key: "recent", label: `Recent (${Array.isArray(wl.recent_workouts) ? wl.recent_workouts.length : 0})` }].concat(compareTabOn() ? [{ key: "compare", label: "⚖ Compare" }] : []);
   }
   /** Headline numbers for a sport's Overview: [{label, value}] */
   function memberSportKpis(sport, m) {

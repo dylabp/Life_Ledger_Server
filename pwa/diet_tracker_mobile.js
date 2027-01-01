@@ -1,5 +1,5 @@
 /* Full-fledged local-first Diet, Macro, Hydration & Fasting Tracker for LifeLedger Mobile PWA.
- * Disabled by default (More -> Settings -> Features & Modules -> Diet Tracker).
+ * Disabled by default (More -> Settings -> Apps & Modules -> Health -> Diet Tracker).
  * Reads/writes exact synced tables: diet_entries, diet_foods, diet_goals, diet_fasts.
  */
 window.MobileDietTracker = (function () {

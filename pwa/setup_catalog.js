@@ -17,7 +17,7 @@
  *   wizard:<featureWizardId>     openFeatureWizardModal (static/feature_wizards.js)
  *   fn:<name>                    a named existing modal/wizard (see SETUP_FNS in static/app.js)
  *   external:server              the sync server's own page in the system browser
- * A turned-off item always launches "tab:sections" (Settings > Turn Sections On/Off); the hub never enables anything itself.
+ * A turned-off item always launches "tab:apps" (Settings > Apps & Modules); the hub never enables anything itself.
  */
 (function (root) {
   "use strict";
@@ -45,7 +45,7 @@
   var ITEMS = [
     // ---- Core & Sync ----
     { id: "region", group: "core", icon: "🌍", title: "Region, units & first look", blurb: "Currency, dates, miles or km. Takes one minute.", essential: true, platforms: D, desktop: { launch: "fn:studio", open: "tab:region_setup:region" }, mobile: { launch: "fn:studio", open: "more:regional:region" } },
-    { id: "modules", group: "core", icon: "🗂", title: "Choose what to use", blurb: "Turn on only the parts you want. Hiding a part never deletes its data.", essential: true, platforms: D, desktop: { launch: "tab:sections", open: "tab:sections" }, mobile: { launch: "fn:tabs", open: "fn:tabs" } },
+    { id: "modules", group: "core", icon: "🗂", title: "Choose what to use", blurb: "Turn on only the parts you want. Hiding a part never deletes its data.", essential: true, platforms: D, desktop: { launch: "tab:apps", open: "tab:apps" }, mobile: { launch: "fn:tabs", open: "fn:tabs" } },
     { id: "backups", group: "core", icon: "💾", title: "Backups", blurb: "Automatic copies of your data on this device, so nothing is ever lost.", essential: true, platforms: D, desktop: { launch: "tab:backups", open: "tab:backups" }, mobile: { launch: "more:account", open: "more:account" } },
     { id: "account", group: "core", icon: "👤", title: "Online account & cloud sync", blurb: "Keep your phone and computer in step with end-to-end encryption. Optional: the app works fully offline.", essential: true, platforms: D, desktop: { launch: "fn:easySync", open: "tab:online_account" }, mobile: { launch: "more:account", open: "more:account" } },
     { id: "install_pwa", group: "core", icon: "📲", title: "Add to Home Screen", blurb: "Installed, LifeLedger opens full screen, keeps your data safe offline and can send alerts.", platforms: ["mobile"], mobile: { launch: "fn:install", open: "fn:install" } },
@@ -72,7 +72,7 @@
     { id: "garmin", group: "health", icon: "⌚", title: "Garmin Connect", blurb: "Pull runs and daily steps and sleep from Garmin once a day.", platforms: ["desktop"], desktop: { launch: "view:running:import", open: "view:running:import" } },
     { id: "activity_imports", group: "health", icon: "🏃", title: "Run & disc golf imports", blurb: "GPX/TCX runs, UDisc scorecards and Stride mileage files.", platforms: D, desktop: { launch: "view:running:import", open: "view:running:import" }, mobile: { launch: "fn:imports", open: "fn:imports" } },
     { id: "meds", group: "health", icon: "💊", title: "Medications", blurb: "Doses, refills and reminders.", platforms: D, desktop: { launch: "wizard:medications", open: "view:medications" }, mobile: { launch: "wizard:medications", open: "tab:meds" } },
-    { id: "trackers", group: "health", icon: "🌸", title: "Cycle & diet trackers", blurb: "Private, local-first, and off by default.", platforms: D, desktop: { launch: "tab:general", open: "tab:general" }, mobile: { launch: "more:features", open: "more:features" } },
+    { id: "trackers", group: "health", icon: "🌸", title: "Cycle & diet trackers", blurb: "Private, local-first, and off by default.", platforms: D, desktop: { launch: "tab:apps", open: "tab:apps" }, mobile: { launch: "more:features", open: "more:features" } },
     { id: "widgets", group: "health", icon: "🧩", title: "Widgets", blurb: "Small always-visible widgets for your desktop or Home Screen.", platforms: D, desktop: { launch: "tab:widgets", open: "tab:widgets" }, mobile: { launch: "fn:iosWidget", open: "fn:iosWidget" } },
 
     // ---- Life & Modules ----
@@ -110,7 +110,7 @@
     return { done: done, total: es.length };
   }
 
-  /** The button text for a row. Off items point at Turn Sections On/Off; the hub never switches anything on itself. */
+  /** The button text for a row. Off items point at Apps & Modules; the hub never switches anything on itself. */
   function actionLabel(state) {
     if (state === "todo") return "Set up";
     if (state === "attention") return "Fix";
@@ -122,7 +122,7 @@
   /** The launch string for an item in a given state (desktop). */
   function launchFor(item, state, platform) {
     var spec = item[platform || "desktop"] || {};
-    if (state === "off") return "tab:sections";
+    if (state === "off") return "tab:apps";
     return state === "todo" ? (spec.launch || spec.open || "") : (spec.open || spec.launch || "");
   }
 
