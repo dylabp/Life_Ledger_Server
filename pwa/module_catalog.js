@@ -285,7 +285,7 @@
       T("stocks", "Stocks & IRAs", "📊", "stocks", { own: SEC("investments") }),
       T("k401", "401(k)", "🏛", "k401", { own: SEC("k401") }),
     ]) },
-    { key: "goals", label: "Savings Goals", icon: "◎", group: "money", desc: "Targets and progress.", master: SEC("goals"), views: ["goals"], subs: [] },
+    { key: "goals", label: "Budget & Goals", icon: "◎", group: "money", desc: "Monthly budget, trends, Excel import, and savings targets.", master: SEC("goals"), views: ["goals"], subs: [] },
     { key: "taxes", mod: "taxes", group: "money", desc: "Filing checklist and tax estimates.", master: SEC("taxes"), views: ["tax_center", "taxes"] },
 
     { key: "work", label: "Work & Gigs", icon: "💼", group: "work", desc: "Shifts, gig earnings, jobs and pay.", master: { parts: [SEC("work_schedule"), SEC("spark"), SEC("paystubs")] }, views: ["work", "spark", "paystubs", "work_schedule"], subs: tabs("work", [

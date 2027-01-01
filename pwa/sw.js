@@ -63,6 +63,10 @@ const SHELL_ASSETS = [
   "/m/financial_plans_calc.js?v=" + PWA_VERSION,
   "/m/plan_roadmap.js?v=" + PWA_VERSION,
   "/m/financial_plans_mobile.js?v=" + PWA_VERSION,
+  "/m/category_matcher.js?v=" + PWA_VERSION,
+  "/m/budget_calc.js?v=" + PWA_VERSION,
+  "/m/budget_xlsx.js?v=" + PWA_VERSION,
+  "/m/budget_goals_mobile.js?v=" + PWA_VERSION,
   "/m/work_mobile.js?v=" + PWA_VERSION,
   "/m/app.js?v=" + PWA_VERSION,
 ];

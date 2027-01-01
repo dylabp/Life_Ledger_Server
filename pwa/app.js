@@ -12477,7 +12477,7 @@
       ] },
       { id: "money", ico: "◈", label: "Money", apps: [
         on("money") && A("◈", "Money", "money", (on("bills") || creditSegOn() || plansSegOn()) ? [K("Overview & Transactions", 'data-m-tab="money" data-m-money-sub="money"'), ...(on("bills") ? [K("↻ Bills & Subs", 'data-m-tab="money" data-m-money-sub="bills"')] : []), ...(plansSegOn() ? [K("🗺️ Financial Plans", 'data-m-tab="money" data-m-money-sub="plans"')] : []), ...(creditSegOn() ? [K("★ Credit", 'data-m-tab="money" data-m-money-sub="credit"')] : [])] : null),
-        on("goals") && A("◎", "Savings Goals", "goals"),
+        on("goals") && A("◎", "Budget & Goals", "goals"),
         on("invest") && A("📈", "Investments & Retirement", "invest", [K("Overview", 'data-m-tab="invest" data-m-inv-sub="overview"'), K("Stocks & IRAs", 'data-m-tab="invest" data-m-inv-sub="stocks"'), K("401(k)", 'data-m-tab="invest" data-m-inv-sub="k401"')]),
       ] },
       { id: "work", ico: "💼", label: "Work", apps: [
@@ -13183,12 +13183,13 @@ ${todayOverviewBlocks()}
       return segHtml + (window.MobileFinancialPlans ? window.MobileFinancialPlans.renderTab({ ensureTable, tbl }) : `<div class="m-card"><div class="m-row-sub">Financial Plans unavailable.</div></div>`);
     }
     if (seg === "bills") {
-      const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
-      const sdLink = sdOn ? `<div class="m-card"><div class="m-card-title"><span>🛰️ Smart Detectors</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" data-m-money-detectors="1">Open ›</button></div><div class="m-row-sub">Find recurring bills, duplicates and fee spikes in your transactions.</div></div>` : "";
-      return segHtml + renderBillsTab() + sdLink;
+      const inlineBills = window.MobileBudgetGoals ? window.MobileBudgetGoals.renderInlineBillsCard({ tbl }) : "";
+      const sdLink = inlineBills || `<div class="m-card"><div class="m-card-title"><span>🛰️ All Automations</span><button type="button" class="m-pill blue" style="border:none;cursor:pointer" data-m-money-detectors="1">Open ›</button></div><div class="m-row-sub">Manage auto-tracking, duplicate merging &amp; undo history.</div></div>`;
+      return segHtml + sdLink + renderBillsTab();
     }
+    const ledgerHint = window.MobileBudgetGoals ? window.MobileBudgetGoals.renderInlineLedgerCard({ tbl }) : "";
     const hint = (billsOn || inBillsTab) ? "" : `<div class="m-card"><div class="m-row-sub">↻ Want to track recurring bills &amp; subscriptions here too? <a href="#" data-m-money-bills-on="1">Turn on Bills &amp; Subs</a>. Your data is never touched.</div></div>`;
-    return segHtml + renderMoneyLedgerBody() + hint;
+    return segHtml + ledgerHint + renderMoneyLedgerBody() + hint;
   }
 
   // ---- Credit: a segment of Money (desktop: a tab of Accounts & Debts). Shows the scores YOU logged (credit_scores, same
@@ -13490,7 +13491,11 @@ ${todayOverviewBlocks()}
     `;
   }
 
+  function mobileBudgetGoalsCtx() {
+    return { ensureTable, tbl, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast, getMobileSetting, setMobileSetting };
+  }
   function renderGoalsTab() {
+    if (window.MobileBudgetGoals) return window.MobileBudgetGoals.renderTab(mobileBudgetGoalsCtx());
     const goals = tbl("goals");
     const adv = isPresetAdv("finance");
     const fCfg = getPresetCfg("finance");
@@ -20028,7 +20033,7 @@ ${todayOverviewBlocks()}
     const totalAll = DESKTOP_SECTIONS.reduce((sum, g) => sum + g.items.reduce((s, [t]) => s + tbl(t).length, 0), 0);
 
     const DIVISIONS = [
-      { key: "Finance", icon: "◈", grad: "linear-gradient(135deg,#22c55e,#15803d)", stat: money(net.netWorth), meta: "Accounts, spending, bills, goals & plans", links: [["money", "Accounts & Tx"], ["bills", "Bills & Subs"], ["goals", "Savings Goals"]] },
+      { key: "Finance", icon: "◈", grad: "linear-gradient(135deg,#22c55e,#15803d)", stat: money(net.netWorth), meta: "Accounts, spending, bills, budget & goals", links: [["money", "Accounts & Tx"], ["bills", "Bills & Subs"], ["goals", "Budget & Goals"]] },
       { key: "Disc Golf", icon: "🥏", grad: "linear-gradient(135deg,#84cc16,#4d7c0f)", stat: `${dgRounds.length} rounds`, meta: "Scoring, courses, teammates & bag", links: [["dg_rounds", "Rounds & Score"], ["dg_bag", "My Bag"], ["dg_pbs", "Stats & PBs"], ["__courses", "📍 Course Presets"], ["__dg_people", "👥 Teammates"]] },
       { key: "Running", icon: "🏃", grad: "linear-gradient(135deg,#fc4c02,#c23b00)", stat: `${runs.reduce((a, r) => a + Number(r.distance_mi || 0), 0).toFixed(1)} mi`, meta: "Runs, shoes, pace, buddies & PBs", links: [["run_log", "Runs Log"], ["run_shoes", "Shoes"], ["run_pbs", "PBs & Charts"], ["__run_people", "👥 Buddies"]] },
       { key: "Health & Wellness", icon: "♥", grad: "linear-gradient(135deg,#f43f5e,#be123c)", stat: `${medsAct} active meds`, meta: "Meds, wellness & workouts", links: [["meds", "Medications"], ["wellness", "Wellness & Workouts"], ["__checkin", "✓ Daily Check-In"]] },
@@ -23874,7 +23879,7 @@ ${todayOverviewBlocks()}
         items: [
           !isTabDisabled("money") && { ico: "◈", title: "Money & Accounts", sub: "Balances, transactions & transfers", attr: 'data-m-tab="money"', kws: "money finance accounts transactions debts checking credit card" },
           !isTabDisabled("bills") && { ico: "↻", title: "Bills & Subscriptions", sub: "Upcoming recurring charges", attr: 'data-m-tab="bills"', kws: "bills subscriptions recurring autopay" },
-          !isTabDisabled("goals") && { ico: "◎", title: "Savings Goals", sub: "Targets, progress & top-ups", attr: 'data-m-tab="goals"', kws: "goals savings emergency fund" },
+          !isTabDisabled("goals") && { ico: "◎", title: "Budget & Goals", sub: "Monthly plan, trends, Excel import & targets", attr: 'data-m-tab="goals"', kws: "budget goals savings emergency fund spending plan excel" },
           !isTabDisabled("invest") && { ico: "📈", title: "Investments & Retirement", sub: "Stocks, IRAs, 401(k) & credit", attr: 'data-m-tab="invest"', kws: "invest ira stocks 401k retirement portfolio" },
           !isTabDisabled("money") && creditSegOn() && { ico: "★", title: "Credit", sub: `${tbl("credit_scores").length} score(s) logged • in Money`, attr: 'data-m-tab="money" data-m-money-sub="credit"', kws: "credit score monitoring fico utilization" },
           { ico: "🏦", title: "Bank Sync (Free • Plaid)", sub: `${getMobilePlaidEnrs().length + getMobileTellerEnrs().length} bank(s) connected`, attr: 'data-more-sub="bank_sync"', kws: "bank sync plaid free trial automatic connect chase amex teller legacy" },
@@ -30495,7 +30500,7 @@ ${todayOverviewBlocks()}
       const crBur = inRoot("[data-m-credit-bureau]");
       if (crBur) { state.creditBureau = crBur.dataset.mCreditBureau; render(); return; }
       const moneyDet = inRoot("[data-m-money-detectors]");
-      if (moneyDet) { state.tab = "more"; state.moreSub = "features"; render(); return; }
+      if (moneyDet) { state.tab = "more"; state.moreSub = "smart_detectors"; render(); return; }
       const moneyBillsOn = inRoot("[data-m-money-bills-on]");
       if (moneyBillsOn) { e.preventDefault(); openAppsModules(); return; }
       const mvExp = inRoot("[data-m-apps-expand]");
@@ -31315,6 +31320,7 @@ ${todayOverviewBlocks()}
       const repairRun = target.closest("[data-m-repair-run]");
       if (repairRun) { runMobileRepair(repairRun.dataset.mRepairRun).catch((err) => toast((err && err.message) || "That repair did not finish.", true)); return; }
       if (window.MobileWork && state.tab === "work" && window.MobileWork.handleClick(target, mobileWorkCtx())) return;
+      if (window.MobileBudgetGoals && state.tab === "goals" && window.MobileBudgetGoals.handleClick(target, mobileBudgetGoalsCtx())) return;
       if (window.MobileFinancialPlans && plansSegShowing() && window.MobileFinancialPlans.handleClick(target, { ensureTable, tbl, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast })) return;
       if (target.closest("#btn-m-sim-blank")) { enterMobileFreshSim("blank"); return; }
       if (target.closest("#btn-m-sim-auth")) { enterMobileFreshSim("auth"); return; }
@@ -31982,6 +31988,7 @@ ${todayOverviewBlocks()}
       const t = e.target;
       if (window.MobileServerAdmin && t && window.MobileServerAdmin.handleChange(t, { state, api, toast, rerender: safeBgRender })) return;
       if (window.MobileWork && state.tab === "work" && window.MobileWork.handleChange(t, mobileWorkCtx())) return;
+      if (window.MobileBudgetGoals && state.tab === "goals" && window.MobileBudgetGoals.handleChange(t, mobileBudgetGoalsCtx())) return;
       if (window.MobileFinancialPlans && plansSegShowing() && window.MobileFinancialPlans.handleChange(t, { ensureTable, tbl, nextId, commitLocalEdit, render: safeBgRender, openSheet, closeSheet, toast })) return;
       if (t && t.id === "sel-m-mail-folder") { state.mailFolder = t.value; refreshMobileMail(); return; }
       if (t && t.id === "chk-m-quick-links") {

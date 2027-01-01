@@ -68,7 +68,7 @@
       transactions: [], spark_entries: [], paystubs: [],
       holdings: [], holding_price_history: [], ira_contributions: [],
       four01k_contributions: [], four01k_holdings: [],
-      category_rules: [], categories: [], budgets: [], balance_snapshots: [], import_logs: [],
+      category_rules: [], categories: [], budgets: [], budget_lines: [], balance_snapshots: [], import_logs: [],
       vault_config: [], vault_items: [], vault_files: [],
       reminder_lists: [], reminders: [],
       planner_blocks: [], planner_daily: [],

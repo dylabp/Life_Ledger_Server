@@ -170,6 +170,11 @@
   function autoCategorize(merchant, rawDesc, txType, rules) {
     if (txType === "income") return "Income";
     if (txType === "transfer") return "Transfer";
+    const M = (typeof window !== "undefined" && window.LLCategoryMatcher) || (typeof globalThis !== "undefined" && globalThis.LLCategoryMatcher);
+    if (M && rules && rules.length) {
+      const hit = M.matchRulesForTx({ merchant, description: rawDesc, type: txType }, rules);
+      if (hit && hit.category) return hit.category;
+    }
     const hay = `${merchant} ${rawDesc}`.toLowerCase();
     for (const rl of (rules || [])) {
       const pat = String(rl.pattern || rl.keyword || rl.match_text || "").trim().toLowerCase();
