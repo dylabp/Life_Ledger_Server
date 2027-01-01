@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.8.8",
+        "date": "2026-12-31",
+        "channel": "release",
+        "title": "Release v11.8.8 — Meds tab: keep cards inside the phone screen + Mobile PWA v13.8.8",
+        "highlights": [
+            "Bundles Mobile PWA v13.8.8.",
+            "Meds view is now one grid column that cannot grow wider than the screen (iPhone clipping of + buttons, Dose/Hist/Edit, Undo)",
+            "Includes pending disc golf round app edits",
+        ],
+    },
+    {
         "version": "11.8.7",
         "date": "2026-12-31",
         "channel": "release",

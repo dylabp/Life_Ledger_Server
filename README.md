@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v11.8.7`)
+# LifeLedger Sync Server (`v11.8.8`)
 
 > **Disclaimer:** An open-source personal project made for fun and for self-hosting for myself and friends. AI was used during development. Anyone can run their own private instance, and your data stays under your control. Licensed GPL-3.0.
 
-**Current Version:** `v11.8.7` *(bundles Mobile PWA `v13.8.7` at `/m/`)*  
-**Companion Desktop App:** [LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager) (`v13.8.7`)  
+**Current Version:** `v11.8.8` *(bundles Mobile PWA `v13.8.8` at `/m/`)*  
+**Companion Desktop App:** [LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager) (`v13.8.8`)  
 **Full history:** [CHANGELOG.md](CHANGELOG.md) (also served at `GET /sync/v1/changelog`)
 
 ---
@@ -100,7 +100,8 @@ Recommended free Cloudflare rules: turn **Bot Fight Mode** on, rate-limit `/sync
 
 Newest first. The grouped history is in [CHANGELOG.md](CHANGELOG.md).
 
-- **`v11.8.7` (Current)** — Social feed and profile rounds are now rich cards: to-par badge, throws, round time, cardmates, a GPS course sketch and a shaped hole-by-hole strip (side by side on desktop, Scorecard | GPS Map switch on the phone); Open Round App: Scorecard with per-hole distances, GPS Map with hole pills, and Stats (scoring bar, fairway, C1/C2 putting, scramble, OB) with a player selector for cardmates; Maps inside posts no longer trap page scrolling (one finger scrolls, two fingers or Ctrl + wheel move the map); Profile Rounds can show Cards or the classic Table, remembered per device; Shared round detail now carries hole distances and round time (additive; older apps and servers just hide them) Bundles Mobile PWA `v13.8.7`.
+- **`v11.8.8` (Current)** — Meds view is now one grid column that cannot grow wider than the screen (iPhone clipping of + buttons, Dose/Hist/Edit, Undo); Includes pending disc golf round app edits Bundles Mobile PWA `v13.8.8`.
+- **`v11.8.7`** — Social feed and profile rounds are now rich cards: to-par badge, throws, round time, cardmates, a GPS course sketch and a shaped hole-by-hole strip (side by side on desktop, Scorecard | GPS Map switch on the phone); Open Round App: Scorecard with per-hole distances, GPS Map with hole pills, and Stats (scoring bar, fairway, C1/C2 putting, scramble, OB) with a player selector for cardmates; Maps inside posts no longer trap page scrolling (one finger scrolls, two fingers or Ctrl + wheel move the map); Profile Rounds can show Cards or the classic Table, remembered per device; Shared round detail now carries hole distances and round time (additive; older apps and servers just hide them) Bundles Mobile PWA `v13.8.7`.
 - **`v11.8.6`** — Phone: Meds, Check-In and every card with button rows now wrap inside the card at 360-390px instead of running off the right edge; Phone: the floating + button no longer covers the bottom card's buttons; Phone: status pills in row titles (1/2, Due today) are no longer cut off Bundles Mobile PWA `v13.8.6`.
 - **`v11.8.5`** — Fixed raw JSON tool calls showing in the AI chat with local models such as qwen2.5-coder: calls the model writes as plain text are now run and the answer comes back in plain English; New compare_spending tool and a period option on query_transactions: the app works out the dates and labels every change UP or DOWN, so small models stop mixing up months and directions; The context chip shows data areas and lookups instead of '0 domains' when the assistant uses tools; a full context window now shows a visible warning Bundles Mobile PWA `v13.8.5`.
 - **`v11.8.4`** — Phone: in-app tabs are now an underlined bar pinned under the header instead of bubble chips (Disc Golf, School, Vehicles, Health, Running, Money, Investments, Work, Metrics, Reminders, Social, Setup Hub, Server Admin); Filters and quick actions keep the chip style, so navigation and page content look different Bundles Mobile PWA `v13.8.4`.

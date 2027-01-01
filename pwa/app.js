@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.8.7";
+  const PWA_VERSION = "13.8.8";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -13958,7 +13958,7 @@
     });
     const pct = totalDoses ? Math.round((doneDoses / totalDoses) * 100) : 0;
 
-    return `
+    return `<div class="m-meds-view">
       <div class="m-card m-card-hero">
         <div class="m-card-title">
           <span>💊 Today's Medications</span>
@@ -14109,7 +14109,7 @@
           </div>`;
         }).join("") : `<div class="m-muted" style="font-size:12px">Multi-week tapers, titrations, GLP-1 schedules, or maintenance holds. Tap a template or <strong>+ Plan</strong> to start.</div>`}
       </div>
-    `;
+    </div>`;
   }
 
   function renderCheckinTab() {
@@ -33282,7 +33282,7 @@
     } catch {}
   }
 
-  // ---- v11.8.7: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.8.8: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

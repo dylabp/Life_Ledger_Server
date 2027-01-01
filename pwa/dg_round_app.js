@@ -14,6 +14,8 @@
   const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
   const toPar = (d) => (d == null || d === "" || !Number.isFinite(Number(d)) ? "—" : (Number(d) === 0 ? "E" : (Number(d) > 0 ? `+${Math.round(Number(d))}` : `${Math.round(Number(d))}`)));
+  // Hole pars come from other accounts: always render bounded integers, never raw values.
+  const cleanPars = (d) => (d && Array.isArray(d.pars) ? d.pars : []).map((n) => { const v = Math.trunc(Number(n)); return v > 0 && v <= 20 ? v : 3; });
   const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : null);
 
   // ---------------------------------------------------------------------------------------------------------
@@ -67,7 +69,7 @@
     const pl = players(d);
     const p = pl[idx == null ? authorIndex(pl) : idx];
     if (!p) return out;
-    const pars = Array.isArray(d.pars) ? d.pars : [];
+    const pars = cleanPars(d);
     const par = (i) => pars[i] || 3;
     const dist = { ace: 0, eagle: 0, bird: 0, par: 0, bog: 0, dbl: 0 };
     let total = 0, parSum = 0, front = 0, frontN = 0, back = 0, backN = 0, best = null;
@@ -270,7 +272,7 @@
     const ai = authorIndex(pl);
     const ps = d && pl.length ? stats(d, ai) : { n: 0 };
     const unit = d && d.unit === "m" ? "m" : "ft";
-    const pars = d && Array.isArray(d.pars) ? d.pars : [];
+    const pars = d ? cleanPars(d) : [];
     const diff = st0.diff != null ? st0.diff : (ps.n ? ps.toPar : null);
     const dc = diff == null ? "even" : (Number(diff) < 0 ? "under" : (Number(diff) > 0 ? "over" : "even"));
     const sketch = d ? sketchSvg(d) : "";
@@ -353,25 +355,25 @@
   function scorePanel(d, idx) {
     const pl = players(d), p = pl[idx];
     if (!p) return `<div class="ll-srd-note">No hole-by-hole scores were shared for this round.</div>`;
-    const pars = Array.isArray(d.pars) ? d.pars : [];
+    const pars = cleanPars(d);
     const n = Math.max(pars.length, p.hs.length, 1);
     const geo = holeGeo(d);
     const dists = Array.from({ length: n }, (_, i) => holeDist(d, i + 1, geo[i + 1]));
     const showDist = dists.some((x) => x > 0);
     const unit = uLbl(d.unit);
     let rows = "", sum = 0, parSum = 0, secSum = 0, secPar = 0, played = 0;
-    const sec = (lbl) => `<tr class="ll-rapp-sub"><td>${lbl}</td><td>${secPar || ""}</td>${showDist ? "<td></td>" : ""}<td><strong>${secSum || "·"}</strong></td><td>${secSum ? esc(toPar(secSum - secPar)) : ""}</td></tr>`;
+    const sec = (lbl) => `<tr class="ll-rapp-sub"><td>${lbl}</td><td>${esc(secPar || "")}</td>${showDist ? "<td></td>" : ""}<td><strong>${secSum || "·"}</strong></td><td>${secSum ? esc(toPar(secSum - secPar)) : ""}</td></tr>`;
     for (let i = 0; i < n; i++) {
       const v = p.hs[i] || 0, pr = pars[i] || 3;
       if (v > 0) { sum += v; parSum += pr; secSum += v; secPar += pr; played++; }
-      rows += `<tr><td>${i + 1}</td><td>${pr}</td>${showDist ? `<td>${dists[i] ? `${dists[i]}<small> ${unit}</small>` : "—"}</td>` : ""}<td><span class="ll-rc-sc k-${kind(v, pr)}">${v > 0 ? v : "·"}</span></td><td>${v > 0 ? esc(toPar(v - pr)) : ""}</td></tr>`;
+      rows += `<tr><td>${i + 1}</td><td>${esc(pr)}</td>${showDist ? `<td>${dists[i] ? `${dists[i]}<small> ${unit}</small>` : "—"}</td>` : ""}<td><span class="ll-rc-sc k-${kind(v, pr)}">${v > 0 ? v : "·"}</span></td><td>${v > 0 ? esc(toPar(v - pr)) : ""}</td></tr>`;
       if (n > 9 && (i + 1) % 9 === 0) {
         rows += sec(n === 18 ? (i + 1 === 9 ? "Out" : "In") : `${i - 7}–${i + 1}`);
         secSum = 0; secPar = 0;
       }
     }
     const total = p.total || sum;
-    rows += `<tr class="ll-rapp-tot"><td>Total</td><td>${parSum || pars.reduce((x, y) => x + y, 0)}</td>${showDist ? "<td></td>" : ""}<td><strong>${total || "·"}</strong></td><td>${played ? esc(toPar(sum - parSum)) : ""}</td></tr>`;
+    rows += `<tr class="ll-rapp-tot"><td>Total</td><td>${esc(parSum || pars.reduce((x, y) => x + y, 0))}</td>${showDist ? "<td></td>" : ""}<td><strong>${total || "·"}</strong></td><td>${played ? esc(toPar(sum - parSum)) : ""}</td></tr>`;
     let standings = "", grid = "";
     if (pl.length > 1) {
       const holesPlayed = (x) => x.hs.filter((v) => v > 0).length;
@@ -383,7 +385,7 @@
         const t = tot(x), pp = x.hs.reduce((s, v, i) => s + (v > 0 ? (pars[i] || 3) : 0), 0), pn = holesPlayed(x) > 0, pc = place(x);
         return `<tr class="${x.isAuthor ? "ll-srd-me" : ""}"><td class="ll-srd-name">${esc(x.name)}</td><td>${pc || "·"}</td><td><strong>${t || "—"}</strong></td><td>${pn ? esc(toPar(t - pp)) : "—"}</td></tr>`;
       }).join("")}</tbody></table></div>`;
-      grid = `<details class="ll-srd-shots"><summary>All players, hole by hole</summary><div class="ll-srd-scroll"><table class="ll-srd-tbl"><thead><tr><th class="ll-srd-name">Player</th>${Array.from({ length: n }, (_, i) => `<th>${i + 1}</th>`).join("")}<th>Tot</th></tr></thead><tbody><tr><td class="ll-srd-name ll-srd-par">Par</td>${Array.from({ length: n }, (_, i) => `<td class="ll-srd-par">${pars[i] || 3}</td>`).join("")}<td></td></tr>${pl.map((x) => `<tr class="${x.isAuthor ? "ll-srd-me" : ""}"><td class="ll-srd-name">${esc(x.name)}</td>${Array.from({ length: n }, (_, i) => { const v = x.hs[i] || 0; return `<td><span class="ll-rc-sc k-${kind(v, pars[i] || 3)}">${v || "·"}</span></td>`; }).join("")}<td><strong>${tot(x) || ""}</strong></td></tr>`).join("")}</tbody></table></div></details>`;
+      grid = `<details class="ll-srd-shots"><summary>All players, hole by hole</summary><div class="ll-srd-scroll"><table class="ll-srd-tbl"><thead><tr><th class="ll-srd-name">Player</th>${Array.from({ length: n }, (_, i) => `<th>${i + 1}</th>`).join("")}<th>Tot</th></tr></thead><tbody><tr><td class="ll-srd-name ll-srd-par">Par</td>${Array.from({ length: n }, (_, i) => `<td class="ll-srd-par">${esc(pars[i] || 3)}</td>`).join("")}<td></td></tr>${pl.map((x) => `<tr class="${x.isAuthor ? "ll-srd-me" : ""}"><td class="ll-srd-name">${esc(x.name)}</td>${Array.from({ length: n }, (_, i) => { const v = x.hs[i] || 0; return `<td><span class="ll-rc-sc k-${kind(v, pars[i] || 3)}">${v || "·"}</span></td>`; }).join("")}<td><strong>${tot(x) || ""}</strong></td></tr>`).join("")}</tbody></table></div></details>`;
     }
     return `${standings}<div class="ll-srd-sec">${esc(p.name)} · hole by hole</div><table class="ll-rapp-tbl"><thead><tr><th>Hole</th><th>Par</th>${showDist ? `<th>Dist</th>` : ""}<th>Score</th><th>+/−</th></tr></thead><tbody>${rows}</tbody></table>${grid}`;
   }
@@ -407,7 +409,7 @@
       st.duration ? tile("Round time", fmtMin(st.duration)) : "", // longest throw is already in the Shot analytics block below
     ].join("");
     const S = global.LifeLedgerCommunity && global.LifeLedgerCommunity.srd;
-    const sec = S ? S.playerSections(d, d.pars || [], p.hs, p.shots) : { stats: "", traj: "", shotStats: "", shotList: "" };
+    const sec = S ? S.playerSections(d, cleanPars(d), p.hs, p.shots) : { stats: "", traj: "", shotStats: "", shotList: "" };
     const note = p.shots.length ? "" : `<div class="ll-srd-note">${esc(p.name)} only has a scorecard for this round, so shot stats (fairway, putting, scramble) are not shown.</div>`;
     return `<div class="ll-srd-sec">Scoring</div>${bar}${tiles ? `<div class="ll-srd-sec">Accuracy</div><div class="ll-srd-kpis">${tiles}</div>` : ""}${note}${sec.stats}${sec.traj}${sec.shotStats}${sec.shotList}`;
   }
