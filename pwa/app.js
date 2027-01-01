@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.9.4";
+  const PWA_VERSION = "13.9.5";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -542,6 +542,20 @@
     return _mvCache;
   }
   function mvCtx() { return mvState().ctx; }
+  /** Phone tab for an app (Settings -> Apps & Modules start page), or "" when the phone has no screen for it (My Day = Today stays the default). */
+  function mvStartTabFor(appKey) {
+    const M = window.LL_MODULES;
+    if (!M || !M.MOBILE_MAP || !appKey || appKey === "my_day") return "";
+    if (appKey === "overview" || appKey === "transactions" || appKey === "accounts") return "money";
+    const keys = ALL_MOBILE_TABS.map((t) => t[0]).filter((k) => M.MOBILE_MAP[k] && M.MOBILE_MAP[k][0] === appKey && !isTabDisabled(k));
+    return keys.find((k) => k === appKey) || keys[0] || "";
+  }
+  /** The phone tab for the user's start page, or "" to keep the normal landing. */
+  function mvStartTab() {
+    const M = window.LL_MODULES;
+    if (!M || !M.homeView) return "";
+    try { const a = M.appOfViewVis(M.homeView(mvCtx())); return a ? mvStartTabFor(a.key) : ""; } catch (_) { return ""; }
+  }
   /** Is this tab of an app on (shared Apps & Modules state + this phone's overrides)? */
   function mvSubOn(app, sub) { const M = window.LL_MODULES; return !M || !M.subOn ? true : M.subOn(app, sub, mvCtx()); }
   /** The first tab of an app that is on among `keys` (in that order), so a hidden tab never leaves a blank page. */
@@ -21482,6 +21496,11 @@ ${todayOverviewBlocks()}
       <div class="m-card" style="padding:12px 14px">
         <div class="m-card-title"><span>🧩 Apps &amp; Modules</span><span class="m-pill green">Syncs</span></div>
         <div class="m-muted" style="font-size:12px">Turn off what you don't use. The arrow opens an app's tabs (Sleep, Mood, Compare…). <strong>Nothing is ever deleted</strong>: turn it back on and it is all still there. These choices sync with your desktop.</div>
+        ${(() => {
+          const cur = M.homeView(ctx);
+          const opts = M.homeChoices(ctx).filter((c) => c.app === "my_day" || mvStartTabFor(c.app)).map((c) => `<option value="${esc(c.view)}" ${cur === c.view ? "selected" : ""}>${esc(c.icon)} ${esc(c.label)}</option>`).join("");
+          return `<div style="margin-top:8px"><div class="m-row-sub" style="margin-bottom:4px">🏠 Start page: what opens when you launch LifeLedger</div><select id="sel-m-start-page" class="m-select" aria-label="Start page">${opts}</select></div>`;
+        })()}
         <label class="m-toggle-row" style="margin-top:8px"><input type="checkbox" class="m-row-check" id="chk-m-mv-phone" ${state.mvPhoneOnly ? "checked" : ""} /><span>Change just this phone<span class="m-muted" style="display:block;font-size:11px">Off: the change applies on all your devices.</span></span></label>
         ${nOv ? `<div class="m-row-sub" style="margin-top:8px">${seeded ? "This phone starts with just the basics. Turn on what you want below, or match your other devices." : `This phone differs from your other devices on ${nOv} switch${nOv === 1 ? "" : "es"}.`}</div><div style="margin-top:6px"><button type="button" class="m-btn sm" id="btn-m-mv-match">Match my other devices</button></div>` : ""}
       </div>
@@ -28135,6 +28154,12 @@ ${todayOverviewBlocks()}
       mvMigrateLegacy();
       applyMobileMinimalDefaultsMigration();
       _recordMobileTabInteraction(state.tab);
+      if (!state._startPageDone) {
+        // Open to the start page chosen in Apps & Modules, once per launch (the home hub / Today stay the default for My Day)
+        state._startPageDone = true;
+        const st = mvStartTab();
+        if (st && (state.tab === "hub" || state.tab === "today")) state.tab = st;
+      }
       if (isTabDisabled(state.tab)) state.tab = "divisions";
       scheduleMobileAutoOfflineBackup();
       maybeShowMobileOfflineBackupNotice();
@@ -31891,6 +31916,10 @@ ${todayOverviewBlocks()}
         return;
       }
       if (t && t.id === "chk-m-mv-phone") { state.mvPhoneOnly = t.checked; return; }
+      if (t && t.id === "sel-m-start-page") {
+        mvApply([{ t: "key", k: "default_start_view", v: t.value }], { phoneOnly: !!state.mvPhoneOnly, msg: "Start page saved ✓" }).then(() => safeBgRender());
+        return;
+      }
       if (t && t.dataset && t.dataset.mMvApp !== undefined) {
         const on = t.checked;
         mvSet(t.dataset.mMvApp, t.dataset.mMvSub || "", on, { phoneOnly: !!state.mvPhoneOnly }).then((r) => {
@@ -33828,7 +33857,7 @@ ${todayOverviewBlocks()}
     } catch {}
   }
 
-  // ---- v11.9.4: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.9.5: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

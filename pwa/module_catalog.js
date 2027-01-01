@@ -252,7 +252,7 @@
   function tabs(view, list) { list.forEach(function (t) { t.desktop.view = view; }); return list; }
 
   var VIS_DEFS = [
-    { key: "my_day", label: "My Day", icon: "☀", group: "core", desc: "Your home page: what is due today, plus an Overview of everything.", master: { locked: true }, views: ["my_day", "complete_overview"], subs: tabs("my_day", [
+    { key: "my_day", label: "My Day", icon: "☀", group: "core", desc: "What is due today, plus an Overview of everything. Your start page unless you pick another in Start page.", master: SEC("my_day"), views: ["my_day", "complete_overview"], subs: tabs("my_day", [
       T("today", "Today", "☀", "today", { locked: true }),
       T("overview", "Overview", "✦", "overview", { locked: true }),
     ]) },
@@ -423,8 +423,25 @@
     return { on: a ? visibleSubs(a.key, ctx).length : 0, total: a ? a.subs.length : 0 };
   }
 
-  /** Where a view that was turned off should land: My Day is the home page (locked on). */
-  function fallbackView() { return "my_day"; }
+  /** Apps you can pick as the start page: on, with a screen of their own (system switches like Sync have none). */
+  function homeChoices(ctx) {
+    return APPS.filter(function (a) { return a.views.length && a.group !== "system" && appVisible(a.key, ctx); })
+      .map(function (a) { return { app: a.key, view: a.views[0], label: a.label, icon: a.icon, group: a.group }; });
+  }
+  function homeOk(view, ctx) {
+    var a = appOfViewVis(view);
+    return !!a && a.group !== "system" && a.views.length > 0 && appVisible(a.key, ctx);
+  }
+  /** The start page: the saved choice while its app is on, else My Day, else the first app that is on (never a blank or switched-off route). */
+  function homeView(ctx) {
+    var want = (ctx && ctx.s && ctx.s.default_start_view) || "my_day";
+    if (homeOk(want, ctx)) return want;
+    if (homeOk("my_day", ctx)) return "my_day";
+    var c = homeChoices(ctx);
+    return c.length ? c[0].view : "my_day";
+  }
+  /** Where a view that was turned off should land: the user's start page (My Day unless they chose another). */
+  function fallbackView(ctx) { return ctx ? homeView(ctx) : "my_day"; }
 
   function appOfViewVis(view) {
     for (var i = 0; i < APPS.length; i++) if (APPS[i].views.indexOf(view) >= 0) return APPS[i];
@@ -446,12 +463,12 @@
     var r = { view: route.view, tab: route.tab || "", changed: false };
     var app = appOfViewVis(r.view);
     if (!app || (app.master && app.master.locked && !app.subs.length)) return r;
-    if (!appVisible(app.key, ctx)) return { view: fallbackView(), tab: "", changed: true };
+    if (!appVisible(app.key, ctx)) return { view: fallbackView(ctx), tab: "", changed: true };
     var cur = subForRoute(app, r.view, r.tab);
     if (cur && !subOn(app.key, cur.key, ctx)) {
       var vis = visibleSubs(app.key, ctx).filter(function (s) { return s.desktop && s.desktop.view && s.nav !== false; });
       var t = vis[0] || visibleSubs(app.key, ctx).filter(function (s) { return s.desktop && s.desktop.view; })[0];
-      if (!t) return { view: fallbackView(), tab: "", changed: true };
+      if (!t) return { view: fallbackView(ctx), tab: "", changed: true };
       return { view: t.desktop.view, tab: t.desktop.tab || "", changed: true };
     }
     return r;
@@ -489,6 +506,15 @@
   }
   /** Changes for one switch. req = {app, sub?, on, force?} (force skips the keep-one-tab rule for the old phone wizards). Returns {changes, refused?}. Locked switches and the last tab that is on are refused. */
   function changesFor(ctx, req) {
+    var r = changesForRaw(ctx, req);
+    if (r.refused || req.sub || req.on) return r;
+    // Switching an app off: if it was the start page, save the new one (My Day, else the first app left) so nothing is left pointing at it.
+    var stored = (ctx.s && ctx.s.default_start_view) || "my_day";
+    var ctx2 = ctxFromSettings(applyChanges(ctx.s, r.changes).settings);
+    if (!homeOk(stored, ctx2)) r.changes.push({ t: "key", k: "default_start_view", v: homeView(ctx2) });
+    return r;
+  }
+  function changesForRaw(ctx, req) {
     var a = appDef(req.app), out = [];
     if (!a) return { changes: [], refused: "unknown" };
     var on = !!req.on;
@@ -555,7 +581,7 @@
     subId: subId, findSub: findSub, groupedSubs: groupedSubs, readSubtabCfg: readSubtabCfg, sidebarMode: sidebarMode,
     GROUPS: GROUPS, APPS: APPS, MOBILE_MAP: MOBILE_MAP, readVisibility: readVisibility, appDef: appDef, subDef: subDef,
     specOn: specOn, appOn: appOn, subOn: subOn, subChoice: subChoice, visibleSubs: visibleSubs, appVisible: appVisible, tabCounts: tabCounts,
-    fallbackView: fallbackView, resolveRoute: resolveRoute, appOfMobileTab: appOfMobileTab, mobileOn: mobileOn,
+    appOfViewVis: appOfViewVis, fallbackView: fallbackView, homeView: homeView, homeChoices: homeChoices, resolveRoute: resolveRoute, appOfMobileTab: appOfMobileTab, mobileOn: mobileOn,
     changesFor: changesFor, applyChanges: applyChanges, overlayAdd: overlayAdd, effectiveSettings: effectiveSettings,
   };
   root.LL_MODULES = api;

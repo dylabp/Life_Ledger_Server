@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.9.5",
+        "date": "2027-01-01",
+        "channel": "release",
+        "title": "Release v11.9.5 — Start page: pick any app as home, My Day can be switched off + Mobile PWA v13.9.5",
+        "highlights": [
+            "Bundles Mobile PWA v13.9.5.",
+            "Settings → Apps & Modules has a Start page picker (My Day stays the default)",
+            "My Day can now be turned off; the logo and app launch open your start page",
+            "If you turn off your start page app it switches back to My Day, or the first app left",
+            "Phone opens to the same start page and has the same picker",
+        ],
+    },
+    {
         "version": "11.9.4",
         "date": "2027-01-01",
         "channel": "release",
