@@ -15,7 +15,7 @@ Unicode True
 !insertmacro GetOptions
 
 !ifndef APP_VERSION
-  !define APP_VERSION "11.9.7"
+  !define APP_VERSION "11.10.0"
 !endif
 
 !define MUI_ICON "..\electron\icon.ico"

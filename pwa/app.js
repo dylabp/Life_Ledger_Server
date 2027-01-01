@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.9.7";
+  const PWA_VERSION = "13.10.0";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -1591,9 +1591,12 @@
   });
   document.addEventListener("change", (e) => {
     const t = e.target;
-    if (t && t.matches && window.LL_LENS && (t.matches("[data-lens-start]") || t.matches("[data-lens-cycle]"))) {
+    if (t && t.matches && window.LL_LENS && (t.matches("[data-lens-start]") || t.matches("[data-lens-cycle]") || t.matches("[data-lens-stock-inp]") || t.matches("[data-lens-reorder]") || t.matches("[data-lens-track-eyes]"))) {
       const L = window.LL_LENS, cur = lensState();
       if (t.matches("[data-lens-start]")) { if (L.isIso(t.value)) saveLens(L.setStart(cur, t.value), "Start date saved"); return; }
+      if (t.matches("[data-lens-track-eyes]")) { saveLens(L.setStockMode(cur, t.checked), t.checked ? "Tracking L & R eyes" : "Tracking pairs"); return; }
+      if (t.matches("[data-lens-stock-inp]")) { saveLens(L.setStock(cur, t.value === "" ? null : t.value, t.dataset.lensStockInp), "Supply saved"); return; }
+      if (t.matches("[data-lens-reorder]")) { saveLens(L.setReorderAt(cur, t.value), "Low-stock alert updated"); return; }
       let n = t.value;
       if (n === "custom") { n = prompt("Replace every how many days? (1-365)", String(cur.cycle)); if (n == null) { render(); return; } }
       saveLens(L.setCycle(cur, n), "Schedule saved");
@@ -12846,37 +12849,58 @@
   }
   function lensCardHtml() {
     if (!lensOn()) return "";
-    const L = window.LL_LENS, today = lensToday(), cur = lensState(), sv = L.status(cur, today);
+    const L = window.LL_LENS, today = lensToday(), cur = lensState(), sv = L.status(cur, today), si = L.stockInfo(cur, today);
     const pc = sv.level === "overdue" || sv.level === "due" ? "red" : sv.level === "soon" ? "amber" : "green";
+    const spc = si.level === "out" ? "red" : si.level === "low" ? "amber" : si.tracking ? "green" : "neutral";
     const color = `var(--${pc})`;
-    const presets = L.PRESETS.some(([n]) => n === sv.cycle) ? L.PRESETS : L.PRESETS.concat([[sv.cycle, `${sv.cycle} days`]]);
-    const fmtDay = (iso) => { try { return new Date(iso + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" }); } catch { return iso; } };
-    const sub = !sv.set ? "" : sv.level === "overdue" ? `Replace them now. The schedule ended ${fmtDay(L.lastDay(cur))}.` : sv.level === "due" ? "Today is the last day for this pair." : `${sv.daysLeft} day${sv.daysLeft === 1 ? "" : "s"} left • replace after ${fmtDay(L.lastDay(cur))}`;
+    const presets = L.PRESETS;
+    const isPreset = presets.some(([n]) => n === sv.cycle);
+    const fmtDay = (iso) => { try { return new Date(iso + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: iso.slice(0, 4) !== today.slice(0, 4) ? "numeric" : undefined }); } catch { return iso; } };
+    const sub = !sv.set ? "" : sv.level === "overdue" ? `Replace them now. The ${L.cycleLabel(sv.cycle)} schedule ended ${fmtDay(L.lastDay(cur))}.` : sv.level === "due" ? "Today is the last day for this pair." : `${sv.daysLeft} day${sv.daysLeft === 1 ? "" : "s"} left • replace after ${fmtDay(L.lastDay(cur))}`;
+    const boxSizes = sv.cycle <= 1 ? [1, 30, 90] : [1, 6, 12];
+    const adjRow = (eye) => `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button type="button" class="m-btn sm" data-lens-adj="-1" data-lens-eye="${eye}" style="min-height:36px">−1</button>${boxSizes.map((n) => `<button type="button" class="m-btn sm" data-lens-adj="${n}" data-lens-eye="${eye}" style="min-height:36px">+${n}</button>`).join("")}</div>`;
+    const supplyHtml = cur.trackEyes
+      ? `<div class="m-field"><label>Left eye (L) lenses</label><input class="m-input" type="number" min="0" max="999" data-lens-stock-inp="left" value="${cur.left === null ? "" : cur.left}" placeholder="0" style="min-height:42px" />${adjRow("left")}</div>
+         <div class="m-field"><label>Right eye (R) lenses</label><input class="m-input" type="number" min="0" max="999" data-lens-stock-inp="right" value="${cur.right === null ? "" : cur.right}" placeholder="0" style="min-height:42px" />${adjRow("right")}</div>`
+      : `<div class="m-field"><label>Pairs on hand</label><input class="m-input" type="number" min="0" max="999" data-lens-stock-inp="pairs" value="${cur.pairs === null ? "" : cur.pairs}" placeholder="Not tracking" style="min-height:42px" />${adjRow("pairs")}</div>`;
     const hist = cur.history.slice().reverse().slice(0, 6);
+    const stockBanner = si.tracking && (si.level === "out" || si.level === "low")
+      ? `<div class="m-banner warn" style="margin-top:8px"><strong>${esc(si.summary)}</strong>${si.level === "out" ? " — Reorder now!" : ` • runs out ~${esc(fmtDay(si.runOutDate))}`}</div>` : "";
     return `<div class="m-card m-card-hero" id="m-lens-card">
       <div class="m-card-title"><span>👁 Contact lenses</span>${sv.set ? `<span class="m-pill ${pc}">${esc(L.badge(sv))}</span>` : ""}</div>
-      ${sv.set ? `<div style="display:flex;align-items:baseline;gap:8px"><span class="m-num" style="font-size:44px;line-height:1.05;font-weight:800">Day ${sv.day}</span><span class="m-muted" style="font-size:16px">of ${sv.cycle}</span></div>
+      ${sv.set ? `<div class="m-muted" style="font-size:12px">${esc(L.cycleLabel(sv.cycle))}</div>
+        <div style="display:flex;align-items:baseline;gap:8px"><span class="m-num" style="font-size:44px;line-height:1.05;font-weight:800">Day ${sv.day}</span><span class="m-muted" style="font-size:16px">of ${sv.cycle}</span></div>
         <div class="m-progress" style="height:10px"><span style="width:${sv.pct}%;background:${color}"></span></div>
         <div class="m-muted" style="font-size:12.5px">${esc(sub)}</div>`
         : `<div class="m-muted" style="font-size:13px">No pair started yet. Tap Start a pair the day you open a new one and this tab counts the days for you.</div>`}
+      ${stockBanner}
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="m-btn primary" data-lens-new style="min-height:48px;flex:1">${sv.set ? "New pair" : "Start a pair"}</button>
         ${L.canUndo(cur, today) ? `<button type="button" class="m-btn" data-lens-undo style="min-height:48px">↩ Undo</button>` : ""}
       </div>
     </div>
     <div class="m-card">
+      <div class="m-card-title"><span>📦 Contacts supply</span><span class="m-pill ${spc}">${esc(L.stockBadge(si))}</span></div>
+      <label class="m-toggle-row" style="margin-bottom:6px"><input type="checkbox" class="m-row-check" data-lens-track-eyes ${cur.trackEyes ? "checked" : ""} /><span>Track Left &amp; Right eyes separately</span></label>
+      ${supplyHtml}
+      <div class="m-field" style="margin-top:8px"><label>Warn when ≤ pairs left</label><input class="m-input" type="number" min="0" max="100" data-lens-reorder value="${cur.reorderAt}" style="min-height:40px" /></div>
+      <div class="m-muted" style="font-size:12px">${si.tracking ? `${esc(si.summary)}${si.runOutDate && si.level !== "out" ? ` • lasts through ${esc(fmtDay(si.runOutDate))}` : ""}. Low/out alerts show in Today, Reminders &amp; Calendar.` : "Enter a count to track supply. New pair subtracts 1 automatically."}</div>
+    </div>
+    <div class="m-card">
       <div class="m-card-title"><span>Schedule</span></div>
       <div class="m-field"><label>Opened on</label><input class="m-input" type="date" data-lens-start value="${esc(cur.start)}" max="${today}" style="min-height:44px" /></div>
       <div class="m-field"><label>Replace every</label>
-        <div class="m-chip-bar" style="padding:0">${presets.map(([n, l]) => `<button type="button" class="m-chip ${n === sv.cycle ? "active" : ""}" data-lens-cyc="${n}" style="min-height:44px">${esc(l)}</button>`).join("")}<button type="button" class="m-chip" data-lens-cyc="custom" style="min-height:44px">Custom…</button></div></div>
+        <div class="m-chip-bar" style="padding:0;flex-wrap:wrap">${presets.map(([n, l]) => `<button type="button" class="m-chip ${n === sv.cycle ? "active" : ""}" data-lens-cyc="${n}" style="min-height:42px">${esc(l)}</button>`).join("")}</div></div>
+      <div class="m-field"><label>Custom days (1–365)</label><div style="display:flex;gap:8px"><input class="m-input" type="number" min="1" max="365" id="m-inp-lens-custom-days" value="${isPreset ? "" : sv.cycle}" placeholder="${sv.cycle}" style="flex:1;min-height:42px" /><button type="button" class="m-btn sm" id="m-btn-lens-custom-apply" style="min-height:42px">Set</button></div></div>
     </div>
     ${hist.length ? `<div class="m-card"><div class="m-card-title"><span>Past pairs</span></div>${hist.map((h) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(fmtDay(h.start))} – ${esc(fmtDay(h.end))}</div></div><div class="m-row-amt">${L.wornDays(h)} day${L.wornDays(h) === 1 ? "" : "s"}</div></div>`).join("")}</div>` : ""}`;
   }
   function lensBannerHtml() {
     if (!lensOn()) return "";
-    const L = window.LL_LENS, sv = L.status(lensState(), lensToday());
-    if (!sv.set || (sv.level !== "due" && sv.level !== "overdue")) return "";
-    return `<div class="m-banner warn" data-m-tab="wellness" data-m-well-sub="lenses" style="cursor:pointer">👁 <strong>Contact lenses:</strong> ${esc(L.label(sv))}. Tap to open.</div>`;
+    const L = window.LL_LENS;
+    const als = L.alerts(lensState(), lensToday()).filter((a) => ["out", "low", "due", "overdue"].includes(a.level));
+    if (!als.length) return "";
+    return `<div class="m-banner warn" data-m-tab="wellness" data-m-well-sub="lenses" style="cursor:pointer">${als.map((a) => `<strong>${esc(a.title)}</strong>`).join(" · ")}. Tap to open.</div>`;
   }
 
   function renderTodayTab() {
@@ -13632,7 +13656,10 @@ ${todayOverviewBlocks()}
     let filt = state.remFilter || "all";
     if (filt.startsWith("list:") && !listById.has(filt.slice(5))) filt = "all";
     const asgRows = assigns.map((a) => ({ ...a, _asg: true, is_flagged: 0 }));
-    const pool = [...rems, ...asgRows];
+    const lensRemRows = (lensOn() && window.LL_LENS && getMobileSetting("rem_show_contact_lenses", "true") !== "false")
+      ? window.LL_LENS.alerts(lensState(), td).map((al) => ({ id: `lens-${al.id}`, title: al.title, due_date: al.date, due_time: "", priority: al.priority, _lens: true, _detail: al.detail, is_flagged: 0 }))
+      : [];
+    const pool = [...rems, ...asgRows, ...lensRemRows];
     const cnt = {
       all: pool.length,
       today: pool.filter((r) => r.due_date && r.due_date <= td).length,
@@ -13654,6 +13681,15 @@ ${todayOverviewBlocks()}
       const od = r.due_date && r.due_date < td;
       const dueTxt = r.due_date ? (r.due_date === td ? "Today" : od ? `Overdue • ${r.due_date}` : r.due_date) : "No date";
       const lst = listById.get(String(r.list_id));
+      if (r._lens) {
+        return `
+        <div class="m-row">
+          <div class="m-row-main" data-m-tab="wellness" data-m-well-sub="lenses" style="cursor:pointer" title="Open Contact lenses">
+            <div class="m-row-title">${esc(r.title)}</div>
+            <div class="m-row-sub"><span class="${od ? "m-neg" : r.due_date === td ? "m-pos" : ""}">${esc(dueTxt)}</span> • ${esc(r._detail || "Contact lenses")}</div>
+          </div>
+        </div>`;
+      }
       if (r._asg) {
         return `
         <div class="m-row">
@@ -30255,6 +30291,18 @@ ${todayOverviewBlocks()}
     useSrc("disc_golf");
     tbl("disc_golf_rounds").forEach((d) => pushEv(d.date, "fit", `🥏 ${d.course_name || d.course || "Disc Golf"}`, d.total_score ? `Score ${d.total_score}` : ""));
 
+    // 9. Contact lenses (replacement date, run-out date, low/out reorder alerts)
+    if (lensOn() && window.LL_LENS) {
+      useSrc("contact_lenses");
+      const L = window.LL_LENS, curL = lensState(), tdL = lensToday();
+      const svL = L.status(curL, tdL), siL = L.stockInfo(curL, tdL), ldL = L.lastDay(curL);
+      if (ldL) pushEv(ldL, "upkeep", "👁 Replace Contact Lenses", L.cycleLabel(svL.cycle));
+      if (svL.set && svL.level === "overdue") pushEv(tdL, "upkeep", `👁 Contacts Overdue (${svL.over}d)`, `Ended ${ldL}`);
+      if (siL.tracking && siL.level === "out") pushEv(tdL, "upkeep", `👁 ${siL.summary} — Reorder`, "0 usable pairs remaining");
+      else if (siL.tracking && siL.level === "low") pushEv(tdL, "upkeep", `👁 Low Contacts (${siL.pairsLeft} left)`, siL.runOutDate ? `Runs out ~${siL.runOutDate}` : "Order soon");
+      if (siL.tracking && siL.runOutDate && siL.level !== "out") pushEv(siL.runOutDate, "upkeep", "👁 Contacts Supply Runs Out", siL.summary);
+    }
+
     useSrc(null);
     const getEvs = (ds) => {
       const list = (eventsByDate[ds] || []).filter((e) => matchesFilter(e.kind));
@@ -30456,12 +30504,23 @@ ${todayOverviewBlocks()}
         const el = target.closest(sel);
         return (el && el !== document.documentElement && el !== document.body) ? el : null;
       };
+      const lensCustom = inRoot("#m-btn-lens-custom-apply");
+      if (lensCustom && window.LL_LENS) {
+        const inp = document.getElementById("m-inp-lens-custom-days");
+        const val = inp ? Number(inp.value) : 0;
+        if (val >= 1 && val <= 365) saveLens(window.LL_LENS.setCycle(lensState(), val), `Schedule set to ${Math.round(val)}d`);
+        else toast("Enter 1–365 days.", true);
+        return;
+      }
+      const lensAdj = inRoot("[data-lens-adj]");
+      if (lensAdj && window.LL_LENS) {
+        saveLens(window.LL_LENS.adjustStock(lensState(), Number(lensAdj.dataset.lensAdj || 0), lensAdj.dataset.lensEye || "pairs"), "Supply updated");
+        return;
+      }
       const lensCyc = inRoot("[data-lens-cyc]");
       if (lensCyc && window.LL_LENS) {
         const L = window.LL_LENS, cur = lensState();
-        let n = lensCyc.dataset.lensCyc;
-        if (n === "custom") { n = prompt("Replace every how many days? (1-365)", String(cur.cycle)); if (n == null) return; }
-        saveLens(L.setCycle(cur, n), "Schedule saved");
+        saveLens(L.setCycle(cur, lensCyc.dataset.lensCyc), `Schedule set to ${L.cycleLabel(lensCyc.dataset.lensCyc)}`);
         return;
       }
       const lensBtn = inRoot("[data-lens-new], [data-lens-undo]");
@@ -33991,7 +34050,7 @@ ${todayOverviewBlocks()}
     } catch {}
   }
 
-  // ---- v11.9.7: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.10.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
