@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.9.1";
+  const PWA_VERSION = "13.9.2";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -12376,8 +12376,8 @@
       return mMap[state.moreSub] || "More";
     }
     const map = {
-      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Planner", work: "Work & Gigs", school: "School & Homework", vehicles: "Vehicles", invest: "Investments & Retirement", mail: "Mail", money: "Money", bills: "Money & Bills", goals: "Goals",
-      shopping: "Shopping", tasks: "Reminders & Tasks", routines: "Routines", meds: "Meds",
+      today: "Today", checkin: "Daily Check-In", calendar: "Calendar", planner: "Tasks & Planner", work: "Work & Gigs", school: "School & Homework", vehicles: "Vehicles", invest: "Investments & Retirement", mail: "Mail", money: "Money", bills: "Money & Bills", goals: "Goals",
+      shopping: "Shopping", tasks: "Tasks & Planner", routines: "Tasks & Planner", meds: "Meds",
       wellness: "Health & Wellness", workouts: "Workouts", health: "Health", dg_rounds: "Disc Golf", dg_courses: "DG Courses", dg_people: "DG People", dg_analytics: "DG Analytics", dg_settings: "DG Settings", dg_live: "Live Round",
       dg_bag: "Disc Bag", dg_pbs: "DG Stats", run_log: "Running",
       run_shoes: "Shoes", run_pbs: "Run PBs", social: "Social", data: "All Categories",
@@ -12395,13 +12395,13 @@
     const noWork = state.focus === "no_workout";
     const A = (ico, title, tab, kids, extra) => ({ ico, title, tab, kids: kids || null, ...(extra || {}) });
     const K = (label, attrs) => ({ label, attrs });
+    const taskChips = [on("tasks") && K("☑ Reminders", 'data-m-tab="tasks"'), on("planner") && K("🗓 Planner", 'data-m-tab="planner"'), on("routines") && K("🔁 Routines", 'data-m-tab="routines"')].filter(Boolean);
     const cats = [
       { id: "today", ico: "☀", label: "Today", apps: [
         on("today") && A("☀", "Today / My Day", "today"),
         on("checkin") && A("✓", "Daily Check-In", "checkin"),
         on("calendar") && A("📅", "Calendar", "calendar"),
-        on("planner") && A("🗓", "7-Day Planner", "planner"),
-        (on("tasks") || on("routines")) && A("☑", "Reminders & Tasks", on("tasks") ? "tasks" : "routines", on("tasks") && on("routines") ? [K("☑ Reminders", 'data-m-tab="tasks"'), K("🔁 Routines", 'data-m-tab="routines"')] : null),
+        (on("tasks") || on("planner") || on("routines")) && A("☑", "Tasks & Planner", on("tasks") ? "tasks" : on("planner") ? "planner" : "routines", taskChips.length > 1 ? taskChips : null),
         on("shopping") && A("🛒", "Shopping List", "shopping"),
         on("mail") && A("✉", "Mail", "mail"),
       ] },
@@ -12857,7 +12857,7 @@
 
     const relinkBanks = [...getMobilePlaidEnrs(), ...getMobileTellerEnrs()].filter((e) => e.status === "needs_relink");
     const liveRd = getDgLiveRound();
-    return `
+    const todayHtml = `
       ${renderSampleBanner()}
       ${liveRd ? `<div class="m-banner ok" id="btn-resume-dg-live" style="cursor:pointer">🥏 <strong>Live round in progress:</strong> ${esc(liveRd.course_name)} • Hole ${Number(liveRd.hole_idx || 0) + 1}/${liveRd.holes_count} — Tap to resume!</div>` : ""}
       ${renderMobileQuotaBanner()}
@@ -12955,26 +12955,6 @@
       })()}
 
       <div class="m-card">
-        <div class="m-card-title"><span>Financial Glimpse</span></div>
-        <div class="m-hero-val" style="font-size:28px">${money(net.netWorth)}</div>
-        <div class="m-kpi-row">
-          <div class="m-kpi"><div class="m-kpi-lbl">Cash</div><div class="m-kpi-val m-pos">${money(net.cash)}</div></div>
-          <div class="m-kpi"><div class="m-kpi-lbl">Debt</div><div class="m-kpi-val m-neg">${money(net.debt)}</div></div>
-        </div>
-        ${cashAccs.length ? `<div style="display:flex;flex-direction:column;gap:2px;margin-top:4px;border-top:1px solid var(--border-subtle);padding-top:8px">
-          ${cashAccs.map((a) => `<div style="display:flex;justify-content:space-between;font-size:13px"><span class="m-sec">${esc(a.name)}</span><strong class="m-num">${money(a.balance)}</strong></div>`).join("")}
-        </div>` : ""}
-        <button type="button" class="m-btn sm" data-m-tab="money" style="margin-top:4px">View Accounts &amp; Balances ›</button>
-      </div>
-
-      ${subsDue.length ? `
-        <div class="m-card">
-          <div class="m-card-title"><span>↻ Due Soon (7d)</span><span class="m-pill amber">${subsDue.length}</span></div>
-          ${subsDue.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">Due ${esc(s.next_due_date)}</div></div><strong class="m-num m-neg">${moneyOrBlank(s.amount)}</strong></div>`).join("")}
-        </div>
-      ` : ""}
-
-      <div class="m-card">
         <div class="m-card-title"><span>☑ Reminders Due</span><button type="button" class="m-btn sm" style="min-height:30px;padding:3px 10px;font-size:12px" id="btn-quick-rem">+ Add</button></div>
         ${remsDue.length ? remsDue.map((r) => `
           <div class="m-row">
@@ -13018,6 +12998,80 @@
 
       ${shopOpenCnt > 0 ? `<button type="button" class="m-btn" data-m-tab="shopping" style="justify-content:space-between"><span>🛒 Shopping List</span><span class="m-pill green">${shopOpenCnt} left ›</span></button>` : ""}
     `;
+    const overviewHtml = `
+      <div class="m-muted" style="font-size:12px;padding:0 2px">Your whole life at a glance. What is due today is on the Today tab.</div>
+      <div class="m-card">
+        <div class="m-card-title"><span>Financial Glimpse</span></div>
+        <div class="m-hero-val" style="font-size:28px">${money(net.netWorth)}</div>
+        <div class="m-kpi-row">
+          <div class="m-kpi"><div class="m-kpi-lbl">Cash</div><div class="m-kpi-val m-pos">${money(net.cash)}</div></div>
+          <div class="m-kpi"><div class="m-kpi-lbl">Debt</div><div class="m-kpi-val m-neg">${money(net.debt)}</div></div>
+        </div>
+        ${cashAccs.length ? `<div style="display:flex;flex-direction:column;gap:2px;margin-top:4px;border-top:1px solid var(--border-subtle);padding-top:8px">
+          ${cashAccs.map((a) => `<div style="display:flex;justify-content:space-between;font-size:13px"><span class="m-sec">${esc(a.name)}</span><strong class="m-num">${money(a.balance)}</strong></div>`).join("")}
+        </div>` : ""}
+        <button type="button" class="m-btn sm" data-m-tab="money" style="margin-top:4px">View Accounts &amp; Balances ›</button>
+      </div>
+
+      ${subsDue.length ? `
+        <div class="m-card">
+          <div class="m-card-title"><span>↻ Due Soon (7d)</span><span class="m-pill amber">${subsDue.length}</span></div>
+          ${subsDue.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">Due ${esc(s.next_due_date)}</div></div><strong class="m-num m-neg">${moneyOrBlank(s.amount)}</strong></div>`).join("")}
+        </div>
+      ` : ""}
+${todayOverviewBlocks()}
+    `;
+    return todaySegHtml() + (state.todaySeg === "overview" ? overviewHtml : todayHtml);
+  }
+
+  /** My Day on the phone: ☀ Today · ✦ Overview (the desktop Life Hub Overview). Remembered in pref today_seg. */
+  function todaySegHtml() {
+    if (!state.todaySeg) state.todaySeg = readPref("today_seg", "today") === "overview" ? "overview" : "today";
+    return LLMSubtabs.html([
+      { label: "Today", attrs: 'data-m-today-seg="today"', active: state.todaySeg !== "overview" },
+      { label: "Overview", attrs: 'data-m-today-seg="overview"', active: state.todaySeg === "overview" },
+    ], { label: "My Day", sticky: true });
+  }
+
+  /** Overview blocks built from the local tables; each shows only while its own tab is on, and empty ones stay out of the way. */
+  function todayOverviewBlocks() {
+    const td = todayISO();
+    const wk = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    const out = [];
+    const card = (title, body, nav, navLabel) => out.push(`<div class="m-card"><div class="m-card-title"><span>${title}</span>${nav ? `<button type="button" class="m-pill neutral" style="border:none;cursor:pointer" ${nav}>${navLabel || "Open"} ›</button>` : ""}</div>${body}</div>`);
+    const row = (t, sub, right) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(t)}</div>${sub ? `<div class="m-row-sub">${esc(sub)}</div>` : ""}</div>${right || ""}</div>`;
+    const t12 = (hhmm) => { const m = String(hhmm || "").match(/^(\d{1,2}):(\d{2})/); return m ? `${Number(m[1]) % 12 || 12}:${m[2]} ${Number(m[1]) >= 12 ? "PM" : "AM"}` : ""; };
+    try {
+      if (!isTabDisabled("goals")) {
+        const goals = tbl("goals").filter((g) => !Number(g.is_completed || 0)).slice(0, 4);
+        if (goals.length) card("◎ Active Goals", goals.map((g) => { const pct = Number(g.target_amount) > 0 ? Math.max(0, Math.min(100, Math.round((Number(g.current_amount || 0) / Number(g.target_amount)) * 100))) : 0; return `<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:13px"><span>${esc(g.icon || "")} <strong>${esc(g.name || "Goal")}</strong></span><span class="m-num">${money(g.current_amount || 0)} <span class="m-muted">/ ${money(g.target_amount || 0)}</span></span></div><div class="m-progress"><span style="width:${pct}%"></span></div></div>`; }).join(""), 'data-m-tab="goals"', "Goals");
+      }
+      if (!isTabDisabled("work")) {
+        const sh = tbl("work_shifts").filter((w) => { const d = String(w.shift_date || w.date || "").slice(0, 10); return d >= td && d <= wk; }).sort((a, b) => String(a.shift_date || a.date).localeCompare(String(b.shift_date || b.date))).slice(0, 5);
+        if (sh.length) card("◴ Next 7 Days: Shifts", sh.map((w) => row(`${w.job_name || w.role || w.title || "Shift"} • ${String(w.shift_date || w.date).slice(5, 10)}`, w.start_time && w.end_time ? `${t12(w.start_time)}–${t12(w.end_time)}` : "", w.hours ? `<span class="m-num">${w.hours}h</span>` : "")).join(""), 'data-m-tab="work"', "Work");
+      }
+      if (!isTabDisabled("school")) {
+        const as = mobileOpenAssignments().filter((a) => a.due_date && a.due_date <= wk).slice(0, 5);
+        if (as.length) card("🎓 Homework Due (7d)", as.map((a) => row(a.title || "Assignment", `${a.course_label || a.course || ""}${a.due_date < td ? " • overdue" : ""}`, `<span class="m-pill ${a.due_date < td ? "red" : "amber"}">${esc(String(a.due_date).slice(5))}</span>`)).join(""), 'data-m-tab="school" data-m-school-sub="assignments"', "School");
+      }
+      if (!isTabDisabled("notes") && Array.isArray(tbl("notes"))) {
+        const pinned = tbl("notes").filter((n) => Number(n.is_pinned || 0)).slice(0, 3);
+        if (pinned.length) card("✎ Pinned Notes", pinned.map((n) => row(`📌 ${n.title || "Note"}`, String(n.content || "").replace(/\s+/g, " ").slice(0, 70))).join(""));
+      }
+      if (!isTabDisabled("dg_rounds")) {
+        const rds = tbl("disc_golf_rounds").slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 2);
+        if (rds.length) card("🥏 Disc Golf", rds.map((r) => row(r.course_name || "Round", r.date || "")).join(""), 'data-m-tab="dg_rounds"', "Rounds");
+      }
+      if (!isTabDisabled("wellness")) {
+        const wo = getAllMobileWorkouts().slice().sort((a, b) => String(b.date || b.workout_date || "").localeCompare(String(a.date || a.workout_date || ""))).slice(0, 3);
+        if (wo.length) card("♥ Recent Workouts", wo.map((w) => row(w.title || w.type || w.workout_type || "Workout", String(w.date || w.workout_date || ""), w.duration_mins ? `<span class="m-num">${w.duration_mins}m</span>` : "")).join(""), 'data-m-tab="wellness"', "Health");
+      }
+      if (!isTabDisabled("run_log")) {
+        const rn = tbl("runs").slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 3);
+        if (rn.length) card("🏃 Recent Runs", rn.map((r) => row(r.title || "Run", r.date || "", `<span class="m-num">${Number(r.distance_mi || 0).toFixed(2)} mi</span>`)).join(""), 'data-m-tab="run_log"', "Running");
+      }
+    } catch (e) { console.warn("today overview", e); }
+    return out.join("");
   }
 
   // Money = Overview & Transactions plus, when the Bills tab is on, a "Bills & Subs" segment (the old Bills tab).
@@ -13558,12 +13612,13 @@
       </div>`;
   }
 
-  /** Reminders & Tasks chips (☑ Reminders · 🔁 Routines). Each page keeps its own tab; a chip shows only while its own switch is on. */
+  /** Tasks & Planner tabs (☑ Reminders · 🗓 Planner · 🔁 Routines). Each page keeps its own tab; a tab shows only while its own switch is on. */
   function renderTasksHubBar(active) {
     return LLMSubtabs.html([
       !isTabDisabled("tasks") && { label: "Reminders", attrs: 'data-m-tab="tasks"', active: active === "tasks" },
+      !isTabDisabled("planner") && { label: "Planner", attrs: 'data-m-tab="planner"', active: active === "planner" },
       !isTabDisabled("routines") && { label: "Routines", attrs: 'data-m-tab="routines"', active: active === "routines" },
-    ], { label: "Reminders and routines", sticky: true });
+    ], { label: "Reminders, planner and routines", sticky: true });
   }
 
   function renderTasksTab() {
@@ -19719,6 +19774,8 @@
     // Routines became a tab of Reminders & Tasks: whoever had its Home tile keeps it until they change their shortcuts
     // themselves (saving the picker sets routines_pin_done, so an unpin sticks).
     if (readPref("routines_pin_done", "0") !== "1" && placed.has("routines") && ids.indexOf("tasks.routines") < 0) ids = ids.concat("tasks.routines");
+    // Same for Planner, now the second tab of Tasks & Planner.
+    if (readPref("planner_pin_done", "0") !== "1" && placed.has("planner") && ids.indexOf("tasks.planner") < 0) ids = ids.concat("tasks.planner");
     return ids;
   }
   function getHomeShortcuts() {
@@ -19752,6 +19809,7 @@
       const ids = Array.from(document.querySelectorAll("[data-sc-pick]:checked")).map((el) => el.getAttribute("data-sc-pick"));
       saveJsonPref("home_sub_shortcuts", ids);
       savePref("routines_pin_done", "1");
+      savePref("planner_pin_done", "1");
       toast(ids.length ? `${ids.length} shortcut${ids.length === 1 ? "" : "s"} on Home ✓` : "No shortcuts on Home.");
       closeSheet(); render();
     };
@@ -23573,9 +23631,9 @@
           !isTabDisabled("today") && { ico: "☀", title: "Today / My Day", sub: "Daily snapshot & priorities", attr: 'data-m-tab="today"', kws: "today overview home my day dashboard" },
           !isTabDisabled("checkin") && { ico: "✓", title: "Daily Check-In", sub: "Meds, shifts, bills, vitals & mood", attr: 'data-m-tab="checkin"', kws: "daily check in checkin sleep meds mood" },
           !isTabDisabled("calendar") && { ico: "📅", title: "Calendar", sub: "Monthly bills, shifts & reminders", attr: 'data-m-tab="calendar"', kws: "calendar month schedule events dates" },
-          !isTabDisabled("planner") && { ico: "🗓", title: "7-Day Planner", sub: "Rolling agenda across life", attr: 'data-m-tab="planner"', kws: "planner week agenda upcoming" },
           { ico: "📅", title: "Appointments (in Calendar)", sub: `${tbl("appointments").length} scheduled item(s)`, attr: 'data-m-tab="calendar"', kws: "appointments dentist doctor calendar schedule" },
-          !isTabDisabled("tasks") && { ico: "☑", title: "Reminders & Tasks", sub: "To-dos, due dates & quick checks", attr: 'data-m-tab="tasks"', kws: "tasks reminders todo checklist" },
+          !isTabDisabled("tasks") && { ico: "☑", title: "Tasks & Planner", sub: "To-dos, due dates & quick checks", attr: 'data-m-tab="tasks"', kws: "tasks reminders todo checklist" },
+          !isTabDisabled("planner") && { ico: "🗓", title: "7-Day Planner", sub: "Rolling agenda across life (in Tasks & Planner)", attr: 'data-m-tab="planner"', kws: "planner week agenda upcoming" },
           !isTabDisabled("routines") && { ico: "🔁", title: "Routines", sub: "Chores, habits & timers", attr: 'data-m-tab="routines"', kws: "routines habits chores timers" },
           !isTabDisabled("shopping") && { ico: "🛒", title: "Shopping List", sub: "Aisles, checklist & trip estimate", attr: 'data-m-tab="shopping"', kws: "shopping grocery list buy" },
           { ico: "✎", title: "Notes", sub: `${tbl("notes").length} saved note(s)`, attr: 'data-more-sub="notes"', kws: "notes scratchpad journal memos" },
@@ -25373,7 +25431,7 @@
     ["bills", "↻", "Bills & Subs", "#ec4899"],
     ["goals", "🎯", "Goals", "#06b6d4"],
     ["invest", "📈", "Investments & Retirement", "#3b82f6"],
-    ["tasks", "☑", "Reminders & Tasks", "#a855f7"],
+    ["tasks", "☑", "Tasks & Planner", "#a855f7"],
     ["calendar", "📅", "Calendar", "#f97316"],
     ["planner", "🗓️", "Planner", "#14b8a6"],
     ["mail", "✉️", "Mail", "#0ea5e9"],
@@ -25599,7 +25657,7 @@
   function getAllHubTileDefs() {
     const _pinned = new Set(getHomeShortcutIds());
     // Sub-features live inside their app; they get their own Home tile only when pinned (📌 Home Shortcuts).
-    const base = getHubQuickLinks().filter(([k]) => (k !== "meds" || _pinned.has("health.meds")) && (k !== "routines" || _pinned.has("tasks.routines"))).map(([k, ico, lbl, col]) => (k === "more"
+    const base = getHubQuickLinks().filter(([k]) => (k !== "meds" || _pinned.has("health.meds")) && (k !== "routines" || _pinned.has("tasks.routines")) && (k !== "planner" || _pinned.has("tasks.planner"))).map(([k, ico, lbl, col]) => (k === "more"
       ? { key: k, kind: "more", target: "settings", icon: ico, label: lbl, color: col } // Settings tile opens Settings directly (More stays reachable via its own entry)
       : { key: k, kind: "tab", target: k, icon: ico, label: lbl, color: col }));
     const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
@@ -25611,7 +25669,7 @@
     const hunterOn = isDevHunterEnabled();
     // Pinned sub-features that have no tile of their own (Sleep, DG Stats, Homework...)
     getHomeShortcuts().forEach((x) => {
-      if (x.id === "health.meds" || x.id === "health.cycle" || x.id === "health.diet" || x.id === "tasks.routines") return;
+      if (x.id === "health.meds" || x.id === "health.cycle" || x.id === "health.diet" || x.id === "tasks.routines" || x.id === "tasks.planner") return;
       base.push({ key: "sub:" + x.id, kind: "sub", target: x.tab, attrs: x.attrs, icon: x.ico, label: x.label, color: "#64748b" });
     });
     base.push({ key: "more:file_cabinet", kind: "more", target: "file_cabinet", icon: "🗄️", label: "Files", color: "#0f766e" });
@@ -26463,7 +26521,7 @@
   function renderDrawerHtml(side) {
     const navTabs = getActiveNavTabs(state.focus);
     const _pinned = new Set(getHomeShortcutIds());
-    const extras = getHubQuickLinks().filter(([k]) => !navTabs.some(([nk]) => nk === k) && (k !== "meds" || _pinned.has("health.meds")) && (k !== "routines" || _pinned.has("tasks.routines")));
+    const extras = getHubQuickLinks().filter(([k]) => !navTabs.some(([nk]) => nk === k) && (k !== "meds" || _pinned.has("health.meds")) && (k !== "routines" || _pinned.has("tasks.routines")) && (k !== "planner" || _pinned.has("tasks.planner")));
     const sdOn = readPref("exp_smart_detectors_enabled", "0") === "1";
     const cycOn = readPref("feature_cycle_tracker_enabled", "0") === "1" && _pinned.has("health.cycle");
     return `
@@ -27935,7 +27993,7 @@
       const rawBody = t === "hub" ? renderHomeHubTab()
         : t === "checkin" ? renderCheckinTab()
         : t === "calendar" ? renderCalendarTab()
-        : t === "planner" ? renderPlannerTab()
+        : t === "planner" ? renderTasksHubBar("planner") + renderPlannerTab()
         : t === "work" ? renderWorkTab()
         : t === "school" ? renderSchoolTab()
         : t === "vehicles" ? renderVehiclesTab()
@@ -30165,6 +30223,8 @@
         state.calSelected = pd; state.calMonth = pd.slice(0, 7); state.calView = "month"; state.prevTab = "planner"; state.tab = "calendar";
         render(); window.scrollTo(0, 0); return;
       }
+      const todaySegBtn = target.closest("[data-m-today-seg]");
+      if (todaySegBtn) { state.todaySeg = todaySegBtn.dataset.mTodaySeg === "overview" ? "overview" : "today"; savePref("today_seg", state.todaySeg); render(); window.scrollTo(0, 0); return; }
       const calViewBtn = target.closest("[data-cal-view]");
       if (calViewBtn) { state.calView = calViewBtn.dataset.calView; render(); return; }
       const gsEl = target.closest("[data-m-gs-cat], [data-m-gs-opt], [data-m-gs-preset]");
@@ -33573,7 +33633,7 @@
     } catch {}
   }
 
-  // ---- v11.9.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.9.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

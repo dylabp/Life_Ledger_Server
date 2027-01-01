@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn an extracted Electron win32 folder into LifeLedger-Server.exe + loader (CI / installer build).
 
-    python installers/prepare_electron_runtime.py electron-runtime --version 11.9.1
+    python installers/prepare_electron_runtime.py electron-runtime --version 11.9.2
 
 Why: Windows pins whatever program owns the window. A generic electron.exe gets pinned as "Electron";
 a program named LifeLedger-Server.exe that needs no arguments gets pinned (and reopened) correctly.

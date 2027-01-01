@@ -90,12 +90,13 @@
       ],
     },
     {
-      // To-do app with in-page tabs only: no sidebar drawer (treeKey null), one plain entry. Routines lives here as a tab
-      // (its own view, so every deep link and timer keeps working) and has no Home tile unless pinned.
-      key: "tasks", label: "Reminders & Tasks", icon: "☑", sbKey: "reminders", treeKey: null,
+      // To-do app with in-page tabs only: no sidebar drawer (treeKey null), one plain entry. Planner and Routines live here as tabs
+      // (each keeps its own view, so every deep link and timer keeps working) and have no Home tile unless pinned.
+      key: "tasks", label: "Tasks & Planner", icon: "☑", sbKey: "reminders", treeKey: null,
       desktop: { view: "reminders" }, mobile: { tab: "tasks" },
       subs: [
         { key: "reminders", label: "Reminders", icon: "☑", desktop: { view: "reminders" }, mobile: { tab: "tasks" }, gate: { sec: "reminders" } },
+        { key: "planner", label: "Planner", icon: "🗓", desktop: { view: "planner" }, mobile: { tab: "planner" }, gate: { sec: "planner" } },
         { key: "routines", label: "Routines", icon: "🔁", desktop: { view: "routines" }, mobile: { tab: "routines" }, gate: { sec: "routines" } },
       ],
     },
@@ -251,7 +252,10 @@
   function tabs(view, list) { list.forEach(function (t) { t.desktop.view = view; }); return list; }
 
   var VIS_DEFS = [
-    { key: "complete_overview", label: "Life Hub Overview", icon: "🏠", group: "core", desc: "Your home page.", master: { locked: true }, views: ["complete_overview"], subs: [] },
+    { key: "my_day", label: "My Day", icon: "☀", group: "core", desc: "Your home page: what is due today, plus an Overview of everything.", master: { locked: true }, views: ["my_day", "complete_overview"], subs: tabs("my_day", [
+      T("today", "Today", "☀", "today", { locked: true }),
+      T("overview", "Overview", "✦", "overview", { locked: true }),
+    ]) },
     { key: "overview", label: "Finance Dashboard", icon: "◈", group: "core", desc: "Balances, spending and plans at a glance.", master: { locked: true }, views: ["overview", "financial_plans"], subs: tabs("overview", [
       T("dashboard", "Dashboard", "◈", "dashboard", { locked: true }),
       T("plans", "Financial Plans", "🗺️", "plans", { own: SEC("financial_plans") }),
@@ -264,11 +268,9 @@
     ]) },
     { key: "accounts", mod: "accounts", group: "core", desc: "Bank, card and loan accounts.", master: { locked: true }, locked: ["accounts"], subOwn: { credit: SEC("credit") }, views: ["accounts", "credit"] },
 
-    { key: "my_day", label: "My Day", icon: "☀", group: "daily", desc: "What is due and scheduled today.", master: SEC("my_day"), views: ["my_day"], subs: [] },
     { key: "daily_checkin", label: "Daily Check-In", icon: "✓", group: "daily", desc: "Quick daily log of habits, sleep and mood.", master: SEC("daily_checkin"), views: ["daily_checkin"], subs: [] },
-    { key: "planner", label: "Planner", icon: "🗓", group: "daily", desc: "Day time-blocks and a weekly board.", master: SEC("planner"), views: ["planner"], subs: [] },
     { key: "calendar", label: "Calendar", icon: "📅", group: "daily", desc: "Every date in one calendar.", master: SEC("calendar"), views: ["calendar"], subs: [] },
-    { key: "tasks", mod: "tasks", group: "daily", desc: "To-dos, chores and home upkeep.", master: { parts: [SEC("reminders"), SEC("routines")] }, subOwn: { reminders: SEC("reminders"), routines: SEC("routines") }, views: ["reminders", "routines"],
+    { key: "tasks", mod: "tasks", group: "daily", desc: "To-dos, day planner, chores and home upkeep.", master: { parts: [SEC("reminders"), SEC("planner"), SEC("routines")] }, subOwn: { reminders: SEC("reminders"), planner: SEC("planner"), routines: SEC("routines") }, views: ["reminders", "planner", "routines"],
       extra: [{ key: "upkeep", label: "Home Upkeep", icon: "🏠", own: SEC("schedule"), nav: false, desktop: { view: "routines", tab: "" } }] },
     { key: "shopping", label: "Shopping List", icon: "🛒", group: "daily", desc: "Grocery and shopping lists.", master: SEC("shopping"), views: ["shopping"], subs: [] },
     { key: "notes", label: "Notes", icon: "✎", group: "daily", desc: "Folders, tags and linked notes.", master: SEC("notes"), views: ["notes"], subs: [] },
@@ -331,7 +333,7 @@
 
   /** Phone tab -> { app, sub }. A missing sub = the whole app. Unlisted tabs (today, divisions, more, data, ...) are core. */
   var MOBILE_MAP = {
-    checkin: ["daily_checkin"], calendar: ["calendar"], planner: ["planner"], bills: ["transactions", "bills"], plans: ["overview", "plans"],
+    checkin: ["daily_checkin"], calendar: ["calendar"], planner: ["tasks", "planner"], bills: ["transactions", "bills"], plans: ["overview", "plans"],
     goals: ["goals"], shopping: ["shopping"], tasks: ["tasks", "reminders"], routines: ["tasks", "routines"],
     meds: ["health", "meds"], wellness: ["health"], workouts: ["health", "workouts"],
     dg_rounds: ["disc_golf", "rounds"], dg_analytics: ["disc_golf", "metrics"], dg_pbs: ["disc_golf", "pbs"], dg_bag: ["disc_golf", "bag"],
@@ -421,8 +423,8 @@
     return { on: a ? visibleSubs(a.key, ctx).length : 0, total: a ? a.subs.length : 0 };
   }
 
-  /** Where a view that was turned off should land (#143 will make this "my_day"). */
-  function fallbackView() { return "complete_overview"; }
+  /** Where a view that was turned off should land: My Day is the home page (locked on). */
+  function fallbackView() { return "my_day"; }
 
   function appOfViewVis(view) {
     for (var i = 0; i < APPS.length; i++) if (APPS[i].views.indexOf(view) >= 0) return APPS[i];

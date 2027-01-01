@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.9.2",
+        "date": "2027-01-01",
+        "channel": "release",
+        "title": "Release v11.9.2 — My Day is home: Life Hub Overview + Tasks & Planner + Mobile PWA v13.9.2",
+        "highlights": [
+            "Bundles Mobile PWA v13.9.2.",
+            "Life Hub Overview is now the Overview tab of My Day, and My Day is the locked home page (#143)",
+            "Planner joins Reminders and Routines as a tab of Tasks & Planner, one sidebar entry, phone too (#144)",
+            "Old links, saved start pages and Planner Home tiles still work; Planner stays off by default",
+        ],
+    },
+    {
         "version": "11.9.1",
         "date": "2026-12-31",
         "channel": "release",
