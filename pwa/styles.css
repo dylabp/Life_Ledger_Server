@@ -2767,7 +2767,7 @@ html .dg-action-grid .m-btn { width: 100% !important; min-width: 0 !important; m
 .dg-gps-arrow { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; background: color-mix(in srgb, var(--blue) 20%, transparent); align-items: center; justify-content: center; font-size: 17px; }
 
 /* =====================================================================
- * v11.9.6 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
+ * v11.9.7 — PER-THEME LIGHT / DARK POLARITY + WINDOWS ERA THEMES (MOBILE)
  * (Windows 11, 10, 8, 7, Vista, XP, 98 — each with Light & Dark modes)
  * ===================================================================== */
 html[data-mode="light"] { color-scheme: light; }
@@ -3615,7 +3615,7 @@ html[data-theme="light"] .m-hub-kpi {
   background: #ffffff;
 }
 
-/* ---- v11.9.6: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
+/* ---- v11.9.7: Mobile Expanded Theme Styles & 4 New Dual-Mode Themes ---- */
 html[data-card-style="elevated"] .m-card { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28); border-color: transparent; }
 html[data-card-style="tinted"] .m-card { background: color-mix(in srgb, var(--green) 7%, var(--surface)); }
 html[data-card-style="glass"] .m-card {
@@ -3683,7 +3683,7 @@ html[data-theme="mono_pro"][data-mode="light"] {
   --text: #0a0a0a; --text-muted: #6e6e6e; --green: #18181b; --green-soft: rgba(24,24,27,0.1);
 }
 
-/* ---- v11.9.6: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
+/* ---- v11.9.7: Persistent Top-Right Fresh Experience Simulator Pill (Mobile) ---- */
 .m-sim-exit-bar {
   position: fixed;
   top: calc(var(--safe-top) + 8px);
@@ -5156,3 +5156,14 @@ html .dg-hole-pill.warn::after { content: ""; position: absolute; top: 3px; righ
 .m-app-row input[type="checkbox"]:checked::after { transform: translateX(18px); background: #fff; }
 .m-app-row input[type="checkbox"]:disabled { opacity: 0.45; }
 .m-app-row input[type="checkbox"]:focus-visible { outline: 2px solid var(--green, #00c805); outline-offset: 2px; }
+
+/* Home edit: reliable drag (lift, thumb-size badges, editable nav bar / rail) */
+.m-hub-tile-wrap.editing.m-hub-lifted { opacity: 0.45; transform: scale(1.06); }
+.m-hub-tile-wrap.editing.m-hub-lifted > .m-hub-tile { animation: none; }
+.m-hub-drag-ghost { transform: translate(-50%, -50%) scale(1.14); box-shadow: 0 16px 30px rgba(0, 0, 0, 0.5); transition: transform 0.12s ease-out; }
+.m-hub-edit-x::before, .m-hub-edit-pen::before { content: ""; position: absolute; inset: -11px; } /* 44px hit area, same look */
+.m-nav-rows { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.m-nav-row { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 2px 8px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border-subtle); }
+.m-nav-row-ico { font-size: 20px; width: 26px; text-align: center; }
+.m-nav-row-lbl { flex: 1; min-width: 0; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-nav-row-btn { min-width: 44px; min-height: 44px; padding: 0; }

@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.9.7",
+        "date": "2027-01-01",
+        "channel": "release",
+        "title": "Release v11.9.7 — Home edit: sidebar editing, reliable phone drag, simpler Layout settings + Mobile PWA v13.9.7",
+        "highlights": [
+            "Bundles Mobile PWA v13.9.7.",
+            "Desktop: Edit Home now also edits the sidebar (drag to reorder or move under a header, x to hide, + to show)",
+            "New per-item 'Show in sidebar' switches in Settings > Home Screen and Sidebar; hiding never turns the app off",
+            "Phone: Home icon drag rewritten (long press carries straight into the drag, survives background refreshes, lift feedback, thumb-size badges, edge auto-scroll)",
+            "Layout settings reorganised: Home Screen, Sidebar and App Layout pages grouped; phone App Layout has Home Screen, Navigation (inline tab list) and Display cards",
+        ],
+    },
+    {
         "version": "11.9.6",
         "date": "2027-01-01",
         "channel": "release",

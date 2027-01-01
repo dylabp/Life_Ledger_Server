@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v11.9.6`)
+# LifeLedger Sync Server (`v11.9.7`)
 
 > **Disclaimer:** An open-source personal project made for fun and for self-hosting for myself and friends. AI was used during development. Anyone can run their own private instance, and your data stays under your control. Licensed GPL-3.0.
 
-**Current Version:** `v11.9.6` *(bundles Mobile PWA `v13.9.6` at `/m/`)*  
-**Companion Desktop App:** [LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager) (`v13.9.6`)  
+**Current Version:** `v11.9.7` *(bundles Mobile PWA `v13.9.7` at `/m/`)*  
+**Companion Desktop App:** [LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager) (`v13.9.7`)  
 **Full history:** [CHANGELOG.md](CHANGELOG.md) (also served at `GET /sync/v1/changelog`)
 
 ---
@@ -100,7 +100,8 @@ Recommended free Cloudflare rules: turn **Bot Fight Mode** on, rate-limit `/sync
 
 Newest first. The grouped history is in [CHANGELOG.md](CHANGELOG.md).
 
-- **`v11.9.6` (Current)** — Tool calls written as text are read even after a short sentence or under a change name, with one silent retry if the JSON is broken; AI chat is a fixed-height workspace so the Review Queue and chat history no longer slide under the top bars; Delete a downloaded Ollama model from the AI Assistant (🗑 with a confirm) Bundles Mobile PWA `v13.9.6`.
+- **`v11.9.7` (Current)** — Desktop: Edit Home now also edits the sidebar (drag to reorder or move under a header, x to hide, + to show); New per-item 'Show in sidebar' switches in Settings > Home Screen and Sidebar; hiding never turns the app off; Phone: Home icon drag rewritten (long press carries straight into the drag, survives background refreshes, lift feedback, thumb-size badges, edge auto-scroll); Layout settings reorganised: Home Screen, Sidebar and App Layout pages grouped; phone App Layout has Home Screen, Navigation (inline tab list) and Display cards Bundles Mobile PWA `v13.9.7`.
+- **`v11.9.6`** — Tool calls written as text are read even after a short sentence or under a change name, with one silent retry if the JSON is broken; AI chat is a fixed-height workspace so the Review Queue and chat history no longer slide under the top bars; Delete a downloaded Ollama model from the AI Assistant (🗑 with a confirm) Bundles Mobile PWA `v13.9.6`.
 - **`v11.9.5`** — Settings → Apps & Modules has a Start page picker (My Day stays the default); My Day can now be turned off; the logo and app launch open your start page; If you turn off your start page app it switches back to My Day, or the first app left; Phone opens to the same start page and has the same picker Bundles Mobile PWA `v13.9.5`.
 - **`v11.9.4`** — Contact lenses is now its own Health tab, so it highlights correctly on desktop and phone; Bigger Day counter with status badge, progress bar and replace-after date; Schedule chips (Daily, 2 weeks, Monthly, Custom), past pairs list, instant saves that roll back on error; Fixed an unclosed element in the phone lens card Bundles Mobile PWA `v13.9.4`.
 - **`v11.9.3`** — Your own name (e.g. from imports) now merges into the single You player; old rows are renamed to You once (#145); Throws and pins only save from a fresh, accurate GPS fix (15 m, waits up to 8 s then flags weak ones); map shows the real accuracy ring and lets you tap to move a throw or pin (#139) Bundles Mobile PWA `v13.9.3`.

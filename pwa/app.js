@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.9.6";
+  const PWA_VERSION = "13.9.7";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -1658,7 +1658,7 @@
     { id: "protected", ico: "🔒", title: "Protected Data", sub: "Lock records so imports and edits cannot overwrite them", path: "Sync & Data → Protected Data", why: "You pick records from long lists, which is easier with a mouse.", kws: "protected data lock records overwrite" },
     { id: "icons", ico: "🖼️", title: "Icons", sub: "Change the app icon and menu icons", path: "Appearance → Icons", why: "It uses image files from your computer.", kws: "icons app icon menu icons images" },
     { id: "topbar", ico: "🔝", title: "Top Bar & Menus", sub: "Choose which header buttons and menus show on a computer", path: "Layout & Navigation → Top Bar & Menus", why: "Those bars only exist in the desktop app. On your phone use the ⋯ menu in the header.", kws: "top bar menus header category bar sidebar footer" },
-    { id: "sidebar", ico: "🧭", title: "Sidebar", sub: "Rename sidebar groups, recolor and nest menu items", path: "Layout & Navigation → Sidebar", why: "The sidebar only exists in the desktop app. On your phone use App Layout and Show / Hide Tabs.", kws: "sidebar rename recolor nest menu" },
+    { id: "sidebar", ico: "🧭", title: "Sidebar", sub: "Rename sidebar groups, recolor and nest menu items", path: "Layout & Navigation → Sidebar", why: "The sidebar is a desktop feature. On your phone, edit the bottom bar or side rail in App Layout → Navigation, or press Edit Home.", kws: "sidebar rename recolor nest menu" },
   ];
   function mDeskNote(text) {
     return `<div class="m-card m-desk-note" role="note"><span class="m-desk-note-ico" aria-hidden="true">🖥</span><div><strong>Best configured on Desktop.</strong> ${text}</div></div>`;
@@ -22063,39 +22063,63 @@ ${todayOverviewBlocks()}
         ["dense", "Dense", "Tighter rows, fits more"],
         ["desktop_like", "Follow App", "Skip phone reflow (iPad/wide)"],
       ];
+      const navKeys = getActiveNavTabs(state.focus).map(([k]) => k);
+      const navRows = getActiveNavTabs(state.focus).map(([k, ico, lbl], i, arr) => `
+        <div class="m-nav-row">
+          <span class="m-nav-row-ico">${ico}</span>
+          <strong class="m-nav-row-lbl">${esc(lbl)}</strong>
+          ${k === "more" ? `<span class="m-pill neutral">Always on</span>` : `
+            <button type="button" class="m-btn sm m-nav-row-btn" data-m-navset-mv="${esc(k)}|-1" aria-label="Move ${esc(lbl)} up" ${i === 0 ? "disabled" : ""}>▲</button>
+            <button type="button" class="m-btn sm m-nav-row-btn" data-m-navset-mv="${esc(k)}|1" aria-label="Move ${esc(lbl)} down" ${i >= arr.length - 1 || arr[i + 1][0] === "more" ? "disabled" : ""}>▼</button>
+            <button type="button" class="m-btn sm m-nav-row-btn" data-m-navset-rm="${esc(k)}" aria-label="Remove ${esc(lbl)} from the bar" style="color:#ef4444">✕</button>`}
+        </div>`).join("");
       return `${backToSettings}${depthBar}
         <div class="m-card">
-          <div class="m-card-title"><span>📐 App Layout</span><span class="m-pill green">${esc(curLayMeta[1].replace(" (Default)", ""))}</span></div>
-          <div class="m-row-sub">Controls how apps &amp; navigation are laid out. Themes and module presets live on their own pages.</div>
-          ${[
-            ["nobar", "✨ Simple Hub, Drawers & Top Tabs"],
-            ["bar", "📱 Bottom Navigation Bars"],
-            ["sidebar", "📐 Sidebar Rails"],
-            ["grid", "🧩 Content Grid Layouts"],
-          ].map(([grpKey, grpTitle]) => `
-            <div style="margin-top:8px">
-              <div class="m-an-subhdr" style="margin:0 2px 6px">${grpTitle}</div>
-              <div class="m-focus-grid">
-                ${APP_LAYOUTS.filter((x) => x[3] === grpKey).map(([k, lbl, lbSub]) => `
-                  <button type="button" class="m-focus-card ${curAppLay === k ? "active" : ""}" data-app-layout="${k}">
-                    <strong>${esc(lbl)}</strong><span>${esc(lbSub)}</span>
-                  </button>
-                `).join("")}
-              </div>
-            </div>
-          `).join("")}
-        </div>
-        ${usesBar ? `<div class="m-card">
-          <div class="m-card-title"><span>🧭 Navigation Bar Tabs (${getActiveNavTabs(state.focus).length}/8)</span></div>
-          <div class="m-row-sub">Active: <strong>${esc(navLabels)}</strong></div>
+          <div class="m-card-title"><span>🏠 Home Screen</span></div>
+          <div class="m-row-sub">Your app icons. Press and hold any icon on Home to rearrange, hide or rename.</div>
           <div class="m-btn-row">
-            <button type="button" class="m-btn primary sm" id="btn-more-nav-edit">Customize Bar Tabs</button>
+            <button type="button" class="m-btn primary sm" id="btn-m-focus-edit-home">✎ Edit Home</button>
             <button type="button" class="m-btn sm" id="btn-more-home-sc">📌 Home Shortcuts</button>
-            <button type="button" class="m-btn sm" data-more-sub="apps">Apps &amp; Modules (${getDisabledTabs().size} tab(s) off)</button>
+            <button type="button" class="m-btn sm" id="btn-m-focus-ov">⚙ Overview widgets</button>
           </div>
-        </div>` : ""}
+        </div>
         <div class="m-card">
-          <div class="m-card-title"><span>📱 Phone Spacing</span></div>
+          <div class="m-card-title"><span>🧭 Navigation</span><span class="m-pill green">${esc(curLayMeta[1].replace(" (Default)", ""))}</span></div>
+          <div class="m-row-sub">How you move between apps: Home Hub, drawers, bottom bars or side rails.</div>
+          <details class="m-details-card" ${state.layoutPickerOpen ? "open" : ""} id="m-layout-picker">
+            <summary><span>Change layout</span><span class="m-pill neutral">${APP_LAYOUTS.length} styles ▾</span></summary>
+            <div class="m-details-body">
+              ${[
+                ["nobar", "✨ Simple Hub, Drawers & Top Tabs"],
+                ["bar", "📱 Bottom Navigation Bars"],
+                ["sidebar", "📐 Sidebar Rails"],
+                ["grid", "🧩 Content Grid Layouts"],
+              ].map(([grpKey, grpTitle]) => `
+                <div style="margin-top:8px">
+                  <div class="m-an-subhdr" style="margin:0 2px 6px">${grpTitle}</div>
+                  <div class="m-focus-grid">
+                    ${APP_LAYOUTS.filter((x) => x[3] === grpKey).map(([k, lbl, lbSub]) => `
+                      <button type="button" class="m-focus-card ${curAppLay === k ? "active" : ""}" data-app-layout="${k}">
+                        <strong>${esc(lbl)}</strong><span>${esc(lbSub)}</span>
+                      </button>
+                    `).join("")}
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </details>
+          ${usesBar ? `
+          <div class="m-an-subhdr" style="margin:12px 2px 6px">Tabs in your ${curLayMeta[3] === "sidebar" ? "side rail" : "bar"} (${navKeys.length}/8)</div>
+          <div class="m-nav-rows">${navRows}</div>
+          <div class="m-btn-row">
+            <button type="button" class="m-btn primary sm" id="btn-more-nav-edit">＋ Add / choose tabs</button>
+            <button type="button" class="m-btn sm" data-more-sub="apps">Apps &amp; Modules (${getDisabledTabs().size} off)</button>
+          </div>` : `<div class="m-row-sub" style="margin-top:8px">This layout has no tab bar, so there is nothing to reorder here.</div>
+          <div class="m-btn-row"><button type="button" class="m-btn sm" data-more-sub="apps">Apps &amp; Modules (${getDisabledTabs().size} off)</button></div>`}
+        </div>
+        <div class="m-card">
+          <div class="m-card-title"><span>📱 Display</span></div>
+          <div class="m-row-sub">Spacing and density on this phone.</div>
           <div class="m-mlay-grid">
             ${mLayouts.map(([k, lbl, dsc]) => `
               <button type="button" class="m-focus-card ${mLay === k ? "active" : ""}" data-mobile-layout-opt="${k}">
@@ -22103,17 +22127,16 @@ ${todayOverviewBlocks()}
               </button>
             `).join("")}
           </div>
-        </div>
-        ${sAdv ? `<div class="m-card">
-          <div class="m-card-title"><span>Saved Layout Presets</span></div>
+          ${sAdv ? `
+          <div class="m-an-subhdr" style="margin:12px 2px 6px">Saved layout presets</div>
           <div class="m-btn-row">
-            <input class="m-input" id="m-save-ly-name" placeholder="Name layout preset…" style="min-height:36px;font-size:13px" />
+            <input class="m-input" id="m-save-ly-name" placeholder="Name layout preset…" style="min-height:44px;font-size:13px" />
             <button type="button" class="m-btn sm" id="btn-m-save-ly">Save</button>
           </div>
           <div class="m-saved-list">
-            ${(readJsonPref("saved_layouts", []) || []).map((l, i) => `<span class="m-saved-chip"><button type="button" style="background:none;border:none;color:var(--text);font-weight:700;cursor:pointer" data-m-load-ly="${i}">📐 ${esc(l.name)}</button><button type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer" data-m-del-ly="${i}">×</button></span>`).join("")}
-          </div>
-        </div>` : ""}`;
+            ${(readJsonPref("saved_layouts", []) || []).map((l, i) => `<span class="m-saved-chip"><button type="button" style="background:none;border:none;color:var(--text);font-weight:700;cursor:pointer;min-height:44px" data-m-load-ly="${i}">📐 ${esc(l.name)}</button><button type="button" style="background:none;border:none;color:#ef4444;cursor:pointer;min-width:44px;min-height:44px" data-m-del-ly="${i}">×</button></span>`).join("")}
+          </div>` : ""}
+        </div>`;
     }
 
     if (sub === "presets") {
@@ -26429,7 +26452,7 @@ ${todayOverviewBlocks()}
       <div id="m-hub-root">
       ${renderSampleBanner()}
       ${editing ? `<div class="m-hub-edit-bar">
-        <div class="m-hub-edit-hint"><strong>Edit Mode:</strong> Drag icons between Home, More Apps &amp; Folders • <strong>×</strong> hides • Tap icon to personalize</div>
+        <div class="m-hub-edit-hint"><strong>Edit Mode:</strong> Press &amp; drag icons between Home, More Apps &amp; Folders • <strong>×</strong> hides • Tap icon to personalize</div>
         <div class="m-hub-edit-actions">
           <button type="button" class="m-btn sm" id="btn-m-hub-add-group">📁 + Group</button>
           <button type="button" class="m-btn sm" id="btn-m-hub-ov-cfg">⚙ Overview</button>
@@ -26498,6 +26521,237 @@ ${todayOverviewBlocks()}
     `;
   }
 
+  // ---- Home hub drag controller (phone) -------------------------------------------------------------------------
+  // One gesture tracker bound once at window level. It does NOT depend on the pressed tile surviving a re-render:
+  // the drag source is looked up by key, render() is deferred while a drag is live, and a long press that turns
+  // on edit mode carries straight on into the drag with the same finger.
+  const _hd = { g: null, bound: false, suppressUntil: 0 };
+  const _HD_HOLD_MS = 120, _HD_LP_MS = 420, _HD_MOVE_PX = 6, _HD_SLOP_PX = 10, _HD_EDGE_PX = 64;
+
+  function _hdEsc(s) { return (window.CSS && CSS.escape) ? CSS.escape(String(s)) : String(s).replace(/"/g, '\\"'); }
+  function _hdSource(g) {
+    return document.querySelector(`#m-hub-root .m-hub-tile-wrap[data-m-hub-key="${_hdEsc(g.key)}"]`);
+  }
+  function _hdClearMarks() {
+    document.querySelectorAll(".m-hub-drag-ghost").forEach((el) => el.remove());
+    document.querySelectorAll(".m-hub-dragging,.m-hub-lifted,.m-nav-lifted,.m-hub-drag-over,.zone-drag-over,.m-nav-drop").forEach((el) => {
+      el.classList.remove("m-hub-dragging", "m-hub-lifted", "m-nav-lifted", "m-hub-drag-over", "zone-drag-over", "m-nav-drop");
+    });
+  }
+  function _hdTimers(g) {
+    if (g.holdT) clearTimeout(g.holdT);
+    if (g.lpT) clearTimeout(g.lpT);
+    if (g.wd) clearTimeout(g.wd);
+    g.holdT = g.lpT = g.wd = null;
+    if (g.raf) cancelAnimationFrame(g.raf);
+    g.raf = 0;
+  }
+  function _hdDetach(g) {
+    (g.off || []).forEach((fn) => { try { fn(); } catch {} });
+    g.off = [];
+  }
+
+  // Safety net for the case above: if no touch event arrives for a while the drag is abandoned, so render() can never
+  // stay frozen behind a drag that lost its finger.
+  function _hdWatch(g) {
+    if (g.wd) clearTimeout(g.wd);
+    g.wd = setTimeout(() => { if (_hd.g === g) _hdEnd(false); }, 10000);
+  }
+
+  function _hdActivate(g) {
+    if (g.mode !== "armed") return;
+    const src = _hdSource(g);
+    if (!src) { _hdEnd(false); return; }
+    g.mode = "drag";
+    window._mHubDragActive = true;
+    _hdTimers(g);
+    _hdClearMarks();
+    const tile = src.querySelector(".m-hub-tile");
+    if (tile) { g.capEl = tile; try { tile.setPointerCapture(g.pid); } catch {} }
+    src.classList.add("m-hub-dragging");
+    src.classList.add("m-hub-lifted");
+    const ghost = document.createElement("div");
+    const ico = src.querySelector(".m-hub-ico");
+    if (ico) {
+      ghost.className = "m-hub-ico m-hub-drag-ghost";
+      ghost.innerHTML = ico.innerHTML;
+      ghost.style.setProperty("--tile-col", (tile && tile.style.getPropertyValue("--tile-col")) || "#00c805");
+    }
+    document.body.appendChild(ghost);
+    g.ghost = ghost;
+    if (navigator.vibrate) { try { navigator.vibrate(10); } catch {} }
+    _hdPlace(g);
+  }
+
+  function _hdHit(g, x, y) {
+    const el = document.elementFromPoint(x, y);
+    if (!el || !el.closest) return "";
+    const w = el.closest(".m-hub-tile-wrap");
+    if (w && w.dataset.mHubKey !== g.key) return w.dataset.mHubKey || "";
+    const z = el.closest("[data-m-hub-drop-zone]");
+    return z ? `zone:${z.dataset.mHubDropZone}` : "";
+  }
+
+  function _hdPlace(g) {
+    if (g.ghost) { g.ghost.style.left = `${g.x}px`; g.ghost.style.top = `${g.y - 26}px`; }
+    const over = _hdHit(g, g.x, g.y);
+    if (over !== g.over) {
+      document.querySelectorAll(".m-hub-drag-over,.zone-drag-over,.m-nav-drop").forEach((x) => x.classList.remove("m-hub-drag-over", "zone-drag-over", "m-nav-drop"));
+      g.over = over;
+      if (over.startsWith("zone:")) { const z = document.querySelector(`[data-m-hub-drop-zone="${_hdEsc(over.slice(5))}"]`); if (z) z.classList.add("zone-drag-over"); }
+      else if (over) { const w = document.querySelector(`#m-hub-root .m-hub-tile-wrap[data-m-hub-key="${_hdEsc(over)}"]`); if (w) w.classList.add("m-hub-drag-over"); }
+    }
+    // Page scrolling is locked during a drag, so scroll by hand near the top / bottom edge.
+    const vh = window.innerHeight || 800;
+    g.scrollDir = g.y < _HD_EDGE_PX ? -1 : (g.y > vh - _HD_EDGE_PX - 70 ? 1 : 0);
+    if (g.scrollDir && !g.raf) {
+      const step = () => {
+        g.raf = 0;
+        if (_hd.g !== g || g.mode !== "drag" || !g.scrollDir) return;
+        window.scrollBy(0, g.scrollDir * 10);
+        _hdPlace(g);
+        g.raf = requestAnimationFrame(step);
+      };
+      g.raf = requestAnimationFrame(step);
+    }
+  }
+
+  function _hdMove(x, y) {
+    const g = _hd.g;
+    if (!g) return;
+    g.x = x; g.y = y;
+    if (g.pcancelled) _hdWatch(g);
+    const d = Math.hypot(x - g.x0, y - g.y0);
+    if (d > g.maxDist) g.maxDist = d;
+    if (g.mode === "armed") {
+      if (g.editing) { if (d > _HD_MOVE_PX) _hdActivate(g); }
+      else if (d > _HD_SLOP_PX) _hdEnd(false); // a real swipe: let the page scroll
+    }
+    if (g.mode === "drag") _hdPlace(g);
+  }
+
+  function _hdDrop(g, over) {
+    if (over.startsWith("zone:")) {
+      const c = getHomeHubCustom();
+      applyMobileHubAppZone(c, g.key, over.slice(5));
+      saveHomeHubCustom(c);
+      render();
+      return;
+    }
+    if (over === g.key) return;
+    const ord = getAllHubTileDefs().map((x) => x.key);
+    const fi = ord.indexOf(g.key), ti = ord.indexOf(over);
+    if (fi < 0 || ti < 0) return;
+    const [it] = ord.splice(fi, 1);
+    ord.splice(ti, 0, it);
+    const c = getHomeHubCustom();
+    c.order = ord;
+    const tw = document.querySelector(`#m-hub-root .m-hub-tile-wrap[data-m-hub-key="${_hdEsc(over)}"]`);
+    const tz = tw ? tw.closest("[data-m-hub-drop-zone]") : null;
+    if (tz && tz.dataset.mHubDropZone) applyMobileHubAppZone(c, g.key, tz.dataset.mHubDropZone);
+    saveHomeHubCustom(c);
+    render();
+  }
+
+  function _hdEnd(commit) {
+    const g = _hd.g;
+    if (!g) return;
+    _hd.g = null;
+    _hdTimers(g);
+    _hdDetach(g);
+    if (g.capEl) { try { g.capEl.releasePointerCapture(g.pid); } catch {} }
+    const wasDrag = g.mode === "drag";
+    _hdClearMarks();
+    window._mHubDragActive = false;
+    if (wasDrag || g.lpFired) _hd.suppressUntil = Date.now() + 600;
+    try {
+      if (commit && wasDrag && g.maxDist <= _HD_MOVE_PX && g.kind === "hub" && g.key) openMobilePersonalizeSheet(g.key); // slow tap
+      else if (commit && wasDrag && g.over) _hdDrop(g, g.over);
+      else if (commit && g.mode === "armed" && g.editing && g.kind === "hub" && g.key) openMobilePersonalizeSheet(g.key);
+    } catch (err) {
+      toast((err && err.message) || "Move canceled — try again.", true);
+    }
+    if (state._renderQueued) render();
+  }
+
+  function _hdBeginEditFromLongPress(g) {
+    g.lpFired = true;
+    if (navigator.vibrate) { try { navigator.vibrate(18); } catch {} }
+    state.hubEditMode = true;
+    render();
+    g.editing = true;
+    if (g.kind === "hub" && g.key && _hdSource(g)) { g.mode = "armed"; _hdActivate(g); }
+    else g.mode = "idle";
+  }
+
+  function _hdDown(ev) {
+    if (_hd.g || state.screen !== "app" || state.tab !== "hub") return;
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    const t = ev.target;
+    if (!t || !t.closest) return;
+    if (t.closest("[data-m-hub-hide],[data-m-hub-pers]")) return;
+    const editing = Boolean(state.hubEditMode);
+    const hubTile = t.closest("#m-hub-root .m-hub-tile");
+    if (!hubTile) return;
+    const w0 = hubTile.closest(".m-hub-tile-wrap");
+    const kind = "hub", key = w0 ? (w0.dataset.mHubKey || "") : "";
+    if (editing && !key) return;
+    const g = { kind, key, pid: ev.pointerId, x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY, maxDist: 0, mode: "armed", editing, over: "", off: [] };
+    _hd.g = g;
+    if (editing) g.holdT = setTimeout(() => { g.holdT = null; if (_hd.g === g) _hdActivate(g); }, _HD_HOLD_MS);
+    else g.lpT = setTimeout(() => { g.lpT = null; if (_hd.g === g && g.mode === "armed") _hdBeginEditFromLongPress(g); }, _HD_LP_MS);
+    // Touch events keep firing at the ORIGINAL element even after render() swaps it out, so listen there: this is what
+    // lets us block page scroll and keep following the finger through the re-render.
+    if (ev.pointerType === "touch") {
+      const src = hubTile;
+      const tm = (te) => {
+        const tc = te.touches[0] || te.changedTouches[0];
+        if (!tc || _hd.g !== g) return;
+        if ((g.mode === "drag" || g.editing || g.lpFired) && te.cancelable) te.preventDefault();
+        _hdMove(tc.clientX, tc.clientY);
+      };
+      const te = (e2) => { if (_hd.g === g) _hdEnd(e2.type === "touchend"); };
+      src.addEventListener("touchmove", tm, { passive: false });
+      src.addEventListener("touchend", te);
+      src.addEventListener("touchcancel", te);
+      g.off.push(() => { src.removeEventListener("touchmove", tm); src.removeEventListener("touchend", te); src.removeEventListener("touchcancel", te); });
+    }
+  }
+
+  function _hdInit() {
+    if (_hd.bound) return;
+    _hd.bound = true;
+    document.addEventListener("pointerdown", _hdDown, true);
+    window.addEventListener("pointermove", (ev) => { if (_hd.g && ev.pointerId === _hd.g.pid) _hdMove(ev.clientX, ev.clientY); }, { passive: true });
+    window.addEventListener("pointerup", (ev) => { if (_hd.g && ev.pointerId === _hd.g.pid) _hdEnd(true); });
+    window.addEventListener("pointercancel", (ev) => {
+      const g = _hd.g;
+      if (!g || ev.pointerId !== g.pid) return;
+      // Chrome cancels the pointer when our own re-render swaps the pressed tile (long press -> edit mode). That is not
+      // the user letting go: keep following the finger through the touch events and end on touchend (or the watchdog).
+      if (g.lpFired && g.mode === "drag") { g.pcancelled = true; _hdWatch(g); return; }
+      _hdEnd(false);
+    });
+    window.addEventListener("contextmenu", (ev) => { if (_hd.g && ev.target && ev.target.closest && ev.target.closest(".m-hub-tile")) ev.preventDefault(); });
+    // A click right after a drag / long press must not open the app.
+    document.addEventListener("click", (ev) => {
+      const t = ev.target;
+      if (!t || !t.closest) return;
+      if (Date.now() < _hd.suppressUntil) { ev.preventDefault(); ev.stopPropagation(); return; }
+    }, true);
+  }
+  window._llHubAbortDrag = () => _hdEnd(false);
+
+  function mobileNavRemove(key) {
+    const fk = state.focus || "all";
+    const cur = getActiveNavTabs(fk).map(([k]) => k);
+    if (!key || key === "more") return;
+    if (cur.length <= 1) { toast("Keep at least one tab in the bar.", true); return; }
+    saveCustomNavTabs(fk, cur.filter((k) => k !== key));
+    toast("Removed from your bar (the app is still on Home).");
+    render();
+  }
+
   function bindMobileHubEditEvents() {
     const grid = document.getElementById("m-hub-root") || document.getElementById("m-hub-grid");
     if (!grid) return;
@@ -26561,167 +26815,26 @@ ${todayOverviewBlocks()}
       };
     });
 
-    const clearMobileHubArtifacts = () => {
-      if (window._llHubLpTimer) { clearTimeout(window._llHubLpTimer); window._llHubLpTimer = null; }
-      document.querySelectorAll(".m-hub-drag-ghost").forEach((el) => el.remove());
-      document.querySelectorAll(".m-hub-dragging,.m-hub-drag-over,.zone-drag-over").forEach((el) => {
-        el.classList.remove("m-hub-dragging", "m-hub-drag-over", "zone-drag-over");
-      });
-    };
-    window._llHubCleanupDrag = clearMobileHubArtifacts;
+    const clearMobileHubArtifacts = _hdClearMarks;
+    window._llHubCleanupDrag = clearMobileHubArtifacts; // render() calls this: DOM marks only, never the live gesture
     clearMobileHubArtifacts();
+    _hdInit();
     if (!window._llHubGlobalBound) {
       window._llHubGlobalBound = true;
-      window.addEventListener("blur", clearMobileHubArtifacts);
-      window.addEventListener("pagehide", clearMobileHubArtifacts);
-      document.addEventListener("visibilitychange", () => { if (document.hidden) clearMobileHubArtifacts(); });
-      window.addEventListener("scroll", () => { if (window._llHubLpTimer) { clearTimeout(window._llHubLpTimer); window._llHubLpTimer = null; } }, { passive: true, capture: true });
+      const abort = () => { if (typeof window._llHubAbortDrag === "function") window._llHubAbortDrag(); clearMobileHubArtifacts(); };
+      window.addEventListener("blur", abort);
+      window.addEventListener("pagehide", abort);
+      document.addEventListener("visibilitychange", () => { if (document.hidden) abort(); });
       document.addEventListener("keydown", (ev) => {
-        if (ev.key === "Escape" && state.hubEditMode) { clearMobileHubArtifacts(); state.hubEditMode = false; render(); }
+        if (ev.key === "Escape" && state.hubEditMode) { abort(); state.hubEditMode = false; render(); }
       });
     }
-
-    if (!state.hubEditMode) {
-      let lpFired = false;
-      const stop = () => { if (window._llHubLpTimer) { clearTimeout(window._llHubLpTimer); window._llHubLpTimer = null; } };
+    // Edit mode: tiles never navigate (tap = Personalize, handled by the drag controller).
+    if (state.hubEditMode) {
       grid.querySelectorAll(".m-hub-tile").forEach((tile) => {
-        const start = () => {
-          lpFired = false;
-          stop();
-          window._llHubLpTimer = setTimeout(() => {
-            window._llHubLpTimer = null;
-            if (!document.body.contains(tile) || (state.tab !== "home" && state.tab !== "hub")) return;
-            lpFired = true;
-            state.hubEditMode = true;
-            if (navigator.vibrate) try { navigator.vibrate(18); } catch {}
-            render();
-          }, 480);
-        };
-        tile.addEventListener("pointerdown", start);
-        tile.addEventListener("pointerup", stop);
-        tile.addEventListener("pointercancel", stop);
-        tile.addEventListener("pointermove", stop);
-        tile.addEventListener("click", (ev) => { if (lpFired) { ev.preventDefault(); ev.stopPropagation(); lpFired = false; } }, true);
+        tile.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); }, true);
       });
-      return;
     }
-
-    // Edit Mode: pointer-events drag & drop reordering + tap-to-personalize (leak-proof cleanup)
-    let draggingWrap = null;
-    let activeTile = null;
-    let activePtrId = null;
-    let dragKey = "";
-    let ghost = null;
-    let startX = 0, startY = 0, moved = false;
-    let overKey = "";
-    let finishing = false;
-    const cleanupDrag = () => {
-      if (activeTile && activePtrId !== null) {
-        try { activeTile.releasePointerCapture(activePtrId); } catch {}
-      }
-      if (draggingWrap) draggingWrap.classList.remove("m-hub-dragging");
-      if (ghost) { ghost.remove(); ghost = null; }
-      clearMobileHubArtifacts();
-      draggingWrap = null;
-      activeTile = null;
-      activePtrId = null;
-      dragKey = "";
-      overKey = "";
-      moved = false;
-    };
-    grid.querySelectorAll(".m-hub-tile").forEach((tile) => {
-      tile.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-      }, true);
-      tile.addEventListener("pointerdown", (ev) => {
-        if (ev.target.closest("[data-m-hub-hide],[data-m-hub-pers]")) return;
-        const wrap = tile.closest(".m-hub-tile-wrap");
-        if (!wrap) return;
-        cleanupDrag();
-        draggingWrap = wrap;
-        activeTile = tile;
-        activePtrId = ev.pointerId;
-        dragKey = wrap.dataset.mHubKey || "";
-        startX = ev.clientX;
-        startY = ev.clientY;
-        moved = false;
-        overKey = "";
-      });
-      tile.addEventListener("pointermove", (ev) => {
-        if (!draggingWrap || (activePtrId !== null && ev.pointerId !== activePtrId)) return;
-        const dx = ev.clientX - startX, dy = ev.clientY - startY;
-        if (!moved && Math.hypot(dx, dy) > 10) {
-          moved = true;
-          try { tile.setPointerCapture(ev.pointerId); } catch {}
-          draggingWrap.classList.add("m-hub-dragging");
-          const icoEl = draggingWrap.querySelector(".m-hub-ico");
-          if (icoEl) {
-            clearMobileHubArtifacts();
-            draggingWrap.classList.add("m-hub-dragging");
-            ghost = icoEl.cloneNode(true);
-            ghost.className = "m-hub-ico m-hub-drag-ghost";
-            ghost.style.cssText += `;pointer-events:none;position:fixed;z-index:9999;--tile-col:${tile.style.getPropertyValue("--tile-col") || "#00c805"};width:60px;height:60px`;
-            document.body.appendChild(ghost);
-          }
-        }
-        if (moved) {
-          ev.preventDefault();
-          if (ghost) { ghost.style.left = `${ev.clientX}px`; ghost.style.top = `${ev.clientY}px`; }
-          const elUnder = document.elementFromPoint(ev.clientX, ev.clientY);
-          const targetWrap = elUnder && elUnder.closest ? elUnder.closest(".m-hub-tile-wrap") : null;
-          const targetZone = (!targetWrap && elUnder && elUnder.closest) ? elUnder.closest("[data-m-hub-drop-zone]") : null;
-          const tKey = (targetWrap && targetWrap !== draggingWrap) ? (targetWrap.dataset.mHubKey || "") : (targetZone ? `zone:${targetZone.dataset.mHubDropZone}` : "");
-          if (tKey !== overKey) {
-            grid.querySelectorAll(".m-hub-drag-over,.zone-drag-over").forEach((x) => x.classList.remove("m-hub-drag-over", "zone-drag-over"));
-            overKey = tKey;
-            if (targetWrap && targetWrap !== draggingWrap) targetWrap.classList.add("m-hub-drag-over");
-            else if (targetZone) targetZone.classList.add("zone-drag-over");
-          }
-        }
-      });
-      const finish = (ev) => {
-        if (!draggingWrap || finishing) return;
-        if (ev && activePtrId !== null && ev.pointerId !== undefined && ev.pointerId !== activePtrId) return;
-        finishing = true;
-        const k = dragKey;
-        const target = overKey;
-        const didMove = moved;
-        const canceled = ev && (ev.type === "pointercancel" || ev.type === "lostpointercapture");
-        cleanupDrag();
-        try {
-          if (!canceled && didMove && target && target.startsWith("zone:")) {
-            const c = getHomeHubCustom();
-            applyMobileHubAppZone(c, k, target.slice(5));
-            saveHomeHubCustom(c);
-            render();
-          } else if (!canceled && didMove && target && target !== k) {
-            const ord = getAllHubTileDefs().map((x) => x.key);
-            const fi = ord.indexOf(k), ti = ord.indexOf(target);
-            if (fi >= 0 && ti >= 0) {
-              const [mItem] = ord.splice(fi, 1);
-              ord.splice(ti, 0, mItem);
-              const c = getHomeHubCustom();
-              c.order = ord;
-              const targetWrapEl = grid.querySelector(`.m-hub-tile-wrap[data-m-hub-key="${target}"]`);
-              const targetZoneEl = targetWrapEl ? targetWrapEl.closest("[data-m-hub-drop-zone]") : null;
-              if (targetZoneEl && targetZoneEl.dataset.mHubDropZone) applyMobileHubAppZone(c, k, targetZoneEl.dataset.mHubDropZone);
-              saveHomeHubCustom(c);
-              render();
-            }
-          } else if (!canceled && !didMove && k) {
-            openMobilePersonalizeSheet(k);
-          }
-        } catch (err) {
-          toast((err && err.message) || "Move canceled — try again.", true);
-        } finally {
-          finishing = false;
-        }
-      };
-      tile.addEventListener("pointerup", finish);
-      tile.addEventListener("pointercancel", finish);
-      tile.addEventListener("lostpointercapture", finish);
-    });
   }
 
   function renderDrawerHtml(side) {
@@ -28149,6 +28262,8 @@ ${todayOverviewBlocks()}
   }
 
   function render() {
+    if (window._mHubDragActive) { state._renderQueued = true; return; } // never rebuild the DOM under a live drag
+    state._renderQueued = false;
     if (typeof window._llHubCleanupDrag === "function") window._llHubCleanupDrag();
     if (state.screen === "app" && state.snapshot && state.snapshot.tables) {
       mvMigrateLegacy();
@@ -31069,6 +31184,18 @@ ${todayOverviewBlocks()}
         applyAppearancePrefs(); toast("Preferences reset ✓"); render(); return;
       }
       if (target.closest("#btn-more-nav-edit")) { openNavEditorSheet(); return; }
+      if (target.closest("#btn-m-focus-edit-home")) { state.tab = "hub"; state.hubEditMode = true; render(); return; }
+      if (target.closest("#btn-m-focus-ov")) { openMobileHomeOvSheet(); return; }
+      const navMv = target.closest("[data-m-navset-mv]");
+      if (navMv) {
+        const [k, d] = navMv.dataset.mNavsetMv.split("|");
+        const cur = getActiveNavTabs(state.focus).map(([x]) => x);
+        const i = cur.indexOf(k), j = i + Number(d);
+        if (i >= 0 && j >= 0 && j < cur.length && cur[j] !== "more") { [cur[i], cur[j]] = [cur[j], cur[i]]; saveCustomNavTabs(state.focus, cur); render(); }
+        return;
+      }
+      const navRm = target.closest("[data-m-navset-rm]");
+      if (navRm) { mobileNavRemove(navRm.dataset.mNavsetRm); return; }
       if (target.closest("#btn-more-home-sc")) { openHomeShortcutsSheet(); return; }
       if (target.closest("#btn-m-ios-widget")) { openIosWidgetSheet(); return; }
       const deskInfo = target.closest("[data-m-desk-info]");
@@ -33857,7 +33984,7 @@ ${todayOverviewBlocks()}
     } catch {}
   }
 
-  // ---- v11.9.6: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.9.7: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
