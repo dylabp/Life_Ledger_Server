@@ -4,6 +4,17 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.9.3",
+        "date": "2027-01-01",
+        "channel": "release",
+        "title": "Release v11.9.3 — Disc golf: you appear once + accurate GPS + Mobile PWA v13.9.3",
+        "highlights": [
+            "Bundles Mobile PWA v13.9.3.",
+            "Your own name (e.g. from imports) now merges into the single You player; old rows are renamed to You once (#145)",
+            "Throws and pins only save from a fresh, accurate GPS fix (15 m, waits up to 8 s then flags weak ones); map shows the real accuracy ring and lets you tap to move a throw or pin (#139)",
+        ],
+    },
+    {
         "version": "11.9.2",
         "date": "2027-01-01",
         "channel": "release",

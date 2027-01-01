@@ -80,6 +80,44 @@
     return Math.round(Number(n) * 1000000) / 1000000;
   }
 
+  /** Ground metres per screen pixel at this latitude / zoom (Web Mercator, 256 px tiles). */
+  function metersPerPixel(lat, zoom) {
+    return (40075016.686 * Math.cos((Number(lat) * Math.PI) / 180)) / (TILE_SIZE * Math.pow(2, Number(zoom)));
+  }
+
+  /* GPS fix quality gate (issue #139). A throw or pin is only saved from a FRESH fix that is accurate enough; the phone collects
+   * samples (watchPosition + one-shot reads with maximumAge 0) and asks pick() what to use.
+   *   samples: [{ lat, lng, accM, ts }]  ts = the fix's own timestamp (ms), NOT when we looked at it
+   *   -> { status: "good" | "low" | "none", pos: { lat, lng, accM, ts } | null, n }
+   * good = at least one fresh sample within goodM; the result averages the recent good samples taken from the same spot
+   *        (weighted 1/acc^2) so one noisy sample never becomes a throw. low = only weak fresh samples: the best one.
+   * none = nothing fresh (a cached or stale fix is never returned). */
+  const gpsFix = {
+    GOOD_M: 15,
+    FRESH_MS: 5000,
+    pick(samples, nowMs, o) {
+      o = o || {};
+      const goodM = Number(o.goodM) > 0 ? Number(o.goodM) : 15;
+      const freshMs = o.freshMs == null ? 5000 : Number(o.freshMs);
+      const valid = (Array.isArray(samples) ? samples : []).filter((x) =>
+        x && isFinite(x.lat) && isFinite(x.lng) && isFinite(x.accM) && x.accM > 0 && isFinite(x.ts) && nowMs - x.ts <= freshMs);
+      if (!valid.length) return { status: "none", pos: null, n: 0 };
+      const good = valid.filter((x) => x.accM <= goodM);
+      if (good.length) {
+        const newest = Math.max.apply(null, good.map((x) => x.ts));
+        const recent = good.filter((x) => newest - x.ts <= 4000);
+        const best = recent.reduce((a, b) => (b.accM < a.accM ? b : a));
+        const radius = Math.max(5, best.accM * 2);
+        const cluster = recent.filter((x) => haversineMeters(x.lat, x.lng, best.lat, best.lng) <= radius);
+        let wsum = 0, la = 0, ln = 0;
+        cluster.forEach((x) => { const w = 1 / (x.accM * x.accM); wsum += w; la += x.lat * w; ln += x.lng * w; });
+        return { status: "good", pos: { lat: round6(la / wsum), lng: round6(ln / wsum), accM: best.accM, ts: newest }, n: cluster.length };
+      }
+      const best = valid.reduce((a, b) => (b.accM < a.accM ? b : a));
+      return { status: "low", pos: { lat: best.lat, lng: best.lng, accM: best.accM, ts: best.ts }, n: 1 };
+    },
+  };
+
   function openMapPicker(opts) {
     const holesCount = Math.max(1, Number(opts.holesCount || 18));
     let holeIdx = Math.max(0, Math.min(holesCount - 1, Number(opts.holeIdx || 0)));
@@ -748,7 +786,7 @@
           draw();
         },
         (err) => toast(err.message || "Could not get GPS fix.", true),
-        { enableHighAccuracy: true, timeout: 10000 }
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
       );
     };
     overlay.querySelector("#llm-search-form").onsubmit = async (e) => {
@@ -1068,10 +1106,17 @@
         }
       }
       ctx.save();
+      // The halo is the REAL accuracy radius at this zoom (amber when weaker than 15 m), so a bad fix is visible on the map.
+      const accM = Number(state.userPos.accM) > 0 ? Number(state.userPos.accM) : (Number(state.userPos.accFt) > 0 ? Number(state.userPos.accFt) / 3.28084 : 0);
+      const accPx = accM > 0 ? Math.max(10, Math.min(600, accM / metersPerPixel(Number(state.userPos.lat), state.zoom))) : 16;
+      const weak = accM > gpsFix.GOOD_M;
       ctx.beginPath();
-      ctx.arc(up.x, up.y, 16, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(56,189,248,0.25)";
+      ctx.arc(up.x, up.y, accPx, 0, Math.PI * 2);
+      ctx.fillStyle = weak ? "rgba(251,191,36,0.18)" : "rgba(56,189,248,0.22)";
       ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = weak ? "rgba(251,191,36,0.9)" : "rgba(56,189,248,0.7)";
+      ctx.stroke();
       ctx.beginPath();
       ctx.arc(up.x, up.y, 7.5, 0, Math.PI * 2);
       ctx.fillStyle = "#38bdf8";
@@ -1475,13 +1520,67 @@
         <div class="msh-info" style="position:absolute;left:8px;right:44px;bottom:8px;background:rgba(10,15,28,0.86);color:#e2e8f0;padding:4px 9px;border-radius:7px;font-size:10.5px;pointer-events:none">
           🟢 Tee • 🔴 Pin • Tap marker for details • Drag to pan
         </div>
+        <div class="msh-act" style="position:absolute;left:8px;bottom:42px;display:none;gap:6px"></div>
       </div>
     `;
     const canvas = containerEl.querySelector(".msh-canvas");
     const infoEl = containerEl.querySelector(".msh-info");
+    const actEl = containerEl.querySelector(".msh-act");
     const ctx = canvas.getContext("2d");
     const tileCache = new Map();
     let lastHits = [];
+
+    // Tap-to-move (issue #139): tap your own throw / a tee / a pin, press ✥ Move, then tap where it really was. Taps, not drags:
+    // dragging a marker fights with panning the map on a phone. opts.onMove(hit, {lat, lng}) persists it.
+    const editable = Boolean(opts.editable && typeof opts.onMove === "function");
+    let ownCount = _collectShots(round, null).length;
+    let moveTarget = null;
+    let selHit = null;
+    const actBtnStyle = "border:1px solid rgba(255,255,255,0.25);background:rgba(15,23,42,0.92);color:#fff;border-radius:999px;padding:6px 12px;font-size:12px;min-height:32px;cursor:pointer";
+    const hideAct = () => { if (actEl) { actEl.style.display = "none"; actEl.innerHTML = ""; } };
+    const offerMove = (hit) => {
+      selHit = null;
+      if (!editable || !actEl || !hit || (hit.kind !== "shot" && hit.kind !== "tee" && hit.kind !== "pin")) { hideAct(); return; }
+      const h2 = { ...hit, own: hit.kind === "shot" ? hit.idx < ownCount : true };
+      if (h2.kind === "shot" && !h2.own) { hideAct(); return; }
+      if (typeof opts.canMove === "function" && !opts.canMove(h2)) { hideAct(); return; }
+      selHit = h2;
+      actEl.style.display = "flex";
+      actEl.innerHTML = `<button type="button" data-msh-move="1" style="${actBtnStyle}">✥ Move</button>`;
+      actEl.querySelector("[data-msh-move]").onclick = () => {
+        moveTarget = selHit;
+        canvas.style.cursor = "crosshair";
+        infoEl.innerHTML = "<strong>✥ Tap the map where it really was</strong>";
+        actEl.innerHTML = `<button type="button" data-msh-movecancel="1" style="${actBtnStyle}">Cancel</button>`;
+        actEl.querySelector("[data-msh-movecancel]").onclick = () => { moveTarget = null; canvas.style.cursor = "grab"; hideAct(); infoEl.innerHTML = _formatHitInfo(selHit, state.distUnit); };
+      };
+    };
+    const doMove = (px, py, rect) => {
+      const w = Math.max(120, Math.floor(rect.width || 620));
+      const h = Math.max(120, Math.floor(rect.height || height));
+      const cw = latLngToWorld(state.center.lat, state.center.lng, state.zoom);
+      const ll = worldToLatLng(cw.x - w / 2 + px, cw.y - h / 2 + py, state.zoom);
+      const pos = { lat: round6(ll.lat), lng: round6(ll.lng) };
+      const t = moveTarget;
+      moveTarget = null;
+      canvas.style.cursor = "grab";
+      hideAct();
+      if (t.kind === "shot") {
+        const o = state.allShots[t.idx];
+        if (o) { o.lat = pos.lat; o.lng = pos.lng; }
+      } else {
+        const hk = String(t.hole);
+        const e = state.coursePins[hk] || (state.coursePins[hk] = {});
+        if (t.kind === "tee") { e.tee_lat = pos.lat; e.tee_lng = pos.lng; }
+        else {
+          const m = (e.pins && typeof e.pins === "object") ? e.pins : ((e.positions && typeof e.positions === "object") ? e.positions : (e.pins = {}));
+          m[t.pinKey] = { ...(m[t.pinKey] || {}), lat: pos.lat, lng: pos.lng };
+        }
+      }
+      try { opts.onMove(t, pos); } catch (err) { console.warn("map move failed", err); }
+      infoEl.innerHTML = `<strong>Moved ✓</strong> <span style="opacity:.8">${pos.lat}, ${pos.lng}</span>`;
+      draw();
+    };
 
     const getPts = () => {
       const pts = [];
@@ -1596,10 +1695,12 @@
         const rect = canvas.getBoundingClientRect();
         const px = e.clientX - rect.left;
         const py = e.clientY - rect.top;
+        if (moveTarget) { doMove(px, py, rect); return; }
         const hit = [...lastHits].reverse().find((ht) => Math.hypot(px - ht.x, py - ht.y) <= ht.r);
         if (hit) {
           state.highlightIdx = hit.kind === "shot" ? hit.idx : -1;
           infoEl.innerHTML = _formatHitInfo(hit, state.distUnit);
+          offerMove(hit);
           draw();
         }
       }
@@ -1649,7 +1750,7 @@
         }
         if (next.coursePins) state.coursePins = next.coursePins;
         if (next.activePins) state.activePins = next.activePins;
-        if (next.round) { round = next.round; state.allShots = _collectShots(round, next.extraShots); bindFilters(); }
+        if (next.round) { round = next.round; state.allShots = _collectShots(round, next.extraShots); ownCount = _collectShots(round, null).length; bindFilters(); }
         draw();
       },
       centerOn(lat, lng, z) {
@@ -1687,5 +1788,7 @@
     latLngToWorld,
     worldToLatLng,
     haversineMeters,
+    metersPerPixel,
+    gpsFix,
   };
 })(window);

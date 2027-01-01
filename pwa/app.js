@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.9.2";
+  const PWA_VERSION = "13.9.3";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -5572,6 +5572,38 @@
     });
   }
 
+  // Disc golf: the account owner is ONE player ("You"). Rules live in static/community.js (selfNameSet / planSelfCleanup); the
+  // desktop has the same step (deskNormalizeSelf). Opening a NEW round folds an old "Dylan" (username / display name / an
+  // imported spelling my history flags as me) into "You" once; a second run finds nothing to do.
+  function mobileSelfSet() {
+    const Comm = window.LifeLedgerCommunity;
+    if (!Comm || typeof Comm.selfNameSet !== "function") return new Set(["you", "me", "myself"]);
+    return Comm.selfNameSet(mobileMeContext(), tbl("disc_golf_scores"), tbl("saved_people"));
+  }
+  function mobileNormalizeSelfSync() {
+    const Comm = window.LifeLedgerCommunity;
+    if (!Comm || typeof Comm.planSelfCleanup !== "function") return 0;
+    const scoresT = tbl("disc_golf_scores"), peopleT = tbl("saved_people");
+    const plan = Comm.planSelfCleanup({ scores: scoresT, savedPeople: peopleT }, Comm.selfNameSet(mobileMeContext(), scoresT, peopleT));
+    if (!plan.markMePeopleIds.length && !plan.scoreUpdates.length) return 0;
+    const now = new Date().toISOString();
+    const ppl = ensureTable("saved_people");
+    plan.markMePeopleIds.forEach((id) => { const r = ppl.find((x) => x && String(x.id) === String(id)); if (r) { r.is_me = 1; r.updated_at = now; } });
+    const sc = ensureTable("disc_golf_scores");
+    plan.scoreUpdates.forEach((u) => {
+      const r = sc.find((x) => x && String(x.id) === String(u.id));
+      if (!r) return;
+      r.player_name = u.player_name; r.is_me = 1; r.updated_at = now;
+      if (u.team_members_json) { r.team_members = u.team_members; r.team_members_json = u.team_members_json; }
+    });
+    return plan.scoreUpdates.length + plan.markMePeopleIds.length;
+  }
+  async function mobileNormalizeSelf() {
+    const n = mobileNormalizeSelfSync();
+    if (n) await commitLocalEdit("Merged your other name into You ⇄");
+    return n;
+  }
+
   function _canonPersonName(name) {
     const Comm = window.LifeLedgerCommunity;
     if (Comm && typeof Comm.canonicalName === "function") return Comm.canonicalName(name);
@@ -9880,8 +9912,16 @@
   }
 
   function openDiscRoundSheet(existing = null) {
+    if (existing) return openDiscRoundSheetImpl(existing);
+    mobileNormalizeSelf().catch(() => 0).then(() => openDiscRoundSheetImpl(null));
+  }
+
+  function openDiscRoundSheetImpl(existing = null) {
     const courses = getKnownCourses();
-    const knownPlayers = getKnownPlayers("disc_golf");
+    const CommSelfM = window.LifeLedgerCommunity;
+    const selfSetM = mobileSelfSet();
+    const isSelfM = (nm) => (CommSelfM && CommSelfM.isSelfName ? CommSelfM.isSelfName(nm, selfSetM) : String(nm || "").trim().toLowerCase() === "you");
+    const knownPlayers = CommSelfM && CommSelfM.foldSelfPlayers ? CommSelfM.foldSelfPlayers(getKnownPlayers("disc_golf"), selfSetM) : getKnownPlayers("disc_golf");
     const dgCfg = getPresetCfg("disc_golf");
     let formMode = existing && (existing.weather || existing.wind || (tbl("disc_golf_scores").filter((s) => String(s.round_id) === String(existing.id)).length > 1)) ? "advanced" : (isPresetAdv("disc_golf") ? "advanced" : "basic");
     let holeCount = Number((existing && (existing.holes_count || existing.holes)) || 18);
@@ -9894,7 +9934,7 @@
       }
       return Array.from({ length: holeCount }, () => 3);
     })();
-    const meDefault = (knownPlayers.find((p) => p.is_me) || {}).name || (state.auth && state.auth.username) || "Me";
+    const meDefault = "You";
     let players = (() => {
       if (existing) {
         const sc = tbl("disc_golf_scores").filter((s) => String(s.round_id) === String(existing.id));
@@ -10185,12 +10225,12 @@
       document.querySelectorAll("[data-dg-toggle-person]").forEach((b) => {
         b.onclick = () => {
           syncMeta();
-          const nm = b.dataset.dgTogglePerson;
-          const idx = players.findIndex((p) => p.name.toLowerCase() === nm.toLowerCase());
+          const nm = isSelfM(b.dataset.dgTogglePerson) ? "You" : b.dataset.dgTogglePerson;
+          const idx = players.findIndex((p) => p.name.toLowerCase() === nm.toLowerCase() || (isSelfM(p.name) && nm === "You"));
           if (idx >= 0) {
             if (players.length > 1) players.splice(idx, 1);
           } else {
-            players.push({ name: nm, is_me: b.dataset.dgIsMe === "1", total_score: holePars.reduce((a, b) => a + b, 0), ob_strokes: 0, hole_scores: [...holePars] });
+            players.push({ name: nm, is_me: b.dataset.dgIsMe === "1" || nm === "You", total_score: holePars.reduce((a, b) => a + b, 0), ob_strokes: 0, hole_scores: [...holePars] });
           }
           renderDgForm();
         };
@@ -10312,6 +10352,20 @@
         e.preventDefault();
         syncMeta();
         if (!meta.course_name.trim()) { toast("Enter a course name.", true); return; }
+        players.forEach((p) => {
+          const nm = String(p.name || "").trim();
+          if (!nm || !CommSelfM || !CommSelfM.splitTeamNames) return;
+          const youFor = (x) => (/\(\s*cali/i.test(x) ? "You (Cali)" : "You");
+          const parts = nm.split(/\s*\+\s*|\s+&\s+|\s+\/\s+/).map((x) => x.trim()).filter(Boolean);
+          if (parts.length >= 2) {
+            if (!parts.some((x) => isSelfM(x))) return;
+            const seenT = new Set();
+            p.name = parts.map((x) => (isSelfM(x) ? youFor(x) : x)).filter((x) => { const k = x.toLowerCase(); if (seenT.has(k)) return false; seenT.add(k); return true; }).join(" + ");
+            p.is_me = true;
+          } else if (isSelfM(nm)) { p.name = youFor(nm); p.is_me = true; }
+        });
+        const soloMeM = players.filter((p) => String(p.name || "").trim() && (!CommSelfM || !CommSelfM.splitTeamNames || CommSelfM.splitTeamNames(p.name).length < 2) && (p.is_me || isSelfM(p.name)));
+        if (soloMeM.length > 1) { toast("You're on this card twice. Remove one of your rows (it can be renamed \"You\").", true); renderDgForm(); return; }
         const cparInput = document.getElementById("mdg-cpar-tot");
         const parTot = byHole ? holePars.reduce((a, b) => a + b, 0) : Number((cparInput && cparInput.value) || holeCount * 3);
         const roundsArr = ensureTable("disc_golf_rounds");
@@ -12207,13 +12261,15 @@
           const cArr = ensureTable("disc_golf_courses");
           ensureStarterDgCourses();
           const autoCreate = getMobileSetting("dg_auto_import_courses", "true") !== "false" && readPref("dg_auto_import_courses", "1") !== "0";
-          const meSel = document.getElementById("imp-dg-me")?.value || parsedState.players[0] || "";
+          const selfSetImp = mobileSelfSet();
+          const CommImp = window.LifeLedgerCommunity;
+          const meSel = document.getElementById("imp-dg-me")?.value || parsedState.players.find((nm) => CommImp && CommImp.isSelfName && CommImp.isSelfName(nm, selfSetImp)) || parsedState.players[0] || "";
           const meAliasSet = new Set(
             tbl("saved_people").filter((p) => p.is_active !== 0 && Number(p.is_me || 0) === 1).map((p) => String(p.name || "").trim().toLowerCase()).filter(Boolean)
           );
           if (meSel) meAliasSet.add(String(meSel).trim().toLowerCase());
           meAliasSet.add("you"); meAliasSet.add("me");
-          const isMeTok = (t) => meAliasSet.has(String(t || "").trim().toLowerCase());
+          const isMeTok = (t) => meAliasSet.has(String(t || "").trim().toLowerCase()) || Boolean(CommImp && CommImp.isSelfName && CommImp.isSelfName(t, selfSetImp));
           let added = 0;
           parsedState.rounds.forEach((rd) => {
             if (rd.is_dup) return;
@@ -16115,6 +16171,62 @@ ${todayOverviewBlocks()}
     pts.forEach((p) => { const f = _haversineFeet(p.lat, p.lng, pos.lat, pos.lng).feet; if (f < best) best = f; });
     return { far: best > limit, feet: best, scope };
   }
+  // ---- Map tap-to-move (issue #139): nudge a throw, tee or pin to where it really was. Round-only like every live mark (the finish
+  // prompt decides about the course); a moved throw re-measures its own distance and the throws after it. ----
+  function _dgRecalcHoleDists(rd, hNum) {
+    const tee = _dgGetActiveTee(_dgGetHolePinEntry(rd, hNum - 1));
+    const prior = [];
+    (rd.shot_log || []).forEach((s) => {
+      if (Number(s.hole) !== hNum) return;
+      if (s.lat != null && s.lng != null && !s.far_from_hole) {
+        const fromTee = Boolean(s.is_practice && (s.lie === "Tee Shot" || !prior.some((x) => !x.is_mulligan)));
+        const pg = prior.slice().reverse().find((x) => !x.is_tree_reshoot && !x.is_mulligan && x.lat != null && x.lng != null);
+        const rLat = fromTee ? tee.lat : (pg ? pg.lat : tee.lat);
+        const rLng = fromTee ? tee.lng : (pg ? pg.lng : tee.lng);
+        if (rLat != null && rLng != null) s.dist_ft = _haversineFeet(rLat, rLng, s.lat, s.lng).feet;
+      }
+      prior.push(s);
+    });
+  }
+  function _dgApplyMapMove(rd, hit, pos) {
+    if (!rd || !hit || !pos || pos.lat == null || pos.lng == null) return;
+    const hNum = Number(hit.hole);
+    const hIdx = hNum - 1;
+    if (hit.kind === "shot") {
+      const s = (rd.shot_log || [])[hit.idx];
+      if (!s) return;
+      s.lat = pos.lat; s.lng = pos.lng;
+      delete s.gps_low; delete s.gps_acc_ft; delete s.far_from_hole; delete s.missing_tee_gps;
+      s.gps_adjusted = true;
+      _dgRecalcHoleDists(rd, hNum);
+    } else {
+      const pe = _dgGetHolePinEntry(rd, hIdx);
+      if (hit.kind === "tee") {
+        pe.tee_lat = pos.lat; pe.tee_lng = pos.lng;
+        if (pe.tees && pe.tees.Main) { pe.tees.Main.lat = pos.lat; pe.tees.Main.lng = pos.lng; }
+      } else if (hit.kind === "pin") {
+        const key = hit.pinKey || pe.active;
+        const ex = pe.positions[key] || {};
+        const oldLat = ex.lat != null ? ex.lat : hit.lat, oldLng = ex.lng != null ? ex.lng : hit.lng;
+        rd.pin_undo = (oldLat != null && oldLng != null && _haversineFeet(oldLat, oldLng, pos.lat, pos.lng).feet > 10)
+          ? { hole: hIdx, letter: key, old: { lat: Number(oldLat), lng: Number(oldLng) }, at: Date.now() } : null;
+        pe.positions[key] = { ...ex, lat: pos.lat, lng: pos.lng };
+      }
+      const pPos = pe.positions[pe.active] || {};
+      const tPos = _dgGetActiveTee(pe);
+      if (tPos.lat != null && tPos.lng != null && pPos.lat != null && pPos.lng != null) {
+        const hv = _haversineFeet(tPos.lat, tPos.lng, pPos.lat, pPos.lng);
+        const calc = (rd.distance_unit || "ft") === "m" ? Math.round(hv.meters) : hv.feet;
+        if (calc > 0) { rd.hole_distances = rd.hole_distances || Array(rd.holes_count).fill(0); rd.hole_distances[hIdx] = calc; pPos.dist = calc; }
+      }
+      _dgRecalcHoleDists(rd, hNum);
+      rd.modified_from_preset = true;
+    }
+    saveDgLiveRound(rd);
+    if (rd.collab_room_id) scheduleDgCollabScorePush(rd);
+    toast(hit.kind === "shot" ? "Throw moved ✓" : (hit.kind === "tee" ? `H${hNum} tee moved ✓` : `H${hNum} pin moved ✓`));
+    render();
+  }
   function _dgFmtFar(rd, feet) {
     if (String(rd && rd.distance_unit) === "m") {
       const km = feet * 0.3048 / 1000;
@@ -16332,6 +16444,30 @@ ${todayOverviewBlocks()}
     if (err.code === 3) return "GPS timed out — tap Retry GPS.";
     return err.message || "Could not get GPS fix.";
   }
+  // ── GPS capture (issue #139). Every fix is a FRESH high-accuracy read (maximumAge 0; the old coarse "retry with a 60 s cached fix"
+  // fallback is gone: it is what put throws 100-200 ft away). Samples keep the fix's own timestamp, and a throw/pin is only saved
+  // from getDgMarkFix(): a fresh fix within 15 m, else wait up to 8 s, else the best weak fix flagged gps_low. ──
+  const DG_GOOD_ACC_M = 15;
+  const DG_FIX_WAIT_MS = 8000;
+  const DG_FIX_FRESH_MS = 5000;
+  const _DG_GPS_OPTS = { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 };
+  let _dgSamples = [];
+  const _dgFixWaiters = new Set();
+  function _dgTakeSample(pos) {
+    const c = pos.coords || {};
+    const accM = Number(c.accuracy) > 0 ? Number(c.accuracy) : 50;   // an unknown accuracy counts as weak, never as perfect
+    const sm = { lat: c.latitude, lng: c.longitude, accM, ts: Number(pos.timestamp) || Date.now() };
+    _dgSamples.push(sm);
+    if (_dgSamples.length > 14) _dgSamples.shift();
+    _dgGpsErrMsg = "";
+    _dgLastPos = { lat: sm.lat, lng: sm.lng, accM, accFt: Math.round(accM * 3.28084), ts: sm.ts };
+    _dgFixWaiters.forEach((w) => { try { w.check(); } catch (_) {} });
+    return _dgLastPos;
+  }
+  function _dgPosFromPick(r) {
+    if (!r || r.status === "none" || !r.pos) return null;
+    return { lat: r.pos.lat, lng: r.pos.lng, accM: r.pos.accM, accFt: Math.round(r.pos.accM * 3.28084), ts: r.pos.ts, low: r.status === "low", n: r.n };
+  }
   function requestDgGpsFix(onPos, showToast = true) {
     if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
       _dgGpsErrMsg = "GPS requires HTTPS (open via your https:// server URL).";
@@ -16347,20 +16483,14 @@ ${todayOverviewBlocks()}
     }
     if (showToast) toast("📡 Getting GPS fix…");
     const onSuccess = (pos) => {
-      _dgGpsErrMsg = "";
-      _dgLastPos = {
-        lat: pos.coords.latitude,
-        lng: pos.coords.longitude,
-        accFt: Math.round((pos.coords.accuracy || 0) * 3.28084),
-        ts: Date.now(),
-      };
+      const lp = _dgTakeSample(pos);
       if (state.tab === "dg_live") _updateDgGpsCardDom();
-      if (onPos) onPos(_dgLastPos);
+      if (onPos) onPos(lp);
     };
     navigator.geolocation.getCurrentPosition(
       onSuccess,
       (err) => {
-        // Retry once with coarse/cached fix under heavy trees or iOS cold-start timeouts
+        // Under heavy trees / an iOS cold start the first read can time out: try the SAME fresh high-accuracy read once more.
         if (err && (err.code === 2 || err.code === 3)) {
           navigator.geolocation.getCurrentPosition(
             onSuccess,
@@ -16369,7 +16499,7 @@ ${todayOverviewBlocks()}
               if (showToast) toast(_dgGpsErrMsg, true);
               if (state.tab === "dg_live") _updateDgGpsCardDom();
             },
-            { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 }
+            { ..._DG_GPS_OPTS, timeout: 12000 }
           );
           return;
         }
@@ -16377,11 +16507,12 @@ ${todayOverviewBlocks()}
         if (showToast) toast(_dgGpsErrMsg, true);
         if (state.tab === "dg_live") _updateDgGpsCardDom();
       },
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 12000 }
+      { ..._DG_GPS_OPTS, timeout: 12000 }
     );
   }
   function ensureDgGpsWatch() {
     if (!isDgGpsActive()) return;
+    bindDgGpsVisibility();
     if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
       _dgGpsErrMsg = "GPS requires HTTPS (open via your https:// server URL).";
       return;
@@ -16391,29 +16522,76 @@ ${todayOverviewBlocks()}
     try {
       _dgGpsWatchId = navigator.geolocation.watchPosition(
         (pos) => {
-          _dgGpsErrMsg = "";
-          _dgLastPos = {
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            accFt: Math.round((pos.coords.accuracy || 0) * 3.28084),
-            ts: Date.now(),
-          };
+          _dgTakeSample(pos);
           if (state.tab === "dg_live") _updateDgGpsCardDom();
         },
         (err) => {
           _dgGpsErrMsg = _dgFormatGpsErr(err);
           if (state.tab === "dg_live") _updateDgGpsCardDom();
         },
-        { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+        _DG_GPS_OPTS
       );
     } catch (e) {
       _dgGpsErrMsg = _dgFormatGpsErr(e);
     }
   }
+  // A locked or backgrounded phone suspends the GPS watch (iOS) and the page keeps a watch id that no longer reports, so the
+  // "last fix" silently ages while you walk to your disc. Stop the watch when hidden, start a new one (and a fresh read) on return.
+  let _dgGpsVisBound = false;
+  function bindDgGpsVisibility() {
+    if (_dgGpsVisBound) return;
+    _dgGpsVisBound = true;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") { stopDgGpsWatch(); return; }
+      if (state.tab === "dg_live" && getDgLiveRound() && isDgGpsActive()) { ensureDgGpsWatch(); requestDgGpsFix(null, false); }
+    });
+  }
+  // The gate for every throw / pin / tee. cb(pos | null): pos = { lat, lng, accM, accFt, ts, low } from a fresh fix (low = weaker than 15 m
+  // after waiting), null = no usable fix (the score still counts, just without a position). opts.force asks even when live GPS is off.
+  function getDgMarkFix(cb, opts = {}) {
+    const G = window.LifeLedgerMapPicker && window.LifeLedgerMapPicker.gpsFix;
+    if (!G || (!opts.force && !isDgGpsActive())) { cb(null); return; }
+    const pickIn = (ms) => G.pick(_dgSamples, Date.now(), { goodM: DG_GOOD_ACC_M, freshMs: ms });
+    const r0 = pickIn(DG_FIX_FRESH_MS);
+    if (r0.status === "good") { const p0 = _dgPosFromPick(r0); _dgLastPos = { ..._dgLastPos, ...p0 }; cb(p0); return; }
+    if (document.getElementById("dg-fix-wait")) { toast("Still getting a GPS fix…"); return; }   // a second tap must not log a second throw
+    bindDgGpsVisibility();
+    ensureDgGpsWatch();
+    const el = document.createElement("div");
+    el.id = "dg-fix-wait";
+    el.style.cssText = "position:fixed;left:50%;bottom:92px;transform:translateX(-50%);z-index:100000;background:rgba(10,15,28,0.96);color:#e2e8f0;padding:10px 14px;border-radius:14px;font-size:13px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 24px rgba(0,0,0,0.45);max-width:92vw";
+    const label = document.createElement("span");
+    const useBtn = document.createElement("button");
+    useBtn.type = "button"; useBtn.className = "m-btn sm"; useBtn.textContent = "Use now";
+    el.appendChild(label); el.appendChild(useBtn);
+    document.body.appendChild(el);
+    const w = { done: false, timer: null };
+    const paint = () => {
+      const best = pickIn(DG_FIX_WAIT_MS + 2000);
+      label.textContent = best.status === "none" ? "📡 Getting a good GPS fix…" : `📡 Getting a good GPS fix… now ±${Math.round(best.pos.accM * 3.28084)} ft`;
+    };
+    const finish = () => {
+      if (w.done) return;
+      w.done = true;
+      clearTimeout(w.timer);
+      _dgFixWaiters.delete(w);
+      try { el.remove(); } catch (_) {}
+      const fin = pickIn(DG_FIX_WAIT_MS + 2000);
+      const pos = _dgPosFromPick(fin);
+      if (pos) _dgLastPos = { ..._dgLastPos, ...pos };
+      cb(pos);
+    };
+    w.check = () => { if (pickIn(DG_FIX_FRESH_MS).status === "good") finish(); else paint(); };
+    _dgFixWaiters.add(w);
+    w.timer = setTimeout(finish, DG_FIX_WAIT_MS);
+    useBtn.onclick = finish;
+    paint();
+    requestDgGpsFix(null, false);   // a fresh read now, in case the watch is asleep
+  }
   function _updateDgGpsCardDom() {
     const rd = getDgLiveRound();
     if (_dgLiveMapCtrl && _dgViewMode === "gps" && document.getElementById("dgl-gps-map-host")) {
-      try { _dgLiveMapCtrl.update({ userPos: _dgLastPos ? { lat: _dgLastPos.lat, lng: _dgLastPos.lng, accFt: _dgLastPos.accFt } : null }); } catch {}
+      try { _dgLiveMapCtrl.update({ userPos: _dgLastPos ? { lat: _dgLastPos.lat, lng: _dgLastPos.lng, accFt: _dgLastPos.accFt, accM: _dgLastPos.accM } : null }); } catch {}
     }
     const box = document.getElementById("dg-gps-live-readout");
     if (!rd || !box) return;
@@ -16449,7 +16627,7 @@ ${todayOverviewBlocks()}
       ? `<div class="m-muted" style="font-size:11.5px">From ${refStart.lbl}: <strong>${_haversineFeet(refStart.lat, refStart.lng, _dgLastPos.lat, _dgLastPos.lng).feet} ft</strong></div>`
       : "";
     if (!pin) {
-      box.innerHTML = `<div class="m-muted" style="font-size:12px">GPS ready (±${_dgLastPos.accFt} ft) • Pin <strong>${esc(pe.active)}</strong> not mapped yet — walk to basket &amp; tap <strong>🎯 Mark Pin ${esc(pe.active)}</strong>.</div>${throwLine}`;
+      box.innerHTML = `<div class="m-muted" style="font-size:12px">GPS ready (<span style="color:${_dgLastPos.accFt > 49 ? "#fbbf24" : "#4ade80"}">±${_dgLastPos.accFt} ft</span>) • Pin <strong>${esc(pe.active)}</strong> not mapped yet — walk to basket &amp; tap <strong>🎯 Mark Pin ${esc(pe.active)}</strong>.</div>${throwLine}`;
       return;
     }
     const d = _haversineFeet(_dgLastPos.lat, _dgLastPos.lng, pin.lat, pin.lng);
@@ -16458,7 +16636,7 @@ ${todayOverviewBlocks()}
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
         <div>
           <div class="dg-gps-dist">${d.feet} <span style="font-size:14px;font-weight:600;color:var(--text-sec)">ft (${Math.round(d.meters)} m) to Pin ${esc(pe.active)}</span></div>
-          <div class="m-muted" style="font-size:11px">Bearing ${brg}° • Accuracy ±${_dgLastPos.accFt} ft</div>
+          <div class="m-muted" style="font-size:11px">Bearing ${brg}° • Accuracy <span style="color:${_dgLastPos.accFt > 49 ? "#fbbf24" : "#4ade80"}">±${_dgLastPos.accFt} ft</span>${_dgLastPos.ts && Date.now() - _dgLastPos.ts > 15000 ? ` • ${Math.round((Date.now() - _dgLastPos.ts) / 1000)}s old` : ""}</div>
           ${throwLine}
         </div>
         <div class="dg-gps-arrow" style="transform:rotate(${brg}deg)" title="Compass bearing to basket">↑</div>
@@ -16587,6 +16765,10 @@ ${todayOverviewBlocks()}
   }
 
   function openDgStartLiveSheet() {
+    mobileNormalizeSelf().catch(() => 0).then(() => openDgStartLiveSheetImpl());
+  }
+
+  function openDgStartLiveSheetImpl() {
     const courses = getKnownCourses();
     const knownPpl = getKnownPlayers("disc_golf");
     const allBagDiscs = tbl("disc_golf_discs").filter((d) => !d.is_gear);
@@ -16604,7 +16786,9 @@ ${todayOverviewBlocks()}
     const CommP = window.LifeLedgerCommunity;
     const friendList = () => (CommP && CommP.listSocialFriends ? CommP.listSocialFriends() : []);
     const isFriendNm = (nm) => Boolean(CommP && CommP.socialFriendFor && CommP.socialFriendFor(nm));
-    const localKnown = () => knownPpl.filter((p) => p.name && p.name.toLowerCase() !== "you" && !isFriendNm(p.name));
+    const selfSetL = mobileSelfSet();
+    const isSelfL = (nm) => (CommP && CommP.isSelfName ? CommP.isSelfName(nm, selfSetL) : String(nm || "").trim().toLowerCase() === "you");
+    const localKnown = () => knownPpl.filter((p) => p.name && !isSelfL(p.name) && !isFriendNm(p.name));
     const pplPool = () => Array.from(new Set(["You", ...localKnown().map((p) => p.name), ...friendList().map((f) => f.name)]));
     let socOpen = false;
     let socPick = null; // null = not loaded yet, else {members, error}
@@ -16826,7 +17010,7 @@ ${todayOverviewBlocks()}
         const inp = document.getElementById("dgl-guest-inp");
         const nm = (inp && inp.value || "").trim();
         if (!nm) return;
-        addPlayerName(nm);
+        addPlayerName(isSelfL(nm) ? "You" : nm);   // typing my own name never adds a second me
         renderSetup();
       };
       document.querySelectorAll("[data-dgl-friend]").forEach((b) => {
@@ -17521,7 +17705,10 @@ ${todayOverviewBlocks()}
         fitPad: 36,
         fitSingle: 19,
         defaultShowShots: true,
-        userPos: _dgLastPos ? { lat: _dgLastPos.lat, lng: _dgLastPos.lng, accFt: _dgLastPos.accFt } : null,
+        userPos: _dgLastPos ? { lat: _dgLastPos.lat, lng: _dgLastPos.lng, accFt: _dgLastPos.accFt, accM: _dgLastPos.accM } : null,
+        editable: true,
+        canMove: (h) => (h.kind === "shot" ? true : _dgCanEditPar(rd)),   // in a shared round only the room leader moves a tee / pin
+        onMove: (h, pos) => _dgApplyMapMove(rd, h, pos),
         height: Math.min(440, Math.max(300, Math.round(window.innerHeight * 0.48))),
         onHoleChange: (hn) => {
           if (hn > 0 && hn - 1 !== rd.hole_idx && hn <= rd.holes_count) {
@@ -17925,7 +18112,7 @@ ${todayOverviewBlocks()}
       if (keepActive && keepActive !== letter) pe.active = keepActive;
       saveDgLiveRound(rd);   // the mark belongs to THIS round; the finish prompt decides whether it also goes on the course
       if (rd.collab_room_id) scheduleDgCollabScorePush(rd);
-      toast(`H${hIdx + 1} Pin ${pe.active} placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""} ✓${_dgPinsHint(rd)}`);
+      toast(`H${hIdx + 1} Pin ${pe.active} placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""} ✓${_dgPinsHint(rd)}${pos.low ? ` ⚠ Weak GPS (±${pos.accFt} ft): tap the pin on the map to move it.` : ""}`, Boolean(pos.low));
       render();
     };
     const doSavePin = (pos, targetIdx) => {
@@ -18005,12 +18192,9 @@ ${todayOverviewBlocks()}
     const spBtn = document.getElementById("dgl-save-pin");
     if (spBtn) spBtn.onclick = () => {
       const targetIdx = rd.hole_idx;
-      if (_dgLastPos) doSavePin(_dgLastPos, targetIdx);
-      else {
-        spBtn.disabled = true;
-        requestDgGpsFix((p) => { spBtn.disabled = false; doSavePin(p, targetIdx); }, true);
-        setTimeout(() => { try { spBtn.disabled = false; } catch {} }, 25000);
-      }
+      spBtn.disabled = true;
+      getDgMarkFix((p) => { spBtn.disabled = false; if (!p) { toast("No GPS fix yet. Step outdoors and try again, or place it on the map.", true); return; } doSavePin(p, targetIdx); }, { force: true });
+      setTimeout(() => { try { spBtn.disabled = false; } catch {} }, 25000);
     };
     const doSaveTee = (pos, targetIdx) => {
       const hIdx = Math.max(0, Math.min(rd.holes_count - 1, Number(targetIdx ?? rd.hole_idx)));
@@ -18034,38 +18218,29 @@ ${todayOverviewBlocks()}
       const autoD = _dgAutoHoleDist(pe, hIdx);
       saveDgLiveRound(rd);   // round-only until the finish prompt
       if (rd.collab_room_id) scheduleDgCollabScorePush(rd);
-      toast(`H${hIdx + 1} ${actT.isExtra ? `${actT.name} ` : ""}Tee placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""} ✓${_dgPinsHint(rd)}`);
+      toast(`H${hIdx + 1} ${actT.isExtra ? `${actT.name} ` : ""}Tee placed${autoD ? ` (${autoD}${rd.distance_unit || "ft"})` : ""} ✓${_dgPinsHint(rd)}${pos.low ? ` ⚠ Weak GPS (±${pos.accFt} ft): tap the tee on the map to move it.` : ""}`, Boolean(pos.low));
       render();
     };
     const stBtn = document.getElementById("dgl-save-tee");
     if (stBtn) stBtn.onclick = () => {
       const targetIdx = rd.hole_idx;
-      if (_dgLastPos) doSaveTee(_dgLastPos, targetIdx);
-      else {
-        stBtn.disabled = true;
-        requestDgGpsFix((p) => { stBtn.disabled = false; doSaveTee(p, targetIdx); }, true);
-        setTimeout(() => { try { stBtn.disabled = false; } catch {} }, 25000);
-      }
+      stBtn.disabled = true;
+      getDgMarkFix((p) => { stBtn.disabled = false; if (!p) { toast("No GPS fix yet. Step outdoors and try again, or place it on the map.", true); return; } doSaveTee(p, targetIdx); }, { force: true });
+      setTimeout(() => { try { stBtn.disabled = false; } catch {} }, 25000);
     };
     const gTeeBtn = document.getElementById("dgl-gps-mark-tee");
     if (gTeeBtn) gTeeBtn.onclick = () => {
       const targetIdx = rd.hole_idx;
-      if (_dgLastPos) doSaveTee(_dgLastPos, targetIdx);
-      else {
-        gTeeBtn.disabled = true;
-        requestDgGpsFix((p) => { gTeeBtn.disabled = false; doSaveTee(p, targetIdx); }, true);
-        setTimeout(() => { try { gTeeBtn.disabled = false; } catch {} }, 25000);
-      }
+      gTeeBtn.disabled = true;
+      getDgMarkFix((p) => { gTeeBtn.disabled = false; if (!p) { toast("No GPS fix yet. Step outdoors and try again, or place it on the map.", true); return; } doSaveTee(p, targetIdx); }, { force: true });
+      setTimeout(() => { try { gTeeBtn.disabled = false; } catch {} }, 25000);
     };
     const gPinBtn = document.getElementById("dgl-gps-mark-pin");
     if (gPinBtn) gPinBtn.onclick = () => {
       const targetIdx = rd.hole_idx;
-      if (_dgLastPos) doSavePin(_dgLastPos, targetIdx);
-      else {
-        gPinBtn.disabled = true;
-        requestDgGpsFix((p) => { gPinBtn.disabled = false; doSavePin(p, targetIdx); }, true);
-        setTimeout(() => { try { gPinBtn.disabled = false; } catch {} }, 25000);
-      }
+      gPinBtn.disabled = true;
+      getDgMarkFix((p) => { gPinBtn.disabled = false; if (!p) { toast("No GPS fix yet. Step outdoors and try again, or place it on the map.", true); return; } doSavePin(p, targetIdx); }, { force: true });
+      setTimeout(() => { try { gPinBtn.disabled = false; } catch {} }, 25000);
     };
     const gCenterBtn = document.getElementById("dgl-gps-center-me");
     if (gCenterBtn) gCenterBtn.onclick = () => {
@@ -18078,7 +18253,7 @@ ${todayOverviewBlocks()}
     const gRefBtn = document.getElementById("dgl-gps-refresh");
     if (gRefBtn) gRefBtn.onclick = () => {
       requestDgGpsFix((p) => {
-        if (_dgLiveMapCtrl) _dgLiveMapCtrl.update({ userPos: { lat: p.lat, lng: p.lng, accFt: p.accFt } });
+        if (_dgLiveMapCtrl) _dgLiveMapCtrl.update({ userPos: { lat: p.lat, lng: p.lng, accFt: p.accFt, accM: p.accM } });
         _updateDgGpsCardDom();
       }, true);
     };
@@ -18217,15 +18392,16 @@ ${todayOverviewBlocks()}
       const measureFromTee = Boolean(opts.from_tee || (opts.is_practice && (_dgSelectedLie === "Tee Shot" || opts.lie === "Tee Shot" || prior.filter((s) => !s.is_mulligan).length === 0)));
       const refLat = measureFromTee ? actTeeShot.lat : (prevGps ? prevGps.lat : actTeeShot.lat);
       const refLng = measureFromTee ? actTeeShot.lng : (prevGps ? prevGps.lng : actTeeShot.lng);
-      const farInfo = _dgLastPos ? _dgFarFromHole(rd, rd.hole_idx, _dgLastPos) : { far: false };
+      const pos = Object.prototype.hasOwnProperty.call(opts, "pos") ? opts.pos : _dgLastPos;   // opts.pos = the fresh fix from getDgMarkFix (null = none)
+      const farInfo = pos ? _dgFarFromHole(rd, rd.hole_idx, pos) : { far: false };
       const isFar = Boolean(farInfo.far); // GPS says you're nowhere near this hole: keep the score, skip distance + position
-      const distFt = (!isFar && _dgLastPos && refLat != null && refLng != null)
-        ? _haversineFeet(refLat, refLng, _dgLastPos.lat, _dgLastPos.lng).feet
+      const distFt = (!isFar && pos && refLat != null && refLng != null)
+        ? _haversineFeet(refLat, refLng, pos.lat, pos.lng).feet
         : 0;
       const countedPrior = prior.filter((s) => !s.is_mulligan).length;
       const discNm = (document.getElementById("dgl-disc-sel") && document.getElementById("dgl-disc-sel").value) || (rd.hole_discs && rd.hole_discs[String(hNum)]) || "";
       if (discNm) _dgPushRecentDisc(rd, discNm);
-      const isMissingTee = !isFar && countedPrior === 0 && !opts.is_mulligan && _dgLastPos && (pe.tee_lat == null || pe.tee_lng == null);
+      const isMissingTee = !isFar && countedPrior === 0 && !opts.is_mulligan && pos && (pe.tee_lat == null || pe.tee_lng == null);
       rd.shot_log.push({
         hole: hNum,
         stroke: opts.is_mulligan ? countedPrior : countedPrior + 1,
@@ -18237,8 +18413,10 @@ ${todayOverviewBlocks()}
         is_practice: Boolean(opts.is_practice),
         practice_status: opts.is_practice ? (opts.is_mulligan ? "picked_up" : "played") : undefined,
         penalty: Number(opts.penalty || 0),
-        lat: (_dgLastPos && !isFar) ? _dgLastPos.lat : null,
-        lng: (_dgLastPos && !isFar) ? _dgLastPos.lng : null,
+        lat: (pos && !isFar) ? pos.lat : null,
+        lng: (pos && !isFar) ? pos.lng : null,
+        gps_acc_ft: (pos && !isFar && pos.accFt) ? pos.accFt : undefined,
+        gps_low: (pos && !isFar && pos.low) ? true : undefined,
         dist_ft: distFt,
         far_from_hole: isFar ? true : undefined,
         missing_tee_gps: isMissingTee ? true : undefined,
@@ -18250,17 +18428,19 @@ ${todayOverviewBlocks()}
         me.scores[rd.hole_idx] = Math.max(1, totalForHole);
       }
       vib(); saveDgLiveRound(rd);
-      toast(isFar ? `Shot #${countedPrior + 1} logged. You're ${_dgFmtFar(rd, farInfo.feet)} from this hole, so no distance was saved.` : (opts.toastMsg || `Shot #${countedPrior + 1} logged${distFt ? ` (${distFt} ft)` : ""}!`));
+      const weakTxt = (pos && !isFar && pos.low) ? ` ⚠ Weak GPS (±${pos.accFt} ft): tap the throw on the map to adjust.` : "";
+      toast(isFar ? `Shot #${countedPrior + 1} logged. You're ${_dgFmtFar(rd, farInfo.feet)} from this hole, so no distance was saved.` : ((opts.toastMsg || `Shot #${countedPrior + 1} logged${distFt ? ` (${distFt} ft)` : ""}!`) + weakTxt), Boolean(weakTxt));
       if (typeof opts.afterLog === "function") opts.afterLog();
       render();
       return true;
     };
+    const recordShotFix = (o = {}) => getDgMarkFix((pos) => { recordShot({ ...o, pos }); });
     const logShotBtn = document.getElementById("dgl-log-shot");
     if (logShotBtn) logShotBtn.onclick = () => {
       if (isDgOptOn("dg_opt_practice_multi") && rd.practice_multi) {
-        recordShot({ lie: _dgSelectedLie || "Tee Shot", tag: "Practice", is_practice: true, is_mulligan: true, from_tee: (_dgSelectedLie || "Tee Shot") === "Tee Shot", toastMsg: "🎯 Practice disc logged (0 strokes — tap Play or Pick Up)" });
+        recordShotFix({ lie: _dgSelectedLie || "Tee Shot", tag: "Practice", is_practice: true, is_mulligan: true, from_tee: (_dgSelectedLie || "Tee Shot") === "Tee Shot", toastMsg: "🎯 Practice disc logged (0 strokes — tap Play or Pick Up)" });
       } else {
-        recordShot({});
+        recordShotFix({});
       }
     };
     const pracTogBtn = document.getElementById("dgl-prac-toggle");
@@ -18271,7 +18451,7 @@ ${todayOverviewBlocks()}
       render();
     };
     const pracShotBtn = document.getElementById("dgl-shot-prac");
-    if (pracShotBtn) pracShotBtn.onclick = () => recordShot({ lie: _dgSelectedLie || "Tee Shot", tag: "Practice", is_practice: true, is_mulligan: true, from_tee: (_dgSelectedLie || "Tee Shot") === "Tee Shot", toastMsg: "🎯 Practice throw logged (0 strokes — tap Play or Pick Up)" });
+    if (pracShotBtn) pracShotBtn.onclick = () => recordShotFix({ lie: _dgSelectedLie || "Tee Shot", tag: "Practice", is_practice: true, is_mulligan: true, from_tee: (_dgSelectedLie || "Tee Shot") === "Tee Shot", toastMsg: "🎯 Practice throw logged (0 strokes — tap Play or Pick Up)" });
     document.querySelectorAll("[data-dgl-prac-act]").forEach((b) => {
       b.onclick = () => {
         const hNum = rd.hole_idx + 1;
@@ -18319,12 +18499,13 @@ ${todayOverviewBlocks()}
       return { played, total, rel: total - parThru };
     };
     const holeOutBtn = document.getElementById("dgl-hole-out");
-    if (holeOutBtn) holeOutBtn.onclick = () => {
-      const hIdx = rd.hole_idx, pos = _dgLastPos;
+    if (holeOutBtn) holeOutBtn.onclick = () => getDgMarkFix((pos) => {
+      const hIdx = rd.hole_idx;
       const last = hIdx >= rd.holes_count - 1;
       // The stroke always counts first, then the hole is closed and the round moves on to the next hole (or the round summary).
       const ok = recordShot({
         lie: DG_BASKET_LIE,
+        pos,
         toastMsg: last ? `⛳ Holed out Hole ${hIdx + 1}! That's the round.` : `⛳ Holed out Hole ${hIdx + 1}. On to Hole ${hIdx + 2}`,
         afterLog: () => { if (!last) { rd.hole_idx = hIdx + 1; _dgThrowStart = null; saveDgLiveRound(rd); window.scrollTo(0, 0); } },
       });
@@ -18333,7 +18514,7 @@ ${todayOverviewBlocks()}
       try { a = _dgBasketAssess(rd, hIdx, pos); } catch (err) { console.warn("Basket pin check skipped:", err); }
       if (a) openBasketPinSheet(a, pos, hIdx, last ? openRoundCompleteSheet : null);
       else if (last) setTimeout(openRoundCompleteSheet, 250);
-    };
+    });
     // Undo for a holed hole: remove the basket shot (reopens the hole) or just the last throw.
     const deleteHoleShot = (hNumX, idxInHole) => {
       let seen = -1;
@@ -18379,7 +18560,7 @@ ${todayOverviewBlocks()}
       render();
     };
     const watBtn = document.getElementById("dgl-shot-water");
-    if (watBtn) watBtn.onclick = () => recordShot({ lie: "Water Hazard", tag: "Water +1", penalty: 1, toastMsg: "🌊 Water hazard (+1 penalty)" });
+    if (watBtn) watBtn.onclick = () => recordShotFix({ lie: "Water Hazard", tag: "Water +1", penalty: 1, toastMsg: "🌊 Water hazard (+1 penalty)" });
     const penBtn = document.getElementById("dgl-shot-pen");
     if (penBtn) penBtn.onclick = () => {
       if (_dgHoleHoled(rd, rd.hole_idx + 1)) { toast(`Hole ${rd.hole_idx + 1} is complete. Undo the basket shot first.`, true); return; }
@@ -18391,11 +18572,11 @@ ${todayOverviewBlocks()}
       vib(); saveDgLiveRound(rd); toast("➕ Added +1 penalty stroke"); render();
     };
     const treeBtn = document.getElementById("dgl-shot-tree");
-    if (treeBtn) treeBtn.onclick = () => recordShot({ lie: "Stuck in Tree", tag: "Tree — Free Reshoot", is_mulligan: true, is_tree_reshoot: true, penalty: 0, toastMsg: "🌳 Stuck in tree — 0 strokes, free reshoot!" });
+    if (treeBtn) treeBtn.onclick = () => recordShotFix({ lie: "Stuck in Tree", tag: "Tree — Free Reshoot", is_mulligan: true, is_tree_reshoot: true, penalty: 0, toastMsg: "🌳 Stuck in tree — 0 strokes, free reshoot!" });
     const mullBtn = document.getElementById("dgl-shot-mull");
-    if (mullBtn) mullBtn.onclick = () => recordShot({ lie: "Mulligan", tag: "Mulligan", is_mulligan: true, toastMsg: "🔁 Mulligan logged (no penalty)" });
+    if (mullBtn) mullBtn.onclick = () => recordShotFix({ lie: "Mulligan", tag: "Mulligan", is_mulligan: true, toastMsg: "🔁 Mulligan logged (no penalty)" });
     const provBtn = document.getElementById("dgl-shot-prov");
-    if (provBtn) provBtn.onclick = () => recordShot({ lie: "Provisional", tag: "Provisional", is_mulligan: true, toastMsg: "❓ Provisional throw logged" });
+    if (provBtn) provBtn.onclick = () => recordShotFix({ lie: "Provisional", tag: "Provisional", is_mulligan: true, toastMsg: "❓ Provisional throw logged" });
     document.querySelectorAll("[data-dgl-delshot]").forEach((b) => {
       b.onclick = () => { deleteHoleShot(rd.hole_idx + 1, Number(b.dataset.dglDelshot)); render(); };
     });
@@ -18452,9 +18633,8 @@ ${todayOverviewBlocks()}
     const mtThrow = document.getElementById("dgl-mark-throw");
     if (mtThrow) mtThrow.onclick = () => {
       if (_dgThrowStart) { _dgThrowStart = null; toast("Measure marker cleared."); render(); return; }
-      const setStart = (pos) => { _dgThrowStart = { ...pos }; toast("Start marked — walk to your disc! 📏"); render(); };
-      if (_dgLastPos) setStart(_dgLastPos);
-      else requestDgGpsFix(setStart, true);
+      const setStart = (pos) => { if (!pos) { toast("No GPS fix yet. Step outdoors and try again.", true); return; } _dgThrowStart = { ...pos }; toast(pos.low ? `Start marked (weak GPS ±${pos.accFt} ft). Walk to your disc! 📏` : "Start marked — walk to your disc! 📏"); render(); };
+      getDgMarkFix(setStart, { force: true });
     };
     const impPin = document.getElementById("dgl-imp-pins");
     if (impPin) impPin.onclick = () => openDgImportPinsSheet(rd.course_name, rd.layout, () => render());
@@ -33633,7 +33813,7 @@ ${todayOverviewBlocks()}
     } catch {}
   }
 
-  // ---- v11.9.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.9.3: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

@@ -211,6 +211,141 @@
     return cands[0].idx;
   }
 
+  // ── Disc golf "who is me" (strict). One definition for both apps: the account owner is ONE player ("You"), never also
+  // their username / display name / an imported spelling. No fuzzy or first-name matching, so a friend who shares a first name
+  // is never swallowed (a typed name is still never auto-linked to an account; see CLAUDE.md). ──
+  const _CALI_RE = /\(\s*cali(?:fornia)?\s*\)/i;
+
+  function _parseTeamMembers(sc) {
+    if (Array.isArray(sc && sc.team_members)) return sc.team_members.map((x) => String(x || "").trim()).filter(Boolean);
+    try {
+      const v = JSON.parse((sc && sc.team_members_json) || "[]");
+      return Array.isArray(v) ? v.map((x) => String(x || "").trim()).filter(Boolean) : [];
+    } catch (_) { return []; }
+  }
+
+  function _isTeamRow(sc) {
+    return Number((sc && sc.is_team) || 0) === 1 || splitTeamNames(sc && sc.player_name).length >= 2 || _parseTeamMembers(sc).length >= 2;
+  }
+
+  /** Canonical-name Set of every spelling that means me: you/me/myself, my username + display name (me.names, which already
+   *  holds saved "Me" people), saved people marked Me, names linked to my own account, and a history name that is flagged
+   *  "me" on at least 2 solo rows and on most of its solo rows. */
+  function selfNameSet(me, scores, savedPeople) {
+    const keys = new Set(["you", "me", "myself"]);
+    const add = (n) => { const k = canonicalName(n); if (k) keys.add(k); };
+    if (me && Array.isArray(me.names)) me.names.forEach(add);
+    (Array.isArray(savedPeople) ? savedPeople : []).forEach((p) => { if (p && p.is_active !== 0 && Number(p.is_me || 0) === 1) add(p.name); });
+    const stat = new Map();
+    (Array.isArray(scores) ? scores : []).forEach((sc) => {
+      if (!sc || _isTeamRow(sc)) return;
+      const k = canonicalName(sc.player_name);
+      if (!k) return;
+      const s = stat.get(k) || { n: 0, me: 0, raw: String(sc.player_name || "") };
+      s.n += 1;
+      if (Number(sc.is_me || 0) === 1) s.me += 1;
+      stat.set(k, s);
+    });
+    stat.forEach((s, k) => {
+      if (s.me >= 2 && s.me * 2 > s.n) { keys.add(k); return; }
+      if (me && me.userId) {
+        const lk = getLinkedMember(s.raw, { fuzzy: false });
+        if (lk && Number(lk.user_id) === me.userId) keys.add(k);
+      }
+    });
+    return keys;
+  }
+
+  function isSelfName(name, selfSet) {
+    const k = canonicalName(name);
+    return Boolean(k && selfSet && selfSet.has(k));
+  }
+
+  /** The picker/card name for me, keeping a "(Cali)" marker when the source name had one. */
+  function _youFor(part) {
+    return _CALI_RE.test(String(part || "")) ? "You (Cali)" : "You";
+  }
+
+  /** list = [{ name, is_me?, ... }]. Every self entry collapses into ONE { ...first self entry, name: "You", is_me: 1 } at the
+   *  first self entry's position. No self entry = list returned unchanged (nothing is added). */
+  function foldSelfPlayers(list, selfSet) {
+    const out = [];
+    let kept = false;
+    (Array.isArray(list) ? list : []).forEach((p) => {
+      if (p && isSelfName(p.name, selfSet)) {
+        if (kept) return;
+        kept = true;
+        out.push({ ...p, name: "You", is_me: 1 });
+        return;
+      }
+      out.push(p);
+    });
+    return out;
+  }
+
+  /** What to write so I am exactly one player in saved people and history. Pure: returns
+   *  { markMePeopleIds, scoreUpdates: [{ id, player_name, is_me: 1, team_members?, team_members_json? }], conflicts: [roundId] }.
+   *  Solo self rows become "You"; in team rows my name becomes "You" (name + members) and the row is flagged me. Never clears
+   *  is_me, never touches another player, skips (and reports) a round where two solo rows are me, and a second run returns nothing. */
+  function planSelfCleanup(data, selfSet) {
+    const scores = Array.isArray(data && data.scores) ? data.scores : [];
+    const people = Array.isArray(data && data.savedPeople) ? data.savedPeople : [];
+    const plan = { markMePeopleIds: [], scoreUpdates: [], conflicts: [] };
+    people.forEach((p) => {
+      if (!p || p.is_active === 0 || Number(p.is_me || 0) === 1 || p.id == null) return;
+      const k = canonicalName(p.name);
+      if (k && k !== "you" && k !== "me" && k !== "myself" && selfSet.has(k)) plan.markMePeopleIds.push(p.id);
+    });
+    const soloSelfByRound = new Map();
+    scores.forEach((sc) => {
+      if (!sc || _isTeamRow(sc) || !isSelfName(sc.player_name, selfSet)) return;
+      const rid = String(sc.round_id);
+      soloSelfByRound.set(rid, (soloSelfByRound.get(rid) || 0) + 1);
+    });
+    const conflictRounds = new Set();
+    soloSelfByRound.forEach((n, rid) => { if (n > 1) conflictRounds.add(rid); });
+    scores.forEach((sc) => {
+      if (!sc || sc.id == null) return;
+      const raw = String(sc.player_name || "").trim();
+      if (!raw) return;
+      if (!_isTeamRow(sc)) {
+        if (!isSelfName(raw, selfSet)) return;
+        if (conflictRounds.has(String(sc.round_id))) return;
+        const target = _youFor(raw);
+        if (raw === target && Number(sc.is_me || 0) === 1) return;
+        plan.scoreUpdates.push({ id: sc.id, player_name: target, is_me: 1 });
+        return;
+      }
+      const parts = raw.split(/\s*\+\s*|\s+&\s+|\s+\/\s+/).map((x) => x.trim()).filter(Boolean);
+      const members = _parseTeamMembers(sc);
+      const partHit = parts.some((x) => isSelfName(x, selfSet));
+      const memHit = members.some((x) => isSelfName(x, selfSet));
+      if (!partHit && !memHit) return;
+      const seen = new Set();
+      const mapList = (arr) => {
+        const res = [];
+        arr.forEach((x) => {
+          const nm = isSelfName(x, selfSet) ? _youFor(x) : x;
+          const ck = canonicalName(nm);
+          if (ck && !seen.has(ck)) { seen.add(ck); res.push(nm); }
+        });
+        return res;
+      };
+      const newParts = mapList(parts);
+      seen.clear();
+      const newMembers = mapList(members);
+      const newName = parts.length >= 2 ? newParts.join(" + ") : raw;
+      const nameChanged = newName !== raw;
+      const memChanged = JSON.stringify(newMembers) !== JSON.stringify(members);
+      if (!nameChanged && !memChanged && Number(sc.is_me || 0) === 1) return;
+      const upd = { id: sc.id, player_name: newName, is_me: 1 };
+      if (memChanged || members.length) { upd.team_members = newMembers; upd.team_members_json = JSON.stringify(newMembers); }
+      plan.scoreUpdates.push(upd);
+    });
+    conflictRounds.forEach((rid) => plan.conflicts.push(rid));
+    return plan;
+  }
+
   function _round1(n) {
     const v = Number(n);
     return Number.isFinite(v) ? Math.round(v * 10) / 10 : 0;
@@ -2320,6 +2455,10 @@
     nameTier,
     meContext,
     isMe,
+    selfNameSet,
+    isSelfName,
+    foldSelfPlayers,
+    planSelfCleanup,
     feedCompanions,
     findMyScoreIndex,
     getLinkedMember,
