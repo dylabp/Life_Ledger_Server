@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.9.0";
+  const PWA_VERSION = "13.9.1";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -504,7 +504,7 @@
   const MV_LEGACY_PREFS = { // legacy pref -> [app, sub, dflt-on]
     wellness_sleep_enabled: ["health", "sleep", true], wellness_steps_enabled: ["health", "activity", true], wellness_weight_enabled: ["health", "body", true],
     wellness_hydration_enabled: ["health", "hydration", true], wellness_mood_enabled: ["health", "mood", true], wellness_supplements_enabled: ["health", "supplements", false],
-    feature_cycle_tracker_enabled: ["health", "cycle", false], feature_diet_tracker_enabled: ["health", "diet", false], feature_trends_enabled: ["metrics", "trends", false],
+    feature_cycle_tracker_enabled: ["health", "cycle", false], feature_diet_tracker_enabled: ["health", "diet", false], feature_contact_lens_enabled: ["health", "contacts", false], feature_trends_enabled: ["metrics", "trends", false],
   };
   function mvSynced() {
     const o = {};
@@ -1332,6 +1332,8 @@
     if (signed && n > 0) return `+${sym}${s}`;
     return `${sym}${s}`;
   }
+  /** Bills / Pay in 4 screens leave a $0 amount blank (the stored number is untouched). */
+  function moneyOrBlank(v, signed = false) { return Math.abs(Number(v || 0)) < 0.005 ? "" : money(v, signed); }
 
   // Which device should remind me: "all" (default), "phone" or "desktop". Each device reads its own copy of this choice.
   function remindHere() {
@@ -1575,6 +1577,14 @@
   });
   document.addEventListener("change", (e) => {
     const t = e.target;
+    if (t && t.matches && window.LL_LENS && (t.matches("[data-lens-start]") || t.matches("[data-lens-cycle]"))) {
+      const L = window.LL_LENS, cur = lensState();
+      if (t.matches("[data-lens-start]")) { if (L.isIso(t.value)) saveLens(L.setStart(cur, t.value), "Start date saved"); return; }
+      let n = t.value;
+      if (n === "custom") { n = prompt("Replace every how many days? (1-365)", String(cur.cycle)); if (n == null) { render(); return; } }
+      saveLens(L.setCycle(cur, n), "Schedule saved");
+      return;
+    }
     if (t && t.id === "m-cal-month-jump" && /^\d{4}-\d{2}$/.test(t.value || "")) {
       state.calMonth = t.value;
       render();
@@ -12752,6 +12762,46 @@
     await commitLocalEdit(`Sample data removed (${cnt}) — fresh start ✓`);
   }
 
+  // ---- Contact lens day counter (state in the synced setting contact_lens_json, logic in static/contact_lens.js) ----
+  function lensToday() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+  function lensOn() { return !!window.LL_LENS && mvSubOn("health", "contacts"); }
+  function lensState() { return window.LL_LENS.read(mvSynced()); }
+  async function saveLens(next, msg) {
+    const t = ensureTable("settings");
+    const v = window.LL_LENS.serialize(next);
+    const hit = t.find((r) => r.key === "contact_lens_json");
+    if (hit) hit.value = v; else t.push({ key: "contact_lens_json", value: v });
+    mvBump();
+    await commitLocalEdit(msg);
+  }
+  function lensCardHtml() {
+    if (!lensOn()) return "";
+    const L = window.LL_LENS, today = lensToday(), cur = lensState(), sv = L.status(cur, today);
+    const pill = !sv.set || sv.level === "ok" ? "" : `<span class="m-pill ${sv.level === "ok" ? "green" : sv.level === "soon" ? "amber" : "red"}">${esc(L.label(sv))}</span>`;
+    const presets = L.PRESETS.some(([n]) => n === sv.cycle) ? L.PRESETS : L.PRESETS.concat([[sv.cycle, `${sv.cycle} days`]]);
+    const color = sv.level === "overdue" || sv.level === "due" ? "var(--red)" : sv.level === "soon" ? "var(--amber)" : "var(--green)";
+    return `<div class="m-card" id="m-lens-card" style="padding:12px;gap:8px">
+      <div class="m-card-title"><span>👁 Contact lenses</span>${pill}</div>
+      ${sv.set ? `<div style="display:flex;align-items:baseline;gap:8px"><span class="m-num" style="font-size:28px;font-weight:800">Day ${sv.day}</span><span class="m-muted" style="font-size:12.5px">of ${sv.cycle}${sv.level === "ok" || sv.level === "soon" ? ` • ${sv.daysLeft} day${sv.daysLeft === 1 ? "" : "s"} left` : ""}</span></div>
+        <div class="m-progress"><span style="width:${sv.pct}%;background:${color}"></span></div>`
+        : `<div class="m-muted" style="font-size:12.5px">Track how long you've worn your current pair. Tap Start a pair when you open one.</div>`}
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="m-btn primary sm" data-lens-new style="min-height:44px">${sv.set ? "New pair" : "Start a pair"}</button>
+        ${L.canUndo(cur, today) ? `<button type="button" class="m-btn sm" data-lens-undo style="min-height:44px">↩ Undo</button>` : ""}
+      </div>
+      <div class="m-grid-2">
+        <div class="m-field"><label>Opened</label><input class="m-input" type="date" data-lens-start value="${esc(cur.start)}" max="${today}" /></div>
+        <div class="m-field"><label>Replace every</label><select class="m-input" data-lens-cycle>${presets.map(([n, l]) => `<option value="${n}" ${n === sv.cycle ? "selected" : ""}>${esc(l)}</option>`).join("")}<option value="custom">Custom…</option></select></div>
+      </div>
+    </div>`;
+  }
+  function lensBannerHtml() {
+    if (!lensOn()) return "";
+    const L = window.LL_LENS, sv = L.status(lensState(), lensToday());
+    if (!sv.set || (sv.level !== "due" && sv.level !== "overdue")) return "";
+    return `<div class="m-banner warn" data-m-tab="wellness" data-m-well-sub="overview" style="cursor:pointer">👁 <strong>Contact lenses:</strong> ${esc(L.label(sv))}. Tap to open.</div>`;
+  }
+
   function renderTodayTab() {
     if (!state.snapshot) {
       return `
@@ -12813,6 +12863,7 @@
       ${renderMobileQuotaBanner()}
       ${state.syncState === "conflict" ? `<div class="m-banner err" id="btn-open-conflict" style="cursor:pointer">⚠ <strong>Sync conflict detected.</strong> Tap to resolve.</div>` : ""}
       ${state.updateAvailable ? `<div class="m-banner ok" id="btn-apply-pwa-upd" style="cursor:pointer">✨ <strong>New app version ready.</strong> Tap to reload.</div>` : ""}
+      ${lensBannerHtml()}
       ${relinkBanks.length ? `<div class="m-banner warn" data-more-sub="bank_sync" style="cursor:pointer">🏦 <strong>Bank needs reconnect:</strong> ${esc(relinkBanks.map((b) => b.institution_name || "Bank").join(", "))}. Tap to edit &amp; relink.</div>` : ""}
 
       ${fCfg.focusBanner && focusUnfin.length ? `
@@ -12919,7 +12970,7 @@
       ${subsDue.length ? `
         <div class="m-card">
           <div class="m-card-title"><span>↻ Due Soon (7d)</span><span class="m-pill amber">${subsDue.length}</span></div>
-          ${subsDue.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">Due ${esc(s.next_due_date)}</div></div><strong class="m-num m-neg">${money(s.amount)}</strong></div>`).join("")}
+          ${subsDue.map((s) => `<div class="m-row"><div class="m-row-main"><div class="m-row-title">${esc(s.name)}</div><div class="m-row-sub">Due ${esc(s.next_due_date)}</div></div><strong class="m-num m-neg">${moneyOrBlank(s.amount)}</strong></div>`).join("")}
         </div>
       ` : ""}
 
@@ -13286,14 +13337,14 @@
     return `
       <div class="m-card m-card-hero">
         <div class="m-card-title"><span>Est. Monthly Bills &amp; Subs</span></div>
-        <div class="m-hero-val m-neg">${money(monthly)}</div>
+        <div class="m-hero-val m-neg">${moneyOrBlank(monthly)}</div>
         <div class="m-muted" style="font-size:12px">${active.length} active recurring items${soon ? ` • ${soon} due in 7d` : ""}</div>
       </div>
       ${isPresetAdv("finance") && getPresetCfg("finance").show_bill_forecasts !== false ? `
         <div class="m-hstrip">
-          <div class="m-hstat"><div class="m-hstat-lbl">Annualized</div><div class="m-hstat-val m-neg">${money(annual)}</div></div>
-          <div class="m-hstat"><div class="m-hstat-lbl">Avg / Item</div><div class="m-hstat-val">${money(avgBill)}</div></div>
-          <div class="m-hstat"><div class="m-hstat-lbl">Daily Cost</div><div class="m-hstat-val">${money(annual / 365)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Annualized</div><div class="m-hstat-val m-neg">${moneyOrBlank(annual)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Avg / Item</div><div class="m-hstat-val">${moneyOrBlank(avgBill)}</div></div>
+          <div class="m-hstat"><div class="m-hstat-lbl">Daily Cost</div><div class="m-hstat-val">${moneyOrBlank(annual / 365)}</div></div>
         </div>
       ` : ""}
       <div class="m-card">
@@ -13302,7 +13353,7 @@
           const d = computeMobileSubDisplay(s);
           const badge = d.isAvg ? `<span class="m-pill amber" style="font-size:9px;padding:1px 5px">Avg</span>` : d.isVar ? `<span class="m-pill neutral" style="font-size:9px;padding:1px 5px">Var Est.</span>` : "";
           const subLbl = d.isAvg ? ` • Avg of ${d.count} bill${d.count === 1 ? "" : "s"}` : (d.isVar ? " • Variable" : "");
-          return `<div class="m-row" data-m-pay-sub="${s.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(s.name)} ${badge}</div><div class="m-row-sub">Due ${esc(s.next_due_date || "—")} • ${esc(s.frequency || s.billing_cycle || "monthly")}${subLbl} • Tap to pay</div></div><strong class="m-num m-neg">${money(d.displayAmt)}</strong></div>`;
+          return `<div class="m-row" data-m-pay-sub="${s.id}" style="cursor:pointer"><div class="m-row-main"><div class="m-row-title">${esc(s.name)} ${badge}</div><div class="m-row-sub">Due ${esc(s.next_due_date || "—")} • ${esc(s.frequency || s.billing_cycle || "monthly")}${subLbl} • Tap to pay</div></div><strong class="m-num m-neg">${moneyOrBlank(d.displayAmt)}</strong></div>`;
         }).join("") : `<div class="m-muted" style="font-size:13px">No subscriptions yet — tap + Sub to add one.</div>`}
       </div>
     `;
@@ -14941,6 +14992,8 @@
         <div class="m-card-title"><span>♥ Health Summary</span><button type="button" class="m-pill green" style="border:none;cursor:pointer" id="btn-w-vitals">Update</button></div>
         <div class="m-muted" style="font-size:12px">Toggle metrics anytime in <strong>Settings → Apps &amp; Modules</strong>.</div>
       </div>
+
+      ${lensCardHtml()}
 
       ${hydOn ? `<div class="m-card" style="border-left:3px solid #06b6d4;padding:12px;gap:8px">
         <div style="display:flex;justify-content:space-between;align-items:center">
@@ -21679,7 +21732,15 @@
               R('id="btn-more-export"', "⬇", "Export Offline Backup", "Save a JSON copy to Files or iCloud Drive"),
               R('data-more-sub="repair"', "🩺", "Repair", "Fix and clean up data in one place"),
             ]),
-            G("5 · App &amp; System", [
+            G("5 · Apps &amp; Features", [
+              R('data-more-sub="apps"', "🧩", "Apps &amp; Modules", getDisabledTabs().size ? `${getDisabledTabs().size} tab(s) hidden` : "Turn apps and their tabs on or off"),
+              R('data-more-sub="presets"', "🧩", "Module Presets &amp; Detail Mode", `${esc(curPreset.label)} • Simple / Basic / Advanced / Analyst`),
+              R('data-more-sub="features"', "🧩", "Features &amp; Modules", `Detectors, loan payments, quick-pay &amp; Wrapped${enabledFeatCount ? ` • ${enabledFeatCount} on` : ""}`),
+              ...(isTabDisabled("dg_rounds") ? [] : [R('data-more-sub="disc_golf"', "🥏", "Disc Golf", "Live round view, rules, courses &amp; sending rounds to friends")]),
+              R('data-more-sub="integrations"', "🔌", "Integrations", "What shows on Calendar, Reminders &amp; My Day"),
+              R('data-more-sub="gig_work"', "🚗", "Gig Work &amp; Presets", "Spark, DoorDash, Instacart…"),
+            ]),
+            G("6 · App &amp; System", [
               R('data-more-sub="checkin_notif"', "🔔", "Notifications &amp; Check-In", `Focus Lv ${getFocusLevel()} • ${esc(getFocusLevelCfg().label)}`),
               R('id="btn-m-ios-widget"', "📱", "iPhone Home Screen Widget", "Custom fields for Scriptable (Running, DG, Money &amp; more)"),
               R('data-more-sub="plugins"', "🧰", "Plugins", "Private add-ons from your own server (off by default)"),
@@ -21691,14 +21752,6 @@
               R('data-more-sub="bug_reporter"', "🐛", "Bug Reporter", "Issue log &amp; optional telemetry"),
               R('data-more-sub="help"', "❓", "Help &amp; Guides", "CSVs, app passwords &amp; FAQ"),
               R('data-more-sub="about"', "ℹ", "About LifeLedger", "Architecture, security &amp; features"),
-            ]),
-            G("6 · Apps &amp; Features", [
-              R('data-more-sub="apps"', "🧩", "Apps &amp; Modules", getDisabledTabs().size ? `${getDisabledTabs().size} tab(s) hidden` : "Turn apps and their tabs on or off"),
-              R('data-more-sub="presets"', "🧩", "Module Presets &amp; Detail Mode", `${esc(curPreset.label)} • Simple / Basic / Advanced / Analyst`),
-              R('data-more-sub="features"', "🧩", "Features &amp; Modules", `Detectors, loan payments, quick-pay &amp; Wrapped${enabledFeatCount ? ` • ${enabledFeatCount} on` : ""}`),
-              ...(isTabDisabled("dg_rounds") ? [] : [R('data-more-sub="disc_golf"', "🥏", "Disc Golf", "Live round view, rules, courses &amp; sending rounds to friends")]),
-              R('data-more-sub="integrations"', "🔌", "Integrations", "What shows on Calendar, Reminders &amp; My Day"),
-              R('data-more-sub="gig_work"', "🚗", "Gig Work &amp; Presets", "Spark, DoorDash, Instacart…"),
             ]),
             `<details class="m-card m-details-card m-desk-group">
               <summary><span>🖥 Set up on your computer</span><span class="m-pill neutral">${M_DESKTOP_ONLY.length} pages</span></summary>
@@ -30013,6 +30066,15 @@
         const el = target.closest(sel);
         return (el && el !== document.documentElement && el !== document.body) ? el : null;
       };
+      const lensBtn = inRoot("[data-lens-new], [data-lens-undo]");
+      if (lensBtn && window.LL_LENS) {
+        const L = window.LL_LENS, cur = lensState(), today = lensToday();
+        if (lensBtn.hasAttribute("data-lens-new")) {
+          if (cur.start && cur.start !== today && !confirm("Start a new pair today? The current pair is saved in history, and you can undo it.")) return;
+          saveLens(L.newPair(cur, today), "New pair started");
+        } else saveLens(L.undo(cur), "Undone");
+        return;
+      }
       const focusLvlBtn = inRoot("button[data-focus-lvl]");
       if (focusLvlBtn) {
         setFocusLevel(focusLvlBtn.dataset.focusLvl);
@@ -33511,7 +33573,7 @@
     } catch {}
   }
 
-  // ---- v11.9.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.9.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

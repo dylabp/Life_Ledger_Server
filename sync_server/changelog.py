@@ -4,6 +4,18 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.9.1",
+        "date": "2026-12-31",
+        "channel": "release",
+        "title": "Release v11.9.1 — Blank $0 bills, Settings order, Contact lens counter + Mobile PWA v13.9.1",
+        "highlights": [
+            "Bundles Mobile PWA v13.9.1.",
+            "Bills, Pay in 4 and Life Hub leave a $0 amount blank instead of showing $0.00 (stored numbers unchanged)",
+            "Settings: App & System now sits at the bottom of the section list on desktop and phone",
+            "New Contact lens day counter in Health: Day X of your replacement cycle, due and overdue warnings, one-tap New pair with Undo, editable start date; off by default (Settings, Apps & Modules, Health)",
+        ],
+    },
+    {
         "version": "11.9.0",
         "date": "2026-12-31",
         "channel": "release",
