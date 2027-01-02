@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.10.0";
+  const PWA_VERSION = "13.10.1";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -6390,7 +6390,7 @@
           </div>
         ` : activeTab === "feed" ? `
           <div class="m-chip-bar" style="margin-bottom:6px">${[["all", "All"], ["following", "Following"], ["disc_golf", "Disc Golf"], ["running", "Runs"], ["workouts", "Workouts"], ["aces", "Aces"]].map(([k, l]) => `<button type="button" class="m-chip ${feedFilter === k ? "active" : ""}" data-mcomm-ff="${k}">${l}</button>`).join("")}</div>
-          <div style="display:flex;flex-direction:column;gap:8px;${scr(46)}">
+          <div class="ll-feed-list" style="${scr(46)}">
             ${feedItems.map((it, fi) => {
               const a = it.author || {}; const st = it.stats || {}; const isDG = it.kind === "disc_golf_round" || it.kind === "ace";
               if (isDG && window.LLRoundApp) {
@@ -6514,7 +6514,7 @@
       });
       document.querySelectorAll("[data-mcomm-open]").forEach((el) => {
         el.onclick = (ev) => {
-          if (ev.target.closest("[data-mcomm-kudos], [data-mcomm-cmt]")) return;
+          if (ev.target.closest("[data-mcomm-kudos], [data-mcomm-cmt], [data-rc-share], [data-rc-seg]")) return;
           const it = feedItems[Number(el.dataset.mcommOpen)];
           if (it) openSharedItemSheet(it, () => reopen(null, "feed"));
         };
@@ -34050,7 +34050,7 @@ ${todayOverviewBlocks()}
     } catch {}
   }
 
-  // ---- v11.10.0: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.10.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");

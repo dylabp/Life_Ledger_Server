@@ -1787,6 +1787,7 @@
     openCourseMap,
     latLngToWorld,
     worldToLatLng,
+    tileUrl,
     haversineMeters,
     metersPerPixel,
     gpsFix,
