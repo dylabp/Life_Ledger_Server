@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.10.4",
+        "date": "2027-01-02",
+        "channel": "release",
+        "title": "Release v11.10.4 — AI: autonomy scale, safety boundary, plain-English review cards + Mobile PWA v13.10.4",
+        "highlights": [
+            "Bundles Mobile PWA v13.10.4.",
+            "Added backend/ai_safety.py with hard safety boundaries enforced at both queue and commit time at every autonomy level (blocking passwords, vault, file cabinet, API keys/tokens, lockdown/sync credentials, backup/reset routes, and >3 deletes per batch, logging blocks to ai_action_log). Added risk tiers (low_write/medium_write/high_write) to all ACTION_SPECS entries, autonomy scale strict|auto_read|smart|full (default Smart Auto for everyone; legacy auto_all_non_sensitive maps to full) with per-domain overrides in Advanced/Analyst mode, strict-mode read approvals via POST /api/ai/tool_approval, 10-minute backup throttle for auto low_write inserts, log_id on commit_actions_batch, plain-English Review cards with Before->After diff tables and collapsed JSON, Done·Undo cards, and tighter chat layout for 1280x720.",
+        ],
+    },
+    {
         "version": "11.10.3",
         "date": "2027-01-02",
         "channel": "release",
