@@ -4,6 +4,19 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.10.2",
+        "date": "2027-01-02",
+        "channel": "release",
+        "title": "Release v11.10.2 — Remove redundant Extras tab in Settings (#150) + Mobile PWA v13.10.2",
+        "highlights": [
+            "Bundles Mobile PWA v13.10.2.",
+            "Removed standalone Extras (Wrapped & Forms) tab from Settings sidebar; kept general_modules and added extras aliases to General > Extras",
+            "Grouped General settings into Everyday Basics, Daily Check-In & Health Goals, and collapsible Goals/Thresholds/Advanced accordion with sticky Save bar",
+            "Added dynamic Settings search sub-tab auto-jump and accordion auto-expand; constrained Settings content width to 920px (full width on Developer/Storage)",
+            "Mobile parity: extras/general_modules redirect to Features & Modules, search keywords updated, and 44px touch targets on Settings rows/back/search",
+        ],
+    },
+    {
         "version": "11.10.1",
         "date": "2027-01-02",
         "channel": "release",

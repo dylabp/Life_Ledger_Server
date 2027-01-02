@@ -1,9 +1,9 @@
-# LifeLedger Sync Server (`v11.10.1`)
+# LifeLedger Sync Server (`v11.10.2`)
 
 > **Disclaimer:** An open-source personal project made for fun and for self-hosting for myself and friends. AI was used during development. Anyone can run their own private instance, and your data stays under your control. Licensed GPL-3.0.
 
-**Current Version:** `v11.10.1` *(bundles Mobile PWA `v13.10.1` at `/m/`)*  
-**Companion Desktop App:** [LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager) (`v13.10.1`)  
+**Current Version:** `v11.10.2` *(bundles Mobile PWA `v13.10.2` at `/m/`)*  
+**Companion Desktop App:** [LifeLedger (`github.com/dylabp/Finance_manager`)](https://github.com/dylabp/Finance_manager) (`v13.10.2`)  
 **Full history:** [CHANGELOG.md](CHANGELOG.md) (also served at `GET /sync/v1/changelog`)
 
 ---
@@ -100,7 +100,8 @@ Recommended free Cloudflare rules: turn **Bot Fight Mode** on, rate-limit `/sync
 
 Newest first. The grouped history is in [CHANGELOG.md](CHANGELOG.md).
 
-- **`v11.10.1` (Current)** — Constrained desktop feed width with Strava/UDisc-style split round cards; Lazy Esri satellite preview on GPS cards with styled topographic fallback; omitted completely when no GPS data; Added score distribution bar, stat chips, compact par-annotated scorecard strip, share button, and sleek footer Bundles Mobile PWA `v13.10.1`.
+- **`v11.10.2` (Current)** — Removed standalone Extras (Wrapped & Forms) tab from Settings sidebar; kept general_modules and added extras aliases to General > Extras; Grouped General settings into Everyday Basics, Daily Check-In & Health Goals, and collapsible Goals/Thresholds/Advanced accordion with sticky Save bar; Added dynamic Settings search sub-tab auto-jump and accordion auto-expand; constrained Settings content width to 920px (full width on Developer/Storage); Mobile parity: extras/general_modules redirect to Features & Modules, search keywords updated, and 44px touch targets on Settings rows/back/search Bundles Mobile PWA `v13.10.2`.
+- **`v11.10.1`** — Constrained desktop feed width with Strava/UDisc-style split round cards; Lazy Esri satellite preview on GPS cards with styled topographic fallback; omitted completely when no GPS data; Added score distribution bar, stat chips, compact par-annotated scorecard strip, share button, and sleek footer Bundles Mobile PWA `v13.10.1`.
 - **`v11.10.0`** — Contact lenses: track remaining supply (simple pairs count or separate Left/Right eye counts) with quick -1/+1/+6/+12/+30 buttons, low-stock threshold, and estimated run-out date; Contact lenses: Daily (1d), Weekly (7d), 2 weeks (14d), Monthly (30d), Quarterly (90d), Yearly (365d) presets plus inline custom days input (no browser prompt); New pair subtracts 1 and Undo restores it; Contact lenses: replacement dates, run-out date, low-stock and out-of-contacts reorder alerts now appear automatically in Reminders, Calendar, My Day, and desktop Notifications (toggleable via Settings -> Integrations); Unified Budget & Goals (#136): merged budgeting into Goals with Plan & Inputs, Summary & Trends, Assign Transactions, zero-dep .xlsx import preview, redistributed inline Smart Detectors, and upgraded auto-categorization (schema v38) Bundles Mobile PWA `v13.10.0`.
 - **`v11.9.7`** — Desktop: Edit Home now also edits the sidebar (drag to reorder or move under a header, x to hide, + to show); New per-item 'Show in sidebar' switches in Settings > Home Screen and Sidebar; hiding never turns the app off; Phone: Home icon drag rewritten (long press carries straight into the drag, survives background refreshes, lift feedback, thumb-size badges, edge auto-scroll); Layout settings reorganised: Home Screen, Sidebar and App Layout pages grouped; phone App Layout has Home Screen, Navigation (inline tab list) and Display cards Bundles Mobile PWA `v13.9.7`.
 - **`v11.9.6`** — Tool calls written as text are read even after a short sentence or under a change name, with one silent retry if the JSON is broken; AI chat is a fixed-height workspace so the Review Queue and chat history no longer slide under the top bars; Delete a downloaded Ollama model from the AI Assistant (🗑 with a confirm) Bundles Mobile PWA `v13.9.6`.

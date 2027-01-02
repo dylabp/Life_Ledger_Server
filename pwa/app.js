@@ -10,7 +10,7 @@
 (function () {
   "use strict";
 
-  const PWA_VERSION = "13.10.1";
+  const PWA_VERSION = "13.10.2";
   const LOCAL_SCHEMA_VERSION = 37;
   window.LL_SCHEMA_VERSION = LOCAL_SCHEMA_VERSION;
   const Store = window.LifeLedgerPWAStore;
@@ -1309,6 +1309,8 @@
   function ensureValidTab() {
     // Trends is the first chip of Metrics & Trends (the analytics tab), not a Settings sub-page any more.
     if (state.tab === "more" && state.moreSub === "trends") { state.tab = "analytics"; state.moreSub = ""; state.mtChip = "trends"; }
+    // Legacy/desktop-alias "extras" / "general_modules" deep links land on Features & Modules.
+    if (state.tab === "more" && (state.moreSub === "extras" || state.moreSub === "general_modules")) { state.moreSub = "features"; }
     // Old Social sub-tabs now live on the Social tab (pinned home icons and saved tabs keep working).
     if (state.tab === "dg_social" || state.tab === "run_social") state.tab = "social";
     // Disc Golf: Analytics is a section of Stats, and the in-app Settings tab moved to Settings → Disc Golf (old pins and links keep working).
@@ -21596,7 +21598,7 @@ ${todayOverviewBlocks()}
       { id: "look_apps", attr: 'data-more-sub="regional" data-more-seg="look"', ico: "🎛", title: "Look per App", sub: "Layout and color for each feature", kws: "look per section app layout color accent wizard" },
       { id: "global_search", attr: 'data-more-sub="search"', ico: "🔍", title: "Global Search", sub: "Choose which apps and categories search covers, plus tabs", kws: "global search categories tabs what is searched include finished filter" },
       { id: "disc_golf_set", attr: 'data-more-sub="disc_golf"', ico: "🥏", title: "Disc Golf", sub: "Live round Essentials view, GPS, rules, courses & sending rounds to friends", kws: "disc golf live round essentials gps shot tracker basket mulligan water hazard provisional flight throw style courses pins tees social friend send rounds" },
-      { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Cycle Tracker, Diet Tracker, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people supplements hydration water bottle" },
+      { id: "features", attr: 'data-more-sub="features"', ico: "🧩", title: "Features & Modules", sub: "Extras, Cycle & Diet Trackers, Auto Loan Payments, Smart Detectors, Quick-Pay & Wrapped", kws: "extras smart forms features modules optional toggle cycle period tracker diet nutrition tracker auto recognize loan payment debt smart detectors recurring transaction subscription duplicate bill fee quick pay bank links gig spark wrapped year in review courses people supplements hydration water bottle" },
       { id: "checkin_notif", attr: 'data-more-sub="checkin_notif"', ico: "🔔", title: "Check-In & Notifications", sub: `Focus Lv ${getFocusLevel()} (${getFocusLevelCfg().label}) • Schedule & iOS alarms`, kws: "focus level interactivity silent calm balanced active high focus cooldown frequency repeat nudge morning lunch evening split custom check-in sleep water steps weight mood reflection medication auto meds notifications push alerts ics iphone calendar alarms quiet hours do not disturb vibrate haptic admin broadcasts security alerts" },
       { id: "privacy", attr: 'data-more-sub="privacy"', ico: "🕵️", title: "Privacy Center (My Privacy Settings)", sub: "Own account visibility, mask, push pings, mail cache & telemetry", kws: "privacy private visibility public profile community social my privacy settings own account blur mask hide balances lockdown cycle discreet push locked screen unencrypted broadcast mail remote images tracking pixels local cache bug telemetry zero knowledge e2ee data controls" },
       { id: "account", attr: 'data-more-sub="account"', ico: "🔒", title: "Account, Sync & Updates", sub: sAdv ? "Sync, Face ID, 2FA, devices, backups & refresh app shell" : "Sync, sign-in, Face ID, updates & backup", kws: "sync cloud e2ee encrypted sign in stay signed in keep signed in biometric face id touch id lock timeout backup offline json export recovery key forgotten passkey reset key archive delete account wipe local devices revoke update popup updates refresh app shell reload cache service worker version" },
@@ -21981,8 +21983,8 @@ ${todayOverviewBlocks()}
       return `${backToMore}
         <div class="m-card" style="padding:10px 12px;gap:6px;position:relative;z-index:10;isolation:isolate;overflow:visible">
           <div style="display:flex;gap:6px;align-items:center">
-            <input class="m-input" type="search" inputmode="search" enterkeyhint="search" id="m-settings-search" placeholder="Search settings (theme, cycle, plaid…)" value="${esc(state.settingsSearch || "")}" style="flex:1;min-width:0;min-height:42px;position:relative;z-index:11;pointer-events:auto;touch-action:manipulation" autocomplete="off" />
-            ${sq ? `<button type="button" class="m-btn sm" id="btn-m-set-search-clear" style="min-height:42px;padding:0 10px;flex-shrink:0" aria-label="Clear search">×</button>` : ""}
+            <input class="m-input" type="search" inputmode="search" enterkeyhint="search" id="m-settings-search" placeholder="Search settings (theme, extras, plaid…)" value="${esc(state.settingsSearch || "")}" style="flex:1;min-width:0;min-height:44px;position:relative;z-index:11;pointer-events:auto;touch-action:manipulation" autocomplete="off" />
+            ${sq ? `<button type="button" class="m-btn sm" id="btn-m-set-search-clear" style="min-height:44px;padding:0 12px;flex-shrink:0" aria-label="Clear search">×</button>` : ""}
           </div>
         </div>
         <div id="m-settings-search-results">${renderSearchRes()}</div>
@@ -34050,7 +34052,7 @@ ${todayOverviewBlocks()}
     } catch {}
   }
 
-  // ---- v11.10.1: Safe In-Memory Fresh Experience Simulator (Mobile) ----
+  // ---- v11.10.2: Safe In-Memory Fresh Experience Simulator (Mobile) ----
   let _mSimStash = null;
   function updateMobileSimBar() {
     const bar = document.getElementById("m-sim-exit-bar");
