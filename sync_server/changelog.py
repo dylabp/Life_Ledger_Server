@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.10.6",
+        "date": "2027-01-02",
+        "channel": "release",
+        "title": "Release v11.10.6 — AI: cross-module summary, automation suggestions, and docs + Mobile PWA v13.10.6",
+        "highlights": [
+            "Bundles Mobile PWA v13.10.6.",
+            "Added cross-module get_summary (also in Lite, still <=8 tools; email gated by sensitive_mail consent and omits body_text) and Python-computed suggest_automations (missing category_rules, untracked recurring charges, 90-day unused modules, overdue reminders). Added holding_price_history, supplements, supplement_logs, and medication_dose_changes to DATA_DOMAINS, plus add_category_rule and add_ai_automation (medium_write) action specs and updated the AI section of finance_manager/CLAUDE.md.",
+        ],
+    },
+    {
         "version": "11.10.5",
         "date": "2027-01-02",
         "channel": "release",
