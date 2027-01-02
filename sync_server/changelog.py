@@ -4,6 +4,16 @@ from __future__ import annotations
 
 SERVER_CHANGELOG = [
     {
+        "version": "11.10.3",
+        "date": "2027-01-02",
+        "channel": "release",
+        "title": "Release v11.10.3 — AI: capability tiers (Lite/Standard/Max) + Mobile PWA v13.10.3",
+        "highlights": [
+            "Bundles Mobile PWA v13.10.3.",
+            "Added automatic and overridable AI capability tiers (Lite, Standard, Max) in backend/ai_capability.py. Lite uses a compact prompt and <=8 tools including a grouped money router; Standard ranks and caps tools at 10; Max sends all tools with parallel lookup hints. Hidden valid tools still execute when domain-enabled, and the chat context meter now displays the active tier chip (with an override dropdown in Advanced/Analyst mode). Also fixed a hardcoded subscription ID in test_smart_detector_duplicates.py.",
+        ],
+    },
+    {
         "version": "11.10.2",
         "date": "2027-01-02",
         "channel": "release",
